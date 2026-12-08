@@ -61,6 +61,74 @@ describe("render gate at 1280px and 390px", () => {
   );
 
   test(
+    "composite page with host cardRenderer passes 1280px and 390px gate",
+    async () => {
+      const server = startAssetServer(resolve(import.meta.dir, "..", "dist", "cc-page.js"));
+      const doc = {
+        ...COMPOSITE_EXAMPLE.doc,
+        blocks: [
+          ...COMPOSITE_EXAMPLE.doc.blocks,
+          { kind: "change" as const, change: "monorepo#9801" },
+          {
+            kind: "options" as const,
+            title: "Choose proof policy",
+            card: "dec-401",
+            recommended: "Gate core modules",
+            options: [
+              { label: "Gate core modules", detail: "Block merge on proof failure." },
+              { label: "Advisory only", detail: "Warn without blocking." },
+            ],
+          },
+        ],
+      };
+      try {
+        for (const width of [1280, 390]) {
+          const context = await browser.newContext({
+            viewport: { width, height: width <= 480 ? 844 : 900 },
+            deviceScaleFactor: 2,
+          });
+          const page = await context.newPage();
+          const runtimeErrors: string[] = [];
+          page.on("pageerror", (err) => runtimeErrors.push(`pageerror: ${err.message}`));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") runtimeErrors.push(`console.error: ${msg.text()}`);
+          });
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ doc, rows, now }) => {
+              const el = document.querySelector("cc-page") as HTMLElement & {
+                doc: unknown;
+                rows: unknown;
+                now: number;
+                cardRenderer: (card: { title: string; kind: string }, host: HTMLElement) => void;
+              };
+              el.now = now;
+              el.cardRenderer = (card, host) => {
+                const box = document.createElement("div");
+                box.style.cssText = "padding:14px;border:1px solid #dfe4de;border-radius:12px;background:#fff;max-width:100%";
+                box.textContent = `${card.kind}: ${card.title}`;
+                host.appendChild(box);
+              };
+              el.rows = rows;
+              el.doc = doc;
+            },
+            { doc, rows: COMPOSITE_EXAMPLE.rows, now: DEMO_NOW },
+          );
+          const audit = await auditRenderedPage(page, width, runtimeErrors);
+          expect(audit.faults).toEqual([]);
+          expect(audit.overflow).toBe(false);
+          expect(audit.scrollWidth).toBeLessThanOrEqual(audit.innerWidth + 1);
+          await context.close();
+        }
+      } finally {
+        server.stop();
+      }
+    },
+    20_000,
+  );
+
+  test(
     "run block passes 1280px and 390px gate with inline record and lazy steps expanded",
     async () => {
       const server = startAssetServer(resolve(import.meta.dir, "..", "dist", "cc-page.js"));

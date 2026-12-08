@@ -95,12 +95,14 @@ svg { display: block; flex-shrink: 0; }
   box-shadow: 0 1px 3px rgba(20, 36, 28, 0.03);
   overflow-wrap: anywhere;
 }
-.cc-block.kind-callout, .cc-block.kind-risk {
+.cc-block.kind-callout, .cc-block.kind-risk, .cc-block.cc-hosted-card {
   padding: 0;
   border: 0;
   background: none;
   box-shadow: none;
 }
+.cc-card-slot { display: block; min-width: 0; max-width: 100%; }
+::slotted(.cc-card-host) { display: block; min-width: 0; max-width: 100%; }
 .cc-block-title {
   font-size: 16px;
   font-weight: 600;
