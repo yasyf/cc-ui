@@ -81,7 +81,7 @@ function buildKitScript(frameId: string): string {
     rec(host, tpl.content);
   };
 
-  const measureHeight = () => Math.ceil(Math.max(document.body.scrollHeight, document.documentElement.scrollHeight));
+  const measureHeight = () => Math.ceil(document.documentElement.getBoundingClientRect().height);
   const reportHeight = () => {
     window.parent.postMessage({ type: "cc-ui:height", id: FRAME_ID, height: measureHeight() }, "*");
   };

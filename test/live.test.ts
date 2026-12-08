@@ -623,6 +623,29 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
+    "a custom frame shrinks to its content instead of keeping its starting height",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+      const doc: PageDoc = { title: "Short exhibit", blocks: [{ kind: "custom", id: "short", html: '<div style="height:40px">x</div>' }] };
+      await page.evaluate(
+        ({ doc }) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = doc;
+        },
+        { doc },
+      );
+      await page.waitForFunction(() => {
+        const frame = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
+        return frame?.dataset.kitState === "ready" && frame.style.height === "80px";
+      });
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
     "filters custom frame kit.open through safeHref, marks kit.answer fromCustom, and sets CSP first in head",
     async () => {
       const expectedCsp =
