@@ -1,4 +1,5 @@
 import type {
+  CardRenderer,
   CompletionChunk,
   CustomBlock,
   PageDoc,
@@ -10,7 +11,14 @@ import type {
 import { hashKey, patch, safeHref } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
-import { blockKeyOf, renderPageHtml, resolveRows, type LoadedRunSteps, type RenderState } from "./blocks/index.ts";
+import {
+  blockKeyOf,
+  renderPageHtml,
+  resolveRows,
+  type HostedCardSlot,
+  type LoadedRunSteps,
+  type RenderState,
+} from "./blocks/index.ts";
 
 interface CustomFrameEntry {
   iframe: HTMLIFrameElement;
@@ -20,12 +28,19 @@ interface CustomFrameEntry {
   ready: boolean;
 }
 
+interface CardHostEntry {
+  el: HTMLDivElement;
+  digest: string;
+  renderer: CardRenderer;
+}
+
 export class CcPage extends HTMLElement {
   #root: ShadowRoot;
   #mount: HTMLDivElement;
   #doc: PageDoc | null = null;
   #rows: RowsMap = {};
   #now: number | null = null;
+  #cardRenderer: CardRenderer | null = null;
   #visualRenderer: VisualRenderer | null = null;
   #loadSteps: RunStepsLoader | null = null;
   #storySteps = new Map<string, number>();
@@ -36,6 +51,7 @@ export class CcPage extends HTMLElement {
   #runSteps = new Map<string, LoadedRunSteps>();
   #stepLoadTokens = new Map<string, number>();
   #frames = new Map<string, CustomFrameEntry>();
+  #cardHosts = new Map<string, CardHostEntry>();
   #pendingModels = new Map<string, string>();
   #onMessage: (event: MessageEvent) => void;
 
@@ -94,6 +110,16 @@ export class CcPage extends HTMLElement {
     if (this.#doc) this.#render();
   }
 
+  get cardRenderer(): CardRenderer | null {
+    return this.#cardRenderer;
+  }
+
+  set cardRenderer(fn: CardRenderer | null) {
+    this.#cardRenderer = fn;
+    this.#clearCardHosts();
+    if (this.#doc) this.#render();
+  }
+
   get visualRenderer(): VisualRenderer | null {
     return this.#visualRenderer;
   }
@@ -147,11 +173,13 @@ export class CcPage extends HTMLElement {
 
   #render(): void {
     if (!this.#doc) {
+      this.#clearCardHosts();
       this.#mount.replaceChildren();
       this.dataset.ccState = "empty";
       return;
     }
     this.dataset.ccState = "drawing";
+    const hostedCards: HostedCardSlot[] | null = this.#cardRenderer ? [] : null;
     const state: RenderState = {
       rows: this.#rows,
       now: this.#now ?? Date.now(),
@@ -162,12 +190,47 @@ export class CcPage extends HTMLElement {
       archSelected: this.#archSelected,
       runSteps: this.#runSteps,
       hasStepsLoader: this.#loadSteps !== null,
+      hostedCards,
     };
     const html = renderPageHtml(this.#doc, state);
     patch(this.#mount, html);
+    this.#syncCardHosts(hostedCards);
     this.#syncCustomFrames();
     if (this.#visualRenderer) this.#applyVisualRenderer();
     this.dataset.ccState = "ready";
+  }
+
+  #clearCardHosts(): void {
+    for (const entry of this.#cardHosts.values()) entry.el.remove();
+    this.#cardHosts.clear();
+  }
+
+  #syncCardHosts(slots: HostedCardSlot[] | null): void {
+    const renderer = this.#cardRenderer;
+    if (!renderer || !slots) {
+      this.#clearCardHosts();
+      return;
+    }
+    const active = new Set(slots.map((s) => s.slotName));
+    for (const [slotName, entry] of this.#cardHosts) {
+      if (!active.has(slotName)) {
+        entry.el.remove();
+        this.#cardHosts.delete(slotName);
+      }
+    }
+    for (const { slotName, card } of slots) {
+      const digest = JSON.stringify(card);
+      const existing = this.#cardHosts.get(slotName);
+      if (existing && existing.digest === digest && existing.renderer === renderer) continue;
+      const el = existing?.el ?? document.createElement("div");
+      el.className = "cc-card-host";
+      el.slot = slotName;
+      el.dataset.ccCardHost = card.card ?? card.id;
+      if (!existing) this.appendChild(el);
+      el.replaceChildren();
+      this.#cardHosts.set(slotName, { el, digest, renderer });
+      renderer(card, el);
+    }
   }
 
   #applyVisualRenderer(): void {

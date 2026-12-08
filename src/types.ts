@@ -589,4 +589,22 @@ export interface CompletionChunk {
   error?: string;
 }
 
+export type CardBlockKind = "waits" | "cards" | "change" | "options";
+
+export interface DecisionCard extends DecisionRow {
+  kind: "decision";
+  card?: string;
+  blockKind: CardBlockKind;
+}
+
+export interface PrCard extends PrRow {
+  kind: "pr";
+  card: string;
+  blockKind: CardBlockKind;
+}
+
+export type HostCard = DecisionCard | PrCard;
+
+export type CardRenderer = (card: HostCard, el: HTMLElement) => void;
+
 export type VisualRenderer = (host: HTMLElement, kind: string, source: string) => Promise<boolean> | boolean;

@@ -8,7 +8,7 @@ Component vocabulary, framework-free `<cc-page>` renderer, and headless screensh
 
 Run `bun run build` to produce the two vendored artifacts in `dist/`:
 
-- `dist/cc-page.js`: self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies (`117,879` bytes minified / `33,768` bytes gzipped).
+- `dist/cc-page.js`: self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies (`121,397` bytes minified / `34,576` bytes gzipped).
 - `dist/page.schema.json`: Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }`.
 
 ## Host embedding
@@ -54,6 +54,8 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
 </script>
 ```
 
+To render decision and pull-request cards with the host's own card UI instead of cc-ui's built-in cards, assign `el.cardRenderer = (card, container) => void`. When set, `waits`, `cards`, `change`, and `options` blocks mount a slotted light-DOM container and pass each `HostCard` payload with `kind: "decision" | "pr"`, `blockKind`, and the card's fields to the callback. Because cc-ui draws no card markup of its own and projects the container from light DOM, host stylesheets and event handlers apply directly. Leaving `cardRenderer` unset keeps cc-ui's built-in card rendering, and answers emitted from sandboxed `custom` frames always retain `fromCustom: true`.
+
 ### Properties and methods
 
 | Member | Type | Purpose |
@@ -62,6 +64,7 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
 | `el.rows` | `RowsMap` | Map from `ask:<id>`, `lane:<id>`, `priority:<id>`, `all`, or block `id` to `ScopeRows`. |
 | `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. |
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
+| `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. |
 | `el.visualRenderer` | `VisualRenderer \| null` | Optional host hook `(host, kind, source) => void` to override built-in visual rendering. |
 | `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked only when a `run` block's collapsed tool-call fold opens or loads more calls. |
 | `el.completeResponse(id, chunk)` | `(string, CompletionChunk) => void` | Streams completion chunks back into a sandboxed `custom` iframe after a `cc-model` event. |

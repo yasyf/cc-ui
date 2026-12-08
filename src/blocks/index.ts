@@ -1,4 +1,4 @@
-import type { Block, Glance, PageDoc, RowsMap, RunStep, ScopeRows } from "../types.ts";
+import type { Block, DecisionCard, DecisionRow, Glance, PageDoc, PrRow, RowsMap, RunStep, ScopeRows } from "../types.ts";
 import { esc, hashKey } from "../lib/dom.ts";
 import { inline } from "../lib/prose.ts";
 import {
@@ -22,6 +22,7 @@ import {
 } from "./narrative.ts";
 import { renderTasksBlock } from "./tasks.ts";
 import {
+  hostCardSlot,
   renderApproveBlock,
   renderCardsBlock,
   renderChangeBlock,
@@ -31,6 +32,7 @@ import {
   renderStackBlock,
   renderStagingBlock,
   renderWaitsBlock,
+  type HostedCardSlot,
 } from "./queue.ts";
 import {
   renderCostBlock,
@@ -39,6 +41,8 @@ import {
   renderRunBlock,
   renderTimelineBlock,
 } from "./activity.ts";
+
+export type { HostedCardSlot };
 
 export interface LoadedRunSteps {
   status: "loading" | "loaded" | "error";
@@ -57,6 +61,7 @@ export interface RenderState {
   archSelected: Map<string, string>;
   runSteps: Map<string, LoadedRunSteps>;
   hasStepsLoader: boolean;
+  hostedCards: HostedCardSlot[] | null;
 }
 
 export function blockKeyOf(block: Block, index: number): string {
@@ -114,6 +119,24 @@ function renderVisualInner(kind: string, source: string, key: string, selectedAr
   }
 }
 
+function findDecision(rows: RowsMap, scoped: ScopeRows, cardId: string): DecisionRow | undefined {
+  const direct = (scoped.decisions ?? []).find((d) => d.card === cardId || d.id === cardId);
+  if (direct) return direct;
+  for (const slice of Object.values(rows)) {
+    const hit = slice.decisions?.find((d) => d.card === cardId || d.id === cardId);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function findPr(rows: RowsMap, changeId: string): PrRow | undefined {
+  for (const slice of Object.values(rows)) {
+    const hit = slice.prs?.find((p) => p.id === changeId || p.key === changeId);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 function renderInner(block: Block, key: string, state: RenderState): string {
   const scope = "scope" in block ? block.scope : undefined;
   const scoped = resolveRows(state.rows, scope, block.id);
@@ -133,12 +156,44 @@ function renderInner(block: Block, key: string, state: RenderState): string {
       return renderBeforeAfterBlock(block);
     case "table":
       return renderTableBlock(block);
-    case "options":
+    case "options": {
+      if (state.hostedCards) {
+        const matched = block.card ? findDecision(state.rows, scoped, block.card) : undefined;
+        const card: DecisionCard = matched
+          ? {
+              ...matched,
+              kind: "decision",
+              card: matched.card ?? block.card ?? matched.id,
+              title: matched.title || block.title || "",
+              why: matched.why ?? block.text,
+              options: matched.options.length ? matched.options : block.options,
+              recommended: matched.recommended ?? block.recommended,
+              blockKind: "options",
+            }
+          : {
+              kind: "decision",
+              id: block.card ?? block.id ?? key,
+              ...(block.card ? { card: block.card } : {}),
+              title: block.title ?? "",
+              ...(block.text ? { why: block.text } : {}),
+              options: block.options,
+              ...(block.recommended ? { recommended: block.recommended } : {}),
+              blockKind: "options",
+            };
+        return hostCardSlot(state.hostedCards, `${key}:options:${card.id}`, card);
+      }
       return renderOptionsBlock(block);
+    }
     case "status":
       return renderStatusBlock(block);
-    case "change":
-      return renderChangeBlock(block, scoped.prs ?? []);
+    case "change": {
+      const prs = scoped.prs ?? [];
+      const fallbackPr =
+        state.hostedCards && !prs.some((p) => p.id === block.change || p.key === block.change)
+          ? findPr(state.rows, block.change)
+          : undefined;
+      return renderChangeBlock(block, key, fallbackPr ? [...prs, fallbackPr] : prs, state.hostedCards);
+    }
     case "visual": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
       const body = renderVisualInner(block.visual, block.source, key, state.archSelected.get(key));
@@ -176,11 +231,11 @@ function renderInner(block: Block, key: string, state: RenderState): string {
       return renderTasksBlock(block, list, state.now);
     }
     case "waits":
-      return renderWaitsBlock(block, key, scoped.decisions ?? [], scoped.prs ?? [], state.waitsIndex.get(key) ?? 0);
+      return renderWaitsBlock(block, key, scoped.decisions ?? [], scoped.prs ?? [], state.waitsIndex.get(key) ?? 0, state.hostedCards);
     case "approve":
       return renderApproveBlock(block, key, scoped.prs ?? [], state.approvePicks.get(key));
     case "cards":
-      return renderCardsBlock(block, scoped.decisions ?? [], scoped.prs ?? [], scoped.items ?? []);
+      return renderCardsBlock(block, key, scoped.decisions ?? [], scoped.prs ?? [], scoped.items ?? [], state.hostedCards);
     case "live":
       return renderLiveBlock(block, scoped.items ?? []);
     case "progress":
@@ -213,6 +268,10 @@ function renderCard(block: Block, key: string, state: RenderState, bare = false)
   const kind = esc(block.kind);
   if (block.kind === "callout" || block.kind === "risk") {
     return `<section class="cc-block kind-${kind}" data-key="${esc(key)}" data-cc-block="${kind}">${inner}</section>`;
+  }
+  if (state.hostedCards && (block.kind === "options" || block.kind === "change")) {
+    if (bare) return `<div class="cc-tab-inner cc-hosted-card" data-key="${esc(key)}" data-cc-block="${kind}">${inner}</div>`;
+    return `<section class="cc-block kind-${kind} cc-hosted-card" data-key="${esc(key)}" data-cc-block="${kind}">${inner}</section>`;
   }
   const hasIntro = block.text && block.kind !== "text" && block.kind !== "status" && !block.fold;
   const heading = !bare && block.title ? `<h2 class="cc-block-title">${esc(block.title)}</h2>` : "";

@@ -4,8 +4,10 @@ import type {
   ChangeBlock,
   DecisionRow,
   DocOption,
+  HostCard,
   LiveBlock,
   PathBlock,
+  PrCard,
   PrRow,
   ProgressBlock,
   StackBlock,
@@ -13,8 +15,19 @@ import type {
   SubjectRow,
   WaitsBlock,
 } from "../types.ts";
-import { clock, counted, esc, safeHref, statusTone } from "../lib/dom.ts";
+import { clock, counted, esc, hashKey, safeHref, statusTone } from "../lib/dom.ts";
 import { inline, prose, renderLink } from "../lib/prose.ts";
+
+export interface HostedCardSlot {
+  slotName: string;
+  card: HostCard;
+}
+
+export function hostCardSlot(hostedCards: HostedCardSlot[], slotKey: string, card: HostCard): string {
+  const slotName = `cc-card-${hashKey(slotKey)}`;
+  hostedCards.push({ slotName, card });
+  return `<slot class="cc-card-slot" name="${slotName}" data-key="${slotName}"></slot>`;
+}
 
 function normalizeOption(opt: string | DocOption): DocOption {
   if (typeof opt !== "string") return opt;
@@ -166,6 +179,7 @@ export function renderWaitsBlock(
   decisions: DecisionRow[],
   prs: PrRow[],
   activeIndex: number,
+  hostedCards: HostedCardSlot[] | null = null,
 ): string {
   const filteredDecs = block.questions?.length ? decisions.filter((d) => block.questions!.includes(d.id) || block.questions!.includes(d.card ?? "")) : decisions;
   const filteredPrs = block.prs?.length
@@ -198,7 +212,17 @@ export function renderWaitsBlock(
           .join("")}</ol></details>`
       : "";
 
-  const card = cur.kind === "decision" ? renderDecisionCard(cur.data) : renderPrCard(cur.data);
+  const card = hostedCards
+    ? hostCardSlot(
+        hostedCards,
+        `${blockKey}:waits:${cur.kind}:${cur.data.id}`,
+        cur.kind === "decision"
+          ? { ...cur.data, kind: "decision", card: cur.data.card ?? cur.data.id, blockKind: "waits" }
+          : { ...cur.data, kind: "pr", card: cur.data.card ?? cur.data.id, blockKind: "waits" },
+      )
+    : cur.kind === "decision"
+      ? renderDecisionCard(cur.data)
+      : renderPrCard(cur.data);
   return `<div class="cc-waits">${head}${list}${card}</div>`;
 }
 
@@ -249,10 +273,37 @@ export function renderApproveBlock(
   </div>`;
 }
 
-export function renderCardsBlock(block: CardsBlock, decisions: DecisionRow[], prs: PrRow[], items: SubjectRow[]): string {
+export function renderCardsBlock(
+  block: CardsBlock,
+  blockKey: string,
+  decisions: DecisionRow[],
+  prs: PrRow[],
+  items: SubjectRow[],
+  hostedCards: HostedCardSlot[] | null = null,
+): string {
   const filterIds = block.items?.length ? new Set(block.items) : null;
-  const decCards = decisions.filter((d) => !filterIds || filterIds.has(d.id)).map(renderDecisionCard);
-  const prCards = prs.filter((p) => !filterIds || filterIds.has(p.id) || filterIds.has(p.key ?? "")).map(renderPrCard);
+  const decList = decisions.filter((d) => !filterIds || filterIds.has(d.id) || filterIds.has(d.card ?? ""));
+  const prList = prs.filter((p) => !filterIds || filterIds.has(p.id) || filterIds.has(p.key ?? "") || filterIds.has(p.card ?? ""));
+  const decCards = hostedCards
+    ? decList.map((d, i) =>
+        hostCardSlot(hostedCards, `${blockKey}:cards:decision:${d.id}:${i}`, {
+          ...d,
+          kind: "decision",
+          card: d.card ?? d.id,
+          blockKind: "cards",
+        }),
+      )
+    : decList.map(renderDecisionCard);
+  const prCards = hostedCards
+    ? prList.map((p, i) =>
+        hostCardSlot(hostedCards, `${blockKey}:cards:pr:${p.id}:${i}`, {
+          ...p,
+          kind: "pr",
+          card: p.card ?? p.id,
+          blockKind: "cards",
+        }),
+      )
+    : prList.map(renderPrCard);
   const used = new Set([...decisions.map((d) => d.id), ...prs.map((p) => p.id)]);
   const rest = items
     .filter((i) => !used.has(i.id) && (!filterIds || filterIds.has(i.id)))
@@ -262,8 +313,26 @@ export function renderCardsBlock(block: CardsBlock, decisions: DecisionRow[], pr
   return `<div class="cc-cards-gallery">${all.join("")}</div>`;
 }
 
-export function renderChangeBlock(block: ChangeBlock, prs: PrRow[]): string {
+export function renderChangeBlock(
+  block: ChangeBlock,
+  blockKey: string,
+  prs: PrRow[],
+  hostedCards: HostedCardSlot[] | null = null,
+): string {
   const pr = prs.find((p) => p.id === block.change || p.key === block.change);
+  if (hostedCards) {
+    const card: PrCard = pr
+      ? { ...pr, kind: "pr", card: pr.card ?? pr.id, blockKind: "change" }
+      : {
+          kind: "pr",
+          id: block.change,
+          key: block.change,
+          card: block.change,
+          title: block.title ?? block.change,
+          blockKind: "change",
+        };
+    return hostCardSlot(hostedCards, `${blockKey}:change:${card.id}`, card);
+  }
   if (!pr) return `<p class="cc-empty">Change ${esc(block.change)} is not in the live rows.</p>`;
   return renderPrCard(pr);
 }
