@@ -917,4 +917,198 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "renders two options blocks sharing an id and card into distinct host slots without blanking either",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Duplicate Options Slot Test",
+        blocks: [
+          {
+            kind: "options",
+            id: "shared-opt",
+            card: "shared-card",
+            title: "First policy",
+            options: [{ label: "Alpha" }, { label: "Beta" }],
+          },
+          {
+            kind: "options",
+            id: "shared-opt",
+            card: "shared-card",
+            title: "Second policy",
+            options: [{ label: "Gamma" }, { label: "Delta" }],
+          },
+        ],
+      };
+
+      const res = await page.evaluate((doc) => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          doc: unknown;
+          updateRows: (scope: string, patch: unknown) => void;
+          cardRenderer: ((card: { title: string }, host: HTMLElement) => void) | null;
+        };
+        el.cardRenderer = (card, host) => {
+          const box = document.createElement("article");
+          box.className = "dup-opt-card";
+          box.textContent = card.title;
+          host.appendChild(box);
+        };
+        el.doc = doc;
+
+        const readSlots = () => {
+          const slots = Array.from(el.shadowRoot!.querySelectorAll<HTMLSlotElement>("slot.cc-card-slot"));
+          return slots.map((slot) => {
+            const assigned = slot.assignedElements();
+            const rect = assigned[0]?.getBoundingClientRect();
+            return {
+              name: slot.name,
+              assignedCount: assigned.length,
+              text: assigned[0]?.textContent ?? "",
+              visible: Boolean(rect && rect.width > 0 && rect.height > 0),
+            };
+          });
+        };
+
+        const before = readSlots();
+        el.updateRows("all", {});
+        const after = readSlots();
+        return { before, after, hostCount: el.querySelectorAll(".cc-card-host").length };
+      }, doc);
+
+      expect(res.hostCount).toBe(2);
+      expect(res.before).toHaveLength(2);
+      expect(res.before[0]!.name).not.toBe(res.before[1]!.name);
+      expect(res.before.map((s) => s.assignedCount)).toEqual([1, 1]);
+      expect(res.before.map((s) => s.text)).toEqual(["First policy", "Second policy"]);
+      expect(res.before.map((s) => s.visible)).toEqual([true, true]);
+      expect(res.after.map((s) => s.text)).toEqual(["First policy", "Second policy"]);
+      expect(res.after.map((s) => s.assignedCount)).toEqual([1, 1]);
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "cards block items filter matches .card only when cardRenderer is set",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Card Filter Hook Test",
+        blocks: [
+          {
+            kind: "cards",
+            id: "cards-by-card-id",
+            title: "Cards filtered by card id",
+            scope: "lane:filter-test",
+            items: ["card-dec-1", "tap:pr-1"],
+          },
+          {
+            kind: "waits",
+            id: "waits-by-card-id",
+            title: "Waits filtered by card id",
+            scope: "lane:filter-test",
+            questions: ["card-dec-1"],
+            prs: ["pr-1"],
+          },
+        ],
+      };
+
+      const rows = {
+        "lane:filter-test": {
+          decisions: [
+            {
+              id: "dec-1",
+              card: "card-dec-1",
+              title: "Pick storage engine",
+              options: ["SQLite", "Postgres"],
+            },
+          ],
+          prs: [
+            {
+              id: "pr-1",
+              key: "repo#1",
+              card: "tap:pr-1",
+              title: "Add card hook",
+              waiting: true,
+            },
+          ],
+        },
+      };
+
+      const res = await page.evaluate(
+        ({ doc, rows }) => {
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            doc: unknown;
+            rows: unknown;
+            cardRenderer: ((card: { kind: string; id: string; blockKind: string; title: string }, host: HTMLElement) => void) | null;
+          };
+          el.rows = rows;
+          el.doc = doc;
+
+          const root = el.shadowRoot!;
+          const cardsSection = () => root.querySelector('[data-key="cards-by-card-id"]')!;
+          const waitsSection = () => root.querySelector('[data-key="waits-by-card-id"]')!;
+
+          const withoutHook = {
+            cardsFocusCount: cardsSection().querySelectorAll(".cc-focus-card").length,
+            cardsEmpty: Boolean(cardsSection().querySelector(".cc-empty")),
+            waitsCounter: waitsSection().querySelector(".cc-counter span")?.textContent ?? "",
+            waitsTitle: waitsSection().querySelector(".cc-card-title")?.textContent ?? "",
+          };
+
+          const rendered: string[] = [];
+          el.cardRenderer = (card, host) => {
+            rendered.push(`${card.blockKind}:${card.kind}:${card.id}`);
+            const box = document.createElement("div");
+            box.textContent = card.title;
+            host.appendChild(box);
+          };
+
+          const withHook = {
+            cardsSlotCount: cardsSection().querySelectorAll("slot.cc-card-slot").length,
+            cardsEmpty: Boolean(cardsSection().querySelector(".cc-empty")),
+            rendered: [...rendered],
+          };
+
+          el.cardRenderer = null;
+          const afterClear = {
+            cardsFocusCount: cardsSection().querySelectorAll(".cc-focus-card").length,
+            cardsEmpty: Boolean(cardsSection().querySelector(".cc-empty")),
+          };
+
+          return { withoutHook, withHook, afterClear };
+        },
+        { doc, rows },
+      );
+
+      expect(res.withoutHook).toEqual({
+        cardsFocusCount: 0,
+        cardsEmpty: true,
+        waitsCounter: "1 of 2",
+        waitsTitle: "Pick storage engine",
+      });
+      expect(res.withHook.cardsSlotCount).toBe(2);
+      expect(res.withHook.cardsEmpty).toBe(false);
+      expect(res.withHook.rendered).toEqual([
+        "cards:decision:dec-1",
+        "cards:pr:pr-1",
+        "waits:decision:dec-1",
+      ]);
+      expect(res.afterClear).toEqual({
+        cardsFocusCount: 0,
+        cardsEmpty: true,
+      });
+      await context.close();
+    },
+    20_000,
+  );
 });

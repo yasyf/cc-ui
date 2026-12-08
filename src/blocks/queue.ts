@@ -180,6 +180,7 @@ export function renderWaitsBlock(
   prs: PrRow[],
   activeIndex: number,
   hostedCards: HostedCardSlot[] | null = null,
+  blockIndex = 0,
 ): string {
   const filteredDecs = block.questions?.length ? decisions.filter((d) => block.questions!.includes(d.id) || block.questions!.includes(d.card ?? "")) : decisions;
   const filteredPrs = block.prs?.length
@@ -215,7 +216,7 @@ export function renderWaitsBlock(
   const card = hostedCards
     ? hostCardSlot(
         hostedCards,
-        `${blockKey}:waits:${cur.kind}:${cur.data.id}`,
+        `${blockKey}:waits:${cur.kind}:${cur.data.id}:${blockIndex}`,
         cur.kind === "decision"
           ? { ...cur.data, kind: "decision", card: cur.data.card ?? cur.data.id, blockKind: "waits" }
           : { ...cur.data, kind: "pr", card: cur.data.card ?? cur.data.id, blockKind: "waits" },
@@ -282,8 +283,16 @@ export function renderCardsBlock(
   hostedCards: HostedCardSlot[] | null = null,
 ): string {
   const filterIds = block.items?.length ? new Set(block.items) : null;
-  const decList = decisions.filter((d) => !filterIds || filterIds.has(d.id) || filterIds.has(d.card ?? ""));
-  const prList = prs.filter((p) => !filterIds || filterIds.has(p.id) || filterIds.has(p.key ?? "") || filterIds.has(p.card ?? ""));
+  const decList = decisions.filter(
+    (d) => !filterIds || filterIds.has(d.id) || Boolean(hostedCards && d.card && filterIds.has(d.card)),
+  );
+  const prList = prs.filter(
+    (p) =>
+      !filterIds ||
+      filterIds.has(p.id) ||
+      filterIds.has(p.key ?? "") ||
+      Boolean(hostedCards && p.card && filterIds.has(p.card)),
+  );
   const decCards = hostedCards
     ? decList.map((d, i) =>
         hostCardSlot(hostedCards, `${blockKey}:cards:decision:${d.id}:${i}`, {
