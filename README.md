@@ -64,6 +64,7 @@ To render decision and pull-request cards with the host's own card UI instead of
 | `el.rows` | `RowsMap` | Map from `ask:<id>`, `lane:<id>`, `priority:<id>`, `all`, or block `id` to `ScopeRows`. |
 | `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. |
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
+| `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |
 | `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. |
 | `el.visualRenderer` | `VisualRenderer \| null` | Optional host hook `(host, kind, source) => void` to override built-in visual rendering. |
 | `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked only when a `run` block's collapsed tool-call fold opens or loads more calls. |

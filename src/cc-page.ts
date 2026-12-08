@@ -74,6 +74,12 @@ export class CcPage extends HTMLElement {
     this.#onMessage = (event: MessageEvent) => this.#handleMessage(event);
   }
 
+  static observedAttributes = ["headless"];
+
+  attributeChangedCallback(): void {
+    if (this.#doc) this.#render();
+  }
+
   connectedCallback(): void {
     window.addEventListener("message", this.#onMessage);
     if (this.#doc) this.#render();
@@ -191,6 +197,7 @@ export class CcPage extends HTMLElement {
       runSteps: this.#runSteps,
       hasStepsLoader: this.#loadSteps !== null,
       hostedCards,
+      headless: this.hasAttribute("headless"),
     };
     const html = renderPageHtml(this.#doc, state);
     patch(this.#mount, html);

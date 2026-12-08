@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
+import { renderPageHtml } from "../src/blocks/index.ts";
+import type { PageDoc } from "../src/types.ts";
 
 describe("render gate at 1280px and 390px", () => {
   let browser: Browser;
@@ -248,4 +250,25 @@ describe("render gate at 1280px and 390px", () => {
     },
     30_000,
   );
+});
+
+test("a headless page omits its title and keeps its summary and blocks", () => {
+  const doc: PageDoc = { title: "Ship it?", summary: "Yes, today.", blocks: [{ kind: "text", text: "Why now." }] };
+  const state = {
+    rows: {},
+    now: 0,
+    storySteps: new Map(),
+    groupTabs: new Map(),
+    waitsIndex: new Map(),
+    approvePicks: new Map(),
+    archSelected: new Map(),
+    runSteps: new Map(),
+    hasStepsLoader: false,
+    hostedCards: null,
+  };
+  expect(renderPageHtml(doc, { ...state, headless: false })).toContain('class="cc-page-title"');
+  const headless = renderPageHtml(doc, { ...state, headless: true });
+  expect(headless).not.toContain('class="cc-page-title"');
+  expect(headless).toContain("Yes, today.");
+  expect(headless).toContain("Why now.");
 });

@@ -62,6 +62,7 @@ export interface RenderState {
   runSteps: Map<string, LoadedRunSteps>;
   hasStepsLoader: boolean;
   hostedCards: HostedCardSlot[] | null;
+  headless: boolean;
 }
 
 export function blockKeyOf(block: Block, index: number): string {
@@ -325,7 +326,7 @@ export function renderPageHtml(doc: PageDoc, state: RenderState): string {
 
   return `<article class="cc-page" data-key="cc-page-root">
     <header class="cc-page-head">
-      <h1 class="cc-page-title">${esc(doc.title)}</h1>
+      ${state.headless ? "" : `<h1 class="cc-page-title">${esc(doc.title)}</h1>`}
       ${doc.summary ? `<p class="cc-page-summary">${inline(doc.summary)}</p>` : ""}
     </header>
     ${doc.glance ? renderGlance(doc.glance) : ""}
