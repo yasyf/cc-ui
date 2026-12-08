@@ -545,8 +545,9 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
             name: "sandsql-wal",
             title: "SandSQL WAL",
             groups: [
-              { id: "runtime", name: "Runtime Process", kind: "process" },
-              { id: "storage", name: "Durable Layer", kind: "zone" },
+              { id: "host", label: "Storage Host", kind: "machine" },
+              { id: "runtime", label: "Runtime Process", kind: "process", in: "host" },
+              { id: "storage", label: "Durable Layer", kind: "zone" },
             ],
             nodes: [
               { id: "client", name: "Query Client", role: "Submits transactional writes", kind: "actor" },

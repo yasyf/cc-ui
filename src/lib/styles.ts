@@ -379,20 +379,7 @@ svg { display: block; flex-shrink: 0; }
 .cc-visual { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
 .cc-visual figcaption { color: var(--cc-muted); font-size: 12px; }
 .cc-svg-graph, .cc-svg-chart { width: 100%; max-width: 100%; height: auto; border: 1px solid var(--cc-line); border-radius: 10px; background: #fcfdfc; }
-.cc-arch-wrap { display: grid; gap: 8px; }
-.cc-arch-node { cursor: pointer; }
-.cc-arch-node:hover rect { stroke-width: 2.2; }
-.cc-arch-readout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--cc-panel);
-  font-size: 12.5px;
-}
-.cc-arch-readout.muted { color: var(--cc-muted); }
+.cc-arch-host { min-width: 0; max-width: 100%; --smap-max-h: min(80vh, 760px); }
 
 .cc-code-wrap { min-width: 0; max-width: 100%; border: 1px solid var(--cc-line); border-radius: 10px; background: #f5f7f3; overflow: hidden; }
 .cc-code-head { display: flex; justify-content: flex-end; padding: 5px 10px 0; }

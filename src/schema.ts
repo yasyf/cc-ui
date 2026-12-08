@@ -1,6 +1,31 @@
+import archMapSchema from "./arch-map.schema.json";
+
 const TONE = { type: "string", enum: ["plain", "good", "warn", "bad"] };
 const SCOPE_REF = { $ref: "#/$defs/scope" };
 const STRING_LIST = { type: "array", items: { type: "string", minLength: 1 }, minItems: 1 };
+
+function rewriteArchRefs(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(rewriteArchRefs);
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] =
+      k === "$ref" && typeof v === "string" && v.startsWith("#/$defs/")
+        ? `#/$defs/arch_${v.slice("#/$defs/".length)}`
+        : rewriteArchRefs(v);
+  }
+  return out;
+}
+
+const archDefs: Record<string, unknown> = Object.fromEntries(
+  Object.entries(archMapSchema.$defs).map(([k, v]) => [`arch_${k}`, rewriteArchRefs(v)]),
+);
+
+const archDocSchema: unknown = rewriteArchRefs(
+  Object.fromEntries(
+    Object.entries(archMapSchema).filter(([k]) => k !== "$schema" && k !== "$id" && k !== "$defs"),
+  ),
+);
 
 const BASE_PROPS = {
   id: { type: "string", minLength: 1 },
@@ -59,65 +84,8 @@ export const PAGE_SCHEMA = {
         why: { type: "string" },
       },
     },
-    archNode: {
-      type: "object",
-      additionalProperties: false,
-      required: ["id", "name", "role", "kind"],
-      properties: {
-        id: { type: "string", pattern: "^[a-z][a-z0-9-]{0,39}$" },
-        name: { type: "string", minLength: 1 },
-        role: { type: "string", minLength: 1 },
-        kind: {
-          type: "string",
-          enum: ["actor", "app", "service", "worker", "store", "log", "external", "artifact", "doc"],
-        },
-        shape: { type: "string" },
-        status: { type: "string", enum: ["live", "planned", "retired"] },
-        medium: { type: "string", enum: ["memory", "disk", "bucket", "keys", "pages"] },
-        tag: { type: "string" },
-        holds: { type: "string" },
-        group: { type: "string", pattern: "^[a-z][a-z0-9-]{0,39}$" },
-        nodes: { type: "array", items: { $ref: "#/$defs/archNode" } },
-      },
-    },
-    archDoc: {
-      type: "object",
-      additionalProperties: false,
-      required: ["arch", "nodes"],
-      properties: {
-        arch: { const: 1 },
-        name: { type: "string" },
-        title: { type: "string" },
-        groups: {
-          type: "array",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["id", "name"],
-            properties: {
-              id: { type: "string", pattern: "^[a-z][a-z0-9-]{0,39}$" },
-              name: { type: "string", minLength: 1 },
-              kind: { type: "string", enum: ["zone", "machine", "process"] },
-            },
-          },
-        },
-        nodes: { type: "array", items: { $ref: "#/$defs/archNode" } },
-        edges: {
-          type: "array",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["from", "to"],
-            properties: {
-              from: { type: "string", minLength: 1 },
-              to: { type: "string", minLength: 1 },
-              kind: { type: "string", enum: ["sync", "async", "copy", "control"] },
-              label: { type: "string" },
-            },
-          },
-        },
-      },
-    },
+    ...archDefs,
+    archDoc: archDocSchema,
     stepSpec: {
       type: "object",
       additionalProperties: false,

@@ -1,4 +1,4 @@
-import type { ArchDoc, ArchNode, ChartBlock, ChartDatum } from "../types.ts";
+import type { ChartBlock, ChartDatum } from "../types.ts";
 import { esc } from "./dom.ts";
 
 const PALETTE = ["#266b5c", "#2a78d6", "#eb6834", "#d99200", "#6250d6", "#d94645", "#1baf7a", "#c85b8e"];
@@ -49,9 +49,6 @@ export function renderCodeHtml(source: string, language = ""): string {
 interface LayoutNode {
   id: string;
   label: string;
-  sub?: string;
-  badge?: string;
-  tone?: string;
   group?: string;
   shape?: "rect" | "round" | "diamond" | "store";
 }
@@ -60,13 +57,12 @@ interface LayoutEdge {
   from: string;
   to: string;
   label?: string;
-  kind?: "sync" | "async" | "copy" | "control";
+  kind?: "sync" | "async" | "control";
 }
 
 interface LayoutGroup {
   id: string;
   name: string;
-  kind?: string;
 }
 
 function wrapText(text: string, maxChars: number): string[] {
@@ -93,7 +89,6 @@ function layoutGraphSvg(
   edges: LayoutEdge[],
   groups: LayoutGroup[] = [],
   direction: "LR" | "TB" = "LR",
-  interactive = false,
 ): string {
   if (!nodes.length) {
     return `<div class="cc-empty">No nodes to draw.</div>`;
@@ -206,7 +201,7 @@ function layoutGraphSvg(
     const maxX = Math.max(...members.map((m) => m.x + m.w)) + 14;
     const maxY = Math.max(...members.map((m) => m.y + m.h)) + 14;
     groupBoxes.push(
-      `<g class="cc-svg-group"><rect x="${minX}" y="${minY}" width="${maxX - minX}" height="${maxY - minY}" rx="12" fill="#f3f5f1" stroke="#cfd8d1" stroke-dasharray="5 4"/><text x="${minX + 10}" y="${minY + 15}" font-size="10" font-weight="600" fill="#66706a">${esc((g.kind ? `${g.kind} · ` : "") + g.name)}</text></g>`,
+      `<g class="cc-svg-group"><rect x="${minX}" y="${minY}" width="${maxX - minX}" height="${maxY - minY}" rx="12" fill="#f3f5f1" stroke="#cfd8d1" stroke-dasharray="5 4"/><text x="${minX + 10}" y="${minY + 15}" font-size="10" font-weight="600" fill="#66706a">${esc(g.name)}</text></g>`,
     );
   }
 
@@ -214,7 +209,7 @@ function layoutGraphSvg(
   for (const e of validEdges) {
     const a = pos.get(e.from)!;
     const b = pos.get(e.to)!;
-    const stroke = e.kind === "copy" ? "#2a78d6" : e.kind === "control" ? "#a66a1d" : "#6c7a72";
+    const stroke = e.kind === "control" ? "#a66a1d" : "#6c7a72";
     const dash = e.kind === "async" ? ' stroke-dasharray="5 4"' : e.kind === "control" ? ' stroke-dasharray="2 3"' : "";
 
     let pathD: string;
@@ -247,7 +242,7 @@ function layoutGraphSvg(
       ly = (y1 + y2) / 2 - 4;
     }
 
-    const marker = e.kind === "copy" ? "url(#cc-arr-blue)" : e.kind === "control" ? "url(#cc-arr-warn)" : "url(#cc-arr)";
+    const marker = e.kind === "control" ? "url(#cc-arr-warn)" : "url(#cc-arr)";
     edgeSvg.push(`<path d="${pathD}" fill="none" stroke="${stroke}" stroke-width="1.6"${dash} marker-end="${marker}"/>`);
     if (e.label) {
       const tw = Math.min(132, e.label.length * 6.2 + 12);
@@ -257,77 +252,22 @@ function layoutGraphSvg(
     }
   }
 
-  const toneStyle: Record<string, { fill: string; stroke: string; badge: string }> = {
-    good: { fill: "#ffffff", stroke: "#266b5c", badge: "#eaf3ee" },
-    warn: { fill: "#fffdf9", stroke: "#c48428", badge: "#fcf4e6" },
-    bad: { fill: "#fffafa", stroke: "#b23f2c", badge: "#fdf0ec" },
-    store: { fill: "#f7fafc", stroke: "#2a78d6", badge: "#e8f1fb" },
-    plain: { fill: "#ffffff", stroke: "#cfd8d1", badge: "#f0f3ef" },
-  };
-
   const nodeSvg: string[] = [];
   for (const n of nodes) {
     const p = pos.get(n.id)!;
-    const style = toneStyle[n.tone ?? "plain"] ?? toneStyle.plain!;
     const rx = n.shape === "round" ? 28 : n.shape === "store" ? 14 : 10;
     const titleLines = wrapText(n.label, 22);
-    const subLines = n.sub ? wrapText(n.sub, 27) : [];
-    const attrs = interactive ? ` class="cc-arch-node" data-arch-node="${esc(n.id)}" tabindex="0" role="button"` : "";
-    const badgeW = n.badge ? Math.min(82, n.badge.length * 5.6 + 12) : 0;
-    const badgeSvg = n.badge
-      ? `<rect x="${p.x + p.w - badgeW - 8}" y="${p.y + 7}" width="${badgeW}" height="15" rx="4" fill="${style.badge}"/><text x="${p.x + p.w - badgeW / 2 - 8}" y="${p.y + 18}" text-anchor="middle" font-size="9" font-weight="600" fill="#424e46">${esc(n.badge)}</text>`
-      : "";
-    const titleY = n.badge ? p.y + 31 : p.y + (subLines.length ? 26 : 41);
+    const titleY = p.y + (titleLines.length > 1 ? 33 : 41);
     const titleTspans = titleLines
       .map((l, i) => `<tspan x="${p.x + 12}" dy="${i === 0 ? 0 : 14}">${esc(l)}</tspan>`)
       .join("");
-    const subY = titleY + titleLines.length * 14 + 3;
-    const subSvg = subLines.length
-      ? `<text x="${p.x + 12}" y="${subY}" font-size="10.5" fill="#66706a">${subLines
-          .map((l, i) => `<tspan x="${p.x + 12}" dy="${i === 0 ? 0 : 13}">${esc(l)}</tspan>`)
-          .join("")}</text>`
-      : "";
 
     nodeSvg.push(
-      `<g${attrs}><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${rx}" fill="${style.fill}" stroke="${style.stroke}" stroke-width="1.5"/>${badgeSvg}<text x="${p.x + 12}" y="${titleY}" font-size="12" font-weight="600" fill="#1d2420">${titleTspans}</text>${subSvg}</g>`,
+      `<g><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${rx}" fill="#ffffff" stroke="#266b5c" stroke-width="1.5"/><text x="${p.x + 12}" y="${titleY}" font-size="12" font-weight="600" fill="#1d2420">${titleTspans}</text></g>`,
     );
   }
 
-  return `<svg class="cc-svg-graph" viewBox="0 0 ${Math.ceil(width)} ${Math.ceil(height)}" role="img" aria-label="Diagram"><defs><marker id="cc-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L10 5L0 9z" fill="#6c7a72"/></marker><marker id="cc-arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L10 5L0 9z" fill="#2a78d6"/></marker><marker id="cc-arr-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L10 5L0 9z" fill="#a66a1d"/></marker></defs>${groupBoxes.join("")}${edgeSvg.join("")}${nodeSvg.join("")}</svg>`;
-}
-
-function flattenArchNodes(list: ArchNode[], parentGroup?: string): ArchNode[] {
-  const out: ArchNode[] = [];
-  for (const n of list) {
-    out.push({ ...n, group: n.group ?? parentGroup });
-    if (n.nodes?.length) out.push(...flattenArchNodes(n.nodes, n.group ?? parentGroup));
-  }
-  return out;
-}
-
-export function renderArchSvg(doc: ArchDoc, selectedId?: string | null): string {
-  const flat = flattenArchNodes(doc.nodes ?? []);
-  const nodes: LayoutNode[] = flat.map((n) => ({
-    id: n.id,
-    label: n.name,
-    sub: n.role,
-    badge: n.status && n.status !== "live" ? n.status : n.medium ? `${n.kind}·${n.medium}` : n.kind,
-    tone: n.status === "retired" ? "bad" : n.status === "planned" ? "warn" : n.kind === "store" || n.kind === "log" ? "store" : "good",
-    group: n.group,
-    shape: n.kind === "actor" ? "round" : n.kind === "store" || n.kind === "log" ? "store" : "rect",
-  }));
-  const edges: LayoutEdge[] = (doc.edges ?? []).map((e) => ({
-    from: e.from,
-    to: e.to,
-    label: e.label,
-    kind: e.kind,
-  }));
-  const svg = layoutGraphSvg(nodes, edges, doc.groups ?? [], "LR", true);
-  const picked = selectedId ? flat.find((n) => n.id === selectedId) : null;
-  const readout = picked
-    ? `<div class="cc-arch-readout"><strong>${esc(picked.name)}</strong><span class="cc-pill">${esc(picked.kind)}</span><span>${esc(picked.role)}</span></div>`
-    : `<div class="cc-arch-readout muted">Click any node to inspect its role and connections.</div>`;
-  return `<div class="cc-arch-wrap">${svg}${readout}</div>`;
+  return `<svg class="cc-svg-graph" viewBox="0 0 ${Math.ceil(width)} ${Math.ceil(height)}" role="img" aria-label="Diagram"><defs><marker id="cc-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L10 5L0 9z" fill="#6c7a72"/></marker><marker id="cc-arr-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L10 5L0 9z" fill="#a66a1d"/></marker></defs>${groupBoxes.join("")}${edgeSvg.join("")}${nodeSvg.join("")}</svg>`;
 }
 
 function parseMermaidSequence(lines: string[]): string {
@@ -422,7 +362,6 @@ export function renderMermaidSvg(source: string): string {
         id: tok.id,
         label: tok.label ?? tok.id,
         shape: tok.shape ?? "rect",
-        tone: "good",
         group: currentGroup,
       });
     } else if (tok.label) {
@@ -478,7 +417,7 @@ export function renderDotSvg(source: string): string {
   const upsert = (id: string, label?: string) => {
     const clean = id.replace(/^["']|["']$/g, "");
     const prev = nodesMap.get(clean);
-    if (!prev) nodesMap.set(clean, { id: clean, label: label ?? clean, tone: "good" });
+    if (!prev) nodesMap.set(clean, { id: clean, label: label ?? clean });
     else if (label) prev.label = label;
   };
 

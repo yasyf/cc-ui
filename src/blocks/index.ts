@@ -1,8 +1,7 @@
-import type { Block, DecisionCard, DecisionRow, Glance, PageDoc, PrRow, RowsMap, RunStep, ScopeRows } from "../types.ts";
+import type { ArchDoc, Block, DecisionCard, DecisionRow, Glance, PageDoc, PrRow, RowsMap, RunStep, ScopeRows } from "../types.ts";
 import { esc, hashKey } from "../lib/dom.ts";
 import { inline } from "../lib/prose.ts";
 import {
-  renderArchSvg,
   renderChartSvg,
   renderCodeHtml,
   renderCompareVisualHtml,
@@ -51,6 +50,11 @@ export interface LoadedRunSteps {
   error?: string;
 }
 
+export interface ArchMountSlot {
+  key: string;
+  doc: ArchDoc;
+}
+
 export interface RenderState {
   rows: RowsMap;
   now: number;
@@ -58,7 +62,7 @@ export interface RenderState {
   groupTabs: Map<string, number>;
   waitsIndex: Map<string, number>;
   approvePicks: Map<string, Set<string>>;
-  archSelected: Map<string, string>;
+  archMounts: ArchMountSlot[];
   runSteps: Map<string, LoadedRunSteps>;
   hasStepsLoader: boolean;
   hostedCards: HostedCardSlot[] | null;
@@ -100,11 +104,14 @@ export function renderGlance(glance: Glance): string {
   </section>`;
 }
 
-function renderVisualInner(kind: string, source: string, key: string, selectedArch?: string): string {
+function mountArchSlot(state: RenderState, key: string, doc: ArchDoc): string {
+  state.archMounts.push({ key, doc });
+  return `<div class="cc-arch-host" data-key="arch-host-${esc(key)}" data-preserve data-cc-arch-key="${esc(key)}"></div>`;
+}
+
+function renderVisualInner(kind: string, source: string, key: string): string {
   const [base, lang = ""] = kind.split(":");
   switch (base) {
-    case "arch":
-      return renderArchSvg(JSON.parse(source), selectedArch);
     case "mermaid":
       return renderMermaidSvg(source);
     case "dot":
@@ -197,18 +204,21 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     }
     case "visual": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
-      const body = renderVisualInner(block.visual, block.source, key, state.archSelected.get(key));
+      const body =
+        block.visual === "arch"
+          ? mountArchSlot(state, `${key}:${index}`, JSON.parse(block.source) as ArchDoc)
+          : renderVisualInner(block.visual, block.source, key);
       return `<figure class="cc-visual" data-cc-visual="${esc(block.visual)}" data-cc-visual-key="${esc(key)}">${body}${cap}</figure>`;
     }
     case "diagram": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
       let body: string;
       if (block.arch) {
-        body = renderArchSvg(block.arch, state.archSelected.get(key));
+        body = mountArchSlot(state, `${key}:${index}`, block.arch);
       } else {
         const src = block.diagram ?? block.source ?? "";
         const fmt = block.format ?? (src.trim().startsWith("{") ? "arch" : src.trim().startsWith("digraph") || src.trim().startsWith("graph {") ? "dot" : "mermaid");
-        body = renderVisualInner(fmt, src, key, state.archSelected.get(key));
+        body = fmt === "arch" ? mountArchSlot(state, `${key}:${index}`, JSON.parse(src) as ArchDoc) : renderVisualInner(fmt, src, key);
       }
       return `<figure class="cc-visual" data-cc-visual-key="${esc(key)}">${body}${cap}</figure>`;
     }

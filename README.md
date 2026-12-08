@@ -6,10 +6,27 @@ Component vocabulary, framework-free `<cc-page>` renderer, and headless screensh
 
 ## Build artifacts
 
-Run `bun run build` to produce the two vendored artifacts in `dist/`:
+Run `bun run build` to produce the five artifacts in `dist/`:
 
-- `dist/cc-page.js`: self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies (`121,397` bytes minified / `34,576` bytes gzipped).
-- `dist/page.schema.json`: Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }`.
+| Artifact | Purpose | Size |
+| --- | --- | --- |
+| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `267,047` bytes (`85,272` gzipped) |
+| `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `60,438` bytes |
+| `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `148,634` bytes (`51,939` gzipped) |
+| `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `134,621` bytes (`46,480` gzipped) |
+| `dist/arch-map.schema.json` | Draft 2020-12 schema for `arch/v1` architecture documents | `13,473` bytes |
+
+Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dist/` files from that release's assets into their repository.
+
+## Architecture renderer exports
+
+`dist/arch-map.js` and `dist/system-map.js` ship as standalone ECMAScript module bundles with zero runtime imports. `<cc-page>` mounts `arch-map` inside its Shadow DOM for `visual: "arch"` and `diagram` arch blocks.
+
+| Artifact | Package export | Exports |
+| --- | --- | --- |
+| `dist/arch-map.js` | `cc-ui/arch-map` | `mount`, `validate`, `project`, `toMarkdown` |
+| `dist/system-map.js` | `cc-ui/system-map` | `mount`, `validate` |
+| `dist/arch-map.schema.json` | `cc-ui/arch-map/schema` | Draft 2020-12 schema for `arch/v1` documents |
 
 ## Host embedding
 
@@ -329,8 +346,9 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
         "name": "sandsql-wal",
         "title": "SandSQL WAL",
         "groups": [
-          { "id": "runtime", "name": "Runtime Process", "kind": "process" },
-          { "id": "storage", "name": "Durable Layer", "kind": "zone" }
+          { "id": "host", "label": "Storage Host", "kind": "machine" },
+          { "id": "runtime", "label": "Runtime Process", "kind": "process", "in": "host" },
+          { "id": "storage", "label": "Durable Layer", "kind": "zone" }
         ],
         "nodes": [
           { "id": "client", "name": "Query Client", "role": "Submits transactional writes", "kind": "actor" },
@@ -634,7 +652,7 @@ Renders the run's final answer as open-by-default markdown, produced records and
 
 ## Dependencies
 
-The built bundle `dist/cc-page.js` carries zero runtime dependencies; the packages listed in `package.json` serve only validation, screenshot gating, and TypeScript builds.
+The built bundles (`dist/cc-page.js`, `dist/arch-map.js`, `dist/system-map.js`) carry zero runtime dependencies; the packages listed in `package.json` serve only validation, screenshot gating, and TypeScript builds.
 
 | Package | Role | Justification |
 | --- | --- | --- |
