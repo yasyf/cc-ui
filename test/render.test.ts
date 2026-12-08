@@ -6,7 +6,8 @@ import type { Browser } from "playwright-core";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
 import { renderPageHtml } from "../src/blocks/index.ts";
-import type { PageDoc } from "../src/types.ts";
+import type { ArchDoc, PageDoc } from "../src/types.ts";
+import shop from "./fixtures/arch-shop.json";
 
 describe("render gate at 1280px and 390px", () => {
   let browser: Browser;
@@ -117,6 +118,13 @@ describe("render gate at 1280px and 390px", () => {
             },
             { doc, rows: COMPOSITE_EXAMPLE.rows, now: DEMO_NOW },
           );
+          await page.waitForFunction(() => {
+            const root = document.querySelector("cc-page")?.shadowRoot;
+            if (!root) return false;
+            return Array.from(root.querySelectorAll<HTMLElement>("[data-cc-arch-key]")).every(
+              (a) => a.getBoundingClientRect().width === 0 || a.dataset.archState === "ready",
+            );
+          });
           const audit = await auditRenderedPage(page, width, runtimeErrors);
           expect(audit.faults).toEqual([]);
           expect(audit.overflow).toBe(false);
@@ -250,6 +258,34 @@ describe("render gate at 1280px and 390px", () => {
     },
     30_000,
   );
+
+  test(
+    "renders arch-shop fixture in diagram and visual arch blocks at 1280px and 390px without overflow",
+    async () => {
+      const archDoc = shop as ArchDoc;
+      const doc: PageDoc = {
+        title: "Bookshop System Architecture",
+        blocks: [
+          { kind: "diagram", title: "Bookshop diagram", arch: archDoc },
+          { kind: "visual", title: "Bookshop visual", visual: "arch", source: JSON.stringify(archDoc) },
+        ],
+      };
+      const res = await shotDocument({
+        doc,
+        widths: [1280, 390],
+        browser,
+      });
+      expect(res.valid).toBe(true);
+      expect(res.audits).toHaveLength(2);
+      for (const audit of res.audits) {
+        expect(audit.faults).toEqual([]);
+        expect(audit.overflow).toBe(false);
+        expect(audit.scrollWidth).toBeLessThanOrEqual(audit.innerWidth + 1);
+      }
+      expect(res.passed).toBe(true);
+    },
+    20_000,
+  );
 });
 
 test("a headless page omits its title and keeps its summary and blocks", () => {
@@ -261,7 +297,7 @@ test("a headless page omits its title and keeps its summary and blocks", () => {
     groupTabs: new Map(),
     waitsIndex: new Map(),
     approvePicks: new Map(),
-    archSelected: new Map(),
+    archMounts: [],
     runSteps: new Map(),
     hasStepsLoader: false,
     hostedCards: null,

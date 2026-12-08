@@ -1,4 +1,5 @@
 import Ajv2020 from "ajv/dist/2020";
+import { validate as validateArch } from "./arch-map.js";
 import { PAGE_SCHEMA } from "./schema.ts";
 import type { PageDoc } from "./types.ts";
 
@@ -36,6 +37,11 @@ export function validatePageDoc(doc: unknown): ValidationResult {
       }
       if (b.recommended && !labels.includes(b.recommended)) {
         errors.push(`/blocks/${i}/recommended "${b.recommended}" is not one of the option labels`);
+      }
+    }
+    if (b.kind === "diagram" && b.arch) {
+      for (const problem of validateArch(b.arch)) {
+        errors.push(`/blocks/${i}/arch ${problem}`);
       }
     }
   }

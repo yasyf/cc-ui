@@ -5,11 +5,17 @@ import Ajv2020 from "ajv/dist/2020";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE } from "../src/examples.ts";
 import { PAGE_SCHEMA } from "../src/schema.ts";
 import { validatePageDoc } from "../src/validate.ts";
+import shop from "./fixtures/arch-shop.json";
 
-const distSchemaPath = resolve(import.meta.dir, "..", "dist", "page.schema.json");
+const distDir = resolve(import.meta.dir, "..", "dist");
+const distSchemaPath = resolve(distDir, "page.schema.json");
 const distSchema = JSON.parse(readFileSync(distSchemaPath, "utf8"));
 const distAjv = new Ajv2020({ allErrors: true, strict: false });
 const distValidate = distAjv.compile(distSchema);
+
+const srcArchSchema = JSON.parse(readFileSync(resolve(import.meta.dir, "..", "src", "arch-map.schema.json"), "utf8"));
+const distArchSchema = JSON.parse(readFileSync(resolve(distDir, "arch-map.schema.json"), "utf8"));
+const distArchValidate = distAjv.compile(distArchSchema);
 
 describe("page.schema.json", () => {
   test("dist/page.schema.json matches source schema", () => {
@@ -106,5 +112,59 @@ describe("page.schema.json", () => {
         ],
       }).valid,
     ).toBe(false);
+  });
+
+  test("dist/arch-map.schema.json matches source and validates arch-shop fixture standalone and inside diagram", () => {
+    expect(distArchSchema).toEqual(srcArchSchema);
+    expect(distArchValidate(shop)).toBe(true);
+
+    const pageDoc = {
+      title: "Bookshop Architecture",
+      blocks: [{ kind: "diagram", title: "Bookshop", arch: shop }],
+    };
+    expect(distValidate(pageDoc)).toBe(true);
+    expect(validatePageDoc(pageDoc).valid).toBe(true);
+  });
+
+  test("validates README diagram example and rejects semantically invalid arch blocks", () => {
+    const readme = readFileSync(resolve(import.meta.dir, "..", "README.md"), "utf8");
+    const match = readme.match(/### `diagram`[\s\S]*?```json\n([\s\S]*?)\n```/);
+    expect(match).not.toBeNull();
+    const readmeDiagramDoc = JSON.parse(match![1]!);
+    expect(distValidate(readmeDiagramDoc)).toBe(true);
+    expect(validatePageDoc(readmeDiagramDoc).valid).toBe(true);
+
+    const badArchDoc = {
+      title: "Invalid arch",
+      blocks: [
+        {
+          kind: "diagram",
+          arch: {
+            arch: 1,
+            name: "broken",
+            title: "Broken arch",
+            groups: [{ id: "proc", label: "Orphan process", kind: "process" }],
+            nodes: [{ id: "svc", kind: "service", name: "API", role: "Handles requests", group: "proc" }],
+          },
+        },
+      ],
+    };
+    expect(validatePageDoc(badArchDoc).valid).toBe(false);
+  });
+
+  test("dist ESM bundles are standalone with zero runtime imports and expected exports", () => {
+    const transpiler = new Bun.Transpiler({ loader: "js" });
+    const ccPage = transpiler.scan(readFileSync(resolve(distDir, "cc-page.js"), "utf8"));
+    const archMap = transpiler.scan(readFileSync(resolve(distDir, "arch-map.js"), "utf8"));
+    const systemMap = transpiler.scan(readFileSync(resolve(distDir, "system-map.js"), "utf8"));
+
+    expect(ccPage.imports).toEqual([]);
+    expect(ccPage.exports.sort()).toEqual(["CcPage", "defineCcPage"]);
+
+    expect(archMap.imports).toEqual([]);
+    expect(archMap.exports.sort()).toEqual(["mount", "project", "toMarkdown", "validate"]);
+
+    expect(systemMap.imports).toEqual([]);
+    expect(systemMap.exports.sort()).toEqual(["mount", "validate"]);
   });
 });

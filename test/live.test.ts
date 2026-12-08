@@ -4,7 +4,8 @@ import type { Browser } from "playwright-core";
 import { DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { buildCustomSrcdoc } from "../src/lib/custom.ts";
 import { launchChromium, startAssetServer } from "../src/shot.ts";
-import type { PageDoc } from "../src/types.ts";
+import type { ArchDoc, PageDoc } from "../src/types.ts";
+import shop from "./fixtures/arch-shop.json";
 
 describe("live updates, events, and sandboxed custom block", () => {
   let browser: Browser;
@@ -1130,6 +1131,100 @@ describe("live updates, events, and sandboxed custom block", () => {
         cardsFocusCount: 0,
         cardsEmpty: true,
       });
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "mounts arch-map inside shadow root for diagram and visual arch blocks, applies shadow CSS, and preserves state across updateRows",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const archDoc = shop as ArchDoc;
+      const doc: PageDoc = {
+        title: "Arch Shadow Mount Test",
+        blocks: [
+          { kind: "diagram", id: "arch-obj", title: "Object arch", arch: archDoc },
+          { kind: "diagram", id: "arch-src", title: "Source arch", format: "arch", source: JSON.stringify(archDoc) },
+          { kind: "visual", id: "arch-vis", title: "Visual arch", visual: "arch", source: JSON.stringify(archDoc) },
+        ],
+      };
+
+      await page.evaluate((d) => {
+        const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+        el.doc = d;
+      }, doc);
+
+      await page.waitForFunction(() => {
+        const root = document.querySelector("cc-page")?.shadowRoot;
+        if (!root) return false;
+        const hosts = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+        return hosts.length === 3 && hosts.every((h) => h.dataset.archState === "ready");
+      });
+
+      const mounted = await page.evaluate(() => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          doc: unknown;
+          updateRows: (scope: string, patch: unknown) => void;
+        };
+        const root = el.shadowRoot!;
+        const hosts = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+        const firstHost = hosts[0]!;
+        const firstArch = firstHost.querySelector<HTMLElement>(".arch")!;
+        const firstSmap = firstHost.querySelector<HTMLElement>(".smap")!;
+        const storyChip = firstHost.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[data-s="search-catches-up"]')!;
+        storyChip.click();
+
+        el.updateRows("all", {
+          tasks: [{ id: "t1", title: "Unrelated update", role: "Builder", state: "working" }],
+        });
+
+        return {
+          hostCount: hosts.length,
+          archCount: root.querySelectorAll(".arch").length,
+          smapCount: root.querySelectorAll(".smap").length,
+          keyCount: root.querySelectorAll(".arch-key").length,
+          legacyCount: root.querySelectorAll(".cc-arch-wrap, [data-arch-node]").length,
+          archCssInShadow: Boolean(root.getElementById("arch-css")),
+          smapCssInShadow: Boolean(root.getElementById("smap-css")),
+          archCssInHead: Boolean(document.getElementById("arch-css")),
+          smapCssInHead: Boolean(document.getElementById("smap-css")),
+          archDisplay: getComputedStyle(firstArch).display,
+          archBorderStyle: getComputedStyle(firstArch).borderTopStyle,
+          smapDisplay: getComputedStyle(firstSmap).display,
+          preservedNode: firstHost.querySelector(".arch") === firstArch,
+          storyStillPressed: firstHost.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[data-s="search-catches-up"]')?.getAttribute("aria-pressed"),
+          archStateAfterPatch: firstHost.dataset.archState,
+        };
+      });
+
+      expect(mounted.hostCount).toBe(3);
+      expect(mounted.archCount).toBe(3);
+      expect(mounted.smapCount).toBe(3);
+      expect(mounted.keyCount).toBe(3);
+      expect(mounted.legacyCount).toBe(0);
+      expect(mounted.archCssInShadow).toBe(true);
+      expect(mounted.smapCssInShadow).toBe(true);
+      expect(mounted.archCssInHead).toBe(false);
+      expect(mounted.smapCssInHead).toBe(false);
+      expect(mounted.archDisplay).toBe("grid");
+      expect(mounted.archBorderStyle).toBe("solid");
+      expect(mounted.smapDisplay).toBe("grid");
+      expect(mounted.preservedNode).toBe(true);
+      expect(mounted.storyStillPressed).toBe("true");
+      expect(mounted.archStateAfterPatch).toBe("ready");
+
+      const afterClear = await page.evaluate(() => {
+        const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+        el.doc = null;
+        return el.shadowRoot!.querySelectorAll("[data-cc-arch-key], .arch").length;
+      });
+      expect(afterClear).toBe(0);
+
       await context.close();
     },
     20_000,

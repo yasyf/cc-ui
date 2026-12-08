@@ -93,7 +93,7 @@ export async function launchChromium(): Promise<Browser> {
   return chromium.launch({
     executablePath: findChrome(),
     headless: true,
-    args: ["--disable-gpu", "--no-first-run"],
+    args: ["--disable-gpu", "--no-first-run", "--no-sandbox"],
   });
 }
 
@@ -250,7 +250,9 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
         const el = document.querySelector<HTMLElement>("cc-page");
         if (!el || el.dataset.ccState !== "ready" || !el.shadowRoot) return false;
         const frames = Array.from(el.shadowRoot.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"));
-        return frames.every((f) => f.dataset.kitState === "ready" || f.dataset.kitState === "failed");
+        if (!frames.every((f) => f.dataset.kitState === "ready" || f.dataset.kitState === "failed")) return false;
+        const arches = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+        return arches.every((a) => a.getBoundingClientRect().width === 0 || a.dataset.archState === "ready");
       });
       await page.evaluate(() => document.fonts.ready);
 

@@ -1,3 +1,16 @@
+import type { ArchDoc } from "./arch-map.js";
+
+export type {
+  ArchDoc,
+  ArchEdge,
+  ArchGroup,
+  ArchHandle,
+  ArchNode,
+  ArchNote,
+  ArchStep,
+  ArchView,
+} from "./arch-map.js";
+
 export type Tone = "plain" | "good" | "warn" | "bad";
 export type Scope = `ask:${string}` | `lane:${string}` | `priority:${string}` | "all";
 export type StatusState = "working" | "waiting" | "blocked" | "failed" | "done";
@@ -8,42 +21,6 @@ export interface Glance {
   changed?: string;
   next: string;
   why?: string;
-}
-
-export interface ArchNode {
-  id: string;
-  name: string;
-  role: string;
-  kind: "actor" | "app" | "service" | "worker" | "store" | "log" | "external" | "artifact" | "doc";
-  shape?: string;
-  status?: "live" | "planned" | "retired";
-  medium?: "memory" | "disk" | "bucket" | "keys" | "pages";
-  tag?: string;
-  holds?: string;
-  group?: string;
-  nodes?: ArchNode[];
-}
-
-export interface ArchGroup {
-  id: string;
-  name: string;
-  kind?: "zone" | "machine" | "process";
-}
-
-export interface ArchEdge {
-  from: string;
-  to: string;
-  kind?: "sync" | "async" | "copy" | "control";
-  label?: string;
-}
-
-export interface ArchDoc {
-  arch: 1;
-  name?: string;
-  title?: string;
-  groups?: ArchGroup[];
-  nodes: ArchNode[];
-  edges?: ArchEdge[];
 }
 
 export interface BlockBase {

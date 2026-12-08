@@ -8,6 +8,7 @@ import type {
   ScopeRows,
   VisualRenderer,
 } from "./types.ts";
+import { mount as mountArch, type ArchHandle } from "./arch-map.js";
 import { hashKey, patch, safeHref } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
@@ -15,10 +16,18 @@ import {
   blockKeyOf,
   renderPageHtml,
   resolveRows,
+  type ArchMountSlot,
   type HostedCardSlot,
   type LoadedRunSteps,
   type RenderState,
 } from "./blocks/index.ts";
+
+interface ArchMountEntry {
+  host: HTMLElement;
+  handle: ArchHandle;
+  digest: string;
+  ready: boolean;
+}
 
 interface CustomFrameEntry {
   iframe: HTMLIFrameElement;
@@ -47,7 +56,7 @@ export class CcPage extends HTMLElement {
   #groupTabs = new Map<string, number>();
   #waitsIndex = new Map<string, number>();
   #approvePicks = new Map<string, Set<string>>();
-  #archSelected = new Map<string, string>();
+  #archMounts = new Map<string, ArchMountEntry>();
   #runSteps = new Map<string, LoadedRunSteps>();
   #stepLoadTokens = new Map<string, number>();
   #frames = new Map<string, CustomFrameEntry>();
@@ -87,6 +96,7 @@ export class CcPage extends HTMLElement {
 
   disconnectedCallback(): void {
     window.removeEventListener("message", this.#onMessage);
+    this.#clearArchMounts();
   }
 
   get doc(): PageDoc | null {
@@ -179,6 +189,7 @@ export class CcPage extends HTMLElement {
 
   #render(): void {
     if (!this.#doc) {
+      this.#clearArchMounts();
       this.#clearCardHosts();
       this.#mount.replaceChildren();
       this.dataset.ccState = "empty";
@@ -186,6 +197,7 @@ export class CcPage extends HTMLElement {
     }
     this.dataset.ccState = "drawing";
     const hostedCards: HostedCardSlot[] | null = this.#cardRenderer ? [] : null;
+    const archMounts: ArchMountSlot[] = [];
     const state: RenderState = {
       rows: this.#rows,
       now: this.#now ?? Date.now(),
@@ -193,7 +205,7 @@ export class CcPage extends HTMLElement {
       groupTabs: this.#groupTabs,
       waitsIndex: this.#waitsIndex,
       approvePicks: this.#approvePicks,
-      archSelected: this.#archSelected,
+      archMounts,
       runSteps: this.#runSteps,
       hasStepsLoader: this.#loadSteps !== null,
       hostedCards,
@@ -202,9 +214,50 @@ export class CcPage extends HTMLElement {
     const html = renderPageHtml(this.#doc, state);
     patch(this.#mount, html);
     this.#syncCardHosts(hostedCards);
+    this.#syncArchMounts(archMounts);
     this.#syncCustomFrames();
     if (this.#visualRenderer) this.#applyVisualRenderer();
     this.dataset.ccState = "ready";
+  }
+
+  #clearArchMounts(): void {
+    for (const entry of this.#archMounts.values()) entry.handle.destroy();
+    this.#archMounts.clear();
+  }
+
+  #syncArchMounts(slots: ArchMountSlot[]): void {
+    const active = new Set(slots.map((s) => s.key));
+    for (const [key, entry] of this.#archMounts) {
+      if (!active.has(key)) {
+        entry.handle.destroy();
+        this.#archMounts.delete(key);
+      }
+    }
+    for (const { key, doc } of slots) {
+      const host = this.#root.querySelector<HTMLElement>(`[data-cc-arch-key="${CSS.escape(key)}"]`);
+      if (!host) continue;
+      const digest = JSON.stringify(doc);
+      const existing = this.#archMounts.get(key);
+      if (existing && existing.host === host) {
+        host.dataset.archState = existing.ready ? "ready" : "loading";
+        if (existing.digest !== digest) {
+          existing.digest = digest;
+          existing.handle.update(doc);
+        }
+        continue;
+      }
+      if (existing) existing.handle.destroy();
+      host.dataset.archState = "loading";
+      const handle = mountArch(host, doc);
+      const entry: ArchMountEntry = { host, handle, digest, ready: false };
+      this.#archMounts.set(key, entry);
+      void handle.ready.then(() => {
+        if (this.#archMounts.get(key)?.handle === handle) {
+          entry.ready = true;
+          host.dataset.archState = "ready";
+        }
+      });
+    }
   }
 
   #clearCardHosts(): void {
@@ -413,16 +466,6 @@ export class CcPage extends HTMLElement {
     if (moreStepsBtn?.dataset.ccMoreSteps && moreStepsBtn.dataset.after != null) {
       this.#requestRunSteps(moreStepsBtn.dataset.ccMoreSteps, Number(moreStepsBtn.dataset.after));
       return;
-    }
-
-    const archNode = target.closest<Element>("[data-arch-node]");
-    if (archNode) {
-      const vis = archNode.closest<HTMLElement>("[data-cc-visual-key]");
-      const nodeId = archNode.getAttribute("data-arch-node");
-      if (vis?.dataset.ccVisualKey && nodeId) {
-        this.#archSelected.set(vis.dataset.ccVisualKey, nodeId);
-        this.#render();
-      }
     }
   }
 
