@@ -1,0 +1,550 @@
+import type {
+  CompletionChunk,
+  CustomBlock,
+  PageDoc,
+  RowsMap,
+  RunStepsLoader,
+  ScopeRows,
+  VisualRenderer,
+} from "./types.ts";
+import { hashKey, patch, safeHref } from "./lib/dom.ts";
+import { buildCustomSrcdoc } from "./lib/custom.ts";
+import { STYLES } from "./lib/styles.ts";
+import { blockKeyOf, renderPageHtml, resolveRows, type LoadedRunSteps, type RenderState } from "./blocks/index.ts";
+
+interface CustomFrameEntry {
+  iframe: HTMLIFrameElement;
+  block: CustomBlock;
+  key: string;
+  digest: string;
+  ready: boolean;
+}
+
+export class CcPage extends HTMLElement {
+  #root: ShadowRoot;
+  #mount: HTMLDivElement;
+  #doc: PageDoc | null = null;
+  #rows: RowsMap = {};
+  #now: number | null = null;
+  #visualRenderer: VisualRenderer | null = null;
+  #loadSteps: RunStepsLoader | null = null;
+  #storySteps = new Map<string, number>();
+  #groupTabs = new Map<string, number>();
+  #waitsIndex = new Map<string, number>();
+  #approvePicks = new Map<string, Set<string>>();
+  #archSelected = new Map<string, string>();
+  #runSteps = new Map<string, LoadedRunSteps>();
+  #stepLoadTokens = new Map<string, number>();
+  #frames = new Map<string, CustomFrameEntry>();
+  #pendingModels = new Map<string, string>();
+  #onMessage: (event: MessageEvent) => void;
+
+  constructor() {
+    super();
+    this.#root = this.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = STYLES;
+    this.#mount = document.createElement("div");
+    this.#mount.className = "cc-mount";
+    this.#root.append(style, this.#mount);
+
+    this.#root.addEventListener("click", (e) => this.#handleClick(e));
+    this.#root.addEventListener("change", (e) => this.#handleChange(e));
+    this.#root.addEventListener("input", (e) => this.#handleInput(e));
+    this.#root.addEventListener("submit", (e) => this.#handleSubmit(e));
+    this.#root.addEventListener("toggle", (e) => this.#handleToggle(e), true);
+    this.addEventListener("keydown", (e) => this.#handleKeydown(e));
+
+    this.#onMessage = (event: MessageEvent) => this.#handleMessage(event);
+  }
+
+  connectedCallback(): void {
+    window.addEventListener("message", this.#onMessage);
+    if (this.#doc) this.#render();
+  }
+
+  disconnectedCallback(): void {
+    window.removeEventListener("message", this.#onMessage);
+  }
+
+  get doc(): PageDoc | null {
+    return this.#doc;
+  }
+
+  set doc(value: PageDoc | null) {
+    this.#doc = value;
+    this.#render();
+  }
+
+  get rows(): RowsMap {
+    return this.#rows;
+  }
+
+  set rows(value: RowsMap) {
+    this.#rows = { ...value };
+    this.#render();
+  }
+
+  get now(): number | null {
+    return this.#now;
+  }
+
+  set now(value: number | null) {
+    this.#now = value;
+    if (this.#doc) this.#render();
+  }
+
+  get visualRenderer(): VisualRenderer | null {
+    return this.#visualRenderer;
+  }
+
+  set visualRenderer(fn: VisualRenderer | null) {
+    this.#visualRenderer = fn;
+    if (this.#doc) this.#render();
+  }
+
+  get loadSteps(): RunStepsLoader | null {
+    return this.#loadSteps;
+  }
+
+  set loadSteps(fn: RunStepsLoader | null) {
+    this.#loadSteps = fn;
+    this.#runSteps.clear();
+    this.#stepLoadTokens.clear();
+    if (this.#doc) this.#render();
+  }
+
+  updateRows(scopeOrMap: string | RowsMap, patchRows?: ScopeRows): void {
+    if (typeof scopeOrMap === "string") {
+      this.#rows = {
+        ...this.#rows,
+        [scopeOrMap]: { ...(this.#rows[scopeOrMap] ?? {}), ...(patchRows ?? {}) },
+      };
+    } else {
+      const next: RowsMap = { ...this.#rows };
+      for (const [scope, data] of Object.entries(scopeOrMap)) {
+        next[scope] = { ...(next[scope] ?? {}), ...data };
+      }
+      this.#rows = next;
+    }
+    this.#render();
+  }
+
+  completeResponse(requestId: string, chunk: CompletionChunk): void {
+    const frameId = this.#pendingModels.get(requestId);
+    if (!frameId) return;
+    if (chunk.done || chunk.error) this.#pendingModels.delete(requestId);
+    const entry = this.#frames.get(frameId);
+    entry?.iframe.contentWindow?.postMessage(
+      { type: "cc-ui:completion", requestId, delta: chunk.delta, done: chunk.done, error: chunk.error },
+      "*",
+    );
+  }
+
+  #emit(name: string, detail: Record<string, unknown>): void {
+    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
+  }
+
+  #render(): void {
+    if (!this.#doc) {
+      this.#mount.replaceChildren();
+      this.dataset.ccState = "empty";
+      return;
+    }
+    this.dataset.ccState = "drawing";
+    const state: RenderState = {
+      rows: this.#rows,
+      now: this.#now ?? Date.now(),
+      storySteps: this.#storySteps,
+      groupTabs: this.#groupTabs,
+      waitsIndex: this.#waitsIndex,
+      approvePicks: this.#approvePicks,
+      archSelected: this.#archSelected,
+      runSteps: this.#runSteps,
+      hasStepsLoader: this.#loadSteps !== null,
+    };
+    const html = renderPageHtml(this.#doc, state);
+    patch(this.#mount, html);
+    this.#syncCustomFrames();
+    if (this.#visualRenderer) this.#applyVisualRenderer();
+    this.dataset.ccState = "ready";
+  }
+
+  #applyVisualRenderer(): void {
+    const renderer = this.#visualRenderer;
+    if (!renderer || !this.#doc) return;
+    for (let i = 0; i < this.#doc.blocks.length; i++) {
+      const b = this.#doc.blocks[i]!;
+      if (b.kind !== "visual") continue;
+      const key = blockKeyOf(b, i);
+      const fig = this.#root.querySelector<HTMLElement>(`[data-cc-visual-key="${CSS.escape(key)}"]`);
+      if (fig) void renderer(fig, b.visual, b.source);
+    }
+  }
+
+  #syncCustomFrames(): void {
+    if (!this.#doc) return;
+    const customBlocks = new Map<string, CustomBlock>();
+    for (let i = 0; i < this.#doc.blocks.length; i++) {
+      const b = this.#doc.blocks[i]!;
+      if (b.kind === "custom") customBlocks.set(blockKeyOf(b, i), b);
+    }
+
+    for (const [key] of this.#frames) {
+      if (!customBlocks.has(key)) this.#frames.delete(key);
+    }
+
+    for (const [key, block] of customBlocks) {
+      const iframe = this.#root.querySelector<HTMLIFrameElement>(`iframe[data-cc-frame="${CSS.escape(key)}"]`);
+      if (!iframe) continue;
+      const digest = hashKey(`${block.html ?? ""}\n${block.css ?? ""}\n${block.code ?? ""}`);
+      const existing = this.#frames.get(key);
+      if (!existing || existing.iframe !== iframe || existing.digest !== digest) {
+        const entry: CustomFrameEntry = { iframe, block, key, digest, ready: false };
+        this.#frames.set(key, entry);
+        iframe.dataset.kitState = "loading";
+        iframe.srcdoc = buildCustomSrcdoc(key, block);
+      } else {
+        existing.block = block;
+        if (existing.ready) this.#pushRowsToFrame(existing);
+      }
+    }
+  }
+
+  #pushRowsToFrame(entry: CustomFrameEntry): void {
+    const scope = entry.block.scope ?? "all";
+    const rows = resolveRows(this.#rows, entry.block.scope, entry.block.id);
+    entry.iframe.contentWindow?.postMessage(
+      { type: "cc-ui:rows", scope, rows, now: this.#now ?? Date.now() },
+      "*",
+    );
+  }
+
+  #handleMessage(event: MessageEvent): void {
+    if (!event.data || typeof event.data !== "object") return;
+    const msg = event.data as Record<string, unknown>;
+    const frameId = typeof msg.id === "string" ? msg.id : "";
+    const entry = this.#frames.get(frameId);
+    if (!entry || event.source !== entry.iframe.contentWindow) return;
+
+    switch (msg.type) {
+      case "cc-ui:ready":
+        entry.ready = true;
+        this.#pushRowsToFrame(entry);
+        break;
+      case "cc-ui:height":
+        if (typeof msg.height === "number" && msg.height > 0) {
+          const minH = Number(entry.block.height) || 80;
+          entry.iframe.style.height = `${Math.max(minH, Math.min(2400, Math.ceil(msg.height)))}px`;
+        }
+        break;
+      case "cc-ui:state":
+        if (typeof msg.state === "string") entry.iframe.dataset.kitState = msg.state;
+        if (typeof msg.error === "string") entry.iframe.dataset.kitError = msg.error;
+        if (typeof msg.overflow === "boolean") entry.iframe.dataset.kitOverflow = String(msg.overflow);
+        if (typeof msg.height === "number" && msg.height > 0) {
+          const minH = Number(entry.block.height) || 80;
+          entry.iframe.style.height = `${Math.max(minH, Math.min(2400, Math.ceil(msg.height)))}px`;
+        }
+        break;
+      case "cc-ui:error":
+        if (typeof msg.message === "string") {
+          entry.iframe.dataset.kitError = entry.iframe.dataset.kitError
+            ? `${entry.iframe.dataset.kitError}; ${msg.message}`
+            : msg.message;
+        }
+        break;
+      case "cc-ui:answer":
+        if (typeof msg.card === "string" && typeof msg.label === "string") {
+          this.#emit("cc-answer", { card: msg.card, label: msg.label, fromCustom: true });
+        }
+        break;
+      case "cc-ui:answers":
+        if (Array.isArray(msg.picks) && msg.picks.length) {
+          this.#emit("cc-answers", { picks: msg.picks, fromCustom: true });
+        }
+        break;
+      case "cc-ui:ask":
+        if (typeof msg.text === "string" && msg.text.trim()) {
+          this.#emit("cc-ask", { text: msg.text, about: msg.about, fromCustom: true });
+        }
+        break;
+      case "cc-ui:open":
+        if (typeof msg.route === "string") {
+          const safe = safeHref(msg.route);
+          if (safe) this.#emit("cc-open", { route: safe, fromCustom: true });
+        }
+        break;
+      case "cc-ui:model":
+        if (typeof msg.requestId === "string" && Array.isArray(msg.messages)) {
+          this.#pendingModels.set(msg.requestId, frameId);
+          this.#emit("cc-model", { id: msg.requestId, messages: msg.messages, fromCustom: true });
+        }
+        break;
+    }
+  }
+
+  #handleClick(event: Event): void {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+
+    const openEl = target.closest<HTMLElement>("[data-cc-open]");
+    if (openEl?.dataset.ccOpen) {
+      event.preventDefault();
+      this.#emit("cc-open", { route: openEl.dataset.ccOpen });
+      return;
+    }
+
+    const answerBtn = target.closest<HTMLButtonElement>("[data-cc-answer]");
+    if (answerBtn && !answerBtn.disabled && answerBtn.dataset.ccAnswer && answerBtn.dataset.ccLabel) {
+      this.#emit("cc-answer", {
+        card: answerBtn.dataset.ccAnswer,
+        label: answerBtn.dataset.ccLabel,
+        ...(answerBtn.dataset.ccHead ? { head: answerBtn.dataset.ccHead } : {}),
+      });
+      return;
+    }
+
+    const batchBtn = target.closest<HTMLButtonElement>("[data-cc-batch]");
+    if (batchBtn && !batchBtn.disabled && batchBtn.dataset.ccBatch) {
+      const blockKey = batchBtn.dataset.ccBatch;
+      const checked = Array.from(
+        this.#root.querySelectorAll<HTMLInputElement>(`input[data-cc-pick="${CSS.escape(blockKey)}"]:checked:not(:disabled)`),
+      );
+      const picks = checked
+        .map((el) => ({ card: el.dataset.ccCard ?? "", label: el.dataset.ccLabel ?? "Approve" }))
+        .filter((p) => p.card);
+      if (picks.length) this.#emit("cc-answers", { picks });
+      return;
+    }
+
+    const stepBtn = target.closest<HTMLButtonElement>("[data-cc-step]");
+    if (stepBtn?.dataset.ccStep && stepBtn.dataset.index != null) {
+      this.#storySteps.set(stepBtn.dataset.ccStep, Number(stepBtn.dataset.index));
+      this.#render();
+      return;
+    }
+
+    const tabBtn = target.closest<HTMLButtonElement>("[data-cc-tab]");
+    if (tabBtn?.dataset.ccTab && tabBtn.dataset.index != null) {
+      this.#groupTabs.set(tabBtn.dataset.ccTab, Number(tabBtn.dataset.index));
+      this.#render();
+      return;
+    }
+
+    const waitBtn = target.closest<HTMLButtonElement>("[data-cc-wait]");
+    if (waitBtn && !waitBtn.disabled && waitBtn.dataset.ccWait && waitBtn.dataset.index != null) {
+      this.#waitsIndex.set(waitBtn.dataset.ccWait, Number(waitBtn.dataset.index));
+      this.#render();
+      return;
+    }
+
+    const moreStepsBtn = target.closest<HTMLButtonElement>("[data-cc-more-steps]");
+    if (moreStepsBtn?.dataset.ccMoreSteps && moreStepsBtn.dataset.after != null) {
+      this.#requestRunSteps(moreStepsBtn.dataset.ccMoreSteps, Number(moreStepsBtn.dataset.after));
+      return;
+    }
+
+    const archNode = target.closest<Element>("[data-arch-node]");
+    if (archNode) {
+      const vis = archNode.closest<HTMLElement>("[data-cc-visual-key]");
+      const nodeId = archNode.getAttribute("data-arch-node");
+      if (vis?.dataset.ccVisualKey && nodeId) {
+        this.#archSelected.set(vis.dataset.ccVisualKey, nodeId);
+        this.#render();
+      }
+    }
+  }
+
+  #handleChange(event: Event): void {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
+
+    if (target instanceof HTMLInputElement && target.dataset.ccPick) {
+      const blockKey = target.dataset.ccPick;
+      const allBoxes = Array.from(
+        this.#root.querySelectorAll<HTMLInputElement>(`input[data-cc-pick="${CSS.escape(blockKey)}"]`),
+      );
+      const picked = new Set<string>();
+      for (const box of allBoxes) {
+        if (box.checked && box.dataset.ccCard) picked.add(box.dataset.ccCard);
+      }
+      this.#approvePicks.set(blockKey, picked);
+      const btn = this.#root.querySelector<HTMLButtonElement>(`button[data-cc-batch="${CSS.escape(blockKey)}"]`);
+      if (btn) {
+        btn.disabled = picked.size === 0;
+        btn.textContent = picked.size === allBoxes.length && picked.size > 1 ? `Approve all ${picked.size}` : `Approve ${picked.size}`;
+      }
+      return;
+    }
+
+    if (target.name) {
+      const block = target.closest<HTMLElement>("[data-cc-block]");
+      this.#emit("cc-input", { name: target.name, value: target.value, blockId: block?.dataset.key });
+    }
+  }
+
+  #handleInput(event: Event): void {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) || target.dataset.ccPick || !target.name) {
+      return;
+    }
+    const block = target.closest<HTMLElement>("[data-cc-block]");
+    this.#emit("cc-input", { name: target.name, value: target.value, blockId: block?.dataset.key });
+  }
+
+  #handleToggle(event: Event): void {
+    const target = event.target;
+    if (!(target instanceof HTMLDetailsElement)) return;
+    const runId = target.dataset.ccStepsRun;
+    if (target.open && runId && target.dataset.ccStepsLoaded === "0") {
+      this.#requestRunSteps(runId);
+    }
+  }
+
+  #requestRunSteps(runId: string, after?: number): void {
+    const existing = this.#runSteps.get(runId);
+    if (after == null && existing && (existing.status === "loading" || existing.status === "loaded")) {
+      return;
+    }
+    this.#emit("cc-load-steps", after == null ? { runId } : { runId, after });
+    const loader = this.#loadSteps;
+    if (!loader) return;
+    const priorSteps = after != null && existing ? existing.steps : [];
+    const token = (this.#stepLoadTokens.get(runId) ?? 0) + 1;
+    this.#stepLoadTokens.set(runId, token);
+    this.#runSteps.set(runId, { status: "loading", steps: priorSteps });
+    this.#render();
+    void Promise.resolve()
+      .then(() => loader(runId, after))
+      .then((res) => {
+        if (this.#stepLoadTokens.get(runId) !== token) return;
+        const page = Array.isArray(res) ? { steps: res } : res;
+        this.#runSteps.set(runId, {
+          status: "loaded",
+          steps: [...priorSteps, ...page.steps],
+          next: page.next,
+        });
+        this.#render();
+      })
+      .catch((err: unknown) => {
+        if (this.#stepLoadTokens.get(runId) !== token) return;
+        const message = err instanceof Error ? err.message : String(err);
+        this.#runSteps.set(runId, { status: "error", steps: priorSteps, error: message });
+        this.#render();
+      });
+  }
+
+  #handleSubmit(event: Event): void {
+    const target = event.target;
+    if (!(target instanceof HTMLFormElement)) return;
+    event.preventDefault();
+    const input = target.querySelector<HTMLInputElement | HTMLTextAreaElement>("textarea, input[type='text']");
+    const text = input?.value.trim() ?? "";
+    if (!text) return;
+    this.#emit("cc-ask", { text, about: target.dataset.ccAsk });
+    if (input) input.value = "";
+  }
+
+  #handleKeydown(event: KeyboardEvent): void {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const path = event.composedPath();
+    if (path.some((n) => n instanceof HTMLInputElement || n instanceof HTMLTextAreaElement || n instanceof HTMLSelectElement)) {
+      return;
+    }
+
+    if (event.key === "j" || event.key === "ArrowRight") {
+      const waits = this.#root.querySelector<HTMLElement>("[data-cc-waits-key]");
+      if (waits?.dataset.ccWaitsKey) {
+        const key = waits.dataset.ccWaitsKey;
+        const len = Number(waits.dataset.ccWaitsLen ?? 0);
+        const cur = this.#waitsIndex.get(key) ?? 0;
+        if (cur < len - 1) {
+          event.preventDefault();
+          this.#waitsIndex.set(key, cur + 1);
+          this.#render();
+        }
+        return;
+      }
+      const story = this.#root.querySelector<HTMLElement>("[data-cc-story-key]");
+      if (story?.dataset.ccStoryKey) {
+        const key = story.dataset.ccStoryKey;
+        const len = Number(story.dataset.ccStoryLen ?? 0);
+        const cur = this.#storySteps.get(key) ?? 0;
+        if (cur < len - 1) {
+          event.preventDefault();
+          this.#storySteps.set(key, cur + 1);
+          this.#render();
+        }
+      }
+      return;
+    }
+
+    if (event.key === "k" || event.key === "ArrowLeft") {
+      const waits = this.#root.querySelector<HTMLElement>("[data-cc-waits-key]");
+      if (waits?.dataset.ccWaitsKey) {
+        const key = waits.dataset.ccWaitsKey;
+        const cur = this.#waitsIndex.get(key) ?? 0;
+        if (cur > 0) {
+          event.preventDefault();
+          this.#waitsIndex.set(key, cur - 1);
+          this.#render();
+        }
+        return;
+      }
+      const story = this.#root.querySelector<HTMLElement>("[data-cc-story-key]");
+      if (story?.dataset.ccStoryKey) {
+        const key = story.dataset.ccStoryKey;
+        const cur = this.#storySteps.get(key) ?? 0;
+        if (cur > 0) {
+          event.preventDefault();
+          this.#storySteps.set(key, cur - 1);
+          this.#render();
+        }
+      }
+      return;
+    }
+
+    if (event.key === "[" || event.key === "]") {
+      const grp = this.#root.querySelector<HTMLElement>("[data-cc-group-key]");
+      if (grp?.dataset.ccGroupKey) {
+        const key = grp.dataset.ccGroupKey;
+        const len = Number(grp.dataset.ccGroupLen ?? 0);
+        if (len > 1) {
+          event.preventDefault();
+          const cur = this.#groupTabs.get(key) ?? 0;
+          const next = (cur + (event.key === "]" ? 1 : -1) + len) % len;
+          this.#groupTabs.set(key, next);
+          this.#render();
+        }
+      }
+      return;
+    }
+
+    if (/^[1-9]$/.test(event.key)) {
+      const btn = this.#root.querySelector<HTMLButtonElement>(`button[data-key-idx="${event.key}"]:not(:disabled)`);
+      if (btn) {
+        event.preventDefault();
+        btn.click();
+      }
+      return;
+    }
+
+    if (event.key === "a" || event.key === "h") {
+      const lbl = event.key === "a" ? "Approve" : "Hold";
+      const btn = this.#root.querySelector<HTMLButtonElement>(`button[data-cc-answer][data-cc-label="${lbl}"]:not(:disabled)`);
+      if (btn) {
+        event.preventDefault();
+        btn.click();
+      }
+    }
+  }
+}
+
+export function defineCcPage(tag = "cc-page"): void {
+  if (typeof customElements !== "undefined" && !customElements.get(tag)) {
+    customElements.define(tag, CcPage);
+  }
+}
+
+defineCcPage();

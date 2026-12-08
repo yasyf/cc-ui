@@ -1,0 +1,592 @@
+export type Tone = "plain" | "good" | "warn" | "bad";
+export type Scope = `ask:${string}` | `lane:${string}` | `priority:${string}` | "all";
+export type StatusState = "working" | "waiting" | "blocked" | "failed" | "done";
+
+export interface Glance {
+  tone: Tone;
+  status: string;
+  changed?: string;
+  next: string;
+  why?: string;
+}
+
+export interface ArchNode {
+  id: string;
+  name: string;
+  role: string;
+  kind: "actor" | "app" | "service" | "worker" | "store" | "log" | "external" | "artifact" | "doc";
+  shape?: string;
+  status?: "live" | "planned" | "retired";
+  medium?: "memory" | "disk" | "bucket" | "keys" | "pages";
+  tag?: string;
+  holds?: string;
+  group?: string;
+  nodes?: ArchNode[];
+}
+
+export interface ArchGroup {
+  id: string;
+  name: string;
+  kind?: "zone" | "machine" | "process";
+}
+
+export interface ArchEdge {
+  from: string;
+  to: string;
+  kind?: "sync" | "async" | "copy" | "control";
+  label?: string;
+}
+
+export interface ArchDoc {
+  arch: 1;
+  name?: string;
+  title?: string;
+  groups?: ArchGroup[];
+  nodes: ArchNode[];
+  edges?: ArchEdge[];
+}
+
+export interface BlockBase {
+  id?: string;
+  title?: string;
+  text?: string;
+  fold?: boolean;
+  group?: string;
+}
+
+export interface TextBlock extends BlockBase {
+  kind: "text";
+  text: string;
+}
+
+export interface StoryBeat {
+  label: string;
+  text: string;
+}
+
+export interface StoryBeatsBlock extends BlockBase {
+  kind: "story";
+  beats: StoryBeat[];
+}
+
+export interface StoryDocBlock extends BlockBase {
+  kind: "story";
+  happened: string;
+  matters: string;
+  rulings?: string[];
+}
+
+export type StoryBlock = StoryBeatsBlock | StoryDocBlock;
+
+export interface CalloutBlock extends BlockBase {
+  kind: "callout";
+  text: string;
+  tone?: Tone;
+}
+
+export interface RiskBlock extends BlockBase {
+  kind: "risk";
+  text: string;
+  tone?: "warn" | "bad";
+}
+
+export interface CompareOption {
+  title: string;
+  consequence?: string;
+  points?: string[];
+  code?: string;
+  language?: string;
+  recommended?: boolean;
+}
+
+export interface CompareBlock extends BlockBase {
+  kind: "compare";
+  options: CompareOption[];
+}
+
+export interface BeforeAfterBlock extends BlockBase {
+  kind: "before_after";
+  before: string;
+  after: string;
+}
+
+export interface TableBlock extends BlockBase {
+  kind: "table";
+  columns: string[];
+  rows: string[][];
+}
+
+export interface DocOption {
+  label: string;
+  detail?: string;
+  cost?: string;
+}
+
+export interface OptionsBlock extends BlockBase {
+  kind: "options";
+  options: DocOption[];
+  recommended?: string;
+  card?: string;
+}
+
+export interface StatusBlock extends BlockBase {
+  kind: "status";
+  state: StatusState;
+  text: string;
+}
+
+export interface ChangeBlock extends BlockBase {
+  kind: "change";
+  change: string;
+}
+
+export interface VisualBlock extends BlockBase {
+  kind: "visual";
+  visual: string;
+  source: string;
+  caption?: string;
+}
+
+export interface DiagramBlock extends BlockBase {
+  kind: "diagram";
+  arch?: ArchDoc;
+  diagram?: string;
+  source?: string;
+  format?: "arch" | "mermaid" | "dot";
+  caption?: string;
+}
+
+export interface GraphBlock extends BlockBase {
+  kind: "graph";
+  source: string;
+  format?: "mermaid" | "dot";
+  caption?: string;
+}
+
+export interface ChartDatum {
+  x: string | number;
+  y: number;
+  series?: string;
+}
+
+export interface ChartBlock extends BlockBase {
+  kind: "chart";
+  spec?: Record<string, unknown>;
+  chartType?: "bar" | "line" | "area";
+  data?: ChartDatum[];
+  xLabel?: string;
+  yLabel?: string;
+  caption?: string;
+}
+
+export interface CodeBlock extends BlockBase {
+  kind: "code";
+  source: string;
+  language?: string;
+  caption?: string;
+}
+
+export interface DiffLine {
+  kind: "add" | "del" | "ctx";
+  old?: number | null;
+  new?: number | null;
+  text: string;
+}
+
+export interface DiffHunk {
+  new: number;
+  section?: string;
+  why?: string;
+  lines: DiffLine[];
+}
+
+export interface DiffComment {
+  id: string;
+  path: string;
+  line?: number | null;
+  side?: "LEFT" | "RIGHT";
+  author: string;
+  body: string;
+  bot?: boolean;
+  his?: boolean;
+  url?: string;
+  reply_to?: string;
+}
+
+export interface DiffFile {
+  path: string;
+  status?: "added" | "removed" | "renamed" | "modified" | "changed" | "copied";
+  was?: string;
+  added: number;
+  removed: number;
+  url?: string;
+  hunks?: DiffHunk[];
+}
+
+export interface DiffBlock extends BlockBase {
+  kind: "diff";
+  scope?: Scope;
+  items?: string[];
+  files?: DiffFile[];
+  comments?: DiffComment[];
+}
+
+export interface TasksBlock extends BlockBase {
+  kind: "tasks";
+  scope?: Scope;
+  items?: string[];
+  groupByRole?: boolean;
+}
+
+export interface WaitsBlock extends BlockBase {
+  kind: "waits";
+  scope?: Scope;
+  items?: string[];
+  questions?: string[];
+  prs?: string[];
+}
+
+export interface ApproveBlock extends BlockBase {
+  kind: "approve";
+  scope?: Scope;
+  items?: string[];
+  prs?: string[];
+}
+
+export interface CardsBlock extends BlockBase {
+  kind: "cards";
+  scope?: Scope;
+  items?: string[];
+}
+
+export interface LiveBlock extends BlockBase {
+  kind: "live";
+  scope?: Scope;
+  items?: string[];
+}
+
+export interface StepSpec {
+  label: string;
+  items?: string[];
+  orders?: string[];
+}
+
+export interface ProgressBlock extends BlockBase {
+  kind: "progress";
+  scope?: Scope;
+  items?: string[];
+  steps?: StepSpec[];
+}
+
+export interface StackBlock extends BlockBase {
+  kind: "stack";
+  scope?: Scope;
+  items?: string[];
+  prs?: string[];
+}
+
+export interface StagingBlock extends BlockBase {
+  kind: "staging";
+  scope?: Scope;
+  items?: string[];
+  prs?: string[];
+}
+
+export interface PathBlock extends BlockBase {
+  kind: "path";
+  scope?: Scope;
+  steps: StepSpec[];
+}
+
+export interface TimelineBlock extends BlockBase {
+  kind: "timeline";
+  scope?: Scope;
+  items?: string[];
+  limit?: number;
+}
+
+export interface MetricsBlock extends BlockBase {
+  kind: "metrics";
+  scope?: Scope;
+  items?: string[];
+}
+
+export interface CostBlock extends BlockBase {
+  kind: "cost";
+  scope?: Scope;
+}
+
+export interface RunBlock extends BlockBase {
+  kind: "run";
+  run?: string;
+  scope?: Scope;
+  items?: string[];
+  role?: string;
+  status?: string;
+  reason?: string;
+  progress?: string;
+  result?: string;
+  produced?: ProducedRecord[];
+  steps?: RunStep[];
+  has_steps?: boolean;
+  step_count?: number;
+  dollars?: number;
+  model?: string;
+  host?: string;
+  about?: string;
+  attach?: string;
+  started?: number | string;
+  finished?: number | string;
+  tokens?: Record<string, number>;
+}
+
+export interface CustomBlock extends BlockBase {
+  kind: "custom";
+  html?: string;
+  css?: string;
+  code?: string;
+  scope?: Scope;
+  items?: string[];
+  height?: number;
+}
+
+export type Block =
+  | TextBlock
+  | StoryBlock
+  | CalloutBlock
+  | RiskBlock
+  | CompareBlock
+  | BeforeAfterBlock
+  | TableBlock
+  | OptionsBlock
+  | StatusBlock
+  | ChangeBlock
+  | VisualBlock
+  | DiagramBlock
+  | GraphBlock
+  | ChartBlock
+  | CodeBlock
+  | DiffBlock
+  | TasksBlock
+  | WaitsBlock
+  | ApproveBlock
+  | CardsBlock
+  | LiveBlock
+  | ProgressBlock
+  | StackBlock
+  | StagingBlock
+  | PathBlock
+  | TimelineBlock
+  | MetricsBlock
+  | CostBlock
+  | RunBlock
+  | CustomBlock;
+
+export interface PageDoc {
+  title: string;
+  summary?: string;
+  glance?: Glance;
+  blocks: Block[];
+}
+
+export interface ProducedRecord {
+  kind?: string;
+  title: string;
+  path?: string;
+  url?: string;
+  href?: string;
+  body?: string;
+}
+
+export interface AttemptRow {
+  id: string;
+  role: string;
+  status: string;
+  reason?: string;
+}
+
+export interface TaskRow {
+  id: string;
+  title: string;
+  role: string;
+  state: string;
+  queued?: number;
+  started?: number;
+  finished?: number;
+  dollars?: number;
+  record?: ProducedRecord;
+  progress?: string;
+  reason?: string;
+  href?: string;
+  attempts?: AttemptRow[];
+}
+
+export interface DecisionRow {
+  id: string;
+  card?: string;
+  title: string;
+  why?: string;
+  body?: string;
+  happened?: string;
+  matters?: string;
+  rulings?: string[];
+  options: Array<string | DocOption>;
+  recommended?: string;
+  answered?: { label: string; at?: number; error?: string };
+  facts?: Array<{ label: string; value: string }>;
+  href?: string;
+  since?: number;
+  rank?: number;
+  blocks?: Array<{ id: string; title: string }>;
+}
+
+export interface PrRow {
+  id: string;
+  key?: string;
+  card?: string;
+  title: string;
+  headline?: string;
+  url?: string;
+  href?: string;
+  head?: string;
+  status?: string;
+  tone?: Tone;
+  checks?: "pass" | "fail" | "pending" | "none" | Record<string, string>;
+  review?: "approved" | "changes" | "stale" | "none";
+  staging?: string;
+  staging_status?: string;
+  staging_tone?: Tone;
+  staging_proof?: string;
+  approve_plain?: string;
+  waiting?: boolean;
+  ready?: boolean;
+  options?: string[];
+  answered?: { label: string; at?: number; error?: string };
+  lead?: { why?: string; what?: string; downstream?: string };
+  files?: number | string[];
+  refused?: string;
+  since?: number;
+  group?: string;
+}
+
+export interface SubjectRow {
+  id: string;
+  kind?: string;
+  title: string;
+  status: string;
+  open?: boolean;
+  reason?: string;
+  progress?: string;
+  answer?: string;
+  brief?: string;
+  href?: string;
+  attempts?: AttemptRow[];
+}
+
+export interface MomentRow {
+  id?: string;
+  at: number | string;
+  kind: string;
+  text: string;
+  detail?: string;
+  url?: string;
+  href?: string;
+}
+
+export interface MetricsRow {
+  decisions: number;
+  approvals: number;
+  ready: number;
+  done: number;
+  total: number;
+  landed_14d?: number[];
+}
+
+export interface CostRow {
+  dollars: number;
+  meta_share?: number;
+  per_merged_change?: number | null;
+  per_answered_ask?: number | null;
+  by?: {
+    lane?: Record<string, number>;
+    role?: Record<string, number>;
+    model?: Record<string, number>;
+  };
+  ceilings?: Record<string, [number, number]>;
+}
+
+export interface DiffRow {
+  id: string;
+  title?: string;
+  head?: string;
+  files: DiffFile[];
+  comments?: DiffComment[];
+  more?: number;
+}
+
+export interface RunStep {
+  id?: string;
+  tool: string;
+  arg?: string;
+  ok?: boolean;
+  at?: number | string;
+  duration_ms?: number;
+  input?: string;
+  output?: string;
+}
+
+export interface RunStepsPage {
+  steps: RunStep[];
+  next?: number;
+}
+
+export type RunStepsLoader = (
+  runId: string,
+  after?: number,
+) => Promise<RunStep[] | RunStepsPage> | RunStep[] | RunStepsPage;
+
+export interface RunRow {
+  id: string;
+  role: string;
+  title?: string;
+  model?: string;
+  host?: string;
+  about?: string;
+  attach?: string;
+  status: string;
+  reason?: string;
+  progress?: string;
+  started?: number | string;
+  finished?: number | string;
+  dollars?: number;
+  tokens?: Record<string, number>;
+  result?: string;
+  produced?: ProducedRecord[];
+  steps?: RunStep[];
+  has_steps?: boolean;
+  step_count?: number;
+  href?: string;
+}
+
+export interface ScopeRows {
+  tasks?: TaskRow[];
+  decisions?: DecisionRow[];
+  prs?: PrRow[];
+  items?: SubjectRow[];
+  moments?: MomentRow[];
+  metrics?: MetricsRow;
+  cost?: CostRow;
+  diffs?: DiffRow[];
+  runs?: RunRow[];
+  at?: number;
+}
+
+export type RowsMap = Record<string, ScopeRows>;
+
+export interface CompletionChunk {
+  delta?: string;
+  done?: boolean;
+  error?: string;
+}
+
+export type VisualRenderer = (host: HTMLElement, kind: string, source: string) => Promise<boolean> | boolean;
