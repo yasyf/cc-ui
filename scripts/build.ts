@@ -1,4 +1,4 @@
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PAGE_SCHEMA } from "../src/schema.ts";
 
@@ -6,24 +6,34 @@ const root = resolve(import.meta.dir, "..");
 const distDir = resolve(root, "dist");
 mkdirSync(distDir, { recursive: true });
 
-const built = await Bun.build({
-  entrypoints: [resolve(root, "src/index.ts")],
-  outdir: distDir,
-  naming: "cc-page.js",
-  target: "browser",
-  format: "esm",
-  minify: true,
-});
+const bundles: Array<{ entry: string; out: string }> = [
+  { entry: "src/index.ts", out: "cc-page.js" },
+  { entry: "src/arch-map.js", out: "arch-map.js" },
+  { entry: "src/system-map.js", out: "system-map.js" },
+];
 
-if (!built.success) {
-  for (const log of built.logs) console.error(log);
-  process.exit(1);
+for (const { entry, out } of bundles) {
+  const built = await Bun.build({
+    entrypoints: [resolve(root, entry)],
+    outdir: distDir,
+    naming: out,
+    target: "browser",
+    format: "esm",
+    minify: true,
+  });
+
+  if (!built.success) {
+    for (const log of built.logs) console.error(log);
+    process.exit(1);
+  }
+
+  console.log(`dist/${out}: ${statSync(resolve(distDir, out)).size} bytes`);
 }
 
-const schemaPath = resolve(distDir, "page.schema.json");
-writeFileSync(schemaPath, `${JSON.stringify(PAGE_SCHEMA, null, 2)}\n`);
+const pageSchemaPath = resolve(distDir, "page.schema.json");
+writeFileSync(pageSchemaPath, `${JSON.stringify(PAGE_SCHEMA, null, 2)}\n`);
+console.log(`dist/page.schema.json: ${statSync(pageSchemaPath).size} bytes`);
 
-const bundleBytes = statSync(resolve(distDir, "cc-page.js")).size;
-const schemaBytes = statSync(schemaPath).size;
-console.log(`dist/cc-page.js: ${bundleBytes} bytes`);
-console.log(`dist/page.schema.json: ${schemaBytes} bytes`);
+const archSchemaPath = resolve(distDir, "arch-map.schema.json");
+copyFileSync(resolve(root, "src/arch-map.schema.json"), archSchemaPath);
+console.log(`dist/arch-map.schema.json: ${statSync(archSchemaPath).size} bytes`);
