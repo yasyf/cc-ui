@@ -95,7 +95,7 @@ function renderTaskRow(
       <span class="cc-task-dur">${esc(durLabel)}</span>
     </div>
     <div class="cc-task-cost">${esc(costHtml)}</div>
-    <div class="cc-task-record">${recordHtml}</div>
+    <div class="cc-task-record${task.record ? "" : " empty"}">${recordHtml}</div>
   </div>`;
 }
 

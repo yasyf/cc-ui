@@ -38,7 +38,7 @@ export function renderCodeHtml(source: string, language = ""): string {
     }
     return esc(tok);
   });
-  const badge = language ? `<span class="cc-code-lang">${esc(language)}</span>` : "";
+  const badge = language ? `<div class="cc-code-head"><span class="cc-code-lang">${esc(language)}</span></div>` : "";
   return `<div class="cc-code-wrap">${badge}<pre class="cc-code"><code>${highlighted}</code></pre></div>`;
 }
 
@@ -153,8 +153,8 @@ function layoutGraphSvg(
     layers.get(k)!.sort((a, b) => (a.group ?? "").localeCompare(b.group ?? ""));
   }
 
-  const nodeW = 168;
-  const nodeH = 66;
+  const nodeW = 192;
+  const nodeH = 76;
   const gapX = direction === "LR" ? 72 : 34;
   const gapY = direction === "LR" ? 28 : 60;
   const pad = 34;
@@ -266,24 +266,26 @@ function layoutGraphSvg(
     const p = pos.get(n.id)!;
     const style = toneStyle[n.tone ?? "plain"] ?? toneStyle.plain!;
     const rx = n.shape === "round" ? 28 : n.shape === "store" ? 14 : 10;
-    const titleLines = wrapText(n.label, 20);
-    const subLines = n.sub ? wrapText(n.sub, 24) : [];
+    const titleLines = wrapText(n.label, 22);
+    const subLines = n.sub ? wrapText(n.sub, 27) : [];
     const attrs = interactive ? ` class="cc-arch-node" data-arch-node="${esc(n.id)}" tabindex="0" role="button"` : "";
-    const badgeW = n.badge ? Math.min(78, n.badge.length * 5.6 + 12) : 0;
+    const badgeW = n.badge ? Math.min(82, n.badge.length * 5.6 + 12) : 0;
     const badgeSvg = n.badge
       ? `<rect x="${p.x + p.w - badgeW - 8}" y="${p.y + 7}" width="${badgeW}" height="15" rx="4" fill="${style.badge}"/><text x="${p.x + p.w - badgeW / 2 - 8}" y="${p.y + 18}" text-anchor="middle" font-size="9" font-weight="600" fill="#424e46">${esc(n.badge)}</text>`
       : "";
-    const titleY = n.badge ? p.y + 32 : p.y + (subLines.length ? 26 : 36);
+    const titleY = n.badge ? p.y + 31 : p.y + (subLines.length ? 26 : 41);
     const titleTspans = titleLines
-      .map((l, i) => `<tspan x="${p.x + 11}" dy="${i === 0 ? 0 : 14}">${esc(l)}</tspan>`)
+      .map((l, i) => `<tspan x="${p.x + 12}" dy="${i === 0 ? 0 : 14}">${esc(l)}</tspan>`)
       .join("");
-    const subY = titleY + titleLines.length * 14 + 2;
+    const subY = titleY + titleLines.length * 14 + 3;
     const subSvg = subLines.length
-      ? `<text x="${p.x + 11}" y="${subY}" font-size="10.5" fill="#66706a">${esc(subLines[0]!)}</text>`
+      ? `<text x="${p.x + 12}" y="${subY}" font-size="10.5" fill="#66706a">${subLines
+          .map((l, i) => `<tspan x="${p.x + 12}" dy="${i === 0 ? 0 : 13}">${esc(l)}</tspan>`)
+          .join("")}</text>`
       : "";
 
     nodeSvg.push(
-      `<g${attrs}><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${rx}" fill="${style.fill}" stroke="${style.stroke}" stroke-width="1.5"/>${badgeSvg}<text x="${p.x + 11}" y="${titleY}" font-size="12" font-weight="600" fill="#1d2420">${titleTspans}</text>${subSvg}</g>`,
+      `<g${attrs}><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="${rx}" fill="${style.fill}" stroke="${style.stroke}" stroke-width="1.5"/>${badgeSvg}<text x="${p.x + 12}" y="${titleY}" font-size="12" font-weight="600" fill="#1d2420">${titleTspans}</text>${subSvg}</g>`,
     );
   }
 
@@ -440,20 +442,20 @@ export function renderMermaidSvg(source: string): string {
     }
     if (/^(?:style|classDef|class|linkStyle|click)\b/i.test(line)) continue;
 
-    const edgeRe = /^(.+?)\s*(-->|-\.->|==>|--\s+([^->]+?)\s+-->|-->\|([^|]+)\|)\s*(.+)$/;
+    const edgeRe = /^(.+?)\s*(-->\|([^|]+)\||-\.->\|([^|]+)\||==>\|([^|]+)\||--\s+([^->]+?)\s+-->|-->|-\.->|==>)\s*(.+)$/;
     const em = line.match(edgeRe);
     if (em) {
       const a = parseMermaidToken(em[1]!);
-      const b = parseMermaidToken(em[5]!);
+      const b = parseMermaidToken(em[7]!);
       upsert(a);
       upsert(b);
       const op = em[2]!;
-      const label = (em[3] ?? em[4] ?? "").trim() || undefined;
+      const label = (em[3] ?? em[4] ?? em[5] ?? em[6] ?? "").trim() || undefined;
       edges.push({
         from: a.id,
         to: b.id,
         label,
-        kind: op.includes(".-") ? "async" : op.includes("==") ? "control" : "sync",
+        kind: op.startsWith("-.") ? "async" : op.startsWith("==") ? "control" : "sync",
       });
       continue;
     }

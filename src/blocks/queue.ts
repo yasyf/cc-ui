@@ -228,7 +228,7 @@ export function renderApproveBlock(
           ${canPick ? `<input type="checkbox" data-cc-pick="${esc(blockKey)}" data-cc-card="${esc(cardId)}" data-cc-label="Approve"${checked ? " checked" : ""}>` : '<span class="cc-moving-mark" title="Needs nothing from you">↻</span>'}
           <span class="cc-approve-info">
             <strong>${esc(pr.headline ?? pr.title)}</strong>
-            <small><span class="cc-dot tone-${tone}"></span>${esc(pr.status ?? (pr.ready ? "Ready to land" : "In flight"))} · ${esc(canPick ? pr.approve_plain ?? "Approve queues for merge" : "Needs nothing from you")}</small>
+            <small><span class="cc-dot tone-${tone}"></span><span>${esc(pr.status ?? (pr.ready ? "Ready to land" : "In flight"))} · ${esc(canPick ? pr.approve_plain ?? "Approve queues for merge" : "Needs nothing from you")}</span></small>
           </span>
         </label>
         ${renderLink(reviewHref, "Review", "cc-subtle-link")}

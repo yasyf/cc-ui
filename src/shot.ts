@@ -75,6 +75,7 @@ const HOST_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:#f7f8f6}
@@ -109,6 +110,9 @@ export function startAssetServer(bundlePath: string): { url: string; stop: () =>
       if (path === "/cc-page.js") {
         return new Response(bundleJs, { headers: { "content-type": "text/javascript; charset=utf-8" } });
       }
+      if (path === "/favicon.ico") {
+        return new Response(null, { status: 204 });
+      }
       return new Response("Not Found", { status: 404 });
     },
   });
@@ -140,6 +144,9 @@ export async function auditRenderedPage(page: Page, width: number, runtimeErrors
       if (rect.width === 0 && rect.height === 0) continue;
       if (rect.right > window.innerWidth + 1) {
         faults.push(`block ${block.dataset.ccBlock ?? block.dataset.key ?? "section"} overflows right edge (${Math.ceil(rect.right)} > ${window.innerWidth})`);
+      }
+      if (block.scrollWidth > block.clientWidth + 1) {
+        faults.push(`block ${block.dataset.ccBlock ?? block.dataset.key ?? "section"} clips horizontally (${block.scrollWidth} > ${block.clientWidth})`);
       }
     }
 
@@ -223,7 +230,7 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
         if (msg.type() === "error") runtimeErrors.push(`console.error: ${msg.text()}`);
       });
 
-      await page.goto(assetServer.url, { waitUntil: "networkidle" });
+      await page.goto(assetServer.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
       await page.evaluate(
         ({ doc, rows, now }) => {
@@ -250,6 +257,14 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
       const audit = await auditRenderedPage(page, width, runtimeErrors);
       const outPath = outputPathFor(options.out, widths, width);
       if (outPath) {
+        if (audit.height > viewportHeight) {
+          await page.setViewportSize({ width, height: Math.min(16384, audit.height) });
+        }
+        await Promise.all(
+          page.frames().map((f) =>
+            f.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))),
+          ),
+        );
         await page.screenshot({ path: outPath, fullPage: true });
         audit.outPath = outPath;
       }

@@ -81,16 +81,16 @@ function buildKitScript(frameId: string): string {
     rec(host, tpl.content);
   };
 
+  const measureHeight = () => Math.ceil(Math.max(document.body.scrollHeight, document.documentElement.scrollHeight));
   const reportHeight = () => {
-    const h = Math.ceil(document.documentElement.scrollHeight);
-    window.parent.postMessage({ type: "cc-ui:height", id: FRAME_ID, height: h }, "*");
+    window.parent.postMessage({ type: "cc-ui:height", id: FRAME_ID, height: measureHeight() }, "*");
   };
 
   const setState = (state, error) => {
     document.documentElement.dataset.kitState = state;
     if (error) document.documentElement.dataset.kitError = error;
     const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
-    window.parent.postMessage({ type: "cc-ui:state", id: FRAME_ID, state, error, overflow, height: Math.ceil(document.documentElement.scrollHeight) }, "*");
+    window.parent.postMessage({ type: "cc-ui:state", id: FRAME_ID, state, error, overflow, height: measureHeight() }, "*");
   };
 
   const runDrawers = (payload) => {

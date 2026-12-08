@@ -217,16 +217,18 @@ export class CcPage extends HTMLElement {
         this.#pushRowsToFrame(entry);
         break;
       case "cc-ui:height":
-        if (typeof msg.height === "number" && msg.height > 0 && !entry.block.height) {
-          entry.iframe.style.height = `${Math.max(80, Math.min(2400, Math.ceil(msg.height)))}px`;
+        if (typeof msg.height === "number" && msg.height > 0) {
+          const minH = entry.block.height ?? 80;
+          entry.iframe.style.height = `${Math.max(minH, Math.min(2400, Math.ceil(msg.height)))}px`;
         }
         break;
       case "cc-ui:state":
         if (typeof msg.state === "string") entry.iframe.dataset.kitState = msg.state;
         if (typeof msg.error === "string") entry.iframe.dataset.kitError = msg.error;
         if (typeof msg.overflow === "boolean") entry.iframe.dataset.kitOverflow = String(msg.overflow);
-        if (typeof msg.height === "number" && msg.height > 0 && !entry.block.height) {
-          entry.iframe.style.height = `${Math.max(80, Math.min(2400, Math.ceil(msg.height)))}px`;
+        if (typeof msg.height === "number" && msg.height > 0) {
+          const minH = entry.block.height ?? 80;
+          entry.iframe.style.height = `${Math.max(minH, Math.min(2400, Math.ceil(msg.height)))}px`;
         }
         break;
       case "cc-ui:error":
