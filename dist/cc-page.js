@@ -717,7 +717,8 @@ svg { display: block; flex-shrink: 0; }
 .cc-opt-cost { font-size: 11px; color: var(--cc-warn); }
 
 .cc-status-line { display: flex; align-items: center; gap: 9px; font-size: 13.5px; }
-.cc-status-line strong { text-transform: capitalize; }
+.cc-status-line strong { text-transform: capitalize; flex-shrink: 0; }
+.cc-status-line .cc-dot { flex-shrink: 0; }
 
 .cc-visual { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
 .cc-visual figcaption { color: var(--cc-muted); font-size: 12px; }
