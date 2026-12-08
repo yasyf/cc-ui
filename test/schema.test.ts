@@ -31,6 +31,39 @@ describe("page.schema.json", () => {
     expect(res.valid).toBe(true);
   });
 
+  test("validates README run example and bound run shape", () => {
+    const readme = readFileSync(resolve(import.meta.dir, "..", "README.md"), "utf8");
+    const match = readme.match(/### `run`[\s\S]*?```json\n([\s\S]*?)\n```/);
+    expect(match).not.toBeNull();
+    const readmeRunDoc = JSON.parse(match![1]!);
+    expect(distValidate(readmeRunDoc)).toBe(true);
+    expect(validatePageDoc(readmeRunDoc).valid).toBe(true);
+
+    const boundRunDoc = {
+      title: "Bound run",
+      blocks: [{ kind: "run", run: "run-1092", scope: "lane:ssql-v2" }],
+    };
+    expect(distValidate(boundRunDoc)).toBe(true);
+    expect(validatePageDoc(boundRunDoc).valid).toBe(true);
+  });
+
+  test("rejects malformed run blocks", () => {
+    expect(validatePageDoc({ title: "Empty run", blocks: [{ kind: "run" }] }).valid).toBe(false);
+    expect(validatePageDoc({ title: "Negative spend", blocks: [{ kind: "run", run: "run-1", dollars: -1 }] }).valid).toBe(false);
+    expect(
+      validatePageDoc({ title: "Negative tokens", blocks: [{ kind: "run", run: "run-1", tokens: { input: -5 } }] }).valid,
+    ).toBe(false);
+    expect(
+      validatePageDoc({ title: "Produced without title", blocks: [{ kind: "run", run: "run-1", produced: [{ path: "a.md" }] }] }).valid,
+    ).toBe(false);
+    expect(
+      validatePageDoc({ title: "Step without tool", blocks: [{ kind: "run", run: "run-1", steps: [{ arg: "ls" }] }] }).valid,
+    ).toBe(false);
+    expect(
+      validatePageDoc({ title: "Run extra prop", blocks: [{ kind: "run", run: "run-1", extra: true }] }).valid,
+    ).toBe(false);
+  });
+
   test("validates every supported scope form", () => {
     for (const scope of ["ask:ask-1072", "lane:ssql-v2", "priority:p1", "all"] as const) {
       const doc = { title: "Scope check", blocks: [{ kind: "tasks", scope }] };

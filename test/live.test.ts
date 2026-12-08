@@ -1,31 +1,30 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { Browser } from "playwright-core";
-import { DEMO_NOW, SHARED_ROWS } from "../src/examples.ts";
+import { DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { launchChromium, startAssetServer } from "../src/shot.ts";
 import type { PageDoc } from "../src/types.ts";
 
-let browser: Browser;
-let server: { url: string; stop: () => void };
-
-beforeAll(async () => {
-  const bundlePath = resolve(import.meta.dir, "..", "dist", "cc-page.js");
-  server = startAssetServer(bundlePath);
-  browser = await launchChromium();
-});
-
-afterAll(async () => {
-  await browser.close();
-  server.stop();
-});
-
 describe("live updates, events, and sandboxed custom block", () => {
+  let browser: Browser;
+  let server: { url: string; stop: () => void };
+
+  beforeAll(async () => {
+    const bundlePath = resolve(import.meta.dir, "..", "dist", "cc-page.js");
+    server = startAssetServer(bundlePath);
+    browser = await launchChromium();
+  }, 20_000);
+
+  afterAll(async () => {
+    server.stop();
+    await browser.close();
+  }, 20_000);
   test(
     "live update of tasks block updates bars, dollars, records, and preserves open folds",
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
-      await page.goto(server.url, { waitUntil: "networkidle" });
+      await page.goto(server.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
 
       const tasksDoc: PageDoc = {
@@ -140,7 +139,7 @@ describe("live updates, events, and sandboxed custom block", () => {
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
-      await page.goto(server.url, { waitUntil: "networkidle" });
+      await page.goto(server.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
 
       const doc: PageDoc = {
@@ -217,7 +216,233 @@ describe("live updates, events, and sandboxed custom block", () => {
         text: "What is the p99 impact?",
         about: "dec-401",
       });
-      expect(events.captured.find((e) => e.type === "cc-load-steps")?.detail).toEqual({ run: "run-lazy" });
+      expect(events.captured.find((e) => e.type === "cc-load-steps")?.detail).toEqual({ runId: "run-lazy" });
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "run block renders answer open, produced records and PRs, lazy steps via loadSteps callback, and facts below",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Run Output · run-1092",
+        blocks: [{ kind: "run", run: "run-1092", scope: "lane:ssql-v2" }],
+      };
+
+      const longOutput = "x".repeat(1500);
+      const pageOne = [
+        ...DEMO_RUN_STEPS.slice(0, 2),
+        { ...DEMO_RUN_STEPS[2]!, output: longOutput },
+      ];
+      const pageTwo = [
+        {
+          id: "s4",
+          tool: "write",
+          arg: "context/ssql-v2/research/RS-tooling-fv.md",
+          ok: true,
+          at: DEMO_NOW - 24 * 60_000,
+          duration_ms: 18,
+        },
+      ];
+
+      await page.evaluate(
+        ({ doc, rows, now, pageOne, pageTwo }) => {
+          const w = window as unknown as {
+            stepCalls: Array<{ runId: string; after?: number }>;
+            openedRoutes: string[];
+          };
+          w.stepCalls = [];
+          w.openedRoutes = [];
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            doc: unknown;
+            rows: unknown;
+            now: number;
+            loadSteps: (runId: string, after?: number) => Promise<unknown>;
+          };
+          el.addEventListener("cc-open", (e) => w.openedRoutes.push((e as CustomEvent).detail.route));
+          el.now = now;
+          el.loadSteps = async (runId: string, after?: number) => {
+            w.stepCalls.push({ runId, after });
+            if (after == null) return { steps: pageOne, next: 3 };
+            return { steps: pageTwo };
+          };
+          el.rows = rows;
+          el.doc = doc;
+        },
+        { doc, rows: SHARED_ROWS, now: DEMO_NOW, pageOne, pageTwo },
+      );
+
+      const beforeOpen = await page.evaluate(() => {
+        const w = window as unknown as { stepCalls: Array<{ runId: string; after?: number }> };
+        const root = document.querySelector("cc-page")!.shadowRoot!;
+        const sections = Array.from(root.querySelectorAll<HTMLElement>("[data-run-section]")).map(
+          (el) => el.dataset.runSection,
+        );
+        const answerFold = root.querySelector<HTMLDetailsElement>('details[data-key="answer-run-1092"]')!;
+        const recFold = root.querySelector<HTMLDetailsElement>('details[data-key="prod-run-1092-0"]')!;
+        const stepsFold = root.querySelector<HTMLDetailsElement>('details[data-cc-steps-run="run-1092"]')!;
+        const producedText = root.querySelector('[data-run-section="produced"]')!.textContent!;
+        const factsText = root.querySelector('[data-run-section="facts"]')!.textContent!;
+        return {
+          sections,
+          answerOpen: answerFold.open,
+          answerHasStrong: Boolean(answerFold.querySelector(".cc-prose strong")),
+          answerHasList: Boolean(answerFold.querySelector(".cc-prose ul")),
+          recFoldOpen: recFold.open,
+          producedText,
+          stepsFoldOpen: stepsFold.open,
+          callCountBeforeOpen: w.stepCalls.length,
+          factsText,
+        };
+      });
+
+      expect(beforeOpen.sections).toEqual(["answer", "produced", "steps", "facts"]);
+      expect(beforeOpen.answerOpen).toBe(true);
+      expect(beforeOpen.answerHasStrong).toBe(true);
+      expect(beforeOpen.answerHasList).toBe(true);
+      expect(beforeOpen.recFoldOpen).toBe(false);
+      expect(beforeOpen.producedText).toContain("RS-tooling-fv.md");
+      expect(beforeOpen.producedText).toContain("design-docs#522");
+      expect(beforeOpen.producedText).toContain("context/ssql-v2/research/RS-tooling-fv.md");
+      expect(beforeOpen.producedText).toContain("monorepo#9801");
+      expect(beforeOpen.producedText).toContain("crates/sandsql/src/wal_core.rs");
+      expect(beforeOpen.stepsFoldOpen).toBe(false);
+      expect(beforeOpen.callCountBeforeOpen).toBe(0);
+      expect(beforeOpen.factsText).toContain("$1.84");
+      expect(beforeOpen.factsText).toContain("claude-opus-5-5");
+      expect(beforeOpen.factsText).toContain("17m");
+      expect(beforeOpen.factsText).toContain("142,800");
+      expect(beforeOpen.factsText).toContain("11,420");
+      expect(beforeOpen.factsText).toContain("98,400");
+
+      await page.evaluate(() => {
+        const root = document.querySelector("cc-page")!.shadowRoot!;
+        root.querySelector<HTMLButtonElement>('[data-cc-open="https://github.com/Forge-AI/design-docs/pull/522"]')!.click();
+        root.querySelector<HTMLButtonElement>('[data-cc-open="https://github.com/Forge-AI/monorepo/pull/9801"]')!.click();
+        root.querySelector<HTMLDetailsElement>('details[data-key="prod-run-1092-0"]')!.open = true;
+        const stepsFold = root.querySelector<HTMLDetailsElement>('details[data-cc-steps-run="run-1092"]')!;
+        stepsFold.open = true;
+        stepsFold.dispatchEvent(new Event("toggle"));
+      });
+
+      await page.waitForFunction(() => {
+        const root = document.querySelector("cc-page")?.shadowRoot;
+        return (root?.querySelectorAll(".cc-run-steps > li").length ?? 0) === 3;
+      });
+
+      const afterFirstLoad = await page.evaluate(() => {
+        const w = window as unknown as {
+          stepCalls: Array<{ runId: string; after?: number }>;
+          openedRoutes: string[];
+        };
+        const root = document.querySelector("cc-page")!.shadowRoot!;
+        const stepsFold = root.querySelector<HTMLDetailsElement>('details[data-cc-steps-run="run-1092"]')!;
+        stepsFold.open = false;
+        stepsFold.dispatchEvent(new Event("toggle"));
+        stepsFold.open = true;
+        stepsFold.dispatchEvent(new Event("toggle"));
+
+        const rows = Array.from(root.querySelectorAll(".cc-run-steps > li")).map((li) => ({
+          tool: li.querySelector(".cc-step-tool")!.textContent,
+          arg: li.querySelector(".cc-step-arg")!.textContent,
+          status: li.querySelector(".cc-step-status")!.textContent,
+          meta: li.querySelector(".cc-step-meta")!.textContent,
+        }));
+        const s3 = root.querySelector<HTMLDetailsElement>('li[data-key="rstep-run-1092-s3"] details')!;
+        s3.open = true;
+        const s3Output = s3.querySelectorAll("pre")[1]!.textContent!;
+        const recBodyHeading = root.querySelector('details[data-key="prod-run-1092-0"] .cc-prose h5')!.textContent;
+        return {
+          openedRoutes: w.openedRoutes,
+          stepCalls: w.stepCalls,
+          rows,
+          s3Output,
+          recBodyHeading,
+        };
+      });
+
+      expect(afterFirstLoad.openedRoutes).toEqual([
+        "https://github.com/Forge-AI/design-docs/pull/522",
+        "https://github.com/Forge-AI/monorepo/pull/9801",
+      ]);
+      expect(afterFirstLoad.stepCalls).toEqual([{ runId: "run-1092", after: undefined }]);
+      expect(afterFirstLoad.rows[0]!.tool).toBe("read");
+      expect(afterFirstLoad.rows[0]!.status).toBe("ok");
+      expect(afterFirstLoad.rows[0]!.meta).toContain("42ms");
+      expect(afterFirstLoad.rows[1]!.tool).toBe("shell");
+      expect(afterFirstLoad.rows[1]!.status).toBe("error");
+      expect(afterFirstLoad.rows[1]!.meta).toContain("14.2s");
+      expect(afterFirstLoad.rows[2]!.status).toBe("ok");
+      expect(afterFirstLoad.s3Output).toContain("300 more chars truncated");
+      expect(afterFirstLoad.recBodyHeading).toBe("Recommendation");
+
+      await page.evaluate(() => {
+        const root = document.querySelector("cc-page")!.shadowRoot!;
+        root.querySelector<HTMLButtonElement>('[data-cc-more-steps="run-1092"]')!.click();
+      });
+
+      await page.waitForFunction(() => {
+        const root = document.querySelector("cc-page")?.shadowRoot;
+        return (root?.querySelectorAll(".cc-run-steps > li").length ?? 0) === 4;
+      });
+
+      const afterMore = await page.evaluate(() => {
+        const w = window as unknown as { stepCalls: Array<{ runId: string; after?: number }> };
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          updateRows: (scope: string, patch: unknown) => void;
+        };
+        el.updateRows("lane:ssql-v2", {});
+        const root = el.shadowRoot!;
+        return {
+          stepCalls: w.stepCalls,
+          count: root.querySelectorAll(".cc-run-steps > li").length,
+          moreBtnExists: Boolean(root.querySelector('[data-cc-more-steps="run-1092"]')),
+          recStillOpen: root.querySelector<HTMLDetailsElement>('details[data-key="prod-run-1092-0"]')!.open,
+          stepsStillOpen: root.querySelector<HTMLDetailsElement>('details[data-cc-steps-run="run-1092"]')!.open,
+          s3StillOpen: root.querySelector<HTMLDetailsElement>('li[data-key="rstep-run-1092-s3"] details')!.open,
+        };
+      });
+
+      expect(afterMore.stepCalls).toEqual([
+        { runId: "run-1092", after: undefined },
+        { runId: "run-1092", after: 3 },
+      ]);
+      expect(afterMore.count).toBe(4);
+      expect(afterMore.moreBtnExists).toBe(false);
+      expect(afterMore.recStillOpen).toBe(true);
+      expect(afterMore.stepsStillOpen).toBe(true);
+      expect(afterMore.s3StillOpen).toBe(true);
+
+      await page.evaluate(() => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          loadSteps: (runId: string) => Promise<unknown>;
+        };
+        el.loadSteps = async () => {
+          throw new Error("stream unavailable");
+        };
+        const root = el.shadowRoot!;
+        const stepsFold = root.querySelector<HTMLDetailsElement>('details[data-cc-steps-run="run-1092"]')!;
+        stepsFold.open = true;
+        stepsFold.dispatchEvent(new Event("toggle"));
+      });
+
+      await page.waitForFunction(() => {
+        const root = document.querySelector("cc-page")?.shadowRoot;
+        return Boolean(root?.querySelector('[data-run-section="steps"] .cc-error'));
+      });
+
+      const stepErr = await page.evaluate(() => {
+        const root = document.querySelector("cc-page")!.shadowRoot!;
+        return root.querySelector('[data-run-section="steps"] .cc-error')!.textContent;
+      });
+      expect(stepErr).toContain("stream unavailable");
+
       await context.close();
     },
     20_000,
@@ -228,7 +453,7 @@ describe("live updates, events, and sandboxed custom block", () => {
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
-      await page.goto(server.url, { waitUntil: "networkidle" });
+      await page.goto(server.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
 
       const customDoc: PageDoc = {

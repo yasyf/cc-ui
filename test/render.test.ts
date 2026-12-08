@@ -3,20 +3,19 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
-import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW } from "../src/examples.ts";
-import { launchChromium, shotDocument } from "../src/shot.ts";
-
-let browser: Browser;
-
-beforeAll(async () => {
-  browser = await launchChromium();
-});
-
-afterAll(async () => {
-  await browser.close();
-});
+import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
+import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
 
 describe("render gate at 1280px and 390px", () => {
+  let browser: Browser;
+
+  beforeAll(async () => {
+    browser = await launchChromium();
+  }, 20_000);
+
+  afterAll(async () => {
+    await browser.close();
+  }, 20_000);
   for (const example of BLOCK_EXAMPLES) {
     test(
       `renders ${example.id} (${example.kind}) without overflow or errors`,
@@ -56,6 +55,83 @@ describe("render gate at 1280px and 390px", () => {
       for (const audit of res.audits) {
         expect(audit.faults).toEqual([]);
         expect(audit.overflow).toBe(false);
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "run block passes 1280px and 390px gate with inline record and lazy steps expanded",
+    async () => {
+      const server = startAssetServer(resolve(import.meta.dir, "..", "dist", "cc-page.js"));
+      const runDoc = BLOCK_EXAMPLES.find((e) => e.id === "run")!.doc;
+      const steps = [
+        ...DEMO_RUN_STEPS,
+        {
+          id: "s4",
+          tool: "shell",
+          arg: "cargo test --workspace --manifest-path crates/sandsql/Cargo.toml -- --nocapture --test-threads=1",
+          ok: true,
+          at: DEMO_NOW - 60_000,
+          duration_ms: 1850,
+          input: "cargo test --workspace",
+          output: `${"ok line\n".repeat(220)}done`,
+        },
+      ];
+      try {
+        for (const width of [1280, 390]) {
+          const context = await browser.newContext({
+            viewport: { width, height: width <= 480 ? 844 : 900 },
+            deviceScaleFactor: 2,
+          });
+          const page = await context.newPage();
+          const runtimeErrors: string[] = [];
+          page.on("pageerror", (err) => runtimeErrors.push(`pageerror: ${err.message}`));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") runtimeErrors.push(`console.error: ${msg.text()}`);
+          });
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ doc, rows, now, steps }) => {
+              const el = document.querySelector("cc-page") as HTMLElement & {
+                doc: unknown;
+                rows: unknown;
+                now: number;
+                loadSteps: (runId: string) => Promise<unknown>;
+              };
+              el.now = now;
+              el.loadSteps = async () => steps;
+              el.rows = rows;
+              el.doc = doc;
+            },
+            { doc: runDoc, rows: SHARED_ROWS, now: DEMO_NOW, steps },
+          );
+          await page.evaluate(() => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const recFold = root.querySelector<HTMLDetailsElement>('details[data-key="prod-run-1092-0"]')!;
+            recFold.open = true;
+            const stepsFold = root.querySelector<HTMLDetailsElement>('details[data-cc-steps-run="run-1092"]')!;
+            stepsFold.open = true;
+            stepsFold.dispatchEvent(new Event("toggle"));
+          });
+          await page.waitForFunction(() => {
+            const root = document.querySelector("cc-page")?.shadowRoot;
+            return (root?.querySelectorAll(".cc-run-steps > li").length ?? 0) === 4;
+          });
+          await page.evaluate(() => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const stepFold = root.querySelector<HTMLDetailsElement>('li[data-key="rstep-run-1092-s4"] details')!;
+            stepFold.open = true;
+          });
+          const audit = await auditRenderedPage(page, width, runtimeErrors);
+          expect(audit.faults).toEqual([]);
+          expect(audit.overflow).toBe(false);
+          expect(audit.scrollWidth).toBeLessThanOrEqual(audit.innerWidth + 1);
+          await context.close();
+        }
+      } finally {
+        server.stop();
       }
     },
     20_000,

@@ -2,7 +2,7 @@ import { esc, safeHref } from "./dom.ts";
 
 const URL_TEXT = /https?:\/\/[^\s<>|]*[^\s<>|.,;:!?)\]'"`]/g;
 
-function urlLabel(raw: string): string {
+export function urlLabel(raw: string): string {
   const pr = raw.match(/^https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)/);
   if (pr) return `${pr[1]}#${pr[2]}`;
   const commit = raw.match(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/(\w{7})/);

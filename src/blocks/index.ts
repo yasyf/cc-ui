@@ -1,4 +1,4 @@
-import type { Block, Glance, PageDoc, RowsMap, ScopeRows } from "../types.ts";
+import type { Block, Glance, PageDoc, RowsMap, RunStep, ScopeRows } from "../types.ts";
 import { esc, hashKey } from "../lib/dom.ts";
 import { inline } from "../lib/prose.ts";
 import {
@@ -40,6 +40,13 @@ import {
   renderTimelineBlock,
 } from "./activity.ts";
 
+export interface LoadedRunSteps {
+  status: "loading" | "loaded" | "error";
+  steps: RunStep[];
+  next?: number;
+  error?: string;
+}
+
 export interface RenderState {
   rows: RowsMap;
   now: number;
@@ -48,6 +55,8 @@ export interface RenderState {
   waitsIndex: Map<string, number>;
   approvePicks: Map<string, Set<string>>;
   archSelected: Map<string, string>;
+  runSteps: Map<string, LoadedRunSteps>;
+  hasStepsLoader: boolean;
 }
 
 export function blockKeyOf(block: Block, index: number): string {
@@ -189,7 +198,7 @@ function renderInner(block: Block, key: string, state: RenderState): string {
     case "cost":
       return renderCostBlock(scoped.cost);
     case "run":
-      return renderRunBlock(block, scoped.runs ?? []);
+      return renderRunBlock(block, scoped.runs ?? [], state.now, state.runSteps, state.hasStepsLoader);
     case "custom": {
       const h = block.height ?? 260;
       return `<div class="cc-custom-host" data-key="custom-host-${esc(key)}" data-preserve data-cc-custom-key="${esc(key)}"><iframe class="cc-custom-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="${esc(block.title || "Custom interactive view")}" style="height:${h}px" data-cc-frame="${esc(key)}"></iframe></div>`;

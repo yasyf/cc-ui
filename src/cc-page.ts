@@ -1,16 +1,16 @@
 import type {
-  Block,
   CompletionChunk,
   CustomBlock,
   PageDoc,
   RowsMap,
+  RunStepsLoader,
   ScopeRows,
   VisualRenderer,
 } from "./types.ts";
 import { hashKey, patch } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
-import { blockKeyOf, renderPageHtml, resolveRows, type RenderState } from "./blocks/index.ts";
+import { blockKeyOf, renderPageHtml, resolveRows, type LoadedRunSteps, type RenderState } from "./blocks/index.ts";
 
 interface CustomFrameEntry {
   iframe: HTMLIFrameElement;
@@ -27,11 +27,14 @@ export class CcPage extends HTMLElement {
   #rows: RowsMap = {};
   #now: number | null = null;
   #visualRenderer: VisualRenderer | null = null;
+  #loadSteps: RunStepsLoader | null = null;
   #storySteps = new Map<string, number>();
   #groupTabs = new Map<string, number>();
   #waitsIndex = new Map<string, number>();
   #approvePicks = new Map<string, Set<string>>();
   #archSelected = new Map<string, string>();
+  #runSteps = new Map<string, LoadedRunSteps>();
+  #stepLoadTokens = new Map<string, number>();
   #frames = new Map<string, CustomFrameEntry>();
   #pendingModels = new Map<string, string>();
   #onMessage: (event: MessageEvent) => void;
@@ -100,6 +103,17 @@ export class CcPage extends HTMLElement {
     if (this.#doc) this.#render();
   }
 
+  get loadSteps(): RunStepsLoader | null {
+    return this.#loadSteps;
+  }
+
+  set loadSteps(fn: RunStepsLoader | null) {
+    this.#loadSteps = fn;
+    this.#runSteps.clear();
+    this.#stepLoadTokens.clear();
+    if (this.#doc) this.#render();
+  }
+
   updateRows(scopeOrMap: string | RowsMap, patchRows?: ScopeRows): void {
     if (typeof scopeOrMap === "string") {
       this.#rows = {
@@ -146,6 +160,8 @@ export class CcPage extends HTMLElement {
       waitsIndex: this.#waitsIndex,
       approvePicks: this.#approvePicks,
       archSelected: this.#archSelected,
+      runSteps: this.#runSteps,
+      hasStepsLoader: this.#loadSteps !== null,
     };
     const html = renderPageHtml(this.#doc, state);
     patch(this.#mount, html);
@@ -322,6 +338,12 @@ export class CcPage extends HTMLElement {
       return;
     }
 
+    const moreStepsBtn = target.closest<HTMLButtonElement>("[data-cc-more-steps]");
+    if (moreStepsBtn?.dataset.ccMoreSteps && moreStepsBtn.dataset.after != null) {
+      this.#requestRunSteps(moreStepsBtn.dataset.ccMoreSteps, Number(moreStepsBtn.dataset.after));
+      return;
+    }
+
     const archNode = target.closest<Element>("[data-arch-node]");
     if (archNode) {
       const vis = archNode.closest<HTMLElement>("[data-cc-visual-key]");
@@ -373,9 +395,43 @@ export class CcPage extends HTMLElement {
   #handleToggle(event: Event): void {
     const target = event.target;
     if (!(target instanceof HTMLDetailsElement)) return;
-    if (target.open && target.dataset.ccStepsRun && target.dataset.ccStepsLoaded === "0") {
-      this.#emit("cc-load-steps", { run: target.dataset.ccStepsRun });
+    const runId = target.dataset.ccStepsRun;
+    if (target.open && runId && target.dataset.ccStepsLoaded === "0") {
+      this.#requestRunSteps(runId);
     }
+  }
+
+  #requestRunSteps(runId: string, after?: number): void {
+    const existing = this.#runSteps.get(runId);
+    if (after == null && existing && (existing.status === "loading" || existing.status === "loaded")) {
+      return;
+    }
+    this.#emit("cc-load-steps", after == null ? { runId } : { runId, after });
+    const loader = this.#loadSteps;
+    if (!loader) return;
+    const priorSteps = after != null && existing ? existing.steps : [];
+    const token = (this.#stepLoadTokens.get(runId) ?? 0) + 1;
+    this.#stepLoadTokens.set(runId, token);
+    this.#runSteps.set(runId, { status: "loading", steps: priorSteps });
+    this.#render();
+    void Promise.resolve()
+      .then(() => loader(runId, after))
+      .then((res) => {
+        if (this.#stepLoadTokens.get(runId) !== token) return;
+        const page = Array.isArray(res) ? { steps: res } : res;
+        this.#runSteps.set(runId, {
+          status: "loaded",
+          steps: [...priorSteps, ...page.steps],
+          next: page.next,
+        });
+        this.#render();
+      })
+      .catch((err: unknown) => {
+        if (this.#stepLoadTokens.get(runId) !== token) return;
+        const message = err instanceof Error ? err.message : String(err);
+        this.#runSteps.set(runId, { status: "error", steps: priorSteps, error: message });
+        this.#render();
+      });
   }
 
   #handleSubmit(event: Event): void {

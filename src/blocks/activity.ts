@@ -8,10 +8,12 @@ import type {
   MomentRow,
   RunBlock,
   RunRow,
+  RunStep,
   TimelineBlock,
 } from "../types.ts";
 import { clock, counted, duration, esc, money, safeHref, statusTone, toMs } from "../lib/dom.ts";
-import { inline, prose, renderLink } from "../lib/prose.ts";
+import { inline, prose, renderLink, urlLabel } from "../lib/prose.ts";
+import type { LoadedRunSteps } from "./index.ts";
 
 const MOMENT_LABELS: Record<string, string> = {
   order: "Asked",
@@ -201,68 +203,203 @@ export function renderDiffBlock(block: DiffBlock, diffs: DiffRow[]): string {
     .join("");
 }
 
-export function renderRunBlock(block: RunBlock, runs: RunRow[]): string {
-  const run = block.run ? runs.find((r) => r.id === block.run) : runs[0];
+const STEP_ARG_MAX = 96;
+const STEP_RESULT_MAX = 1200;
+
+function clampStepArg(text: string): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  if (oneLine.length <= STEP_ARG_MAX) return oneLine;
+  return `${oneLine.slice(0, STEP_ARG_MAX - 1)}…`;
+}
+
+function truncateStepResult(text: string): string {
+  if (text.length <= STEP_RESULT_MAX) return text;
+  return `${text.slice(0, STEP_RESULT_MAX)}\n… (${text.length - STEP_RESULT_MAX} more chars truncated)`;
+}
+
+function formatStepDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  return duration(ms);
+}
+
+function formatStepTime(step: RunStep): string {
+  const atStr = step.at != null ? clock(step.at) : "";
+  const durStr = step.duration_ms != null ? formatStepDuration(step.duration_ms) : "";
+  if (atStr && durStr) return `${atStr} · ${durStr}`;
+  return atStr || durStr;
+}
+
+function resolveRun(block: RunBlock, runs: RunRow[]): RunRow | null {
+  const bound = block.run ? runs.find((r) => r.id === block.run) : runs[0];
+  const hasInline =
+    block.result != null ||
+    block.produced != null ||
+    block.steps != null ||
+    block.has_steps != null ||
+    block.step_count != null ||
+    block.dollars != null ||
+    block.model != null ||
+    block.tokens != null ||
+    block.status != null ||
+    block.role != null;
+  if (!bound && !hasInline) return null;
+  return {
+    id: bound?.id ?? block.run ?? block.id ?? "run",
+    role: bound?.role ?? block.role ?? "Run",
+    title: bound?.title,
+    model: bound?.model ?? block.model,
+    host: bound?.host ?? block.host,
+    about: bound?.about ?? block.about,
+    attach: bound?.attach ?? block.attach,
+    status: bound?.status ?? block.status ?? (block.result ? "done" : "working"),
+    reason: bound?.reason ?? block.reason,
+    progress: bound?.progress ?? block.progress,
+    started: bound?.started ?? block.started,
+    finished: bound?.finished ?? block.finished,
+    dollars: bound?.dollars ?? block.dollars,
+    tokens: bound?.tokens ?? block.tokens,
+    result: bound?.result ?? block.result,
+    produced: bound?.produced ?? block.produced,
+    steps: bound?.steps ?? block.steps,
+    has_steps: bound?.has_steps ?? block.has_steps,
+    step_count: bound?.step_count ?? block.step_count,
+    href: bound?.href,
+  };
+}
+
+export function renderRunBlock(
+  block: RunBlock,
+  runs: RunRow[],
+  now: number,
+  runSteps: Map<string, LoadedRunSteps>,
+  hasStepsLoader: boolean,
+): string {
+  const run = resolveRun(block, runs);
   if (!run) return `<p class="cc-empty">Run details are not in the live rows.</p>`;
 
   const tone = statusTone(run.status);
   const startMs = toMs(run.started);
   const endMs = toMs(run.finished);
-  const durStr = startMs != null && endMs != null ? duration(endMs - startMs) : null;
+  const isLive = tone === "working";
+  const durStr =
+    startMs != null && (endMs != null || isLive) ? duration((endMs ?? now) - startMs) : null;
 
   const answerHtml = run.result
-    ? `<section class="cc-run-section"><span class="cc-eyebrow">Answer</span><div class="cc-prose">${prose(run.result)}</div></section>`
-    : `<section class="cc-run-section"><span class="cc-eyebrow">Status</span><p class="cc-status-line tone-${tone}"><span class="cc-dot tone-${tone}"></span><strong>${esc(run.status)}</strong>${run.reason ? `<span>${esc(run.reason)}</span>` : ""}</p></section>`;
+    ? `<section class="cc-run-section" data-run-section="answer"><details class="cc-run-answer" data-key="answer-${esc(run.id)}" open><summary class="cc-eyebrow">Answer</summary><div class="cc-prose">${prose(run.result)}</div></details></section>`
+    : `<section class="cc-run-section" data-run-section="answer"><span class="cc-eyebrow">Status</span><p class="cc-status-line tone-${tone}"><span class="cc-dot tone-${tone}"></span><strong>${esc(run.status)}</strong>${run.progress || run.reason ? `<span>${esc(run.progress ?? run.reason)}</span>` : ""}</p></section>`;
 
   const producedHtml = run.produced?.length
-    ? `<section class="cc-run-section"><span class="cc-eyebrow">Produced</span><div class="cc-produced-list">${run.produced
+    ? `<section class="cc-run-section" data-run-section="produced"><span class="cc-eyebrow">Produced</span><div class="cc-produced-list">${run.produced
         .map((rec, i) => {
-          const href = safeHref(rec.url ?? rec.href);
-          const title = href ? renderLink(href, rec.title) : `<strong>${esc(rec.title)}</strong>`;
+          const internalHref = safeHref(rec.href);
+          const externalHref = safeHref(rec.url);
+          const primaryHref = internalHref ?? externalHref;
+          const title = primaryHref ? renderLink(primaryHref, rec.title) : `<strong>${esc(rec.title)}</strong>`;
+          const externalLabel = externalHref ? urlLabel(externalHref) : "";
+          const prLink =
+            externalHref && (internalHref || (externalLabel && externalLabel !== rec.title))
+              ? renderLink(externalHref, externalLabel, "cc-subtle-link")
+              : "";
           const body = rec.body
             ? `<details class="cc-fold-inline" data-key="prod-${esc(run.id)}-${i}"><summary>Read record</summary><div class="cc-prose">${prose(rec.body)}</div></details>`
             : "";
-          return `<div class="cc-produced-row" data-key="pr-item-${esc(run.id)}-${i}"><div class="cc-produced-head">${rec.kind ? `<span class="cc-pill">${esc(rec.kind)}</span>` : ""}${title}${rec.path ? `<code class="cc-path-code">${esc(rec.path)}</code>` : ""}</div>${body}</div>`;
+          return `<div class="cc-produced-row" data-key="pr-item-${esc(run.id)}-${i}"><div class="cc-produced-head">${rec.kind ? `<span class="cc-pill">${esc(rec.kind)}</span>` : ""}${title}${prLink}${rec.path ? `<code class="cc-path-code">${esc(rec.path)}</code>` : ""}</div>${body}</div>`;
         })
         .join("")}</div></section>`
     : "";
 
-  const hasSteps = Boolean(run.steps?.length || run.has_steps);
+  const loaded = runSteps.get(run.id);
+  const steps = loaded && (loaded.status === "loaded" || loaded.steps.length > 0) ? loaded.steps : run.steps;
+  const hasSteps = Boolean(
+    steps?.length ||
+      loaded ||
+      run.has_steps === true ||
+      (run.step_count != null && run.step_count > 0) ||
+      (hasStepsLoader && run.has_steps !== false),
+  );
   let stepsHtml = "";
   if (hasSteps) {
-    const stepList = run.steps?.length
-      ? `<ol class="cc-run-steps">${run.steps
+    const stepsLoadedAttr =
+      loaded?.status === "loaded" || Boolean(run.steps?.length)
+        ? "1"
+        : loaded?.status === "loading"
+          ? "loading"
+          : "0";
+    const stepCount = steps?.length ?? run.step_count;
+    let stepBody: string;
+    if (loaded?.status === "error" && !loaded.steps.length) {
+      stepBody = `<p class="cc-error">${esc(loaded.error ?? "Failed to load tool calls.")}</p>`;
+    } else if (loaded?.status === "loading" && !loaded.steps.length) {
+      stepBody = '<p class="cc-muted">Loading tool calls…</p>';
+    } else if (steps != null) {
+      if (!steps.length) {
+        stepBody = '<p class="cc-muted">No tool calls recorded.</p>';
+      } else {
+        const itemsHtml = steps
           .map((s, i) => {
             const ok = s.ok !== false;
-            const summary = `<span class="cc-dot tone-${ok ? "good" : "bad"}"></span><code class="cc-step-tool">${esc(s.tool)}</code><span class="cc-step-arg">${esc(s.arg ?? "")}</span><span class="cc-step-meta">${s.duration_ms != null ? `${s.duration_ms}ms` : s.at != null ? clock(s.at) : ""}</span>`;
+            const statusText = ok ? "ok" : "error";
+            const argText = clampStepArg(s.arg ?? "");
+            const timeText = formatStepTime(s);
+            const summary = `<span class="cc-dot tone-${ok ? "good" : "bad"}" aria-hidden="true"></span><code class="cc-step-tool">${esc(s.tool)}</code><span class="cc-step-arg">${esc(argText)}</span><span class="cc-step-status tone-${ok ? "good" : "bad"}">${statusText}</span>${timeText ? `<span class="cc-step-meta">${esc(timeText)}</span>` : ""}`;
+            const key = `rstep-${esc(run.id)}-${esc(s.id ?? String(i))}`;
             if (s.input || s.output) {
-              return `<li data-key="rstep-${esc(run.id)}-${esc(s.id ?? String(i))}"><details><summary>${summary}</summary><div class="cc-step-io">${s.input ? `<pre class="cc-pre"><code>${esc(s.input)}</code></pre>` : ""}${s.output ? `<pre class="cc-pre"><code>${esc(s.output)}</code></pre>` : ""}</div></details></li>`;
+              const inputHtml = s.input
+                ? `<div class="cc-step-block"><span class="cc-eyebrow">Input</span><pre class="cc-pre"><code>${esc(s.input)}</code></pre></div>`
+                : "";
+              const outputHtml = s.output
+                ? `<div class="cc-step-block"><span class="cc-eyebrow">Result</span><pre class="cc-pre"><code>${esc(truncateStepResult(s.output))}</code></pre></div>`
+                : "";
+              return `<li data-key="${key}"><details><summary>${summary}</summary><div class="cc-step-io">${inputHtml}${outputHtml}</div></details></li>`;
             }
-            return `<li class="cc-step-plain" data-key="rstep-${esc(run.id)}-${esc(s.id ?? String(i))}">${summary}</li>`;
+            return `<li class="cc-step-plain" data-key="${key}">${summary}</li>`;
           })
-          .join("")}</ol>`
-      : '<p class="cc-muted">Loading tool activity…</p>';
-    stepsHtml = `<section class="cc-run-section"><details class="cc-fold-inline" data-key="steps-${esc(run.id)}" data-cc-steps-run="${esc(run.id)}" data-cc-steps-loaded="${run.steps?.length ? "1" : "0"}"><summary>What it did${run.steps?.length ? ` <span class="cc-pill">${counted(run.steps.length, "step")}</span>` : ""}</summary>${stepList}</details></section>`;
+          .join("");
+        const moreBtn =
+          loaded?.status === "loading"
+            ? '<div class="cc-steps-more"><button type="button" class="cc-btn" disabled>Loading more calls…</button></div>'
+            : loaded?.next != null
+              ? `<div class="cc-steps-more"><button type="button" class="cc-btn" data-cc-more-steps="${esc(run.id)}" data-after="${loaded.next}">Load more calls</button></div>`
+              : "";
+        const errHtml =
+          loaded?.status === "error"
+            ? `<p class="cc-error">${esc(loaded.error ?? "Failed to load more tool calls.")}</p>`
+            : "";
+        stepBody = `<ol class="cc-run-steps">${itemsHtml}</ol>${moreBtn}${errHtml}`;
+      }
+    } else {
+      stepBody = '<p class="cc-muted">Open to load tool calls.</p>';
+    }
+    const countPill =
+      stepCount != null && (steps != null || stepCount > 0)
+        ? ` <span class="cc-pill">${counted(stepCount, "call")}</span>`
+        : "";
+    stepsHtml = `<section class="cc-run-section" data-run-section="steps"><details class="cc-fold-inline cc-run-transcript" data-key="steps-${esc(run.id)}" data-cc-steps-run="${esc(run.id)}" data-cc-steps-loaded="${stepsLoadedAttr}"><summary>What it did${countPill}</summary>${stepBody}</details></section>`;
   }
 
   const factPairs: Array<[string, string]> = [];
   if (run.dollars != null) factPairs.push(["Spend", money(run.dollars)]);
   if (run.model) factPairs.push(["Model", run.model]);
-  if (run.host) factPairs.push(["Host", run.host]);
   if (durStr) factPairs.push(["Duration", durStr]);
+  if (run.host) factPairs.push(["Host", run.host]);
+  if (run.about) factPairs.push(["For", run.about]);
+  if (run.attach) factPairs.push(["Attach", run.attach]);
   if (run.tokens) {
     for (const [k, n] of Object.entries(run.tokens)) {
       factPairs.push([`${k} tokens`, Number(n).toLocaleString("en-US")]);
     }
   }
   const factsHtml = factPairs.length
-    ? `<section class="cc-run-section"><span class="cc-eyebrow">Facts</span><dl class="cc-facts-grid">${factPairs
+    ? `<section class="cc-run-section" data-run-section="facts"><span class="cc-eyebrow">Facts</span><dl class="cc-facts-grid">${factPairs
         .map(([k, v]) => `<div class="cc-fact-box"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`)
         .join("")}</dl></section>`
     : "";
 
+  const topTitle = run.title && run.title !== block.title ? run.title : "";
+
   return `<div class="cc-run" data-key="run-${esc(run.id)}">
-    <div class="cc-run-top"><span class="cc-state-pill tone-${tone}">${esc(run.status)}</span><strong>${esc(run.role)}</strong>${run.title ? `<span class="cc-muted">${esc(run.title)}</span>` : ""}</div>
+    <div class="cc-run-top"><span class="cc-state-pill tone-${tone}">${esc(run.status)}</span><strong>${esc(run.role)}</strong>${topTitle ? `<span class="cc-muted">${esc(topTitle)}</span>` : ""}</div>
     ${answerHtml}
     ${producedHtml}
     ${stepsHtml}

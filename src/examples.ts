@@ -13,6 +13,39 @@ const M = 60_000;
 
 export const DEMO_NOW = BASE_MS + 42 * M;
 
+export const DEMO_RUN_STEPS = [
+  {
+    id: "s1",
+    tool: "read",
+    arg: "crates/sandsql/src/wal.rs",
+    ok: true,
+    at: BASE_MS + 3 * M,
+    duration_ms: 42,
+    input: '{"path":"crates/sandsql/src/wal.rs","offset":1,"limit":120}',
+    output: "pub struct WalLog { next_lsn: u64, frames: Vec<Frame> }",
+  },
+  {
+    id: "s2",
+    tool: "shell",
+    arg: "cargo kani --harness wal_ring_buffer",
+    ok: false,
+    at: BASE_MS + 8 * M,
+    duration_ms: 14200,
+    input: "cargo kani --harness wal_ring_buffer",
+    output: "error: CBMC timed out unwinding bounded queue at depth 6",
+  },
+  {
+    id: "s3",
+    tool: "shell",
+    arg: "cargo verus verify --crate wal_core",
+    ok: true,
+    at: BASE_MS + 12 * M,
+    duration_ms: 4210,
+    input: "cargo verus verify --crate wal_core",
+    output: "verification results:: 14 verified, 0 errors",
+  },
+];
+
 export const SHARED_ROWS: RowsMap = {
   "ask:ask-1072": {
     tasks: [
@@ -267,28 +300,24 @@ export const SHARED_ROWS: RowsMap = {
         finished: BASE_MS + 19 * M,
         dollars: 1.84,
         tokens: { input: 142800, output: 11420, cached: 98400 },
-        result: "Recommend **Verus** for the pure I/O-free SandSQL WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
+        result: "I wrote the record to `~/.vcache/scratch/ssql-v2/research/RS-tooling-fv.md`.\n\nRecommend **Verus** for the pure I/O-free SandSQL WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
         produced: [
           {
             kind: "record",
             title: "RS-tooling-fv.md",
             path: "context/ssql-v2/research/RS-tooling-fv.md",
             url: "https://github.com/Forge-AI/design-docs/pull/522",
-            body: "### Recommendation\nAdopt Verus on pure Rust modules under `crates/sandsql/src/core/`.",
+            body: "### Recommendation\nAdopt Verus on pure Rust modules under `crates/sandsql/src/core/`.\n\n- Keep async I/O outside verified state transitions.\n- Gate `wal_core` and `mvcc_lock` in CI.",
           },
-        ],
-        steps: [
-          { id: "s1", tool: "read", arg: "crates/sandsql/src/wal.rs", ok: true, duration_ms: 42 },
           {
-            id: "s2",
-            tool: "shell",
-            arg: "cargo verus verify --crate wal_core",
-            ok: true,
-            duration_ms: 4210,
-            input: "cargo verus verify --crate wal_core",
-            output: "verification results:: 14 verified, 0 errors",
+            kind: "pr",
+            title: "monorepo#9801",
+            path: "crates/sandsql/src/wal_core.rs",
+            url: "https://github.com/Forge-AI/monorepo/pull/9801",
           },
         ],
+        has_steps: true,
+        step_count: 3,
       },
     ],
   },
@@ -748,12 +777,43 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
   {
     id: "run",
     kind: "run",
-    description: "Finished or active run view: answer markdown, produced records, tool steps, and facts.",
+    description: "Run output: open markdown answer, produced records and PRs with inline record body, lazy tool-call transcript, and facts below.",
     doc: {
       title: "Run Output · run-1092",
-      blocks: [{ kind: "run", run: "run-1092", scope: "lane:ssql-v2" }],
+      blocks: [
+        {
+          kind: "run",
+          run: "run-1092",
+          title: "Formal verification tooling study",
+          role: "Operator",
+          status: "done",
+          started: "2026-12-07T18:02:00Z",
+          finished: "2026-12-07T18:19:00Z",
+          result: "I wrote the record to `~/.vcache/scratch/ssql-v2/research/RS-tooling-fv.md`.\n\nRecommend **Verus** for the pure I/O-free SandSQL WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
+          produced: [
+            {
+              kind: "record",
+              title: "RS-tooling-fv.md",
+              path: "context/ssql-v2/research/RS-tooling-fv.md",
+              url: "https://github.com/Forge-AI/design-docs/pull/522",
+              body: "### Recommendation\nAdopt Verus on pure Rust modules under `crates/sandsql/src/core/`.\n\n- Keep async I/O outside verified state transitions.\n- Gate `wal_core` and `mvcc_lock` in CI.",
+            },
+            {
+              kind: "pr",
+              title: "monorepo#9801",
+              path: "crates/sandsql/src/wal_core.rs",
+              url: "https://github.com/Forge-AI/monorepo/pull/9801",
+            },
+          ],
+          has_steps: true,
+          step_count: 3,
+          dollars: 1.84,
+          model: "claude-opus-5-5",
+          host: "forge-studio",
+          tokens: { input: 142800, output: 11420, cached: 98400 },
+        },
+      ],
     },
-    rows: SHARED_ROWS,
   },
   {
     id: "custom",

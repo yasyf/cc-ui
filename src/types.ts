@@ -321,6 +321,23 @@ export interface RunBlock extends BlockBase {
   run?: string;
   scope?: Scope;
   items?: string[];
+  role?: string;
+  status?: string;
+  reason?: string;
+  progress?: string;
+  result?: string;
+  produced?: ProducedRecord[];
+  steps?: RunStep[];
+  has_steps?: boolean;
+  step_count?: number;
+  dollars?: number;
+  model?: string;
+  host?: string;
+  about?: string;
+  attach?: string;
+  started?: number | string;
+  finished?: number | string;
+  tokens?: Record<string, number>;
 }
 
 export interface CustomBlock extends BlockBase {
@@ -518,22 +535,36 @@ export interface RunStep {
   output?: string;
 }
 
+export interface RunStepsPage {
+  steps: RunStep[];
+  next?: number;
+}
+
+export type RunStepsLoader = (
+  runId: string,
+  after?: number,
+) => Promise<RunStep[] | RunStepsPage> | RunStep[] | RunStepsPage;
+
 export interface RunRow {
   id: string;
   role: string;
   title?: string;
   model?: string;
   host?: string;
+  about?: string;
+  attach?: string;
   status: string;
   reason?: string;
-  started?: number;
-  finished?: number;
+  progress?: string;
+  started?: number | string;
+  finished?: number | string;
   dollars?: number;
   tokens?: Record<string, number>;
   result?: string;
   produced?: ProducedRecord[];
   steps?: RunStep[];
   has_steps?: boolean;
+  step_count?: number;
   href?: string;
 }
 

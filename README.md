@@ -8,7 +8,7 @@ Component vocabulary, framework-free `<cc-page>` renderer, and headless screensh
 
 Run `bun run build` to produce the two vendored artifacts in `dist/`:
 
-- `dist/cc-page.js`: self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies (`112,059` bytes minified / `32,219` bytes gzipped).
+- `dist/cc-page.js`: self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies (`117,879` bytes minified / `33,768` bytes gzipped).
 - `dist/page.schema.json`: Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }`.
 
 ## Host embedding
@@ -33,13 +33,18 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
     el.updateRows(scope, rows);
   });
 
+  el.loadSteps = async (runId, after) => {
+    const query = after != null ? `?after=${after}` : "";
+    const res = await fetch(`/api/run/${encodeURIComponent(runId)}/steps${query}`);
+    return res.json();
+  };
+
   // Forward user taps and inputs to the host server
   el.addEventListener("cc-answer", (e) => postAnswer(e.detail));
   el.addEventListener("cc-answers", (e) => postBatchAnswers(e.detail.picks));
   el.addEventListener("cc-open", (e) => navigate(e.detail.route));
   el.addEventListener("cc-ask", (e) => postFollowUp(e.detail));
   el.addEventListener("cc-input", (e) => trackDraft(e.detail));
-  el.addEventListener("cc-load-steps", (e) => loadRunSteps(e.detail.runId));
   el.addEventListener("cc-model", async (e) => {
     for await (const delta of streamCompletion(e.detail.messages)) {
       el.completeResponse(e.detail.id, { delta });
@@ -58,6 +63,7 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
 | `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. |
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
 | `el.visualRenderer` | `VisualRenderer \| null` | Optional host hook `(host, kind, source) => void` to override built-in visual rendering. |
+| `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked only when a `run` block's collapsed tool-call fold opens or loads more calls. |
 | `el.completeResponse(id, chunk)` | `(string, CompletionChunk) => void` | Streams completion chunks back into a sandboxed `custom` iframe after a `cc-model` event. |
 
 ### DOM events
@@ -71,7 +77,7 @@ All events bubble and cross Shadow DOM with `composed: true`. `<cc-page>` never 
 | `cc-open` | `{ route, fromCustom? }` | Internal link, `{target\|words}` subject link, external URL, or `kit.open(...)`. |
 | `cc-ask` | `{ text, about?, fromCustom? }` | Inline follow-up input or `kit.ask(...)`. |
 | `cc-input` | `{ name, value, card? }` | User typing into a follow-up input or changing batch selection. |
-| `cc-load-steps` | `{ runId }` | Opening a `run` block's collapsed step log when `steps` are not preloaded. |
+| `cc-load-steps` | `{ runId, after? }` | Emitted when opening a `run` block's collapsed tool-call transcript or requesting the next page. |
 | `cc-model` | `{ id, messages, fromCustom: true }` | Sandboxed `custom` block calling `kit.model(messages, onToken)`. |
 
 ## CLI: screenshots and layout gate
@@ -562,11 +568,43 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ### `run`
 
+Renders the run's final answer as open-by-default markdown, produced records and PRs as links with repo paths and folded inline record bodies, a collapsed tool-call transcript loaded lazily through `el.loadSteps`, and spend, model, duration, and tokens below the answer. Accepts either bound rows (`{ "kind": "run", "run": "run-1092", "scope": "lane:ssql-v2" }`) or inline fields:
+
 ```json
 {
   "title": "Run Output · run-1092",
   "blocks": [
-    { "kind": "run", "run": "run-1092", "scope": "lane:ssql-v2" }
+    {
+      "kind": "run",
+      "run": "run-1092",
+      "title": "Formal verification tooling study",
+      "role": "Operator",
+      "status": "done",
+      "started": "2026-12-07T18:02:00Z",
+      "finished": "2026-12-07T18:19:00Z",
+      "result": "I wrote the record to `~/.vcache/scratch/ssql-v2/research/RS-tooling-fv.md`.\n\nRecommend **Verus** for the pure I/O-free SandSQL WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
+      "produced": [
+        {
+          "kind": "record",
+          "title": "RS-tooling-fv.md",
+          "path": "context/ssql-v2/research/RS-tooling-fv.md",
+          "url": "https://github.com/Forge-AI/design-docs/pull/522",
+          "body": "### Recommendation\nAdopt Verus on pure Rust modules under `crates/sandsql/src/core/`.\n\n- Keep async I/O outside verified state transitions.\n- Gate `wal_core` and `mvcc_lock` in CI."
+        },
+        {
+          "kind": "pr",
+          "title": "monorepo#9801",
+          "path": "crates/sandsql/src/wal_core.rs",
+          "url": "https://github.com/Forge-AI/monorepo/pull/9801"
+        }
+      ],
+      "has_steps": true,
+      "step_count": 3,
+      "dollars": 1.84,
+      "model": "claude-opus-5-5",
+      "host": "forge-studio",
+      "tokens": { "input": 142800, "output": 11420, "cached": 98400 }
+    }
   ]
 }
 ```
