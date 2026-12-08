@@ -68,7 +68,7 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
 
 ### DOM events
 
-All events bubble and cross Shadow DOM with `composed: true`. `<cc-page>` never sends network requests.
+All events bubble and cross Shadow DOM with `composed: true`. `<cc-page>` never sends network requests. Events emitted from a sandboxed `custom` frame (including `kit.answer` and `kit.answers`) set `detail.fromCustom = true` so the host can refuse or gate them.
 
 | Event | Detail | Trigger |
 | --- | --- | --- |

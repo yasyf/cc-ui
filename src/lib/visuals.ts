@@ -17,27 +17,31 @@ const KEYWORDS = new Set([
 const TOKEN_RE = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|#[^\n]*|--[^\n]*|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*\b)/g;
 
 export function renderCodeHtml(source: string, language = ""): string {
-  const clean = source.replace(/\n+$/, "");
+  const clean = String(source ?? "").replace(/\n+$/, "");
   const lang = language.toLowerCase();
   const isJson = lang === "json" || lang === "jsonc";
-  const highlighted = clean.replace(TOKEN_RE, (tok) => {
+  let highlighted = "";
+  let last = 0;
+  for (const m of clean.matchAll(TOKEN_RE)) {
+    const idx = m.index ?? 0;
+    if (idx > last) highlighted += esc(clean.slice(last, idx));
+    const tok = m[0];
     if (tok.startsWith("//") || tok.startsWith("#") || tok.startsWith("--")) {
-      return `<span class="tok-com">${esc(tok)}</span>`;
+      highlighted += `<span class="tok-com">${esc(tok)}</span>`;
+    } else if (tok[0] === '"' || tok[0] === "'" || tok[0] === "`") {
+      highlighted += `<span class="tok-str">${esc(tok)}</span>`;
+    } else if (/^\d/.test(tok)) {
+      highlighted += `<span class="tok-num">${esc(tok)}</span>`;
+    } else if (!isJson && (KEYWORDS.has(tok) || (KEYWORDS.has(tok.toUpperCase()) && lang === "sql"))) {
+      highlighted += `<span class="tok-kw">${esc(tok)}</span>`;
+    } else if (/^[A-Z][A-Za-z0-9_]*$/.test(tok) && !isJson) {
+      highlighted += `<span class="tok-type">${esc(tok)}</span>`;
+    } else {
+      highlighted += esc(tok);
     }
-    if (tok[0] === '"' || tok[0] === "'" || tok[0] === "`") {
-      return `<span class="tok-str">${esc(tok)}</span>`;
-    }
-    if (/^\d/.test(tok)) {
-      return `<span class="tok-num">${esc(tok)}</span>`;
-    }
-    if (!isJson && (KEYWORDS.has(tok) || KEYWORDS.has(tok.toUpperCase()) && lang === "sql")) {
-      return `<span class="tok-kw">${esc(tok)}</span>`;
-    }
-    if (/^[A-Z][A-Za-z0-9_]*$/.test(tok) && !isJson) {
-      return `<span class="tok-type">${esc(tok)}</span>`;
-    }
-    return esc(tok);
-  });
+    last = idx + tok.length;
+  }
+  if (last < clean.length) highlighted += esc(clean.slice(last));
   const badge = language ? `<div class="cc-code-head"><span class="cc-code-lang">${esc(language)}</span></div>` : "";
   return `<div class="cc-code-wrap">${badge}<pre class="cc-code"><code>${highlighted}</code></pre></div>`;
 }
@@ -514,7 +518,7 @@ function normalizeChart(block: ChartBlock | Record<string, unknown>): {
     const b = block as ChartBlock;
     return {
       chartType: b.chartType ?? "bar",
-      data: b.data ?? [],
+      data: (b.data ?? []).map((d) => ({ x: d.x, y: Number(d.y) || 0, series: d.series })),
       xLabel: b.xLabel,
       yLabel: b.yLabel,
     };
@@ -530,7 +534,7 @@ function normalizeChart(block: ChartBlock | Record<string, unknown>): {
   const rawValues = ((spec.data as Record<string, unknown> | undefined)?.values ?? []) as Array<Record<string, unknown>>;
   const data: ChartDatum[] = rawValues.map((row) => ({
     x: typeof row[xField] === "number" ? (row[xField] as number) : String(row[xField] ?? ""),
-    y: Number(row[yField] ?? 0),
+    y: Number(row[yField]) || 0,
     series: colorField ? String(row[colorField] ?? "") : undefined,
   }));
   return {

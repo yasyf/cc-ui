@@ -59,24 +59,26 @@ export function renderTimelineBlock(block: TimelineBlock, moments: MomentRow[]):
 
 export function renderMetricsBlock(metrics: MetricsRow | undefined): string {
   if (!metrics) return `<p class="cc-empty">No metrics in this scope yet.</p>`;
-  const landed = metrics.landed_14d ?? [];
+  const landed = (metrics.landed_14d ?? []).map((n) => Number(n) || 0);
   const totalLanded = landed.reduce((a, b) => a + b, 0);
   const top = Math.max(1, ...landed);
   const points =
     landed.length > 1
       ? landed.map((n, i) => `${(i * (140 / (landed.length - 1))).toFixed(1)},${(34 - (n / top) * 30).toFixed(1)}`).join(" ")
       : "0,34 140,34";
-  const pct = metrics.total > 0 ? Math.round((metrics.done / metrics.total) * 100) : 0;
+  const done = Number(metrics.done) || 0;
+  const total = Number(metrics.total) || 0;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
 
   return `<div class="cc-metrics">
     <div class="cc-metric-tile cc-spark">
       <svg viewBox="0 0 140 36" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}"/></svg>
       <span>${totalLanded} landed in 14 days</span>
     </div>
-    <div class="cc-metric-tile${metrics.decisions ? " warn" : ""}"><strong>${metrics.decisions}</strong><span>decisions waiting</span></div>
-    <div class="cc-metric-tile${metrics.approvals ? " warn" : ""}"><strong>${metrics.approvals}</strong><span>PRs awaiting approval</span></div>
-    <div class="cc-metric-tile${metrics.ready ? " good" : ""}"><strong>${metrics.ready}</strong><span>ready to land</span></div>
-    <div class="cc-metric-tile cc-metric-done"><strong>${metrics.done}<small>/${metrics.total}</small></strong><span>done</span><i style="--done:${pct}%"></i></div>
+    <div class="cc-metric-tile${metrics.decisions ? " warn" : ""}"><strong>${esc(metrics.decisions)}</strong><span>decisions waiting</span></div>
+    <div class="cc-metric-tile${metrics.approvals ? " warn" : ""}"><strong>${esc(metrics.approvals)}</strong><span>PRs awaiting approval</span></div>
+    <div class="cc-metric-tile${metrics.ready ? " good" : ""}"><strong>${esc(metrics.ready)}</strong><span>ready to land</span></div>
+    <div class="cc-metric-tile cc-metric-done"><strong>${esc(metrics.done)}<small>/${esc(metrics.total)}</small></strong><span>done</span><i style="--done:${pct}%"></i></div>
   </div>`;
 }
 
@@ -159,17 +161,17 @@ function renderDiffFile(file: DiffFile, comments: DiffComment[], replies: Map<st
           const noteRow = lineNotes.length
             ? `<tr class="cc-df-notes"><td colspan="3">${renderDiffNotes(lineNotes, replies)}</td></tr>`
             : "";
-          return `<tr class="cc-df-${line.kind}"><td class="cc-df-n">${line.old ?? ""}</td><td class="cc-df-n">${line.new ?? ""}</td><td class="cc-df-t"><span aria-hidden="true">${sign}</span>${esc(line.text)}</td></tr>${noteRow}`;
+          return `<tr class="cc-df-${esc(line.kind)}"><td class="cc-df-n">${esc(line.old ?? "")}</td><td class="cc-df-n">${esc(line.new ?? "")}</td><td class="cc-df-t"><span aria-hidden="true">${sign}</span>${esc(line.text)}</td></tr>${noteRow}`;
         })
         .join("");
-      return `<div class="cc-df-hunk">${hunk.why ? `<p class="cc-df-why"><strong>Why:</strong> ${inline(hunk.why)}</p>` : ""}<div class="cc-df-sec">Line ${hunk.new}${hunk.section ? ` · ${esc(hunk.section)}` : ""}</div><div class="cc-df-scroll"><table class="cc-df-lines"><tbody>${rows}</tbody></table></div></div>`;
+      return `<div class="cc-df-hunk">${hunk.why ? `<p class="cc-df-why"><strong>Why:</strong> ${inline(hunk.why)}</p>` : ""}<div class="cc-df-sec">Line ${esc(hunk.new)}${hunk.section ? ` · ${esc(hunk.section)}` : ""}</div><div class="cc-df-scroll"><table class="cc-df-lines"><tbody>${rows}</tbody></table></div></div>`;
     })
     .join("");
 
   return `<details class="cc-df-file" data-key="df-${esc(file.path)}"${defaultOpen ? " open" : ""}>
     <summary>
       <span class="cc-df-path">${word ? `<em>${esc(word)}</em> ` : ""}${esc(file.path)}${file.was ? ` <small>from ${esc(file.was)}</small>` : ""}</span>
-      <span class="cc-df-count"><b class="add">+${file.added}</b> <b class="del">−${file.removed}</b>${mine.length ? ` <span class="cc-pill${flagged ? " warn" : ""}">${counted(mine.length, "comment")}</span>` : ""}</span>
+      <span class="cc-df-count"><b class="add">+${esc(file.added)}</b> <b class="del">−${esc(file.removed)}</b>${mine.length ? ` <span class="cc-pill${flagged ? " warn" : ""}">${counted(mine.length, "comment")}</span>` : ""}</span>
     </summary>
     ${stale.length ? `<div class="cc-df-stale">${renderDiffNotes(stale, replies)}</div>` : ""}
     ${hunks || '<p class="cc-muted">Binary or truncated file.</p>'}
@@ -192,13 +194,14 @@ export function renderDiffBlock(block: DiffBlock, diffs: DiffRow[]): string {
         list.push(c);
         replies.set(c.reply_to, list);
       }
-      const added = diff.files.reduce((s, f) => s + f.added, 0);
-      const removed = diff.files.reduce((s, f) => s + f.removed, 0);
+      const added = diff.files.reduce((s, f) => s + (Number(f.added) || 0), 0);
+      const removed = diff.files.reduce((s, f) => s + (Number(f.removed) || 0), 0);
+      const more = Number(diff.more) || 0;
       const firstFlagged = diff.files.findIndex((f) => comments.some((c) => c.path === f.path));
       const openIdx = firstFlagged >= 0 ? firstFlagged : 0;
-      const head = `<div class="cc-df-head">${diff.title ? `<strong>${esc(diff.title)}</strong>` : ""}<span>${counted(diff.files.length + (diff.more ?? 0), "file")} changed</span><span class="cc-df-count"><b class="add">+${added}</b> <b class="del">−${removed}</b></span></div>`;
+      const head = `<div class="cc-df-head">${diff.title ? `<strong>${esc(diff.title)}</strong>` : ""}<span>${counted(diff.files.length + more, "file")} changed</span><span class="cc-df-count"><b class="add">+${added}</b> <b class="del">−${removed}</b></span></div>`;
       const filesHtml = diff.files.map((f, i) => renderDiffFile(f, comments, replies, i === openIdx)).join("");
-      return `<div class="cc-df" data-key="diff-${esc(diff.id)}">${head}${filesHtml}${diff.more ? `<p class="cc-muted">${counted(diff.more, "more file")} not shown.</p>` : ""}</div>`;
+      return `<div class="cc-df" data-key="diff-${esc(diff.id)}">${head}${filesHtml}${more ? `<p class="cc-muted">${counted(more, "more file")} not shown.</p>` : ""}</div>`;
     })
     .join("");
 }
@@ -326,7 +329,7 @@ export function renderRunBlock(
         : loaded?.status === "loading"
           ? "loading"
           : "0";
-    const stepCount = steps?.length ?? run.step_count;
+    const stepCount = steps?.length ?? (run.step_count != null ? Number(run.step_count) || 0 : undefined);
     let stepBody: string;
     if (loaded?.status === "error" && !loaded.steps.length) {
       stepBody = `<p class="cc-error">${esc(loaded.error ?? "Failed to load tool calls.")}</p>`;
@@ -360,7 +363,7 @@ export function renderRunBlock(
           loaded?.status === "loading"
             ? '<div class="cc-steps-more"><button type="button" class="cc-btn" disabled>Loading more calls…</button></div>'
             : loaded?.next != null
-              ? `<div class="cc-steps-more"><button type="button" class="cc-btn" data-cc-more-steps="${esc(run.id)}" data-after="${loaded.next}">Load more calls</button></div>`
+              ? `<div class="cc-steps-more"><button type="button" class="cc-btn" data-cc-more-steps="${esc(run.id)}" data-after="${esc(loaded.next)}">Load more calls</button></div>`
               : "";
         const errHtml =
           loaded?.status === "error"

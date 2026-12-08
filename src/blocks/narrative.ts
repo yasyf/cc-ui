@@ -43,9 +43,9 @@ export function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep
 }
 
 export function renderCalloutBlock(block: CalloutBlock): string {
-  const tone = block.tone ?? "plain";
+  const tone = esc(block.tone ?? "plain");
   const lead = block.title && !block.text.toLowerCase().startsWith(block.title.toLowerCase()) ? `<strong>${esc(block.title)}.</strong> ` : "";
-  return `<div class="cc-callout tone-${esc(tone)}">${lead}${inline(block.text)}</div>`;
+  return `<div class="cc-callout tone-${tone}">${lead}${inline(block.text)}</div>`;
 }
 
 export function renderRiskBlock(block: RiskBlock): string {

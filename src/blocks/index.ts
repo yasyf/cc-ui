@@ -200,23 +200,26 @@ function renderInner(block: Block, key: string, state: RenderState): string {
     case "run":
       return renderRunBlock(block, scoped.runs ?? [], state.now, state.runSteps, state.hasStepsLoader);
     case "custom": {
-      const h = block.height ?? 260;
+      const h = Number(block.height) || 260;
       return `<div class="cc-custom-host" data-key="custom-host-${esc(key)}" data-preserve data-cc-custom-key="${esc(key)}"><iframe class="cc-custom-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="${esc(block.title || "Custom interactive view")}" style="height:${h}px" data-cc-frame="${esc(key)}"></iframe></div>`;
     }
+    default:
+      return "";
   }
 }
 
 function renderCard(block: Block, key: string, state: RenderState, bare = false): string {
   const inner = renderInner(block, key, state);
+  const kind = esc(block.kind);
   if (block.kind === "callout" || block.kind === "risk") {
-    return `<section class="cc-block kind-${block.kind}" data-key="${esc(key)}" data-cc-block="${block.kind}">${inner}</section>`;
+    return `<section class="cc-block kind-${kind}" data-key="${esc(key)}" data-cc-block="${kind}">${inner}</section>`;
   }
   const hasIntro = block.text && block.kind !== "text" && block.kind !== "status" && !block.fold;
   const heading = !bare && block.title ? `<h2 class="cc-block-title">${esc(block.title)}</h2>` : "";
   const intro = !bare && hasIntro ? `<p class="cc-block-intro">${inline(block.text!)}</p>` : "";
   const content = `${heading}${intro}${inner}`;
-  if (bare) return `<div class="cc-tab-inner" data-key="${esc(key)}" data-cc-block="${block.kind}">${content}</div>`;
-  return `<section class="cc-block kind-${block.kind}" data-key="${esc(key)}" data-cc-block="${block.kind}">${content}</section>`;
+  if (bare) return `<div class="cc-tab-inner" data-key="${esc(key)}" data-cc-block="${kind}">${content}</div>`;
+  return `<section class="cc-block kind-${kind}" data-key="${esc(key)}" data-cc-block="${kind}">${content}</section>`;
 }
 
 export function renderPageHtml(doc: PageDoc, state: RenderState): string {

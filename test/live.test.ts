@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
+import { buildCustomSrcdoc } from "../src/lib/custom.ts";
 import { launchChromium, startAssetServer } from "../src/shot.ts";
 import type { PageDoc } from "../src/types.ts";
 
@@ -526,6 +527,181 @@ describe("live updates, events, and sandboxed custom block", () => {
 
       await frame.waitForFunction(() => document.getElementById("count")?.textContent === "1");
       expect(await frame.locator("#reply").textContent()).toBe("All 5 tasks tracked.");
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "escapes untrusted doc and row fields injected into innerHTML and attributes",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const payload = 'x"><img src=x onerror=alert(1)>';
+      const maliciousDoc = {
+        title: `Title ${payload}`,
+        glance: { tone: payload, status: "Status", next: "Next" },
+        blocks: [
+          { kind: payload, title: "Unknown kind" },
+          { kind: "callout", title: "Callout", text: "Body", tone: payload },
+          { kind: "approve", scope: "lane:xss" },
+          { kind: "stack", scope: "lane:xss" },
+          { kind: "staging", scope: "lane:xss" },
+          { kind: "change", change: "pr-1", scope: "lane:xss" },
+          { kind: "code", language: "html", source: "<img src=x onerror=alert(1)>" },
+          { kind: "diff", scope: "lane:xss" },
+          { kind: "metrics", scope: "lane:xss" },
+          { kind: "custom", id: "h-xss", height: `100px${payload}`, html: "<div>ok</div>" },
+        ],
+      };
+
+      const maliciousRows = {
+        "lane:xss": {
+          prs: [
+            {
+              id: "pr-1",
+              title: "PR 1",
+              tone: payload,
+              staging_status: "Passed",
+              staging_tone: payload,
+              waiting: true,
+            },
+          ],
+          diffs: [
+            {
+              id: "d-1",
+              files: [
+                {
+                  path: "a.ts",
+                  added: payload,
+                  removed: payload,
+                  hunks: [
+                    {
+                      new: payload,
+                      lines: [{ kind: payload, old: payload, new: payload, text: "<img src=x onerror=alert(1)>" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          metrics: {
+            decisions: payload,
+            approvals: payload,
+            ready: payload,
+            done: payload,
+            total: payload,
+          },
+        },
+      };
+
+      const result = await page.evaluate(
+        ({ doc, rows }) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown; rows: unknown };
+          el.rows = rows;
+          el.doc = doc;
+          const root = el.shadowRoot!;
+          const iframe = root.querySelector<HTMLIFrameElement>('iframe[data-cc-frame="h-xss"]');
+          return {
+            imgCount: root.querySelectorAll("img").length,
+            onerrorCount: root.querySelectorAll("[onerror]").length,
+            iframeHeight: iframe?.style.height ?? "",
+          };
+        },
+        { doc: maliciousDoc, rows: maliciousRows },
+      );
+
+      expect(result.imgCount).toBe(0);
+      expect(result.onerrorCount).toBe(0);
+      expect(result.iframeHeight).toBe("260px");
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "filters custom frame kit.open through safeHref, marks kit.answer fromCustom, and sets CSP first in head",
+    async () => {
+      const expectedCsp =
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:">';
+      const srcdoc = buildCustomSrcdoc("f-csp", { kind: "custom", html: "<div>ok</div>" });
+      expect(srcdoc).toContain(`<head>${expectedCsp}`);
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const customDoc: PageDoc = {
+        title: "Custom Security Test",
+        blocks: [
+          {
+            kind: "custom",
+            id: "sec-1",
+            html: '<button id="bad-open">Bad</button><button id="good-open">Good</button><button id="ans">Ans</button>',
+            code: `
+              document.getElementById("bad-open").addEventListener("click", () => {
+                kit.open("javascript:alert(1)");
+                kit.open("https://acme.slack.com/archives/C123");
+              });
+              document.getElementById("good-open").addEventListener("click", () => {
+                kit.open("#/item/ok-1");
+              });
+              document.getElementById("ans").addEventListener("click", () => {
+                kit.answer("dec-401", "Adopt Verus");
+              });
+            `,
+          },
+        ],
+      };
+
+      await page.evaluate(
+        ({ doc }) => {
+          const w = window as unknown as {
+            opens: unknown[];
+            answers: unknown[];
+          };
+          w.opens = [];
+          w.answers = [];
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.addEventListener("cc-open", (e) => w.opens.push((e as CustomEvent).detail));
+          el.addEventListener("cc-answer", (e) => w.answers.push((e as CustomEvent).detail));
+          el.doc = doc;
+        },
+        { doc: customDoc },
+      );
+
+      await page.waitForFunction(() => {
+        const frame = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
+        return frame?.dataset.kitState === "ready";
+      });
+
+      const frameSrcdoc = await page.evaluate(() => {
+        const frame = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]")!;
+        return frame.srcdoc;
+      });
+      expect(frameSrcdoc).toContain(`<head>${expectedCsp}`);
+
+      const frame = page.frames().find((f) => f !== page.mainFrame())!;
+      await frame.locator("#bad-open").click();
+      await frame.locator("#good-open").click();
+      await frame.locator("#ans").click();
+
+      await page.waitForFunction(() => {
+        const w = window as unknown as { opens: unknown[]; answers: unknown[] };
+        return w.opens.length >= 1 && w.answers.length >= 1;
+      });
+
+      const captured = await page.evaluate(() => {
+        const w = window as unknown as { opens: unknown[]; answers: unknown[] };
+        return { opens: w.opens, answers: w.answers };
+      });
+
+      expect(captured.opens).toEqual([{ route: "#/item/ok-1", fromCustom: true }]);
+      expect(captured.answers).toEqual([{ card: "dec-401", label: "Adopt Verus", fromCustom: true }]);
       await context.close();
     },
     20_000,

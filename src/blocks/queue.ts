@@ -56,7 +56,7 @@ function prFacts(pr: PrRow): string {
   if (pr.staging_status || pr.staging) {
     const st = pr.staging_status ?? pr.staging!;
     const tone = pr.staging_tone ?? (/passed/i.test(st) ? "good" : /fail/i.test(st) ? "bad" : "warn");
-    chips.push(`<span class="cc-fact tone-${tone}">${esc(st)}</span>`);
+    chips.push(`<span class="cc-fact tone-${esc(tone)}">${esc(st)}</span>`);
   }
   return chips.length ? `<div class="cc-facts">${chips.join("")}</div>` : "";
 }
@@ -228,7 +228,7 @@ export function renderApproveBlock(
           ${canPick ? `<input type="checkbox" data-cc-pick="${esc(blockKey)}" data-cc-card="${esc(cardId)}" data-cc-label="Approve"${checked ? " checked" : ""}>` : '<span class="cc-moving-mark" title="Needs nothing from you">↻</span>'}
           <span class="cc-approve-info">
             <strong>${esc(pr.headline ?? pr.title)}</strong>
-            <small><span class="cc-dot tone-${tone}"></span><span>${esc(pr.status ?? (pr.ready ? "Ready to land" : "In flight"))} · ${esc(canPick ? pr.approve_plain ?? "Approve queues for merge" : "Needs nothing from you")}</span></small>
+            <small><span class="cc-dot tone-${esc(tone)}"></span><span>${esc(pr.status ?? (pr.ready ? "Ready to land" : "In flight"))} · ${esc(canPick ? pr.approve_plain ?? "Approve queues for merge" : "Needs nothing from you")}</span></small>
           </span>
         </label>
         ${renderLink(reviewHref, "Review", "cc-subtle-link")}
@@ -333,7 +333,7 @@ export function renderStackBlock(block: StackBlock, prs: PrRow[]): string {
     .map((pr, i) => {
       const tone = pr.tone ?? statusTone(pr.status ?? (pr.ready ? "good" : "working"));
       const href = pr.href ?? pr.url ?? `#/item/${encodeURIComponent(pr.id)}`;
-      return `<li class="tone-${tone}" data-key="st-${esc(pr.id)}"><span class="cc-stack-n">${i + 1}</span><div class="cc-stack-info"><strong>${esc(pr.headline ?? pr.title)}</strong><small>${esc(pr.status ?? (pr.ready ? "Ready to land" : "In progress"))}</small></div>${renderLink(href, "Review", "cc-subtle-link")}</li>`;
+      return `<li class="tone-${esc(tone)}" data-key="st-${esc(pr.id)}"><span class="cc-stack-n">${i + 1}</span><div class="cc-stack-info"><strong>${esc(pr.headline ?? pr.title)}</strong><small>${esc(pr.status ?? (pr.ready ? "Ready to land" : "In progress"))}</small></div>${renderLink(href, "Review", "cc-subtle-link")}</li>`;
     })
     .join("");
   return `<ol class="cc-stack">${rows}</ol><p class="cc-muted cc-note">Bottom first: each change lands only after the one below it.</p>`;
@@ -346,7 +346,7 @@ export function renderStagingBlock(block: StagingBlock, prs: PrRow[]): string {
     const label = pr.staging_status ?? pr.staging ?? pr.status ?? "Unknown";
     const tone = pr.staging_tone ?? pr.tone ?? statusTone(label);
     const proof = pr.staging_proof ? renderLink(pr.staging_proof, "Staging proof ↗", "cc-subtle-link") : "";
-    return `<div class="cc-stage-tile tone-${tone}" data-key="stg-${esc(pr.id)}"><strong>${esc(label)}</strong><span>${esc(pr.headline ?? pr.title)}</span>${pr.staging && pr.staging !== label ? `<small>${esc(pr.staging)}</small>` : ""}${proof}</div>`;
+    return `<div class="cc-stage-tile tone-${esc(tone)}" data-key="stg-${esc(pr.id)}"><strong>${esc(label)}</strong><span>${esc(pr.headline ?? pr.title)}</span>${pr.staging && pr.staging !== label ? `<small>${esc(pr.staging)}</small>` : ""}${proof}</div>`;
   };
   const first = entries.slice(0, 8);
   const rest = entries.slice(8);

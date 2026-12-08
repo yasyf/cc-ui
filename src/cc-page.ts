@@ -7,7 +7,7 @@ import type {
   ScopeRows,
   VisualRenderer,
 } from "./types.ts";
-import { hashKey, patch } from "./lib/dom.ts";
+import { hashKey, patch, safeHref } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
 import { blockKeyOf, renderPageHtml, resolveRows, type LoadedRunSteps, type RenderState } from "./blocks/index.ts";
@@ -234,7 +234,7 @@ export class CcPage extends HTMLElement {
         break;
       case "cc-ui:height":
         if (typeof msg.height === "number" && msg.height > 0) {
-          const minH = entry.block.height ?? 80;
+          const minH = Number(entry.block.height) || 80;
           entry.iframe.style.height = `${Math.max(minH, Math.min(2400, Math.ceil(msg.height)))}px`;
         }
         break;
@@ -243,7 +243,7 @@ export class CcPage extends HTMLElement {
         if (typeof msg.error === "string") entry.iframe.dataset.kitError = msg.error;
         if (typeof msg.overflow === "boolean") entry.iframe.dataset.kitOverflow = String(msg.overflow);
         if (typeof msg.height === "number" && msg.height > 0) {
-          const minH = entry.block.height ?? 80;
+          const minH = Number(entry.block.height) || 80;
           entry.iframe.style.height = `${Math.max(minH, Math.min(2400, Math.ceil(msg.height)))}px`;
         }
         break;
@@ -271,7 +271,8 @@ export class CcPage extends HTMLElement {
         break;
       case "cc-ui:open":
         if (typeof msg.route === "string") {
-          this.#emit("cc-open", { route: msg.route, fromCustom: true });
+          const safe = safeHref(msg.route);
+          if (safe) this.#emit("cc-open", { route: safe, fromCustom: true });
         }
         break;
       case "cc-ui:model":

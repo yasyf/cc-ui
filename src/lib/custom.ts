@@ -162,9 +162,12 @@ function buildKitScript(frameId: string): string {
 `.trim();
 }
 
+const CUSTOM_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:";
+
 export function buildCustomSrcdoc(frameId: string, block: CustomBlock): string {
   const css = `${KIT_CSS}\n${block.css ?? ""}`;
   const html = block.html ?? '<div id="app" data-kit-component="custom"></div>';
   const code = block.code ? `<script>${safeScriptText(block.code)}</script>` : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body>${html}<script>${safeScriptText(buildKitScript(frameId))}</script>${code}</body></html>`;
+  return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CUSTOM_CSP}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body>${html}<script>${safeScriptText(buildKitScript(frameId))}</script>${code}</body></html>`;
 }
