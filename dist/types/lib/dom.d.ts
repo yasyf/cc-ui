@@ -1,0 +1,10 @@
+export declare function esc(value: unknown): string;
+export declare function counted(n: number, one: string, many?: string): string;
+export declare function money(n: number | undefined | null): string;
+export declare function toMs(at: number | string | undefined | null): number | null;
+export declare function clock(at: number | string | undefined | null): string;
+export declare function duration(ms: number): string;
+export declare function safeHref(href: string | undefined | null): string | null;
+export declare function hashKey(text: string): string;
+export declare function statusTone(status: string): string;
+export declare function patch(host: Element | ShadowRoot, html: string): void;

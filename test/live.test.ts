@@ -69,7 +69,7 @@ describe("live updates, events, and sandboxed custom block", () => {
                 state: "done",
                 finished: DEMO_NOW + 60_000,
                 dollars: 2.15,
-                record: { kind: "PR", title: "monorepo#9820", url: "https://github.com/Forge-AI/monorepo/pull/9820" },
+                record: { kind: "PR", title: "shop#9820", url: "https://github.com/acme/shop/pull/9820" },
               }
             : t,
         ),
@@ -113,7 +113,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(after.ringText).toBe("3/6");
       expect(after.foldStillOpen).toBe(true);
       expect(after.row103State).toBe("done");
-      expect(after.row103Record).toContain("monorepo#9820");
+      expect(after.row103Record).toContain("shop#9820");
       expect(after.row106Exists).toBe(true);
 
       await page.setViewportSize({ width: 390, height: 844 });
@@ -147,8 +147,8 @@ describe("live updates, events, and sandboxed custom block", () => {
       const doc: PageDoc = {
         title: "Interactive Events Test",
         blocks: [
-          { kind: "waits", title: "Decision", scope: "lane:ssql-v2" },
-          { kind: "approve", title: "Approve PRs", scope: "lane:ssql-v2" },
+          { kind: "waits", title: "Decision", scope: "lane:shopdb-v2" },
+          { kind: "approve", title: "Approve PRs", scope: "lane:shopdb-v2" },
           { kind: "run", run: "run-lazy", scope: "lane:lazy" },
         ],
       };
@@ -192,7 +192,7 @@ describe("live updates, events, and sandboxed custom block", () => {
           const textarea = askDetails.querySelector<HTMLTextAreaElement>("textarea")!;
           textarea.value = "What is the p99 impact?";
           textarea.dispatchEvent(new Event("input", { bubbles: true }));
-          el.updateRows("lane:ssql-v2", {});
+          el.updateRows("lane:shopdb-v2", {});
           const preservedDraft = root.querySelector<HTMLTextAreaElement>('details[data-key="ask-dec-401"] textarea')!.value;
           askDetails.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
 
@@ -209,8 +209,8 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(events.captured.find((e) => e.type === "cc-answer")?.detail).toEqual({ card: "dec-401", label: "Adopt Verus" });
       expect(events.captured.find((e) => e.type === "cc-answers")?.detail).toEqual({
         picks: [
-          { card: "tap:monorepo#9801", label: "Approve" },
-          { card: "tap:monorepo#9804", label: "Approve" },
+          { card: "tap:shop#9801", label: "Approve" },
+          { card: "tap:shop#9804", label: "Approve" },
         ],
       });
       expect(events.captured.find((e) => e.type === "cc-open")?.detail).toEqual({ route: "#/queue/all" });
@@ -234,7 +234,7 @@ describe("live updates, events, and sandboxed custom block", () => {
 
       const doc: PageDoc = {
         title: "Run Output · run-1092",
-        blocks: [{ kind: "run", run: "run-1092", scope: "lane:ssql-v2" }],
+        blocks: [{ kind: "run", run: "run-1092", scope: "lane:shopdb-v2" }],
       };
 
       const longOutput = "x".repeat(1500);
@@ -246,7 +246,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         {
           id: "s4",
           tool: "write",
-          arg: "context/ssql-v2/research/RS-tooling-fv.md",
+          arg: "context/shopdb-v2/research/RS-tooling-fv.md",
           ok: true,
           at: DEMO_NOW - 24 * 60_000,
           duration_ms: 18,
@@ -310,10 +310,10 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(beforeOpen.answerHasList).toBe(true);
       expect(beforeOpen.recFoldOpen).toBe(false);
       expect(beforeOpen.producedText).toContain("RS-tooling-fv.md");
-      expect(beforeOpen.producedText).toContain("design-docs#522");
-      expect(beforeOpen.producedText).toContain("context/ssql-v2/research/RS-tooling-fv.md");
-      expect(beforeOpen.producedText).toContain("monorepo#9801");
-      expect(beforeOpen.producedText).toContain("crates/sandsql/src/wal_core.rs");
+      expect(beforeOpen.producedText).toContain("shop-docs#522");
+      expect(beforeOpen.producedText).toContain("context/shopdb-v2/research/RS-tooling-fv.md");
+      expect(beforeOpen.producedText).toContain("shop#9801");
+      expect(beforeOpen.producedText).toContain("crates/shopdb/src/wal_core.rs");
       expect(beforeOpen.stepsFoldOpen).toBe(false);
       expect(beforeOpen.callCountBeforeOpen).toBe(0);
       expect(beforeOpen.factsText).toContain("$1.84");
@@ -325,8 +325,8 @@ describe("live updates, events, and sandboxed custom block", () => {
 
       await page.evaluate(() => {
         const root = document.querySelector("cc-page")!.shadowRoot!;
-        root.querySelector<HTMLButtonElement>('[data-cc-open="https://github.com/Forge-AI/design-docs/pull/522"]')!.click();
-        root.querySelector<HTMLButtonElement>('[data-cc-open="https://github.com/Forge-AI/monorepo/pull/9801"]')!.click();
+        root.querySelector<HTMLButtonElement>('[data-cc-open="https://github.com/acme/shop-docs/pull/522"]')!.click();
+        root.querySelector<HTMLButtonElement>('[data-cc-open="https://github.com/acme/shop/pull/9801"]')!.click();
         root.querySelector<HTMLDetailsElement>('details[data-key="prod-run-1092-0"]')!.open = true;
         const stepsFold = root.querySelector<HTMLDetailsElement>('details[data-cc-steps-run="run-1092"]')!;
         stepsFold.open = true;
@@ -370,8 +370,8 @@ describe("live updates, events, and sandboxed custom block", () => {
       });
 
       expect(afterFirstLoad.openedRoutes).toEqual([
-        "https://github.com/Forge-AI/design-docs/pull/522",
-        "https://github.com/Forge-AI/monorepo/pull/9801",
+        "https://github.com/acme/shop-docs/pull/522",
+        "https://github.com/acme/shop/pull/9801",
       ]);
       expect(afterFirstLoad.stepCalls).toEqual([{ runId: "run-1092", after: undefined }]);
       expect(afterFirstLoad.rows[0]!.tool).toBe("read");
@@ -399,7 +399,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         const el = document.querySelector("cc-page") as HTMLElement & {
           updateRows: (scope: string, patch: unknown) => void;
         };
-        el.updateRows("lane:ssql-v2", {});
+        el.updateRows("lane:shopdb-v2", {});
         const root = el.shadowRoot!;
         return {
           stepCalls: w.stepCalls,
@@ -742,9 +742,9 @@ describe("live updates, events, and sandboxed custom block", () => {
       const doc: PageDoc = {
         title: "Card Renderer Hook Test",
         blocks: [
-          { kind: "waits", title: "Needs your call", scope: "lane:ssql-v2" },
-          { kind: "cards", title: "Open cards", scope: "lane:ssql-v2" },
-          { kind: "change", change: "monorepo#9801" },
+          { kind: "waits", title: "Needs your call", scope: "lane:shopdb-v2" },
+          { kind: "cards", title: "Open cards", scope: "lane:shopdb-v2" },
+          { kind: "change", change: "shop#9801" },
           {
             kind: "options",
             title: "How should Verus run on pull requests?",
@@ -889,7 +889,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         root.querySelector<HTMLButtonElement>('button[data-cc-wait][data-index="1"]')!.click();
         const waitsAfterNext = el.querySelector<HTMLElement>('.host-card[data-host-block="waits"]')!.dataset.hostCard;
 
-        el.updateRows("lane:ssql-v2", {
+        el.updateRows("lane:shopdb-v2", {
           decisions: [{ ...dec401, answered: { label: "Adopt Verus" } }],
         });
         const optHost = el.querySelector<HTMLElement>('.host-card[data-host-block="options"]')!;
@@ -900,9 +900,9 @@ describe("live updates, events, and sandboxed custom block", () => {
           optHostChildren,
           lastCalls: w.calls.slice(-3),
         };
-      }, SHARED_ROWS["lane:ssql-v2"]!.decisions![0]!);
+      }, SHARED_ROWS["lane:shopdb-v2"]!.decisions![0]!);
 
-      expect(afterStepAndUpdate.waitsAfterNext).toBe("tap:monorepo#9801");
+      expect(afterStepAndUpdate.waitsAfterNext).toBe("tap:shop#9801");
       expect(afterStepAndUpdate.optText).toContain("Adopt Verus");
       expect(afterStepAndUpdate.optHostChildren).toBe(1);
 

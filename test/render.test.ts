@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
+import { renderDiffBlock } from "../src/blocks/activity.ts";
 import { renderPageHtml } from "../src/blocks/index.ts";
 import type { ArchDoc, PageDoc } from "../src/types.ts";
 import shop from "./fixtures/arch-shop.json";
@@ -71,7 +72,7 @@ describe("render gate at 1280px and 390px", () => {
         ...COMPOSITE_EXAMPLE.doc,
         blocks: [
           ...COMPOSITE_EXAMPLE.doc.blocks,
-          { kind: "change" as const, change: "monorepo#9801" },
+          { kind: "change" as const, change: "shop#9801" },
           {
             kind: "options" as const,
             title: "Choose proof policy",
@@ -148,7 +149,7 @@ describe("render gate at 1280px and 390px", () => {
         {
           id: "s4",
           tool: "shell",
-          arg: "cargo test --workspace --manifest-path crates/sandsql/Cargo.toml -- --nocapture --test-threads=1",
+          arg: "cargo test --workspace --manifest-path crates/shopdb/Cargo.toml -- --nocapture --test-threads=1",
           ok: true,
           at: DEMO_NOW - 60_000,
           duration_ms: 1850,
@@ -307,4 +308,15 @@ test("a headless page omits its title and keeps its summary and blocks", () => {
   expect(headless).not.toContain('class="cc-page-title"');
   expect(headless).toContain("Yes, today.");
   expect(headless).toContain("Why now.");
+});
+
+test("a diff block renders every diff in scope and marks the reader's own notes", () => {
+  const diffs = ["shop#1", "shop#2", "shop#3", "shop#4"].map((id) => ({
+    id,
+    files: [{ path: `src/${id.replace("#", "-")}.ts`, status: "modified" as const, added: 1, removed: 0, hunks: [] }],
+    comments: [{ id: `${id}-c`, path: `src/${id.replace("#", "-")}.ts`, author: "dana", mine: id === "shop#4", body: "Looks right." }],
+  }));
+  const html = renderDiffBlock({ kind: "diff" }, diffs);
+  expect(html).toContain("src/shop-4.ts");
+  expect(html).toContain('class="cc-df-note mine"');
 });

@@ -1,0 +1,10 @@
+import type { BeforeAfterBlock, CalloutBlock, CompareBlock, OptionsBlock, RiskBlock, StatusBlock, StoryBlock, TableBlock, TextBlock } from "../types.ts";
+export declare function renderTextBlock(block: TextBlock): string;
+export declare function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep: number): string;
+export declare function renderCalloutBlock(block: CalloutBlock): string;
+export declare function renderRiskBlock(block: RiskBlock): string;
+export declare function renderCompareBlock(block: CompareBlock): string;
+export declare function renderBeforeAfterBlock(block: BeforeAfterBlock): string;
+export declare function renderTableBlock(block: TableBlock): string;
+export declare function renderOptionsBlock(block: OptionsBlock): string;
+export declare function renderStatusBlock(block: StatusBlock): string;

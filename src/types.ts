@@ -12,7 +12,7 @@ export type {
 } from "./arch-map.js";
 
 export type Tone = "plain" | "good" | "warn" | "bad";
-export type Scope = `ask:${string}` | `lane:${string}` | `priority:${string}` | "all";
+export type Scope = string;
 export type StatusState = "working" | "waiting" | "blocked" | "failed" | "done";
 
 export interface Glance {
@@ -185,7 +185,7 @@ export interface DiffComment {
   author: string;
   body: string;
   bot?: boolean;
-  his?: boolean;
+  mine?: boolean;
   url?: string;
   reply_to?: string;
 }
@@ -565,6 +565,23 @@ export interface CompletionChunk {
   done?: boolean;
   error?: string;
 }
+
+export interface AnswerPick {
+  card: string;
+  label: string;
+}
+
+export interface CcPageEventDetail {
+  "cc-answer": { card: string; label: string; head?: string; fromCustom?: true };
+  "cc-answers": { picks: AnswerPick[]; fromCustom?: true };
+  "cc-ask": { text: string; about?: string; fromCustom?: true };
+  "cc-input": { name: string; value: string; blockId?: string };
+  "cc-open": { route: string; fromCustom?: true };
+  "cc-load-steps": { runId: string; after?: number };
+  "cc-model": { id: string; messages: unknown[]; fromCustom: true };
+}
+
+export type CcPageEvent = { [K in keyof CcPageEventDetail]: { type: K } & CcPageEventDetail[K] }[keyof CcPageEventDetail];
 
 export type CardBlockKind = "waits" | "cards" | "change" | "options";
 

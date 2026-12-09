@@ -17,11 +17,11 @@ export const DEMO_RUN_STEPS = [
   {
     id: "s1",
     tool: "read",
-    arg: "crates/sandsql/src/wal.rs",
+    arg: "crates/shopdb/src/wal.rs",
     ok: true,
     at: BASE_MS + 3 * M,
     duration_ms: 42,
-    input: '{"path":"crates/sandsql/src/wal.rs","offset":1,"limit":120}',
+    input: '{"path":"crates/shopdb/src/wal.rs","offset":1,"limit":120}',
     output: "pub struct WalLog { next_lsn: u64, frames: Vec<Frame> }",
   },
   {
@@ -51,7 +51,7 @@ export const SHARED_ROWS: RowsMap = {
     tasks: [
       {
         id: "task-101",
-        title: "Compare Verus vs Kani on SandSQL executor core",
+        title: "Compare Verus vs Kani on ShopDB executor core",
         role: "Operator",
         state: "done",
         queued: BASE_MS,
@@ -62,7 +62,7 @@ export const SHARED_ROWS: RowsMap = {
         record: {
           kind: "record",
           title: "RS-tooling-fv.md",
-          url: "https://github.com/Forge-AI/design-docs/pull/522",
+          url: "https://github.com/acme/shop-docs/pull/522",
         },
         attempts: [
           { id: "run-1088", role: "Operator", status: "failed", reason: "timed out compiling z3 bindings" },
@@ -81,7 +81,7 @@ export const SHARED_ROWS: RowsMap = {
         record: {
           kind: "record",
           title: "RS-storage-consistency.md",
-          url: "https://github.com/Forge-AI/design-docs/pull/524",
+          url: "https://github.com/acme/shop-docs/pull/524",
         },
       },
       {
@@ -120,18 +120,18 @@ export const SHARED_ROWS: RowsMap = {
         href: "#/item/task-105",
         record: {
           kind: "PR",
-          title: "monorepo#9812",
-          url: "https://github.com/Forge-AI/monorepo/pull/9812",
+          title: "shop#9812",
+          url: "https://github.com/acme/shop/pull/9812",
         },
       },
     ],
   },
-  "lane:ssql-v2": {
+  "lane:shopdb-v2": {
     decisions: [
       {
         id: "dec-401",
         card: "dec-401",
-        title: "Pick the formal verifier for the SandSQL v2 storage core",
+        title: "Pick the formal verifier for the ShopDB v2 storage core",
         why: "Two builder tasks wait on this choice before wiring CI.",
         happened: "Verus proved the WAL append invariant in 4.2s with zero unsafe shims, while Kani hit CBMC state explosion on bounded queues.",
         matters: "Picking Verus keeps the proof suite fast enough to gate every PR without blocking merge queues.",
@@ -150,11 +150,11 @@ export const SHARED_ROWS: RowsMap = {
     prs: [
       {
         id: "pr-9801",
-        key: "monorepo#9801",
-        card: "tap:monorepo#9801",
+        key: "shop#9801",
+        card: "tap:shop#9801",
         title: "Extract pure WAL state machine for verification",
         headline: "Extract pure WAL state machine",
-        url: "https://github.com/Forge-AI/monorepo/pull/9801",
+        url: "https://github.com/acme/shop/pull/9801",
         href: "#/item/pr-9801",
         head: "f3a6f2391b02",
         status: "Ready to land",
@@ -164,7 +164,7 @@ export const SHARED_ROWS: RowsMap = {
         staging: "Tested on staging-1 at f3a6f23, passed",
         staging_status: "Passed on staging",
         staging_tone: "good",
-        staging_proof: "https://buildkite.com/forge/staging/builds/4412",
+        staging_proof: "https://buildkite.com/acme/staging/builds/4412",
         approve_plain: "Approve queues it for merge at once",
         waiting: true,
         ready: true,
@@ -177,11 +177,11 @@ export const SHARED_ROWS: RowsMap = {
       },
       {
         id: "pr-9804",
-        key: "monorepo#9804",
-        card: "tap:monorepo#9804",
+        key: "shop#9804",
+        card: "tap:shop#9804",
         title: "Add linearizable read barrier to snapshot reader",
         headline: "Add linearizable read barrier",
-        url: "https://github.com/Forge-AI/monorepo/pull/9804",
+        url: "https://github.com/acme/shop/pull/9804",
         href: "#/item/pr-9804",
         head: "9c12ab448e11",
         status: "Ready to land",
@@ -191,18 +191,18 @@ export const SHARED_ROWS: RowsMap = {
         staging: "Tested on staging-2 at 9c12ab4, passed",
         staging_status: "Passed on staging",
         staging_tone: "good",
-        approve_plain: "Lands right after monorepo#9801",
+        approve_plain: "Lands right after shop#9801",
         waiting: true,
         ready: true,
         options: ["Approve", "Hold"],
       },
       {
         id: "pr-9809",
-        key: "monorepo#9809",
-        card: "tap:monorepo#9809",
+        key: "shop#9809",
+        card: "tap:shop#9809",
         title: "Emit WAL verification metrics to Datadog",
         headline: "Emit WAL verification metrics",
-        url: "https://github.com/Forge-AI/monorepo/pull/9809",
+        url: "https://github.com/acme/shop/pull/9809",
         href: "#/item/pr-9809",
         head: "4b7701d9e0fa",
         status: "Testing on staging",
@@ -219,10 +219,10 @@ export const SHARED_ROWS: RowsMap = {
       { id: "ord-1", title: "Evaluate formal verification tools", status: "done", href: "#/item/ord-1" },
       { id: "ord-2", title: "Split pure WAL core module", status: "done", href: "#/item/ord-2" },
       { id: "ord-3", title: "Prove append invariants with Verus", status: "working", progress: "Editing wal/append.rs", href: "#/item/ord-3" },
-      { id: "ord-4", title: "Gate SandSQL merges on proof suite", status: "held", reason: "Waits on verifier choice", href: "#/item/ord-4" },
+      { id: "ord-4", title: "Gate ShopDB merges on proof suite", status: "held", reason: "Waits on verifier choice", href: "#/item/ord-4" },
     ],
     moments: [
-      { id: "m-1", at: BASE_MS + 38 * M, kind: "merged", text: "monorepo#9798: Pin Rust toolchain for verification builds", url: "https://github.com/Forge-AI/monorepo/pull/9798" },
+      { id: "m-1", at: BASE_MS + 38 * M, kind: "merged", text: "shop#9798: Pin Rust toolchain for verification builds", url: "https://github.com/acme/shop/pull/9798" },
       { id: "m-2", at: BASE_MS + 31 * M, kind: "answered", detail: "Adopt Verus", text: "Formal verification shortlist" },
       { id: "m-3", at: BASE_MS + 19 * M, kind: "live", text: "Staging verification cluster healthy on staging-1" },
     ],
@@ -240,7 +240,7 @@ export const SHARED_ROWS: RowsMap = {
       per_merged_change: 2.96,
       per_answered_ask: 1.85,
       by: {
-        lane: { "SandSQL v2": 9.4, "Dashboard pages": 3.62, "System improvements": 1.8 },
+        lane: { "ShopDB v2": 9.4, "Dashboard pages": 3.62, "System improvements": 1.8 },
         role: { Builder: 7.5, Operator: 4.9, Reviewer: 2.42 },
         model: { "claude-opus-5-5": 8.9, "gpt-5.6-sol": 4.12, "gemini-4-neon": 1.8 },
       },
@@ -252,12 +252,12 @@ export const SHARED_ROWS: RowsMap = {
     },
     diffs: [
       {
-        id: "monorepo#9801",
+        id: "shop#9801",
         title: "Extract pure WAL state machine",
         head: "f3a6f2391b02",
         files: [
           {
-            path: "crates/sandsql/src/wal_core.rs",
+            path: "crates/shopdb/src/wal_core.rs",
             status: "added",
             added: 4,
             removed: 0,
@@ -278,7 +278,7 @@ export const SHARED_ROWS: RowsMap = {
         comments: [
           {
             id: "c-1",
-            path: "crates/sandsql/src/wal_core.rs",
+            path: "crates/shopdb/src/wal_core.rs",
             line: 2,
             side: "RIGHT",
             author: "bugbot[bot]",
@@ -294,26 +294,26 @@ export const SHARED_ROWS: RowsMap = {
         role: "Operator",
         title: "Formal verification tooling study",
         model: "claude-opus-5-5",
-        host: "forge-studio",
+        host: "build-mac-1",
         status: "done",
         started: BASE_MS + 2 * M,
         finished: BASE_MS + 19 * M,
         dollars: 1.84,
         tokens: { input: 142800, output: 11420, cached: 98400 },
-        result: "I wrote the record to `~/.vcache/scratch/ssql-v2/research/RS-tooling-fv.md`.\n\nRecommend **Verus** for the pure I/O-free SandSQL WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
+        result: "I wrote the record to `~/notes/shopdb-v2/research/RS-tooling-fv.md`.\n\nRecommend **Verus** for the pure I/O-free ShopDB WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
         produced: [
           {
             kind: "record",
             title: "RS-tooling-fv.md",
-            path: "context/ssql-v2/research/RS-tooling-fv.md",
-            url: "https://github.com/Forge-AI/design-docs/pull/522",
-            body: "### Recommendation\nAdopt Verus on pure Rust modules under `crates/sandsql/src/core/`.\n\n- Keep async I/O outside verified state transitions.\n- Gate `wal_core` and `mvcc_lock` in CI.",
+            path: "context/shopdb-v2/research/RS-tooling-fv.md",
+            url: "https://github.com/acme/shop-docs/pull/522",
+            body: "### Recommendation\nAdopt Verus on pure Rust modules under `crates/shopdb/src/core/`.\n\n- Keep async I/O outside verified state transitions.\n- Gate `wal_core` and `mvcc_lock` in CI.",
           },
           {
             kind: "pr",
-            title: "monorepo#9801",
-            path: "crates/sandsql/src/wal_core.rs",
-            url: "https://github.com/Forge-AI/monorepo/pull/9801",
+            title: "shop#9801",
+            path: "crates/shopdb/src/wal_core.rs",
+            url: "https://github.com/acme/shop/pull/9801",
           },
         ],
         has_steps: true,
@@ -329,7 +329,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     kind: "text",
     description: "Markdown prose with inline code, links, lists, and subject references.",
     doc: {
-      title: "SandSQL v2 Rollout Note",
+      title: "ShopDB v2 Rollout Note",
       blocks: [
         {
           kind: "text",
@@ -352,7 +352,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
           beats: [
             { label: "Why", text: "Async I/O lived inside the WAL transition loop, blocking deterministic formal proofs." },
             { label: "Where it stands", text: "Pure state transitions now live in `wal_core.rs` and pass 14 Verus invariants in 4.2 seconds." },
-            { label: "At stake", text: "Approving `monorepo#9801` unblocks two waiting builder lanes before Friday's cutover." },
+            { label: "At stake", text: "Approving `shop#9801` unblocks two waiting builder lanes before Friday's cutover." },
           ],
         },
       ],
@@ -361,7 +361,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
   {
     id: "story-doc",
     kind: "story",
-    description: "What happened / why it matters / standing rulings (ccu Doc format).",
+    description: "What happened / why it matters / standing rulings (doc format).",
     doc: {
       title: "Verifier Selection Context",
       blocks: [
@@ -504,14 +504,14 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Embedded pull request card bound to live change rows.",
     doc: {
       title: "WAL Extraction Change",
-      blocks: [{ kind: "change", change: "monorepo#9801" }],
+      blocks: [{ kind: "change", change: "shop#9801" }],
     },
-    rows: { all: SHARED_ROWS["lane:ssql-v2"]! },
+    rows: { all: SHARED_ROWS["lane:shopdb-v2"]! },
   },
   {
     id: "visual",
     kind: "visual",
-    description: "ccu Doc visual block supporting arch, mermaid, dot, chart, compare, and code.",
+    description: "Doc visual block supporting arch, mermaid, dot, chart, compare, and code.",
     doc: {
       title: "Architecture Visual",
       blocks: [
@@ -534,7 +534,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     kind: "diagram",
     description: "Interactive architecture map rendered from arch:1 JSON.",
     doc: {
-      title: "SandSQL Verification Architecture",
+      title: "ShopDB Verification Architecture",
       blocks: [
         {
           kind: "diagram",
@@ -542,8 +542,8 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
           caption: "Click any component to inspect its role.",
           arch: {
             arch: 1,
-            name: "sandsql-wal",
-            title: "SandSQL WAL",
+            name: "shopdb-wal",
+            title: "ShopDB WAL",
             groups: [
               { id: "host", label: "Storage Host", kind: "machine" },
               { id: "runtime", label: "Runtime Process", kind: "process", in: "host" },
@@ -628,7 +628,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "File-by-file code diff with hunks and inline bot/human review comments.",
     doc: {
       title: "PR Diff Preview",
-      blocks: [{ kind: "diff", title: "Changes in monorepo#9801", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "diff", title: "Changes in shop#9801", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -637,7 +637,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     kind: "tasks",
     description: "Task progress view with shared time axis, role swimlanes, dollars, produced records, and 390px list collapse.",
     doc: {
-      title: "SandSQL v2 Tooling Pass",
+      title: "ShopDB v2 Tooling Pass",
       blocks: [{ kind: "tasks", title: "Tasks in progress", scope: "ask:ask-1072" }],
     },
     rows: SHARED_ROWS,
@@ -648,7 +648,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Stepped queue cards waiting on the owner with follow-up composer.",
     doc: {
       title: "Waiting On You",
-      blocks: [{ kind: "waits", title: "Needs your call", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "waits", title: "Needs your call", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -658,7 +658,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Grouped PR approval list with checkboxes and batch Approve action.",
     doc: {
       title: "Approve Stack",
-      blocks: [{ kind: "approve", title: "Ready for approval", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "approve", title: "Ready for approval", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -668,7 +668,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Gallery of embedded queue cards for a scope or fixed item ids.",
     doc: {
       title: "Scoped Cards",
-      blocks: [{ kind: "cards", title: "Open items", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "cards", title: "Open items", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -678,7 +678,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Live status rows for scoped subjects.",
     doc: {
       title: "Active Workstream Items",
-      blocks: [{ kind: "live", title: "Live work", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "live", title: "Live work", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -692,7 +692,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
         {
           kind: "progress",
           title: "Steps to cutover",
-          scope: "lane:ssql-v2",
+          scope: "lane:shopdb-v2",
           steps: [
             { label: "Research", items: ["ord-1"] },
             { label: "Core split", items: ["ord-2"] },
@@ -710,7 +710,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Bottom-first PR stack order with status and Review links.",
     doc: {
       title: "WAL PR Stack",
-      blocks: [{ kind: "stack", title: "Landing order", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "stack", title: "Landing order", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -720,7 +720,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Staging verification tiles with proof links.",
     doc: {
       title: "Staging Health",
-      blocks: [{ kind: "staging", title: "Tested on staging", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "staging", title: "Tested on staging", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -734,7 +734,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
         {
           kind: "path",
           title: "Milestones",
-          scope: "lane:ssql-v2",
+          scope: "lane:shopdb-v2",
           steps: [
             { label: "1. Foundation", items: ["ord-1", "ord-2"] },
             { label: "2. Verification", items: ["ord-3"] },
@@ -751,7 +751,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Live chronological feed of moments in scope.",
     doc: {
       title: "Recent Activity",
-      blocks: [{ kind: "timeline", title: "What moved lately", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "timeline", title: "What moved lately", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -761,7 +761,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Live counts strip with 14-day landed sparkline and completion bar.",
     doc: {
       title: "Workstream Metrics",
-      blocks: [{ kind: "metrics", title: "At a glance counts", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "metrics", title: "At a glance counts", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -771,7 +771,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     description: "Daily spend summary with breakdowns and ceiling meters.",
     doc: {
       title: "Where the Money Goes",
-      blocks: [{ kind: "cost", title: "Spend today", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "cost", title: "Spend today", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -790,27 +790,27 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
           status: "done",
           started: "2026-12-07T18:02:00Z",
           finished: "2026-12-07T18:19:00Z",
-          result: "I wrote the record to `~/.vcache/scratch/ssql-v2/research/RS-tooling-fv.md`.\n\nRecommend **Verus** for the pure I/O-free SandSQL WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
+          result: "I wrote the record to `~/notes/shopdb-v2/research/RS-tooling-fv.md`.\n\nRecommend **Verus** for the pure I/O-free ShopDB WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
           produced: [
             {
               kind: "record",
               title: "RS-tooling-fv.md",
-              path: "context/ssql-v2/research/RS-tooling-fv.md",
-              url: "https://github.com/Forge-AI/design-docs/pull/522",
-              body: "### Recommendation\nAdopt Verus on pure Rust modules under `crates/sandsql/src/core/`.\n\n- Keep async I/O outside verified state transitions.\n- Gate `wal_core` and `mvcc_lock` in CI.",
+              path: "context/shopdb-v2/research/RS-tooling-fv.md",
+              url: "https://github.com/acme/shop-docs/pull/522",
+              body: "### Recommendation\nAdopt Verus on pure Rust modules under `crates/shopdb/src/core/`.\n\n- Keep async I/O outside verified state transitions.\n- Gate `wal_core` and `mvcc_lock` in CI.",
             },
             {
               kind: "pr",
-              title: "monorepo#9801",
-              path: "crates/sandsql/src/wal_core.rs",
-              url: "https://github.com/Forge-AI/monorepo/pull/9801",
+              title: "shop#9801",
+              path: "crates/shopdb/src/wal_core.rs",
+              url: "https://github.com/acme/shop/pull/9801",
             },
           ],
           has_steps: true,
           step_count: 3,
           dollars: 1.84,
           model: "claude-opus-5-5",
-          host: "forge-studio",
+          host: "build-mac-1",
           tokens: { input: 142800, output: 11420, cached: 98400 },
         },
       ],
@@ -840,7 +840,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
 
 export const COMPOSITE_EXAMPLE: { doc: PageDoc; rows: RowsMap } = {
   doc: {
-    title: "SandSQL v2 Tooling Pass",
+    title: "ShopDB v2 Tooling Pass",
     summary: "Formal verification rollout across the WAL core, pending verifier choice and two ready PRs.",
     glance: {
       tone: "warn",
@@ -850,7 +850,7 @@ export const COMPOSITE_EXAMPLE: { doc: PageDoc; rows: RowsMap } = {
       why: "because two builders wait on it before wiring CI.",
     },
     blocks: [
-      { kind: "waits", title: "Needs your call", scope: "lane:ssql-v2" },
+      { kind: "waits", title: "Needs your call", scope: "lane:shopdb-v2" },
       { kind: "tasks", title: "Task progress", scope: "ask:ask-1072" },
       {
         kind: "story",
@@ -858,20 +858,20 @@ export const COMPOSITE_EXAMPLE: { doc: PageDoc; rows: RowsMap } = {
         beats: [
           { label: "Why", text: "Async I/O blocked formal verification of WAL append invariants." },
           { label: "Where it stands", text: "`wal_core.rs` isolates pure state transitions and verifies in `4.2s`." },
-          { label: "Next", text: "Approve `monorepo#9801` and `monorepo#9804` so CI proofs turn on." },
+          { label: "Next", text: "Approve `shop#9801` and `shop#9804` so CI proofs turn on." },
         ],
       },
-      { kind: "approve", title: "Ready to approve together", scope: "lane:ssql-v2", group: "Changes" },
-      { kind: "stack", title: "Stack order", scope: "lane:ssql-v2", group: "Changes" },
-      { kind: "staging", title: "Staging tests", scope: "lane:ssql-v2", group: "Changes" },
-      { kind: "diff", title: "Diff preview", scope: "lane:ssql-v2", group: "Changes" },
+      { kind: "approve", title: "Ready to approve together", scope: "lane:shopdb-v2", group: "Changes" },
+      { kind: "stack", title: "Stack order", scope: "lane:shopdb-v2", group: "Changes" },
+      { kind: "staging", title: "Staging tests", scope: "lane:shopdb-v2", group: "Changes" },
+      { kind: "diff", title: "Diff preview", scope: "lane:shopdb-v2", group: "Changes" },
       {
         kind: "diagram",
         title: "WAL verification boundary",
         arch: {
           arch: 1,
-          name: "sandsql-wal",
-          title: "SandSQL WAL",
+          name: "shopdb-wal",
+          title: "ShopDB WAL",
           nodes: [
             { id: "client", name: "Query Client", role: "Submits writes", kind: "actor" },
             { id: "wal-core", name: "WAL Core", role: "Pure verified core", kind: "service" },
@@ -887,7 +887,7 @@ export const COMPOSITE_EXAMPLE: { doc: PageDoc; rows: RowsMap } = {
         kind: "timeline",
         title: "Recent activity",
         text: "Newest merges, staging passes, and answers",
-        scope: "lane:ssql-v2",
+        scope: "lane:shopdb-v2",
         fold: true,
       },
     ],

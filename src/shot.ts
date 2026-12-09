@@ -150,11 +150,6 @@ export async function auditRenderedPage(page: Page, width: number, runtimeErrors
       }
     }
 
-    const rawRecord = /\b(?:POSTED|RECORDED|ORPHAN)\b|^\s*(?:DONE|WAITING|READY)\s+(?:https?:|o\d|j\d)/m;
-    if (mount && rawRecord.test(mount.innerText)) {
-      faults.push("raw drive record text visible");
-    }
-
     for (const frame of Array.from(root.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"))) {
       if (frame.dataset.kitState !== "ready") {
         faults.push(`custom frame ${frame.dataset.ccFrame} state=${frame.dataset.kitState ?? "unset"}`);

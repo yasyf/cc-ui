@@ -70,7 +70,7 @@ export const PAGE_SCHEMA = {
   $defs: {
     scope: {
       type: "string",
-      pattern: "^((ask|lane|priority):[A-Za-z0-9._:/-]+|all)$",
+      minLength: 1,
     },
     glance: {
       type: "object",
@@ -149,7 +149,7 @@ export const PAGE_SCHEMA = {
         author: { type: "string", minLength: 1 },
         body: { type: "string" },
         bot: { type: "boolean" },
-        his: { type: "boolean" },
+        mine: { type: "boolean" },
         url: { type: "string" },
         reply_to: { type: "string" },
       },

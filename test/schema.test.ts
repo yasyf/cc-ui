@@ -47,7 +47,7 @@ describe("page.schema.json", () => {
 
     const boundRunDoc = {
       title: "Bound run",
-      blocks: [{ kind: "run", run: "run-1092", scope: "lane:ssql-v2" }],
+      blocks: [{ kind: "run", run: "run-1092", scope: "lane:shopdb-v2" }],
     };
     expect(distValidate(boundRunDoc)).toBe(true);
     expect(validatePageDoc(boundRunDoc).valid).toBe(true);
@@ -71,14 +71,14 @@ describe("page.schema.json", () => {
   });
 
   test("validates every supported scope form", () => {
-    for (const scope of ["ask:ask-1072", "lane:ssql-v2", "priority:p1", "all"] as const) {
+    for (const scope of ["ask:ask-1072", "lane:shopdb-v2", "project:shop", "shopdb-v2", "all"]) {
       const doc = { title: "Scope check", blocks: [{ kind: "tasks", scope }] };
       expect(validatePageDoc(doc).valid).toBe(true);
     }
   });
 
   test("rejects invalid scopes, unknown kinds, bad options, and bad tables", () => {
-    expect(validatePageDoc({ title: "Bad scope", blocks: [{ kind: "tasks", scope: "project:foo" }] }).valid).toBe(false);
+    expect(validatePageDoc({ title: "Bad scope", blocks: [{ kind: "tasks", scope: "" }] }).valid).toBe(false);
     expect(validatePageDoc({ title: "Empty blocks", blocks: [] }).valid).toBe(false);
     expect(validatePageDoc({ title: "Unknown", blocks: [{ kind: "unknown_widget" }] }).valid).toBe(false);
     expect(validatePageDoc({ title: "Extra prop", blocks: [{ kind: "text", text: "ok", bogus: 1 }] }).valid).toBe(false);

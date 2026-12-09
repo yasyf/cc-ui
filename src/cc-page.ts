@@ -1,5 +1,7 @@
 import type {
+  AnswerPick,
   CardRenderer,
+  CcPageEventDetail,
   CompletionChunk,
   CustomBlock,
   PageDoc,
@@ -183,7 +185,7 @@ export class CcPage extends HTMLElement {
     );
   }
 
-  #emit(name: string, detail: Record<string, unknown>): void {
+  #emit<K extends keyof CcPageEventDetail>(name: K, detail: CcPageEventDetail[K]): void {
     this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
   }
 
@@ -382,14 +384,16 @@ export class CcPage extends HTMLElement {
           this.#emit("cc-answer", { card: msg.card, label: msg.label, fromCustom: true });
         }
         break;
-      case "cc-ui:answers":
-        if (Array.isArray(msg.picks) && msg.picks.length) {
-          this.#emit("cc-answers", { picks: msg.picks, fromCustom: true });
-        }
+      case "cc-ui:answers": {
+        const picks = Array.isArray(msg.picks)
+          ? msg.picks.filter((p): p is AnswerPick => typeof p?.card === "string" && typeof p?.label === "string")
+          : [];
+        if (picks.length) this.#emit("cc-answers", { picks, fromCustom: true });
         break;
+      }
       case "cc-ui:ask":
         if (typeof msg.text === "string" && msg.text.trim()) {
-          this.#emit("cc-ask", { text: msg.text, about: msg.about, fromCustom: true });
+          this.#emit("cc-ask", { text: msg.text, about: typeof msg.about === "string" ? msg.about : undefined, fromCustom: true });
         }
         break;
       case "cc-ui:open":
