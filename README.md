@@ -10,8 +10,8 @@ Run `bun run build` to produce the five artifacts in `dist/`:
 
 | Artifact | Purpose | Size |
 | --- | --- | --- |
-| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `267,047` bytes (`85,272` gzipped) |
-| `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `60,438` bytes |
+| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `242,206` bytes (`77,253` gzipped) |
+| `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `50,116` bytes |
 | `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `148,634` bytes (`51,939` gzipped) |
 | `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `134,621` bytes (`46,480` gzipped) |
 | `dist/arch-map.schema.json` | Draft 2020-12 schema for `arch/v1` architecture documents | `13,473` bytes |
@@ -20,7 +20,7 @@ Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dis
 
 ## Architecture renderer exports
 
-`dist/arch-map.js` and `dist/system-map.js` ship as standalone ECMAScript module bundles with zero runtime imports. `<cc-page>` mounts `arch-map` inside its Shadow DOM for `visual: "arch"` and `diagram` arch blocks.
+`dist/arch-map.js` and `dist/system-map.js` ship as standalone ECMAScript module bundles with zero runtime imports. `<cc-page>` mounts `arch-map` inside its Shadow DOM for `diagram` blocks that carry an `arch` document.
 
 | Artifact | Package export | Exports |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
 </script>
 ```
 
-To render decision and pull-request cards with the host's own card UI instead of cc-ui's built-in cards, assign `el.cardRenderer = (card, container) => void`. When set, `waits`, `cards`, `change`, and `options` blocks mount a slotted light-DOM container and pass each `HostCard` payload with `kind: "decision" | "pr"`, `blockKind`, and the card's fields to the callback. Because cc-ui draws no card markup of its own and projects the container from light DOM, host stylesheets and event handlers apply directly. Leaving `cardRenderer` unset keeps cc-ui's built-in card rendering, and answers emitted from sandboxed `custom` frames always retain `fromCustom: true`.
+To render decision and pull-request cards with the host's own card UI instead of cc-ui's built-in cards, assign `el.cardRenderer = (card, container) => void`. When set, `cards`, `change`, and `options` blocks mount a slotted light-DOM container and pass each `HostCard` payload with `kind: "decision" | "pr"`, `blockKind`, and the card's fields to the callback. Because cc-ui draws no card markup of its own and projects the container from light DOM, host stylesheets and event handlers apply directly. Leaving `cardRenderer` unset keeps cc-ui's built-in card rendering, and answers emitted from sandboxed `custom` frames always retain `fromCustom: true`.
 
 ### Properties and methods
 
@@ -83,7 +83,7 @@ To render decision and pull-request cards with the host's own card UI instead of
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
 | `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |
 | `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. |
-| `el.visualRenderer` | `VisualRenderer \| null` | Optional host hook `(host, kind, source) => void` to override built-in visual rendering. |
+| `el.visualRenderer` | `VisualRenderer \| null` | Host hook `(host, kind, source) => void` that draws every `diagram` block with a `source`, where `kind` is its `format` (`mermaid` or `dot`) and `host` is the block's `<figure>`. Unset, each source shows as a code block. |
 | `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked only when a `run` block's collapsed tool-call fold opens or loads more calls. |
 | `el.completeResponse(id, chunk)` | `(string, CompletionChunk) => void` | Streams completion chunks back into a sandboxed `custom` iframe after a `cc-model` event. |
 
@@ -93,11 +93,11 @@ All events bubble and cross Shadow DOM with `composed: true`. `<cc-page>` never 
 
 | Event | Detail | Trigger |
 | --- | --- | --- |
-| `cc-answer` | `{ card, label, head?, fromCustom? }` | Single decision choice, PR Approve/Reject, or `kit.answer(...)`. |
-| `cc-answers` | `{ picks: [{ card, label }], fromCustom? }` | Batch `Approve all` button or `kit.answers(...)`. |
+| `cc-answer` | `{ card, label, head?, fromCustom? }` | Single decision choice, PR card option, or `kit.answer(...)`. |
+| `cc-answers` | `{ picks: [{ card, label }], fromCustom? }` | `kit.answers(...)` from a `custom` frame. |
 | `cc-open` | `{ route, fromCustom? }` | Internal link, `{target\|words}` subject link, external URL, or `kit.open(...)`. |
 | `cc-ask` | `{ text, about?, fromCustom? }` | Inline follow-up input or `kit.ask(...)`. |
-| `cc-input` | `{ name, value, blockId? }` | User typing into a follow-up input or changing batch selection. |
+| `cc-input` | `{ name, value, blockId? }` | User typing into a follow-up input. |
 | `cc-load-steps` | `{ runId, after? }` | Emitted when opening a `run` block's collapsed tool-call transcript or requesting the next page. |
 | `cc-model` | `{ id, messages, fromCustom: true }` | Sandboxed `custom` block calling `kit.model(messages, onToken)`. |
 
@@ -125,9 +125,9 @@ Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` a
 | Group | Kinds |
 | --- | --- |
 | Narrative and decision | `text`, `story`, `callout`, `risk`, `compare`, `before_after`, `table`, `options`, `status`, `change` |
-| Visuals and code | `visual`, `diagram`, `graph`, `chart`, `code`, `diff` |
-| Live work and progress | `tasks`, `waits`, `approve`, `cards`, `live`, `progress`, `stack`, `staging`, `path` |
-| Activity, spend, and runs | `timeline`, `metrics`, `cost`, `run` |
+| Visuals and code | `diagram`, `chart`, `code`, `diff` |
+| Live work and progress | `tasks`, `cards`, `live`, `progress`, `path` |
+| Activity and runs | `timeline`, `run` |
 | Custom sandbox | `custom` (`<iframe sandbox="allow-scripts">` with `window.kit` bridge) |
 
 ### Sandboxed `custom` block runtime
@@ -136,7 +136,7 @@ Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` a
 
 ## Example documents
 
-Each of the following 30 examples validates against `dist/page.schema.json` and renders at `1280px` and `390px` in `test/`.
+Each of the following 23 examples validates against `dist/page.schema.json` and renders at `1280px` and `390px` in `test/`.
 
 ### `text`
 
@@ -315,23 +315,24 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
 }
 ```
 
-### `visual`
+### `diagram`
+
+A `diagram` carries either Mermaid or Graphviz DOT `source` with its `format` (default `mermaid`), drawn by the host's `visualRenderer`, or an `arch` document that `<cc-page>` mounts with `arch-map`. Without a `visualRenderer`, the source shows as a code block.
 
 ```json
 {
-  "title": "Architecture Visual",
+  "title": "Proof Pipeline Flow",
   "blocks": [
     {
-      "kind": "visual",
-      "visual": "compare",
-      "caption": "Wire encoding options",
-      "source": "{\"options\":[{\"name\":\"Compact binary\",\"recommended\":true,\"language\":\"rust\",\"code\":\"struct Frame { lsn: u64, crc: u32 }\",\"points\":[\"+ 40% smaller WAL segments\",\"+ Zero-copy decode\"]},{\"name\":\"JSON lines\",\"language\":\"json\",\"code\":\"{\\\"lsn\\\": 42, \\\"crc\\\": 991}\",\"points\":[\"+ Human readable\",\"- 3x disk footprint\"]}]}"
+      "kind": "diagram",
+      "title": "PR verification pipeline",
+      "format": "mermaid",
+      "source": "flowchart LR\n  A[Open PR] --> B[Extract wal_core]\n  B --> C{Verus proofs}\n  C -->|Pass| D[Staging deploy]\n  C -.->|Fail| E[Block merge]",
+      "caption": "Every PR touching wal_core runs proofs before staging."
     }
   ]
 }
 ```
-
-### `diagram`
 
 ```json
 {
@@ -362,23 +363,6 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
           { "from": "io-worker", "to": "wal-log", "kind": "copy", "label": "fsync" }
         ]
       }
-    }
-  ]
-}
-```
-
-### `graph`
-
-```json
-{
-  "title": "Proof Pipeline Flow",
-  "blocks": [
-    {
-      "kind": "graph",
-      "title": "PR verification pipeline",
-      "format": "mermaid",
-      "source": "flowchart LR\n  A[Open PR] --> B[Extract wal_core]\n  B --> C{Verus proofs}\n  C -->|Pass| D[Staging deploy]\n  C -.->|Fail| E[Block merge]",
-      "caption": "Every PR touching wal_core runs proofs before staging."
     }
   ]
 }
@@ -448,28 +432,6 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 }
 ```
 
-### `waits`
-
-```json
-{
-  "title": "Waiting On You",
-  "blocks": [
-    { "kind": "waits", "title": "Needs your call", "scope": "lane:shopdb-v2" }
-  ]
-}
-```
-
-### `approve`
-
-```json
-{
-  "title": "Approve Stack",
-  "blocks": [
-    { "kind": "approve", "title": "Ready for approval", "scope": "lane:shopdb-v2" }
-  ]
-}
-```
-
 ### `cards`
 
 ```json
@@ -513,28 +475,6 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 }
 ```
 
-### `stack`
-
-```json
-{
-  "title": "WAL PR Stack",
-  "blocks": [
-    { "kind": "stack", "title": "Landing order", "scope": "lane:shopdb-v2" }
-  ]
-}
-```
-
-### `staging`
-
-```json
-{
-  "title": "Staging Health",
-  "blocks": [
-    { "kind": "staging", "title": "Tested on staging", "scope": "lane:shopdb-v2" }
-  ]
-}
-```
-
 ### `path`
 
 ```json
@@ -562,28 +502,6 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
   "title": "Recent Activity",
   "blocks": [
     { "kind": "timeline", "title": "What moved lately", "scope": "lane:shopdb-v2" }
-  ]
-}
-```
-
-### `metrics`
-
-```json
-{
-  "title": "Workstream Metrics",
-  "blocks": [
-    { "kind": "metrics", "title": "At a glance counts", "scope": "lane:shopdb-v2" }
-  ]
-}
-```
-
-### `cost`
-
-```json
-{
-  "title": "Where the Money Goes",
-  "blocks": [
-    { "kind": "cost", "title": "Spend today", "scope": "lane:shopdb-v2" }
   ]
 }
 ```

@@ -1,10 +1,8 @@
 import type {
-  CostRow,
   DiffBlock,
   DiffComment,
   DiffFile,
   DiffRow,
-  MetricsRow,
   MomentRow,
   RunBlock,
   RunRow,
@@ -35,13 +33,6 @@ const DIFF_STATUS: Record<string, string> = {
   copied: "Copied",
 };
 
-const CEILING_LABELS: Record<string, string> = {
-  incident: "Incident",
-  priority: "Priority",
-  other: "Other",
-  meta: "System improvements",
-};
-
 export function renderTimelineBlock(block: TimelineBlock, moments: MomentRow[]): string {
   const shown = moments.slice(0, block.limit ?? 12);
   if (!shown.length) return `<p class="cc-empty">No recent activity in this scope.</p>`;
@@ -55,71 +46,6 @@ export function renderTimelineBlock(block: TimelineBlock, moments: MomentRow[]):
     })
     .join("");
   return `<ol class="cc-timeline">${rows}</ol>`;
-}
-
-export function renderMetricsBlock(metrics: MetricsRow | undefined): string {
-  if (!metrics) return `<p class="cc-empty">No metrics in this scope yet.</p>`;
-  const landed = (metrics.landed_14d ?? []).map((n) => Number(n) || 0);
-  const totalLanded = landed.reduce((a, b) => a + b, 0);
-  const top = Math.max(1, ...landed);
-  const points =
-    landed.length > 1
-      ? landed.map((n, i) => `${(i * (140 / (landed.length - 1))).toFixed(1)},${(34 - (n / top) * 30).toFixed(1)}`).join(" ")
-      : "0,34 140,34";
-  const done = Number(metrics.done) || 0;
-  const total = Number(metrics.total) || 0;
-  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-
-  return `<div class="cc-metrics">
-    <div class="cc-metric-tile cc-spark">
-      <svg viewBox="0 0 140 36" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}"/></svg>
-      <span>${totalLanded} landed in 14 days</span>
-    </div>
-    <div class="cc-metric-tile${metrics.decisions ? " warn" : ""}"><strong>${esc(metrics.decisions)}</strong><span>decisions waiting</span></div>
-    <div class="cc-metric-tile${metrics.approvals ? " warn" : ""}"><strong>${esc(metrics.approvals)}</strong><span>PRs awaiting approval</span></div>
-    <div class="cc-metric-tile${metrics.ready ? " good" : ""}"><strong>${esc(metrics.ready)}</strong><span>ready to land</span></div>
-    <div class="cc-metric-tile cc-metric-done"><strong>${esc(metrics.done)}<small>/${esc(metrics.total)}</small></strong><span>done</span><i style="--done:${pct}%"></i></div>
-  </div>`;
-}
-
-export function renderCostBlock(cost: CostRow | undefined): string {
-  if (!cost) return `<p class="cc-empty">No spend data in this scope yet.</p>`;
-  const facts = [
-    ["Spent today", money(cost.dollars)],
-    ["Upkeep share", cost.meta_share == null ? "—" : `${Math.round(cost.meta_share * 100)}%`],
-    ["Per merged PR", cost.per_merged_change == null ? "—" : money(cost.per_merged_change)],
-    ["Per answered ask", cost.per_answered_ask == null ? "—" : money(cost.per_answered_ask)],
-  ];
-  const factCards = facts
-    .map(([label, val]) => `<div class="cc-fact-box"><dt>${esc(label)}</dt><dd>${esc(val)}</dd></div>`)
-    .join("");
-
-  const renderGroup = (title: string, map: Record<string, number> | undefined) => {
-    const entries = Object.entries(map ?? {})
-      .filter(([, v]) => v > 0)
-      .sort(([, a], [, b]) => b - a);
-    const body = entries.length
-      ? entries.map(([k, v]) => `<div class="cc-cost-row"><span>${esc(k)}</span><strong>${esc(money(v))}</strong></div>`).join("")
-      : '<p class="cc-muted">None yet.</p>';
-    return `<section class="cc-cost-col"><span class="cc-eyebrow">${esc(title)}</span>${body}</section>`;
-  };
-
-  const ceilings = Object.entries(cost.ceilings ?? {})
-    .map(
-      ([rank, [used, cap]]) =>
-        `<div class="cc-cost-row"><span>${esc(CEILING_LABELS[rank] ?? rank)}</span><strong>${esc(money(used))} of ${esc(money(cap))}</strong></div>`,
-    )
-    .join("");
-
-  return `<div class="cc-cost">
-    <dl class="cc-facts-grid">${factCards}</dl>
-    <div class="cc-cost-grid">
-      ${renderGroup("By workstream", cost.by?.lane)}
-      ${renderGroup("By role", cost.by?.role)}
-      ${renderGroup("By model", cost.by?.model)}
-      ${ceilings ? `<section class="cc-cost-col"><span class="cc-eyebrow">Ceilings today</span>${ceilings}</section>` : ""}
-    </div>
-  </div>`;
 }
 
 function renderDiffNotes(notes: DiffComment[], replies: Map<string, DiffComment[]>): string {

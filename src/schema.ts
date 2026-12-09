@@ -281,33 +281,14 @@ export const PAGE_SCHEMA = {
         ),
         blockSchema("change", { change: { type: "string", minLength: 1 } }, { required: ["change"] }),
         blockSchema(
-          "visual",
-          {
-            visual: { type: "string", pattern: "^(arch|mermaid|chart|compare|dot|code(:[A-Za-z0-9_+-]+)?)$" },
-            source: { type: "string", minLength: 1 },
-            caption: { type: "string" },
-          },
-          { required: ["visual", "source"] },
-        ),
-        blockSchema(
           "diagram",
           {
             arch: { $ref: "#/$defs/archDoc" },
-            diagram: { type: "string", minLength: 1 },
-            source: { type: "string", minLength: 1 },
-            format: { type: "string", enum: ["arch", "mermaid", "dot"] },
-            caption: { type: "string" },
-          },
-          { anyOf: [{ required: ["arch"] }, { required: ["diagram"] }, { required: ["source"] }] },
-        ),
-        blockSchema(
-          "graph",
-          {
             source: { type: "string", minLength: 1 },
             format: { type: "string", enum: ["mermaid", "dot"] },
             caption: { type: "string" },
           },
-          { required: ["source"] },
+          { oneOf: [{ required: ["arch"] }, { required: ["source"] }] },
         ),
         blockSchema(
           "chart",
@@ -354,16 +335,6 @@ export const PAGE_SCHEMA = {
           { scope: SCOPE_REF, items: STRING_LIST, groupByRole: { type: "boolean" } },
           { anyOf: [{ required: ["scope"] }, { required: ["items"] }] },
         ),
-        blockSchema(
-          "waits",
-          { scope: SCOPE_REF, items: STRING_LIST, questions: STRING_LIST, prs: STRING_LIST },
-          { anyOf: [{ required: ["scope"] }, { required: ["items"] }, { required: ["questions"] }, { required: ["prs"] }] },
-        ),
-        blockSchema(
-          "approve",
-          { scope: SCOPE_REF, items: STRING_LIST, prs: STRING_LIST },
-          { anyOf: [{ required: ["scope"] }, { required: ["items"] }, { required: ["prs"] }] },
-        ),
         blockSchema("cards", { scope: SCOPE_REF, items: STRING_LIST }, { anyOf: [{ required: ["scope"] }, { required: ["items"] }] }),
         blockSchema("live", { scope: SCOPE_REF, items: STRING_LIST }, { anyOf: [{ required: ["scope"] }, { required: ["items"] }] }),
         blockSchema(
@@ -376,16 +347,6 @@ export const PAGE_SCHEMA = {
           { anyOf: [{ required: ["scope"] }, { required: ["items"] }, { required: ["steps"] }] },
         ),
         blockSchema(
-          "stack",
-          { scope: SCOPE_REF, items: STRING_LIST, prs: STRING_LIST },
-          { anyOf: [{ required: ["scope"] }, { required: ["items"] }, { required: ["prs"] }] },
-        ),
-        blockSchema(
-          "staging",
-          { scope: SCOPE_REF, items: STRING_LIST, prs: STRING_LIST },
-          { anyOf: [{ required: ["scope"] }, { required: ["items"] }, { required: ["prs"] }] },
-        ),
-        blockSchema(
           "path",
           { scope: SCOPE_REF, steps: { type: "array", minItems: 1, items: { $ref: "#/$defs/stepSpec" } } },
           { required: ["steps"] },
@@ -395,12 +356,6 @@ export const PAGE_SCHEMA = {
           { scope: SCOPE_REF, items: STRING_LIST, limit: { type: "integer", minimum: 1, maximum: 100 } },
           { anyOf: [{ required: ["scope"] }, { required: ["items"] }] },
         ),
-        blockSchema(
-          "metrics",
-          { scope: SCOPE_REF, items: STRING_LIST },
-          { anyOf: [{ required: ["scope"] }, { required: ["items"] }] },
-        ),
-        blockSchema("cost", { scope: SCOPE_REF }),
         blockSchema(
           "run",
           {

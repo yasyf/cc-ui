@@ -70,6 +70,18 @@ describe("page.schema.json", () => {
     ).toBe(false);
   });
 
+  test("accepts a diagram with either arch or source and rejects removed kinds", () => {
+    expect(validatePageDoc({ title: "Mermaid", blocks: [{ kind: "diagram", source: "flowchart LR\n  A --> B" }] }).valid).toBe(true);
+    expect(validatePageDoc({ title: "Dot", blocks: [{ kind: "diagram", format: "dot", source: "digraph { a -> b }" }] }).valid).toBe(true);
+    expect(validatePageDoc({ title: "Empty diagram", blocks: [{ kind: "diagram", caption: "Nothing" }] }).valid).toBe(false);
+    expect(validatePageDoc({ title: "Both", blocks: [{ kind: "diagram", arch: shop, source: "flowchart LR" }] }).valid).toBe(false);
+    expect(validatePageDoc({ title: "Arch format", blocks: [{ kind: "diagram", format: "arch", source: "{}" }] }).valid).toBe(false);
+    expect(validatePageDoc({ title: "Old field", blocks: [{ kind: "diagram", diagram: "flowchart LR" }] }).valid).toBe(false);
+    for (const kind of ["visual", "graph", "staging", "stack", "approve", "waits", "cost", "metrics"]) {
+      expect(validatePageDoc({ title: "Removed", blocks: [{ kind, source: "x", visual: "mermaid", scope: "all" }] }).valid).toBe(false);
+    }
+  });
+
   test("validates every supported scope form", () => {
     for (const scope of ["ask:ask-1072", "lane:shopdb-v2", "project:shop", "shopdb-v2", "all"]) {
       const doc = { title: "Scope check", blocks: [{ kind: "tasks", scope }] };

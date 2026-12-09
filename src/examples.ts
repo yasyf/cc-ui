@@ -161,13 +161,6 @@ export const SHARED_ROWS: RowsMap = {
         tone: "good",
         checks: "pass",
         review: "approved",
-        staging: "Tested on staging-1 at f3a6f23, passed",
-        staging_status: "Passed on staging",
-        staging_tone: "good",
-        staging_proof: "https://buildkite.com/acme/staging/builds/4412",
-        approve_plain: "Approve queues it for merge at once",
-        waiting: true,
-        ready: true,
         options: ["Approve", "Hold"],
         lead: {
           why: "I/O callbacks prevented running proofs on the WAL state transitions.",
@@ -188,12 +181,6 @@ export const SHARED_ROWS: RowsMap = {
         tone: "good",
         checks: "pass",
         review: "approved",
-        staging: "Tested on staging-2 at 9c12ab4, passed",
-        staging_status: "Passed on staging",
-        staging_tone: "good",
-        approve_plain: "Lands right after shop#9801",
-        waiting: true,
-        ready: true,
         options: ["Approve", "Hold"],
       },
       {
@@ -209,10 +196,6 @@ export const SHARED_ROWS: RowsMap = {
         tone: "warn",
         checks: "pending",
         review: "approved",
-        staging_status: "Running on staging",
-        staging_tone: "warn",
-        waiting: false,
-        ready: false,
       },
     ],
     items: [
@@ -226,30 +209,6 @@ export const SHARED_ROWS: RowsMap = {
       { id: "m-2", at: BASE_MS + 31 * M, kind: "answered", detail: "Adopt Verus", text: "Formal verification shortlist" },
       { id: "m-3", at: BASE_MS + 19 * M, kind: "live", text: "Staging verification cluster healthy on staging-1" },
     ],
-    metrics: {
-      decisions: 1,
-      approvals: 2,
-      ready: 2,
-      done: 5,
-      total: 9,
-      landed_14d: [1, 0, 2, 1, 3, 2, 0, 1, 4, 2, 3, 1, 2, 3],
-    },
-    cost: {
-      dollars: 14.82,
-      meta_share: 0.12,
-      per_merged_change: 2.96,
-      per_answered_ask: 1.85,
-      by: {
-        lane: { "ShopDB v2": 9.4, "Dashboard pages": 3.62, "System improvements": 1.8 },
-        role: { Builder: 7.5, Operator: 4.9, Reviewer: 2.42 },
-        model: { "claude-opus-5-5": 8.9, "gpt-5.6-sol": 4.12, "gemini-4-neon": 1.8 },
-      },
-      ceilings: {
-        incident: [0, 50],
-        priority: [13.02, 80],
-        meta: [1.8, 15],
-      },
-    },
     diffs: [
       {
         id: "shop#9801",
@@ -509,28 +468,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     rows: { all: SHARED_ROWS["lane:shopdb-v2"]! },
   },
   {
-    id: "visual",
-    kind: "visual",
-    description: "Doc visual block supporting arch, mermaid, dot, chart, compare, and code.",
-    doc: {
-      title: "Architecture Visual",
-      blocks: [
-        {
-          kind: "visual",
-          visual: "compare",
-          caption: "Wire encoding options",
-          source: JSON.stringify({
-            options: [
-              { name: "Compact binary", recommended: true, language: "rust", code: "struct Frame { lsn: u64, crc: u32 }", points: ["+ 40% smaller WAL segments", "+ Zero-copy decode"] },
-              { name: "JSON lines", language: "json", code: '{"lsn": 42, "crc": 991}', points: ["+ Human readable", "- 3x disk footprint"] },
-            ],
-          }),
-        },
-      ],
-    },
-  },
-  {
-    id: "diagram",
+    id: "diagram-arch",
     kind: "diagram",
     description: "Interactive architecture map rendered from arch:1 JSON.",
     doc: {
@@ -566,14 +504,14 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     },
   },
   {
-    id: "graph",
-    kind: "graph",
-    description: "Mermaid flowchart or Graphviz DOT graph rendered to SVG.",
+    id: "diagram",
+    kind: "diagram",
+    description: "Mermaid or Graphviz DOT source drawn by the host's visualRenderer, shown as code without one.",
     doc: {
       title: "Proof Pipeline Flow",
       blocks: [
         {
-          kind: "graph",
+          kind: "diagram",
           title: "PR verification pipeline",
           format: "mermaid",
           source: "flowchart LR\n  A[Open PR] --> B[Extract wal_core]\n  B --> C{Verus proofs}\n  C -->|Pass| D[Staging deploy]\n  C -.->|Fail| E[Block merge]",
@@ -643,26 +581,6 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     rows: SHARED_ROWS,
   },
   {
-    id: "waits",
-    kind: "waits",
-    description: "Stepped queue cards waiting on the owner with follow-up composer.",
-    doc: {
-      title: "Waiting On You",
-      blocks: [{ kind: "waits", title: "Needs your call", scope: "lane:shopdb-v2" }],
-    },
-    rows: SHARED_ROWS,
-  },
-  {
-    id: "approve",
-    kind: "approve",
-    description: "Grouped PR approval list with checkboxes and batch Approve action.",
-    doc: {
-      title: "Approve Stack",
-      blocks: [{ kind: "approve", title: "Ready for approval", scope: "lane:shopdb-v2" }],
-    },
-    rows: SHARED_ROWS,
-  },
-  {
     id: "cards",
     kind: "cards",
     description: "Gallery of embedded queue cards for a scope or fixed item ids.",
@@ -705,26 +623,6 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     rows: SHARED_ROWS,
   },
   {
-    id: "stack",
-    kind: "stack",
-    description: "Bottom-first PR stack order with status and Review links.",
-    doc: {
-      title: "WAL PR Stack",
-      blocks: [{ kind: "stack", title: "Landing order", scope: "lane:shopdb-v2" }],
-    },
-    rows: SHARED_ROWS,
-  },
-  {
-    id: "staging",
-    kind: "staging",
-    description: "Staging verification tiles with proof links.",
-    doc: {
-      title: "Staging Health",
-      blocks: [{ kind: "staging", title: "Tested on staging", scope: "lane:shopdb-v2" }],
-    },
-    rows: SHARED_ROWS,
-  },
-  {
     id: "path",
     kind: "path",
     description: "Ordered milestone track listing each step's items.",
@@ -752,26 +650,6 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     doc: {
       title: "Recent Activity",
       blocks: [{ kind: "timeline", title: "What moved lately", scope: "lane:shopdb-v2" }],
-    },
-    rows: SHARED_ROWS,
-  },
-  {
-    id: "metrics",
-    kind: "metrics",
-    description: "Live counts strip with 14-day landed sparkline and completion bar.",
-    doc: {
-      title: "Workstream Metrics",
-      blocks: [{ kind: "metrics", title: "At a glance counts", scope: "lane:shopdb-v2" }],
-    },
-    rows: SHARED_ROWS,
-  },
-  {
-    id: "cost",
-    kind: "cost",
-    description: "Daily spend summary with breakdowns and ceiling meters.",
-    doc: {
-      title: "Where the Money Goes",
-      blocks: [{ kind: "cost", title: "Spend today", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
   },
@@ -850,7 +728,7 @@ export const COMPOSITE_EXAMPLE: { doc: PageDoc; rows: RowsMap } = {
       why: "because two builders wait on it before wiring CI.",
     },
     blocks: [
-      { kind: "waits", title: "Needs your call", scope: "lane:shopdb-v2" },
+      { kind: "cards", title: "Needs your call", scope: "lane:shopdb-v2" },
       { kind: "tasks", title: "Task progress", scope: "ask:ask-1072" },
       {
         kind: "story",
@@ -861,9 +739,7 @@ export const COMPOSITE_EXAMPLE: { doc: PageDoc; rows: RowsMap } = {
           { label: "Next", text: "Approve `shop#9801` and `shop#9804` so CI proofs turn on." },
         ],
       },
-      { kind: "approve", title: "Ready to approve together", scope: "lane:shopdb-v2", group: "Changes" },
-      { kind: "stack", title: "Stack order", scope: "lane:shopdb-v2", group: "Changes" },
-      { kind: "staging", title: "Staging tests", scope: "lane:shopdb-v2", group: "Changes" },
+      { kind: "change", title: "WAL split", change: "shop#9801", group: "Changes" },
       { kind: "diff", title: "Diff preview", scope: "lane:shopdb-v2", group: "Changes" },
       {
         kind: "diagram",

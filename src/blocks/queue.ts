@@ -1,5 +1,4 @@
 import type {
-  ApproveBlock,
   CardsBlock,
   ChangeBlock,
   DecisionRow,
@@ -10,10 +9,7 @@ import type {
   PrCard,
   PrRow,
   ProgressBlock,
-  StackBlock,
-  StagingBlock,
   SubjectRow,
-  WaitsBlock,
 } from "../types.ts";
 import { clock, counted, esc, hashKey, safeHref, statusTone } from "../lib/dom.ts";
 import { inline, prose, renderLink } from "../lib/prose.ts";
@@ -66,11 +62,6 @@ function prFacts(pr: PrRow): string {
     const [lbl, tone] = map[pr.review] ?? ["No review yet", "plain"];
     chips.push(`<span class="cc-fact tone-${tone}">${esc(lbl)}</span>`);
   }
-  if (pr.staging_status || pr.staging) {
-    const st = pr.staging_status ?? pr.staging!;
-    const tone = pr.staging_tone ?? (/passed/i.test(st) ? "good" : /fail/i.test(st) ? "bad" : "warn");
-    chips.push(`<span class="cc-fact tone-${esc(tone)}">${esc(st)}</span>`);
-  }
   return chips.length ? `<div class="cc-facts">${chips.join("")}</div>` : "";
 }
 
@@ -117,18 +108,19 @@ export function renderDecisionCard(d: DecisionRow): string {
 
 export function renderPrCard(pr: PrRow): string {
   const cardId = pr.card ?? pr.id;
-  const opts = pr.options ?? ["Approve", "Hold"];
+  const opts = pr.options ?? [];
   const lead = pr.lead
     ? `<div class="cc-story-doc compact">${pr.lead.why ? `<div class="cc-story-beat"><span class="cc-eyebrow">Why this exists</span><p>${inline(pr.lead.why)}</p></div>` : ""}${pr.lead.what ? `<div class="cc-story-beat"><span class="cc-eyebrow">What changes</span><p>${inline(pr.lead.what)}</p></div>` : ""}${pr.lead.downstream ? `<div class="cc-story-beat matters"><span class="cc-eyebrow">What happens next</span><p>${inline(pr.lead.downstream)}</p></div>` : ""}</div>`
     : "";
   const disabled = Boolean(pr.answered && !pr.answered.error);
-  const buttons = `<div class="cc-pr-picks">${opts
-    .map((label) => {
-      const primary = label === "Approve";
-      const kbd = label === "Approve" ? "<kbd>a</kbd>" : label === "Hold" ? "<kbd>h</kbd>" : "";
-      return `<button type="button" class="cc-btn${primary ? " primary" : ""}" data-cc-answer="${esc(cardId)}" data-cc-label="${esc(label)}"${pr.head ? ` data-cc-head="${esc(pr.head)}"` : ""}${disabled ? " disabled" : ""}>${kbd}<span>${esc(label)}</span></button>`;
-    })
-    .join("")}${pr.approve_plain ? `<span class="cc-muted cc-approve-note">${esc(pr.approve_plain)}</span>` : ""}</div>`;
+  const buttons = opts.length
+    ? `<div class="cc-pr-picks">${opts
+        .map(
+          (label) =>
+            `<button type="button" class="cc-btn" data-cc-answer="${esc(cardId)}" data-cc-label="${esc(label)}"${pr.head ? ` data-cc-head="${esc(pr.head)}"` : ""}${disabled ? " disabled" : ""}><span>${esc(label)}</span></button>`,
+        )
+        .join("")}</div>`
+    : "";
   const answered = pr.answered
     ? pr.answered.error
       ? `<p class="cc-error">${esc(pr.answered.error)}</p>`
@@ -170,107 +162,6 @@ export function renderSubjectRow(item: SubjectRow): string {
     ${note ? `<p class="cc-work-note tone-${tone}">${esc(note)}</p>` : ""}
     ${attempts}
     ${brief}
-  </div>`;
-}
-
-export function renderWaitsBlock(
-  block: WaitsBlock,
-  blockKey: string,
-  decisions: DecisionRow[],
-  prs: PrRow[],
-  activeIndex: number,
-  hostedCards: HostedCardSlot[] | null = null,
-  blockIndex = 0,
-): string {
-  const filteredDecs = block.questions?.length ? decisions.filter((d) => block.questions!.includes(d.id) || block.questions!.includes(d.card ?? "")) : decisions;
-  const filteredPrs = block.prs?.length
-    ? prs.filter((p) => block.prs!.includes(p.id) || block.prs!.includes(p.key ?? ""))
-    : prs.filter((p) => p.waiting !== false);
-  const items: Array<{ kind: "decision"; data: DecisionRow } | { kind: "pr"; data: PrRow }> = [
-    ...filteredDecs.map((data) => ({ kind: "decision" as const, data })),
-    ...filteredPrs.map((data) => ({ kind: "pr" as const, data })),
-  ];
-  if (!items.length) return `<p class="cc-empty">✓ Nothing here waits on you now.</p>`;
-
-  const at = Math.min(Math.max(0, activeIndex), items.length - 1);
-  const cur = items[at]!;
-  const head = `<div class="cc-waits-head" data-cc-waits-key="${esc(blockKey)}" data-cc-waits-len="${items.length}">
-    <div class="cc-counter">
-      <span>${at + 1} of ${items.length}</span>
-      <button type="button" class="cc-icon-btn" data-cc-wait="${esc(blockKey)}" data-index="${at - 1}" aria-label="Previous card"${at === 0 ? " disabled" : ""}>‹</button>
-      <button type="button" class="cc-icon-btn" data-cc-wait="${esc(blockKey)}" data-index="${at + 1}" aria-label="Next card"${at === items.length - 1 ? " disabled" : ""}>›</button>
-    </div>
-    <button type="button" class="cc-link cc-subtle-link" data-cc-open="#/queue/all">Open ${items.length === 1 ? "it" : `these ${items.length}`} in queue ›</button>
-  </div>`;
-
-  const list =
-    items.length > 1
-      ? `<details class="cc-fold-inline" data-key="wlist-${esc(blockKey)}"><summary>Every item waiting (${items.length})</summary><ol class="cc-waits-list">${items
-          .map(
-            (item, i) =>
-              `<li class="${i === at ? "on" : ""}"><button type="button" data-cc-wait="${esc(blockKey)}" data-index="${i}"><span class="cc-pill">${item.kind === "decision" ? "Decision" : "PR"}</span><span>${esc(item.data.title)}</span></button></li>`,
-          )
-          .join("")}</ol></details>`
-      : "";
-
-  const card = hostedCards
-    ? hostCardSlot(
-        hostedCards,
-        `${blockKey}:waits:${cur.kind}:${cur.data.id}:${blockIndex}`,
-        cur.kind === "decision"
-          ? { ...cur.data, kind: "decision", card: cur.data.card ?? cur.data.id, blockKind: "waits" }
-          : { ...cur.data, kind: "pr", card: cur.data.card ?? cur.data.id, blockKind: "waits" },
-      )
-    : cur.kind === "decision"
-      ? renderDecisionCard(cur.data)
-      : renderPrCard(cur.data);
-  return `<div class="cc-waits">${head}${list}${card}</div>`;
-}
-
-export function renderApproveBlock(
-  block: ApproveBlock,
-  blockKey: string,
-  prs: PrRow[],
-  selectedSet: Set<string> | undefined,
-): string {
-  const entries = (block.prs?.length ? prs.filter((p) => block.prs!.includes(p.id) || block.prs!.includes(p.key ?? "")) : prs).filter(
-    (p) => !p.answered || p.answered.error,
-  );
-  if (!entries.length) return `<p class="cc-empty">✓ Nothing here waits on your Approve now.</p>`;
-
-  const eligible = entries.filter((p) => p.waiting !== false && p.checks !== "fail");
-  const picked = selectedSet ?? new Set(eligible.map((p) => p.card ?? p.id));
-
-  const rows = entries
-    .map((pr) => {
-      const cardId = pr.card ?? pr.id;
-      const canPick = pr.waiting !== false;
-      const tone = pr.tone ?? statusTone(pr.status ?? (pr.ready ? "done" : "working"));
-      const checked = canPick && picked.has(cardId);
-      const reviewHref = pr.href ?? pr.url ?? `#/item/${encodeURIComponent(pr.id)}`;
-      return `<li class="cc-approve-row${canPick ? "" : " moving"}" data-key="ap-${esc(cardId)}">
-        <label>
-          ${canPick ? `<input type="checkbox" data-cc-pick="${esc(blockKey)}" data-cc-card="${esc(cardId)}" data-cc-label="Approve"${checked ? " checked" : ""}>` : '<span class="cc-moving-mark" title="Needs nothing from you">↻</span>'}
-          <span class="cc-approve-info">
-            <strong>${esc(pr.headline ?? pr.title)}</strong>
-            <small><span class="cc-dot tone-${esc(tone)}"></span><span>${esc(pr.status ?? (pr.ready ? "Ready to land" : "In flight"))} · ${esc(canPick ? pr.approve_plain ?? "Approve queues for merge" : "Needs nothing from you")}</span></small>
-          </span>
-        </label>
-        ${renderLink(reviewHref, "Review", "cc-subtle-link")}
-      </li>`;
-    })
-    .join("");
-
-  const count = entries.filter((p) => p.waiting !== false && picked.has(p.card ?? p.id)).length;
-  const totalMine = entries.filter((p) => p.waiting !== false).length;
-  const label = count === totalMine && count > 1 ? `Approve all ${count}` : `Approve ${count}`;
-
-  return `<div class="cc-approve" data-cc-approve-block="${esc(blockKey)}">
-    <ul class="cc-approve-list">${rows}</ul>
-    <div class="cc-approve-actions">
-      <button type="button" class="cc-btn primary" data-cc-batch="${esc(blockKey)}"${count ? "" : " disabled"}>${esc(label)}</button>
-      <small>Each approval sends through the host with Undo, as the queue sends it.</small>
-    </div>
   </div>`;
 }
 
@@ -402,31 +293,4 @@ export function renderPathBlock(block: PathBlock, items: SubjectRow[]): string {
     })
     .join("");
   return `<ol class="cc-path">${cols}</ol>`;
-}
-
-export function renderStackBlock(block: StackBlock, prs: PrRow[]): string {
-  const entries = block.prs?.length ? prs.filter((p) => block.prs!.includes(p.id) || block.prs!.includes(p.key ?? "")) : prs;
-  if (!entries.length) return `<p class="cc-empty">No pull requests in this stack.</p>`;
-  const rows = entries
-    .map((pr, i) => {
-      const tone = pr.tone ?? statusTone(pr.status ?? (pr.ready ? "good" : "working"));
-      const href = pr.href ?? pr.url ?? `#/item/${encodeURIComponent(pr.id)}`;
-      return `<li class="tone-${esc(tone)}" data-key="st-${esc(pr.id)}"><span class="cc-stack-n">${i + 1}</span><div class="cc-stack-info"><strong>${esc(pr.headline ?? pr.title)}</strong><small>${esc(pr.status ?? (pr.ready ? "Ready to land" : "In progress"))}</small></div>${renderLink(href, "Review", "cc-subtle-link")}</li>`;
-    })
-    .join("");
-  return `<ol class="cc-stack">${rows}</ol><p class="cc-muted cc-note">Bottom first: each change lands only after the one below it.</p>`;
-}
-
-export function renderStagingBlock(block: StagingBlock, prs: PrRow[]): string {
-  const entries = block.prs?.length ? prs.filter((p) => block.prs!.includes(p.id) || block.prs!.includes(p.key ?? "")) : prs;
-  if (!entries.length) return `<p class="cc-empty">No staging status available.</p>`;
-  const tile = (pr: PrRow) => {
-    const label = pr.staging_status ?? pr.staging ?? pr.status ?? "Unknown";
-    const tone = pr.staging_tone ?? pr.tone ?? statusTone(label);
-    const proof = pr.staging_proof ? renderLink(pr.staging_proof, "Staging proof ↗", "cc-subtle-link") : "";
-    return `<div class="cc-stage-tile tone-${esc(tone)}" data-key="stg-${esc(pr.id)}"><strong>${esc(label)}</strong><span>${esc(pr.headline ?? pr.title)}</span>${pr.staging && pr.staging !== label ? `<small>${esc(pr.staging)}</small>` : ""}${proof}</div>`;
-  };
-  const first = entries.slice(0, 8);
-  const rest = entries.slice(8);
-  return `<div class="cc-staging-grid">${first.map(tile).join("")}</div>${rest.length ? `<details class="cc-fold-inline"><summary>${rest.length} more</summary><div class="cc-staging-grid">${rest.map(tile).join("")}</div></details>` : ""}`;
 }

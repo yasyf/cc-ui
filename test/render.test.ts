@@ -261,14 +261,14 @@ describe("render gate at 1280px and 390px", () => {
   );
 
   test(
-    "renders arch-shop fixture in diagram and visual arch blocks at 1280px and 390px without overflow",
+    "renders arch-shop fixture and a mermaid source in diagram blocks at 1280px and 390px without overflow",
     async () => {
       const archDoc = shop as ArchDoc;
       const doc: PageDoc = {
         title: "Bookshop System Architecture",
         blocks: [
           { kind: "diagram", title: "Bookshop diagram", arch: archDoc },
-          { kind: "visual", title: "Bookshop visual", visual: "arch", source: JSON.stringify(archDoc) },
+          { kind: "diagram", title: "Bookshop flow", source: "flowchart LR\n  Browser --> Shop --> Inventory --> Warehouse --> Courier --> Customer" },
         ],
       };
       const res = await shotDocument({
@@ -296,8 +296,6 @@ test("a headless page omits its title and keeps its summary and blocks", () => {
     now: 0,
     storySteps: new Map(),
     groupTabs: new Map(),
-    waitsIndex: new Map(),
-    approvePicks: new Map(),
     archMounts: [],
     runSteps: new Map(),
     hasStepsLoader: false,
@@ -319,4 +317,28 @@ test("a diff block renders every diff in scope and marks the reader's own notes"
   const html = renderDiffBlock({ kind: "diff" }, diffs);
   expect(html).toContain("src/shop-4.ts");
   expect(html).toContain('class="cc-df-note mine"');
+});
+
+test("a diagram without a host renderer shows its source as code under its caption", () => {
+  const doc: PageDoc = {
+    title: "Flow",
+    blocks: [{ kind: "diagram", id: "flow", format: "dot", source: "digraph { a -> b }", caption: "Two steps" }],
+  };
+  const html = renderPageHtml(doc, {
+    rows: {},
+    now: 0,
+    storySteps: new Map(),
+    groupTabs: new Map(),
+    archMounts: [],
+    runSteps: new Map(),
+    hasStepsLoader: false,
+    hostedCards: null,
+    headless: false,
+  });
+  expect(html).toContain('data-cc-visual="dot"');
+  expect(html).toContain('data-cc-visual-key="flow"');
+  expect(html).toContain('<span class="cc-code-lang">dot</span>');
+  expect(html).toContain("digraph { a -&gt; b }");
+  expect(html).toContain("<figcaption>Two steps</figcaption>");
+  expect(html).not.toContain("<svg");
 });

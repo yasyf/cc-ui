@@ -137,7 +137,7 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
-    "emits DOM events for taps, batch approvals, ask input, open routes, and lazy run steps",
+    "emits DOM events for taps, ask input, open routes, and lazy run steps",
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
@@ -147,8 +147,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       const doc: PageDoc = {
         title: "Interactive Events Test",
         blocks: [
-          { kind: "waits", title: "Decision", scope: "lane:shopdb-v2" },
-          { kind: "approve", title: "Approve PRs", scope: "lane:shopdb-v2" },
+          { kind: "cards", title: "Decision", items: ["dec-401"], scope: "lane:shopdb-v2" },
           { kind: "run", run: "run-lazy", scope: "lane:lazy" },
         ],
       };
@@ -176,7 +175,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             rows: unknown;
             updateRows: (scope: string, patch: unknown) => void;
           };
-          for (const name of ["cc-answer", "cc-answers", "cc-open", "cc-ask", "cc-input", "cc-load-steps"]) {
+          for (const name of ["cc-answer", "cc-open", "cc-ask", "cc-input", "cc-load-steps"]) {
             el.addEventListener(name, (e) => captured.push({ type: name, detail: (e as CustomEvent).detail }));
           }
           el.rows = rows;
@@ -184,8 +183,7 @@ describe("live updates, events, and sandboxed custom block", () => {
           const root = el.shadowRoot!;
 
           root.querySelector<HTMLButtonElement>('[data-cc-answer="dec-401"][data-cc-label="Adopt Verus"]')!.click();
-          root.querySelector<HTMLButtonElement>("[data-cc-batch]")!.click();
-          root.querySelector<HTMLButtonElement>('[data-cc-open="#/queue/all"]')!.click();
+          root.querySelector<HTMLButtonElement>('[data-cc-open="#/item/dec-401"]')!.click();
 
           const askDetails = root.querySelector<HTMLDetailsElement>('details[data-key="ask-dec-401"]')!;
           askDetails.open = true;
@@ -207,13 +205,7 @@ describe("live updates, events, and sandboxed custom block", () => {
 
       expect(events.preservedDraft).toBe("What is the p99 impact?");
       expect(events.captured.find((e) => e.type === "cc-answer")?.detail).toEqual({ card: "dec-401", label: "Adopt Verus" });
-      expect(events.captured.find((e) => e.type === "cc-answers")?.detail).toEqual({
-        picks: [
-          { card: "tap:shop#9801", label: "Approve" },
-          { card: "tap:shop#9804", label: "Approve" },
-        ],
-      });
-      expect(events.captured.find((e) => e.type === "cc-open")?.detail).toEqual({ route: "#/queue/all" });
+      expect(events.captured.find((e) => e.type === "cc-open")?.detail).toEqual({ route: "#/item/dec-401" });
       expect(events.captured.find((e) => e.type === "cc-ask")?.detail).toEqual({
         text: "What is the p99 impact?",
         about: "dec-401",
@@ -548,13 +540,10 @@ describe("live updates, events, and sandboxed custom block", () => {
         blocks: [
           { kind: payload, title: "Unknown kind" },
           { kind: "callout", title: "Callout", text: "Body", tone: payload },
-          { kind: "approve", scope: "lane:xss" },
-          { kind: "stack", scope: "lane:xss" },
-          { kind: "staging", scope: "lane:xss" },
           { kind: "change", change: "pr-1", scope: "lane:xss" },
+          { kind: "diagram", format: payload, source: "<img src=x onerror=alert(1)>" },
           { kind: "code", language: "html", source: "<img src=x onerror=alert(1)>" },
           { kind: "diff", scope: "lane:xss" },
-          { kind: "metrics", scope: "lane:xss" },
           { kind: "custom", id: "h-xss", height: `100px${payload}`, html: "<div>ok</div>" },
         ],
       };
@@ -566,9 +555,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               id: "pr-1",
               title: "PR 1",
               tone: payload,
-              staging_status: "Passed",
-              staging_tone: payload,
-              waiting: true,
+              options: [payload],
             },
           ],
           diffs: [
@@ -589,13 +576,6 @@ describe("live updates, events, and sandboxed custom block", () => {
               ],
             },
           ],
-          metrics: {
-            decisions: payload,
-            approvals: payload,
-            ready: payload,
-            done: payload,
-            total: payload,
-          },
         },
       };
 
@@ -742,7 +722,6 @@ describe("live updates, events, and sandboxed custom block", () => {
       const doc: PageDoc = {
         title: "Card Renderer Hook Test",
         blocks: [
-          { kind: "waits", title: "Needs your call", scope: "lane:shopdb-v2" },
           { kind: "cards", title: "Open cards", scope: "lane:shopdb-v2" },
           { kind: "change", change: "shop#9801" },
           {
@@ -795,7 +774,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         { doc, rows: SHARED_ROWS },
       );
 
-      expect(defaultState.focusCards).toBe(5);
+      expect(defaultState.focusCards).toBe(4);
       expect(defaultState.choiceButtons).toBeGreaterThan(0);
       expect(defaultState.slots).toBe(0);
       expect(defaultState.hostEls).toBe(0);
@@ -862,14 +841,13 @@ describe("live updates, events, and sandboxed custom block", () => {
 
       expect(hostedState.focusCards).toBe(0);
       expect(hostedState.choices).toBe(0);
-      expect(hostedState.slots).toBe(7);
-      expect(hostedState.hostCount).toBe(7);
-      expect(hostedState.callsAfterUnrelated).toBe(7);
+      expect(hostedState.slots).toBe(6);
+      expect(hostedState.hostCount).toBe(6);
+      expect(hostedState.callsAfterUnrelated).toBe(6);
       expect(hostedState.preservedNode).toBe(true);
       expect(hostedState.visible).toBe(true);
       expect(hostedState.borderColor).toBe("rgb(18, 90, 64)");
       expect(hostedState.calls.map((c) => `${c.blockKind}:${c.kind}:${c.id}`)).toEqual([
-        "waits:decision:dec-401",
         "cards:decision:dec-401",
         "cards:pr:pr-9801",
         "cards:pr:pr-9804",
@@ -885,24 +863,18 @@ describe("live updates, events, and sandboxed custom block", () => {
         const el = document.querySelector("cc-page") as HTMLElement & {
           updateRows: (scope: string, patch: unknown) => void;
         };
-        const root = el.shadowRoot!;
-        root.querySelector<HTMLButtonElement>('button[data-cc-wait][data-index="1"]')!.click();
-        const waitsAfterNext = el.querySelector<HTMLElement>('.host-card[data-host-block="waits"]')!.dataset.hostCard;
-
         el.updateRows("lane:shopdb-v2", {
           decisions: [{ ...dec401, answered: { label: "Adopt Verus" } }],
         });
         const optHost = el.querySelector<HTMLElement>('.host-card[data-host-block="options"]')!;
         const optHostChildren = optHost.parentElement!.children.length;
         return {
-          waitsAfterNext,
           optText: optHost.textContent,
           optHostChildren,
           lastCalls: w.calls.slice(-3),
         };
       }, SHARED_ROWS["lane:shopdb-v2"]!.decisions![0]!);
 
-      expect(afterStepAndUpdate.waitsAfterNext).toBe("tap:shop#9801");
       expect(afterStepAndUpdate.optText).toContain("Adopt Verus");
       expect(afterStepAndUpdate.optHostChildren).toBe(1);
 
@@ -935,7 +907,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(customAndCleared.batchAnswers).toEqual([
         { picks: [{ card: "dec-401", label: "Adopt Verus" }], fromCustom: true },
       ]);
-      expect(customAndCleared.focusCardsAfterClear).toBe(5);
+      expect(customAndCleared.focusCardsAfterClear).toBe(4);
       expect(customAndCleared.hostElsAfterClear).toBe(0);
       await context.close();
     },
@@ -1035,14 +1007,6 @@ describe("live updates, events, and sandboxed custom block", () => {
             scope: "lane:filter-test",
             items: ["card-dec-1", "tap:pr-1"],
           },
-          {
-            kind: "waits",
-            id: "waits-by-card-id",
-            title: "Waits filtered by card id",
-            scope: "lane:filter-test",
-            questions: ["card-dec-1"],
-            prs: ["pr-1"],
-          },
         ],
       };
 
@@ -1062,7 +1026,6 @@ describe("live updates, events, and sandboxed custom block", () => {
               key: "repo#1",
               card: "tap:pr-1",
               title: "Add card hook",
-              waiting: true,
             },
           ],
         },
@@ -1080,13 +1043,10 @@ describe("live updates, events, and sandboxed custom block", () => {
 
           const root = el.shadowRoot!;
           const cardsSection = () => root.querySelector('[data-key="cards-by-card-id"]')!;
-          const waitsSection = () => root.querySelector('[data-key="waits-by-card-id"]')!;
 
           const withoutHook = {
             cardsFocusCount: cardsSection().querySelectorAll(".cc-focus-card").length,
             cardsEmpty: Boolean(cardsSection().querySelector(".cc-empty")),
-            waitsCounter: waitsSection().querySelector(".cc-counter span")?.textContent ?? "",
-            waitsTitle: waitsSection().querySelector(".cc-card-title")?.textContent ?? "",
           };
 
           const rendered: string[] = [];
@@ -1117,15 +1077,12 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(res.withoutHook).toEqual({
         cardsFocusCount: 0,
         cardsEmpty: true,
-        waitsCounter: "1 of 2",
-        waitsTitle: "Pick storage engine",
       });
       expect(res.withHook.cardsSlotCount).toBe(2);
       expect(res.withHook.cardsEmpty).toBe(false);
       expect(res.withHook.rendered).toEqual([
         "cards:decision:dec-1",
         "cards:pr:pr-1",
-        "waits:decision:dec-1",
       ]);
       expect(res.afterClear).toEqual({
         cardsFocusCount: 0,
@@ -1137,7 +1094,7 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
-    "mounts arch-map inside shadow root for diagram and visual arch blocks, applies shadow CSS, and preserves state across updateRows",
+    "mounts arch-map inside shadow root for diagram arch blocks, applies shadow CSS, and preserves state across updateRows",
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
@@ -1149,8 +1106,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         title: "Arch Shadow Mount Test",
         blocks: [
           { kind: "diagram", id: "arch-obj", title: "Object arch", arch: archDoc },
-          { kind: "diagram", id: "arch-src", title: "Source arch", format: "arch", source: JSON.stringify(archDoc) },
-          { kind: "visual", id: "arch-vis", title: "Visual arch", visual: "arch", source: JSON.stringify(archDoc) },
+          { kind: "diagram", id: "arch-two", title: "Second arch", arch: archDoc },
         ],
       };
 
@@ -1163,7 +1119,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         const root = document.querySelector("cc-page")?.shadowRoot;
         if (!root) return false;
         const hosts = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
-        return hosts.length === 3 && hosts.every((h) => h.dataset.archState === "ready");
+        return hosts.length === 2 && hosts.every((h) => h.dataset.archState === "ready");
       });
 
       const mounted = await page.evaluate(() => {
@@ -1202,10 +1158,10 @@ describe("live updates, events, and sandboxed custom block", () => {
         };
       });
 
-      expect(mounted.hostCount).toBe(3);
-      expect(mounted.archCount).toBe(3);
-      expect(mounted.smapCount).toBe(3);
-      expect(mounted.keyCount).toBe(3);
+      expect(mounted.hostCount).toBe(2);
+      expect(mounted.archCount).toBe(2);
+      expect(mounted.smapCount).toBe(2);
+      expect(mounted.keyCount).toBe(2);
       expect(mounted.legacyCount).toBe(0);
       expect(mounted.archCssInShadow).toBe(true);
       expect(mounted.smapCssInShadow).toBe(true);
@@ -1225,6 +1181,51 @@ describe("live updates, events, and sandboxed custom block", () => {
       });
       expect(afterClear).toBe(0);
 
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "visualRenderer draws every source diagram with its format and source, and leaves arch diagrams to arch-map",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Host Diagram Test",
+        blocks: [
+          { kind: "diagram", id: "flow", title: "Flow", source: "flowchart LR\n  A --> B" },
+          { kind: "diagram", id: "dot", format: "dot", source: "digraph { a -> b }", caption: "Two steps" },
+          { kind: "diagram", id: "arch", arch: shop as ArchDoc },
+        ],
+      };
+
+      const res = await page.evaluate((d) => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          doc: unknown;
+          visualRenderer: ((host: HTMLElement, kind: string, source: string) => boolean) | null;
+        };
+        el.doc = d;
+        const root = el.shadowRoot!;
+        const fallback = Array.from(root.querySelectorAll<HTMLElement>("figure[data-cc-visual-key] .cc-code-lang")).map((n) => n.textContent);
+        const calls: Array<{ key: string; kind: string; source: string }> = [];
+        el.visualRenderer = (host, kind, source) => {
+          calls.push({ key: host.dataset.ccVisualKey ?? "", kind, source });
+          host.replaceChildren(Object.assign(document.createElement("div"), { className: "host-drawn", textContent: kind }));
+          return true;
+        };
+        return { fallback, calls, drawn: root.querySelectorAll(".host-drawn").length };
+      }, doc);
+
+      expect(res.fallback).toEqual(["mermaid", "dot"]);
+      expect(res.calls).toEqual([
+        { key: "flow", kind: "mermaid", source: "flowchart LR\n  A --> B" },
+        { key: "dot", kind: "dot", source: "digraph { a -> b }" },
+      ]);
+      expect(res.drawn).toBe(2);
       await context.close();
     },
     20_000,

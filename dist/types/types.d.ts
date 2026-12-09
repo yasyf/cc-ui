@@ -88,23 +88,10 @@ export interface ChangeBlock extends BlockBase {
     kind: "change";
     change: string;
 }
-export interface VisualBlock extends BlockBase {
-    kind: "visual";
-    visual: string;
-    source: string;
-    caption?: string;
-}
 export interface DiagramBlock extends BlockBase {
     kind: "diagram";
     arch?: ArchDoc;
-    diagram?: string;
     source?: string;
-    format?: "arch" | "mermaid" | "dot";
-    caption?: string;
-}
-export interface GraphBlock extends BlockBase {
-    kind: "graph";
-    source: string;
     format?: "mermaid" | "dot";
     caption?: string;
 }
@@ -174,19 +161,6 @@ export interface TasksBlock extends BlockBase {
     items?: string[];
     groupByRole?: boolean;
 }
-export interface WaitsBlock extends BlockBase {
-    kind: "waits";
-    scope?: Scope;
-    items?: string[];
-    questions?: string[];
-    prs?: string[];
-}
-export interface ApproveBlock extends BlockBase {
-    kind: "approve";
-    scope?: Scope;
-    items?: string[];
-    prs?: string[];
-}
 export interface CardsBlock extends BlockBase {
     kind: "cards";
     scope?: Scope;
@@ -208,18 +182,6 @@ export interface ProgressBlock extends BlockBase {
     items?: string[];
     steps?: StepSpec[];
 }
-export interface StackBlock extends BlockBase {
-    kind: "stack";
-    scope?: Scope;
-    items?: string[];
-    prs?: string[];
-}
-export interface StagingBlock extends BlockBase {
-    kind: "staging";
-    scope?: Scope;
-    items?: string[];
-    prs?: string[];
-}
 export interface PathBlock extends BlockBase {
     kind: "path";
     scope?: Scope;
@@ -230,15 +192,6 @@ export interface TimelineBlock extends BlockBase {
     scope?: Scope;
     items?: string[];
     limit?: number;
-}
-export interface MetricsBlock extends BlockBase {
-    kind: "metrics";
-    scope?: Scope;
-    items?: string[];
-}
-export interface CostBlock extends BlockBase {
-    kind: "cost";
-    scope?: Scope;
 }
 export interface RunBlock extends BlockBase {
     kind: "run";
@@ -272,7 +225,7 @@ export interface CustomBlock extends BlockBase {
     items?: string[];
     height?: number;
 }
-export type Block = TextBlock | StoryBlock | CalloutBlock | RiskBlock | CompareBlock | BeforeAfterBlock | TableBlock | OptionsBlock | StatusBlock | ChangeBlock | VisualBlock | DiagramBlock | GraphBlock | ChartBlock | CodeBlock | DiffBlock | TasksBlock | WaitsBlock | ApproveBlock | CardsBlock | LiveBlock | ProgressBlock | StackBlock | StagingBlock | PathBlock | TimelineBlock | MetricsBlock | CostBlock | RunBlock | CustomBlock;
+export type Block = TextBlock | StoryBlock | CalloutBlock | RiskBlock | CompareBlock | BeforeAfterBlock | TableBlock | OptionsBlock | StatusBlock | ChangeBlock | DiagramBlock | ChartBlock | CodeBlock | DiffBlock | TasksBlock | CardsBlock | LiveBlock | ProgressBlock | PathBlock | TimelineBlock | RunBlock | CustomBlock;
 export interface PageDoc {
     title: string;
     summary?: string;
@@ -349,13 +302,6 @@ export interface PrRow {
     tone?: Tone;
     checks?: "pass" | "fail" | "pending" | "none" | Record<string, string>;
     review?: "approved" | "changes" | "stale" | "none";
-    staging?: string;
-    staging_status?: string;
-    staging_tone?: Tone;
-    staging_proof?: string;
-    approve_plain?: string;
-    waiting?: boolean;
-    ready?: boolean;
     options?: string[];
     answered?: {
         label: string;
@@ -393,26 +339,6 @@ export interface MomentRow {
     detail?: string;
     url?: string;
     href?: string;
-}
-export interface MetricsRow {
-    decisions: number;
-    approvals: number;
-    ready: number;
-    done: number;
-    total: number;
-    landed_14d?: number[];
-}
-export interface CostRow {
-    dollars: number;
-    meta_share?: number;
-    per_merged_change?: number | null;
-    per_answered_ask?: number | null;
-    by?: {
-        lane?: Record<string, number>;
-        role?: Record<string, number>;
-        model?: Record<string, number>;
-    };
-    ceilings?: Record<string, [number, number]>;
 }
 export interface DiffRow {
     id: string;
@@ -465,8 +391,6 @@ export interface ScopeRows {
     prs?: PrRow[];
     items?: SubjectRow[];
     moments?: MomentRow[];
-    metrics?: MetricsRow;
-    cost?: CostRow;
     diffs?: DiffRow[];
     runs?: RunRow[];
     at?: number;
@@ -521,7 +445,7 @@ export type CcPageEvent = {
         type: K;
     } & CcPageEventDetail[K];
 }[keyof CcPageEventDetail];
-export type CardBlockKind = "waits" | "cards" | "change" | "options";
+export type CardBlockKind = "cards" | "change" | "options";
 export interface DecisionCard extends DecisionRow {
     kind: "decision";
     card?: string;
