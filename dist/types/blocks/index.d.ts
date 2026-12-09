@@ -16,8 +16,6 @@ export interface RenderState {
     now: number;
     storySteps: Map<string, number>;
     groupTabs: Map<string, number>;
-    waitsIndex: Map<string, number>;
-    approvePicks: Map<string, Set<string>>;
     archMounts: ArchMountSlot[];
     runSteps: Map<string, LoadedRunSteps>;
     hasStepsLoader: boolean;

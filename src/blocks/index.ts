@@ -1,13 +1,7 @@
 import type { ArchDoc, Block, DecisionCard, DecisionRow, Glance, PageDoc, PrRow, RowsMap, RunStep, ScopeRows } from "../types.ts";
 import { esc, hashKey } from "../lib/dom.ts";
 import { inline } from "../lib/prose.ts";
-import {
-  renderChartSvg,
-  renderCodeHtml,
-  renderCompareVisualHtml,
-  renderDotSvg,
-  renderMermaidSvg,
-} from "../lib/visuals.ts";
+import { renderChartSvg, renderCodeHtml } from "../lib/visuals.ts";
 import {
   renderBeforeAfterBlock,
   renderCalloutBlock,
@@ -22,24 +16,14 @@ import {
 import { renderTasksBlock } from "./tasks.ts";
 import {
   hostCardSlot,
-  renderApproveBlock,
   renderCardsBlock,
   renderChangeBlock,
   renderLiveBlock,
   renderPathBlock,
   renderProgressBlock,
-  renderStackBlock,
-  renderStagingBlock,
-  renderWaitsBlock,
   type HostedCardSlot,
 } from "./queue.ts";
-import {
-  renderCostBlock,
-  renderDiffBlock,
-  renderMetricsBlock,
-  renderRunBlock,
-  renderTimelineBlock,
-} from "./activity.ts";
+import { renderDiffBlock, renderRunBlock, renderTimelineBlock } from "./activity.ts";
 
 export type { HostedCardSlot };
 
@@ -60,8 +44,6 @@ export interface RenderState {
   now: number;
   storySteps: Map<string, number>;
   groupTabs: Map<string, number>;
-  waitsIndex: Map<string, number>;
-  approvePicks: Map<string, Set<string>>;
   archMounts: ArchMountSlot[];
   runSteps: Map<string, LoadedRunSteps>;
   hasStepsLoader: boolean;
@@ -85,8 +67,6 @@ export function resolveRows(rows: RowsMap, scope?: string, blockId?: string): Sc
     if (src.prs) merged.prs = src.prs;
     if (src.items) merged.items = src.items;
     if (src.moments) merged.moments = src.moments;
-    if (src.metrics) merged.metrics = src.metrics;
-    if (src.cost) merged.cost = src.cost;
     if (src.diffs) merged.diffs = src.diffs;
     if (src.runs) merged.runs = src.runs;
     if (src.at != null) merged.at = src.at;
@@ -107,24 +87,6 @@ export function renderGlance(glance: Glance): string {
 function mountArchSlot(state: RenderState, key: string, doc: ArchDoc): string {
   state.archMounts.push({ key, doc });
   return `<div class="cc-arch-host" data-key="arch-host-${esc(key)}" data-preserve data-cc-arch-key="${esc(key)}"></div>`;
-}
-
-function renderVisualInner(kind: string, source: string, key: string): string {
-  const [base, lang = ""] = kind.split(":");
-  switch (base) {
-    case "mermaid":
-      return renderMermaidSvg(source);
-    case "dot":
-      return renderDotSvg(source);
-    case "chart":
-      return renderChartSvg(JSON.parse(source));
-    case "compare":
-      return renderCompareVisualHtml(source);
-    case "code":
-      return renderCodeHtml(source, lang);
-    default:
-      return `<p class="cc-error">Unknown visual kind: ${esc(kind)} (${esc(key)})</p>`;
-  }
 }
 
 function findDecision(rows: RowsMap, scoped: ScopeRows, cardId: string): DecisionRow | undefined {
@@ -202,30 +164,13 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
           : undefined;
       return renderChangeBlock(block, `${key}:${index}`, fallbackPr ? [...prs, fallbackPr] : prs, state.hostedCards);
     }
-    case "visual": {
-      const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
-      const body =
-        block.visual === "arch"
-          ? mountArchSlot(state, `${key}:${index}`, JSON.parse(block.source) as ArchDoc)
-          : renderVisualInner(block.visual, block.source, key);
-      return `<figure class="cc-visual" data-cc-visual="${esc(block.visual)}" data-cc-visual-key="${esc(key)}">${body}${cap}</figure>`;
-    }
     case "diagram": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
-      let body: string;
       if (block.arch) {
-        body = mountArchSlot(state, `${key}:${index}`, block.arch);
-      } else {
-        const src = block.diagram ?? block.source ?? "";
-        const fmt = block.format ?? (src.trim().startsWith("{") ? "arch" : src.trim().startsWith("digraph") || src.trim().startsWith("graph {") ? "dot" : "mermaid");
-        body = fmt === "arch" ? mountArchSlot(state, `${key}:${index}`, JSON.parse(src) as ArchDoc) : renderVisualInner(fmt, src, key);
+        return `<figure class="cc-visual">${mountArchSlot(state, `${key}:${index}`, block.arch)}${cap}</figure>`;
       }
-      return `<figure class="cc-visual" data-cc-visual-key="${esc(key)}">${body}${cap}</figure>`;
-    }
-    case "graph": {
-      const fmt = block.format ?? (block.source.trim().startsWith("digraph") || block.source.trim().startsWith("graph {") ? "dot" : "mermaid");
-      const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
-      return `<figure class="cc-visual" data-cc-visual="${esc(fmt)}" data-cc-visual-key="${esc(key)}">${renderVisualInner(fmt, block.source, key)}${cap}</figure>`;
+      const format = block.format ?? "mermaid";
+      return `<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(block.source ?? "", format)}${cap}</figure>`;
     }
     case "chart": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
@@ -241,28 +186,16 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
       const list = block.items?.length ? (scoped.tasks ?? []).filter((t) => block.items!.includes(t.id)) : (scoped.tasks ?? []);
       return renderTasksBlock(block, list, state.now);
     }
-    case "waits":
-      return renderWaitsBlock(block, key, scoped.decisions ?? [], scoped.prs ?? [], state.waitsIndex.get(key) ?? 0, state.hostedCards, index);
-    case "approve":
-      return renderApproveBlock(block, key, scoped.prs ?? [], state.approvePicks.get(key));
     case "cards":
       return renderCardsBlock(block, `${key}:${index}`, scoped.decisions ?? [], scoped.prs ?? [], scoped.items ?? [], state.hostedCards);
     case "live":
       return renderLiveBlock(block, scoped.items ?? []);
     case "progress":
       return renderProgressBlock(block, scoped.items ?? []);
-    case "stack":
-      return renderStackBlock(block, scoped.prs ?? []);
-    case "staging":
-      return renderStagingBlock(block, scoped.prs ?? []);
     case "path":
       return renderPathBlock(block, scoped.items ?? []);
     case "timeline":
       return renderTimelineBlock(block, scoped.moments ?? []);
-    case "metrics":
-      return renderMetricsBlock(scoped.metrics);
-    case "cost":
-      return renderCostBlock(scoped.cost);
     case "run":
       return renderRunBlock(block, scoped.runs ?? [], state.now, state.runSteps, state.hasStepsLoader);
     case "custom": {

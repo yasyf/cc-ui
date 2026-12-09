@@ -56,8 +56,6 @@ export class CcPage extends HTMLElement {
   #loadSteps: RunStepsLoader | null = null;
   #storySteps = new Map<string, number>();
   #groupTabs = new Map<string, number>();
-  #waitsIndex = new Map<string, number>();
-  #approvePicks = new Map<string, Set<string>>();
   #archMounts = new Map<string, ArchMountEntry>();
   #runSteps = new Map<string, LoadedRunSteps>();
   #stepLoadTokens = new Map<string, number>();
@@ -205,8 +203,6 @@ export class CcPage extends HTMLElement {
       now: this.#now ?? Date.now(),
       storySteps: this.#storySteps,
       groupTabs: this.#groupTabs,
-      waitsIndex: this.#waitsIndex,
-      approvePicks: this.#approvePicks,
       archMounts,
       runSteps: this.#runSteps,
       hasStepsLoader: this.#loadSteps !== null,
@@ -300,10 +296,10 @@ export class CcPage extends HTMLElement {
     if (!renderer || !this.#doc) return;
     for (let i = 0; i < this.#doc.blocks.length; i++) {
       const b = this.#doc.blocks[i]!;
-      if (b.kind !== "visual") continue;
+      if (b.kind !== "diagram" || b.arch) continue;
       const key = blockKeyOf(b, i);
       const fig = this.#root.querySelector<HTMLElement>(`[data-cc-visual-key="${CSS.escape(key)}"]`);
-      if (fig) void renderer(fig, b.visual, b.source);
+      if (fig) void renderer(fig, b.format ?? "mermaid", b.source ?? "");
     }
   }
 
@@ -432,19 +428,6 @@ export class CcPage extends HTMLElement {
       return;
     }
 
-    const batchBtn = target.closest<HTMLButtonElement>("[data-cc-batch]");
-    if (batchBtn && !batchBtn.disabled && batchBtn.dataset.ccBatch) {
-      const blockKey = batchBtn.dataset.ccBatch;
-      const checked = Array.from(
-        this.#root.querySelectorAll<HTMLInputElement>(`input[data-cc-pick="${CSS.escape(blockKey)}"]:checked:not(:disabled)`),
-      );
-      const picks = checked
-        .map((el) => ({ card: el.dataset.ccCard ?? "", label: el.dataset.ccLabel ?? "Approve" }))
-        .filter((p) => p.card);
-      if (picks.length) this.#emit("cc-answers", { picks });
-      return;
-    }
-
     const stepBtn = target.closest<HTMLButtonElement>("[data-cc-step]");
     if (stepBtn?.dataset.ccStep && stepBtn.dataset.index != null) {
       this.#storySteps.set(stepBtn.dataset.ccStep, Number(stepBtn.dataset.index));
@@ -455,13 +438,6 @@ export class CcPage extends HTMLElement {
     const tabBtn = target.closest<HTMLButtonElement>("[data-cc-tab]");
     if (tabBtn?.dataset.ccTab && tabBtn.dataset.index != null) {
       this.#groupTabs.set(tabBtn.dataset.ccTab, Number(tabBtn.dataset.index));
-      this.#render();
-      return;
-    }
-
-    const waitBtn = target.closest<HTMLButtonElement>("[data-cc-wait]");
-    if (waitBtn && !waitBtn.disabled && waitBtn.dataset.ccWait && waitBtn.dataset.index != null) {
-      this.#waitsIndex.set(waitBtn.dataset.ccWait, Number(waitBtn.dataset.index));
       this.#render();
       return;
     }
@@ -477,24 +453,6 @@ export class CcPage extends HTMLElement {
     const target = event.target;
     if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
 
-    if (target instanceof HTMLInputElement && target.dataset.ccPick) {
-      const blockKey = target.dataset.ccPick;
-      const allBoxes = Array.from(
-        this.#root.querySelectorAll<HTMLInputElement>(`input[data-cc-pick="${CSS.escape(blockKey)}"]`),
-      );
-      const picked = new Set<string>();
-      for (const box of allBoxes) {
-        if (box.checked && box.dataset.ccCard) picked.add(box.dataset.ccCard);
-      }
-      this.#approvePicks.set(blockKey, picked);
-      const btn = this.#root.querySelector<HTMLButtonElement>(`button[data-cc-batch="${CSS.escape(blockKey)}"]`);
-      if (btn) {
-        btn.disabled = picked.size === 0;
-        btn.textContent = picked.size === allBoxes.length && picked.size > 1 ? `Approve all ${picked.size}` : `Approve ${picked.size}`;
-      }
-      return;
-    }
-
     if (target.name) {
       const block = target.closest<HTMLElement>("[data-cc-block]");
       this.#emit("cc-input", { name: target.name, value: target.value, blockId: block?.dataset.key });
@@ -503,7 +461,7 @@ export class CcPage extends HTMLElement {
 
   #handleInput(event: Event): void {
     const target = event.target;
-    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) || target.dataset.ccPick || !target.name) {
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) || !target.name) {
       return;
     }
     const block = target.closest<HTMLElement>("[data-cc-block]");
@@ -571,18 +529,6 @@ export class CcPage extends HTMLElement {
     }
 
     if (event.key === "j" || event.key === "ArrowRight") {
-      const waits = this.#root.querySelector<HTMLElement>("[data-cc-waits-key]");
-      if (waits?.dataset.ccWaitsKey) {
-        const key = waits.dataset.ccWaitsKey;
-        const len = Number(waits.dataset.ccWaitsLen ?? 0);
-        const cur = this.#waitsIndex.get(key) ?? 0;
-        if (cur < len - 1) {
-          event.preventDefault();
-          this.#waitsIndex.set(key, cur + 1);
-          this.#render();
-        }
-        return;
-      }
       const story = this.#root.querySelector<HTMLElement>("[data-cc-story-key]");
       if (story?.dataset.ccStoryKey) {
         const key = story.dataset.ccStoryKey;
@@ -598,17 +544,6 @@ export class CcPage extends HTMLElement {
     }
 
     if (event.key === "k" || event.key === "ArrowLeft") {
-      const waits = this.#root.querySelector<HTMLElement>("[data-cc-waits-key]");
-      if (waits?.dataset.ccWaitsKey) {
-        const key = waits.dataset.ccWaitsKey;
-        const cur = this.#waitsIndex.get(key) ?? 0;
-        if (cur > 0) {
-          event.preventDefault();
-          this.#waitsIndex.set(key, cur - 1);
-          this.#render();
-        }
-        return;
-      }
       const story = this.#root.querySelector<HTMLElement>("[data-cc-story-key]");
       if (story?.dataset.ccStoryKey) {
         const key = story.dataset.ccStoryKey;
@@ -640,16 +575,6 @@ export class CcPage extends HTMLElement {
 
     if (/^[1-9]$/.test(event.key)) {
       const btn = this.#root.querySelector<HTMLButtonElement>(`button[data-key-idx="${event.key}"]:not(:disabled)`);
-      if (btn) {
-        event.preventDefault();
-        btn.click();
-      }
-      return;
-    }
-
-    if (event.key === "a" || event.key === "h") {
-      const lbl = event.key === "a" ? "Approve" : "Hold";
-      const btn = this.#root.querySelector<HTMLButtonElement>(`button[data-cc-answer][data-cc-label="${lbl}"]:not(:disabled)`);
       if (btn) {
         event.preventDefault();
         btn.click();
