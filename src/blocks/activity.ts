@@ -125,8 +125,8 @@ export function renderCostBlock(cost: CostRow | undefined): string {
 function renderDiffNotes(notes: DiffComment[], replies: Map<string, DiffComment[]>): string {
   return notes
     .map((c) => {
-      const who = c.his ? "You" : c.bot ? `${c.author.replace(/\[bot\]$/, "")} (bot)` : c.author;
-      const cls = c.his ? " his" : c.bot ? " bot" : "";
+      const who = c.mine ? "You" : c.bot ? `${c.author.replace(/\[bot\]$/, "")} (bot)` : c.author;
+      const cls = c.mine ? " mine" : c.bot ? " bot" : "";
       const linkHtml = c.url ? ` ${renderLink(c.url, "on GitHub", "cc-subtle-link")}` : "";
       const kids = renderDiffNotes(replies.get(c.id) ?? [], replies);
       return `<div class="cc-df-note${cls}"><strong>${esc(who)}</strong>${linkHtml}<div class="cc-prose">${prose(c.body)}</div>${kids}</div>`;
@@ -135,9 +135,9 @@ function renderDiffNotes(notes: DiffComment[], replies: Map<string, DiffComment[
 }
 
 function renderDiffFile(file: DiffFile, comments: DiffComment[], replies: Map<string, DiffComment[]>, defaultOpen: boolean): string {
-  const mine = comments.filter((c) => c.path === file.path && !c.reply_to);
+  const notes = comments.filter((c) => c.path === file.path && !c.reply_to);
   const placed = new Map<string, DiffComment[]>();
-  for (const c of mine) {
+  for (const c of notes) {
     if (c.line != null) {
       const k = `${c.side ?? "RIGHT"}:${c.line}`;
       const list = placed.get(k) ?? [];
@@ -145,8 +145,8 @@ function renderDiffFile(file: DiffFile, comments: DiffComment[], replies: Map<st
       placed.set(k, list);
     }
   }
-  const stale = mine.filter((c) => c.line == null);
-  const flagged = mine.some((c) => c.bot || c.his);
+  const stale = notes.filter((c) => c.line == null);
+  const flagged = notes.some((c) => c.bot || c.mine);
   const word = DIFF_STATUS[file.status ?? "modified"] ?? file.status ?? "";
 
   const hunks = (file.hunks ?? [])
@@ -171,7 +171,7 @@ function renderDiffFile(file: DiffFile, comments: DiffComment[], replies: Map<st
   return `<details class="cc-df-file" data-key="df-${esc(file.path)}"${defaultOpen ? " open" : ""}>
     <summary>
       <span class="cc-df-path">${word ? `<em>${esc(word)}</em> ` : ""}${esc(file.path)}${file.was ? ` <small>from ${esc(file.was)}</small>` : ""}</span>
-      <span class="cc-df-count"><b class="add">+${esc(file.added)}</b> <b class="del">−${esc(file.removed)}</b>${mine.length ? ` <span class="cc-pill${flagged ? " warn" : ""}">${counted(mine.length, "comment")}</span>` : ""}</span>
+      <span class="cc-df-count"><b class="add">+${esc(file.added)}</b> <b class="del">−${esc(file.removed)}</b>${notes.length ? ` <span class="cc-pill${flagged ? " warn" : ""}">${counted(notes.length, "comment")}</span>` : ""}</span>
     </summary>
     ${stale.length ? `<div class="cc-df-stale">${renderDiffNotes(stale, replies)}</div>` : ""}
     ${hunks || '<p class="cc-muted">Binary or truncated file.</p>'}
@@ -181,7 +181,7 @@ function renderDiffFile(file: DiffFile, comments: DiffComment[], replies: Map<st
 export function renderDiffBlock(block: DiffBlock, diffs: DiffRow[]): string {
   const bundles: DiffRow[] = block.files?.length
     ? [{ id: block.id ?? "inline-diff", files: block.files, comments: block.comments }]
-    : diffs.slice(0, 3);
+    : diffs;
   if (!bundles.length) return `<p class="cc-empty">No diffs available in this scope.</p>`;
 
   return bundles

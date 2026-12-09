@@ -36,7 +36,6 @@ export function clock(at: number | string | undefined | null): string {
   return new Date(ms).toLocaleTimeString("en-US", {
     hour: "numeric",
     minute: "2-digit",
-    timeZone: "America/Los_Angeles",
   });
 }
 

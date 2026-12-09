@@ -2,7 +2,7 @@
 
 Component vocabulary, framework-free `<cc-page>` renderer, and headless screenshot layout gate for agent pages.
 
-`cc-ui` owns rendering and document validation only. The host application, such as `cc-unichat`, owns persistence, event streaming, scope resolution, tap validation, and mutations.
+`cc-ui` owns rendering and document validation only. The host application owns persistence, event streaming, scope resolution, tap validation, and mutations.
 
 ## Build artifacts
 
@@ -40,7 +40,7 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
   const el = document.getElementById("page");
   el.rows = {
     "ask:ask-1072": { tasks: [] },
-    "lane:ssql-v2": { decisions: [], prs: [], items: [] },
+    "lane:shopdb-v2": { decisions: [], prs: [], items: [] },
   };
   el.doc = pageDoc;
 
@@ -78,7 +78,7 @@ To render decision and pull-request cards with the host's own card UI instead of
 | Member | Type | Purpose |
 | --- | --- | --- |
 | `el.doc` | `PageDoc \| null` | Document matching `dist/page.schema.json`. |
-| `el.rows` | `RowsMap` | Map from `ask:<id>`, `lane:<id>`, `priority:<id>`, `all`, or block `id` to `ScopeRows`. |
+| `el.rows` | `RowsMap` | Map from a scope key or block `id` to `ScopeRows`. Rows under `all` reach every block. |
 | `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. |
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
 | `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |
@@ -89,15 +89,15 @@ To render decision and pull-request cards with the host's own card UI instead of
 
 ### DOM events
 
-All events bubble and cross Shadow DOM with `composed: true`. `<cc-page>` never sends network requests. Events emitted from a sandboxed `custom` frame (including `kit.answer` and `kit.answers`) set `detail.fromCustom = true` so the host can refuse or gate them.
+All events bubble and cross Shadow DOM with `composed: true`. `<cc-page>` never sends network requests. Events emitted from a sandboxed `custom` frame (including `kit.answer` and `kit.answers`) set `detail.fromCustom = true` so the host can refuse or gate them. The package exports `CcPageEventDetail`, a map from each event name to its detail type, and `CcPageEvent`, their union tagged by `type`.
 
 | Event | Detail | Trigger |
 | --- | --- | --- |
-| `cc-answer` | `{ card, label, fromCustom? }` | Single decision choice, PR Approve/Reject, or `kit.answer(...)`. |
+| `cc-answer` | `{ card, label, head?, fromCustom? }` | Single decision choice, PR Approve/Reject, or `kit.answer(...)`. |
 | `cc-answers` | `{ picks: [{ card, label }], fromCustom? }` | Batch `Approve all` button or `kit.answers(...)`. |
 | `cc-open` | `{ route, fromCustom? }` | Internal link, `{target\|words}` subject link, external URL, or `kit.open(...)`. |
 | `cc-ask` | `{ text, about?, fromCustom? }` | Inline follow-up input or `kit.ask(...)`. |
-| `cc-input` | `{ name, value, card? }` | User typing into a follow-up input or changing batch selection. |
+| `cc-input` | `{ name, value, blockId? }` | User typing into a follow-up input or changing batch selection. |
 | `cc-load-steps` | `{ runId, after? }` | Emitted when opening a `run` block's collapsed tool-call transcript or requesting the next page. |
 | `cc-model` | `{ id, messages, fromCustom: true }` | Sandboxed `custom` block calling `kit.model(messages, onToken)`. |
 
@@ -114,11 +114,11 @@ bun run shot page.json --rows rows.json --width 1200 --out ./shots/slack.png
 bun run bin/cc-ui.ts validate page.json
 ```
 
-`cc-ui shot` validates the document, serves `dist/cc-page.js` locally, and renders inside headless Chromium driven by `playwright-core` using system Chrome or Playwright's cached Chromium, overridable with `CHROME`. It exits non-zero if any width overflows horizontally, clips a block, logs console or page errors, renders blank, leaks raw drive records, or fails to settle a `custom` iframe.
+`cc-ui shot` validates the document, serves `dist/cc-page.js` locally, and renders inside headless Chromium driven by `playwright-core` using system Chrome or Playwright's cached Chromium, overridable with `CHROME`. It exits non-zero if any width overflows horizontally, clips a block, logs console or page errors, renders blank, or fails to settle a `custom` iframe.
 
 ## Document shape and vocabulary
 
-Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` adds a top status strip (`{ tone, status, changed?, next, why? }`), `scope` binds live data blocks to `ask:<id>`, `lane:<id>`, `priority:<id>`, or `all`, `fold` collapses a block behind a `<details>` disclosure, `group` merges matching blocks into one tabbed card, and `{target|words}` creates inline subject links emitted through `cc-open`.
+Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` adds a top status strip (`{ tone, status, changed?, next, why? }`), `scope` binds live data blocks to the rows under that key, any non-empty string the host picks (rows under `all` reach every block), `fold` collapses a block behind a `<details>` disclosure, `group` merges matching blocks into one tabbed card, and `{target|words}` creates inline subject links emitted through `cc-open`.
 
 ### Block kinds
 
@@ -142,7 +142,7 @@ Each of the following 30 examples validates against `dist/page.schema.json` and 
 
 ```json
 {
-  "title": "SandSQL v2 Rollout Note",
+  "title": "ShopDB v2 Rollout Note",
   "blocks": [
     {
       "kind": "text",
@@ -167,7 +167,7 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
       "beats": [
         { "label": "Why", "text": "Async I/O lived inside the WAL transition loop, blocking deterministic formal proofs." },
         { "label": "Where it stands", "text": "Pure state transitions now live in `wal_core.rs` and pass 14 Verus invariants in 4.2 seconds." },
-        { "label": "At stake", "text": "Approving `monorepo#9801` unblocks two waiting builder lanes before Friday's cutover." }
+        { "label": "At stake", "text": "Approving `shop#9801` unblocks two waiting builder lanes before Friday's cutover." }
       ]
     }
   ]
@@ -310,7 +310,7 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
 {
   "title": "WAL Extraction Change",
   "blocks": [
-    { "kind": "change", "change": "monorepo#9801" }
+    { "kind": "change", "change": "shop#9801" }
   ]
 }
 ```
@@ -335,7 +335,7 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
 
 ```json
 {
-  "title": "SandSQL Verification Architecture",
+  "title": "ShopDB Verification Architecture",
   "blocks": [
     {
       "kind": "diagram",
@@ -343,8 +343,8 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
       "caption": "Click any component to inspect its role.",
       "arch": {
         "arch": 1,
-        "name": "sandsql-wal",
-        "title": "SandSQL WAL",
+        "name": "shopdb-wal",
+        "title": "ShopDB WAL",
         "groups": [
           { "id": "host", "label": "Storage Host", "kind": "machine" },
           { "id": "runtime", "label": "Runtime Process", "kind": "process", "in": "host" },
@@ -430,7 +430,7 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
 {
   "title": "PR Diff Preview",
   "blocks": [
-    { "kind": "diff", "title": "Changes in monorepo#9801", "scope": "lane:ssql-v2" }
+    { "kind": "diff", "title": "Changes in shop#9801", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
@@ -441,7 +441,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ```json
 {
-  "title": "SandSQL v2 Tooling Pass",
+  "title": "ShopDB v2 Tooling Pass",
   "blocks": [
     { "kind": "tasks", "title": "Tasks in progress", "scope": "ask:ask-1072" }
   ]
@@ -454,7 +454,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 {
   "title": "Waiting On You",
   "blocks": [
-    { "kind": "waits", "title": "Needs your call", "scope": "lane:ssql-v2" }
+    { "kind": "waits", "title": "Needs your call", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
@@ -465,7 +465,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 {
   "title": "Approve Stack",
   "blocks": [
-    { "kind": "approve", "title": "Ready for approval", "scope": "lane:ssql-v2" }
+    { "kind": "approve", "title": "Ready for approval", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
@@ -476,7 +476,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 {
   "title": "Scoped Cards",
   "blocks": [
-    { "kind": "cards", "title": "Open items", "scope": "lane:ssql-v2" }
+    { "kind": "cards", "title": "Open items", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
@@ -487,7 +487,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 {
   "title": "Active Workstream Items",
   "blocks": [
-    { "kind": "live", "title": "Live work", "scope": "lane:ssql-v2" }
+    { "kind": "live", "title": "Live work", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
@@ -501,7 +501,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
     {
       "kind": "progress",
       "title": "Steps to cutover",
-      "scope": "lane:ssql-v2",
+      "scope": "lane:shopdb-v2",
       "steps": [
         { "label": "Research", "items": ["ord-1"] },
         { "label": "Core split", "items": ["ord-2"] },
@@ -519,7 +519,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 {
   "title": "WAL PR Stack",
   "blocks": [
-    { "kind": "stack", "title": "Landing order", "scope": "lane:ssql-v2" }
+    { "kind": "stack", "title": "Landing order", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
@@ -530,7 +530,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 {
   "title": "Staging Health",
   "blocks": [
-    { "kind": "staging", "title": "Tested on staging", "scope": "lane:ssql-v2" }
+    { "kind": "staging", "title": "Tested on staging", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
@@ -544,7 +544,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
     {
       "kind": "path",
       "title": "Milestones",
-      "scope": "lane:ssql-v2",
+      "scope": "lane:shopdb-v2",
       "steps": [
         { "label": "1. Foundation", "items": ["ord-1", "ord-2"] },
         { "label": "2. Verification", "items": ["ord-3"] },
@@ -561,7 +561,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 {
   "title": "Recent Activity",
   "blocks": [
-    { "kind": "timeline", "title": "What moved lately", "scope": "lane:ssql-v2" }
+    { "kind": "timeline", "title": "What moved lately", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
@@ -572,7 +572,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 {
   "title": "Workstream Metrics",
   "blocks": [
-    { "kind": "metrics", "title": "At a glance counts", "scope": "lane:ssql-v2" }
+    { "kind": "metrics", "title": "At a glance counts", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
@@ -583,14 +583,14 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 {
   "title": "Where the Money Goes",
   "blocks": [
-    { "kind": "cost", "title": "Spend today", "scope": "lane:ssql-v2" }
+    { "kind": "cost", "title": "Spend today", "scope": "lane:shopdb-v2" }
   ]
 }
 ```
 
 ### `run`
 
-Renders the run's final answer as open-by-default markdown, produced records and PRs as links with repo paths and folded inline record bodies, a collapsed tool-call transcript loaded lazily through `el.loadSteps`, and spend, model, duration, and tokens below the answer. Accepts either bound rows (`{ "kind": "run", "run": "run-1092", "scope": "lane:ssql-v2" }`) or inline fields:
+Renders the run's final answer as open-by-default markdown, produced records and PRs as links with repo paths and folded inline record bodies, a collapsed tool-call transcript loaded lazily through `el.loadSteps`, and spend, model, duration, and tokens below the answer. Accepts either bound rows (`{ "kind": "run", "run": "run-1092", "scope": "lane:shopdb-v2" }`) or inline fields:
 
 ```json
 {
@@ -604,27 +604,27 @@ Renders the run's final answer as open-by-default markdown, produced records and
       "status": "done",
       "started": "2026-12-07T18:02:00Z",
       "finished": "2026-12-07T18:19:00Z",
-      "result": "I wrote the record to `~/.vcache/scratch/ssql-v2/research/RS-tooling-fv.md`.\n\nRecommend **Verus** for the pure I/O-free SandSQL WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
+      "result": "I wrote the record to `~/notes/shopdb-v2/research/RS-tooling-fv.md`.\n\nRecommend **Verus** for the pure I/O-free ShopDB WAL and MVCC core.\n\n- Proved monotonicity and crash-recovery invariants in `4.2s`.\n- Zero runtime overhead in production builds.\n- Keep Kani only for small FFI boundary harnesses.",
       "produced": [
         {
           "kind": "record",
           "title": "RS-tooling-fv.md",
-          "path": "context/ssql-v2/research/RS-tooling-fv.md",
-          "url": "https://github.com/Forge-AI/design-docs/pull/522",
-          "body": "### Recommendation\nAdopt Verus on pure Rust modules under `crates/sandsql/src/core/`.\n\n- Keep async I/O outside verified state transitions.\n- Gate `wal_core` and `mvcc_lock` in CI."
+          "path": "context/shopdb-v2/research/RS-tooling-fv.md",
+          "url": "https://github.com/acme/shop-docs/pull/522",
+          "body": "### Recommendation\nAdopt Verus on pure Rust modules under `crates/shopdb/src/core/`.\n\n- Keep async I/O outside verified state transitions.\n- Gate `wal_core` and `mvcc_lock` in CI."
         },
         {
           "kind": "pr",
-          "title": "monorepo#9801",
-          "path": "crates/sandsql/src/wal_core.rs",
-          "url": "https://github.com/Forge-AI/monorepo/pull/9801"
+          "title": "shop#9801",
+          "path": "crates/shopdb/src/wal_core.rs",
+          "url": "https://github.com/acme/shop/pull/9801"
         }
       ],
       "has_steps": true,
       "step_count": 3,
       "dollars": 1.84,
       "model": "claude-opus-5-5",
-      "host": "forge-studio",
+      "host": "build-mac-1",
       "tokens": { "input": 142800, "output": 11420, "cached": 98400 }
     }
   ]

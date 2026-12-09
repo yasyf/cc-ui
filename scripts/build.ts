@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PAGE_SCHEMA } from "../src/schema.ts";
 
@@ -37,3 +37,12 @@ console.log(`dist/page.schema.json: ${statSync(pageSchemaPath).size} bytes`);
 const archSchemaPath = resolve(distDir, "arch-map.schema.json");
 copyFileSync(resolve(root, "src/arch-map.schema.json"), archSchemaPath);
 console.log(`dist/arch-map.schema.json: ${statSync(archSchemaPath).size} bytes`);
+
+const typesDir = resolve(distDir, "types");
+rmSync(typesDir, { recursive: true, force: true });
+const tsc = Bun.spawnSync(["tsc", "-p", resolve(root, "tsconfig.build.json")], { cwd: root, stdout: "inherit", stderr: "inherit" });
+if (tsc.exitCode !== 0) process.exit(tsc.exitCode ?? 1);
+for (const declaration of ["arch-map.d.ts", "system-map.d.ts"]) {
+  copyFileSync(resolve(root, "src", declaration), resolve(typesDir, declaration));
+}
+console.log("dist/types: declarations emitted");

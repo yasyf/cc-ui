@@ -4,11 +4,20 @@
   "type": "module",
   "description": "Component vocabulary, framework-free renderer, and screenshot gate for dynamic agent pages",
   "exports": {
-    ".": "./dist/cc-page.js",
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/cc-page.js"
+    },
     "./schema": "./dist/page.schema.json",
-    "./arch-map": "./dist/arch-map.js",
+    "./arch-map": {
+      "types": "./dist/types/arch-map.d.ts",
+      "default": "./dist/arch-map.js"
+    },
     "./arch-map/schema": "./dist/arch-map.schema.json",
-    "./system-map": "./dist/system-map.js"
+    "./system-map": {
+      "types": "./dist/types/system-map.d.ts",
+      "default": "./dist/system-map.js"
+    }
   },
   "bin": {
     "cc-ui": "./bin/cc-ui.ts"

@@ -639,7 +639,7 @@ svg { display: block; flex-shrink: 0; }
 .cc-df-notes td { padding: 8px 12px; background: #fafbf9; border-top: 1px solid var(--cc-line); border-bottom: 1px solid var(--cc-line); }
 .cc-df-note { padding: 8px 10px; border-left: 3px solid var(--cc-line); background: var(--cc-paper); border-radius: 0 6px 6px 0; font-family: var(--cc-font); font-size: 12.5px; }
 .cc-df-note.bot { border-left-color: var(--cc-warn); }
-.cc-df-note.his { border-left-color: var(--cc-accent); }
+.cc-df-note.mine { border-left-color: var(--cc-accent); }
 
 .cc-run { display: grid; gap: 16px; min-width: 0; }
 .cc-run-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
