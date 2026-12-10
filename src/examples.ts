@@ -336,7 +336,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
   {
     id: "callout",
     kind: "callout",
-    description: "Single high-signal line with semantic tone.",
+    description: "Highlighted prose block with semantic tone.",
     doc: {
       title: "Release Window Notice",
       blocks: [
@@ -352,14 +352,14 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
   {
     id: "risk",
     kind: "risk",
-    description: "Named risk to weigh with warn or bad severity.",
+    description: "Named risk to weigh with warn or bad severity and markdown prose body.",
     doc: {
       title: "Migration Risk",
       blocks: [
         {
           kind: "risk",
           title: "WAL format compatibility during rolling restart",
-          text: "Old readers reject v2 checkpoint frames if upgraded out of order. Deploy readers before enabling writers; guarded by feature flag `wal_v2_write`.",
+          text: "Check two ordering constraints before cutover:\n\n1. Deploy v2-capable readers before enabling writers.\n2. Keep `wal_v2_write` off until every replica finishes restarting.",
           tone: "warn",
         },
       ],

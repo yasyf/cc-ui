@@ -7,6 +7,7 @@ import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROW
 import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
 import { renderDiffBlock } from "../src/blocks/activity.ts";
 import { renderPageHtml, resolveRows } from "../src/blocks/index.ts";
+import { renderCalloutBlock, renderRiskBlock } from "../src/blocks/narrative.ts";
 import type { ArchDoc, PageDoc } from "../src/types.ts";
 import shop from "./fixtures/arch-shop.json";
 
@@ -384,4 +385,27 @@ test("cards block draws bare with cc-hosted-card only when hostedCards is active
   expect(builtinHtml).toContain('class="cc-block kind-cards"');
   expect(builtinHtml).not.toContain("cc-hosted-card");
   expect(builtinHtml).toContain('<h2 class="cc-block-title">Open items</h2>');
+});
+
+test("callout and risk bodies render markdown prose lists and paragraphs", () => {
+  const calloutHtml = renderCalloutBlock({
+    kind: "callout",
+    title: "Before cutover",
+    text: "Run two checks:\n\n- Drain queue\n- Verify checksums",
+    tone: "good",
+  });
+  expect(calloutHtml).toContain('<div class="cc-prose">');
+  expect(calloutHtml).toContain('<ul class="cc-list"><li>Drain queue</li><li>Verify checksums</li></ul>');
+  expect(calloutHtml).toContain("<p>Run two checks:</p>");
+
+  const riskHtml = renderRiskBlock({
+    kind: "risk",
+    title: "Five rollout risks",
+    text: "1. First risk\n2. Second risk\n3. Third risk\n4. Fourth risk\n5. Fifth risk",
+    tone: "warn",
+  });
+  expect(riskHtml).toContain('<div class="cc-prose">');
+  expect(riskHtml).toContain(
+    '<ol class="cc-list"><li>First risk</li><li>Second risk</li><li>Third risk</li><li>Fourth risk</li><li>Fifth risk</li></ol>',
+  );
 });

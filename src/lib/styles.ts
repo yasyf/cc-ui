@@ -278,12 +278,16 @@ svg { display: block; flex-shrink: 0; }
 .cc-story-beat.matters { padding-left: 12px; border-left: 2px solid #b9d4c3; }
 
 .cc-callout {
+  display: grid;
+  gap: 6px;
   padding: 13px 16px;
   border-radius: 12px;
   border: 1px solid var(--cc-line);
   background: var(--cc-paper);
   font-size: 13.5px;
 }
+.cc-callout .cc-prose { color: inherit; gap: 6px; }
+.cc-callout .cc-md-h { color: inherit; }
 .cc-callout.tone-good { background: var(--cc-good-soft); border-color: #b9d9c5; color: #1a4b36; }
 .cc-callout.tone-warn { background: var(--cc-warn-soft); border-color: #ebd3a7; color: #6e4511; }
 .cc-callout.tone-bad { background: var(--cc-bad-soft); border-color: #ecc0b6; color: #7c281b; }
@@ -312,7 +316,8 @@ svg { display: block; flex-shrink: 0; }
   flex-shrink: 0;
 }
 .cc-risk.tone-bad .cc-risk-mark { background: var(--cc-bad); }
-.cc-risk p { margin-top: 4px; font-size: 13px; color: var(--cc-ink-2); }
+.cc-risk-body { min-width: 0; flex: 1; }
+.cc-risk .cc-prose { margin-top: 4px; font-size: 13px; gap: 6px; }
 
 .cc-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .cc-compare-card {

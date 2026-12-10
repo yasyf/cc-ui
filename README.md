@@ -199,7 +199,7 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
     {
       "kind": "risk",
       "title": "WAL format compatibility during rolling restart",
-      "text": "Old readers reject v2 checkpoint frames if upgraded out of order. Deploy readers before enabling writers; guarded by feature flag `wal_v2_write`.",
+      "text": "Check two ordering constraints before cutover:\n\n1. Deploy v2-capable readers before enabling writers.\n2. Keep `wal_v2_write` off until every replica finishes restarting.",
       "tone": "warn"
     }
   ]
