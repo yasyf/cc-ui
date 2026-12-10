@@ -6,7 +6,7 @@ import type { Browser } from "playwright-core";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
 import { renderDiffBlock, renderRunBlock, stepNarration } from "../src/blocks/activity.ts";
-import { renderPageHtml, resolveRows } from "../src/blocks/index.ts";
+import { renderPageHtml, resolveRows, type LoadedRunSteps } from "../src/blocks/index.ts";
 import { renderCalloutBlock, renderRiskBlock } from "../src/blocks/narrative.ts";
 import { renderTasksBlock } from "../src/blocks/tasks.ts";
 import { clock } from "../src/lib/dom.ts";
@@ -460,6 +460,29 @@ test("job run renders one-line verdict with raw tail in collapsed pre and hides 
   expect(html).not.toContain('data-key="details-job-1" open');
   expect(html).toContain("ssh box-1 tmux attach -t job-1");
   expect(html).toContain("500");
+});
+
+test("run block steps pill prefixes First while more pages remain and drops it once loaded", () => {
+  const run = { id: "run-paged", role: "Worker", status: "done", has_steps: true };
+  const steps = Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, tool: "read", arg: `f${i}.ts` }));
+
+  const pagedHtml = renderRunBlock(
+    { kind: "run", run: "run-paged" },
+    [run],
+    DEMO_NOW,
+    new Map<string, LoadedRunSteps>([["run-paged", { status: "loaded", steps, next: 50 }]]),
+    true,
+  );
+  expect(pagedHtml).toContain('<summary>What it did <span class="cc-pill">First 50 calls</span></summary>');
+
+  const fullHtml = renderRunBlock(
+    { kind: "run", run: "run-paged" },
+    [run],
+    DEMO_NOW,
+    new Map<string, LoadedRunSteps>([["run-paged", { status: "loaded", steps }]]),
+    true,
+  );
+  expect(fullHtml).toContain('<summary>What it did <span class="cc-pill">50 calls</span></summary>');
 });
 
 test("a subject row shows its reason whatever its tone, so a stopped task says why", async () => {

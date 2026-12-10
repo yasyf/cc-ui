@@ -459,12 +459,14 @@ describe("live updates, events, and sandboxed custom block", () => {
         s3.open = true;
         const s3Output = s3.querySelectorAll("pre")[1]!.textContent!;
         const recBodyHeading = root.querySelector('details[data-key="prod-run-1092-0"] .cc-prose h5')!.textContent;
+        const stepsPill = stepsFold.querySelector("summary .cc-pill")?.textContent ?? null;
         return {
           openedRoutes: w.openedRoutes,
           stepCalls: w.stepCalls,
           rows,
           s3Output,
           recBodyHeading,
+          stepsPill,
         };
       });
 
@@ -483,6 +485,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(afterFirstLoad.rows[2]!.status).toBeNull();
       expect(afterFirstLoad.s3Output).toContain("300 more chars truncated");
       expect(afterFirstLoad.recBodyHeading).toBe("Recommendation");
+      expect(afterFirstLoad.stepsPill).toBe("First 3 calls");
 
       await page.evaluate(() => {
         const root = document.querySelector("cc-page")!.shadowRoot!;
@@ -505,6 +508,7 @@ describe("live updates, events, and sandboxed custom block", () => {
           stepCalls: w.stepCalls,
           count: root.querySelectorAll(".cc-run-steps > li").length,
           moreBtnExists: Boolean(root.querySelector('[data-cc-more-steps="run-1092"]')),
+          stepsPill: root.querySelector('details[data-cc-steps-run="run-1092"] > summary .cc-pill')?.textContent ?? null,
           recStillOpen: root.querySelector<HTMLDetailsElement>('details[data-key="prod-run-1092-0"]')!.open,
           stepsStillOpen: root.querySelector<HTMLDetailsElement>('details[data-cc-steps-run="run-1092"]')!.open,
           s3StillOpen: root.querySelector<HTMLDetailsElement>('li[data-key="rstep-run-1092-s3"] details')!.open,
@@ -517,6 +521,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       ]);
       expect(afterMore.count).toBe(4);
       expect(afterMore.moreBtnExists).toBe(false);
+      expect(afterMore.stepsPill).toBe("4 calls");
       expect(afterMore.recStillOpen).toBe(true);
       expect(afterMore.stepsStillOpen).toBe(true);
       expect(afterMore.s3StillOpen).toBe(true);
