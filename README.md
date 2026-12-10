@@ -84,7 +84,7 @@ To render decision and pull-request cards with the host's own card UI instead of
 | `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |
 | `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. |
 | `el.visualRenderer` | `VisualRenderer \| null` | Host hook `(host, kind, source) => void` that draws every `diagram` block with a `source`, where `kind` is its `format` (`mermaid` or `dot`) and `host` is the block's `<figure>`. Unset, each source shows as a code block. |
-| `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked only when a `run` block's collapsed tool-call fold opens or loads more calls. |
+| `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked when a `run` block's collapsed tool-call fold opens, loads more calls, or refreshes on host row updates while a live run's fold is open. |
 | `el.completeResponse(id, chunk)` | `(string, CompletionChunk) => void` | Streams completion chunks back into a sandboxed `custom` iframe after a `cc-model` event. |
 
 ### DOM events
@@ -510,7 +510,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ### `run`
 
-Renders the run's final answer as open-by-default markdown, produced records and PRs as links with repo paths and folded inline record bodies, a collapsed tool-call transcript loaded lazily through `el.loadSteps`, and spend, model, duration, and tokens below the answer. Accepts either bound rows (`{ "kind": "run", "run": "run-1092", "scope": "lane:shopdb-v2" }`) or inline fields:
+Renders an agent run's final answer as open-by-default markdown (or a `Job` run as a one-line verdict plus its raw output tail in a collapsed `<pre>`), produced records and PRs as links with repo paths and folded inline record bodies, a collapsed narrated tool-call transcript loaded lazily through `el.loadSteps` (refetching from the loaded count on host frame updates while the run is working and the fold is open), primary facts below, and `tokens` and `attach` behind a collapsed `Details` toggle. Accepts either bound rows (`{ "kind": "run", "run": "run-1092", "scope": "lane:shopdb-v2" }`) or inline fields:
 
 ```json
 {

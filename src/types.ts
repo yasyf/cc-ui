@@ -413,6 +413,7 @@ export interface RunStep {
   id?: string;
   tool: string;
   arg?: string;
+  description?: string;
   ok?: boolean;
   at?: number | string;
   duration_ms?: number;

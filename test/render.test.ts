@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
-import { renderDiffBlock } from "../src/blocks/activity.ts";
+import { renderDiffBlock, renderRunBlock, stepNarration } from "../src/blocks/activity.ts";
 import { renderPageHtml, resolveRows } from "../src/blocks/index.ts";
 import { renderCalloutBlock, renderRiskBlock } from "../src/blocks/narrative.ts";
 import type { ArchDoc, PageDoc } from "../src/types.ts";
@@ -408,4 +408,54 @@ test("callout and risk bodies render markdown prose lists and paragraphs", () =>
   expect(riskHtml).toContain(
     '<ol class="cc-list"><li>First risk</li><li>Second risk</li><li>Third risk</li><li>Fourth risk</li><li>Fifth risk</li></ol>',
   );
+});
+
+test("stepNarration uses step description or plain words for tool names", () => {
+  expect(stepNarration({ tool: "shell", description: "Verify WAL core invariants", arg: "cargo verus" })).toBe(
+    "Verify WAL core invariants",
+  );
+  expect(
+    stepNarration({
+      tool: "Bash",
+      arg: "pytest -q",
+      input: JSON.stringify({ command: "pytest -q", description: "Run unit test suite" }),
+    }),
+  ).toBe("Run unit test suite");
+  expect(stepNarration({ tool: "read", arg: "crates/shopdb/src/wal.rs" })).toBe("Read crates/shopdb/src/wal.rs");
+  expect(stepNarration({ tool: "shell", arg: "cargo test" })).toBe("Ran cargo test");
+  expect(stepNarration({ tool: "write", arg: "notes/summary.md" })).toBe("Wrote notes/summary.md");
+  expect(stepNarration({ tool: "Bash" })).toBe("Ran command");
+  expect(stepNarration({ tool: "mcp__github__get_pull_request", arg: "42" })).toBe("Get pull request: 42");
+});
+
+test("job run renders one-line verdict with raw tail in collapsed pre and hides tokens and attach behind details", () => {
+  const html = renderRunBlock(
+    { kind: "run", run: "job-1" },
+    [
+      {
+        id: "job-1",
+        role: "Job",
+        status: "failed",
+        started: DEMO_NOW - 12_000,
+        finished: DEMO_NOW,
+        host: "box-1",
+        attach: "ssh box-1 tmux attach -t job-1",
+        tokens: { input: 500, output: 120 },
+        result: "Collecting pytest\n# not a heading\n*not bold*\n=== 1 failed, 41 passed in 2.80s ===",
+      },
+    ],
+    DEMO_NOW,
+    new Map(),
+    false,
+  );
+  expect(html).not.toContain('class="cc-prose"');
+  expect(html).not.toContain("<h3");
+  expect(html).toContain("1 failed, 41 passed in 2.80s");
+  expect(html).toContain('<details class="cc-fold-inline cc-run-output" data-key="output-job-1">');
+  expect(html).not.toContain('data-key="output-job-1" open');
+  expect(html).toContain('<pre class="cc-pre"><code>Collecting pytest');
+  expect(html).toContain('<details class="cc-fold-inline cc-run-details" data-key="details-job-1">');
+  expect(html).not.toContain('data-key="details-job-1" open');
+  expect(html).toContain("ssh box-1 tmux attach -t job-1");
+  expect(html).toContain("500");
 });

@@ -602,6 +602,10 @@ svg { display: block; flex-shrink: 0; }
 .cc-produced-row { min-width: 0; padding: 10px 12px; border: 1px solid var(--cc-line); border-radius: 10px; background: #fdfefd; }
 .cc-produced-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .cc-path-code { font-size: 11px; }
+.cc-run-output { margin-top: 0; border-top: 0; padding-top: 0; }
+.cc-run-output .cc-pre { max-height: 420px; overflow-y: auto; }
+.cc-run-details:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+.cc-run-details-body { display: grid; gap: 10px; min-width: 0; }
 .cc-run-transcript { margin-top: 0; border-top: 0; padding-top: 0; }
 .cc-run-transcript > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; color: var(--cc-ink-2); font-size: 13px; font-weight: 600; }
 .cc-run-transcript > summary::-webkit-details-marker { display: none; }
@@ -614,8 +618,9 @@ svg { display: block; flex-shrink: 0; }
 .cc-run-steps details > summary::before { content: "▸"; color: var(--cc-muted); font-size: 10px; flex-shrink: 0; }
 .cc-run-steps details[open] > summary::before { content: "▾"; }
 .cc-run-steps summary, .cc-step-plain { display: flex; align-items: center; gap: 7px; padding: 6px 9px; border-radius: 6px; background: var(--cc-panel); min-width: 0; }
+.cc-step-text { color: var(--cc-ink); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cc-step-tool { font-weight: 600; background: #e8ede7; flex-shrink: 0; }
-.cc-step-arg { color: var(--cc-ink-2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-step-tool-meta { display: flex; align-items: center; gap: 6px; }
 .cc-step-status { flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px; }
 .cc-step-status.tone-good { background: var(--cc-good-soft); color: var(--cc-good); }
 .cc-step-status.tone-bad { background: var(--cc-bad-soft); color: var(--cc-bad); }
@@ -670,7 +675,7 @@ svg { display: block; flex-shrink: 0; }
   .cc-task-mobile-meta { display: inline; }
   .cc-btn, .cc-choice, .cc-tab, .cc-step-btn { min-height: 44px; }
   .cc-run-steps summary, .cc-step-plain { flex-wrap: wrap; }
-  .cc-step-arg { flex-basis: 100%; order: 3; }
+  .cc-step-text { white-space: normal; overflow-wrap: anywhere; }
   .cc-step-meta { margin-left: auto; }
   .cc-step-io { padding-left: 8px; }
 }

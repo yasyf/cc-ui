@@ -6,6 +6,7 @@ import type {
   CustomBlock,
   PageDoc,
   RowsMap,
+  RunStep,
   RunStepsLoader,
   ScopeRows,
   VisualRenderer,
@@ -45,6 +46,27 @@ interface CardHostEntry {
   renderer: CardRenderer;
 }
 
+function mergeRunSteps(prior: RunStep[], incoming: RunStep[]): RunStep[] {
+  if (!prior.length) return [...incoming];
+  if (!incoming.length) return prior;
+  const merged = [...prior];
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < merged.length; i++) {
+    const id = merged[i]!.id;
+    if (id) indexById.set(id, i);
+  }
+  for (const step of incoming) {
+    const existingIdx = step.id ? indexById.get(step.id) : undefined;
+    if (existingIdx != null) {
+      merged[existingIdx] = step;
+    } else {
+      if (step.id) indexById.set(step.id, merged.length);
+      merged.push(step);
+    }
+  }
+  return merged;
+}
+
 export class CcPage extends HTMLElement {
   #root: ShadowRoot;
   #mount: HTMLDivElement;
@@ -59,6 +81,7 @@ export class CcPage extends HTMLElement {
   #archMounts = new Map<string, ArchMountEntry>();
   #runSteps = new Map<string, LoadedRunSteps>();
   #stepLoadTokens = new Map<string, number>();
+  #liveRuns = new Set<string>();
   #frames = new Map<string, CustomFrameEntry>();
   #cardHosts = new Map<string, CardHostEntry>();
   #pendingModels = new Map<string, string>();
@@ -106,6 +129,7 @@ export class CcPage extends HTMLElement {
   set doc(value: PageDoc | null) {
     this.#doc = value;
     this.#render();
+    this.#refreshLiveSteps();
   }
 
   get rows(): RowsMap {
@@ -115,6 +139,7 @@ export class CcPage extends HTMLElement {
   set rows(value: RowsMap) {
     this.#rows = { ...value };
     this.#render();
+    this.#refreshLiveSteps();
   }
 
   get now(): number | null {
@@ -153,7 +178,10 @@ export class CcPage extends HTMLElement {
     this.#loadSteps = fn;
     this.#runSteps.clear();
     this.#stepLoadTokens.clear();
-    if (this.#doc) this.#render();
+    if (this.#doc) {
+      this.#render();
+      this.#refreshLiveSteps();
+    }
   }
 
   updateRows(scopeOrMap: string | RowsMap, patchRows?: ScopeRows): void {
@@ -170,6 +198,7 @@ export class CcPage extends HTMLElement {
       this.#rows = next;
     }
     this.#render();
+    this.#refreshLiveSteps();
   }
 
   completeResponse(requestId: string, chunk: CompletionChunk): void {
@@ -191,6 +220,7 @@ export class CcPage extends HTMLElement {
     if (!this.#doc) {
       this.#clearArchMounts();
       this.#clearCardHosts();
+      this.#liveRuns.clear();
       this.#mount.replaceChildren();
       this.dataset.ccState = "empty";
       return;
@@ -472,14 +502,47 @@ export class CcPage extends HTMLElement {
     const target = event.target;
     if (!(target instanceof HTMLDetailsElement)) return;
     const runId = target.dataset.ccStepsRun;
-    if (target.open && runId && target.dataset.ccStepsLoaded === "0") {
+    if (!target.open || !runId) return;
+    if (target.dataset.ccStepsLoaded === "0") {
       this.#requestRunSteps(runId);
+    } else if (target.dataset.ccStepsLive === "1") {
+      const existing = this.#runSteps.get(runId);
+      if (existing && existing.status !== "loading" && !existing.refreshing && existing.next == null) {
+        this.#requestRunSteps(runId, existing.steps.length, true);
+      }
     }
   }
 
-  #requestRunSteps(runId: string, after?: number): void {
+  #refreshLiveSteps(): void {
+    if (!this.#doc) {
+      this.#liveRuns.clear();
+      return;
+    }
+    const nextLive = new Set<string>();
+    const folds = this.#root.querySelectorAll<HTMLDetailsElement>("details[data-cc-steps-run]");
+    for (const fold of folds) {
+      const runId = fold.dataset.ccStepsRun;
+      if (!runId) continue;
+      const isLive = fold.dataset.ccStepsLive === "1";
+      if (isLive) nextLive.add(runId);
+      const wasLive = this.#liveRuns.has(runId);
+      if (!fold.open || (!isLive && !wasLive)) continue;
+      const existing = this.#runSteps.get(runId);
+      if (existing) {
+        if (existing.status === "loading" || existing.refreshing || existing.next != null) continue;
+        this.#requestRunSteps(runId, existing.steps.length, true);
+      } else if (fold.dataset.ccStepsLoaded === "0") {
+        this.#requestRunSteps(runId);
+      }
+    }
+    this.#liveRuns = nextLive;
+  }
+
+  #requestRunSteps(runId: string, after?: number, refresh = false): void {
     const existing = this.#runSteps.get(runId);
-    if (after == null && existing && (existing.status === "loading" || existing.status === "loaded")) {
+    if (refresh) {
+      if (existing?.status === "loading" || existing?.refreshing) return;
+    } else if (after == null && existing && (existing.status === "loading" || existing.status === "loaded")) {
       return;
     }
     this.#emit("cc-load-steps", after == null ? { runId } : { runId, after });
@@ -488,8 +551,12 @@ export class CcPage extends HTMLElement {
     const priorSteps = after != null && existing ? existing.steps : [];
     const token = (this.#stepLoadTokens.get(runId) ?? 0) + 1;
     this.#stepLoadTokens.set(runId, token);
-    this.#runSteps.set(runId, { status: "loading", steps: priorSteps });
-    this.#render();
+    if (refresh && existing) {
+      this.#runSteps.set(runId, { ...existing, refreshing: true });
+    } else {
+      this.#runSteps.set(runId, { status: "loading", steps: priorSteps });
+      this.#render();
+    }
     void Promise.resolve()
       .then(() => loader(runId, after))
       .then((res) => {
@@ -497,7 +564,7 @@ export class CcPage extends HTMLElement {
         const page = Array.isArray(res) ? { steps: res } : res;
         this.#runSteps.set(runId, {
           status: "loaded",
-          steps: [...priorSteps, ...page.steps],
+          steps: mergeRunSteps(priorSteps, page.steps),
           next: page.next,
         });
         this.#render();

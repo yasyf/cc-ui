@@ -51,6 +51,19 @@ describe("page.schema.json", () => {
     };
     expect(distValidate(boundRunDoc)).toBe(true);
     expect(validatePageDoc(boundRunDoc).valid).toBe(true);
+
+    const describedStepDoc = {
+      title: "Run with narrated step",
+      blocks: [
+        {
+          kind: "run",
+          run: "run-1092",
+          steps: [{ id: "s1", tool: "shell", arg: "pytest", description: "Run unit tests", ok: true }],
+        },
+      ],
+    };
+    expect(distValidate(describedStepDoc)).toBe(true);
+    expect(validatePageDoc(describedStepDoc).valid).toBe(true);
   });
 
   test("rejects malformed run blocks", () => {

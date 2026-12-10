@@ -32,6 +32,7 @@ export interface LoadedRunSteps {
   steps: RunStep[];
   next?: number;
   error?: string;
+  refreshing?: boolean;
 }
 
 export interface ArchMountSlot {
