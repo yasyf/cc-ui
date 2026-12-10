@@ -71,7 +71,7 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
 </script>
 ```
 
-To render decision and pull-request cards with the host's own card UI instead of cc-ui's built-in cards, assign `el.cardRenderer = (card, container) => void`. When set, `cards`, `change`, and `options` blocks mount a slotted light-DOM container and pass each `HostCard` payload with `kind: "decision" | "pr"`, `blockKind`, and the card's fields to the callback. Because cc-ui draws no card markup of its own and projects the container from light DOM, host stylesheets and event handlers apply directly. Leaving `cardRenderer` unset keeps cc-ui's built-in card rendering, and answers emitted from sandboxed `custom` frames always retain `fromCustom: true`.
+To render decision and pull-request cards with the host's own card UI instead of cc-ui's built-in cards, assign `el.cardRenderer = (card, container) => void`. When set, `cards`, `change`, and `options` blocks draw bare without cc-ui's outer block frame, mount a slotted light-DOM container, and pass each `HostCard` payload with `kind: "decision" | "pr"`, `blockKind`, and the card's fields to the callback. Because cc-ui draws no card markup of its own and projects the container from light DOM, host stylesheets and event handlers apply directly. Leaving `cardRenderer` unset keeps cc-ui's built-in card rendering, and answers emitted from sandboxed `custom` frames always retain `fromCustom: true`.
 
 ### Properties and methods
 

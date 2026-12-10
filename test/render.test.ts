@@ -360,3 +360,28 @@ test("resolveRows passes every host-supplied key through with all, scope, and bl
   expect(resolved.zero).toBe(0);
   expect(resolved.kept).toBe("from-all");
 });
+
+test("cards block draws bare with cc-hosted-card only when hostedCards is active", () => {
+  const doc: PageDoc = {
+    title: "Hosted Cards",
+    blocks: [{ kind: "cards", id: "c1", title: "Open items", scope: "lane:shopdb-v2" }],
+  };
+  const base = {
+    rows: SHARED_ROWS,
+    now: DEMO_NOW,
+    storySteps: new Map(),
+    groupTabs: new Map(),
+    archMounts: [],
+    runSteps: new Map(),
+    hasStepsLoader: false,
+    headless: false,
+  };
+  const hostedHtml = renderPageHtml(doc, { ...base, hostedCards: [] });
+  expect(hostedHtml).toContain('class="cc-block kind-cards cc-hosted-card"');
+  expect(hostedHtml).not.toContain('class="cc-block-title"');
+
+  const builtinHtml = renderPageHtml(doc, { ...base, hostedCards: null });
+  expect(builtinHtml).toContain('class="cc-block kind-cards"');
+  expect(builtinHtml).not.toContain("cc-hosted-card");
+  expect(builtinHtml).toContain('<h2 class="cc-block-title">Open items</h2>');
+});

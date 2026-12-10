@@ -825,6 +825,8 @@ describe("live updates, events, and sandboxed custom block", () => {
 
         const firstRect = hostCards[0]!.getBoundingClientRect();
         const borderColor = getComputedStyle(hostCards[0]!).borderLeftColor;
+        const cardsSection = root.querySelector<HTMLElement>('[data-cc-block="cards"]')!;
+        const cardsStyle = getComputedStyle(cardsSection);
 
         return {
           focusCards: root.querySelectorAll(".cc-focus-card").length,
@@ -836,6 +838,11 @@ describe("live updates, events, and sandboxed custom block", () => {
           preservedNode,
           visible: firstRect.width > 0 && firstRect.height > 0,
           borderColor,
+          cardsBare:
+            cardsSection.classList.contains("cc-hosted-card") &&
+            cardsStyle.paddingTop === "0px" &&
+            cardsStyle.borderTopStyle === "none" &&
+            cardsStyle.boxShadow === "none",
         };
       });
 
@@ -847,6 +854,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(hostedState.preservedNode).toBe(true);
       expect(hostedState.visible).toBe(true);
       expect(hostedState.borderColor).toBe("rgb(18, 90, 64)");
+      expect(hostedState.cardsBare).toBe(true);
       expect(hostedState.calls.map((c) => `${c.blockKind}:${c.kind}:${c.id}`)).toEqual([
         "cards:decision:dec-401",
         "cards:pr:pr-9801",
