@@ -178,6 +178,7 @@ export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: num
 
   const multiDay = dayKey(axisStart) !== dayKey(axisEnd);
   let lastTickDay: string | null = null;
+  let lastTickLabel: string | null = null;
   const ticks = [0, 0.333, 0.666, 1].map((frac, i) => {
     const at = axisStart + axisSpan * frac;
     let label: string;
@@ -194,7 +195,9 @@ export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: num
     } else {
       label = clock(at);
     }
-    return `<span>${esc(label)}</span>`;
+    const shown = label === lastTickLabel ? "" : label;
+    lastTickLabel = label;
+    return `<span>${esc(shown)}</span>`;
   });
 
   const summaryBits = [
