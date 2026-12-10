@@ -462,6 +462,7 @@ export interface ScopeRows {
   diffs?: DiffRow[];
   runs?: RunRow[];
   at?: number;
+  [key: string]: unknown;
 }
 
 export type RowsMap = Record<string, ScopeRows>;

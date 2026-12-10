@@ -78,7 +78,7 @@ To render decision and pull-request cards with the host's own card UI instead of
 | Member | Type | Purpose |
 | --- | --- | --- |
 | `el.doc` | `PageDoc \| null` | Document matching `dist/page.schema.json`. |
-| `el.rows` | `RowsMap` | Map from a scope key or block `id` to `ScopeRows`. Rows under `all` reach every block. |
+| `el.rows` | `RowsMap` | Map from a scope key or block `id` to `ScopeRows`. Rows under `all` reach every block, and every host-supplied key passes through to blocks and `custom` frames. |
 | `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. |
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
 | `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |

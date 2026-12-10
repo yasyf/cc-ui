@@ -6,7 +6,7 @@ import type { Browser } from "playwright-core";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
 import { renderDiffBlock } from "../src/blocks/activity.ts";
-import { renderPageHtml } from "../src/blocks/index.ts";
+import { renderPageHtml, resolveRows } from "../src/blocks/index.ts";
 import type { ArchDoc, PageDoc } from "../src/types.ts";
 import shop from "./fixtures/arch-shop.json";
 
@@ -341,4 +341,22 @@ test("a diagram without a host renderer shows its source as code under its capti
   expect(html).toContain("digraph { a -&gt; b }");
   expect(html).toContain("<figcaption>Two steps</figcaption>");
   expect(html).not.toContain("<svg");
+});
+
+test("resolveRows passes every host-supplied key through with all, scope, and block precedence", () => {
+  const resolved = resolveRows(
+    {
+      all: { at: 100, budget: { total: 50 }, flags: { live: false }, kept: "from-all" },
+      "lane:billing": { budget: { total: 250 }, zero: 0, kept: undefined },
+      "block-1": { summary: "override", flags: { live: true } },
+    },
+    "lane:billing",
+    "block-1",
+  );
+  expect(resolved.at).toBe(100);
+  expect(resolved.budget).toEqual({ total: 250 });
+  expect(resolved.flags).toEqual({ live: true });
+  expect(resolved.summary).toBe("override");
+  expect(resolved.zero).toBe(0);
+  expect(resolved.kept).toBe("from-all");
 });

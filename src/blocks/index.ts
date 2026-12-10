@@ -62,14 +62,9 @@ export function resolveRows(rows: RowsMap, scope?: string, blockId?: string): Sc
   const merged: ScopeRows = {};
   for (const src of [fallbackAll, fromScope, fromBlock]) {
     if (!src) continue;
-    if (src.tasks) merged.tasks = src.tasks;
-    if (src.decisions) merged.decisions = src.decisions;
-    if (src.prs) merged.prs = src.prs;
-    if (src.items) merged.items = src.items;
-    if (src.moments) merged.moments = src.moments;
-    if (src.diffs) merged.diffs = src.diffs;
-    if (src.runs) merged.runs = src.runs;
-    if (src.at != null) merged.at = src.at;
+    for (const [key, value] of Object.entries(src)) {
+      if (value !== undefined) merged[key] = value;
+    }
   }
   return merged;
 }

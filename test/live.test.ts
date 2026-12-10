@@ -1230,4 +1230,66 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "passes arbitrary host row keys through to custom frames from all, scope, and block id",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Host Row Keys Test",
+        blocks: [
+          {
+            kind: "custom",
+            id: "b0",
+            height: 80,
+            html: '<div id="out"></div>',
+            code: `
+              const out = document.getElementById("out");
+              kit.live((rows) => {
+                const total = rows.ledger ? rows.ledger.total : "none";
+                const tag = rows.tag || "";
+                kit.patch(out, '<span id="total">' + total + '</span>:<span id="tag">' + tag + '</span>');
+              });
+            `,
+          },
+        ],
+      };
+
+      await page.evaluate((doc) => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          doc: unknown;
+          rows: unknown;
+        };
+        el.rows = {
+          all: { tag: "global", ledger: { total: 10 } },
+          b0: { ledger: { total: 961.5 } },
+        };
+        el.doc = doc;
+      }, doc);
+
+      await page.waitForFunction(() => {
+        const frame = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
+        return frame?.dataset.kitState === "ready";
+      });
+
+      const frame = page.frames().find((f) => f !== page.mainFrame())!;
+      expect(await frame.locator("#total").textContent()).toBe("961.5");
+      expect(await frame.locator("#tag").textContent()).toBe("global");
+
+      await page.evaluate(() => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          updateRows: (scope: string, patch: unknown) => void;
+        };
+        el.updateRows("b0", { ledger: { total: 1024.25 } });
+      });
+
+      await frame.waitForFunction(() => document.getElementById("total")?.textContent === "1024.25");
+      await context.close();
+    },
+    20_000,
+  );
 });
