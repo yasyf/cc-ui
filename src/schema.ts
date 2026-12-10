@@ -175,6 +175,7 @@ export const PAGE_SCHEMA = {
         id: { type: "string", minLength: 1 },
         tool: { type: "string", minLength: 1 },
         arg: { type: "string" },
+        description: { type: "string" },
         ok: { type: "boolean" },
         at: { type: ["number", "string"] },
         duration_ms: { type: "number", minimum: 0 },

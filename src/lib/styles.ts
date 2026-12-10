@@ -95,11 +95,14 @@ svg { display: block; flex-shrink: 0; }
   box-shadow: 0 1px 3px rgba(20, 36, 28, 0.03);
   overflow-wrap: anywhere;
 }
-.cc-block.kind-callout, .cc-block.kind-risk, .cc-block.cc-hosted-card {
+.cc-block.kind-callout, .cc-block.kind-risk, .cc-block.kind-text, .cc-block.cc-hosted-card {
   padding: 0;
   border: 0;
   background: none;
   box-shadow: none;
+}
+.cc-block.kind-text .cc-block-title {
+  margin-bottom: 6px;
 }
 .cc-card-slot { display: block; min-width: 0; max-width: 100%; }
 ::slotted(.cc-card-host) { display: block; min-width: 0; max-width: 100%; }
@@ -278,12 +281,16 @@ svg { display: block; flex-shrink: 0; }
 .cc-story-beat.matters { padding-left: 12px; border-left: 2px solid #b9d4c3; }
 
 .cc-callout {
+  display: grid;
+  gap: 6px;
   padding: 13px 16px;
   border-radius: 12px;
   border: 1px solid var(--cc-line);
   background: var(--cc-paper);
   font-size: 13.5px;
 }
+.cc-callout .cc-prose { color: inherit; gap: 6px; }
+.cc-callout .cc-md-h { color: inherit; }
 .cc-callout.tone-good { background: var(--cc-good-soft); border-color: #b9d9c5; color: #1a4b36; }
 .cc-callout.tone-warn { background: var(--cc-warn-soft); border-color: #ebd3a7; color: #6e4511; }
 .cc-callout.tone-bad { background: var(--cc-bad-soft); border-color: #ecc0b6; color: #7c281b; }
@@ -312,7 +319,8 @@ svg { display: block; flex-shrink: 0; }
   flex-shrink: 0;
 }
 .cc-risk.tone-bad .cc-risk-mark { background: var(--cc-bad); }
-.cc-risk p { margin-top: 4px; font-size: 13px; color: var(--cc-ink-2); }
+.cc-risk-body { min-width: 0; flex: 1; }
+.cc-risk .cc-prose { margin-top: 4px; font-size: 13px; gap: 6px; }
 
 .cc-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .cc-compare-card {
@@ -594,6 +602,10 @@ svg { display: block; flex-shrink: 0; }
 .cc-produced-row { min-width: 0; padding: 10px 12px; border: 1px solid var(--cc-line); border-radius: 10px; background: #fdfefd; }
 .cc-produced-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .cc-path-code { font-size: 11px; }
+.cc-run-output { margin-top: 0; border-top: 0; padding-top: 0; }
+.cc-run-output .cc-pre { max-height: 420px; overflow-y: auto; }
+.cc-run-details:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+.cc-run-details-body { display: grid; gap: 10px; min-width: 0; }
 .cc-run-transcript { margin-top: 0; border-top: 0; padding-top: 0; }
 .cc-run-transcript > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; color: var(--cc-ink-2); font-size: 13px; font-weight: 600; }
 .cc-run-transcript > summary::-webkit-details-marker { display: none; }
@@ -606,8 +618,9 @@ svg { display: block; flex-shrink: 0; }
 .cc-run-steps details > summary::before { content: "▸"; color: var(--cc-muted); font-size: 10px; flex-shrink: 0; }
 .cc-run-steps details[open] > summary::before { content: "▾"; }
 .cc-run-steps summary, .cc-step-plain { display: flex; align-items: center; gap: 7px; padding: 6px 9px; border-radius: 6px; background: var(--cc-panel); min-width: 0; }
+.cc-step-text { color: var(--cc-ink); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cc-step-tool { font-weight: 600; background: #e8ede7; flex-shrink: 0; }
-.cc-step-arg { color: var(--cc-ink-2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-step-tool-meta { display: flex; align-items: center; gap: 6px; }
 .cc-step-status { flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px; }
 .cc-step-status.tone-good { background: var(--cc-good-soft); color: var(--cc-good); }
 .cc-step-status.tone-bad { background: var(--cc-bad-soft); color: var(--cc-bad); }
@@ -662,7 +675,7 @@ svg { display: block; flex-shrink: 0; }
   .cc-task-mobile-meta { display: inline; }
   .cc-btn, .cc-choice, .cc-tab, .cc-step-btn { min-height: 44px; }
   .cc-run-steps summary, .cc-step-plain { flex-wrap: wrap; }
-  .cc-step-arg { flex-basis: 100%; order: 3; }
+  .cc-step-text { white-space: normal; overflow-wrap: anywhere; }
   .cc-step-meta { margin-left: auto; }
   .cc-step-io { padding-left: 8px; }
 }

@@ -281,8 +281,10 @@ describe("live updates, events, and sandboxed custom block", () => {
         const answerFold = root.querySelector<HTMLDetailsElement>('details[data-key="answer-run-1092"]')!;
         const recFold = root.querySelector<HTMLDetailsElement>('details[data-key="prod-run-1092-0"]')!;
         const stepsFold = root.querySelector<HTMLDetailsElement>('details[data-cc-steps-run="run-1092"]')!;
+        const detailsFold = root.querySelector<HTMLDetailsElement>('details[data-key="details-run-1092"]')!;
         const producedText = root.querySelector('[data-run-section="produced"]')!.textContent!;
-        const factsText = root.querySelector('[data-run-section="facts"]')!.textContent!;
+        const primaryFactsText = root.querySelector('[data-run-section="facts"] > dl.cc-facts-grid')!.textContent!;
+        const detailsText = detailsFold.textContent!;
         return {
           sections,
           answerOpen: answerFold.open,
@@ -292,7 +294,9 @@ describe("live updates, events, and sandboxed custom block", () => {
           producedText,
           stepsFoldOpen: stepsFold.open,
           callCountBeforeOpen: w.stepCalls.length,
-          factsText,
+          primaryFactsText,
+          detailsFoldOpen: detailsFold.open,
+          detailsText,
         };
       });
 
@@ -308,12 +312,16 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(beforeOpen.producedText).toContain("crates/shopdb/src/wal_core.rs");
       expect(beforeOpen.stepsFoldOpen).toBe(false);
       expect(beforeOpen.callCountBeforeOpen).toBe(0);
-      expect(beforeOpen.factsText).toContain("$1.84");
-      expect(beforeOpen.factsText).toContain("claude-opus-5-5");
-      expect(beforeOpen.factsText).toContain("17m");
-      expect(beforeOpen.factsText).toContain("142,800");
-      expect(beforeOpen.factsText).toContain("11,420");
-      expect(beforeOpen.factsText).toContain("98,400");
+      expect(beforeOpen.primaryFactsText).toContain("$1.84");
+      expect(beforeOpen.primaryFactsText).toContain("claude-opus-5-5");
+      expect(beforeOpen.primaryFactsText).toContain("17m");
+      expect(beforeOpen.primaryFactsText).not.toContain("142,800");
+      expect(beforeOpen.primaryFactsText).not.toContain("tmux attach");
+      expect(beforeOpen.detailsFoldOpen).toBe(false);
+      expect(beforeOpen.detailsText).toContain("tmux attach -t run-1092");
+      expect(beforeOpen.detailsText).toContain("142,800");
+      expect(beforeOpen.detailsText).toContain("11,420");
+      expect(beforeOpen.detailsText).toContain("98,400");
 
       await page.evaluate(() => {
         const root = document.querySelector("cc-page")!.shadowRoot!;
@@ -343,9 +351,8 @@ describe("live updates, events, and sandboxed custom block", () => {
         stepsFold.dispatchEvent(new Event("toggle"));
 
         const rows = Array.from(root.querySelectorAll(".cc-run-steps > li")).map((li) => ({
-          tool: li.querySelector(".cc-step-tool")!.textContent,
-          arg: li.querySelector(".cc-step-arg")!.textContent,
-          status: li.querySelector(".cc-step-status")!.textContent,
+          text: li.querySelector(".cc-step-text")!.textContent,
+          status: li.querySelector(".cc-step-status")?.textContent ?? null,
           meta: li.querySelector(".cc-step-meta")!.textContent,
         }));
         const s3 = root.querySelector<HTMLDetailsElement>('li[data-key="rstep-run-1092-s3"] details')!;
@@ -366,13 +373,14 @@ describe("live updates, events, and sandboxed custom block", () => {
         "https://github.com/acme/shop/pull/9801",
       ]);
       expect(afterFirstLoad.stepCalls).toEqual([{ runId: "run-1092", after: undefined }]);
-      expect(afterFirstLoad.rows[0]!.tool).toBe("read");
-      expect(afterFirstLoad.rows[0]!.status).toBe("ok");
+      expect(afterFirstLoad.rows[0]!.text).toBe("Read crates/shopdb/src/wal.rs");
+      expect(afterFirstLoad.rows[0]!.status).toBeNull();
       expect(afterFirstLoad.rows[0]!.meta).toContain("42ms");
-      expect(afterFirstLoad.rows[1]!.tool).toBe("shell");
-      expect(afterFirstLoad.rows[1]!.status).toBe("error");
+      expect(afterFirstLoad.rows[1]!.text).toBe("Ran cargo kani --harness wal_ring_buffer");
+      expect(afterFirstLoad.rows[1]!.status).toBe("failed");
       expect(afterFirstLoad.rows[1]!.meta).toContain("14.2s");
-      expect(afterFirstLoad.rows[2]!.status).toBe("ok");
+      expect(afterFirstLoad.rows[2]!.text).toBe("Verify WAL core invariants with Verus");
+      expect(afterFirstLoad.rows[2]!.status).toBeNull();
       expect(afterFirstLoad.s3Output).toContain("300 more chars truncated");
       expect(afterFirstLoad.recBodyHeading).toBe("Recommendation");
 
@@ -825,6 +833,8 @@ describe("live updates, events, and sandboxed custom block", () => {
 
         const firstRect = hostCards[0]!.getBoundingClientRect();
         const borderColor = getComputedStyle(hostCards[0]!).borderLeftColor;
+        const cardsSection = root.querySelector<HTMLElement>('[data-cc-block="cards"]')!;
+        const cardsStyle = getComputedStyle(cardsSection);
 
         return {
           focusCards: root.querySelectorAll(".cc-focus-card").length,
@@ -836,6 +846,11 @@ describe("live updates, events, and sandboxed custom block", () => {
           preservedNode,
           visible: firstRect.width > 0 && firstRect.height > 0,
           borderColor,
+          cardsBare:
+            cardsSection.classList.contains("cc-hosted-card") &&
+            cardsStyle.paddingTop === "0px" &&
+            cardsStyle.borderTopStyle === "none" &&
+            cardsStyle.boxShadow === "none",
         };
       });
 
@@ -847,6 +862,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(hostedState.preservedNode).toBe(true);
       expect(hostedState.visible).toBe(true);
       expect(hostedState.borderColor).toBe("rgb(18, 90, 64)");
+      expect(hostedState.cardsBare).toBe(true);
       expect(hostedState.calls.map((c) => `${c.blockKind}:${c.kind}:${c.id}`)).toEqual([
         "cards:decision:dec-401",
         "cards:pr:pr-9801",
@@ -1226,6 +1242,263 @@ describe("live updates, events, and sandboxed custom block", () => {
         { key: "dot", kind: "dot", source: "digraph { a -> b }" },
       ]);
       expect(res.drawn).toBe(2);
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "passes arbitrary host row keys through to custom frames from all, scope, and block id",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Host Row Keys Test",
+        blocks: [
+          {
+            kind: "custom",
+            id: "b0",
+            height: 80,
+            html: '<div id="out"></div>',
+            code: `
+              const out = document.getElementById("out");
+              kit.live((rows) => {
+                const total = rows.ledger ? rows.ledger.total : "none";
+                const tag = rows.tag || "";
+                kit.patch(out, '<span id="total">' + total + '</span>:<span id="tag">' + tag + '</span>');
+              });
+            `,
+          },
+        ],
+      };
+
+      await page.evaluate((doc) => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          doc: unknown;
+          rows: unknown;
+        };
+        el.rows = {
+          all: { tag: "global", ledger: { total: 10 } },
+          b0: { ledger: { total: 961.5 } },
+        };
+        el.doc = doc;
+      }, doc);
+
+      await page.waitForFunction(() => {
+        const frame = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
+        return frame?.dataset.kitState === "ready";
+      });
+
+      const frame = page.frames().find((f) => f !== page.mainFrame())!;
+      expect(await frame.locator("#total").textContent()).toBe("961.5");
+      expect(await frame.locator("#tag").textContent()).toBe("global");
+
+      await page.evaluate(() => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          updateRows: (scope: string, patch: unknown) => void;
+        };
+        el.updateRows("b0", { ledger: { total: 1024.25 } });
+      });
+
+      await frame.waitForFunction(() => document.getElementById("total")?.textContent === "1024.25");
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "text blocks draw as unframed page prose while exhibit blocks keep their frames",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Narrative Around Exhibits",
+        blocks: [
+          { kind: "text", id: "t1", title: "Opening", text: "First paragraph of the story." },
+          {
+            kind: "compare",
+            id: "cmp",
+            title: "Options",
+            options: [{ title: "A" }, { title: "B" }],
+          },
+          { kind: "diagram", id: "diag", source: "flowchart LR\n  A --> B" },
+          { kind: "table", id: "tbl", columns: ["Name"], rows: [["One"]] },
+          { kind: "custom", id: "cust", height: 80, html: "<div>widget</div>" },
+          { kind: "risk", id: "rsk", title: "Caveat", text: "Check rollout order." },
+          { kind: "cards", id: "cds", scope: "lane:shopdb-v2" },
+        ],
+      };
+
+      const styles = await page.evaluate(
+        ({ doc, rows }) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown; rows: unknown };
+          el.rows = rows;
+          el.doc = doc;
+          const root = el.shadowRoot!;
+          const read = (sel: string) => {
+            const s = getComputedStyle(root.querySelector<HTMLElement>(sel)!);
+            return {
+              border: s.borderTopStyle,
+              padding: s.paddingTop,
+              background: s.backgroundColor,
+              shadow: s.boxShadow,
+            };
+          };
+          return {
+            text: read('[data-key="t1"]'),
+            compare: read('[data-key="cmp"]'),
+            diagram: read('[data-key="diag"]'),
+            table: read('[data-key="tbl"]'),
+            custom: read('[data-key="cust"]'),
+            riskInner: read('[data-key="rsk"] .cc-risk'),
+            cards: read('[data-key="cds"]'),
+          };
+        },
+        { doc, rows: SHARED_ROWS },
+      );
+
+      expect(styles.text).toEqual({
+        border: "none",
+        padding: "0px",
+        background: "rgba(0, 0, 0, 0)",
+        shadow: "none",
+      });
+      for (const exhibit of [styles.compare, styles.diagram, styles.table, styles.custom, styles.riskInner, styles.cards]) {
+        expect(exhibit.border).toBe("solid");
+        expect(exhibit.padding).not.toBe("0px");
+        expect(exhibit.background).not.toBe("rgba(0, 0, 0, 0)");
+      }
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "live run block refetches steps from loaded count on host frame updates while fold is open, and stops once finished",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Live Run Steps Test",
+        blocks: [{ kind: "run", id: "live-run-block", run: "live-1" }],
+      };
+
+      await page.evaluate(
+        ({ doc, now }) => {
+          const w = window as unknown as {
+            calls: Array<{ runId: string; after?: number }>;
+            allSteps: Array<{ id: string; tool: string; arg?: string; description?: string; ok?: boolean }>;
+          };
+          w.calls = [];
+          w.allSteps = [{ id: "st-1", tool: "read", arg: "src/index.ts", ok: true }];
+
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            doc: unknown;
+            rows: unknown;
+            now: number;
+            loadSteps: ((runId: string, after?: number) => Promise<{ steps: typeof w.allSteps }>) | null;
+            updateRows: (scope: string, patch: unknown) => void;
+          };
+          el.now = now;
+          el.loadSteps = async (runId, after) => {
+            w.calls.push({ runId, after });
+            return { steps: w.allSteps.slice(after ?? 0) };
+          };
+          el.rows = {
+            all: {
+              runs: [{ id: "live-1", role: "Worker", status: "working", started: now - 5_000 }],
+            },
+          };
+          el.doc = doc;
+          el.updateRows("all", {
+            runs: [{ id: "live-1", role: "Worker", status: "working", started: now - 5_000 }],
+          });
+        },
+        { doc, now: DEMO_NOW },
+      );
+
+      const closedCalls = await page.evaluate(() => (window as unknown as { calls: unknown[] }).calls.length);
+      expect(closedCalls).toBe(0);
+
+      await page.evaluate(() => {
+        const root = document.querySelector("cc-page")!.shadowRoot!;
+        root.querySelector<HTMLElement>('details[data-cc-steps-run="live-1"] > summary')!.click();
+      });
+
+      await page.waitForFunction(() => {
+        const root = document.querySelector("cc-page")?.shadowRoot;
+        return root?.querySelectorAll(".cc-run-steps > li").length === 1;
+      });
+
+      await page.evaluate((now) => {
+        const w = window as unknown as {
+          allSteps: Array<{ id: string; tool: string; arg?: string; description?: string; ok?: boolean }>;
+        };
+        w.allSteps.push({ id: "st-2", tool: "shell", description: "Run typecheck", arg: "bun run typecheck", ok: true });
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          updateRows: (scope: string, patch: unknown) => void;
+        };
+        el.updateRows("all", {
+          runs: [{ id: "live-1", role: "Worker", status: "working", started: now - 5_000 }],
+        });
+      }, DEMO_NOW);
+
+      await page.waitForFunction(() => {
+        const root = document.querySelector("cc-page")?.shadowRoot;
+        return root?.querySelectorAll(".cc-run-steps > li").length === 2;
+      });
+
+      await page.evaluate((now) => {
+        const w = window as unknown as {
+          allSteps: Array<{ id: string; tool: string; arg?: string; description?: string; ok?: boolean }>;
+        };
+        w.allSteps.push({ id: "st-3", tool: "write", arg: "src/report.md", ok: true });
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          updateRows: (scope: string, patch: unknown) => void;
+        };
+        el.updateRows("all", {
+          runs: [{ id: "live-1", role: "Worker", status: "done", started: now - 5_000, finished: now, result: "All checks passed." }],
+        });
+      }, DEMO_NOW);
+
+      await page.waitForFunction(() => {
+        const root = document.querySelector("cc-page")?.shadowRoot;
+        return root?.querySelectorAll(".cc-run-steps > li").length === 3;
+      });
+
+      const finalState = await page.evaluate(async (now) => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          updateRows: (scope: string, patch: unknown) => void;
+        };
+        el.updateRows("all", {
+          runs: [{ id: "live-1", role: "Worker", status: "done", started: now - 5_000, finished: now, result: "All checks passed." }],
+        });
+        await Promise.resolve();
+        const root = el.shadowRoot!;
+        const texts = Array.from(root.querySelectorAll(".cc-run-steps > li .cc-step-text")).map((n) => n.textContent);
+        const w = window as unknown as { calls: Array<{ runId: string; after?: number }> };
+        return { calls: w.calls, texts };
+      }, DEMO_NOW);
+
+      expect(finalState.calls).toEqual([
+        { runId: "live-1", after: undefined },
+        { runId: "live-1", after: 1 },
+        { runId: "live-1", after: 2 },
+      ]);
+      expect(finalState.texts).toEqual([
+        "Read src/index.ts",
+        "Run typecheck",
+        "Wrote src/report.md",
+      ]);
       await context.close();
     },
     20_000,

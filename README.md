@@ -71,20 +71,20 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
 </script>
 ```
 
-To render decision and pull-request cards with the host's own card UI instead of cc-ui's built-in cards, assign `el.cardRenderer = (card, container) => void`. When set, `cards`, `change`, and `options` blocks mount a slotted light-DOM container and pass each `HostCard` payload with `kind: "decision" | "pr"`, `blockKind`, and the card's fields to the callback. Because cc-ui draws no card markup of its own and projects the container from light DOM, host stylesheets and event handlers apply directly. Leaving `cardRenderer` unset keeps cc-ui's built-in card rendering, and answers emitted from sandboxed `custom` frames always retain `fromCustom: true`.
+To render decision and pull-request cards with the host's own card UI instead of cc-ui's built-in cards, assign `el.cardRenderer = (card, container) => void`. When set, `cards`, `change`, and `options` blocks draw bare without cc-ui's outer block frame, mount a slotted light-DOM container, and pass each `HostCard` payload with `kind: "decision" | "pr"`, `blockKind`, and the card's fields to the callback. Because cc-ui draws no card markup of its own and projects the container from light DOM, host stylesheets and event handlers apply directly. Leaving `cardRenderer` unset keeps cc-ui's built-in card rendering, and answers emitted from sandboxed `custom` frames always retain `fromCustom: true`.
 
 ### Properties and methods
 
 | Member | Type | Purpose |
 | --- | --- | --- |
 | `el.doc` | `PageDoc \| null` | Document matching `dist/page.schema.json`. |
-| `el.rows` | `RowsMap` | Map from a scope key or block `id` to `ScopeRows`. Rows under `all` reach every block. |
+| `el.rows` | `RowsMap` | Map from a scope key or block `id` to `ScopeRows`. Rows under `all` reach every block, and every host-supplied key passes through to blocks and `custom` frames. |
 | `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. |
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
 | `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |
 | `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. |
 | `el.visualRenderer` | `VisualRenderer \| null` | Host hook `(host, kind, source) => void` that draws every `diagram` block with a `source`, where `kind` is its `format` (`mermaid` or `dot`) and `host` is the block's `<figure>`. Unset, each source shows as a code block. |
-| `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked only when a `run` block's collapsed tool-call fold opens or loads more calls. |
+| `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked when a `run` block's collapsed tool-call fold opens, loads more calls, or refreshes on host row updates while a live run's fold is open. |
 | `el.completeResponse(id, chunk)` | `(string, CompletionChunk) => void` | Streams completion chunks back into a sandboxed `custom` iframe after a `cc-model` event. |
 
 ### DOM events
@@ -139,6 +139,8 @@ Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` a
 Each of the following 23 examples validates against `dist/page.schema.json` and renders at `1280px` and `390px` in `test/`.
 
 ### `text`
+
+Renders as unframed page prose so multi-paragraph stories read as one narrative around framed exhibit blocks (`compare`, `diagram`, `table`, `custom`, `risk`, `cards`).
 
 ```json
 {
@@ -199,7 +201,7 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
     {
       "kind": "risk",
       "title": "WAL format compatibility during rolling restart",
-      "text": "Old readers reject v2 checkpoint frames if upgraded out of order. Deploy readers before enabling writers; guarded by feature flag `wal_v2_write`.",
+      "text": "Check two ordering constraints before cutover:\n\n1. Deploy v2-capable readers before enabling writers.\n2. Keep `wal_v2_write` off until every replica finishes restarting.",
       "tone": "warn"
     }
   ]
@@ -508,7 +510,7 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ### `run`
 
-Renders the run's final answer as open-by-default markdown, produced records and PRs as links with repo paths and folded inline record bodies, a collapsed tool-call transcript loaded lazily through `el.loadSteps`, and spend, model, duration, and tokens below the answer. Accepts either bound rows (`{ "kind": "run", "run": "run-1092", "scope": "lane:shopdb-v2" }`) or inline fields:
+Renders an agent run's final answer as open-by-default markdown (or a `Job` run as a one-line verdict plus its raw output tail in a collapsed `<pre>`), produced records and PRs as links with repo paths and folded inline record bodies, a collapsed narrated tool-call transcript loaded lazily through `el.loadSteps` (refetching from the loaded count on host frame updates while the run is working and the fold is open), primary facts below, and `tokens` and `attach` behind a collapsed `Details` toggle. Accepts either bound rows (`{ "kind": "run", "run": "run-1092", "scope": "lane:shopdb-v2" }`) or inline fields:
 
 ```json
 {

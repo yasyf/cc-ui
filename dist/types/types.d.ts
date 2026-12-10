@@ -352,6 +352,7 @@ export interface RunStep {
     id?: string;
     tool: string;
     arg?: string;
+    description?: string;
     ok?: boolean;
     at?: number | string;
     duration_ms?: number;
@@ -394,6 +395,7 @@ export interface ScopeRows {
     diffs?: DiffRow[];
     runs?: RunRow[];
     at?: number;
+    [key: string]: unknown;
 }
 export type RowsMap = Record<string, ScopeRows>;
 export interface CompletionChunk {

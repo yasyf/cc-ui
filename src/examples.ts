@@ -38,6 +38,7 @@ export const DEMO_RUN_STEPS = [
     id: "s3",
     tool: "shell",
     arg: "cargo verus verify --crate wal_core",
+    description: "Verify WAL core invariants with Verus",
     ok: true,
     at: BASE_MS + 12 * M,
     duration_ms: 4210,
@@ -254,6 +255,7 @@ export const SHARED_ROWS: RowsMap = {
         title: "Formal verification tooling study",
         model: "claude-opus-5-5",
         host: "build-mac-1",
+        attach: "tmux attach -t run-1092",
         status: "done",
         started: BASE_MS + 2 * M,
         finished: BASE_MS + 19 * M,
@@ -336,7 +338,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
   {
     id: "callout",
     kind: "callout",
-    description: "Single high-signal line with semantic tone.",
+    description: "Highlighted prose block with semantic tone.",
     doc: {
       title: "Release Window Notice",
       blocks: [
@@ -352,14 +354,14 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
   {
     id: "risk",
     kind: "risk",
-    description: "Named risk to weigh with warn or bad severity.",
+    description: "Named risk to weigh with warn or bad severity and markdown prose body.",
     doc: {
       title: "Migration Risk",
       blocks: [
         {
           kind: "risk",
           title: "WAL format compatibility during rolling restart",
-          text: "Old readers reject v2 checkpoint frames if upgraded out of order. Deploy readers before enabling writers; guarded by feature flag `wal_v2_write`.",
+          text: "Check two ordering constraints before cutover:\n\n1. Deploy v2-capable readers before enabling writers.\n2. Keep `wal_v2_write` off until every replica finishes restarting.",
           tone: "warn",
         },
       ],
@@ -689,6 +691,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
           dollars: 1.84,
           model: "claude-opus-5-5",
           host: "build-mac-1",
+          attach: "tmux attach -t run-1092",
           tokens: { input: 142800, output: 11420, cached: 98400 },
         },
       ],

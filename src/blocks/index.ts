@@ -32,6 +32,7 @@ export interface LoadedRunSteps {
   steps: RunStep[];
   next?: number;
   error?: string;
+  refreshing?: boolean;
 }
 
 export interface ArchMountSlot {
@@ -62,14 +63,9 @@ export function resolveRows(rows: RowsMap, scope?: string, blockId?: string): Sc
   const merged: ScopeRows = {};
   for (const src of [fallbackAll, fromScope, fromBlock]) {
     if (!src) continue;
-    if (src.tasks) merged.tasks = src.tasks;
-    if (src.decisions) merged.decisions = src.decisions;
-    if (src.prs) merged.prs = src.prs;
-    if (src.items) merged.items = src.items;
-    if (src.moments) merged.moments = src.moments;
-    if (src.diffs) merged.diffs = src.diffs;
-    if (src.runs) merged.runs = src.runs;
-    if (src.at != null) merged.at = src.at;
+    for (const [key, value] of Object.entries(src)) {
+      if (value !== undefined) merged[key] = value;
+    }
   }
   return merged;
 }
@@ -213,7 +209,7 @@ function renderCard(block: Block, key: string, index: number, state: RenderState
   if (block.kind === "callout" || block.kind === "risk") {
     return `<section class="cc-block kind-${kind}" data-key="${esc(key)}" data-cc-block="${kind}">${inner}</section>`;
   }
-  if (state.hostedCards && (block.kind === "options" || block.kind === "change")) {
+  if (state.hostedCards && (block.kind === "options" || block.kind === "change" || block.kind === "cards")) {
     if (bare) return `<div class="cc-tab-inner cc-hosted-card" data-key="${esc(key)}" data-cc-block="${kind}">${inner}</div>`;
     return `<section class="cc-block kind-${kind} cc-hosted-card" data-key="${esc(key)}" data-cc-block="${kind}">${inner}</section>`;
   }

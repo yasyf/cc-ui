@@ -5,8 +5,9 @@ import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
-import { renderDiffBlock } from "../src/blocks/activity.ts";
-import { renderPageHtml } from "../src/blocks/index.ts";
+import { renderDiffBlock, renderRunBlock, stepNarration } from "../src/blocks/activity.ts";
+import { renderPageHtml, resolveRows } from "../src/blocks/index.ts";
+import { renderCalloutBlock, renderRiskBlock } from "../src/blocks/narrative.ts";
 import type { ArchDoc, PageDoc } from "../src/types.ts";
 import shop from "./fixtures/arch-shop.json";
 
@@ -341,4 +342,126 @@ test("a diagram without a host renderer shows its source as code under its capti
   expect(html).toContain("digraph { a -&gt; b }");
   expect(html).toContain("<figcaption>Two steps</figcaption>");
   expect(html).not.toContain("<svg");
+});
+
+test("resolveRows passes every host-supplied key through with all, scope, and block precedence", () => {
+  const resolved = resolveRows(
+    {
+      all: { at: 100, budget: { total: 50 }, flags: { live: false }, kept: "from-all" },
+      "lane:billing": { budget: { total: 250 }, zero: 0, kept: undefined },
+      "block-1": { summary: "override", flags: { live: true } },
+    },
+    "lane:billing",
+    "block-1",
+  );
+  expect(resolved.at).toBe(100);
+  expect(resolved.budget).toEqual({ total: 250 });
+  expect(resolved.flags).toEqual({ live: true });
+  expect(resolved.summary).toBe("override");
+  expect(resolved.zero).toBe(0);
+  expect(resolved.kept).toBe("from-all");
+});
+
+test("cards block draws bare with cc-hosted-card only when hostedCards is active", () => {
+  const doc: PageDoc = {
+    title: "Hosted Cards",
+    blocks: [{ kind: "cards", id: "c1", title: "Open items", scope: "lane:shopdb-v2" }],
+  };
+  const base = {
+    rows: SHARED_ROWS,
+    now: DEMO_NOW,
+    storySteps: new Map(),
+    groupTabs: new Map(),
+    archMounts: [],
+    runSteps: new Map(),
+    hasStepsLoader: false,
+    headless: false,
+  };
+  const hostedHtml = renderPageHtml(doc, { ...base, hostedCards: [] });
+  expect(hostedHtml).toContain('class="cc-block kind-cards cc-hosted-card"');
+  expect(hostedHtml).not.toContain('class="cc-block-title"');
+
+  const builtinHtml = renderPageHtml(doc, { ...base, hostedCards: null });
+  expect(builtinHtml).toContain('class="cc-block kind-cards"');
+  expect(builtinHtml).not.toContain("cc-hosted-card");
+  expect(builtinHtml).toContain('<h2 class="cc-block-title">Open items</h2>');
+});
+
+test("callout and risk bodies render markdown prose lists and paragraphs", () => {
+  const calloutHtml = renderCalloutBlock({
+    kind: "callout",
+    title: "Before cutover",
+    text: "Run two checks:\n\n- Drain queue\n- Verify checksums",
+    tone: "good",
+  });
+  expect(calloutHtml).toContain('<div class="cc-prose">');
+  expect(calloutHtml).toContain('<ul class="cc-list"><li>Drain queue</li><li>Verify checksums</li></ul>');
+  expect(calloutHtml).toContain("<p>Run two checks:</p>");
+
+  const riskHtml = renderRiskBlock({
+    kind: "risk",
+    title: "Five rollout risks",
+    text: "1. First risk\n2. Second risk\n3. Third risk\n4. Fourth risk\n5. Fifth risk",
+    tone: "warn",
+  });
+  expect(riskHtml).toContain('<div class="cc-prose">');
+  expect(riskHtml).toContain(
+    '<ol class="cc-list"><li>First risk</li><li>Second risk</li><li>Third risk</li><li>Fourth risk</li><li>Fifth risk</li></ol>',
+  );
+});
+
+test("stepNarration uses step description or plain words for tool names", () => {
+  expect(stepNarration({ tool: "shell", description: "Verify WAL core invariants", arg: "cargo verus" })).toBe(
+    "Verify WAL core invariants",
+  );
+  expect(
+    stepNarration({
+      tool: "Bash",
+      arg: "pytest -q",
+      input: JSON.stringify({ command: "pytest -q", description: "Run unit test suite" }),
+    }),
+  ).toBe("Run unit test suite");
+  expect(stepNarration({ tool: "read", arg: "crates/shopdb/src/wal.rs" })).toBe("Read crates/shopdb/src/wal.rs");
+  expect(stepNarration({ tool: "shell", arg: "cargo test" })).toBe("Ran cargo test");
+  expect(stepNarration({ tool: "write", arg: "notes/summary.md" })).toBe("Wrote notes/summary.md");
+  expect(stepNarration({ tool: "Bash" })).toBe("Ran command");
+  expect(stepNarration({ tool: "mcp__github__get_pull_request", arg: "42" })).toBe("Get pull request: 42");
+});
+
+test("job run renders one-line verdict with raw tail in collapsed pre and hides tokens and attach behind details", () => {
+  const html = renderRunBlock(
+    { kind: "run", run: "job-1" },
+    [
+      {
+        id: "job-1",
+        role: "Job",
+        status: "failed",
+        started: DEMO_NOW - 12_000,
+        finished: DEMO_NOW,
+        host: "box-1",
+        attach: "ssh box-1 tmux attach -t job-1",
+        tokens: { input: 500, output: 120 },
+        result: "Collecting pytest\n# not a heading\n*not bold*\n=== 1 failed, 41 passed in 2.80s ===",
+      },
+    ],
+    DEMO_NOW,
+    new Map(),
+    false,
+  );
+  expect(html).not.toContain('class="cc-prose"');
+  expect(html).not.toContain("<h3");
+  expect(html).toContain("1 failed, 41 passed in 2.80s");
+  expect(html).toContain('<details class="cc-fold-inline cc-run-output" data-key="output-job-1">');
+  expect(html).not.toContain('data-key="output-job-1" open');
+  expect(html).toContain('<pre class="cc-pre"><code>Collecting pytest');
+  expect(html).toContain('<details class="cc-fold-inline cc-run-details" data-key="details-job-1">');
+  expect(html).not.toContain('data-key="details-job-1" open');
+  expect(html).toContain("ssh box-1 tmux attach -t job-1");
+  expect(html).toContain("500");
+});
+
+test("a subject row shows its reason whatever its tone, so a stopped task says why", async () => {
+  const { renderSubjectRow } = await import("../src/blocks/queue.ts");
+  const html = renderSubjectRow({ id: "task-1", title: "Rebuild the box", status: "stopped", reason: "stopped: replaced by task-2" });
+  expect(html).toContain("stopped: replaced by task-2");
 });

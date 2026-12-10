@@ -44,13 +44,13 @@ export function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep
 
 export function renderCalloutBlock(block: CalloutBlock): string {
   const tone = esc(block.tone ?? "plain");
-  const lead = block.title && !block.text.toLowerCase().startsWith(block.title.toLowerCase()) ? `<strong>${esc(block.title)}.</strong> ` : "";
-  return `<div class="cc-callout tone-${tone}">${lead}${inline(block.text)}</div>`;
+  const lead = block.title && !block.text.toLowerCase().startsWith(block.title.toLowerCase()) ? `<strong>${esc(block.title)}</strong>` : "";
+  return `<div class="cc-callout tone-${tone}">${lead}<div class="cc-prose">${prose(block.text)}</div></div>`;
 }
 
 export function renderRiskBlock(block: RiskBlock): string {
   const tone = block.tone === "bad" ? "bad" : "warn";
-  return `<div class="cc-risk tone-${tone}"><span class="cc-risk-mark" aria-hidden="true">!</span><div><strong>${esc(block.title || "Risk to weigh")}</strong><p>${inline(block.text)}</p></div></div>`;
+  return `<div class="cc-risk tone-${tone}"><span class="cc-risk-mark" aria-hidden="true">!</span><div class="cc-risk-body"><strong>${esc(block.title || "Risk to weigh")}</strong><div class="cc-prose">${prose(block.text)}</div></div></div>`;
 }
 
 export function renderCompareBlock(block: CompareBlock): string {
