@@ -1,6 +1,6 @@
 {
   "name": "cc-ui",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "type": "module",
   "description": "Component vocabulary, framework-free renderer, and screenshot gate for dynamic agent pages",
   "exports": {
