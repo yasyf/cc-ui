@@ -143,7 +143,7 @@ export function renderPrCard(pr: PrRow): string {
 export function renderSubjectRow(item: SubjectRow): string {
   const tone = statusTone(item.status);
   const note =
-    tone === "bad" || tone === "warn" ? item.reason : tone === "working" ? item.progress : item.answer ? `Answered: ${item.answer}` : "";
+    item.reason || (tone === "working" ? item.progress : item.answer ? `Answered: ${item.answer}` : "");
   const href = safeHref(item.href ?? `#/item/${encodeURIComponent(item.id)}`);
   const titleHtml = href
     ? `<button type="button" class="cc-link cc-work-title" data-cc-open="${esc(href)}"><span class="cc-dot tone-${tone}"></span><span>${inline(item.title)}</span></button>`

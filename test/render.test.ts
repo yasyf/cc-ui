@@ -459,3 +459,9 @@ test("job run renders one-line verdict with raw tail in collapsed pre and hides 
   expect(html).toContain("ssh box-1 tmux attach -t job-1");
   expect(html).toContain("500");
 });
+
+test("a subject row shows its reason whatever its tone, so a stopped task says why", async () => {
+  const { renderSubjectRow } = await import("../src/blocks/queue.ts");
+  const html = renderSubjectRow({ id: "task-1", title: "Rebuild the box", status: "stopped", reason: "stopped: replaced by task-2" });
+  expect(html).toContain("stopped: replaced by task-2");
+});
