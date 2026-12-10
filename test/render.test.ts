@@ -684,3 +684,38 @@ test("tasks block labels every distinct day across a multi-day span and keeps no
   ]);
   expect(html).toContain(`title="Dec 9, ${clock(workStart)}–now (1h 4m)"`);
 });
+
+test("tasks block draws repeated axis tick labels as empty spans on short spans and keeps four distinct labels on longer spans", () => {
+  const shortStart = new Date(2026, 11, 9, 11, 59, 30).getTime();
+  const shortEnd = shortStart + 40_000;
+  const shortTasks: TaskRow[] = [
+    { id: "short-1", title: "Quick step", role: "Builder", state: "done", started: shortStart, finished: shortEnd },
+  ];
+  const shortHtml = renderTasksBlock({ kind: "tasks", scope: "ask:short" }, shortTasks, shortEnd);
+  const shortTicksBlock = shortHtml.match(/<div class="cc-axis-ticks">([\s\S]*?)<\/div>/)?.[1] ?? "";
+  const shortTicks = Array.from(shortTicksBlock.matchAll(/<span>([^<]*)<\/span>/g), (m) => m[1]!);
+
+  expect(shortTicks).toEqual([clock(shortStart), "", clock(shortEnd), ""]);
+  const nonEmpty = shortTicks.filter(Boolean);
+  for (let i = 1; i < nonEmpty.length; i++) {
+    expect(nonEmpty[i]).not.toBe(nonEmpty[i - 1]);
+  }
+
+  const longStart = new Date(2026, 11, 9, 11, 50, 0).getTime();
+  const longEnd = new Date(2026, 11, 9, 12, 0, 0).getTime();
+  const longTasks: TaskRow[] = [
+    { id: "long-1", title: "Longer step", role: "Builder", state: "done", started: longStart, finished: longEnd },
+  ];
+  const longHtml = renderTasksBlock({ kind: "tasks", scope: "ask:long" }, longTasks, longEnd);
+  const longTicksBlock = longHtml.match(/<div class="cc-axis-ticks">([\s\S]*?)<\/div>/)?.[1] ?? "";
+  const longTicks = Array.from(longTicksBlock.matchAll(/<span>([^<]*)<\/span>/g), (m) => m[1]!);
+  const longSpan = longEnd - longStart;
+
+  expect(longTicks).toEqual([
+    clock(longStart),
+    clock(longStart + longSpan * 0.333),
+    clock(longStart + longSpan * 0.666),
+    clock(longEnd),
+  ]);
+  expect(new Set(longTicks.filter(Boolean)).size).toBe(4);
+});
