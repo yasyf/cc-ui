@@ -17,6 +17,19 @@ function finishedAt(task: TaskRow): number | null {
   return toMs(task.finished) ?? toMs(task.started) ?? toMs(task.queued);
 }
 
+function dayKey(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function clockWithDay(ms: number): string {
+  const date = new Date(ms).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+  return `${date}, ${clock(ms)}`;
+}
+
 function renderRing(done: number, total: number): string {
   const r = 20;
   const c = 2 * Math.PI * r;
@@ -30,6 +43,7 @@ function renderTaskRow(
   axisSpan: number,
   nowMs: number,
   showRole: boolean,
+  multiDay: boolean,
 ): string {
   const tone = statusTone(task.state);
   const queuedMs = toMs(task.queued);
@@ -91,15 +105,18 @@ function renderTaskRow(
         .join("")}</ul></details>`
     : "";
 
+  const fmt = (ms: number) => (multiDay ? clockWithDay(ms) : clock(ms));
   const timeRange =
     startedMs != null
       ? finishedMs != null
-        ? `${clock(startedMs)}–${clock(finishedMs)}`
+        ? multiDay && dayKey(startedMs) === dayKey(finishedMs)
+          ? `${clockWithDay(startedMs)}–${clock(finishedMs)}`
+          : `${fmt(startedMs)}–${fmt(finishedMs)}`
         : finishedRow
-          ? clock(startedMs)
-          : `${clock(startedMs)}–now`
+          ? fmt(startedMs)
+          : `${fmt(startedMs)}–now`
       : !finishedRow && queuedMs != null
-        ? `queued ${clock(queuedMs)}`
+        ? `queued ${fmt(queuedMs)}`
         : "";
   const barTitle = timeRange && durLabel ? `${timeRange} (${durLabel})` : timeRange || durLabel;
 
@@ -159,9 +176,24 @@ export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: num
   const axisSpan = Math.max(60_000, rawEnd - axisStart);
   const axisEnd = axisStart + axisSpan;
 
+  const multiDay = dayKey(axisStart) !== dayKey(axisEnd);
+  let lastTickDay: string | null = null;
   const ticks = [0, 0.333, 0.666, 1].map((frac, i) => {
     const at = axisStart + axisSpan * frac;
-    const label = i === 3 && working > 0 && Math.abs(axisEnd - nowMs) < 5_000 ? "now" : clock(at);
+    let label: string;
+    if (i === 3 && working > 0 && Math.abs(axisEnd - nowMs) < 5_000) {
+      label = "now";
+    } else if (multiDay) {
+      const day = dayKey(at);
+      if (day !== lastTickDay) {
+        lastTickDay = day;
+        label = clockWithDay(at);
+      } else {
+        label = clock(at);
+      }
+    } else {
+      label = clock(at);
+    }
     return `<span>${esc(label)}</span>`;
   });
 
@@ -194,12 +226,12 @@ export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: num
           const members = tasks.filter((t) => t.role === role);
           const laneDone = members.filter((t) => statusTone(t.state) === "good").length;
           const laneTotal = members.filter((t) => !isStopped(t.state)).length;
-          const rows = members.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, false)).join("");
+          const rows = members.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, false, multiDay)).join("");
           return `<div class="cc-swimlane" data-key="lane-${esc(role)}"><div class="cc-swimlane-head"><strong>${esc(role)}</strong><span>${laneDone}/${laneTotal} done</span></div>${rows}</div>`;
         })
         .join("");
     } else {
-      body = tasks.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true)).join("");
+      body = tasks.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true, multiDay)).join("");
     }
   } else {
     const liveTasks: TaskRow[] = [];
@@ -220,13 +252,13 @@ export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: num
             const laneTotal = members.filter((t) => !isStopped(t.state)).length;
             const rows = liveTasks
               .filter((t) => t.role === role)
-              .map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, false))
+              .map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, false, multiDay))
               .join("");
             return `<div class="cc-swimlane" data-key="lane-${esc(role)}"><div class="cc-swimlane-head"><strong>${esc(role)}</strong><span>${laneDone}/${laneTotal} done</span></div>${rows}</div>`;
           })
           .join("");
       } else {
-        liveHtml = liveTasks.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true)).join("");
+        liveHtml = liveTasks.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true, multiDay)).join("");
       }
     }
 
@@ -247,12 +279,12 @@ export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: num
         .map((x) => x.task);
       const recentRows = sortedFinished
         .slice(0, VISIBLE_FINISHED)
-        .map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true))
+        .map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true, multiDay))
         .join("");
       const folded = sortedFinished.slice(VISIBLE_FINISHED);
       const foldedHtml = folded.length
         ? `<details class="cc-tasks-more" data-key="tasks-finished"><summary>${folded.length} more finished</summary><div class="cc-tasks-more-rows">${folded
-            .map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true))
+            .map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true, multiDay))
             .join("")}</div></details>`
         : "";
       const finishedHead = liveTasks.length

@@ -446,7 +446,7 @@ svg { display: block; flex-shrink: 0; }
   letter-spacing: 0.06em;
   color: var(--cc-muted);
 }
-.cc-axis-ticks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.cc-axis-ticks { display: flex; justify-content: space-between; gap: 8px; min-width: 0; font-variant-numeric: tabular-nums; text-transform: none; letter-spacing: 0; font-weight: 500; }
 .cc-col-right { text-align: right; }
 .cc-tasks-body { display: grid; gap: 4px; min-width: 0; }
 .cc-swimlane { display: grid; gap: 2px; margin-bottom: 8px; }

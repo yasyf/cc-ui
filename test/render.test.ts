@@ -9,6 +9,7 @@ import { renderDiffBlock, renderRunBlock, stepNarration } from "../src/blocks/ac
 import { renderPageHtml, resolveRows } from "../src/blocks/index.ts";
 import { renderCalloutBlock, renderRiskBlock } from "../src/blocks/narrative.ts";
 import { renderTasksBlock } from "../src/blocks/tasks.ts";
+import { clock } from "../src/lib/dom.ts";
 import type { ArchDoc, PageDoc, TaskRow } from "../src/types.ts";
 import shop from "./fixtures/arch-shop.json";
 
@@ -577,4 +578,86 @@ test("tasks block leaves duration empty on finished rows without start and end a
 
   expect(rowOf("queued-live")).toContain('<span class="cc-task-dur">queued</span>');
   expect(rowOf("queued-live")).toContain('<div class="cc-task-cost"></div>');
+});
+
+test("tasks block keeps same-day axis ticks and bar tooltips as times only", () => {
+  const start = new Date(2026, 11, 9, 9, 0).getTime();
+  const mid = new Date(2026, 11, 9, 11, 0).getTime();
+  const end = new Date(2026, 11, 9, 15, 0).getTime();
+  const tasks: TaskRow[] = [
+    { id: "s1", title: "Morning run", role: "Builder", state: "done", started: start, finished: mid },
+    { id: "s2", title: "Afternoon run", role: "Builder", state: "done", started: mid, finished: end },
+  ];
+  const html = renderTasksBlock({ kind: "tasks", scope: "ask:same-day" }, tasks, end);
+  const ticksBlock = html.match(/<div class="cc-axis-ticks">([\s\S]*?)<\/div>/)?.[1] ?? "";
+  const ticks = Array.from(ticksBlock.matchAll(/<span>([^<]+)<\/span>/g), (m) => m[1]!);
+  const span = end - start;
+
+  expect(ticks).toEqual([
+    clock(start),
+    clock(start + span * 0.333),
+    clock(start + span * 0.666),
+    clock(end),
+  ]);
+  for (const tick of ticks) {
+    expect(tick).not.toContain("Dec");
+  }
+  expect(html).toContain(`title="${clock(start)}–${clock(mid)} (2h)"`);
+  expect(html).not.toContain("Dec 9");
+});
+
+test("tasks block names the day on first tick of each day and in bar tooltips when span crosses midnight", () => {
+  const start = new Date(2026, 11, 9, 14, 56).getTime();
+  const d1End = new Date(2026, 11, 9, 15, 26).getTime();
+  const crossStart = new Date(2026, 11, 9, 23, 50).getTime();
+  const crossEnd = new Date(2026, 11, 10, 0, 15).getTime();
+  const startOnly = new Date(2026, 11, 10, 8, 0).getTime();
+  const queuedAt = new Date(2026, 11, 10, 9, 0).getTime();
+  const end = new Date(2026, 11, 10, 9, 36).getTime();
+  const tasks: TaskRow[] = [
+    { id: "same-day-bar", title: "Dec 9 job", role: "Builder", state: "done", started: start, finished: d1End },
+    { id: "midnight-bar", title: "Overnight job", role: "Builder", state: "done", started: crossStart, finished: crossEnd },
+    { id: "start-only", title: "Started only", role: "Builder", state: "done", started: startOnly },
+    { id: "queued-next", title: "Queued next day", role: "Builder", state: "queued", queued: queuedAt },
+    { id: "last-done", title: "Final job", role: "Builder", state: "done", started: queuedAt, finished: end },
+  ];
+  const html = renderTasksBlock({ kind: "tasks", scope: "lane:overnight" }, tasks, end);
+  const ticksBlock = html.match(/<div class="cc-axis-ticks">([\s\S]*?)<\/div>/)?.[1] ?? "";
+  const ticks = Array.from(ticksBlock.matchAll(/<span>([^<]+)<\/span>/g), (m) => m[1]!);
+  const span = end - start;
+
+  expect(ticks).toEqual([
+    `Dec 9, ${clock(start)}`,
+    clock(start + span * 0.333),
+    `Dec 10, ${clock(start + span * 0.666)}`,
+    clock(end),
+  ]);
+
+  expect(html).toContain(`title="Dec 9, ${clock(start)}–${clock(d1End)} (30m)"`);
+  expect(html).toContain(`title="Dec 9, ${clock(crossStart)}–Dec 10, ${clock(crossEnd)} (25m)"`);
+  expect(html).toContain(`title="Dec 10, ${clock(startOnly)}"`);
+  expect(html).toContain(`title="queued Dec 10, ${clock(queuedAt)} (queued)"`);
+});
+
+test("tasks block labels every distinct day across a multi-day span and keeps now for live work", () => {
+  const start = new Date(2026, 11, 2, 23, 33).getTime();
+  const firstEnd = new Date(2026, 11, 3, 0, 33).getTime();
+  const workStart = new Date(2026, 11, 9, 18, 0).getTime();
+  const now = new Date(2026, 11, 9, 19, 4).getTime();
+  const tasks: TaskRow[] = [
+    { id: "early", title: "Early task", role: "Operator", state: "done", started: start, finished: firstEnd },
+    { id: "live", title: "Live task", role: "Builder", state: "working", started: workStart },
+  ];
+  const html = renderTasksBlock({ kind: "tasks", scope: "lane:week" }, tasks, now);
+  const ticksBlock = html.match(/<div class="cc-axis-ticks">([\s\S]*?)<\/div>/)?.[1] ?? "";
+  const ticks = Array.from(ticksBlock.matchAll(/<span>([^<]+)<\/span>/g), (m) => m[1]!);
+  const span = now - start;
+
+  expect(ticks).toEqual([
+    `Dec 2, ${clock(start)}`,
+    `Dec 5, ${clock(start + span * 0.333)}`,
+    `Dec 7, ${clock(start + span * 0.666)}`,
+    "now",
+  ]);
+  expect(html).toContain(`title="Dec 9, ${clock(workStart)}–now (1h 4m)"`);
 });

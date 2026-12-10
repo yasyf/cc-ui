@@ -1603,4 +1603,66 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "multi-day tasks timeline shows day-labeled axis ticks and tooltips without horizontal overflow",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const start = new Date(2026, 11, 2, 23, 33).getTime();
+      const firstEnd = new Date(2026, 11, 3, 0, 33).getTime();
+      const workStart = new Date(2026, 11, 9, 18, 0).getTime();
+      const now = new Date(2026, 11, 9, 19, 4).getTime();
+      const tasksDoc: PageDoc = {
+        title: "Multi-day Tasks Test",
+        blocks: [{ kind: "tasks", title: "Lane tasks", scope: "lane:multiday" }],
+      };
+      const tasks = [
+        { id: "early", title: "Early task", role: "Operator", state: "done", started: start, finished: firstEnd, dollars: 1.5 },
+        { id: "live", title: "Live task", role: "Builder", state: "working", started: workStart, dollars: 0.75 },
+      ];
+
+      await page.evaluate(
+        ({ doc, tasks, now }) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown; rows: unknown; now: number };
+          el.now = now;
+          el.rows = { "lane:multiday": { tasks } };
+          el.doc = doc;
+        },
+        { doc: tasksDoc, tasks, now },
+      );
+
+      const desktop = await page.evaluate(() => {
+        const root = document.querySelector("cc-page")!.shadowRoot!;
+        const ticks = Array.from(root.querySelectorAll(".cc-axis-ticks > span")).map((n) => n.textContent ?? "");
+        const liveTitle = root.querySelector('[data-key="task-live"] .cc-task-bar-col')?.getAttribute("title") ?? "";
+        const axis = root.querySelector<HTMLElement>(".cc-axis-ticks")!;
+        return {
+          ticks,
+          liveTitle,
+          axisOverflow: axis.scrollWidth > axis.clientWidth + 1,
+          overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        };
+      });
+
+      expect(desktop.ticks).toHaveLength(4);
+      expect(desktop.ticks[0]).toMatch(/^Dec 2, /);
+      expect(desktop.ticks[1]).toMatch(/^Dec 5, /);
+      expect(desktop.ticks[2]).toMatch(/^Dec 7, /);
+      expect(desktop.ticks[3]).toBe("now");
+      expect(desktop.liveTitle).toMatch(/^Dec 9, /);
+      expect(desktop.liveTitle).toContain("–now");
+      expect(desktop.axisOverflow).toBe(false);
+      expect(desktop.overflow).toBe(false);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      expect(mobileOverflow).toBe(false);
+      await context.close();
+    },
+    20_000,
+  );
 });
