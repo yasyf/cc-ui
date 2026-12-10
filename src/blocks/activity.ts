@@ -425,7 +425,7 @@ export function renderRunBlock(
     }
     const countPill =
       stepCount != null && (steps != null || stepCount > 0)
-        ? ` <span class="cc-pill">${counted(stepCount, "call")}</span>`
+        ? ` <span class="cc-pill">${loaded?.next != null ? `First ${counted(stepCount, "call")}` : counted(stepCount, "call")}</span>`
         : "";
     stepsHtml = `<section class="cc-run-section" data-run-section="steps"><details class="cc-fold-inline cc-run-transcript" data-key="steps-${esc(run.id)}" data-cc-steps-run="${esc(run.id)}" data-cc-steps-loaded="${stepsLoadedAttr}"${isLive ? ' data-cc-steps-live="1"' : ""}><summary>What it did${countPill}</summary>${stepBody}</details></section>`;
   }
