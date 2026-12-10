@@ -8,7 +8,8 @@ import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } fro
 import { renderDiffBlock, renderRunBlock, stepNarration } from "../src/blocks/activity.ts";
 import { renderPageHtml, resolveRows } from "../src/blocks/index.ts";
 import { renderCalloutBlock, renderRiskBlock } from "../src/blocks/narrative.ts";
-import type { ArchDoc, PageDoc } from "../src/types.ts";
+import { renderTasksBlock } from "../src/blocks/tasks.ts";
+import type { ArchDoc, PageDoc, TaskRow } from "../src/types.ts";
 import shop from "./fixtures/arch-shop.json";
 
 describe("render gate at 1280px and 390px", () => {
@@ -464,4 +465,116 @@ test("a subject row shows its reason whatever its tone, so a stopped task says w
   const { renderSubjectRow } = await import("../src/blocks/queue.ts");
   const html = renderSubjectRow({ id: "task-1", title: "Rebuild the box", status: "stopped", reason: "stopped: replaced by task-2" });
   expect(html).toContain("stopped: replaced by task-2");
+});
+
+test("tasks block excludes stopped tasks from ring and swimlane totals and shows stopped count in stats", () => {
+  const tasks: TaskRow[] = [
+    { id: "t1", title: "Done one", role: "Builder", state: "done", started: DEMO_NOW - 120_000, finished: DEMO_NOW - 60_000, dollars: 1.5 },
+    { id: "t2", title: "Stopped one", role: "Builder", state: "stopped", reason: "replaced" },
+    { id: "t3", title: "Working one", role: "Builder", state: "working", started: DEMO_NOW - 30_000 },
+    { id: "t4", title: "Merged one", role: "Operator", state: "merged", started: DEMO_NOW - 180_000, finished: DEMO_NOW - 120_000 },
+    { id: "t5", title: "Stopped two", role: "Operator", state: "stopped" },
+  ];
+  const html = renderTasksBlock({ kind: "tasks", scope: "lane:test" }, tasks, DEMO_NOW);
+  expect(html).toContain('aria-label="2 of 3 tasks done"');
+  expect(html).toContain("<figcaption><strong>2</strong><span>/3</span></figcaption>");
+  expect(html).toContain('<span class="cc-stat tone-plain"><strong>2</strong><small>stopped</small></span>');
+  expect(html).toContain('data-key="lane-Builder"><div class="cc-swimlane-head"><strong>Builder</strong><span>1/2 done</span></div>');
+  expect(html).toContain('data-key="lane-Operator"><div class="cc-swimlane-head"><strong>Operator</strong><span>1/1 done</span></div>');
+  expect(html).not.toContain('data-key="tasks-finished"');
+});
+
+test("tasks block with 8 or fewer finished rows keeps all rows visible without folding", () => {
+  const tasks: TaskRow[] = Array.from({ length: 8 }, (_, i) => ({
+    id: `t-${i + 1}`,
+    title: `Task ${i + 1}`,
+    role: i < 4 ? "Operator" : "Builder",
+    state: "done",
+    started: DEMO_NOW - (20 - i) * 60_000,
+    finished: DEMO_NOW - (10 - i) * 60_000,
+  }));
+  const html = renderTasksBlock({ kind: "tasks", scope: "ask:small" }, tasks, DEMO_NOW);
+  expect(html).not.toContain('data-key="tasks-finished"');
+  expect(html).not.toContain("more finished");
+  expect(html).toContain('data-key="lane-Operator"');
+  expect(html).toContain('data-key="lane-Builder"');
+  for (let i = 1; i <= 8; i++) {
+    expect(html).toContain(`data-key="task-t-${i}"`);
+  }
+});
+
+test("tasks block with more than 8 rows puts live rows first in swimlanes and folds older finished rows", () => {
+  const tasks: TaskRow[] = [
+    { id: "d-old", title: "Oldest done", role: "Operator", state: "done", started: DEMO_NOW - 60 * 60_000, finished: DEMO_NOW - 50 * 60_000 },
+    { id: "s-mid", title: "Stopped mid", role: "Operator", state: "stopped", finished: DEMO_NOW - 40 * 60_000 },
+    { id: "d-3", title: "Third recent", role: "Builder", state: "done", started: DEMO_NOW - 35 * 60_000, finished: DEMO_NOW - 30 * 60_000 },
+    { id: "d-2", title: "Second recent", role: "Reviewer", state: "done", started: DEMO_NOW - 25 * 60_000, finished: DEMO_NOW - 20 * 60_000 },
+    { id: "d-1", title: "Most recent", role: "Operator", state: "done", started: DEMO_NOW - 15 * 60_000, finished: DEMO_NOW - 10 * 60_000 },
+    { id: "live-work", title: "Working task", role: "Builder", state: "working", started: DEMO_NOW - 5 * 60_000 },
+    { id: "live-held", title: "Held task", role: "Builder", state: "held", started: DEMO_NOW - 8 * 60_000 },
+    { id: "live-fail", title: "Failed task", role: "Operator", state: "failed", started: DEMO_NOW - 12 * 60_000, finished: DEMO_NOW - 11 * 60_000 },
+    { id: "live-queue", title: "Queued task", role: "Operator", state: "queued", queued: DEMO_NOW - 2 * 60_000 },
+  ];
+  const html = renderTasksBlock({ kind: "tasks", scope: "lane:big" }, tasks, DEMO_NOW);
+  expect(html).toContain('aria-label="4 of 8 tasks done"');
+  expect(html).toContain('<span class="cc-stat tone-plain"><strong>1</strong><small>stopped</small></span>');
+  expect(html).toContain('data-key="lane-Operator"><div class="cc-swimlane-head"><strong>Operator</strong><span>2/4 done</span></div>');
+  expect(html).toContain('data-key="lane-Builder"><div class="cc-swimlane-head"><strong>Builder</strong><span>1/3 done</span></div>');
+  expect(html).not.toContain('data-key="lane-Reviewer"');
+
+  const detailsIdx = html.indexOf('<details class="cc-tasks-more" data-key="tasks-finished">');
+  expect(detailsIdx).toBeGreaterThan(-1);
+  expect(html).not.toContain('data-key="tasks-finished" open');
+  expect(html).toContain("<summary>2 more finished</summary>");
+
+  const beforeDetails = html.slice(0, detailsIdx);
+  const insideDetails = html.slice(detailsIdx);
+  for (const id of ["live-work", "live-held", "live-fail", "live-queue", "d-1", "d-2", "d-3"]) {
+    expect(beforeDetails).toContain(`data-key="task-${id}"`);
+  }
+  expect(beforeDetails.indexOf('data-key="task-live-queue"')).toBeLessThan(beforeDetails.indexOf('data-key="task-d-1"'));
+  expect(beforeDetails.indexOf('data-key="task-d-1"')).toBeLessThan(beforeDetails.indexOf('data-key="task-d-2"'));
+  expect(beforeDetails.indexOf('data-key="task-d-2"')).toBeLessThan(beforeDetails.indexOf('data-key="task-d-3"'));
+  expect(insideDetails).toContain('data-key="task-s-mid"');
+  expect(insideDetails).toContain('data-key="task-d-old"');
+});
+
+test("tasks block leaves duration empty on finished rows without start and end and omits zero or missing cost", () => {
+  const tasks: TaskRow[] = [
+    { id: "done-timed", title: "Done timed", role: "Builder", state: "done", started: DEMO_NOW - 120_000, finished: DEMO_NOW, dollars: 1.25 },
+    { id: "done-notime", title: "Done no time", role: "Builder", state: "done", queued: DEMO_NOW - 60_000, dollars: 0 },
+    { id: "done-startonly", title: "Done start only", role: "Builder", state: "done", started: DEMO_NOW - 60_000 },
+    { id: "stopped-timed", title: "Stopped timed", role: "Builder", state: "stopped", started: DEMO_NOW - 90_000, finished: DEMO_NOW - 30_000, dollars: 0 },
+    { id: "stopped-notime", title: "Stopped no time", role: "Builder", state: "stopped", queued: DEMO_NOW - 60_000 },
+    { id: "queued-live", title: "Queued live", role: "Builder", state: "queued", queued: DEMO_NOW - 30_000 },
+  ];
+  const html = renderTasksBlock({ kind: "tasks", scope: "ask:meta" }, tasks, DEMO_NOW);
+  const rowOf = (id: string) => {
+    const start = html.indexOf(`data-key="task-${id}"`);
+    const next = html.indexOf('data-key="task-', start + 1);
+    return next === -1 ? html.slice(start) : html.slice(start, next);
+  };
+
+  expect(rowOf("done-timed")).toContain('<span class="cc-task-dur">2m</span>');
+  expect(rowOf("done-timed")).toContain('<div class="cc-task-cost">$1.25</div>');
+
+  expect(rowOf("done-notime")).toContain('<span class="cc-task-dur"></span>');
+  expect(rowOf("done-notime")).not.toContain("queued");
+  expect(rowOf("done-notime")).toContain('<div class="cc-task-cost"></div>');
+  expect(rowOf("done-notime")).not.toContain("$0.00");
+  expect(rowOf("done-notime")).not.toContain("cc-task-mobile-meta");
+
+  expect(rowOf("done-startonly")).toContain('<span class="cc-task-dur"></span>');
+  expect(rowOf("done-startonly")).toContain('<div class="cc-task-cost"></div>');
+
+  expect(rowOf("stopped-timed")).toContain('<span class="cc-task-dur">1m</span>');
+  expect(rowOf("stopped-timed")).toContain('<div class="cc-task-cost"></div>');
+  expect(rowOf("stopped-timed")).not.toContain("$0.00");
+
+  expect(rowOf("stopped-notime")).toContain('<span class="cc-task-dur"></span>');
+  expect(rowOf("stopped-notime")).not.toContain("queued");
+  expect(rowOf("stopped-notime")).toContain('<div class="cc-task-cost"></div>');
+
+  expect(rowOf("queued-live")).toContain('<span class="cc-task-dur">queued</span>');
+  expect(rowOf("queued-live")).toContain('<div class="cc-task-cost"></div>');
 });

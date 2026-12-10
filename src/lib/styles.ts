@@ -431,6 +431,7 @@ svg { display: block; flex-shrink: 0; }
 .cc-stat.tone-working strong { color: var(--cc-working); }
 .cc-stat.tone-warn strong { color: var(--cc-warn); }
 .cc-stat.tone-bad strong { color: var(--cc-bad); }
+.cc-stat.tone-plain strong { color: var(--cc-muted); }
 
 .cc-tasks-axis-head {
   display: grid;
@@ -460,6 +461,34 @@ svg { display: block; flex-shrink: 0; }
   color: var(--cc-muted);
 }
 .cc-swimlane-head strong { color: var(--cc-ink); font-weight: 600; }
+.cc-tasks-finished { display: grid; gap: 2px; min-width: 0; }
+.cc-tasks-finished-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--cc-panel);
+  font-size: 11.5px;
+  color: var(--cc-muted);
+}
+.cc-tasks-finished-head strong { color: var(--cc-ink); font-weight: 600; }
+.cc-tasks-more { margin-top: 4px; border-top: 1px solid var(--cc-line); padding-top: 6px; min-width: 0; }
+.cc-tasks-more > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  padding: 4px 4px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--cc-muted);
+}
+.cc-tasks-more > summary::-webkit-details-marker { display: none; }
+.cc-tasks-more > summary::before { content: "▸"; color: var(--cc-muted); font-size: 11px; }
+.cc-tasks-more[open] > summary::before { content: "▾"; }
+.cc-tasks-more > summary:hover { color: var(--cc-ink); }
+.cc-tasks-more-rows { display: grid; gap: 2px; min-width: 0; }
 .cc-task-row {
   display: grid;
   grid-template-columns: minmax(180px, 1.35fr) minmax(200px, 1.8fr) 78px minmax(130px, 0.9fr);

@@ -137,6 +137,106 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
+    "tasks block with more than 8 rows folds older finished tasks and keeps the fold open across live redraws",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const tasksDoc: PageDoc = {
+        title: "Folded Tasks Test",
+        blocks: [{ kind: "tasks", title: "Lane tasks", scope: "lane:folded" }],
+      };
+
+      const baseTasks = [
+        { id: "d1", title: "Done 1", role: "Operator", state: "done", started: DEMO_NOW - 60 * 60_000, finished: DEMO_NOW - 50 * 60_000, dollars: 0 },
+        { id: "d2", title: "Done 2", role: "Operator", state: "done", started: DEMO_NOW - 50 * 60_000, finished: DEMO_NOW - 40 * 60_000, dollars: 1.2 },
+        { id: "s1", title: "Stopped 1", role: "Operator", state: "stopped", finished: DEMO_NOW - 35 * 60_000 },
+        { id: "d3", title: "Done 3", role: "Builder", state: "done", started: DEMO_NOW - 30 * 60_000, finished: DEMO_NOW - 20 * 60_000 },
+        { id: "d4", title: "Done 4", role: "Builder", state: "done", started: DEMO_NOW - 20 * 60_000, finished: DEMO_NOW - 10 * 60_000 },
+        { id: "d5", title: "Done 5", role: "Reviewer", state: "done", started: DEMO_NOW - 10 * 60_000, finished: DEMO_NOW - 5 * 60_000 },
+        { id: "w1", title: "Working 1", role: "Builder", state: "working", started: DEMO_NOW - 4 * 60_000, dollars: 0.5 },
+        { id: "w2", title: "Working 2", role: "Operator", state: "working", started: DEMO_NOW - 3 * 60_000 },
+        { id: "q1", title: "Queued 1", role: "Operator", state: "queued", queued: DEMO_NOW - 2 * 60_000 },
+      ];
+
+      await page.evaluate(
+        ({ doc, tasks, now }) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown; rows: unknown; now: number };
+          el.now = now;
+          el.rows = { "lane:folded": { tasks } };
+          el.doc = doc;
+        },
+        { doc: tasksDoc, tasks: baseTasks, now: DEMO_NOW },
+      );
+
+      const before = await page.evaluate(() => {
+        const root = document.querySelector("cc-page")!.shadowRoot!;
+        const fold = root.querySelector<HTMLDetailsElement>('details[data-key="tasks-finished"]')!;
+        const wasOpen = fold.open;
+        const summary = fold.querySelector("summary")!.textContent;
+        fold.open = true;
+        return {
+          ringText: root.querySelector(".cc-ring figcaption")!.textContent,
+          wasOpen,
+          summary,
+          foldedCount: fold.querySelectorAll(".cc-task-row").length,
+          swimlanes: root.querySelectorAll(".cc-swimlane").length,
+        };
+      });
+
+      expect(before.ringText).toBe("5/8");
+      expect(before.wasOpen).toBe(false);
+      expect(before.summary).toBe("3 more finished");
+      expect(before.foldedCount).toBe(3);
+      expect(before.swimlanes).toBe(2);
+
+      const nextTasks = baseTasks.map((t) =>
+        t.id === "w1" ? { ...t, state: "done", finished: DEMO_NOW + 60_000 } : t,
+      );
+
+      await page.evaluate(
+        ({ tasks, now }) => {
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            now: number;
+            updateRows: (scope: string, patch: unknown) => void;
+          };
+          el.now = now;
+          el.updateRows("lane:folded", { tasks });
+        },
+        { tasks: nextTasks, now: DEMO_NOW + 60_000 },
+      );
+
+      const after = await page.evaluate(() => {
+        const root = document.querySelector("cc-page")!.shadowRoot!;
+        const fold = root.querySelector<HTMLDetailsElement>('details[data-key="tasks-finished"]')!;
+        return {
+          ringText: root.querySelector(".cc-ring figcaption")!.textContent,
+          stillOpen: fold.open,
+          summary: fold.querySelector("summary")!.textContent,
+          foldedCount: fold.querySelectorAll(".cc-task-row").length,
+          swimlanes: root.querySelectorAll(".cc-swimlane").length,
+          overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        };
+      });
+
+      expect(after.ringText).toBe("6/8");
+      expect(after.stillOpen).toBe(true);
+      expect(after.summary).toBe("4 more finished");
+      expect(after.foldedCount).toBe(4);
+      expect(after.swimlanes).toBe(1);
+      expect(after.overflow).toBe(false);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      expect(mobileOverflow).toBe(false);
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
     "emits DOM events for taps, ask input, open routes, and lazy run steps",
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });

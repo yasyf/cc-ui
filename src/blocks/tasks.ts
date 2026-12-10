@@ -1,6 +1,22 @@
 import type { TaskRow, TasksBlock } from "../types.ts";
 import { clock, counted, duration, esc, money, safeHref, statusTone, toMs } from "../lib/dom.ts";
 
+const FOLD_THRESHOLD = 8;
+const VISIBLE_FINISHED = 3;
+
+function isStopped(state: string): boolean {
+  const s = state.toLowerCase();
+  return s === "stopped" || s === "cancelled" || s === "canceled";
+}
+
+function isFinished(state: string): boolean {
+  return statusTone(state) === "good" || isStopped(state);
+}
+
+function finishedAt(task: TaskRow): number | null {
+  return toMs(task.finished) ?? toMs(task.started) ?? toMs(task.queued);
+}
+
 function renderRing(done: number, total: number): string {
   const r = 20;
   const c = 2 * Math.PI * r;
@@ -19,8 +35,9 @@ function renderTaskRow(
   const queuedMs = toMs(task.queued);
   const startedMs = toMs(task.started);
   const finishedMs = toMs(task.finished);
-  const isWorking = task.state.toLowerCase() === "working" || task.state.toLowerCase() === "running";
-  const barStart = startedMs ?? queuedMs ?? axisStart;
+  const isWorking = tone === "working";
+  const finishedRow = isFinished(task.state);
+  const barStart = startedMs ?? (finishedRow ? (finishedMs ?? queuedMs ?? axisStart) : (queuedMs ?? axisStart));
   const barEnd = finishedMs ?? (isWorking ? nowMs : startedMs ?? barStart);
   const clampedStart = Math.max(axisStart, Math.min(axisStart + axisSpan, barStart));
   const clampedEnd = Math.max(clampedStart, Math.min(axisStart + axisSpan, barEnd));
@@ -28,7 +45,13 @@ function renderTaskRow(
   const leftPct = ((clampedStart - axisStart) / axisSpan) * 100;
   const widthPct = Math.max(2, ((clampedEnd - clampedStart) / axisSpan) * 100);
   const durMs = Math.max(0, barEnd - barStart);
-  const durLabel = startedMs != null ? duration(durMs) : "queued";
+  const durLabel = finishedRow
+    ? startedMs != null && finishedMs != null
+      ? duration(Math.max(0, finishedMs - startedMs))
+      : ""
+    : startedMs != null
+      ? duration(durMs)
+      : "queued";
 
   let queueSeg = "";
   if (queuedMs != null && startedMs != null && startedMs > queuedMs) {
@@ -44,7 +67,9 @@ function renderTaskRow(
     : `<span class="cc-task-title">${esc(task.title)}</span>`;
 
   const roleHtml = showRole ? `<span class="cc-task-role">${esc(task.role)}</span>` : "";
-  const costHtml = task.dollars != null ? money(task.dollars) : "—";
+  const costHtml = task.dollars != null && task.dollars > 0 ? money(task.dollars) : "";
+  const mobileMeta = [durLabel, costHtml].filter(Boolean).join(" · ");
+  const mobileMetaHtml = mobileMeta ? `<span class="cc-task-mobile-meta">${esc(mobileMeta)}</span>` : "";
 
   let recordHtml = '<span class="cc-muted">—</span>';
   if (task.record) {
@@ -68,10 +93,15 @@ function renderTaskRow(
 
   const timeRange =
     startedMs != null
-      ? `${clock(startedMs)}–${finishedMs != null ? clock(finishedMs) : "now"}`
-      : queuedMs != null
+      ? finishedMs != null
+        ? `${clock(startedMs)}–${clock(finishedMs)}`
+        : finishedRow
+          ? clock(startedMs)
+          : `${clock(startedMs)}–now`
+      : !finishedRow && queuedMs != null
         ? `queued ${clock(queuedMs)}`
         : "";
+  const barTitle = timeRange && durLabel ? `${timeRange} (${durLabel})` : timeRange || durLabel;
 
   return `<div class="cc-task-row" data-key="task-${esc(task.id)}" data-state="${esc(task.state)}">
     <div class="cc-task-main">
@@ -82,12 +112,12 @@ function renderTaskRow(
       <div class="cc-task-sub">
         ${roleHtml}
         <span class="cc-state-pill tone-${tone}">${esc(task.state)}</span>
-        <span class="cc-task-mobile-meta">${esc(durLabel)} · ${esc(costHtml)}</span>
+        ${mobileMetaHtml}
       </div>
       ${noteHtml}
       ${attemptsHtml}
     </div>
-    <div class="cc-task-bar-col" title="${esc(`${timeRange} (${durLabel})`)}">
+    <div class="cc-task-bar-col"${barTitle ? ` title="${esc(barTitle)}"` : ""}>
       <div class="cc-task-track">
         ${queueSeg}
         <span class="cc-task-bar tone-${tone}${isWorking ? " live" : ""}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%"></span>
@@ -108,6 +138,8 @@ export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: num
   const working = tasks.filter((t) => statusTone(t.state) === "working").length;
   const held = tasks.filter((t) => statusTone(t.state) === "warn").length;
   const failed = tasks.filter((t) => statusTone(t.state) === "bad").length;
+  const stopped = tasks.filter((t) => isStopped(t.state)).length;
+  const ringTotal = tasks.length - stopped;
   const totalDollars = tasks.reduce((sum, t) => sum + (t.dollars ?? 0), 0);
 
   const starts: number[] = [];
@@ -139,6 +171,7 @@ export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: num
     working ? `<span class="cc-stat tone-working"><strong>${working}</strong><small>working</small></span>` : "",
     held ? `<span class="cc-stat tone-warn"><strong>${held}</strong><small>held</small></span>` : "",
     failed ? `<span class="cc-stat tone-bad"><strong>${failed}</strong><small>failed</small></span>` : "",
+    stopped ? `<span class="cc-stat tone-plain"><strong>${stopped}</strong><small>stopped</small></span>` : "",
   ]
     .filter(Boolean)
     .join("");
@@ -154,21 +187,90 @@ export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: num
   </div>`;
 
   let body: string;
-  if (useLanes) {
-    body = roles
-      .map((role) => {
-        const members = tasks.filter((t) => t.role === role);
-        const laneDone = members.filter((t) => statusTone(t.state) === "good").length;
-        const rows = members.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, false)).join("");
-        return `<div class="cc-swimlane" data-key="lane-${esc(role)}"><div class="cc-swimlane-head"><strong>${esc(role)}</strong><span>${laneDone}/${members.length} done</span></div>${rows}</div>`;
-      })
-      .join("");
+  if (tasks.length <= FOLD_THRESHOLD) {
+    if (useLanes) {
+      body = roles
+        .map((role) => {
+          const members = tasks.filter((t) => t.role === role);
+          const laneDone = members.filter((t) => statusTone(t.state) === "good").length;
+          const laneTotal = members.filter((t) => !isStopped(t.state)).length;
+          const rows = members.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, false)).join("");
+          return `<div class="cc-swimlane" data-key="lane-${esc(role)}"><div class="cc-swimlane-head"><strong>${esc(role)}</strong><span>${laneDone}/${laneTotal} done</span></div>${rows}</div>`;
+        })
+        .join("");
+    } else {
+      body = tasks.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true)).join("");
+    }
   } else {
-    body = tasks.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true)).join("");
+    const liveTasks: TaskRow[] = [];
+    const finishedTasks: TaskRow[] = [];
+    for (const t of tasks) {
+      if (isFinished(t.state)) finishedTasks.push(t);
+      else liveTasks.push(t);
+    }
+
+    let liveHtml = "";
+    if (liveTasks.length) {
+      if (useLanes) {
+        liveHtml = roles
+          .filter((role) => liveTasks.some((t) => t.role === role))
+          .map((role) => {
+            const members = tasks.filter((t) => t.role === role);
+            const laneDone = members.filter((t) => statusTone(t.state) === "good").length;
+            const laneTotal = members.filter((t) => !isStopped(t.state)).length;
+            const rows = liveTasks
+              .filter((t) => t.role === role)
+              .map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, false))
+              .join("");
+            return `<div class="cc-swimlane" data-key="lane-${esc(role)}"><div class="cc-swimlane-head"><strong>${esc(role)}</strong><span>${laneDone}/${laneTotal} done</span></div>${rows}</div>`;
+          })
+          .join("");
+      } else {
+        liveHtml = liveTasks.map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true)).join("");
+      }
+    }
+
+    let finishedHtml = "";
+    if (finishedTasks.length) {
+      const sortedFinished = finishedTasks
+        .map((task, idx) => ({ task, idx, at: finishedAt(task) }))
+        .sort((a, b) => {
+          if (a.at != null && b.at != null) {
+            if (a.at !== b.at) return b.at - a.at;
+          } else if (a.at != null) {
+            return -1;
+          } else if (b.at != null) {
+            return 1;
+          }
+          return a.idx - b.idx;
+        })
+        .map((x) => x.task);
+      const recentRows = sortedFinished
+        .slice(0, VISIBLE_FINISHED)
+        .map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true))
+        .join("");
+      const folded = sortedFinished.slice(VISIBLE_FINISHED);
+      const foldedHtml = folded.length
+        ? `<details class="cc-tasks-more" data-key="tasks-finished"><summary>${folded.length} more finished</summary><div class="cc-tasks-more-rows">${folded
+            .map((t) => renderTaskRow(t, axisStart, axisSpan, nowMs, true))
+            .join("")}</div></details>`
+        : "";
+      const finishedHead = liveTasks.length
+        ? `<div class="cc-tasks-finished-head" data-key="tasks-finished-head"><strong>Finished</strong><span>${[
+            done ? `${done} done` : "",
+            stopped ? `${stopped} stopped` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}</span></div>`
+        : "";
+      finishedHtml = `<div class="cc-tasks-finished" data-key="tasks-finished-section">${finishedHead}${recentRows}${foldedHtml}</div>`;
+    }
+
+    body = `${liveHtml}${finishedHtml}`;
   }
 
   return `<div class="cc-tasks">
-    <div class="cc-tasks-summary">${renderRing(done, tasks.length)}<div class="cc-tasks-stats">${summaryBits}</div></div>
+    <div class="cc-tasks-summary">${renderRing(done, ringTotal)}<div class="cc-tasks-stats">${summaryBits}</div></div>
     ${axisHeader}
     <div class="cc-tasks-body">${body}</div>
   </div>`;
