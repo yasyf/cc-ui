@@ -140,6 +140,8 @@ Each of the following 23 examples validates against `dist/page.schema.json` and 
 
 ### `text`
 
+Renders as unframed page prose so multi-paragraph stories read as one narrative around framed exhibit blocks (`compare`, `diagram`, `table`, `custom`, `risk`, `cards`).
+
 ```json
 {
   "title": "ShopDB v2 Rollout Note",

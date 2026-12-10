@@ -1300,4 +1300,74 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "text blocks draw as unframed page prose while exhibit blocks keep their frames",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Narrative Around Exhibits",
+        blocks: [
+          { kind: "text", id: "t1", title: "Opening", text: "First paragraph of the story." },
+          {
+            kind: "compare",
+            id: "cmp",
+            title: "Options",
+            options: [{ title: "A" }, { title: "B" }],
+          },
+          { kind: "diagram", id: "diag", source: "flowchart LR\n  A --> B" },
+          { kind: "table", id: "tbl", columns: ["Name"], rows: [["One"]] },
+          { kind: "custom", id: "cust", height: 80, html: "<div>widget</div>" },
+          { kind: "risk", id: "rsk", title: "Caveat", text: "Check rollout order." },
+          { kind: "cards", id: "cds", scope: "lane:shopdb-v2" },
+        ],
+      };
+
+      const styles = await page.evaluate(
+        ({ doc, rows }) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown; rows: unknown };
+          el.rows = rows;
+          el.doc = doc;
+          const root = el.shadowRoot!;
+          const read = (sel: string) => {
+            const s = getComputedStyle(root.querySelector<HTMLElement>(sel)!);
+            return {
+              border: s.borderTopStyle,
+              padding: s.paddingTop,
+              background: s.backgroundColor,
+              shadow: s.boxShadow,
+            };
+          };
+          return {
+            text: read('[data-key="t1"]'),
+            compare: read('[data-key="cmp"]'),
+            diagram: read('[data-key="diag"]'),
+            table: read('[data-key="tbl"]'),
+            custom: read('[data-key="cust"]'),
+            riskInner: read('[data-key="rsk"] .cc-risk'),
+            cards: read('[data-key="cds"]'),
+          };
+        },
+        { doc, rows: SHARED_ROWS },
+      );
+
+      expect(styles.text).toEqual({
+        border: "none",
+        padding: "0px",
+        background: "rgba(0, 0, 0, 0)",
+        shadow: "none",
+      });
+      for (const exhibit of [styles.compare, styles.diagram, styles.table, styles.custom, styles.riskInner, styles.cards]) {
+        expect(exhibit.border).toBe("solid");
+        expect(exhibit.padding).not.toBe("0px");
+        expect(exhibit.background).not.toBe("rgba(0, 0, 0, 0)");
+      }
+      await context.close();
+    },
+    20_000,
+  );
 });
