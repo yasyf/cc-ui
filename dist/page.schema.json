@@ -809,6 +809,9 @@
         "arg": {
           "type": "string"
         },
+        "description": {
+          "type": "string"
+        },
         "ok": {
           "type": "boolean"
         },
