@@ -1670,4 +1670,199 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "inline arch maps with 5+ nodes preserve supplied badges, roles, notes, and labels with normal sizing and mobile readability",
+    async () => {
+      const designMap: ArchDoc = {
+        arch: 1,
+        name: "Checkout Redesign",
+        title: "Orders commit before notification; payment retry policy is still open",
+        groups: [
+          { id: "edge", label: "Ingress", kind: "zone" },
+          { id: "core", label: "Core Services", kind: "zone" },
+        ],
+        nodes: [
+          { id: "client", kind: "actor", name: "Web Client", role: "Submits checkout requests" },
+          { id: "gateway", kind: "service", name: "API Gateway", role: "Validates tokens and routes traffic", group: "edge", badges: [{ tone: "ok", text: "Settled" }] },
+          { id: "orders", kind: "service", name: "Order Service", role: "Writes orders and schedules charge", group: "core", badges: [{ tone: "ok", text: "Settled" }] },
+          { id: "ledger", kind: "store", name: "Order Ledger", role: "Durable order records", medium: "disk", tag: "PG", group: "core", critical: true, badges: [{ tone: "info", text: "v2 schema" }] },
+          { id: "retry", kind: "worker", name: "Retry Worker", role: "Handles failed card charges", group: "core", lane: "background", status: "planned", badges: [{ tone: "ask", text: "Open" }] },
+          { id: "billing", kind: "external", name: "Card Processor", role: "Authorizes and captures payments", badges: [{ tone: "warn", text: "Rate limit" }] },
+        ],
+        edges: [
+          { from: "client", to: "gateway", kind: "sync", label: "POST /checkout" },
+          { from: "gateway", to: "orders", kind: "sync", label: "place order" },
+          { from: "orders", to: "ledger", kind: "sync", label: "commit row" },
+          { from: "orders", to: "billing", kind: "sync", label: "charge card" },
+          { from: "orders", to: "retry", kind: "async", label: "enqueue retry" },
+          { from: "retry", to: "billing", kind: "async", label: "retry charge" },
+        ],
+        notes: [
+          { on: "orders", text: "Idempotency key required on every write" },
+          { on: "retry", text: "Backoff cap still undecided" },
+          { edge: { from: "orders", to: "ledger" }, text: "Single ACID transaction" },
+        ],
+      };
+
+      const smallMap: ArchDoc = {
+        arch: 1,
+        name: "Small Map",
+        title: "Simple three-node map",
+        nodes: [
+          { id: "user", kind: "actor", name: "User", role: "Sends requests" },
+          { id: "api", kind: "service", name: "API", role: "Processes requests", badges: [{ tone: "ok", text: "Settled" }] },
+          { id: "db", kind: "store", name: "DB", role: "Stores state", medium: "disk", badges: [{ tone: "ask", text: "Open" }] },
+        ],
+        edges: [
+          { from: "user", to: "api", kind: "sync", label: "HTTP" },
+          { from: "api", to: "db", kind: "sync", label: "SQL" },
+        ],
+        notes: [{ on: "db", text: "SQLite vs Postgres open" }],
+      };
+
+      const doc: PageDoc = {
+        title: "Inline Architecture Maps",
+        blocks: [
+          { kind: "diagram", id: "design", title: "Design map", arch: designMap },
+          { kind: "diagram", id: "small", title: "Small map", arch: smallMap },
+          { kind: "diagram", id: "bookshop", title: "Bookshop", arch: shop as ArchDoc },
+        ],
+      };
+
+      for (const viewport of [
+        { width: 1280, height: 900 },
+        { width: 900, height: 900 },
+        { width: 390, height: 844 },
+      ]) {
+        const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, doc);
+        await page.waitForFunction(() => {
+          const root = document.querySelector("cc-page")?.shadowRoot;
+          if (!root) return false;
+          const hosts = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+          return hosts.length === 3 && hosts.every((h) => h.dataset.archState === "ready");
+        });
+
+        const inspected = await page.evaluate(async () => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const readHost = async (keyPrefix: string) => {
+            const host = root.querySelector<HTMLElement>(`[data-cc-arch-key^="${keyPrefix}:"]`)!;
+            const smap = host.querySelector<HTMLElement>(".smap")!;
+            const bar = host.querySelector<HTMLElement>(".smap-bar")!;
+            const glimpse = host.querySelector<HTMLElement>(".smap-glimpse")!;
+            const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const joinText = (el: Element) =>
+              Array.from(el.querySelectorAll("tspan"))
+                .map((t) => t.textContent?.trim() ?? "")
+                .filter(Boolean)
+                .join(" ") || (el.textContent?.trim() ?? "");
+
+            const roles = Array.from(svg.querySelectorAll(".overview .block > text.t-ink2"))
+              .filter(shown)
+              .map(joinText);
+            const badgesByBlock = Object.fromEntries(
+              Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((b) => [
+                b.dataset.block ?? "",
+                Array.from(b.querySelectorAll(".bd, .bub"))
+                  .filter(shown)
+                  .map((m) => m.querySelector("text")?.textContent?.trim() ?? ""),
+              ]),
+            );
+            const notes = Array.from(svg.querySelectorAll(".overview .note"))
+              .filter(shown)
+              .map(joinText);
+            const labels = Array.from(svg.querySelectorAll(".overview .lab"))
+              .filter(shown)
+              .map(joinText);
+            const steps = Array.from(svg.querySelectorAll(".overview .spine > .step"))
+              .filter(shown)
+              .map(joinText);
+            const smapHandle = (host.querySelector(".arch-map") as unknown as { smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> } })?.smap;
+            const audit = smapHandle ? await smapHandle.audit() : [];
+            return {
+              compact: smap.classList.contains("compact"),
+              barShown: getComputedStyle(bar).display !== "none",
+              glimpseHidden: getComputedStyle(glimpse).display === "none",
+              canvasHeight: Math.round(canvas.getBoundingClientRect().height),
+              roles,
+              badgesByBlock,
+              notes,
+              labels,
+              steps,
+              audit,
+            };
+          };
+          return {
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            design: await readHost("design"),
+            small: await readHost("small"),
+            bookshop: await readHost("bookshop"),
+          };
+        });
+
+        expect(inspected.overflow).toBe(false);
+
+        expect(inspected.design.compact).toBe(false);
+        expect(inspected.design.barShown).toBe(true);
+        expect(inspected.design.glimpseHidden).toBe(true);
+        expect(inspected.design.roles).toEqual([
+          "Submits checkout requests",
+          "Validates tokens and routes traffic",
+          "Writes orders and schedules charge",
+          "Durable order records",
+          "Handles failed card charges",
+          "Authorizes and captures payments",
+        ]);
+        expect(inspected.design.badgesByBlock).toEqual({
+          client: [],
+          gateway: ["✓ Settled"],
+          orders: ["✓ Settled"],
+          ledger: ["v2 schema"],
+          retry: ["? Open"],
+          billing: ["! Rate limit"],
+        });
+        expect(inspected.design.notes).toEqual([
+          "Idempotency key required on every write",
+          "Backoff cap still undecided",
+          "Single ACID transaction",
+        ]);
+        expect(inspected.design.labels).toHaveLength(6);
+        expect(inspected.design.labels).toEqual(
+          expect.arrayContaining(["POST /checkout", "place order", "commit row", "charge card", "enqueue retry", "retry charge"]),
+        );
+        expect(inspected.design.audit).toEqual([]);
+
+        expect(inspected.bookshop.compact).toBe(false);
+        expect(inspected.bookshop.roles).toHaveLength(7);
+        expect(inspected.bookshop.notes).toEqual(["events kept for 7 days", "about 2 s behind"]);
+        expect(inspected.bookshop.labels.length + inspected.bookshop.steps.length).toBeGreaterThanOrEqual(6);
+
+        if (viewport.width === 1280) {
+          expect(inspected.small.canvasHeight).toBeLessThan(480);
+          expect(inspected.design.canvasHeight).toBeLessThan(520);
+          expect(inspected.bookshop.canvasHeight).toBeLessThan(560);
+        } else {
+          expect(inspected.design.canvasHeight).toBeLessThanOrEqual(Math.ceil(viewport.height * 0.8) + 1);
+          expect(inspected.bookshop.audit).toEqual([]);
+        }
+
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });

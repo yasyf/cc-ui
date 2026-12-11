@@ -884,7 +884,7 @@ let boards = 0;
 
 class Board {
   constructor(host, model, o) {
-    this.o = { ...o, compact: false };
+    this.o = { ...o, noCompact: o.compact === false, compact: false };
     this.skin = SKINS[o.skin || "sketch"];
     this.T = this.skin.ty;
     this.L = this.skin.ly;
@@ -2094,7 +2094,7 @@ class Board {
     const loose = [...this.B.paths.map((p) => p.steps), this.B.spine.steps].flatMap((steps) => steps.filter((s) => s.from !== s.to && this.linkFor(s.from, s.to) < 0).map((s) => this.loose(s.from, s.to, steps).pts));
     const soft = [...this.routes.filter(Boolean).map((x) => x.pts), ...Object.values(this.railPts), ...loose];
     (this.B.callouts || []).forEach((c) => {
-      const lines = wrap(c.text, 176, this.T.note);
+      const lines = wrap(c.text, this.st.stack ? 130 : 176, this.T.note);
       const w = Math.max(...lines.map((ln) => measure(ln, this.T.note))) + 24;
       const h = lines.length * this.T.note.lh + 18;
       if (c.link) {
@@ -2815,8 +2815,7 @@ class Board {
     let compact = false;
     let stack = false;
     const print = !this.o.dialog && printing();
-    if (this.o.dialog && lay === "tall") stack = cw / this.sizeOf("tall", false, false).w < READ;
-    if (!this.o.dialog && !print && !this.o.fill) {
+    if (!this.o.dialog && !print && !this.o.fill && !this.o.noCompact) {
       const mh = this.maxH();
       const f = this.sizeOf(lay, false, false);
       compact = Math.min(cw / f.w, mh / f.h) < READ;
@@ -2827,6 +2826,7 @@ class Board {
       }
       if (compact && lay === "tall") stack = cw / this.sizeOf("tall", true, false).w < least;
     }
+    if (!compact && lay === "tall") stack = cw / this.sizeOf("tall", false, false).w < READ;
     if (compact !== !!this.mode) {
       if (compact) { this.want = this.view(); this.clearView(); }
       else if (this.want) { this.clearView(); this.applyView(this.want); this.want = null; }
@@ -2862,11 +2862,15 @@ class Board {
     this.render();
   }
 
+  margin(compact = this.o.compact, stack = this.st.stack) {
+    return compact ? 40 : stack ? 16 : 32;
+  }
+
   sizeOf(lay, compact, stack) {
     const k = this.layoutKey(lay, compact, stack);
     if (!this.full[k]) {
       if (k !== this.key) this.lay(lay, compact, stack);
-      const m = compact ? 40 : 32;
+      const m = this.margin(compact, stack);
       this.full[k] = { w: this.G.ext.w + m * 2, h: this.G.ext.h + m * 2 };
     }
     return this.full[k];
@@ -2883,13 +2887,14 @@ class Board {
 
   sizeCanvas(print) {
     const e = this.G.ext;
-    const m = this.o.compact ? 40 : 32;
+    const m = this.margin();
     const w = e.w + m * 2;
     const h = e.h + m * 2;
     this.canvas.style.aspectRatio = print ? `${Math.round(w)} / ${Math.round(h)}` : "";
     if (print) { this.canvas.style.height = "auto"; return; }
     const cw = this.canvas.getBoundingClientRect().width;
-    this.canvas.style.height = `${Math.round(this.o.fill ? this.maxH() : Math.min(this.maxH(), (cw * h) / w, h * 1.25))}px`;
+    const k = this.o.compact ? cw / w : Math.max(cw / w, READ);
+    this.canvas.style.height = `${Math.round(this.o.fill ? this.maxH() : Math.min(this.maxH(), h * k, h * 1.25))}px`;
   }
 
   center(box, k) {
@@ -2903,7 +2908,7 @@ class Board {
     const r = this.canvas.getBoundingClientRect();
     if (!r.width || !r.height || this.o.compact) return this.fitBox();
     const p = this.st.story && this.path(this.st.story);
-    const m = 32;
+    const m = this.margin();
     const sb = p ? this.storyBox(p) : null;
     const E = sb ? this.union([this.G.ext, sb]) : this.G.ext;
     const box = { x: E.x - m, y: E.y - m, w: E.w + m * 2, h: E.h + m * 2 };
@@ -2913,7 +2918,7 @@ class Board {
     const t = this.G.thesis;
     const core = grow(this.union([...Object.values(this.G.box), ...this.G.frames.map((f) => f.rect), ...(t.lines.length ? [{ x: t.x, y: t.y, w: Math.max(...t.lines.map((ln) => measure(ln, this.ty.thesis))), h: t.lines.length * this.ty.thesis.lh }] : [])]), m);
     const span = r.width / box.w >= READ ? box : core;
-    const k = tall ? Math.min(r.width / span.w, 1.25) : READ;
+    const k = tall ? Math.min(r.width / span.w, Math.max(READ, r.height / box.h), 1.25) : READ;
     const w = r.width / k;
     const h = r.height / k;
     if (sb && (sb.w + m * 2 > w || sb.h + m * 2 > h)) return this.fitAspect(grow(sb, m));
@@ -2941,7 +2946,7 @@ class Board {
 
   fitBox() {
     const r = this.canvas.getBoundingClientRect();
-    const m = this.o.compact ? 40 : 32;
+    const m = this.margin();
     const E = this.G.ext;
     const box = { x: E.x - m, y: E.y - m, w: E.w + m * 2, h: E.h + m * 2 };
     if (!r.width || !r.height) return box;
@@ -3523,7 +3528,7 @@ export function mount(host, map, opts) {
     model = normalize(next);
     if (!inline) {
       host.replaceChildren();
-      inline = new Board(host, model, { rough: opts.rough, skin: opts.skin, nav: opts.nav, fill: opts.fill, dialog: false, state: opts.state && Object.values(opts.state).some(Boolean) ? opts.state : null, onState, onOpen: (v) => { open(v); }, onClose: close });
+      inline = new Board(host, model, { rough: opts.rough, skin: opts.skin, nav: opts.nav, fill: opts.fill, compact: opts.compact, dialog: false, state: opts.state && Object.values(opts.state).some(Boolean) ? opts.state : null, onState, onOpen: (v) => { open(v); }, onClose: close });
       inline.ready.then(settle);
     } else inline.setModel(model, view);
     if (dlg) dlg.setModel(model, view);
