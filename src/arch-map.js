@@ -346,7 +346,7 @@ export function mount(host, doc, opts = {}) {
       if (cur.start.story) view.story = cur.start.story;
       if (cur.start.node) { const p = ix.parent[cur.start.node]; focus = p == null ? null : ix.parent[p]; view.block = p == null ? cur.start.node : p; if (p != null) view.part = cur.start.node; }
     }
-    map = mountMap(root.querySelector(".arch-map"), project(cur, focus), { skin: "clean", nav, derived: true, fill: opts.fill, state: view, onState: emit });
+    map = mountMap(root.querySelector(".arch-map"), project(cur, focus), { skin: "clean", nav, derived: true, fill: opts.fill, compact: opts.compact, state: view, onState: emit });
   };
   draw();
   return {

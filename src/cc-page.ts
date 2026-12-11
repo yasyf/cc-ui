@@ -276,7 +276,7 @@ export class CcPage extends HTMLElement {
       }
       if (existing) existing.handle.destroy();
       host.dataset.archState = "loading";
-      const handle = mountArch(host, doc);
+      const handle = mountArch(host, doc, { compact: false });
       const entry: ArchMountEntry = { host, handle, digest, ready: false };
       this.#archMounts.set(key, entry);
       void handle.ready.then(() => {

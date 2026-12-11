@@ -74,4 +74,4 @@ export interface ArchHandle {
 export function validate(doc: unknown): string[];
 export function project(doc: ArchDoc, focus: string | null): SystemMap;
 export function toMarkdown(doc: ArchDoc): string;
-export function mount(host: HTMLElement, doc: ArchDoc, opts?: { state?: ArchView; onState?: (v: ArchView) => void; key?: boolean; fill?: boolean }): ArchHandle;
+export function mount(host: HTMLElement, doc: ArchDoc, opts?: { state?: ArchView; onState?: (v: ArchView) => void; key?: boolean; fill?: boolean; compact?: boolean }): ArchHandle;
