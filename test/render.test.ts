@@ -1,27 +1,24 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
-import { auditRenderedPage, launchChromium, shotDocument, startAssetServer } from "../src/shot.ts";
+import { auditRenderedPage, shotDocument, startAssetServer } from "../src/shot.ts";
 import { renderDiffBlock, renderRunBlock, stepNarration } from "../src/blocks/activity.ts";
 import { renderPageHtml, resolveRows, type LoadedRunSteps } from "../src/blocks/index.ts";
 import { renderCalloutBlock, renderRiskBlock } from "../src/blocks/narrative.ts";
 import { renderTasksBlock } from "../src/blocks/tasks.ts";
 import { clock } from "../src/lib/dom.ts";
 import type { ArchDoc, PageDoc, TaskRow } from "../src/types.ts";
+import { getBrowser } from "./browser.ts";
 import shop from "./fixtures/arch-shop.json";
 
 describe("render gate at 1280px and 390px", () => {
   let browser: Browser;
 
   beforeAll(async () => {
-    browser = await launchChromium();
-  }, 20_000);
-
-  afterAll(async () => {
-    await browser.close();
+    browser = await getBrowser();
   }, 20_000);
   for (const example of BLOCK_EXAMPLES) {
     test(

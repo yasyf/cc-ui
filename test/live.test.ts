@@ -3,8 +3,9 @@ import { resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
 import { buildCustomSrcdoc } from "../src/lib/custom.ts";
-import { launchChromium, startAssetServer } from "../src/shot.ts";
+import { startAssetServer } from "../src/shot.ts";
 import type { ArchDoc, PageDoc } from "../src/types.ts";
+import { getBrowser } from "./browser.ts";
 import shop from "./fixtures/arch-shop.json";
 
 describe("live updates, events, and sandboxed custom block", () => {
@@ -14,13 +15,12 @@ describe("live updates, events, and sandboxed custom block", () => {
   beforeAll(async () => {
     const bundlePath = resolve(import.meta.dir, "..", "dist", "cc-page.js");
     server = startAssetServer(bundlePath);
-    browser = await launchChromium();
+    browser = await getBrowser();
   }, 20_000);
 
-  afterAll(async () => {
+  afterAll(() => {
     server.stop();
-    await browser.close();
-  }, 20_000);
+  });
   test(
     "live update of tasks block updates bars, dollars, records, and preserves open folds",
     async () => {
@@ -1003,6 +1003,9 @@ describe("live updates, events, and sandboxed custom block", () => {
         const frame = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
         return frame?.dataset.kitState === "ready";
       });
+      await page.evaluate(
+        () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+      );
       const frame = page.frames().find((f) => f !== page.mainFrame())!;
       await frame.locator("#c-ans").click();
       await frame.locator("#c-batch").click();
