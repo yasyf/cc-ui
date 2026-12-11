@@ -142,7 +142,7 @@ export interface Levels {
   down(id: string): void;
 }
 
-export type MountOptions = { font?: boolean; state?: View; onState?: (v: View) => void; nav?: Levels; derived?: boolean; fill?: boolean } & ({ skin?: 'sketch'; rough: Rough } | { skin: 'clean'; rough?: Rough });
+export type MountOptions = { font?: boolean; state?: View; onState?: (v: View) => void; nav?: Levels; derived?: boolean; fill?: boolean; compact?: boolean } & ({ skin?: 'sketch'; rough: Rough } | { skin: 'clean'; rough?: Rough });
 
 export function mount(host: HTMLElement, map: SystemMap, opts: MountOptions): MapHandle;
 export function validate(map: unknown, opts?: { derived?: boolean }): string[];
