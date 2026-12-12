@@ -1949,7 +1949,7 @@ describe("live updates, events, and sandboxed custom block", () => {
 
       const inspect = async (
         doc: ArchDoc,
-        opts: { print?: boolean; mediaPrint?: boolean; width?: number; vh?: number } = {},
+        opts: { print?: boolean; mediaPrint?: boolean; width?: number; vh?: number; compact?: boolean } = {},
       ) => {
         const w = opts.width ?? 960;
         const vh = opts.vh ?? 720;
@@ -1958,61 +1958,69 @@ describe("live updates, events, and sandboxed custom block", () => {
         try {
           if (opts.mediaPrint) await page.emulateMedia({ media: "print" });
           await page.goto(`http://127.0.0.1:${printServer.port}/?print=${opts.print ? 1 : 0}&w=${w}`, { waitUntil: "load" });
-          return await page.evaluate(async (d) => {
-            const modUrl = "/arch-map.js";
-            const { mount } = (await import(modUrl)) as {
-              mount: (host: HTMLElement, doc: unknown, opts?: Record<string, unknown>) => { ready: Promise<void> };
-            };
-            const host = document.getElementById("host")!;
-            const handle = mount(host, d, { key: false });
-            await handle.ready;
-            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-
-            const read = () => {
-              const smap = host.querySelector<HTMLElement>(".smap")!;
-              const bar = host.querySelector<HTMLElement>(".smap-bar")!;
-              const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
-              const svg = host.querySelector<SVGSVGElement>(".smap-svg")!;
-              const ro = host.querySelector<HTMLElement>(".smap-readout")!;
-              const hint = ro.querySelector<HTMLElement>(".smap-hint");
-              const pathline = ro.querySelector<HTMLElement>(".smap-pathline");
-              const cr = canvas.getBoundingClientRect();
-              const inside = smap.classList.contains("inside");
-              const layer = svg.querySelector<SVGGElement>(inside ? ".inside-layer" : ".overview")!;
-              const bb = layer.getBBox();
-              const vb = (svg.getAttribute("viewBox") ?? "").split(" ").map(Number);
-              return {
-                printing: smap.classList.contains("printing"),
-                inside,
-                barDisplay: getComputedStyle(bar).display,
-                hintDisplay: hint ? getComputedStyle(hint).display : null,
-                readoutDisplay: getComputedStyle(ro).display,
-                readoutHTML: ro.innerHTML,
-                readoutText: ro.innerText.trim(),
-                pathlineDisplay: pathline ? getComputedStyle(pathline).display : null,
-                storylines: Array.from(ro.querySelectorAll<HTMLElement>(".smap-storyline")).map((el) => ({
-                  id: el.dataset.story ?? "",
-                  display: getComputedStyle(el).display,
-                  borderTop: getComputedStyle(el).borderTopStyle,
-                  dotClass: el.querySelector(".smap-story-dot")?.className ?? null,
-                  heading: el.querySelector("b")?.textContent ?? "",
-                })),
-                canvasW: Math.round(cr.width),
-                canvasH: Math.round(cr.height),
-                canvasMaxH: getComputedStyle(canvas).maxHeight,
-                layerW: Math.round(bb.width),
-                vbW: Math.round(vb[2] ?? 0),
+          return await page.evaluate(
+            async ({ d, compact }) => {
+              const modUrl = "/arch-map.js";
+              const { mount } = (await import(modUrl)) as {
+                mount: (host: HTMLElement, doc: unknown, opts?: Record<string, unknown>) => { ready: Promise<void> };
               };
-            };
-
-            const initial = read();
-            if (document.documentElement.hasAttribute("data-print")) {
-              document.documentElement.removeAttribute("data-print");
+              const host = document.getElementById("host")!;
+              const mountOpts: Record<string, unknown> = { key: false };
+              if (compact !== undefined) mountOpts.compact = compact;
+              const handle = mount(host, d, mountOpts);
+              await handle.ready;
               await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-            }
-            const afterUnprint = read();
-            return { initial, afterUnprint };
-          }, doc);
+
+              const read = () => {
+                const smap = host.querySelector<HTMLElement>(".smap")!;
+                const bar = host.querySelector<HTMLElement>(".smap-bar")!;
+                const glimpse = host.querySelector<HTMLElement>(".smap-glimpse")!;
+                const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+                const svg = host.querySelector<SVGSVGElement>(".smap-svg")!;
+                const ro = host.querySelector<HTMLElement>(".smap-readout")!;
+                const hint = ro.querySelector<HTMLElement>(".smap-hint");
+                const pathline = ro.querySelector<HTMLElement>(".smap-pathline");
+                const cr = canvas.getBoundingClientRect();
+                const inside = smap.classList.contains("inside");
+                const layer = svg.querySelector<SVGGElement>(inside ? ".inside-layer" : ".overview")!;
+                const bb = layer.getBBox();
+                const vb = (svg.getAttribute("viewBox") ?? "").split(" ").map(Number);
+                return {
+                  printing: smap.classList.contains("printing"),
+                  compact: smap.classList.contains("compact"),
+                  inside,
+                  barDisplay: getComputedStyle(bar).display,
+                  glimpseDisplay: getComputedStyle(glimpse).display,
+                  hintDisplay: hint ? getComputedStyle(hint).display : null,
+                  readoutDisplay: getComputedStyle(ro).display,
+                  readoutHTML: ro.innerHTML,
+                  readoutText: ro.innerText.trim(),
+                  pathlineDisplay: pathline ? getComputedStyle(pathline).display : null,
+                  storylines: Array.from(ro.querySelectorAll<HTMLElement>(".smap-storyline")).map((el) => ({
+                    id: el.dataset.story ?? "",
+                    display: getComputedStyle(el).display,
+                    borderTop: getComputedStyle(el).borderTopStyle,
+                    dotClass: el.querySelector(".smap-story-dot")?.className ?? null,
+                    heading: el.querySelector("b")?.textContent ?? "",
+                  })),
+                  canvasW: Math.round(cr.width),
+                  canvasH: Math.round(cr.height),
+                  canvasMaxH: getComputedStyle(canvas).maxHeight,
+                  layerW: Math.round(bb.width),
+                  vbW: Math.round(vb[2] ?? 0),
+                };
+              };
+
+              const initial = read();
+              if (document.documentElement.hasAttribute("data-print")) {
+                document.documentElement.removeAttribute("data-print");
+                await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              }
+              const afterUnprint = read();
+              return { initial, afterUnprint };
+            },
+            { d: doc, compact: opts.compact },
+          );
         } finally {
           await context.close();
         }
@@ -2021,7 +2029,9 @@ describe("live updates, events, and sandboxed custom block", () => {
       try {
         const noStart = (await inspect(writerPlacement, { print: true })).initial;
         expect(noStart.printing).toBe(true);
+        expect(noStart.compact).toBe(false);
         expect(noStart.barDisplay).toBe("none");
+        expect(noStart.glimpseDisplay).toBe("none");
         expect(noStart.hintDisplay).toBe("none");
         expect(noStart.readoutDisplay).toBe("block");
         expect(noStart.storylines).toEqual([
@@ -2074,19 +2084,63 @@ describe("live updates, events, and sandboxed custom block", () => {
         const plain = (await inspect(plainDoc, { print: true })).initial;
         expect(plain.readoutDisplay).toBe("none");
 
-        const interactive = await inspect(writerPlacement, { print: false });
+        const interactive = await inspect(writerPlacement, { print: false, width: 1200 });
         expect(interactive.initial.printing).toBe(false);
+        expect(interactive.initial.compact).toBe(false);
         expect(interactive.initial.barDisplay).toBe("flex");
+        expect(interactive.initial.glimpseDisplay).toBe("none");
+        expect(interactive.initial.readoutDisplay).toBe("block");
         expect(interactive.initial.hintDisplay).toBe("inline");
         expect(interactive.initial.storylines.every((s) => s.display === "none")).toBe(true);
         expect(interactive.initial.canvasMaxH).not.toBe("none");
         expect(interactive.initial.readoutText).toContain("Click a box to read about it");
 
-        const toggled = await inspect(writerPlacement, { print: true });
+        const toggled = await inspect(writerPlacement, { print: true, width: 1200 });
+        expect(toggled.initial.printing).toBe(true);
+        expect(toggled.initial.compact).toBe(false);
+        expect(toggled.initial.barDisplay).toBe("none");
+        expect(toggled.initial.glimpseDisplay).toBe("none");
         expect(toggled.afterUnprint.printing).toBe(false);
+        expect(toggled.afterUnprint.compact).toBe(false);
         expect(toggled.afterUnprint.barDisplay).toBe("flex");
+        expect(toggled.afterUnprint.glimpseDisplay).toBe("none");
+        expect(toggled.afterUnprint.readoutDisplay).toBe("block");
+        expect(toggled.afterUnprint.hintDisplay).toBe("inline");
         expect(toggled.afterUnprint.storylines.every((s) => s.display === "none")).toBe(true);
         expect(toggled.afterUnprint.canvasMaxH).not.toBe("none");
+
+        const inlineNoCompact = await inspect(writerPlacement, { print: false, width: 960, compact: false });
+        expect(inlineNoCompact.initial.compact).toBe(false);
+        expect(inlineNoCompact.initial.barDisplay).toBe("flex");
+        expect(inlineNoCompact.initial.glimpseDisplay).toBe("none");
+        expect(inlineNoCompact.initial.readoutDisplay).toBe("block");
+        expect(inlineNoCompact.initial.hintDisplay).toBe("inline");
+        expect(inlineNoCompact.initial.storylines.every((s) => s.display === "none")).toBe(true);
+
+        const compactInteractive = await inspect(writerPlacement, { print: false, width: 390 });
+        expect(compactInteractive.initial.printing).toBe(false);
+        expect(compactInteractive.initial.compact).toBe(true);
+        expect(compactInteractive.initial.barDisplay).toBe("none");
+        expect(compactInteractive.initial.glimpseDisplay).toBe("flex");
+        expect(compactInteractive.initial.readoutDisplay).toBe("none");
+        expect(compactInteractive.initial.storylines.every((s) => s.display === "none")).toBe(true);
+        expect(compactInteractive.initial.canvasMaxH).not.toBe("none");
+
+        const compactToggled = await inspect(writerPlacement, { print: true, width: 390 });
+        expect(compactToggled.initial.printing).toBe(true);
+        expect(compactToggled.initial.compact).toBe(false);
+        expect(compactToggled.initial.barDisplay).toBe("none");
+        expect(compactToggled.initial.glimpseDisplay).toBe("none");
+        expect(compactToggled.initial.readoutDisplay).toBe("block");
+        expect(compactToggled.initial.storylines.every((s) => s.display === "block")).toBe(true);
+        expect(compactToggled.initial.canvasMaxH).toBe("none");
+        expect(compactToggled.afterUnprint.printing).toBe(false);
+        expect(compactToggled.afterUnprint.compact).toBe(true);
+        expect(compactToggled.afterUnprint.barDisplay).toBe("none");
+        expect(compactToggled.afterUnprint.glimpseDisplay).toBe("flex");
+        expect(compactToggled.afterUnprint.readoutDisplay).toBe("none");
+        expect(compactToggled.afterUnprint.storylines.every((s) => s.display === "none")).toBe(true);
+        expect(compactToggled.afterUnprint.canvasMaxH).not.toBe("none");
       } finally {
         printServer.stop(true);
       }
@@ -2210,17 +2264,23 @@ describe("live updates, events, and sandboxed custom block", () => {
 
         const interactive = await page.evaluate(() => {
           const root = document.querySelector("cc-page")!.shadowRoot!;
+          const bars = Array.from(root.querySelectorAll<HTMLElement>(".smap-bar"));
+          const glimpses = Array.from(root.querySelectorAll<HTMLElement>(".smap-glimpse"));
           const canvases = Array.from(root.querySelectorAll<HTMLElement>(".smap-canvas"));
           const storylines = Array.from(root.querySelectorAll<HTMLElement>(".smap-storyline"));
           return {
             docHeight: document.documentElement.scrollHeight,
             overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            barsVisible: bars.length === 2 && bars.every((b) => getComputedStyle(b).display === "flex"),
+            glimpsesHidden: glimpses.length === 2 && glimpses.every((g) => getComputedStyle(g).display === "none"),
             maxHeights: canvases.map((c) => getComputedStyle(c).maxHeight),
             visibleStories: storylines.filter((s) => getComputedStyle(s).display !== "none").length,
           };
         });
         expect(interactive.overflow).toBe(false);
         expect(interactive.docHeight).toBeGreaterThan(1200);
+        expect(interactive.barsVisible).toBe(true);
+        expect(interactive.glimpsesHidden).toBe(true);
         expect(interactive.maxHeights.every((h) => h !== "none")).toBe(true);
         expect(interactive.visibleStories).toBe(0);
 
@@ -2232,6 +2292,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         const printed = await page.evaluate(() => {
           const root = document.querySelector("cc-page")!.shadowRoot!;
           const bars = Array.from(root.querySelectorAll<HTMLElement>(".smap-bar"));
+          const glimpses = Array.from(root.querySelectorAll<HTMLElement>(".smap-glimpse"));
           const canvases = Array.from(root.querySelectorAll<HTMLElement>(".smap-canvas"));
           const storylines = Array.from(root.querySelectorAll<HTMLElement>(".smap-storyline"));
           const pathlines = Array.from(root.querySelectorAll<HTMLElement>(".smap-pathline"));
@@ -2239,6 +2300,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             docHeight: document.documentElement.scrollHeight,
             overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
             barsHidden: bars.every((b) => getComputedStyle(b).display === "none"),
+            glimpsesHidden: glimpses.every((g) => getComputedStyle(g).display === "none"),
             maxHeights: canvases.map((c) => getComputedStyle(c).maxHeight),
             visibleStories: storylines.filter((s) => getComputedStyle(s).display !== "none").map((s) => s.dataset.story),
             visiblePathlines: pathlines.filter((p) => getComputedStyle(p).display !== "none").length,
@@ -2247,6 +2309,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         expect(printed.overflow).toBe(false);
         expect(printed.docHeight).toBeGreaterThan(1500);
         expect(printed.barsHidden).toBe(true);
+        expect(printed.glimpsesHidden).toBe(true);
         expect(printed.maxHeights).toEqual(["none", "none"]);
         expect(printed.visibleStories).toEqual(["happy", "retry", "search-catches-up", "declined"]);
         expect(printed.visiblePathlines).toBe(1);

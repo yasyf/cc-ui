@@ -2825,6 +2825,7 @@ class Board {
     let compact = false;
     let stack = false;
     const print = !this.o.dialog && printing();
+    this.root.classList.toggle("printing", print);
     if (!this.o.dialog && !print && !this.o.fill && !this.o.noCompact) {
       const mh = this.maxH();
       const f = this.sizeOf(lay, false, false);
@@ -2844,7 +2845,6 @@ class Board {
       this.key = null;
     }
     this.root.classList.toggle("compact", compact);
-    this.root.classList.toggle("printing", print);
     if (this.layoutKey(lay, compact, stack) !== this.key) this.lay(lay, compact, stack);
     this.renderChips();
     this.renderCrumbs();
