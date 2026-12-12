@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
@@ -1863,6 +1864,455 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(inspected.bookshop.audit).toEqual([]);
         }
 
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "system-map renders all non-active stories in print without duplicating active story/path or altering interactive layout",
+    async () => {
+      const archBundle = readFileSync(resolve(import.meta.dir, "..", "dist", "arch-map.js"), "utf8");
+      const printServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url);
+          if (url.pathname === "/arch-map.js") {
+            return new Response(archBundle, { headers: { "content-type": "text/javascript; charset=utf-8" } });
+          }
+          const isPrint = url.searchParams.get("print") === "1";
+          const width = url.searchParams.get("w") ?? "960";
+          return new Response(
+            `<!doctype html><html${isPrint ? " data-print" : ""}><head><meta charset="utf-8"><style>body{margin:0}#host{width:${width}px}</style></head><body><div id="host"></div></body></html>`,
+            { headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        },
+      });
+
+      const writerPlacement: ArchDoc = {
+        arch: 1,
+        name: "SandSQL v2 writer placement",
+        title: "Each physical database names its writer",
+        nodes: [
+          { id: "caller", kind: "app", name: "Caller", role: "a client app" },
+          { id: "w1", kind: "service", name: "Writer", role: "named for each physical database" },
+          { id: "phys-base", kind: "store", medium: "pages", name: "Base DB", role: "customers" },
+          { id: "phys-split", kind: "store", medium: "pages", name: "Split DB", role: "orders" },
+          { id: "w2", kind: "service", name: "Other writer", role: "only if moved", status: "planned" },
+        ],
+        edges: [
+          { from: "caller", to: "w1", label: "write" },
+          { from: "w1", to: "phys-base", label: "writer of" },
+          { from: "w1", to: "phys-split", label: "writer of" },
+          { from: "w2", to: "phys-split", label: "if moved" },
+        ],
+        stories: [
+          {
+            id: "placed",
+            label: "As placed",
+            tone: "ok",
+            steps: [
+              { from: "caller", to: "w1", say: "Write reaches logical db writer" },
+              { from: "w1", to: "phys-split", say: "Split starts on the same writer" },
+            ],
+          },
+          {
+            id: "moved",
+            label: "If orders moves later",
+            tone: "pending",
+            steps: [
+              { from: "w2", to: "phys-split", say: "Orders moves to another writer" },
+              { from: "w2", to: "phys-split", mark: "risk", say: "Two-writer commit is open" },
+            ],
+          },
+          {
+            id: "read-only",
+            label: "Read fallback",
+            title: "Reads follow without a writer",
+            steps: [{ from: "caller", to: "phys-base", mark: "stop", say: "Write refused on read path" }],
+          },
+        ],
+      };
+
+      const plainDoc: ArchDoc = {
+        arch: 1,
+        name: "Plain map",
+        title: "No path or stories",
+        nodes: [
+          { id: "a", kind: "actor", name: "User", role: "calls api" },
+          { id: "b", kind: "service", name: "API", role: "answers" },
+        ],
+        edges: [{ from: "a", to: "b", label: "GET" }],
+      };
+
+      const inspect = async (
+        doc: ArchDoc,
+        opts: { print?: boolean; mediaPrint?: boolean; width?: number; vh?: number; compact?: boolean } = {},
+      ) => {
+        const w = opts.width ?? 960;
+        const vh = opts.vh ?? 720;
+        const context = await browser.newContext({ viewport: { width: Math.max(w, 1200), height: vh } });
+        const page = await context.newPage();
+        try {
+          if (opts.mediaPrint) await page.emulateMedia({ media: "print" });
+          await page.goto(`http://127.0.0.1:${printServer.port}/?print=${opts.print ? 1 : 0}&w=${w}`, { waitUntil: "load" });
+          return await page.evaluate(
+            async ({ d, compact }) => {
+              const modUrl = "/arch-map.js";
+              const { mount } = (await import(modUrl)) as {
+                mount: (host: HTMLElement, doc: unknown, opts?: Record<string, unknown>) => { ready: Promise<void> };
+              };
+              const host = document.getElementById("host")!;
+              const mountOpts: Record<string, unknown> = { key: false };
+              if (compact !== undefined) mountOpts.compact = compact;
+              const handle = mount(host, d, mountOpts);
+              await handle.ready;
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+
+              const read = () => {
+                const smap = host.querySelector<HTMLElement>(".smap")!;
+                const bar = host.querySelector<HTMLElement>(".smap-bar")!;
+                const glimpse = host.querySelector<HTMLElement>(".smap-glimpse")!;
+                const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+                const svg = host.querySelector<SVGSVGElement>(".smap-svg")!;
+                const ro = host.querySelector<HTMLElement>(".smap-readout")!;
+                const hint = ro.querySelector<HTMLElement>(".smap-hint");
+                const pathline = ro.querySelector<HTMLElement>(".smap-pathline");
+                const cr = canvas.getBoundingClientRect();
+                const inside = smap.classList.contains("inside");
+                const layer = svg.querySelector<SVGGElement>(inside ? ".inside-layer" : ".overview")!;
+                const bb = layer.getBBox();
+                const vb = (svg.getAttribute("viewBox") ?? "").split(" ").map(Number);
+                return {
+                  printing: smap.classList.contains("printing"),
+                  compact: smap.classList.contains("compact"),
+                  inside,
+                  barDisplay: getComputedStyle(bar).display,
+                  glimpseDisplay: getComputedStyle(glimpse).display,
+                  hintDisplay: hint ? getComputedStyle(hint).display : null,
+                  readoutDisplay: getComputedStyle(ro).display,
+                  readoutHTML: ro.innerHTML,
+                  readoutText: ro.innerText.trim(),
+                  pathlineDisplay: pathline ? getComputedStyle(pathline).display : null,
+                  storylines: Array.from(ro.querySelectorAll<HTMLElement>(".smap-storyline")).map((el) => ({
+                    id: el.dataset.story ?? "",
+                    display: getComputedStyle(el).display,
+                    borderTop: getComputedStyle(el).borderTopStyle,
+                    dotClass: el.querySelector(".smap-story-dot")?.className ?? null,
+                    heading: el.querySelector("b")?.textContent ?? "",
+                  })),
+                  canvasW: Math.round(cr.width),
+                  canvasH: Math.round(cr.height),
+                  canvasMaxH: getComputedStyle(canvas).maxHeight,
+                  layerW: Math.round(bb.width),
+                  vbW: Math.round(vb[2] ?? 0),
+                };
+              };
+
+              const initial = read();
+              if (document.documentElement.hasAttribute("data-print")) {
+                document.documentElement.removeAttribute("data-print");
+                await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              }
+              const afterUnprint = read();
+              return { initial, afterUnprint };
+            },
+            { d: doc, compact: opts.compact },
+          );
+        } finally {
+          await context.close();
+        }
+      };
+
+      try {
+        const noStart = (await inspect(writerPlacement, { print: true })).initial;
+        expect(noStart.printing).toBe(true);
+        expect(noStart.compact).toBe(false);
+        expect(noStart.barDisplay).toBe("none");
+        expect(noStart.glimpseDisplay).toBe("none");
+        expect(noStart.hintDisplay).toBe("none");
+        expect(noStart.readoutDisplay).toBe("block");
+        expect(noStart.storylines).toEqual([
+          { id: "placed", display: "block", borderTop: "none", dotClass: "smap-story-dot ok", heading: "As placed" },
+          { id: "moved", display: "block", borderTop: "solid", dotClass: "smap-story-dot pending", heading: "If orders moves later" },
+          {
+            id: "read-only",
+            display: "block",
+            borderTop: "solid",
+            dotClass: null,
+            heading: "Read fallback: Reads follow without a writer",
+          },
+        ]);
+        expect(noStart.readoutHTML).toContain('<li class="risk">');
+        expect(noStart.readoutHTML).toContain('<li class="stop">');
+        expect(noStart.readoutText).toContain("Write reaches logical db writer");
+        expect(noStart.readoutText).toContain("Two-writer commit is open");
+        expect(noStart.readoutText).toContain("Write refused on read path");
+
+        const startStory = (await inspect({ ...writerPlacement, start: { story: "placed" } }, { print: true })).initial;
+        expect(startStory.readoutHTML.split("Write reaches logical db writer").length - 1).toBe(1);
+        expect(startStory.storylines.map((s) => s.id)).toEqual(["moved", "read-only"]);
+        expect(startStory.storylines.every((s) => s.display === "block" && s.borderTop === "solid")).toBe(true);
+
+        const startStoryAndNode = (await inspect({ ...writerPlacement, start: { story: "placed", node: "w1" } }, { print: true })).initial;
+        expect(startStoryAndNode.readoutText).toContain("Writer");
+        expect(startStoryAndNode.storylines.map((s) => s.id)).toEqual(["placed", "moved", "read-only"]);
+        expect(startStoryAndNode.readoutHTML.split("Write reaches logical db writer").length - 1).toBe(1);
+
+        const shopDoc = shop as ArchDoc;
+        for (const mode of [{ print: true }, { mediaPrint: true }]) {
+          const withPath = (await inspect(shopDoc, mode)).initial;
+          expect(withPath.pathlineDisplay).toBe("block");
+          expect(withPath.readoutText).toContain("Placing an order");
+          expect(withPath.storylines.map((s) => s.id)).toEqual(["search-catches-up", "declined"]);
+          expect(withPath.storylines.every((s) => s.display === "block" && s.borderTop === "solid")).toBe(true);
+        }
+
+        const shopActiveStory = (await inspect({ ...shopDoc, start: { story: "declined" } }, { print: true })).initial;
+        expect(shopActiveStory.pathlineDisplay).toBe("block");
+        expect(shopActiveStory.readoutHTML.split("402, try another card").length - 1).toBe(1);
+        expect(shopActiveStory.storylines.map((s) => s.id)).toEqual(["search-catches-up"]);
+
+        const shopInside = (await inspect({ ...shopDoc, start: { node: "http" } }, { print: true })).initial;
+        expect(shopInside.inside).toBe(true);
+        expect(shopInside.vbW).toBeLessThan(shopInside.layerW * 1.5);
+        expect(shopInside.pathlineDisplay).toBe("block");
+        expect(shopInside.storylines.map((s) => s.id)).toEqual(["search-catches-up", "declined"]);
+
+        const plain = (await inspect(plainDoc, { print: true })).initial;
+        expect(plain.readoutDisplay).toBe("none");
+
+        const interactive = await inspect(writerPlacement, { print: false, width: 1200 });
+        expect(interactive.initial.printing).toBe(false);
+        expect(interactive.initial.compact).toBe(false);
+        expect(interactive.initial.barDisplay).toBe("flex");
+        expect(interactive.initial.glimpseDisplay).toBe("none");
+        expect(interactive.initial.readoutDisplay).toBe("block");
+        expect(interactive.initial.hintDisplay).toBe("inline");
+        expect(interactive.initial.storylines.every((s) => s.display === "none")).toBe(true);
+        expect(interactive.initial.canvasMaxH).not.toBe("none");
+        expect(interactive.initial.readoutText).toContain("Click a box to read about it");
+
+        const toggled = await inspect(writerPlacement, { print: true, width: 1200 });
+        expect(toggled.initial.printing).toBe(true);
+        expect(toggled.initial.compact).toBe(false);
+        expect(toggled.initial.barDisplay).toBe("none");
+        expect(toggled.initial.glimpseDisplay).toBe("none");
+        expect(toggled.afterUnprint.printing).toBe(false);
+        expect(toggled.afterUnprint.compact).toBe(false);
+        expect(toggled.afterUnprint.barDisplay).toBe("flex");
+        expect(toggled.afterUnprint.glimpseDisplay).toBe("none");
+        expect(toggled.afterUnprint.readoutDisplay).toBe("block");
+        expect(toggled.afterUnprint.hintDisplay).toBe("inline");
+        expect(toggled.afterUnprint.storylines.every((s) => s.display === "none")).toBe(true);
+        expect(toggled.afterUnprint.canvasMaxH).not.toBe("none");
+
+        const inlineNoCompact = await inspect(writerPlacement, { print: false, width: 960, compact: false });
+        expect(inlineNoCompact.initial.compact).toBe(false);
+        expect(inlineNoCompact.initial.barDisplay).toBe("flex");
+        expect(inlineNoCompact.initial.glimpseDisplay).toBe("none");
+        expect(inlineNoCompact.initial.readoutDisplay).toBe("block");
+        expect(inlineNoCompact.initial.hintDisplay).toBe("inline");
+        expect(inlineNoCompact.initial.storylines.every((s) => s.display === "none")).toBe(true);
+
+        const compactInteractive = await inspect(writerPlacement, { print: false, width: 390 });
+        expect(compactInteractive.initial.printing).toBe(false);
+        expect(compactInteractive.initial.compact).toBe(true);
+        expect(compactInteractive.initial.barDisplay).toBe("none");
+        expect(compactInteractive.initial.glimpseDisplay).toBe("flex");
+        expect(compactInteractive.initial.readoutDisplay).toBe("none");
+        expect(compactInteractive.initial.storylines.every((s) => s.display === "none")).toBe(true);
+        expect(compactInteractive.initial.canvasMaxH).not.toBe("none");
+
+        const compactToggled = await inspect(writerPlacement, { print: true, width: 390 });
+        expect(compactToggled.initial.printing).toBe(true);
+        expect(compactToggled.initial.compact).toBe(false);
+        expect(compactToggled.initial.barDisplay).toBe("none");
+        expect(compactToggled.initial.glimpseDisplay).toBe("none");
+        expect(compactToggled.initial.readoutDisplay).toBe("block");
+        expect(compactToggled.initial.storylines.every((s) => s.display === "block")).toBe(true);
+        expect(compactToggled.initial.canvasMaxH).toBe("none");
+        expect(compactToggled.afterUnprint.printing).toBe(false);
+        expect(compactToggled.afterUnprint.compact).toBe(true);
+        expect(compactToggled.afterUnprint.barDisplay).toBe("none");
+        expect(compactToggled.afterUnprint.glimpseDisplay).toBe("flex");
+        expect(compactToggled.afterUnprint.readoutDisplay).toBe("none");
+        expect(compactToggled.afterUnprint.storylines.every((s) => s.display === "none")).toBe(true);
+        expect(compactToggled.afterUnprint.canvasMaxH).not.toBe("none");
+      } finally {
+        printServer.stop(true);
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "print mode uncaps tall map canvas height without collapsing width, and long multi-story cc-page renders unclipped in Shadow DOM",
+    async () => {
+      const archBundle = readFileSync(resolve(import.meta.dir, "..", "dist", "arch-map.js"), "utf8");
+      const tallDoc: ArchDoc = {
+        arch: 1,
+        name: "Tall Pipeline",
+        title: "Ten-stage vertical pipeline",
+        nodes: Array.from({ length: 10 }, (_, i) => ({
+          id: `n${i}`,
+          kind: i === 0 ? "actor" : i === 9 ? "store" : "service",
+          ...(i === 9 ? { medium: "disk" as const } : {}),
+          name: `Stage ${i}`,
+          role: `Performs stage ${i} validation and handoff`,
+          ...(i % 2 === 1 ? { lane: "background" as const } : {}),
+        })),
+        edges: Array.from({ length: 9 }, (_, i) => ({ from: `n${i}`, to: `n${i + 1}`, label: `step ${i + 1}` })),
+        stories: [
+          {
+            id: "happy",
+            label: "Happy path",
+            tone: "ok",
+            steps: [
+              { from: "n0", to: "n1", say: "Accept request" },
+              { from: "n8", to: "n9", say: "Commit result" },
+            ],
+          },
+          {
+            id: "retry",
+            label: "Retry path",
+            tone: "fail",
+            steps: [
+              { from: "n3", to: "n4", mark: "risk", say: "Stage timeout" },
+              { from: "n4", to: "n5", mark: "stop", say: "Abort batch" },
+            ],
+          },
+        ],
+      };
+
+      const printServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url);
+          if (url.pathname === "/arch-map.js") {
+            return new Response(archBundle, { headers: { "content-type": "text/javascript; charset=utf-8" } });
+          }
+          const width = url.searchParams.get("w") ?? "480";
+          return new Response(
+            `<!doctype html><html data-print><head><meta charset="utf-8"><style>body{margin:0}#host{width:${width}px}</style></head><body><div id="host"></div></body></html>`,
+            { headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        },
+      });
+
+      try {
+        for (const [doc, w] of [
+          [shop as ArchDoc, 390],
+          [tallDoc, 480],
+        ] as const) {
+          const context = await browser.newContext({ viewport: { width: Math.max(w, 720), height: 720 } });
+          const page = await context.newPage();
+          await page.goto(`http://127.0.0.1:${printServer.port}/?w=${w}`, { waitUntil: "load" });
+          const box = await page.evaluate(async (d) => {
+            const modUrl = "/arch-map.js";
+            const { mount } = (await import(modUrl)) as {
+              mount: (host: HTMLElement, doc: unknown, opts?: Record<string, unknown>) => { ready: Promise<void> };
+            };
+            const host = document.getElementById("host")!;
+            const handle = mount(host, d, { key: false });
+            await handle.ready;
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+            const rect = canvas.getBoundingClientRect();
+            return {
+              width: Math.round(rect.width),
+              height: Math.round(rect.height),
+              maxHeight: getComputedStyle(canvas).maxHeight,
+            };
+          }, doc);
+          expect(box.maxHeight).toBe("none");
+          expect(box.width).toBeGreaterThanOrEqual(w - 4);
+          expect(box.height).toBeGreaterThan(900);
+          await context.close();
+        }
+      } finally {
+        printServer.stop(true);
+      }
+
+      const longPage: PageDoc = {
+        title: "Long multi-story architecture page",
+        blocks: [
+          { kind: "text", id: "intro", text: Array.from({ length: 12 }, (_, i) => `Section ${i + 1}: Architecture rationale.`).join("\n\n") },
+          { kind: "diagram", id: "tall", title: "Pipeline", arch: tallDoc },
+          { kind: "diagram", id: "bookshop", title: "Bookshop", arch: shop as ArchDoc },
+        ],
+      };
+
+      for (const viewport of [
+        { width: 1280, height: 720 },
+        { width: 390, height: 720 },
+      ]) {
+        const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((doc) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = doc;
+        }, longPage);
+        await page.waitForFunction(() => {
+          const hosts = Array.from(document.querySelector("cc-page")?.shadowRoot?.querySelectorAll<HTMLElement>("[data-cc-arch-key]") ?? []);
+          return hosts.length === 2 && hosts.every((h) => h.dataset.archState === "ready");
+        });
+
+        const interactive = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const bars = Array.from(root.querySelectorAll<HTMLElement>(".smap-bar"));
+          const glimpses = Array.from(root.querySelectorAll<HTMLElement>(".smap-glimpse"));
+          const canvases = Array.from(root.querySelectorAll<HTMLElement>(".smap-canvas"));
+          const storylines = Array.from(root.querySelectorAll<HTMLElement>(".smap-storyline"));
+          return {
+            docHeight: document.documentElement.scrollHeight,
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            barsVisible: bars.length === 2 && bars.every((b) => getComputedStyle(b).display === "flex"),
+            glimpsesHidden: glimpses.length === 2 && glimpses.every((g) => getComputedStyle(g).display === "none"),
+            maxHeights: canvases.map((c) => getComputedStyle(c).maxHeight),
+            visibleStories: storylines.filter((s) => getComputedStyle(s).display !== "none").length,
+          };
+        });
+        expect(interactive.overflow).toBe(false);
+        expect(interactive.docHeight).toBeGreaterThan(1200);
+        expect(interactive.barsVisible).toBe(true);
+        expect(interactive.glimpsesHidden).toBe(true);
+        expect(interactive.maxHeights.every((h) => h !== "none")).toBe(true);
+        expect(interactive.visibleStories).toBe(0);
+
+        await page.evaluate(async () => {
+          document.documentElement.setAttribute("data-print", "");
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        });
+
+        const printed = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const bars = Array.from(root.querySelectorAll<HTMLElement>(".smap-bar"));
+          const glimpses = Array.from(root.querySelectorAll<HTMLElement>(".smap-glimpse"));
+          const canvases = Array.from(root.querySelectorAll<HTMLElement>(".smap-canvas"));
+          const storylines = Array.from(root.querySelectorAll<HTMLElement>(".smap-storyline"));
+          const pathlines = Array.from(root.querySelectorAll<HTMLElement>(".smap-pathline"));
+          return {
+            docHeight: document.documentElement.scrollHeight,
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            barsHidden: bars.every((b) => getComputedStyle(b).display === "none"),
+            glimpsesHidden: glimpses.every((g) => getComputedStyle(g).display === "none"),
+            maxHeights: canvases.map((c) => getComputedStyle(c).maxHeight),
+            visibleStories: storylines.filter((s) => getComputedStyle(s).display !== "none").map((s) => s.dataset.story),
+            visiblePathlines: pathlines.filter((p) => getComputedStyle(p).display !== "none").length,
+          };
+        });
+        expect(printed.overflow).toBe(false);
+        expect(printed.docHeight).toBeGreaterThan(1500);
+        expect(printed.barsHidden).toBe(true);
+        expect(printed.glimpsesHidden).toBe(true);
+        expect(printed.maxHeights).toEqual(["none", "none"]);
+        expect(printed.visibleStories).toEqual(["happy", "retry", "search-catches-up", "declined"]);
+        expect(printed.visiblePathlines).toBe(1);
         await context.close();
       }
     },
