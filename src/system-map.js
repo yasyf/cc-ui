@@ -78,13 +78,21 @@ const CSS = String.raw`
 .smap-readout li.stop .n { background: var(--wb-ink-2); }
 .smap-hint .pan, .smap.cut .smap-hint .click { display: none; }
 .smap.cut .smap-hint .pan { display: inline; color: var(--wb-ink-2); font-weight: 600; }
-.smap-pathline { display: none; }
+.smap-pathline, .smap-storyline { display: none; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--wb-line); }
+.smap-readout > :is(.smap-pathline, .smap-storyline):first-child, .smap-readout > .smap-hint:first-child + :is(.smap-pathline, .smap-storyline) { margin-top: 0; padding-top: 0; border-top: 0; }
+.smap-story-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--wb-ink-3); }
+.smap-story-dot.ok { background: var(--wb-green); }
+.smap-story-dot.fail { background: var(--wb-red); }
+.smap-story-dot.pending { background: var(--wb-amber); }
 .smap-problems { padding: 12px 14px; color: var(--wb-red); font-size: 13px; }
 .smap-problems ul { margin: 6px 0 0; padding-left: 18px; }
 .smap-dialog { padding: 0; margin: 0; border: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: 100vw; max-height: 100dvh; background: var(--wb-paper, #fbfaf5); overflow: hidden; }
 .smap-dialog::backdrop { background: rgba(20, 22, 26, .5); }
 .smap.printing { break-inside: avoid; }
-.smap.printing > .smap-canvas { max-height: 92vh; }
+.smap.printing > .smap-canvas { max-height: none; }
+.smap.printing .smap-chrome, .smap.printing .smap-hint { display: none !important; }
+.smap.printing .smap-pathline, .smap.printing .smap-storyline { display: block; }
+.smap.printing > .smap-readout:not(:has(> :not(.smap-hint))) { display: none; }
 .smap-dialog > .smap { height: 100%; grid-template-rows: auto minmax(0, 1fr) auto auto; border-radius: 0; }
 .smap svg text { font-family: var(--hand); fill: var(--wb-ink); }
 .smap svg .t-ink2 { fill: var(--wb-ink-2); }
@@ -164,10 +172,12 @@ const CSS = String.raw`
 .smap.still svg, .smap.still svg * { transition: none !important; }
 @media print {
   .smap-chrome, .smap-hint { display: none !important; }
-  .smap-pathline { display: block; }
+  .smap-pathline, .smap-storyline { display: block; }
+  .smap-readout:not(:has(> :not(.smap-hint))) { display: none; }
 }
 :root[data-print] .smap .smap-chrome, :root[data-print] .smap .smap-hint { display: none !important; }
-:root[data-print] .smap .smap-pathline { display: block; }
+:root[data-print] .smap .smap-pathline, :root[data-print] .smap .smap-storyline { display: block; }
+:root[data-print] .smap > .smap-readout:not(:has(> :not(.smap-hint))) { display: none; }
 .smap.clean { --smap-d-paper: #fbfbfc; --smap-d-ink: #172033; --smap-d-line: #e2e5eb; --wb-marker: #2f5bd8; --wb-marker-soft: rgba(47, 91, 216, .13); --wb-sticky: #fff4c2; --wb-sticky-ink: #3d3412; --wb-amber: #9a6a14; }
 @media screen and (prefers-color-scheme: dark) { :root:not([data-theme="light"]):not([data-print]) .smap.clean { --smap-d-paper: #16191e; --smap-d-ink: #e8eaee; --smap-d-line: #30353d; --wb-marker: #8aa9ff; --wb-marker-soft: rgba(138, 169, 255, .16); --wb-sticky: #463f22; --wb-sticky-ink: #f4ebc3; } }
 @media screen { :root[data-theme="dark"]:not([data-print]) .smap.clean { --smap-d-paper: #16191e; --smap-d-ink: #e8eaee; --smap-d-line: #30353d; --wb-marker: #8aa9ff; --wb-marker-soft: rgba(138, 169, 255, .16); --wb-sticky: #463f22; --wb-sticky-ink: #f4ebc3; } }
@@ -2841,7 +2851,7 @@ class Board {
     this.renderReadout();
     if (!this.o.dialog) this.sizeCanvas(print);
     cancelAnimationFrame(this.anim);
-    this.setVB(print ? this.fitBox() : this.st.shape && this.inBox ? this.focusBox() : this.home());
+    this.setVB(print ? (this.st.shape && this.inBox ? this.focusFit() : this.fitBox()) : this.st.shape && this.inBox ? this.focusBox() : this.home());
     if (this.settled) this.markReady();
   }
 
@@ -2885,13 +2895,26 @@ class Board {
     return h;
   }
 
+  extentBox() {
+    const p = this.st.story && this.path(this.st.story);
+    const sb = p ? this.storyBox(p) : null;
+    return sb ? this.union([this.G.ext, sb]) : this.G.ext;
+  }
+
   sizeCanvas(print) {
-    const e = this.G.ext;
     const m = this.margin();
+    if (print) {
+      const E = this.st.shape && this.inBox ? null : this.extentBox();
+      const w = E ? E.w + m * 2 : this.inBox.w * 1.06;
+      const h = E ? E.h + m * 2 : this.inBox.h * 1.06;
+      this.canvas.style.aspectRatio = `${Math.round(w)} / ${Math.round(h)}`;
+      this.canvas.style.height = "auto";
+      return;
+    }
+    const e = this.G.ext;
     const w = e.w + m * 2;
     const h = e.h + m * 2;
-    this.canvas.style.aspectRatio = print ? `${Math.round(w)} / ${Math.round(h)}` : "";
-    if (print) { this.canvas.style.height = "auto"; return; }
+    this.canvas.style.aspectRatio = "";
     const cw = this.canvas.getBoundingClientRect().width;
     const k = this.o.compact ? cw / w : Math.max(cw / w, READ);
     this.canvas.style.height = `${Math.round(this.o.fill ? this.maxH() : Math.min(this.maxH(), h * k, h * 1.25))}px`;
@@ -2947,7 +2970,7 @@ class Board {
   fitBox() {
     const r = this.canvas.getBoundingClientRect();
     const m = this.margin();
-    const E = this.G.ext;
+    const E = this.extentBox();
     const box = { x: E.x - m, y: E.y - m, w: E.w + m * 2, h: E.h + m * 2 };
     if (!r.width || !r.height) return box;
     const fit = Math.min(r.width / box.w, r.height / box.h);
@@ -3269,7 +3292,13 @@ class Board {
       html = `<span class="smap-hint"><span class="click">${open ? "Click a box to look inside" : "Click a box to read about it"}</span><span class="pan">Drag to see the rest</span></span>`;
     }
     const sp = this.B.spine.steps;
-    this.readout.innerHTML = `${html}${sp.length ? `<div class="smap-pathline"><b>${esc(this.B.spine.title)}</b> ${steps(sp)}</div>` : ""}`;
+    const shownStory = !id && p ? p.id : null;
+    const storyHead = (s) => (s.label && s.title && s.label !== s.title ? `${s.label}: ${s.title}` : (s.title || s.label));
+    const storylines = this.B.paths
+      .filter((s) => s.steps.length && s.id !== shownStory)
+      .map((s) => `<div class="smap-storyline" data-story="${esc(s.id)}">${s.tone ? `<span class="smap-story-dot ${esc(s.tone)}"></span>` : ""}<b>${esc(storyHead(s))}</b> ${steps(s.steps)}</div>`)
+      .join("");
+    this.readout.innerHTML = `${html}${sp.length ? `<div class="smap-pathline"><b>${esc(this.B.spine.title)}</b> ${steps(sp)}</div>` : ""}${storylines}`;
     const down = this.readout.querySelector(".smap-deeper");
     if (down) down.addEventListener("click", () => this.o.nav.down(down.dataset.down));
   }
