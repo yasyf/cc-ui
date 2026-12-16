@@ -183,6 +183,26 @@ export const PAGE_SCHEMA = {
         output: { type: "string" },
       },
     },
+    videoChapter: {
+      type: "object",
+      additionalProperties: false,
+      required: ["at", "label"],
+      properties: {
+        at: { type: "number", minimum: 0 },
+        label: { type: "string", minLength: 1 },
+      },
+    },
+    beforeAfterImage: {
+      type: "object",
+      additionalProperties: false,
+      required: ["src", "alt"],
+      properties: {
+        src: { type: "string", minLength: 1 },
+        alt: { type: "string", minLength: 1 },
+        caption: { type: "string" },
+        label: { type: "string", minLength: 1 },
+      },
+    },
     block: {
       oneOf: [
         blockSchema("text", { text: { type: "string", minLength: 1 } }, { required: ["text"] }),
@@ -239,7 +259,11 @@ export const PAGE_SCHEMA = {
         ),
         blockSchema(
           "before_after",
-          { before: { type: "string", minLength: 1 }, after: { type: "string", minLength: 1 } },
+          {
+            before: { oneOf: [{ type: "string", minLength: 1 }, { $ref: "#/$defs/beforeAfterImage" }] },
+            after: { oneOf: [{ type: "string", minLength: 1 }, { $ref: "#/$defs/beforeAfterImage" }] },
+            caption: { type: "string" },
+          },
           { required: ["before", "after"] },
         ),
         blockSchema(
@@ -281,6 +305,26 @@ export const PAGE_SCHEMA = {
           { required: ["state", "text"] },
         ),
         blockSchema("change", { change: { type: "string", minLength: 1 } }, { required: ["change"] }),
+        blockSchema(
+          "video",
+          {
+            src: { type: "string", minLength: 1 },
+            poster: { type: "string", minLength: 1 },
+            alt: { type: "string" },
+            caption: { type: "string" },
+            chapters: { type: "array", items: { $ref: "#/$defs/videoChapter" } },
+          },
+          { required: ["src"] },
+        ),
+        blockSchema(
+          "image",
+          {
+            src: { type: "string", minLength: 1 },
+            alt: { type: "string", minLength: 1 },
+            caption: { type: "string" },
+          },
+          { required: ["src", "alt"] },
+        ),
         blockSchema(
           "diagram",
           {

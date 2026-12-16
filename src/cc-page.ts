@@ -12,7 +12,7 @@ import type {
   VisualRenderer,
 } from "./types.ts";
 import { mount as mountArch, type ArchHandle } from "./arch-map.js";
-import { hashKey, patch, safeHref } from "./lib/dom.ts";
+import { hashKey, patch, safeHref, safeMediaSrc } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
 import {
@@ -70,6 +70,9 @@ function mergeRunSteps(prior: RunStep[], incoming: RunStep[]): RunStep[] {
 export class CcPage extends HTMLElement {
   #root: ShadowRoot;
   #mount: HTMLDivElement;
+  #lightbox: HTMLDialogElement;
+  #lightboxImg: HTMLImageElement;
+  #lightboxCaption: HTMLElement;
   #doc: PageDoc | null = null;
   #rows: RowsMap = {};
   #now: number | null = null;
@@ -94,13 +97,33 @@ export class CcPage extends HTMLElement {
     style.textContent = STYLES;
     this.#mount = document.createElement("div");
     this.#mount.className = "cc-mount";
-    this.#root.append(style, this.#mount);
+    this.#lightbox = document.createElement("dialog");
+    this.#lightbox.className = "cc-lightbox";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "cc-lightbox-close";
+    closeBtn.setAttribute("aria-label", "Close image");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => this.#lightbox.close());
+    const fig = document.createElement("figure");
+    fig.className = "cc-lightbox-figure";
+    this.#lightboxImg = document.createElement("img");
+    this.#lightboxImg.className = "cc-lightbox-img";
+    this.#lightboxCaption = document.createElement("figcaption");
+    this.#lightboxCaption.className = "cc-lightbox-caption";
+    fig.append(this.#lightboxImg, this.#lightboxCaption);
+    this.#lightbox.append(closeBtn, fig);
+    this.#lightbox.addEventListener("click", (e) => {
+      if (e.target === this.#lightbox) this.#lightbox.close();
+    });
+    this.#root.append(style, this.#mount, this.#lightbox);
 
     this.#root.addEventListener("click", (e) => this.#handleClick(e));
     this.#root.addEventListener("change", (e) => this.#handleChange(e));
     this.#root.addEventListener("input", (e) => this.#handleInput(e));
     this.#root.addEventListener("submit", (e) => this.#handleSubmit(e));
     this.#root.addEventListener("toggle", (e) => this.#handleToggle(e), true);
+    this.#root.addEventListener("timeupdate", (e) => this.#handleTimeUpdate(e), true);
     this.addEventListener("keydown", (e) => this.#handleKeydown(e));
 
     this.#onMessage = (event: MessageEvent) => this.#handleMessage(event);
@@ -477,6 +500,56 @@ export class CcPage extends HTMLElement {
       this.#requestRunSteps(moreStepsBtn.dataset.ccMoreSteps, Number(moreStepsBtn.dataset.after));
       return;
     }
+
+    const seekBtn = target.closest<HTMLButtonElement>("[data-cc-seek]");
+    if (seekBtn?.dataset.ccSeek && seekBtn.dataset.ccAt != null) {
+      const key = seekBtn.dataset.ccSeek;
+      const at = Number(seekBtn.dataset.ccAt);
+      const video = this.#root.querySelector<HTMLVideoElement>(`video[data-cc-video="${CSS.escape(key)}"]`);
+      if (video && Number.isFinite(at)) {
+        video.currentTime = at;
+        this.#syncActiveChapter(key, at);
+      }
+      return;
+    }
+
+    const zoomBtn = target.closest<HTMLButtonElement>("[data-cc-zoom-src]");
+    if (zoomBtn?.dataset.ccZoomSrc) {
+      const src = safeMediaSrc(zoomBtn.dataset.ccZoomSrc);
+      if (src) {
+        this.#lightboxImg.src = src;
+        this.#lightboxImg.alt = zoomBtn.dataset.ccZoomAlt ?? "";
+        const caption = zoomBtn.dataset.ccZoomCaption || zoomBtn.dataset.ccZoomAlt || "";
+        this.#lightboxCaption.textContent = caption;
+        this.#lightboxCaption.hidden = !caption;
+        this.#lightbox.showModal();
+      }
+      return;
+    }
+  }
+
+  #handleTimeUpdate(event: Event): void {
+    const target = event.target;
+    if (!(target instanceof HTMLVideoElement)) return;
+    const key = target.dataset.ccVideo;
+    if (!key) return;
+    this.#syncActiveChapter(key, target.currentTime);
+  }
+
+  #syncActiveChapter(key: string, currentTime: number): void {
+    const nav = this.#root.querySelector<HTMLElement>(`[data-cc-chapters="${CSS.escape(key)}"]`);
+    if (!nav) return;
+    const buttons = Array.from(nav.querySelectorAll<HTMLButtonElement>("[data-cc-seek]"));
+    let activeIdx = 0;
+    for (let i = 0; i < buttons.length; i++) {
+      const at = Number(buttons[i]!.dataset.ccAt ?? 0);
+      if (at <= currentTime + 0.05) activeIdx = i;
+    }
+    for (let i = 0; i < buttons.length; i++) {
+      const on = i === activeIdx;
+      buttons[i]!.classList.toggle("on", on);
+      buttons[i]!.setAttribute("aria-pressed", String(on));
+    }
   }
 
   #handleChange(event: Event): void {
@@ -589,6 +662,7 @@ export class CcPage extends HTMLElement {
   }
 
   #handleKeydown(event: KeyboardEvent): void {
+    if (this.#lightbox.open) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const path = event.composedPath();
     if (path.some((n) => n instanceof HTMLInputElement || n instanceof HTMLTextAreaElement || n instanceof HTMLSelectElement)) {

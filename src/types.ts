@@ -81,10 +81,39 @@ export interface CompareBlock extends BlockBase {
   options: CompareOption[];
 }
 
+export interface BeforeAfterImage {
+  src: string;
+  alt: string;
+  caption?: string;
+  label?: string;
+}
+
 export interface BeforeAfterBlock extends BlockBase {
   kind: "before_after";
-  before: string;
-  after: string;
+  before: string | BeforeAfterImage;
+  after: string | BeforeAfterImage;
+  caption?: string;
+}
+
+export interface VideoChapter {
+  at: number;
+  label: string;
+}
+
+export interface VideoBlock extends BlockBase {
+  kind: "video";
+  src: string;
+  poster?: string;
+  alt?: string;
+  caption?: string;
+  chapters?: VideoChapter[];
+}
+
+export interface ImageBlock extends BlockBase {
+  kind: "image";
+  src: string;
+  alt: string;
+  caption?: string;
 }
 
 export interface TableBlock extends BlockBase {
@@ -283,6 +312,8 @@ export type Block =
   | OptionsBlock
   | StatusBlock
   | ChangeBlock
+  | VideoBlock
+  | ImageBlock
   | DiagramBlock
   | ChartBlock
   | CodeBlock

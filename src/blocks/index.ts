@@ -24,6 +24,7 @@ import {
   type HostedCardSlot,
 } from "./queue.ts";
 import { renderDiffBlock, renderRunBlock, renderTimelineBlock } from "./activity.ts";
+import { renderImageBlock, renderVideoBlock } from "./media.ts";
 
 export type { HostedCardSlot };
 
@@ -119,7 +120,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     case "compare":
       return renderCompareBlock(block);
     case "before_after":
-      return renderBeforeAfterBlock(block);
+      return renderBeforeAfterBlock(block, key);
     case "table":
       return renderTableBlock(block);
     case "options": {
@@ -160,6 +161,10 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
           : undefined;
       return renderChangeBlock(block, `${key}:${index}`, fallbackPr ? [...prs, fallbackPr] : prs, state.hostedCards);
     }
+    case "video":
+      return renderVideoBlock(block, `${key}:${index}`);
+    case "image":
+      return renderImageBlock(block, `${key}:${index}`);
     case "diagram": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
       if (block.arch) {

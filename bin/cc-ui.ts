@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { PageDoc, RowsMap } from "../src/types.ts";
 import { validatePageDoc } from "../src/validate.ts";
 import { shotDocument } from "../src/shot.ts";
@@ -87,6 +87,7 @@ if (cmd === "shot") {
     scale,
     now,
     out: outArg || undefined,
+    baseDir: docArg === "-" ? undefined : dirname(resolve(docArg)),
     validate: true,
   });
 

@@ -353,6 +353,7 @@ svg { display: block; flex-shrink: 0; }
 .cc-ba { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; align-items: stretch; }
 .cc-ba-side { padding: 14px 16px; border-radius: 11px; background: var(--cc-panel); border: 1px solid var(--cc-line); min-width: 0; }
 .cc-ba-side.after { background: var(--cc-accent-soft); border-color: #c2dccb; }
+.cc-ba-side.cc-ba-media { display: grid; gap: 8px; align-content: start; }
 .cc-ba-arrow { align-self: center; font-size: 18px; color: var(--cc-accent); font-weight: 600; }
 
 .cc-table-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--cc-line); border-radius: 10px; }
@@ -386,6 +387,115 @@ svg { display: block; flex-shrink: 0; }
 
 .cc-visual { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
 .cc-visual figcaption { color: var(--cc-muted); font-size: 12px; }
+.cc-media-figure { min-width: 0; max-width: 100%; }
+.cc-video-frame {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--cc-line);
+  border-radius: 10px;
+  background: #141916;
+  overflow: hidden;
+}
+.cc-video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 540px;
+  background: #141916;
+}
+.cc-chapters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.cc-chapter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--cc-line);
+  border-radius: 999px;
+  background: var(--cc-panel);
+  font-size: 12px;
+  color: var(--cc-ink-2);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cc-chapter:hover { border-color: var(--cc-accent); color: var(--cc-ink); }
+.cc-chapter.on {
+  border-color: var(--cc-accent);
+  background: var(--cc-accent-soft);
+  color: var(--cc-accent);
+  font-weight: 600;
+}
+.cc-chapter time {
+  font-family: var(--cc-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cc-muted);
+  flex-shrink: 0;
+}
+.cc-chapter.on time { color: var(--cc-accent); }
+.cc-image-trigger {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--cc-line);
+  border-radius: 10px;
+  background: #fcfdfc;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.cc-image-trigger:hover { border-color: #aebcb3; }
+.cc-image {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+.cc-lightbox {
+  max-width: min(94vw, 1240px);
+  max-height: 92vh;
+  margin: auto;
+  padding: 16px;
+  border: 1px solid var(--cc-line);
+  border-radius: var(--cc-radius);
+  background: var(--cc-paper);
+  color: var(--cc-ink);
+  box-shadow: 0 18px 48px rgba(20, 36, 28, 0.28);
+}
+.cc-lightbox::backdrop { background: rgba(20, 28, 24, 0.72); }
+.cc-lightbox-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--cc-line);
+  border-radius: 999px;
+  background: var(--cc-paper);
+  color: var(--cc-ink);
+  font-size: 18px;
+  line-height: 1;
+}
+.cc-lightbox-close:hover { background: var(--cc-panel); }
+.cc-lightbox-figure { display: grid; gap: 10px; margin: 0; }
+.cc-lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(92vh - 96px);
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 8px;
+}
+.cc-lightbox-caption { color: var(--cc-muted); font-size: 12.5px; text-align: center; }
 .cc-svg-chart { width: 100%; max-width: 100%; height: auto; border: 1px solid var(--cc-line); border-radius: 10px; background: #fcfdfc; }
 .cc-arch-host { min-width: 0; max-width: 100%; --smap-max-h: min(80vh, 760px); }
 
@@ -702,7 +812,7 @@ svg { display: block; flex-shrink: 0; }
   .cc-task-cost { display: none; }
   .cc-task-record.empty { display: none; }
   .cc-task-mobile-meta { display: inline; }
-  .cc-btn, .cc-choice, .cc-tab, .cc-step-btn { min-height: 44px; }
+  .cc-btn, .cc-choice, .cc-tab, .cc-step-btn, .cc-chapter { min-height: 44px; }
   .cc-run-steps summary, .cc-step-plain { flex-wrap: wrap; }
   .cc-step-text { white-space: normal; overflow-wrap: anywhere; }
   .cc-step-meta { margin-left: auto; }

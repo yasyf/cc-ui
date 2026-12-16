@@ -1,5 +1,6 @@
 import Ajv2020 from "ajv/dist/2020";
 import { validate as validateArch } from "./arch-map.js";
+import { safeMediaSrc } from "./lib/dom.ts";
 import { PAGE_SCHEMA } from "./schema.ts";
 import type { PageDoc } from "./types.ts";
 
@@ -42,6 +43,25 @@ export function validatePageDoc(doc: unknown): ValidationResult {
     if (b.kind === "diagram" && b.arch) {
       for (const problem of validateArch(b.arch)) {
         errors.push(`/blocks/${i}/arch ${problem}`);
+      }
+    }
+    if (b.kind === "video") {
+      if (!safeMediaSrc(b.src)) {
+        errors.push(`/blocks/${i}/src unsafe or invalid media source`);
+      }
+      if (b.poster && !safeMediaSrc(b.poster)) {
+        errors.push(`/blocks/${i}/poster unsafe or invalid media source`);
+      }
+    }
+    if (b.kind === "image" && !safeMediaSrc(b.src)) {
+      errors.push(`/blocks/${i}/src unsafe or invalid media source`);
+    }
+    if (b.kind === "before_after") {
+      if (typeof b.before !== "string" && !safeMediaSrc(b.before.src)) {
+        errors.push(`/blocks/${i}/before/src unsafe or invalid media source`);
+      }
+      if (typeof b.after !== "string" && !safeMediaSrc(b.after.src)) {
+        errors.push(`/blocks/${i}/after/src unsafe or invalid media source`);
       }
     }
   }
