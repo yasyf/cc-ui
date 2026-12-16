@@ -10,6 +10,7 @@ type Case = { name: string; arms: Record<string, Run[]> };
 type ToolUse = { name: string; input: Record<string, unknown> };
 type Check = { ok: boolean; output: string };
 type Page = { source: string; file: string; validate: Check; shot: Check };
+type PageDoc = { doc: Record<string, unknown>; rows?: unknown };
 type CaseInfo = { kind: "page" | "prose"; split: "tune" | "holdout"; category: string };
 type RunResult = { verdict: "pass" | "fail" | "error"; skillFired?: boolean; pages?: Page[]; error?: string };
 
@@ -157,9 +158,9 @@ function toolUses(tracePath: string): ToolUse[] {
     .flatMap((m) => m.message.content.filter((b: { type: string }) => b.type === "tool_use"));
 }
 
-function pageDocs(uses: ToolUse[]): unknown[] {
+function pageDocs(uses: ToolUse[]): PageDoc[] {
   const files = new Map<string, string>();
-  const inline: unknown[] = [];
+  const inline: PageDoc[] = [];
   for (const use of uses) {
     const filePath = String(use.input.file_path ?? "");
     if (use.name === "Write") files.set(filePath, String(use.input.content));
@@ -168,12 +169,11 @@ function pageDocs(uses: ToolUse[]): unknown[] {
       const oldString = String(use.input.old_string);
       const newString = String(use.input.new_string);
       files.set(filePath, use.input.replace_all ? before.replaceAll(oldString, newString) : before.replace(oldString, newString));
-    } else inline.push(...Object.values(use.input).filter(isPageDoc));
+    } else inline.push(...findPages(use.input));
   }
   const fromFiles = [...files.values()].flatMap((content) => {
     try {
-      const parsed = JSON.parse(content);
-      return isPageDoc(parsed) ? [parsed] : [];
+      return findPages(JSON.parse(content));
     } catch {
       return [];
     }
@@ -181,19 +181,35 @@ function pageDocs(uses: ToolUse[]): unknown[] {
   return [...fromFiles, ...inline];
 }
 
-function isPageDoc(value: unknown): boolean {
-  return typeof value === "object" && value !== null && Array.isArray((value as { blocks?: unknown }).blocks);
+function findPages(value: unknown): PageDoc[] {
+  if (Array.isArray(value)) return value.flatMap(findPages);
+  if (typeof value !== "object" || value === null) return [];
+  const record = value as Record<string, unknown>;
+  if (record.type === "ui.page") {
+    const { id, type, rows, headless, ...doc } = record;
+    return [{ doc, rows }];
+  }
+  const blocks = record.blocks;
+  const isBoard = Array.isArray(blocks) && blocks.some((b) => typeof (b as { type?: unknown })?.type === "string");
+  if (Array.isArray(blocks) && !isBoard) return [{ doc: record }];
+  return Object.values(record).flatMap(findPages);
 }
 
-function renderPage(doc: unknown, dir: string): Page {
+function renderPage({ doc, rows }: PageDoc, dir: string): Page {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "page.json");
   writeFileSync(file, JSON.stringify(doc, null, 2));
+  const rowsArgs: string[] = [];
+  if (rows !== undefined) {
+    const rowsFile = join(dir, "rows.json");
+    writeFileSync(rowsFile, JSON.stringify(rows, null, 2));
+    rowsArgs.push("--rows", rowsFile);
+  }
   return {
     source: dir,
     file,
     validate: runCcUi(["validate", file]),
-    shot: runCcUi(["shot", file, "--out", join(dir, "shots")]),
+    shot: runCcUi(["shot", file, ...rowsArgs, "--out", join(dir, "shots")]),
   };
 }
 

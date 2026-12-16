@@ -27,7 +27,7 @@ Prose cases:
 - `no-skill`: the cc-ui skill was not invoked.
 - `brief-answer`: a judge confirms a short, direct prose answer.
 
-The eval tool has no custom-code graders, so `cc-ui validate` and `cc-ui shot` run afterwards in `check-pages.ts`, outside the sandbox. It reads each run's trace, rebuilds every page the agent wrote (its `Write` content with later `Edit`s applied, plus any page passed straight to a tool), and runs `validate` and `shot` on each one. A page case passes when it has at least one page and every page passes both. A prose case passes when it wrote no page.
+The eval tool has no custom-code graders, so `cc-ui validate` and `cc-ui shot` run afterwards in `check-pages.ts`, outside the sandbox. It reads each run's trace, rebuilds every page the agent wrote (its `Write` content with later `Edit`s applied, plus any page passed straight to a tool; a bare `{title, blocks}` document or a cc-present `ui.page` block, whose `rows` become the shot's rows file), and runs `validate` and `shot` on each one. A page case passes when it has at least one page and every page passes both. A prose case passes when it wrote no page.
 
 The skill name lives in one constant, `SKILL_NAME` in `check-pages.ts`. After changing it, run `bun evals/check-pages.ts sync-skill` to rewrite every `skill-fired` and `no-skill` grader.
 
