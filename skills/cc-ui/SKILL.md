@@ -1,0 +1,97 @@
+---
+name: cc-ui
+description: Answer with a cc-ui page, a typed JSON document of tables, charts, diagrams, options, comparisons and status blocks that renders as a polished interactive page, whenever your draft reply would carry a markdown table, several headed or bolded sections, more than five bullets, or numbers to line up, even in an ordinary back-and-forth where nobody asked for a page. That covers the status of several PRs, tasks, tests or fixes; a plan against what landed; an incident's cause, what changed and its fixes; design options with tradeoffs; why a system is built the way it is and how its parts fit; costs, benchmarks, CI timings or eval results; a review of a large change; an on-call or week summary; and a setup guide with its demo video. Stay in chat when the whole reply fits in a line or one short paragraph: a yes/no, one fact, command, URL or regex, or one cause and its effect.
+---
+
+# cc-ui pages
+
+A cc-ui page turns a reply that would be a wall of markdown into something the user reads at a glance: a status strip, tables, real charts, diagrams, side-by-side options. The user does not ask for pages; they ask questions. You decide, per reply, whether the answer has the shape of a page.
+
+## When a page is the answer
+
+The reply has structure the reader must scan: several items with states, numbers to compare, a sequence to follow, options to weigh, a system to picture. If your draft would carry a markdown table, more than five bullets, two or more headings or bolded section labels, or numbers the reader has to line up, it is a page. A page is quick to write; reach for it in an ordinary back-and-forth, not only for big reports.
+
+Questions that sound conversational often have page-shaped answers. "Why is it built this way?", "what changed?", "how does X work?" and "is this better?" are pages when the answer involves several components, events or numbers: draw the system, line up the events against the metric, chart the comparison.
+
+Chat is the answer when the whole reply fits in a line or one short paragraph: one fact, one command, a yes/no, a URL, or one cause and its effect. A page there wastes the reader's time. An explanation that needs sections ("what it's for", "why it failed", "what to do") is a page, however conversational the question.
+
+<examples>
+<example label="page">
+"where's the search v2 rollout at?" with six services' rollout percentages and error rates pasted.
+A glance strip with the overall state, a table of services toned by health, and the next two steps: the reader sees at once which service holds the rollout.
+</example>
+<example label="prose">
+"is the 2.3 tag cut yet?" with `git tag` output showing `v2.3.0`.
+"Yes, v2.3.0 is tagged." One line answers it; a page would bury it.
+</example>
+<example label="page">
+"how does token refresh work between the app, the gateway and the auth service?"
+A sequence or flow diagram of who calls whom and when the token rotates, with a callout on the failure path. The answer is a picture.
+</example>
+<example label="prose">
+"why a partial index on `orders(status)` instead of a full one? just explain"
+One paragraph: most rows are `closed`, and the queries only read open ones, so the partial index is a fraction of the size.
+</example>
+</examples>
+
+## Choosing kinds
+
+Pick the kind whose shape matches the content, and combine several kinds on one page when the question has several parts (state, cause, plan).
+
+| Content | Kinds |
+| --- | --- |
+| Headline state and what happens next | page `glance` |
+| Items with states (PRs, tenants, fixes, packages, tests) | `table`, one `status` per key item |
+| Numbers across items or over time | `chart`, plus a `table` for exact values |
+| Before against after (cost, latency, a design change) | `before_after`, `chart`, `compare` |
+| Two to four designs or tools to choose between | `options` with `recommended`, `compare` |
+| How a system, process tree or request flow works | `diagram` |
+| What happened, in order, or steps to do in order | `story` with `beats` |
+| A cause, risk or warning the reader must not miss | `callout`, `risk` |
+| A schema, command or snippet | `code` |
+| A pull request | `change` |
+| A demo recording or screenshot | `video`, `image` |
+
+Use `text` only for short connective prose between other blocks. A page made of one long `text` block is a markdown reply in disguise.
+
+## Fields
+
+A page is `{ "title", "summary"?, "glance"?, "blocks": [...] }`. Every block takes `kind`, plus optional `id`, `title`, `text`, `fold` (collapsed) and `group` (blocks sharing a group become tabs). Only the fields below are allowed; an extra field or an unlisted enum value fails validation.
+
+| Kind | Fields (`?` optional) |
+| --- | --- |
+| page `glance` | `tone`: plain, good, warn or bad; `status`; `next`; `changed?`; `why?` |
+| `text` | `text` (markdown) |
+| `callout` | `text`; `tone?`: plain, good, warn or bad |
+| `risk` | `text`; `tone?`: warn or bad |
+| `status` | `state`: working, waiting, blocked, failed or done; `text` |
+| `table` | `columns`: [string]; `rows`: [[string]], every cell a string |
+| `chart` | `chartType`: bar, line or area; `data`: [{ `x`: string or number, `y`: number, `series?` }]; `xLabel?`; `yLabel?`; `caption?` |
+| `before_after` | `before`; `after` (strings); `caption?` |
+| `compare` | `options`: [{ `title`, `points?`: [string], `consequence?`, `code?`, `language?`, `recommended?`: boolean }] |
+| `options` | `options`: [{ `label` (at most 30 characters), `detail?`, `cost?` }]; `recommended?` (a label). Choices to pick between; next steps in order go in `story` beats |
+| `story` | `beats`: [{ `label`, `text` }], or `happened` and `matters` |
+| `diagram` | `source` (Mermaid, or DOT with `format`: dot); `caption?` |
+| `code` | `source`; `language?`; `caption?` |
+| `video` | `src`; `poster?`; `caption?`; `chapters?`: [{ `at` seconds, `label` }] |
+| `image` | `src`; `alt`; `caption?` |
+
+`change` (a full PR card), `diagram` with an `arch` map, `custom` (sandboxed HTML, CSS and JS) and the host-fed kinds `tasks`, `cards`, `live`, `progress`, `path`, `timeline`, `run` and `diff` have richer shapes: read their example in this plugin's `README.md` (two directories above this skill) under "Example documents" before using one. The host-fed kinds render from rows a host supplies under a `scope`, so a page you write yourself uses `story` beats for sequences instead.
+
+The title names the outcome ("Search v2 rollout: 2 services held at 10%"), not the topic. Every fact the user's question turns on appears on the page, with numbers in tables or charts rather than sentences.
+
+## Delivering the page
+
+Deliver the page as one `ui.page` block: the document's fields flat on the block.
+
+```json
+{ "type": "ui.page", "title": "...", "glance": { "tone": "warn", "status": "...", "next": "..." }, "blocks": [ ... ] }
+```
+
+- When the cc-present `present` skill is available, show that block on a cc-present board.
+- Otherwise write it with the Write tool to `<slug>.page.json` in the working directory (or the session's scratch directory when it has one).
+- When you have a shell, check it from this plugin's root: `bun bin/cc-ui.ts validate <doc.json>` and `bun bin/cc-ui.ts shot <doc.json> --out <dir>`, on the bare document without `type`. Fix what they report.
+
+Then reply in chat in two or three lines: the answer itself (the verdict, the pick, the main number), and where the page is. The page carries the detail, so the chat reply does not repeat it.
+
+Reference: the live gallery of every kind at https://yasyf.github.io/cc-ui/ and the README.

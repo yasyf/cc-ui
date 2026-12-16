@@ -1,0 +1,17 @@
+{
+  "name": "cc-ui",
+  "version": "0.5.0",
+  "description": "Teaches Claude to answer with cc-ui pages: typed block documents for status, plans, incidents, options, architecture, costs and guides, delivered as a cc-present ui.page block or a page file",
+  "author": {
+    "name": "yasyf"
+  },
+  "homepage": "https://yasyf.github.io/cc-ui/",
+  "repository": "https://github.com/yasyf/cc-ui",
+  "keywords": [
+    "ui",
+    "pages",
+    "dashboards",
+    "diagrams",
+    "cc-present"
+  ]
+}

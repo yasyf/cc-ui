@@ -65,7 +65,7 @@ function checkPages(aggregateFile: string) {
   const holdout = graded.filter((g) => g.split === "holdout");
   const report = {
     tune: { cases: tune, byCategory: tally(tune, (g) => g.category) },
-    holdout: holdout.length ? tally(holdout, () => "total").total : null,
+    holdout: holdout.length ? tally(holdout, (g) => g.kind) : null,
   };
   const reportFile = join(resultsDir, "check-pages.json");
   writeFileSync(reportFile, JSON.stringify(report, null, 2));
@@ -89,7 +89,7 @@ function checkPages(aggregateFile: string) {
     }
   }
   for (const [category, arms] of Object.entries(report.tune.byCategory)) printTally(`tune ${category}`, arms);
-  if (report.holdout) printTally("holdout total", report.holdout);
+  if (report.holdout) for (const [kind, arms] of Object.entries(report.holdout)) printTally(`holdout ${kind} total`, arms);
   console.log(`wrote ${reportFile}`);
 
   deleteKeptRunDirs(aggregate.cases);
