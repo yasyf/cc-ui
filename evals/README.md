@@ -33,23 +33,22 @@ The skill name lives in one constant, `SKILL_NAME` in `check-pages.ts`. After ch
 
 ## Running
 
-From the repo root, after `bun install`:
+From the repo root, after `bun install`, set the model credentials on the launching command only:
 
 ```bash
-CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/vcache/claude-eval-token)" \
-  claude plugin eval . --tag tune -j 4 --allow-tools Write Edit \
+ANTHROPIC_API_KEY=<key> claude plugin eval . --tag tune -j 4 --allow-tools Write Edit Bash \
   --trust-plugin --no-publish --keep-temp --json evals/results/tune.json
 bun evals/check-pages.ts check evals/results/tune.json
 ```
 
-- `--keep-temp` is required, because without it the traces are deleted before `check-pages.ts` can read them. The eval tool leaves each kept run directory read-only under `/private/tmp/e-*`.
-- `check-pages.ts` writes `check-pages.json` next to the JSON it reads. For tune cases it records per-case and per-category results and keeps the rendered pages under `check-pages/<case>/<arm>-<run>/`. For held-out cases it records and prints only the totals and deletes the held-out renders, so a run of the checker never tells a tuning lane which held-out case failed.
+- Eval runs are fresh `claude -p` children with an empty home directory, so they do not inherit an interactive login. They authenticate with `ANTHROPIC_API_KEY`, plus `ANTHROPIC_BASE_URL` when calls go through a gateway. Both pass through to the children.
+- `--keep-temp` is required, because without it the traces are deleted before `check-pages.ts` can read them. The eval tool leaves each kept run directory read-only under the system temp directory (`e-*`).
+- `check-pages.ts` writes `check-pages.json` next to the JSON it reads. For tune cases it records per-case and per-category results and keeps the rendered pages under `check-pages/<case>/<arm>-<run>/`. For held-out cases it records and prints only the totals and deletes the held-out renders, so a run of the checker never tells a tuning lane which held-out case failed. `cc-ui shot` needs a Chrome or Chromium; set `CHROME` to its path when it is not the system one.
 - Once its results are written, it deletes the kept run directories named in that aggregate file, and only those.
 - Runs that errored, which the `error` field on the run marks, are excluded from both scores. The eval tool still counts them, so a negative grader can show a pass on a run that never started.
 - Until cc-ui ships a plugin manifest, a run has one arm, and that arm is the no-plugin baseline.
 
-### Environment limits on the owner's Mac
+### Environment limits
 
-- Eval runs do not inherit the interactive login. Without `CLAUDE_CODE_OAUTH_TOKEN` every run fails with `exit 1: Not logged in · Please run /login`, and the token in `~/.claude/.credentials.json` is stale.
-- Bash cannot be granted. Every Bash-granting run is refused with: `a credentials file in this environment (the AWS config / shared credentials file, the GCP application-default credentials, a kubeconfig, or an Anthropic profile config) could not be followed (an AWS credential_process / credential_source cannot be excluded from the shell), so the Bash sandbox cannot exclude the files it points at — a Bash-granting evaluation cannot run here`. Pointing `AWS_CONFIG_FILE` and `KUBECONFIG` at an empty file does not help. Cases list `Bash` in `allowed_tools` for machines that can grant it; here, grant only `Write Edit`.
+- Granting Bash needs the OS sandbox, and the eval tool refuses every Bash-granting run on a machine whose AWS config uses a `credential_process` or `credential_source`: `a credentials file in this environment (the AWS config / shared credentials file, the GCP application-default credentials, a kubeconfig, or an Anthropic profile config) could not be followed (an AWS credential_process / credential_source cannot be excluded from the shell), so the Bash sandbox cannot exclude the files it points at — a Bash-granting evaluation cannot run here`. Pointing `AWS_CONFIG_FILE` and `KUBECONFIG` at an empty file does not help. On such a machine, grant only `Write Edit`; on Linux, the sandbox also needs `bubblewrap` and `socat`.
 - The Artifact tool is off in eval runs. The child also ships built-in skills such as `dataviz`, which a baseline run may use.
