@@ -33,16 +33,92 @@ const DIFF_STATUS: Record<string, string> = {
   copied: "Copied",
 };
 
+const ISO_DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function timelineDateOnlyMs(raw: number | string): number | null {
+  if (typeof raw !== "string") return null;
+  const m = raw.trim().match(ISO_DATE_ONLY);
+  if (!m) return null;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+function formatTimelineAt(raw: number | string, multiDay: boolean, multiYear: boolean): string {
+  const dateOnly = timelineDateOnlyMs(raw);
+  if (dateOnly != null) {
+    return new Date(dateOnly).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      ...(multiYear ? { year: "numeric" } : {}),
+      timeZone: "UTC",
+    });
+  }
+  const ms = toMs(raw);
+  if (ms == null) return String(raw);
+  if (multiDay) {
+    const d = new Date(ms);
+    return `${d.toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      ...(multiYear ? { year: "numeric" } : {}),
+    })}, ${clock(ms)}`;
+  }
+  return clock(ms);
+}
+
 export function renderTimelineBlock(block: TimelineBlock, moments: MomentRow[]): string {
-  const shown = moments.slice(0, block.limit ?? 12);
+  const entries =
+    !moments.length && block.events?.length
+      ? block.events.map((e, i) => ({
+          id: `ev-${i}`,
+          at: e.at,
+          kind: e.kind ?? "",
+          text: e.text,
+          detail: e.detail,
+          tone: e.tone,
+          url: e.url,
+          href: e.href,
+        }))
+      : moments.map((m) => ({
+          id: m.id,
+          at: m.at,
+          kind: m.kind,
+          text: m.text,
+          detail: m.detail,
+          tone: undefined,
+          url: m.url,
+          href: m.href,
+        }));
+  const shown = entries.slice(0, block.limit ?? 12);
   if (!shown.length) return `<p class="cc-empty">No recent activity in this scope.</p>`;
+  const days = new Set<string>();
+  const years = new Set<number>();
+  for (const e of shown) {
+    const dateOnly = timelineDateOnlyMs(e.at);
+    if (dateOnly != null) {
+      const d = new Date(dateOnly);
+      days.add(`${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`);
+      years.add(d.getUTCFullYear());
+      continue;
+    }
+    const ms = toMs(e.at);
+    if (ms != null) {
+      const d = new Date(ms);
+      days.add(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`);
+      years.add(d.getFullYear());
+    }
+  }
+  const multiDay = days.size > 1;
+  const multiYear = years.size > 1;
   const rows = shown
     .map((m, i) => {
       const key = m.id ?? `${m.at}:${m.kind}:${i}`;
-      const verb = MOMENT_LABELS[m.kind] ?? m.kind;
+      const verb = m.kind ? (MOMENT_LABELS[m.kind] ?? m.kind) : "";
       const href = safeHref(m.href ?? m.url);
       const body = href ? renderLink(href, m.text) : inline(m.text);
-      return `<li data-key="mom-${esc(key)}"><time>${esc(clock(m.at))}</time><p><strong>${esc(verb)}</strong>${m.detail ? ` <span class="cc-muted">${esc(m.detail)}</span>` : ""} ${body}</p></li>`;
+      const toneCls = m.tone ? ` class="tone-${m.tone}"` : "";
+      const lead = verb ? `<strong>${esc(verb)}</strong> ` : "";
+      const detail = m.detail ? `<span class="cc-muted">${inline(m.detail)}</span> ` : "";
+      return `<li data-key="mom-${esc(key)}"${toneCls}><time>${esc(formatTimelineAt(m.at, multiDay, multiYear))}</time><p>${lead}${detail}${body}</p></li>`;
     })
     .join("");
   return `<ol class="cc-timeline">${rows}</ol>`;

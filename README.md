@@ -114,6 +114,21 @@ All events bubble and cross Shadow DOM with `composed: true`. `<cc-page>` never 
 | `cc-load-steps` | `{ runId, after? }` | Emitted when opening a `run` block's collapsed tool-call transcript or requesting the next page. |
 | `cc-model` | `{ id, messages, fromCustom: true }` | Sandboxed `custom` block calling `kit.model(messages, onToken)`. |
 
+### Host row shapes (`ScopeRows`)
+
+`el.rows` maps a scope key (or block `id`, or `"all"` for every block) to a `ScopeRows` object. Each key feeds the live block kinds listed below; full TypeScript definitions live in `src/types.ts`.
+
+| Key | Consumed by | Row fields (`?` optional) |
+| --- | --- | --- |
+| `tasks` | `tasks` | `{ id, title, role, state, queued?, started?, finished?, dollars?, record?: { kind?, title, path?, url?, href?, body? }, progress?, reason?, href?, attempts?: [{ id, role, status, reason? }] }` |
+| `decisions` | `cards`, `options` | `{ id, card?, title, why?, body?, happened?, matters?, rulings?, options: (string \| { label, detail?, cost? })[], recommended?, answered?: { label, at?, error? }, facts?: [{ label, value }], href?, since?, rank?, blocks?: [{ id, title }] }` |
+| `prs` | `cards`, `change` | `{ id, key?, repo?, number?, card?, title, headline?, url?, href?, author?, base?, branch?, head?, askedHead?, carried?, status?, tone?, checks?, review?, options?, answered?, lead?, risk?, blocker?, sections?, media?, diagrams?, stack?, files?, labels?, additions?, deletions?, changedFiles?, refused?, since?, group? }` |
+| `items` | `cards`, `live`, `progress`, `path` | `{ id, kind?, title, status, open?, reason?, progress?, answer?, brief?, href?, attempts? }` |
+| `moments` | `timeline` | `{ id?, at: number \| string, kind, text, detail?, url?, href? }` |
+| `diffs` | `diff` | `{ id, title?, head?, files: [{ path, status?, was?, added, removed, url?, hunks? }], comments?, more? }` |
+| `runs` | `run` | `{ id, role, title?, model?, host?, about?, attach?, status, reason?, progress?, started?, finished?, dollars?, tokens?, result?, produced?, steps?, has_steps?, step_count?, href? }` |
+| `at` | `tasks`, `custom` | Optional `number` (epoch ms or seconds) recording when the snapshot was taken. |
+
 ## CLI: screenshots and layout gate
 
 ```bash
@@ -131,7 +146,7 @@ bun run bin/cc-ui.ts validate page.json
 
 ## Document shape and vocabulary
 
-Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` adds a top status strip (`{ tone, status, changed?, next, why? }`), `scope` binds live data blocks to the rows under that key, any non-empty string the host picks (rows under `all` reach every block), `fold` collapses a block behind a `<details>` disclosure, `group` merges matching blocks into one tabbed card, and `{target|words}` creates inline subject links emitted through `cc-open`.
+Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` adds a top status strip (`{ tone, status, changed?, next, why? }`), `scope` binds live data blocks to the rows under that key, any non-empty string the host picks (rows under `all` reach every block), `fold` collapses a block behind a `<details>` disclosure, `group` merges matching blocks into one tabbed card (with optional `tab` setting a compact tab label), markdown links accept `https:`, `#/` routes, and local/relative file paths, and `{target|words}` creates inline subject links emitted through `cc-open`.
 
 ### Block kinds
 
@@ -291,18 +306,20 @@ Accepts either prose strings or image objects (`{ src, alt, caption?, label? }`)
 
 ### `table`
 
+Each row is either an array of cells or `{ cells, tone? }`, and each cell is either a string or `{ text, tone? }` (`plain`, `good`, `warn`, or `bad`):
+
 ```json
 {
-  "title": "Verifier Benchmark Results",
+  "title": "Rollout Health by Service",
   "blocks": [
     {
       "kind": "table",
-      "title": "Suite timings",
-      "columns": ["Module", "Tool", "Invariants", "Runtime"],
+      "title": "Canary status",
+      "columns": ["Service", "Canary", "p99", "State"],
       "rows": [
-        ["wal_core", "Verus", "14", "4.2s"],
-        ["mvcc_lock", "Verus", "9", "2.8s"],
-        ["ffi_codec", "Kani", "4", "18.5s"]
+        ["checkout-api", "100%", "18ms", { "text": "Healthy", "tone": "good" }],
+        ["inventory-sync", "50%", "42ms", { "text": "Watching", "tone": "warn" }],
+        { "cells": ["search-index", "10%", "290ms", { "text": "Held", "tone": "bad" }], "tone": "bad" }
       ]
     }
   ]
@@ -331,14 +348,20 @@ Accepts either prose strings or image objects (`{ src, alt, caption?, label? }`)
 
 ### `status`
 
+Renders either a single status line (`{ state, text }`) or a compact multi-item status card (`{ items: [{ label?, state, text }] }`):
+
 ```json
 {
-  "title": "Staging Cluster",
+  "title": "Cutover Readiness",
   "blocks": [
     {
       "kind": "status",
-      "state": "working",
-      "text": "Replaying production read traffic on staging-1."
+      "title": "Subsystem checks",
+      "items": [
+        { "label": "WAL core", "state": "done", "text": "14 Verus proofs green in 4.2s." },
+        { "label": "Staging replay", "state": "working", "text": "Replaying 120k writes on staging-1." },
+        { "label": "Merge gate", "state": "waiting", "text": "Waits on verifier choice." }
+      ]
     }
   ]
 }
@@ -542,13 +565,21 @@ A `diagram` carries either Mermaid or Graphviz DOT `source` with its `format` (d
 
 ### `tasks`
 
-Shared start/finish timeline axis across rows, role swimlanes, done/total ring, spend, produced record, and folded earlier attempts; collapses to a vertical list at `<= 640px`.
+Accepts either a host `scope` (rendering a shared start/finish timeline axis, role swimlanes, done/total ring, spend, and produced records) or an inline `tasks` checklist with no host rows required:
 
 ```json
 {
-  "title": "ShopDB v2 Tooling Pass",
+  "title": "Cutover Checklist",
   "blocks": [
-    { "kind": "tasks", "title": "Tasks in progress", "scope": "ask:ask-1072" }
+    {
+      "kind": "tasks",
+      "title": "Pre-cutover tasks",
+      "tasks": [
+        { "title": "Isolate pure WAL state machine", "state": "done", "role": "Builder" },
+        { "title": "Flip wal_v2_write on canary shard", "state": "working", "role": "Operator", "detail": "Monitoring p99 append latency" },
+        { "title": "Enable CI proof gate on main", "state": "waiting", "detail": "After canary holds clean for 30 minutes" }
+      ]
+    }
   ]
 }
 ```
@@ -577,19 +608,19 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ### `progress`
 
+Accepts either host-bound `steps` referencing `items` under a `scope`, or inline `steps` with `state` and optional `done`/`total`/`text`:
+
 ```json
 {
-  "title": "Cutover Stages",
+  "title": "Migration Progress",
   "blocks": [
     {
       "kind": "progress",
-      "title": "Steps to cutover",
-      "scope": "lane:shopdb-v2",
+      "title": "Rollout stages",
       "steps": [
-        { "label": "Research", "items": ["ord-1"] },
-        { "label": "Core split", "items": ["ord-2"] },
-        { "label": "Proofs", "items": ["ord-3"] },
-        { "label": "CI gate", "items": ["ord-4"] }
+        { "label": "Schema", "state": "done", "done": 3, "total": 3 },
+        { "label": "Backfill", "state": "working", "done": 2, "total": 4 },
+        { "label": "Cutover", "state": "waiting", "done": 0, "total": 2 }
       ]
     }
   ]
@@ -598,18 +629,19 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ### `path`
 
+Renders either host-bound milestone columns (when steps reference `items` or `orders`) or a numbered inline walkthrough with prose, optional `state`, and optional `image` per step:
+
 ```json
 {
-  "title": "Path to Done",
+  "title": "Try the WAL Verifier Locally",
   "blocks": [
     {
       "kind": "path",
-      "title": "Milestones",
-      "scope": "lane:shopdb-v2",
+      "title": "Try it in three steps",
       "steps": [
-        { "label": "1. Foundation", "items": ["ord-1", "ord-2"] },
-        { "label": "2. Verification", "items": ["ord-3"] },
-        { "label": "3. Rollout", "items": ["ord-4"] }
+        { "label": "Run the Verus proof suite", "state": "done", "text": "Run `cargo verus verify --crate wal_core`." },
+        { "label": "Replay the v1 crash fixture", "state": "working", "text": "Confirm byte-identical recovery.", "image": { "src": "./metrics.png", "alt": "Verification dashboard" } },
+        { "label": "Enable the CI gate", "state": "waiting", "text": "Turn on `wal_v2_gate` after staging passes." }
       ]
     }
   ]
@@ -618,11 +650,21 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ### `timeline`
 
+Renders either host-fed `moments` under a `scope` or inline dated `events` (`{ at, text, kind?, detail?, tone?, url? }`):
+
 ```json
 {
-  "title": "Recent Activity",
+  "title": "Rollout Log",
   "blocks": [
-    { "kind": "timeline", "title": "What moved lately", "scope": "lane:shopdb-v2" }
+    {
+      "kind": "timeline",
+      "title": "Key milestones",
+      "events": [
+        { "at": "2026-12-16", "kind": "live", "tone": "good", "text": "Staging replay clean at 38ms p99 across 120k writes" },
+        { "at": "2026-12-14", "kind": "merged", "tone": "good", "text": "shop#9801: Extract pure WAL state machine", "url": "https://github.com/acme/shop/pull/9801" },
+        { "at": "2026-12-12", "kind": "failed", "tone": "warn", "detail": "Kani", "text": "Bounded queue unwind timed out after 10 minutes" }
+      ]
+    }
   ]
 }
 ```

@@ -212,7 +212,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     case "progress":
       return renderProgressBlock(block, scoped.items ?? []);
     case "path":
-      return renderPathBlock(block, scoped.items ?? []);
+      return renderPathBlock(block, scoped.items ?? [], `${key}:${index}`);
     case "timeline":
       return renderTimelineBlock(block, scoped.moments ?? []);
     case "run":

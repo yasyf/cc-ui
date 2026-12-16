@@ -530,6 +530,26 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     },
   },
   {
+    id: "table-toned",
+    kind: "table",
+    description: "Table with toned cells and rows highlighting health states.",
+    doc: {
+      title: "Rollout Health by Service",
+      blocks: [
+        {
+          kind: "table",
+          title: "Canary status",
+          columns: ["Service", "Canary", "p99", "State"],
+          rows: [
+            ["checkout-api", "100%", "18ms", { text: "Healthy", tone: "good" }],
+            ["inventory-sync", "50%", "42ms", { text: "Watching", tone: "warn" }],
+            { cells: ["search-index", "10%", "290ms", { text: "Held", tone: "bad" }], tone: "bad" },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: "options",
     kind: "options",
     description: "Interactive or preview decision option buttons with recommendation.",
@@ -556,6 +576,25 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     doc: {
       title: "Staging Cluster",
       blocks: [{ kind: "status", state: "working", text: "Replaying production read traffic on staging-1." }],
+    },
+  },
+  {
+    id: "status-list",
+    kind: "status",
+    description: "Compact status list grouping several named states in one card.",
+    doc: {
+      title: "Cutover Readiness",
+      blocks: [
+        {
+          kind: "status",
+          title: "Subsystem checks",
+          items: [
+            { label: "WAL core", state: "done", text: "14 Verus proofs green in 4.2s." },
+            { label: "Staging replay", state: "working", text: "Replaying 120k writes on staging-1." },
+            { label: "Merge gate", state: "waiting", text: "Waits on verifier choice." },
+          ],
+        },
+      ],
     },
   },
   {
@@ -845,6 +884,26 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     rows: SHARED_ROWS,
   },
   {
+    id: "tasks-inline",
+    kind: "tasks",
+    description: "Inline task checklist with done ring and states, requiring no host rows.",
+    doc: {
+      title: "Cutover Checklist",
+      blocks: [
+        {
+          kind: "tasks",
+          title: "Pre-cutover tasks",
+          tasks: [
+            { title: "Isolate pure WAL state machine", state: "done", role: "Builder" },
+            { title: "Run 120k synthetic replay on staging-1", state: "done", role: "Verifier" },
+            { title: "Flip wal_v2_write on canary shard", state: "working", role: "Operator", detail: "Monitoring p99 append latency" },
+            { title: "Enable CI proof gate on main", state: "waiting", detail: "After canary holds clean for 30 minutes" },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: "cards",
     kind: "cards",
     description: "Gallery of embedded queue cards for a scope or fixed item ids.",
@@ -887,6 +946,25 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     rows: SHARED_ROWS,
   },
   {
+    id: "progress-inline",
+    kind: "progress",
+    description: "Inline stage bar using done/total counts or explicit states with no host rows.",
+    doc: {
+      title: "Migration Progress",
+      blocks: [
+        {
+          kind: "progress",
+          title: "Rollout stages",
+          steps: [
+            { label: "Schema", state: "done", done: 3, total: 3 },
+            { label: "Backfill", state: "working", done: 2, total: 4 },
+            { label: "Cutover", state: "waiting", done: 0, total: 2 },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: "path",
     kind: "path",
     description: "Ordered milestone track listing each step's items.",
@@ -908,6 +986,42 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     rows: SHARED_ROWS,
   },
   {
+    id: "path-howto",
+    kind: "path",
+    description: "Inline numbered how-to steps with prose, optional state pills, and step images.",
+    doc: {
+      title: "Try the WAL Verifier Locally",
+      blocks: [
+        {
+          kind: "path",
+          title: "Try it in three steps",
+          steps: [
+            {
+              label: "Run the Verus proof suite",
+              state: "done",
+              text: "Verify all 14 WAL append invariants in under five seconds:\n\n```sh\ncargo verus verify --crate wal_core\n```",
+            },
+            {
+              label: "Replay the v1 crash fixture",
+              state: "working",
+              text: "Confirm byte-identical segment recovery against `tests/wal_v1_crash.bin`.",
+              image: {
+                src: DEMO_IMAGE_SRC,
+                alt: "Staging verification dashboard showing 14 of 14 Verus invariants verified",
+                caption: "Expected steady-state verification metrics.",
+              },
+            },
+            {
+              label: "Enable the CI gate",
+              state: "waiting",
+              text: "Turn on `wal_v2_gate` once both stacked PRs pass staging.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: "timeline",
     kind: "timeline",
     description: "Live chronological feed of moments in scope.",
@@ -916,6 +1030,25 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
       blocks: [{ kind: "timeline", title: "What moved lately", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
+  },
+  {
+    id: "timeline-events",
+    kind: "timeline",
+    description: "Inline dated event list with optional kinds, details, and tones.",
+    doc: {
+      title: "Rollout Log",
+      blocks: [
+        {
+          kind: "timeline",
+          title: "Key milestones",
+          events: [
+            { at: "2026-12-16", kind: "live", tone: "good", text: "Staging replay clean at 38ms p99 across 120k writes" },
+            { at: "2026-12-14", kind: "merged", tone: "good", text: "shop#9801: Extract pure WAL state machine", url: "https://github.com/acme/shop/pull/9801" },
+            { at: "2026-12-12", kind: "failed", tone: "warn", detail: "Kani", text: "Bounded queue unwind timed out after 10 minutes" },
+          ],
+        },
+      ],
+    },
   },
   {
     id: "run",

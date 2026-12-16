@@ -117,10 +117,24 @@ export interface ImageBlock extends BlockBase {
   caption?: string;
 }
 
+export interface TonedTableCell {
+  text: string;
+  tone?: Tone;
+}
+
+export type TableCell = string | TonedTableCell;
+
+export interface TonedTableRow {
+  cells: TableCell[];
+  tone?: Tone;
+}
+
+export type TableRow = TableCell[] | TonedTableRow;
+
 export interface TableBlock extends BlockBase {
   kind: "table";
   columns: string[];
-  rows: string[][];
+  rows: TableRow[];
 }
 
 export interface DocOption {
@@ -136,10 +150,17 @@ export interface OptionsBlock extends BlockBase {
   card?: string;
 }
 
-export interface StatusBlock extends BlockBase {
-  kind: "status";
+export interface StatusItem {
+  label?: string;
   state: StatusState;
   text: string;
+}
+
+export interface StatusBlock extends BlockBase {
+  kind: "status";
+  state?: StatusState;
+  text?: string;
+  items?: StatusItem[];
 }
 
 export interface PrLead {
@@ -360,10 +381,19 @@ export interface DiffBlock extends BlockBase {
   comments?: DiffComment[];
 }
 
+export interface InlineTask {
+  title: string;
+  state: StatusState | "stopped";
+  role?: string;
+  detail?: string;
+  href?: string;
+}
+
 export interface TasksBlock extends BlockBase {
   kind: "tasks";
   scope?: Scope;
   items?: string[];
+  tasks?: InlineTask[];
   groupByRole?: boolean;
 }
 
@@ -379,10 +409,21 @@ export interface LiveBlock extends BlockBase {
   items?: string[];
 }
 
+export interface StepImage {
+  src: string;
+  alt: string;
+  caption?: string;
+}
+
 export interface StepSpec {
   label: string;
   items?: string[];
   orders?: string[];
+  text?: string;
+  state?: StatusState;
+  done?: number;
+  total?: number;
+  image?: StepImage;
 }
 
 export interface ProgressBlock extends BlockBase {
@@ -398,10 +439,21 @@ export interface PathBlock extends BlockBase {
   steps: StepSpec[];
 }
 
+export interface TimelineEvent {
+  at: number | string;
+  text: string;
+  kind?: string;
+  detail?: string;
+  tone?: Tone;
+  url?: string;
+  href?: string;
+}
+
 export interface TimelineBlock extends BlockBase {
   kind: "timeline";
   scope?: Scope;
   items?: string[];
+  events?: TimelineEvent[];
   limit?: number;
 }
 

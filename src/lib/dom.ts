@@ -55,12 +55,28 @@ export function duration(ms: number): string {
 
 export function safeHref(href: string | undefined | null): string | null {
   if (!href) return null;
-  if (href.startsWith("#/")) return href;
-  try {
-    const url = new URL(href);
-    if (url.protocol === "https:" && !SLACK_HOST.test(url.hostname)) return url.href;
-  } catch {
+  const trimmed = href.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\\"'<>]/.test(trimmed) || /\s/.test(trimmed) || trimmed.startsWith("//")) {
     return null;
+  }
+  if (trimmed.startsWith("#/")) return trimmed;
+  if (SCHEME_PREFIX.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      if (url.protocol === "https:" && !SLACK_HOST.test(url.hostname)) return url.href;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  if (
+    trimmed.startsWith("./") ||
+    trimmed.startsWith("../") ||
+    trimmed.startsWith("/") ||
+    /^[A-Za-z0-9._-]+(?:\/[^\s"'<>?#]+)+$/.test(trimmed) ||
+    /^[A-Za-z0-9._-]+\.[A-Za-z0-9]{1,8}$/.test(trimmed)
+  ) {
+    return trimmed;
   }
   return null;
 }
