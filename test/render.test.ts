@@ -831,19 +831,25 @@ describe("render gate at 1280px and 390px", () => {
             );
           });
           const checks = await page.evaluate(() => {
-            const rootEl = document.querySelector("cc-page")!.shadowRoot!;
+            const el = document.querySelector("cc-page")!;
+            const rootEl = el.shadowRoot!;
             const tabs = Array.from(rootEl.querySelectorAll<HTMLButtonElement>("button[data-cc-tab]")).map((b) =>
               b.textContent?.trim(),
             );
             const sub = rootEl.querySelector(".cc-pr-sub");
             const ask = rootEl.querySelector(".cc-ask-form");
-            const linkHref = rootEl.querySelector<HTMLAnchorElement>(".cc-video-figure figcaption a")?.getAttribute("href");
-            return { tabs, hasSub: Boolean(sub), hasAsk: Boolean(ask), linkHref };
+            const opened: string[] = [];
+            el.addEventListener("cc-open", (ev) => opened.push((ev as CustomEvent<{ route: string }>).detail.route));
+            const linkBtn = rootEl.querySelector<HTMLButtonElement>(".cc-video-figure figcaption button[data-cc-open]");
+            linkBtn?.click();
+            const linkHref = linkBtn?.getAttribute("data-cc-open") ?? undefined;
+            return { tabs, hasSub: Boolean(sub), hasAsk: Boolean(ask), linkHref, opened };
           });
           expect(checks.tabs).toEqual(["#101", "#102"]);
           expect(checks.hasSub).toBe(false);
           expect(checks.hasAsk).toBe(false);
           expect(checks.linkHref).toBe("../media/metrics.svg");
+          expect(checks.opened).toEqual(["../media/metrics.svg"]);
           await context.close();
         } finally {
           server.stop();

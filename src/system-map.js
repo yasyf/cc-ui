@@ -620,7 +620,7 @@ function placer(hard, band = null) {
     }
     return false;
   };
-  const spiral = (size, mx, my, soft, strict, reach, lead) => {
+  const spiral = (size, mx, my, soft, strict, reach, lead, own) => {
     let best = null;
     for (let rad = 30; rad <= (reach || 520); rad += 14) {
       let ring = null;
@@ -632,17 +632,19 @@ function placer(hard, band = null) {
         const l = lead ? lead(r) : null;
         if (strict && ((strict === "clear" && cost) || !l)) continue;
         const lc = l
-          ? soft.filter((p) =>
-              crosses(p, {
-                x: Math.min(l[0][0], l[1][0]),
-                y: Math.min(l[0][1], l[1][1]),
-                w: Math.max(1, Math.abs(l[1][0] - l[0][0])),
-                h: Math.max(1, Math.abs(l[1][1] - l[0][1])),
-              }),
+          ? soft.filter(
+              (p) =>
+                p !== own &&
+                crosses(p, {
+                  x: Math.min(l[0][0], l[1][0]),
+                  y: Math.min(l[0][1], l[1][1]),
+                  w: Math.max(1, Math.abs(l[1][0] - l[0][0])),
+                  h: Math.max(1, Math.abs(l[1][1] - l[0][1])),
+                }),
             ).length
           : 0;
         const ox = outX(r);
-        const score = cost * 4000 + ox * 8 + lc * 40 + rad * 0.12;
+        const score = cost * 4000 + ox * 8 + lc * 14 + rad * 0.4;
         if (!ring || score < ring.score) ring = { r, cost, ox, lc, score };
       }
       if (ring) {
@@ -683,10 +685,11 @@ function placer(hard, band = null) {
     const first = strict ? (r) => toward(r, p, q) : (r) => tie(r, mx, my);
     const along = (r) => segs.flatMap(([a, b]) => [0.5, 0.3, 0.7, 0.15, 0.85].map((t) => tie(r, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))).find((l) => !cuts(l)) || null;
     const lead = (r) => { const l = first(r); return cuts(l) ? along(r) : l; };
-    const clear = spiral(size, mx, my, soft, "clear", band ? 220 : 140, lead);
+    const clear = spiral(size, mx, my, soft, "clear", band ? 220 : 140, lead, pts);
     if (best && !best.n && (!clear || outX(clear) >= best.ox)) { taken.push(best.r); return { r: best.r, leader: null }; }
-    if (best && !clear) { taken.push(best.r); return { r: best.r, leader: null }; }
-    const r = clear || spiral(size, mx, my, soft, "tied", 520, lead) || spiral(size, mx, my, soft);
+    const wide = clear || spiral(size, mx, my, soft, "clear", 520, lead, pts);
+    if (best && !wide) { taken.push(best.r); return { r: best.r, leader: null }; }
+    const r = wide || spiral(size, mx, my, soft, "tied", 520, lead, pts) || spiral(size, mx, my, soft, null, 520, null, pts);
     if (!r) return null;
     const leader = lead(r);
     taken.push(r);

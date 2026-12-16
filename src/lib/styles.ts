@@ -1035,7 +1035,6 @@ svg { display: block; flex-shrink: 0; }
   .cc-focus-card { padding: 14px 13px; }
   .cc-compare-grid { grid-template-columns: minmax(0, 1fr); }
   .cc-path { grid-template-columns: minmax(0, 1fr); }
-  .cc-arch-host { --smap-max-h: 1600px; }
   .cc-status-item { grid-template-columns: auto minmax(0, 1fr); }
   .cc-status-item > .cc-state-pill { justify-self: start; }
   .cc-status-item-body { grid-column: 1 / -1; }
