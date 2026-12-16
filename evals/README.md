@@ -47,6 +47,7 @@ bun evals/check-pages.ts check evals/results/tune.json
 - Once its results are written, it deletes the kept run directories named in that aggregate file, and only those.
 - Runs that errored, which the `error` field on the run marks, are excluded from both scores. The eval tool still counts them, so a negative grader can show a pass on a run that never started.
 - Until cc-ui ships a plugin manifest, a run has one arm, and that arm is the no-plugin baseline.
+- Recorded runs worth keeping go in `evals/baselines/<date>-<what>.md`, with held-out results as totals only.
 
 ### Environment limits
 
