@@ -1,0 +1,15 @@
+{
+  "name": "cc-ui",
+  "description": "The cc-ui Claude Code plugin: answer with cc-ui pages when an answer has structure.",
+  "owner": {
+    "name": "yasyf",
+    "url": "https://github.com/yasyf"
+  },
+  "plugins": [
+    {
+      "name": "cc-ui",
+      "source": "./",
+      "description": "Teaches Claude to answer with cc-ui pages: typed block documents for status, plans, incidents, options, architecture, costs and guides."
+    }
+  ]
+}
