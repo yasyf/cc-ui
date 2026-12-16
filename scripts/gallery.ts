@@ -109,7 +109,8 @@ a:hover { text-decoration: underline; }
 }
 .filter {
   flex: 1 1 220px;
-  max-width: 340px;
+  width: 100%;
+  max-width: min(340px, 100%);
   min-width: 0;
   padding: 8px 12px;
   border: 1px solid var(--line);

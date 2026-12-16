@@ -759,7 +759,7 @@ svg { display: block; flex-shrink: 0; }
 .cc-stack-item.current .cc-stack-idx { background: var(--cc-accent); color: #fff; }
 .cc-stack-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; flex: 1; min-width: 0; }
 .cc-stack-title { color: var(--cc-ink-2); overflow-wrap: anywhere; }
-.cc-stack-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
+.cc-stack-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .cc-stack-decides { font-size: 12px; color: var(--cc-ink-2); }
 .cc-pr-files-fold { margin-top: 0; border-top: 0; padding-top: 0; }
 .cc-pr-files {
