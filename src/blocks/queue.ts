@@ -1,4 +1,5 @@
 import type {
+  ArchDoc,
   CardsBlock,
   ChangeBlock,
   DecisionRow,
@@ -7,16 +8,42 @@ import type {
   LiveBlock,
   PathBlock,
   PrCard,
+  PrCheckItem,
+  PrChecks,
+  PrChecksSummary,
+  PrImageMedia,
+  PrReview,
   PrRow,
+  PrSections,
+  PrStack,
+  PrVideoMedia,
   ProgressBlock,
   SubjectRow,
 } from "../types.ts";
 import { clock, counted, esc, hashKey, safeHref, statusTone } from "../lib/dom.ts";
 import { inline, prose, renderLink } from "../lib/prose.ts";
+import { renderCodeHtml } from "../lib/visuals.ts";
+import { renderImageFigure, renderVideoFigure } from "./media.ts";
 
 export interface HostedCardSlot {
   slotName: string;
   card: HostCard;
+}
+
+export interface ArchMountSlot {
+  key: string;
+  doc: ArchDoc;
+}
+
+export interface VisualMountSlot {
+  key: string;
+  format: string;
+  source: string;
+}
+
+export interface PrMountTargets {
+  archMounts: ArchMountSlot[];
+  visualMounts?: VisualMountSlot[];
 }
 
 export function hostCardSlot(hostedCards: HostedCardSlot[], slotKey: string, card: HostCard): string {
@@ -35,34 +62,295 @@ function normalizeOption(opt: string | DocOption): DocOption {
   };
 }
 
-function prFacts(pr: PrRow): string {
-  const chips: string[] = [];
-  if (typeof pr.checks === "string") {
+function safeTone(tone: string | undefined, fallback = "plain"): string {
+  if (tone === "plain" || tone === "good" || tone === "warn" || tone === "bad" || tone === "working") {
+    return tone;
+  }
+  return fallback;
+}
+
+function checkStateTone(state: string): string {
+  const s = state.toLowerCase();
+  if (["success", "pass", "passed", "green", "ok"].includes(s)) return "good";
+  if (["failure", "fail", "failed", "error", "timed_out", "action_required", "cancelled", "bad"].includes(s)) return "bad";
+  if (["pending", "queued", "in_progress", "running", "working", "waiting", "expected"].includes(s)) return "warn";
+  return "plain";
+}
+
+function checkSortOrder(state: string): number {
+  const tone = checkStateTone(state);
+  if (tone === "bad") return 0;
+  if (tone === "warn") return 1;
+  if (tone === "good") return 2;
+  return 3;
+}
+
+function reviewStateTone(state: string): string {
+  const s = state.toLowerCase();
+  if (["approved", "approve"].includes(s)) return "good";
+  if (["changes_requested", "changes", "rejected"].includes(s)) return "bad";
+  if (["stale", "pending", "commented", "review_required"].includes(s)) return "warn";
+  return "plain";
+}
+
+function isChecksSummary(checks: Record<string, string> | PrChecksSummary): checks is PrChecksSummary {
+  const c = checks as PrChecksSummary;
+  return (
+    typeof c.total === "number" ||
+    typeof c.passed === "number" ||
+    typeof c.failed === "number" ||
+    typeof c.pending === "number" ||
+    typeof c.skipped === "number" ||
+    Array.isArray(c.failing) ||
+    Array.isArray(c.items) ||
+    (typeof c.state === "string" && Object.keys(checks).length === 1)
+  );
+}
+
+function renderChecksList(id: string, items: PrCheckItem[]): string {
+  if (!items.length) return "";
+  const sorted = [...items].sort((a, b) => checkSortOrder(a.state) - checkSortOrder(b.state));
+  const rows = sorted
+    .map((item) => {
+      const tone = checkStateTone(item.state);
+      const nameHtml = item.url ? renderLink(item.url, item.name) : `<span>${esc(item.name)}</span>`;
+      return `<li class="cc-pr-check-row"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><span class="cc-pr-check-name">${nameHtml}</span><span class="cc-state-pill tone-${tone}">${esc(item.state)}</span></li>`;
+    })
+    .join("");
+  const anyFail = sorted.some((item) => checkStateTone(item.state) === "bad");
+  return `<details class="cc-fold-inline cc-pr-checks-fold" data-key="pr-checks-${esc(id)}"${anyFail ? " open" : ""}><summary>Checks <span class="cc-pill">${items.length}</span></summary><ul class="cc-pr-check-list">${rows}</ul></details>`;
+}
+
+function renderChecksSignal(id: string, checks: PrChecks | undefined, chips: string[]): string {
+  if (!checks) return "";
+  if (typeof checks === "string") {
     const map: Record<string, [string, string]> = {
       pass: ["Tests pass", "good"],
       fail: ["Tests fail", "bad"],
       pending: ["Tests running", "warn"],
       none: ["No CI", "plain"],
     };
-    const [lbl, tone] = map[pr.checks] ?? ["No CI", "plain"];
+    const [lbl, tone] = map[checks] ?? ["No CI", "plain"];
     chips.push(`<span class="cc-fact tone-${tone}">${esc(lbl)}</span>`);
-  } else if (pr.checks && typeof pr.checks === "object") {
-    const vals = Object.values(pr.checks);
-    const passed = vals.filter((v) => ["success", "passed", "green", "skipped", "neutral"].includes(v)).length;
-    const tone = passed === vals.length ? "good" : vals.some((v) => v === "failure" || v === "failed") ? "bad" : "warn";
-    chips.push(`<span class="cc-fact tone-${tone}">${passed}/${vals.length} checks</span>`);
+    return "";
   }
-  if (pr.review) {
-    const map: Record<string, [string, string]> = {
-      approved: ["Review approved", "good"],
-      changes: ["Changes requested", "bad"],
-      stale: ["Approved on older head", "warn"],
-      none: ["No review yet", "plain"],
-    };
-    const [lbl, tone] = map[pr.review] ?? ["No review yet", "plain"];
+  if (isChecksSummary(checks)) {
+    const items = checks.items ?? [];
+    const total = checks.total ?? items.length;
+    const passed =
+      checks.passed ??
+      items.filter((i) => checkStateTone(i.state) === "good" || ["skipped", "neutral"].includes(i.state.toLowerCase())).length;
+    const failed = checks.failed ?? items.filter((i) => checkStateTone(i.state) === "bad").length;
+    const pending = checks.pending ?? items.filter((i) => checkStateTone(i.state) === "warn").length;
+    const tone =
+      failed > 0 || checks.state === "fail"
+        ? "bad"
+        : pending > 0 || checks.state === "pending"
+          ? "warn"
+          : total > 0 || checks.state === "pass"
+            ? "good"
+            : "plain";
+    let label: string;
+    if (total > 0) {
+      const extra = failed > 0 ? ` · ${failed} failed` : pending > 0 ? ` · ${pending} running` : "";
+      label = `${passed}/${total} checks${extra}`;
+    } else {
+      const stateLabels: Record<string, string> = {
+        pass: "Tests pass",
+        fail: "Tests fail",
+        pending: "Tests running",
+        none: "No CI",
+      };
+      label = (checks.state && stateLabels[checks.state]) || "No CI";
+    }
+    chips.push(`<span class="cc-fact tone-${tone}">${esc(label)}</span>`);
+    if (checks.failing?.length) {
+      chips.push(`<span class="cc-fact tone-bad">Failing: ${esc(checks.failing.join(", "))}</span>`);
+    }
+    return renderChecksList(id, items);
+  }
+  const entries = Object.entries(checks);
+  if (!entries.length) return "";
+  const items: PrCheckItem[] = entries.map(([name, state]) => ({ name, state: String(state) }));
+  const passed = items.filter(
+    (i) => checkStateTone(i.state) === "good" || ["skipped", "neutral"].includes(i.state.toLowerCase()),
+  ).length;
+  const anyFail = items.some((i) => checkStateTone(i.state) === "bad");
+  const tone = anyFail ? "bad" : passed === items.length ? "good" : "warn";
+  chips.push(`<span class="cc-fact tone-${tone}">${passed}/${items.length} checks</span>`);
+  return renderChecksList(id, items);
+}
+
+function renderReviewSignal(review: PrReview | undefined, chips: string[]): void {
+  if (!review) return;
+  const decisionMap: Record<string, [string, string]> = {
+    approved: ["Review approved", "good"],
+    changes: ["Changes requested", "bad"],
+    stale: ["Approved on older head", "warn"],
+    pending: ["Review pending", "warn"],
+    none: ["No review yet", "plain"],
+  };
+  if (typeof review === "string") {
+    const [lbl, tone] = decisionMap[review] ?? ["No review yet", "plain"];
+    chips.push(`<span class="cc-fact tone-${tone}">${esc(lbl)}</span>`);
+    return;
+  }
+  if (review.decision) {
+    const [lbl, tone] = decisionMap[review.decision] ?? ["No review yet", "plain"];
     chips.push(`<span class="cc-fact tone-${tone}">${esc(lbl)}</span>`);
   }
-  return chips.length ? `<div class="cc-facts">${chips.join("")}</div>` : "";
+  if (review.summary) {
+    chips.push(`<span class="cc-fact">${inline(review.summary)}</span>`);
+  }
+  if (review.reviewers?.length) {
+    for (const r of review.reviewers) {
+      const tone = reviewStateTone(r.state);
+      const stateText = r.state.replace(/_/g, " ").toLowerCase();
+      chips.push(`<span class="cc-fact tone-${tone}">${esc(r.author)} · ${esc(stateText)}</span>`);
+    }
+  }
+}
+
+function prKeyFromRepo(repo?: string, num?: number): string | undefined {
+  if (!repo || num == null) return undefined;
+  const short = repo.includes("/") ? repo.split("/").pop()! : repo;
+  return `${short}#${num}`;
+}
+
+function prUrlFromRepo(repo?: string, num?: number): string | undefined {
+  if (!repo || num == null || !repo.includes("/")) return undefined;
+  return `https://github.com/${repo}/pull/${num}`;
+}
+
+function stackBadgeText(stack: PrStack | undefined): string {
+  if (!stack) return "";
+  if (stack.position != null && stack.total != null) {
+    return `Stack ${stack.position} of ${stack.total}`;
+  }
+  if (stack.items?.length) {
+    const currentIdx = stack.items.findIndex((item) => item.current);
+    return currentIdx >= 0
+      ? `Stack ${currentIdx + 1} of ${stack.items.length}`
+      : `Stack of ${stack.items.length}`;
+  }
+  return stack.label ?? "";
+}
+
+function renderPrMedia(pr: PrRow, keyPrefix: string): string {
+  if (!pr.media?.length) return "";
+  const videos = pr.media.filter((m): m is PrVideoMedia => m.kind === "video");
+  const images = pr.media.filter((m): m is PrImageMedia => m.kind === "image");
+  const parts: string[] = [];
+  if (videos.length) {
+    const vids = videos.map((v, i) => renderVideoFigure(v, `${keyPrefix}-vid-${i}`)).join("");
+    parts.push(`<div class="cc-pr-videos">${vids}</div>`);
+  }
+  if (images.length) {
+    const imgs = images.map((img, i) => renderImageFigure(img, `${keyPrefix}-img-${i}`)).join("");
+    parts.push(`<div class="cc-pr-images${images.length > 1 ? " multi" : ""}">${imgs}</div>`);
+  }
+  if (!parts.length) return "";
+  return `<section class="cc-pr-media" data-pr-section="media">${parts.join("")}</section>`;
+}
+
+function renderPrDiagrams(pr: PrRow, mounts: PrMountTargets | undefined, keyPrefix: string): string {
+  if (!pr.diagrams?.length) return "";
+  const items = pr.diagrams
+    .map((d, i) => {
+      const diagKey = `${keyPrefix}-diag-${i}`;
+      const head = d.title ? `<span class="cc-eyebrow">${esc(d.title)}</span>` : "";
+      const cap = d.caption ? `<figcaption>${inline(d.caption)}</figcaption>` : "";
+      if (d.arch) {
+        mounts?.archMounts.push({ key: diagKey, doc: d.arch });
+        return `<div class="cc-pr-diagram">${head}<figure class="cc-visual"><div class="cc-arch-host" data-key="arch-host-${esc(diagKey)}" data-preserve data-cc-arch-key="${esc(diagKey)}"></div>${cap}</figure></div>`;
+      }
+      const format = d.format ?? "mermaid";
+      mounts?.visualMounts?.push({ key: diagKey, format, source: d.source ?? "" });
+      return `<div class="cc-pr-diagram">${head}<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(diagKey)}">${renderCodeHtml(d.source ?? "", format)}${cap}</figure></div>`;
+    })
+    .join("");
+  return `<section class="cc-pr-diagrams" data-pr-section="diagrams">${items}</section>`;
+}
+
+const PR_SECTION_ORDER: ReadonlyArray<readonly [keyof Omit<PrSections, "body">, string]> = [
+  ["summary", "Summary"],
+  ["refresher", "Refresher"],
+  ["stored_data", "Stored data"],
+  ["surprise", "Biggest surprise"],
+  ["hate_most", "What you'll hate most"],
+  ["show_me", "Show me"],
+  ["plan", "Against the plan"],
+  ["port", "Port"],
+  ["staging", "Staging"],
+];
+
+function renderPrSections(pr: PrRow): string {
+  const s = pr.sections;
+  if (!s) return "";
+  const blocks: string[] = [];
+  for (const [field, label] of PR_SECTION_ORDER) {
+    const val = s[field];
+    if (!val || !val.trim()) continue;
+    const toneCls = field === "stored_data" ? " highlight-warn" : field === "staging" ? " highlight-good" : "";
+    blocks.push(
+      `<div class="cc-pr-section${toneCls}" data-pr-body="${esc(field)}"><span class="cc-eyebrow">${esc(label)}</span><div class="cc-prose">${prose(val)}</div></div>`,
+    );
+  }
+  const rawBody = s.body?.trim();
+  if (rawBody) {
+    if (blocks.length) {
+      blocks.push(
+        `<details class="cc-fold-inline cc-pr-raw-body" data-key="pr-body-${esc(pr.id)}"><summary>Full description</summary><div class="cc-prose">${prose(rawBody)}</div></details>`,
+      );
+    } else {
+      blocks.push(
+        `<div class="cc-pr-section" data-pr-body="body"><span class="cc-eyebrow">Description</span><div class="cc-prose">${prose(rawBody)}</div></div>`,
+      );
+    }
+  }
+  if (!blocks.length) return "";
+  return `<section class="cc-pr-sections" data-pr-section="body">${blocks.join("")}</section>`;
+}
+
+function renderPrStack(pr: PrRow): string {
+  const stack = pr.stack;
+  if (!stack || (!stack.items?.length && !stack.label)) return "";
+  const badge = stackBadgeText(stack);
+  const items = stack.items ?? [];
+  const listHtml = items.length
+    ? `<ol class="cc-stack-list">${items
+        .map((item, idx) => {
+          const itemLabel = item.key ?? (item.number != null ? `#${item.number}` : "");
+          const itemLink = item.url ?? item.href;
+          const labelHtml = itemLabel
+            ? itemLink
+              ? renderLink(itemLink, itemLabel)
+              : `<strong>${esc(itemLabel)}</strong>`
+            : "";
+          const titleHtml = item.title ? `<span class="cc-stack-title">${esc(item.title)}</span>` : "";
+          const headHtml = item.head ? `<code class="cc-head">${esc(item.head.slice(0, 7))}</code>` : "";
+          const statusHtml = item.status
+            ? `<span class="cc-state-pill tone-${statusTone(item.status)}">${esc(item.status)}</span>`
+            : "";
+          return `<li class="cc-stack-item${item.current ? " current" : ""}"${item.current ? ' aria-current="step"' : ""}><span class="cc-stack-idx">${idx + 1}</span><span class="cc-stack-main">${labelHtml}${titleHtml}</span><span class="cc-stack-meta">${headHtml}${statusHtml}</span></li>`;
+        })
+        .join("")}</ol>`
+    : "";
+  let decidesHtml = "";
+  if (stack.decides && items.length) {
+    const others = items.filter((item) => !item.current);
+    if (others.length) {
+      const text = others
+        .map((item) => {
+          const lbl = item.key ?? (item.number != null ? `#${item.number}` : item.title ?? "");
+          return item.head ? `${lbl} at ${item.head.slice(0, 7)}` : lbl;
+        })
+        .join(", ");
+      decidesHtml = `<p class="cc-stack-decides">One tap also decides ${esc(text)}.</p>`;
+    }
+  }
+  const labelLine = stack.label && stack.label !== badge ? `<p class="cc-muted">${esc(stack.label)}</p>` : "";
+  return `<section class="cc-pr-stack" data-pr-section="stack"><div class="cc-pr-stack-head"><span class="cc-eyebrow">${esc(badge || "Stack")}</span></div>${labelLine}${listHtml}${decidesHtml}</section>`;
 }
 
 function renderAskForm(about: string): string {
@@ -106,33 +394,123 @@ export function renderDecisionCard(d: DecisionRow): string {
   </article>`;
 }
 
-export function renderPrCard(pr: PrRow): string {
+export function renderPrCard(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr"): string {
   const cardId = pr.card ?? pr.id;
   const opts = pr.options ?? [];
-  const lead = pr.lead
-    ? `<div class="cc-story-doc compact">${pr.lead.why ? `<div class="cc-story-beat"><span class="cc-eyebrow">Why this exists</span><p>${inline(pr.lead.why)}</p></div>` : ""}${pr.lead.what ? `<div class="cc-story-beat"><span class="cc-eyebrow">What changes</span><p>${inline(pr.lead.what)}</p></div>` : ""}${pr.lead.downstream ? `<div class="cc-story-beat matters"><span class="cc-eyebrow">What happens next</span><p>${inline(pr.lead.downstream)}</p></div>` : ""}</div>`
+  const label = pr.key ?? prKeyFromRepo(pr.repo, pr.number) ?? pr.id;
+  const linkUrl = pr.url ?? prUrlFromRepo(pr.repo, pr.number) ?? pr.href;
+
+  const statusPill = pr.status
+    ? `<span class="cc-state-pill tone-${safeTone(pr.tone, statusTone(pr.status))}">${esc(pr.status)}</span>`
     : "";
-  const disabled = Boolean(pr.answered && !pr.answered.error);
+  const stackPillText = stackBadgeText(pr.stack);
+  const stackPill = stackPillText ? `<span class="cc-pill">${esc(stackPillText)}</span>` : "";
+
+  const rightMeta: string[] = [];
+  if (pr.branch && pr.base) {
+    rightMeta.push(`<code class="cc-pr-ref">${esc(pr.branch)} → ${esc(pr.base)}</code>`);
+  } else if (pr.base) {
+    rightMeta.push(`<code class="cc-pr-ref">→ ${esc(pr.base)}</code>`);
+  }
+  if (pr.additions != null || pr.deletions != null) {
+    rightMeta.push(
+      `<span class="cc-df-count"><b class="add">+${esc(pr.additions ?? 0)}</b> <b class="del">−${esc(pr.deletions ?? 0)}</b></span>`,
+    );
+  }
+  if (pr.head) {
+    rightMeta.push(`<code class="cc-head">${esc(pr.head.slice(0, 7))}</code>`);
+  }
+
+  const subMetaParts: string[] = [];
+  if (pr.author) subMetaParts.push(`<span class="cc-muted">by ${esc(pr.author)}</span>`);
+  if (pr.labels?.length) {
+    for (const lbl of pr.labels) {
+      subMetaParts.push(`<span class="cc-pill">${esc(lbl)}</span>`);
+    }
+  }
+  const subMeta = subMetaParts.length ? `<div class="cc-pr-meta">${subMetaParts.join("")}</div>` : "";
+
+  const primaryTitle = pr.headline ?? pr.title;
+  const subTitle = pr.headline && pr.title && pr.headline !== pr.title ? `<p class="cc-card-why">${esc(pr.title)}</p>` : "";
+
+  const lead =
+    pr.lead && (pr.lead.why || pr.lead.what || pr.lead.downstream)
+      ? `<div class="cc-story-doc compact" data-pr-section="lead">${pr.lead.why ? `<div class="cc-story-beat"><span class="cc-eyebrow">Why this exists</span><p>${inline(pr.lead.why)}</p></div>` : ""}${pr.lead.what ? `<div class="cc-story-beat"><span class="cc-eyebrow">What changes</span><p>${inline(pr.lead.what)}</p></div>` : ""}${pr.lead.downstream ? `<div class="cc-story-beat matters"><span class="cc-eyebrow">What happens next</span><p>${inline(pr.lead.downstream)}</p></div>` : ""}</div>`
+      : "";
+
+  const alerts: string[] = [];
+  if (pr.risk) {
+    alerts.push(`<div class="cc-pr-alert tone-warn"><span class="cc-eyebrow">Risk</span><div class="cc-prose">${prose(pr.risk)}</div></div>`);
+  }
+  if (pr.blocker) {
+    alerts.push(`<div class="cc-pr-alert tone-bad"><span class="cc-eyebrow">Blocks landing</span><div class="cc-prose">${prose(pr.blocker)}</div></div>`);
+  }
+  const alertsHtml = alerts.length ? `<div class="cc-pr-alerts">${alerts.join("")}</div>` : "";
+
+  const chips: string[] = [];
+  const checksFold = renderChecksSignal(pr.id, pr.checks, chips);
+  renderReviewSignal(pr.review, chips);
+  const fileCount =
+    pr.changedFiles ?? (typeof pr.files === "number" ? pr.files : Array.isArray(pr.files) ? pr.files.length : undefined);
+  if (fileCount != null) {
+    chips.push(`<span class="cc-fact">${esc(counted(fileCount, "file"))}</span>`);
+  }
+  const factsHtml = chips.length ? `<div class="cc-facts">${chips.join("")}</div>` : "";
+
+  const mediaHtml = renderPrMedia(pr, `${keyPrefix}-${pr.id}`);
+  const diagramsHtml = renderPrDiagrams(pr, mounts, `${keyPrefix}-${pr.id}`);
+  const sectionsHtml = renderPrSections(pr);
+  const stackHtml = renderPrStack(pr);
+
+  const filesFold =
+    Array.isArray(pr.files) && pr.files.length
+      ? `<details class="cc-fold-inline cc-pr-files-fold" data-key="pr-files-${esc(pr.id)}"><summary>Changed files <span class="cc-pill">${pr.files.length}</span></summary><ul class="cc-pr-files">${pr.files.map((f) => `<li><code>${esc(f)}</code></li>`).join("")}</ul></details>`
+      : "";
+
+  const carried = new Set(pr.carried ?? []);
+  const askedStale = Boolean(pr.askedHead && pr.head && pr.askedHead !== pr.head && !carried.has(pr.askedHead));
+  const answeredHead = pr.answered?.head;
+  const answeredStale = Boolean(
+    pr.answered && !pr.answered.error && answeredHead && pr.head && answeredHead !== pr.head && !carried.has(answeredHead),
+  );
+  const staleNotice = askedStale
+    ? `<p class="cc-pr-stale">Asked at <code>${esc(pr.askedHead!.slice(0, 7))}</code>; head is now <code>${esc(pr.head!.slice(0, 7))}</code>.</p>`
+    : answeredStale
+      ? `<p class="cc-pr-stale">Decided at <code>${esc(answeredHead!.slice(0, 7))}</code>; head is now <code>${esc(pr.head!.slice(0, 7))}</code>.</p>`
+      : "";
+
+  const disabled = Boolean(pr.answered && !pr.answered.error && !answeredStale);
   const buttons = opts.length
     ? `<div class="cc-pr-picks">${opts
-        .map(
-          (label) =>
-            `<button type="button" class="cc-btn" data-cc-answer="${esc(cardId)}" data-cc-label="${esc(label)}"${pr.head ? ` data-cc-head="${esc(pr.head)}"` : ""}${disabled ? " disabled" : ""}><span>${esc(label)}</span></button>`,
-        )
+        .map((optLabel) => {
+          const primary = /^(approve|merge|land)\b/i.test(optLabel) ? " primary" : "";
+          return `<button type="button" class="cc-btn${primary}" data-cc-answer="${esc(cardId)}" data-cc-label="${esc(optLabel)}"${pr.head ? ` data-cc-head="${esc(pr.head)}"` : ""}${disabled ? " disabled" : ""}><span>${esc(optLabel)}</span></button>`;
+        })
         .join("")}</div>`
     : "";
   const answered = pr.answered
     ? pr.answered.error
       ? `<p class="cc-error">${esc(pr.answered.error)}</p>`
-      : `<p class="cc-answered">✓ You tapped <strong>${esc(pr.answered.label)}</strong></p>`
+      : `<p class="cc-answered">✓ You tapped <strong>${esc(pr.answered.label)}</strong>${answeredHead ? ` · <code>${esc(answeredHead.slice(0, 7))}</code>` : ""}</p>`
     : "";
-  const label = pr.key ?? pr.id;
-  const linkUrl = pr.url ?? pr.href;
-  return `<article class="cc-focus-card" data-key="pr-${esc(pr.id)}">
-    <div class="cc-card-top"><span class="cc-type-label">Pull request · ${linkUrl ? renderLink(linkUrl, label) : esc(label)}</span>${pr.head ? `<code class="cc-head">${esc(pr.head.slice(0, 7))}</code>` : ""}</div>
-    <h3 class="cc-card-title">${esc(pr.headline ?? pr.title)}</h3>
+
+  return `<article class="cc-focus-card cc-pr-card" data-key="pr-${esc(pr.id)}">
+    <div class="cc-card-top">
+      <div class="cc-pr-top-left"><span class="cc-type-label">Pull request · ${linkUrl ? renderLink(linkUrl, label) : esc(label)}</span>${statusPill}${stackPill}</div>
+      ${rightMeta.length ? `<div class="cc-pr-top-right">${rightMeta.join("")}</div>` : ""}
+    </div>
+    ${subMeta}
+    <div class="cc-pr-heading"><h3 class="cc-card-title">${esc(primaryTitle)}</h3>${subTitle}</div>
     ${lead}
-    ${prFacts(pr)}
+    ${alertsHtml}
+    ${factsHtml}
+    ${checksFold}
+    ${mediaHtml}
+    ${diagramsHtml}
+    ${sectionsHtml}
+    ${stackHtml}
+    ${filesFold}
+    ${staleNotice}
     ${pr.refused ? `<p class="cc-error">${esc(pr.refused)}</p>` : ""}
     ${buttons}
     ${answered}
@@ -172,6 +550,7 @@ export function renderCardsBlock(
   prs: PrRow[],
   items: SubjectRow[],
   hostedCards: HostedCardSlot[] | null = null,
+  mounts?: PrMountTargets,
 ): string {
   const filterIds = block.items?.length ? new Set(block.items) : null;
   const decList = decisions.filter(
@@ -203,7 +582,7 @@ export function renderCardsBlock(
           blockKind: "cards",
         }),
       )
-    : prList.map(renderPrCard);
+    : prList.map((p, i) => renderPrCard(p, mounts, `${blockKey}:pr:${i}`));
   const used = new Set([...decisions.map((d) => d.id), ...prs.map((p) => p.id)]);
   const rest = items
     .filter((i) => !used.has(i.id) && (!filterIds || filterIds.has(i.id)))
@@ -213,28 +592,122 @@ export function renderCardsBlock(
   return `<div class="cc-cards-gallery">${all.join("")}</div>`;
 }
 
+export function hasInlinePrFields(block: ChangeBlock): boolean {
+  return (
+    block.key != null ||
+    block.repo != null ||
+    block.number != null ||
+    block.card != null ||
+    block.headline != null ||
+    block.url != null ||
+    block.href != null ||
+    block.author != null ||
+    block.base != null ||
+    block.branch != null ||
+    block.head != null ||
+    block.askedHead != null ||
+    block.carried != null ||
+    block.status != null ||
+    block.tone != null ||
+    block.checks != null ||
+    block.review != null ||
+    block.options != null ||
+    block.answered != null ||
+    block.lead != null ||
+    block.risk != null ||
+    block.blocker != null ||
+    block.sections != null ||
+    block.media != null ||
+    block.diagrams != null ||
+    block.stack != null ||
+    block.files != null ||
+    block.labels != null ||
+    block.additions != null ||
+    block.deletions != null ||
+    block.changedFiles != null ||
+    block.refused != null ||
+    block.since != null
+  );
+}
+
+function resolvePr(block: ChangeBlock, prs: PrRow[]): PrRow | null {
+  const ref = block.change ?? block.key ?? prKeyFromRepo(block.repo, block.number);
+  const bound = prs.find(
+    (p) =>
+      (ref != null && (p.id === ref || p.key === ref)) ||
+      (block.repo != null && block.number != null && p.repo === block.repo && p.number === block.number),
+  );
+  if (!bound && !hasInlinePrFields(block)) return null;
+  const repo = bound?.repo ?? block.repo;
+  const number = bound?.number ?? block.number;
+  const key = bound?.key ?? block.key ?? prKeyFromRepo(repo, number) ?? block.change;
+  const id = bound?.id ?? block.id ?? key ?? "pr";
+  const lead = bound?.lead || block.lead ? { ...block.lead, ...bound?.lead } : undefined;
+  const sections = bound?.sections || block.sections ? { ...block.sections, ...bound?.sections } : undefined;
+  return {
+    id,
+    key,
+    repo,
+    number,
+    card: bound?.card ?? block.card,
+    title: bound?.title ?? block.title ?? block.headline ?? key ?? id,
+    headline: bound?.headline ?? block.headline,
+    url: bound?.url ?? block.url ?? prUrlFromRepo(repo, number),
+    href: bound?.href ?? block.href,
+    author: bound?.author ?? block.author,
+    base: bound?.base ?? block.base,
+    branch: bound?.branch ?? block.branch,
+    head: bound?.head ?? block.head,
+    askedHead: bound?.askedHead ?? block.askedHead,
+    carried: bound?.carried ?? block.carried,
+    status: bound?.status ?? block.status,
+    tone: bound?.tone ?? block.tone,
+    checks: bound?.checks ?? block.checks,
+    review: bound?.review ?? block.review,
+    options: bound?.options ?? block.options,
+    answered: bound?.answered ?? block.answered,
+    lead,
+    risk: bound?.risk ?? block.risk,
+    blocker: bound?.blocker ?? block.blocker,
+    sections,
+    media: bound?.media ?? block.media,
+    diagrams: bound?.diagrams ?? block.diagrams,
+    stack: bound?.stack ?? block.stack,
+    files: bound?.files ?? block.files,
+    labels: bound?.labels ?? block.labels,
+    additions: bound?.additions ?? block.additions,
+    deletions: bound?.deletions ?? block.deletions,
+    changedFiles: bound?.changedFiles ?? block.changedFiles,
+    refused: bound?.refused ?? block.refused,
+    since: bound?.since ?? block.since,
+    group: bound?.group ?? block.group,
+  };
+}
+
 export function renderChangeBlock(
   block: ChangeBlock,
   blockKey: string,
   prs: PrRow[],
   hostedCards: HostedCardSlot[] | null = null,
+  mounts?: PrMountTargets,
 ): string {
-  const pr = prs.find((p) => p.id === block.change || p.key === block.change);
+  const pr = resolvePr(block, prs);
+  const fallbackRef = block.change ?? block.key ?? prKeyFromRepo(block.repo, block.number) ?? "change";
   if (hostedCards) {
     const card: PrCard = pr
       ? { ...pr, kind: "pr", card: pr.card ?? pr.id, blockKind: "change" }
       : {
           kind: "pr",
-          id: block.change,
-          key: block.change,
-          card: block.change,
-          title: block.title ?? block.change,
+          id: fallbackRef,
+          key: fallbackRef,
+          card: fallbackRef,
+          title: block.title ?? fallbackRef,
           blockKind: "change",
         };
     return hostCardSlot(hostedCards, `${blockKey}:change:${card.id}`, card);
   }
-  if (!pr) return `<p class="cc-empty">Change ${esc(block.change)} is not in the live rows.</p>`;
-  return renderPrCard(pr);
+  if (!pr) return `<p class="cc-empty">Change ${esc(fallbackRef)} is not in the live rows.</p>`;
+  return renderPrCard(pr, mounts, blockKey);
 }
 
 export function renderLiveBlock(block: LiveBlock, items: SubjectRow[]): string {

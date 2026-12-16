@@ -1,5 +1,6 @@
 import type {
   BeforeAfterBlock,
+  BeforeAfterImage,
   CalloutBlock,
   CompareBlock,
   OptionsBlock,
@@ -12,6 +13,7 @@ import type {
 import { esc, statusTone } from "../lib/dom.ts";
 import { inline, prose, renderTable } from "../lib/prose.ts";
 import { renderCodeHtml } from "../lib/visuals.ts";
+import { renderImageFigure } from "./media.ts";
 
 export function renderTextBlock(block: TextBlock): string {
   return `<div class="cc-prose">${prose(block.text)}</div>`;
@@ -73,8 +75,23 @@ export function renderCompareBlock(block: CompareBlock): string {
   return `<div class="cc-compare-grid">${cards}</div>`;
 }
 
-export function renderBeforeAfterBlock(block: BeforeAfterBlock): string {
-  return `<div class="cc-ba"><div class="cc-ba-side"><span class="cc-eyebrow">Before</span><div class="cc-prose">${prose(block.before)}</div></div><span class="cc-ba-arrow" aria-hidden="true">→</span><div class="cc-ba-side after"><span class="cc-eyebrow">After</span><div class="cc-prose">${prose(block.after)}</div></div></div>`;
+function renderBeforeAfterSide(
+  side: string | BeforeAfterImage,
+  defaultLabel: string,
+  sideKey: string,
+  isAfter: boolean,
+): string {
+  const afterCls = isAfter ? " after" : "";
+  if (typeof side === "string") {
+    return `<div class="cc-ba-side${afterCls}"><span class="cc-eyebrow">${esc(defaultLabel)}</span><div class="cc-prose">${prose(side)}</div></div>`;
+  }
+  return `<div class="cc-ba-side cc-ba-media${afterCls}"><span class="cc-eyebrow">${esc(side.label ?? defaultLabel)}</span>${renderImageFigure(side, sideKey)}</div>`;
+}
+
+export function renderBeforeAfterBlock(block: BeforeAfterBlock, key = "ba"): string {
+  const pair = `<div class="cc-ba">${renderBeforeAfterSide(block.before, "Before", `${key}-before`, false)}<span class="cc-ba-arrow" aria-hidden="true">→</span>${renderBeforeAfterSide(block.after, "After", `${key}-after`, true)}</div>`;
+  if (!block.caption) return pair;
+  return `<figure class="cc-visual">${pair}<figcaption>${inline(block.caption)}</figcaption></figure>`;
 }
 
 export function renderTableBlock(block: TableBlock): string {

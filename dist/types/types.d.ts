@@ -58,10 +58,35 @@ export interface CompareBlock extends BlockBase {
     kind: "compare";
     options: CompareOption[];
 }
+export interface BeforeAfterImage {
+    src: string;
+    alt: string;
+    caption?: string;
+    label?: string;
+}
 export interface BeforeAfterBlock extends BlockBase {
     kind: "before_after";
-    before: string;
-    after: string;
+    before: string | BeforeAfterImage;
+    after: string | BeforeAfterImage;
+    caption?: string;
+}
+export interface VideoChapter {
+    at: number;
+    label: string;
+}
+export interface VideoBlock extends BlockBase {
+    kind: "video";
+    src: string;
+    poster?: string;
+    alt?: string;
+    caption?: string;
+    chapters?: VideoChapter[];
+}
+export interface ImageBlock extends BlockBase {
+    kind: "image";
+    src: string;
+    alt: string;
+    caption?: string;
 }
 export interface TableBlock extends BlockBase {
     kind: "table";
@@ -84,9 +109,131 @@ export interface StatusBlock extends BlockBase {
     state: StatusState;
     text: string;
 }
+export interface PrLead {
+    why?: string;
+    what?: string;
+    downstream?: string;
+}
+export interface PrSections {
+    summary?: string;
+    refresher?: string;
+    stored_data?: string;
+    surprise?: string;
+    hate_most?: string;
+    show_me?: string;
+    plan?: string;
+    port?: string;
+    staging?: string;
+    body?: string;
+}
+export interface PrVideoMedia {
+    kind: "video";
+    src: string;
+    poster?: string;
+    alt?: string;
+    caption?: string;
+    chapters?: VideoChapter[];
+}
+export interface PrImageMedia {
+    kind: "image";
+    src: string;
+    alt: string;
+    caption?: string;
+}
+export type PrMediaItem = PrVideoMedia | PrImageMedia;
+export interface PrDiagramItem {
+    title?: string;
+    caption?: string;
+    arch?: ArchDoc;
+    source?: string;
+    format?: "mermaid" | "dot";
+}
+export interface PrCheckItem {
+    name: string;
+    state: string;
+    url?: string;
+}
+export interface PrChecksSummary {
+    state?: "pass" | "fail" | "pending" | "none";
+    total?: number;
+    passed?: number;
+    failed?: number;
+    pending?: number;
+    skipped?: number;
+    failing?: string[];
+    items?: PrCheckItem[];
+}
+export type PrChecks = "pass" | "fail" | "pending" | "none" | Record<string, string> | PrChecksSummary;
+export interface PrReviewer {
+    author: string;
+    state: string;
+}
+export interface PrReviewDetail {
+    decision?: "approved" | "changes" | "stale" | "pending" | "none";
+    summary?: string;
+    reviewers?: PrReviewer[];
+}
+export type PrReview = "approved" | "changes" | "stale" | "none" | PrReviewDetail;
+export interface PrStackItem {
+    key?: string;
+    number?: number;
+    title?: string;
+    head?: string;
+    status?: string;
+    url?: string;
+    href?: string;
+    current?: boolean;
+}
+export interface PrStack {
+    position?: number;
+    total?: number;
+    label?: string;
+    decides?: boolean;
+    items?: PrStackItem[];
+}
+export interface PrAnswered {
+    label: string;
+    at?: number;
+    head?: string;
+    error?: string;
+}
 export interface ChangeBlock extends BlockBase {
     kind: "change";
-    change: string;
+    change?: string;
+    scope?: Scope;
+    key?: string;
+    repo?: string;
+    number?: number;
+    card?: string;
+    headline?: string;
+    url?: string;
+    href?: string;
+    author?: string;
+    base?: string;
+    branch?: string;
+    head?: string;
+    askedHead?: string;
+    carried?: string[];
+    status?: string;
+    tone?: Tone;
+    checks?: PrChecks;
+    review?: PrReview;
+    options?: string[];
+    answered?: PrAnswered;
+    lead?: PrLead;
+    risk?: string;
+    blocker?: string;
+    sections?: PrSections;
+    media?: PrMediaItem[];
+    diagrams?: PrDiagramItem[];
+    stack?: PrStack;
+    files?: number | string[];
+    labels?: string[];
+    additions?: number;
+    deletions?: number;
+    changedFiles?: number;
+    refused?: string;
+    since?: number;
 }
 export interface DiagramBlock extends BlockBase {
     kind: "diagram";
@@ -225,7 +372,7 @@ export interface CustomBlock extends BlockBase {
     items?: string[];
     height?: number;
 }
-export type Block = TextBlock | StoryBlock | CalloutBlock | RiskBlock | CompareBlock | BeforeAfterBlock | TableBlock | OptionsBlock | StatusBlock | ChangeBlock | DiagramBlock | ChartBlock | CodeBlock | DiffBlock | TasksBlock | CardsBlock | LiveBlock | ProgressBlock | PathBlock | TimelineBlock | RunBlock | CustomBlock;
+export type Block = TextBlock | StoryBlock | CalloutBlock | RiskBlock | CompareBlock | BeforeAfterBlock | TableBlock | OptionsBlock | StatusBlock | ChangeBlock | VideoBlock | ImageBlock | DiagramBlock | ChartBlock | CodeBlock | DiffBlock | TasksBlock | CardsBlock | LiveBlock | ProgressBlock | PathBlock | TimelineBlock | RunBlock | CustomBlock;
 export interface PageDoc {
     title: string;
     summary?: string;
@@ -292,28 +439,37 @@ export interface DecisionRow {
 export interface PrRow {
     id: string;
     key?: string;
+    repo?: string;
+    number?: number;
     card?: string;
     title: string;
     headline?: string;
     url?: string;
     href?: string;
+    author?: string;
+    base?: string;
+    branch?: string;
     head?: string;
+    askedHead?: string;
+    carried?: string[];
     status?: string;
     tone?: Tone;
-    checks?: "pass" | "fail" | "pending" | "none" | Record<string, string>;
-    review?: "approved" | "changes" | "stale" | "none";
+    checks?: PrChecks;
+    review?: PrReview;
     options?: string[];
-    answered?: {
-        label: string;
-        at?: number;
-        error?: string;
-    };
-    lead?: {
-        why?: string;
-        what?: string;
-        downstream?: string;
-    };
+    answered?: PrAnswered;
+    lead?: PrLead;
+    risk?: string;
+    blocker?: string;
+    sections?: PrSections;
+    media?: PrMediaItem[];
+    diagrams?: PrDiagramItem[];
+    stack?: PrStack;
     files?: number | string[];
+    labels?: string[];
+    additions?: number;
+    deletions?: number;
+    changedFiles?: number;
     refused?: string;
     since?: number;
     group?: string;

@@ -7,6 +7,9 @@ const ESC_MAP: Record<string, string> = {
 };
 
 const SLACK_HOST = /(^|\.)slack\.com$/i;
+const SAFE_DATA_MEDIA =
+  /^data:(?:image\/(?:png|jpeg|jpg|gif|webp|avif|svg\+xml)|video\/(?:webm|mp4|ogg|quicktime))(?:;[a-z0-9.+-]+=[a-z0-9.+-]+)*(?:;base64)?,/i;
+const SCHEME_PREFIX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
 export function esc(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ESC_MAP[c]!);
@@ -60,6 +63,33 @@ export function safeHref(href: string | undefined | null): string | null {
     return null;
   }
   return null;
+}
+
+export function safeMediaSrc(src: string | undefined | null): string | null {
+  if (!src) return null;
+  const trimmed = src.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\\]/.test(trimmed) || trimmed.startsWith("//")) return null;
+  if (SAFE_DATA_MEDIA.test(trimmed)) return trimmed;
+  if (SCHEME_PREFIX.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      if (url.protocol === "https:" || url.protocol === "http:" || url.protocol === "blob:") return url.href;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  return trimmed;
+}
+
+export function formatTimestamp(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = String(s).padStart(2, "0");
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${ss}`;
+  return `${m}:${ss}`;
 }
 
 export function hashKey(text: string): string {

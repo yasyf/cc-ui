@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Browser } from "playwright-core";
-import { DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
+import { DEMO_NOW, DEMO_RUN_STEPS, DEMO_VIDEO_SRC, SHARED_ROWS } from "../src/examples.ts";
 import { buildCustomSrcdoc } from "../src/lib/custom.ts";
 import { startAssetServer } from "../src/shot.ts";
 import type { ArchDoc, PageDoc } from "../src/types.ts";
@@ -718,6 +718,133 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
+    "blocks unsafe media URLs and escapes untrusted video, image, before_after, and full change PR card fields",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const payload = 'x"><img src=x onerror=alert(1)>';
+      const maliciousDoc = {
+        title: "Media XSS Test",
+        blocks: [
+          { kind: "video", src: "javascript:alert(1)", poster: "data:text/html,<script>alert(1)</script>", alt: payload, caption: payload },
+          { kind: "image", src: "javascript:alert(1)", alt: payload, caption: payload },
+          {
+            kind: "before_after",
+            before: { src: "file:///etc/passwd", alt: payload, label: payload },
+            after: { src: "//evil.example/a.png", alt: payload, label: payload },
+          },
+          {
+            kind: "change",
+            repo: "acme/shop",
+            number: 42,
+            title: payload,
+            tone: payload,
+            risk: payload,
+            blocker: payload,
+            media: [
+              { kind: "video", src: "javascript:alert(1)", alt: payload },
+              { kind: "image", src: "data:text/html,<svg onload=alert(1)>", alt: payload },
+            ],
+            sections: {
+              summary: payload,
+              staging: payload,
+              body: payload,
+            },
+            checks: { [payload]: payload },
+            review: { decision: "approved", summary: payload, reviewers: [{ author: payload, state: payload }] },
+            stack: { label: payload, decides: true, items: [{ key: payload, title: payload, status: payload }] },
+          },
+        ],
+      };
+
+      const result = await page.evaluate((doc) => {
+        const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+        el.doc = doc;
+        const root = el.shadowRoot!;
+        return {
+          imgCount: root.querySelectorAll("img").length,
+          videoCount: root.querySelectorAll("video").length,
+          onerrorCount: root.querySelectorAll("[onerror], [onload]").length,
+        };
+      }, maliciousDoc);
+
+      expect(result).toEqual({ imgCount: 0, videoCount: 0, onerrorCount: 0 });
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "preserves video DOM node and currentTime across live updateRows patches",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "Live Video Preserve Test",
+        blocks: [
+          {
+            kind: "video",
+            id: "v-live",
+            src: DEMO_VIDEO_SRC,
+            chapters: [
+              { at: 0, label: "Start" },
+              { at: 1.5, label: "Middle" },
+            ],
+          },
+          { kind: "live", scope: "lane:shopdb-v2" },
+        ],
+      };
+
+      await page.evaluate(
+        ({ doc, rows }) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown; rows: unknown };
+          el.rows = rows;
+          el.doc = doc;
+        },
+        { doc, rows: SHARED_ROWS },
+      );
+
+      await page.waitForFunction(() => {
+        const v = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLVideoElement>("video.cc-video");
+        return Boolean(v && v.readyState >= 2);
+      });
+
+      const preserved = await page.evaluate(() => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          updateRows: (scope: string, patch: unknown) => void;
+        };
+        const root = el.shadowRoot!;
+        const video = root.querySelector<HTMLVideoElement>("video.cc-video")!;
+        root.querySelector<HTMLButtonElement>('[data-cc-at="1.5"]')!.click();
+        el.updateRows("lane:shopdb-v2", {
+          items: [{ id: "ord-live", title: "Live row added", status: "working" }],
+        });
+        const afterVideo = root.querySelector<HTMLVideoElement>("video.cc-video")!;
+        const midChapter = root.querySelector<HTMLButtonElement>('[data-cc-at="1.5"]')!;
+        return {
+          sameNode: afterVideo === video,
+          currentTime: afterVideo.currentTime,
+          midActive: midChapter.classList.contains("on") && midChapter.getAttribute("aria-pressed") === "true",
+          liveUpdated: root.textContent?.includes("Live row added") ?? false,
+        };
+      });
+
+      expect(preserved.sameNode).toBe(true);
+      expect(Math.abs(preserved.currentTime - 1.5)).toBeLessThan(0.5);
+      expect(preserved.midActive).toBe(true);
+      expect(preserved.liveUpdated).toBe(true);
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
     "a custom frame shrinks to its content instead of keeping its starting height",
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -1351,6 +1478,59 @@ describe("live updates, events, and sandboxed custom block", () => {
         { key: "dot", kind: "dot", source: "digraph { a -> b }" },
       ]);
       expect(res.drawn).toBe(2);
+      await context.close();
+    },
+    20_000,
+  );
+
+  test(
+    "visualRenderer draws source diagrams nested inside change PR cards and leaves arch diagrams to arch-map",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(server.url, { waitUntil: "load" });
+      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+      const doc: PageDoc = {
+        title: "PR Card Diagram Renderer Test",
+        blocks: [
+          {
+            kind: "change",
+            id: "pr-diag",
+            repo: "acme/shop",
+            number: 9801,
+            title: "Extract WAL",
+            diagrams: [
+              { title: "Arch", arch: shop as ArchDoc },
+              { title: "Flow", format: "mermaid", source: "flowchart LR\n  X --> Y" },
+            ],
+          },
+        ],
+      };
+
+      const res = await page.evaluate((d) => {
+        const el = document.querySelector("cc-page") as HTMLElement & {
+          doc: unknown;
+          visualRenderer: ((host: HTMLElement, kind: string, source: string) => boolean) | null;
+        };
+        const calls: Array<{ kind: string; source: string }> = [];
+        el.visualRenderer = (host, kind, source) => {
+          calls.push({ kind, source });
+          host.replaceChildren(Object.assign(document.createElement("div"), { className: "pr-host-drawn", textContent: kind }));
+          return true;
+        };
+        el.doc = d;
+        const root = el.shadowRoot!;
+        return {
+          calls,
+          drawn: root.querySelectorAll(".pr-host-drawn").length,
+          archHosts: root.querySelectorAll("[data-cc-arch-key]").length,
+        };
+      }, doc);
+
+      expect(res.calls).toEqual([{ kind: "mermaid", source: "flowchart LR\n  X --> Y" }]);
+      expect(res.drawn).toBe(1);
+      expect(res.archHosts).toBe(1);
       await context.close();
     },
     20_000,

@@ -4,14 +4,16 @@ Component vocabulary, framework-free `<cc-page>` renderer, and headless screensh
 
 `cc-ui` owns rendering and document validation only. The host application owns persistence, event streaming, scope resolution, tap validation, and mutations.
 
+Live gallery of every block kind: [yasyf.github.io/cc-ui](https://yasyf.github.io/cc-ui/) (also serves `page.schema.json` and `arch-map.schema.json`).
+
 ## Build artifacts
 
 Run `bun run build` to produce the five artifacts in `dist/`:
 
 | Artifact | Purpose | Size |
 | --- | --- | --- |
-| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `242,206` bytes (`77,253` gzipped) |
-| `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `50,116` bytes |
+| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `275,748` bytes (`85,912` gzipped) |
+| `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `65,511` bytes |
 | `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `148,634` bytes (`51,939` gzipped) |
 | `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `134,621` bytes (`46,480` gzipped) |
 | `dist/arch-map.schema.json` | Draft 2020-12 schema for `arch/v1` architecture documents | `13,473` bytes |
@@ -83,7 +85,7 @@ To render decision and pull-request cards with the host's own card UI instead of
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
 | `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |
 | `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. |
-| `el.visualRenderer` | `VisualRenderer \| null` | Host hook `(host, kind, source) => void` that draws every `diagram` block with a `source`, where `kind` is its `format` (`mermaid` or `dot`) and `host` is the block's `<figure>`. Unset, each source shows as a code block. |
+| `el.visualRenderer` | `VisualRenderer \| null` | Host hook `(host, kind, source) => void` that draws every `diagram` block and `change` diagram entry with a `source`, where `kind` is its `format` (`mermaid` or `dot`) and `host` is the `<figure>`. Unset, each source shows as a code block. |
 | `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked when a `run` block's collapsed tool-call fold opens, loads more calls, or refreshes on host row updates while a live run's fold is open. |
 | `el.completeResponse(id, chunk)` | `(string, CompletionChunk) => void` | Streams completion chunks back into a sandboxed `custom` iframe after a `cc-model` event. |
 
@@ -125,7 +127,7 @@ Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` a
 | Group | Kinds |
 | --- | --- |
 | Narrative and decision | `text`, `story`, `callout`, `risk`, `compare`, `before_after`, `table`, `options`, `status`, `change` |
-| Visuals and code | `diagram`, `chart`, `code`, `diff` |
+| Media, visuals, and code | `video`, `image`, `diagram`, `chart`, `code`, `diff` |
 | Live work and progress | `tasks`, `cards`, `live`, `progress`, `path` |
 | Activity and runs | `timeline`, `run` |
 | Custom sandbox | `custom` (`<iframe sandbox="allow-scripts">` with `window.kit` bridge) |
@@ -136,7 +138,7 @@ Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` a
 
 ## Example documents
 
-Each of the following 23 examples validates against `dist/page.schema.json` and renders at `1280px` and `390px` in `test/`.
+Each example in `src/examples.ts` validates against `dist/page.schema.json`, renders at `1280px` and `390px` in `test/`, and publishes to the hosted gallery at `https://yasyf.github.io/cc-ui/`.
 
 ### `text`
 
@@ -237,6 +239,8 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
 
 ### `before_after`
 
+Accepts either prose strings or image objects (`{ src, alt, caption?, label? }`) on each side, with optional block `caption`:
+
 ```json
 {
   "title": "Cutover Impact",
@@ -246,6 +250,29 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
       "title": "What changes for operators",
       "before": "WAL invariants are only checked by nightly fuzzers; regressions surface hours after merge.",
       "after": "Every PR touching `wal_core` runs 14 mathematical proofs in 4.2s before merge."
+    }
+  ]
+}
+```
+
+```json
+{
+  "title": "WAL Latency Before and After",
+  "blocks": [
+    {
+      "kind": "before_after",
+      "title": "Replay latency profile",
+      "before": {
+        "src": "./before.png",
+        "alt": "Before extraction: 210 ms p99 append latency",
+        "caption": "Coupled lock held across fsync"
+      },
+      "after": {
+        "src": "./after.png",
+        "alt": "After extraction: 38 ms p99 append latency",
+        "caption": "Pure wal_core verified in 4.2s"
+      },
+      "caption": "Synthetic write replay measured on staging-1."
     }
   ]
 }
@@ -308,11 +335,92 @@ Accepts either stepped `beats[]` or structured `happened` / `matters` / `rulings
 
 ### `change`
 
+Renders either a live-bound PR reference (`{ "kind": "change", "change": "shop#9801" }`) or a full standalone PR review card with lead, PR body sections, video-first media strip, interactive `arch-map` and `visualRenderer` diagrams, checks, reviews, stack position, and action buttons:
+
 ```json
 {
-  "title": "WAL Extraction Change",
+  "title": "WAL Extraction Pull Request",
   "blocks": [
-    { "kind": "change", "change": "shop#9801" }
+    {
+      "kind": "change",
+      "repo": "acme/shop",
+      "number": 9801,
+      "title": "Extract pure WAL state machine for verification",
+      "head": "f3a6f2391b02",
+      "status": "Ready to land",
+      "tone": "good",
+      "lead": {
+        "why": "I/O callbacks blocked deterministic formal proofs.",
+        "what": "Moves pure frame sequencing into `wal_core`.",
+        "downstream": "Unblocks `shop#9804` and CI proofs."
+      },
+      "checks": "pass",
+      "review": "approved",
+      "media": [
+        { "kind": "video", "src": "./demo.webm", "poster": "./poster.png", "chapters": [{ "at": 0, "label": "Split" }] }
+      ],
+      "diagrams": [
+        { "title": "Verification gate", "format": "mermaid", "source": "flowchart LR\n  A[Diff] --> B[Verus] --> C[Staging]" }
+      ],
+      "sections": {
+        "summary": "Splits pure WAL state transitions into `wal_core`.",
+        "staging": "Live on `staging-1` at `f3a6f23` with 0 drift."
+      },
+      "stack": {
+        "position": 1,
+        "total": 3,
+        "decides": true,
+        "items": [
+          { "key": "shop#9801", "title": "Extract pure WAL state machine", "head": "f3a6f2391b02", "current": true },
+          { "key": "shop#9804", "title": "Add linearizable read barrier", "head": "9c12ab448e11" }
+        ]
+      },
+      "options": ["Approve", "Hold"]
+    }
+  ]
+}
+```
+
+### `video`
+
+Plays local or remote video sources (`https:`, `http:`, `blob:`, `data:video/...`, or relative paths) with optional `poster`, `alt`, `caption`, and clickable `chapters` that seek and track playback position:
+
+```json
+{
+  "title": "WAL Extraction Walkthrough",
+  "blocks": [
+    {
+      "kind": "video",
+      "title": "Staging verification walkthrough",
+      "src": "./walkthrough.webm",
+      "poster": "./poster.png",
+      "alt": "Walkthrough of ShopDB WAL split and staging verification",
+      "caption": "Recorded on staging-1 after extracting wal_core.",
+      "chapters": [
+        { "at": 0, "label": "WAL core split" },
+        { "at": 1.5, "label": "Verus proof suite" },
+        { "at": 3, "label": "Staging replay green" }
+      ]
+    }
+  ]
+}
+```
+
+### `image`
+
+Renders a local or remote image with `alt`, optional `caption`, and a click-to-zoom native `<dialog>` lightbox:
+
+```json
+{
+  "title": "Staging Replay Snapshot",
+  "blocks": [
+    {
+      "kind": "image",
+      "title": "staging-1 steady-state metrics",
+      "src": "./staging-metrics.png",
+      "alt": "Staging verification dashboard showing 14 of 14 Verus invariants verified",
+      "caption": "Click the image to inspect full size."
+    }
   ]
 }
 ```
@@ -587,5 +695,6 @@ The built bundles (`dist/cc-page.js`, `dist/arch-map.js`, `dist/system-map.js`) 
 bun install
 bun run typecheck
 bun run build
+bun run gallery
 bun test
 ```

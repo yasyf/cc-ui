@@ -13,6 +13,80 @@ const M = 60_000;
 
 export const DEMO_NOW = BASE_MS + 42 * M;
 
+function svgDataUri(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.trim())}`;
+}
+
+export const DEMO_VIDEO_SRC =
+  "data:video/webm;base64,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nYEMgACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo52BDOQAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOdgQ1IALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYENrACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo52BDhAAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKNAjIEOdACxBQAGEBAUYB9F//1H/Bz2g4PoTw48C5fl+9DmEJzqddBEiRIkSJEjieI+n1aiImACbANwKoABHk+0AX4AAAAAC3c+jC7AArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAAkoAEOAABZgAAAAAo52BDtgAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOdgQ88ALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYEPoACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo52BEAQAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOdgRBoALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYEQzACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo6SBETAA8QIABhAQFGAAYWC/0AAiABC+AThbLnDCefgABzpPFAAcU7trt7uPs4EAt4r3gQHxggGy8IEDu5GzggXct4v3gQHxggGy8IIDybuRs4ILuLeL94EB8YIBsvCCCkY=";
+
+export const DEMO_VIDEO_POSTER = svgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <rect width="640" height="360" fill="#1d2420"/>
+  <rect x="32" y="32" width="576" height="44" rx="10" fill="#266b5c"/>
+  <text x="52" y="60" fill="#ffffff" font-family="system-ui,sans-serif" font-size="18" font-weight="600">ShopDB WAL Extraction · Staging Walkthrough</text>
+  <rect x="32" y="102" width="276" height="176" rx="12" fill="#27312b" stroke="#39493f"/>
+  <text x="52" y="138" fill="#eaf3ee" font-family="system-ui,sans-serif" font-size="14" font-weight="600">1. Pure wal_core split</text>
+  <text x="52" y="168" fill="#a8b5ad" font-family="monospace" font-size="13">next_lsn(prev) -&gt; Option&lt;u64&gt;</text>
+  <text x="52" y="204" fill="#9bd4b5" font-family="system-ui,sans-serif" font-size="13">14 / 14 Verus proofs pass (4.2s)</text>
+  <rect x="332" y="102" width="276" height="176" rx="12" fill="#27312b" stroke="#39493f"/>
+  <text x="352" y="138" fill="#eaf3ee" font-family="system-ui,sans-serif" font-size="14" font-weight="600">2. staging-1 write replay</text>
+  <text x="352" y="168" fill="#a8b5ad" font-family="monospace" font-size="13">p99 write latency: 38 ms</text>
+  <text x="352" y="204" fill="#9bd4b5" font-family="system-ui,sans-serif" font-size="13">0 checksum mismatches</text>
+  <rect x="32" y="302" width="576" height="26" rx="13" fill="#27312b"/>
+  <rect x="32" y="302" width="192" height="26" rx="13" fill="#266b5c"/>
+  <text x="48" y="320" fill="#ffffff" font-family="monospace" font-size="12">0:00 Split · 0:01 Proofs · 0:03 Staging</text>
+</svg>
+`);
+
+export const DEMO_IMAGE_SRC = svgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <rect width="640" height="360" fill="#f7f8f6"/>
+  <rect x="20" y="20" width="600" height="320" rx="14" fill="#ffffff" stroke="#dfe4de"/>
+  <text x="44" y="60" fill="#1d2420" font-family="system-ui,sans-serif" font-size="18" font-weight="600">staging-1 · WAL Verification Snapshot</text>
+  <rect x="44" y="84" width="170" height="92" rx="10" fill="#e9f5ee" stroke="#b9d9c5"/>
+  <text x="60" y="114" fill="#246b4d" font-family="system-ui,sans-serif" font-size="12" font-weight="600">VERUS PROOFS</text>
+  <text x="60" y="152" fill="#1d2420" font-family="system-ui,sans-serif" font-size="26" font-weight="700">14 / 14</text>
+  <rect x="234" y="84" width="170" height="92" rx="10" fill="#f3f5f1" stroke="#dfe4de"/>
+  <text x="250" y="114" fill="#66706a" font-family="system-ui,sans-serif" font-size="12" font-weight="600">P99 APPEND</text>
+  <text x="250" y="152" fill="#1d2420" font-family="system-ui,sans-serif" font-size="26" font-weight="700">38 ms</text>
+  <rect x="424" y="84" width="172" height="92" rx="10" fill="#eaf3ee" stroke="#c2dccb"/>
+  <text x="440" y="114" fill="#266b5c" font-family="system-ui,sans-serif" font-size="12" font-weight="600">REPLAY DRIFT</text>
+  <text x="440" y="152" fill="#1d2420" font-family="system-ui,sans-serif" font-size="26" font-weight="700">0 rows</text>
+  <rect x="44" y="200" width="552" height="114" rx="10" fill="#f3f5f1" stroke="#dfe4de"/>
+  <polyline points="64,284 148,266 232,272 316,248 400,236 484,232 572,226" fill="none" stroke="#266b5c" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="64" y="224" fill="#424e46" font-family="monospace" font-size="12">wal_core_append_p99_ms · synthetic replay stream</text>
+</svg>
+`);
+
+export const DEMO_BEFORE_IMG_SRC = svgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">
+  <rect width="480" height="270" fill="#f3f5f1"/>
+  <rect x="16" y="16" width="448" height="238" rx="12" fill="#ffffff" stroke="#dfe4de"/>
+  <text x="36" y="50" fill="#b23f2c" font-family="system-ui,sans-serif" font-size="13" font-weight="700">BEFORE · COUPLED ASYNC WAL</text>
+  <text x="36" y="96" fill="#1d2420" font-family="system-ui,sans-serif" font-size="34" font-weight="700">210 ms</text>
+  <text x="164" y="96" fill="#66706a" font-family="system-ui,sans-serif" font-size="14">p99 append latency</text>
+  <rect x="36" y="126" width="408" height="18" rx="9" fill="#fdf0ec"/>
+  <rect x="36" y="126" width="356" height="18" rx="9" fill="#b23f2c"/>
+  <text x="36" y="176" fill="#424e46" font-family="system-ui,sans-serif" font-size="13">Single lock spans fsync and state transitions</text>
+  <text x="36" y="202" fill="#66706a" font-family="monospace" font-size="12">proofs: blocked by async runtime callbacks</text>
+</svg>
+`);
+
+export const DEMO_AFTER_IMG_SRC = svgDataUri(`
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">
+  <rect width="480" height="270" fill="#eaf3ee"/>
+  <rect x="16" y="16" width="448" height="238" rx="12" fill="#ffffff" stroke="#c2dccb"/>
+  <text x="36" y="50" fill="#246b4d" font-family="system-ui,sans-serif" font-size="13" font-weight="700">AFTER · PURE WAL_CORE</text>
+  <text x="36" y="96" fill="#1d2420" font-family="system-ui,sans-serif" font-size="34" font-weight="700">38 ms</text>
+  <text x="142" y="96" fill="#66706a" font-family="system-ui,sans-serif" font-size="14">p99 append latency</text>
+  <rect x="36" y="126" width="408" height="18" rx="9" fill="#e9f5ee"/>
+  <rect x="36" y="126" width="74" height="18" rx="9" fill="#246b4d"/>
+  <text x="36" y="176" fill="#424e46" font-family="system-ui,sans-serif" font-size="13">State machine isolated; I/O worker flushes async</text>
+  <text x="36" y="202" fill="#246b4d" font-family="monospace" font-size="12">proofs: 14 / 14 Verus invariants in 4.2s</text>
+</svg>
+`);
+
 export const DEMO_RUN_STEPS = [
   {
     id: "s1",
@@ -411,6 +485,31 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     },
   },
   {
+    id: "before_after-images",
+    kind: "before_after",
+    description: "Before and after image pair using before_after with click-to-zoom lightbox.",
+    doc: {
+      title: "WAL Latency Before and After",
+      blocks: [
+        {
+          kind: "before_after",
+          title: "Replay latency profile",
+          before: {
+            src: DEMO_BEFORE_IMG_SRC,
+            alt: "Before extraction: coupled async WAL with 210 ms p99 append latency",
+            caption: "Coupled lock held across disk fsync",
+          },
+          after: {
+            src: DEMO_AFTER_IMG_SRC,
+            alt: "After extraction: pure wal_core with 38 ms p99 append latency and 14 Verus proofs",
+            caption: "Pure wal_core verified in 4.2s",
+          },
+          caption: "Synthetic write replay measured on staging-1.",
+        },
+      ],
+    },
+  },
+  {
     id: "table",
     kind: "table",
     description: "Structured table with horizontal scroll wrapper for narrow screens.",
@@ -462,12 +561,175 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
   {
     id: "change",
     kind: "change",
-    description: "Embedded pull request card bound to live change rows.",
+    description: "Full PR review card with lead, body sections, video-first media strip, rendered diagrams, checks, review state, and stack position.",
     doc: {
-      title: "WAL Extraction Change",
-      blocks: [{ kind: "change", change: "shop#9801" }],
+      title: "WAL Extraction Pull Request",
+      blocks: [
+        {
+          kind: "change",
+          repo: "acme/shop",
+          number: 9801,
+          key: "shop#9801",
+          card: "tap:shop#9801",
+          title: "Extract pure WAL state machine for verification",
+          headline: "Extract pure WAL state machine",
+          author: "dana",
+          branch: "wal-core-split",
+          base: "main",
+          head: "f3a6f2391b02",
+          status: "Ready to land",
+          tone: "good",
+          labels: ["storage", "verified"],
+          additions: 312,
+          deletions: 184,
+          changedFiles: 6,
+          lead: {
+            why: "I/O callbacks lived inside the WAL transition loop and blocked deterministic formal proofs.",
+            what: "Moves pure frame sequencing into `wal_core` while keeping the on-disk segment format byte-identical.",
+            downstream: "Unblocks the Verus proof harness PR (`shop#9804`) and CI gate (`shop#9809`) stacked above it.",
+          },
+          risk: "Segment recovery order must stay monotonic across rolling restarts; verified with replay tests against v1 fixtures.",
+          checks: {
+            state: "pass",
+            total: 4,
+            passed: 4,
+            failed: 0,
+            pending: 0,
+            items: [
+              { name: "cargo test --workspace", state: "passed" },
+              { name: "cargo verus verify --crate wal_core", state: "passed" },
+              { name: "staging-1 synthetic replay", state: "passed" },
+              { name: "clippy + fmt", state: "passed" },
+            ],
+          },
+          review: {
+            decision: "approved",
+            reviewers: [
+              { author: "alex", state: "APPROVED" },
+              { author: "priya", state: "APPROVED" },
+            ],
+          },
+          media: [
+            {
+              kind: "image",
+              src: DEMO_IMAGE_SRC,
+              alt: "Staging verification dashboard showing 14 of 14 Verus invariants verified and 38 ms p99 latency",
+              caption: "staging-1 steady-state metrics after replay.",
+            },
+            {
+              kind: "video",
+              src: DEMO_VIDEO_SRC,
+              poster: DEMO_VIDEO_POSTER,
+              alt: "Walkthrough of ShopDB WAL extraction, Verus proofs, and staging replay",
+              caption: "Walkthrough recorded on staging-1 (renders ahead of images even when listed after).",
+              chapters: [
+                { at: 0, label: "WAL core split" },
+                { at: 1.5, label: "Verus proof suite" },
+                { at: 3, label: "Staging replay green" },
+              ],
+            },
+          ],
+          diagrams: [
+            {
+              title: "Architecture boundary",
+              caption: "Pure transitions isolate behind wal_core before async disk flush.",
+              arch: {
+                arch: 1,
+                name: "shopdb-wal-pr",
+                title: "ShopDB WAL Split",
+                groups: [
+                  { id: "runtime", label: "Runtime Process", kind: "zone" },
+                  { id: "storage", label: "Durable Layer", kind: "zone" },
+                ],
+                nodes: [
+                  { id: "client", name: "Query Client", role: "Submits writes", kind: "actor" },
+                  { id: "wal-core", name: "WAL Core", role: "Pure verified transitions", kind: "service", group: "runtime" },
+                  { id: "io-worker", name: "I/O Worker", role: "Batches fsync frames", kind: "worker", group: "runtime" },
+                  { id: "wal-log", name: "Segment Log", role: "Append-only WAL", kind: "log", medium: "disk", group: "storage" },
+                ],
+                edges: [
+                  { from: "client", to: "wal-core", kind: "sync", label: "append" },
+                  { from: "wal-core", to: "io-worker", kind: "async", label: "frame" },
+                  { from: "io-worker", to: "wal-log", kind: "copy", label: "fsync" },
+                ],
+              },
+            },
+            {
+              title: "Verification gate flow",
+              format: "mermaid",
+              source: "flowchart LR\n  A[wal_core diff] --> B[Verus 14 invariants]\n  B --> C[staging-1 replay]\n  C --> D[Ready to land]",
+              caption: "Drawn by visualRenderer when provided, or shown as highlighted code.",
+            },
+          ],
+          sections: {
+            summary: "Splits pure WAL state transitions out of `wal_io.rs` into a dependency-free `wal_core` module with zero wire-format changes.",
+            refresher: "ShopDB appends every transaction frame to a segmented WAL before acknowledging commits. Until now, sequence assignment and disk `fsync` shared one async mutex.",
+            stored_data: "No schema or WAL frame header changes. Existing v1 segments replay byte-for-byte with identical CRC32C checksums.",
+            surprise: "Removing the lock hold across `fsync` dropped synthetic p99 append latency from `210ms` to `38ms` as a side effect.",
+            show_me: "Run `cargo verus verify --crate wal_core` (4.2s) and replay fixture `tests/wal_v1_crash.bin` with zero divergence.",
+            plan: "Delivers Milestone 1 of the ShopDB v2 verification plan on schedule without adding a feature flag.",
+            staging: "Live on `staging-1` at `f3a6f23`; 120k synthetic writes replayed with 0 drift and 38ms p99.",
+          },
+          stack: {
+            position: 1,
+            total: 3,
+            decides: true,
+            items: [
+              { key: "shop#9801", title: "Extract pure WAL state machine", head: "f3a6f2391b02", status: "Ready to land", current: true },
+              { key: "shop#9804", title: "Add linearizable read barrier", head: "9c12ab448e11", status: "Ready to land" },
+              { key: "shop#9809", title: "Emit WAL verification metrics", head: "4b7701d9e0fa", status: "Testing on staging" },
+            ],
+          },
+          files: [
+            "crates/shopdb/src/wal_core.rs",
+            "crates/shopdb/src/wal_io.rs",
+            "crates/shopdb/src/lib.rs",
+            "crates/shopdb/tests/wal_v1_replay.rs",
+          ],
+          options: ["Approve", "Hold"],
+        },
+      ],
     },
-    rows: { all: SHARED_ROWS["lane:shopdb-v2"]! },
+  },
+  {
+    id: "video",
+    kind: "video",
+    description: "Playable video with poster, alt text, caption, and clickable seek chapters.",
+    doc: {
+      title: "WAL Extraction Walkthrough",
+      blocks: [
+        {
+          kind: "video",
+          title: "Staging verification walkthrough",
+          src: DEMO_VIDEO_SRC,
+          poster: DEMO_VIDEO_POSTER,
+          alt: "Walkthrough of ShopDB WAL split, Verus proofs, and staging replay",
+          caption: "Recorded on staging-1 after extracting wal_core. Select any chapter to jump directly.",
+          chapters: [
+            { at: 0, label: "WAL core split" },
+            { at: 1.5, label: "Verus proof suite" },
+            { at: 3, label: "Staging replay green" },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: "image",
+    kind: "image",
+    description: "Responsive image with caption and click-to-zoom lightbox.",
+    doc: {
+      title: "Staging Replay Snapshot",
+      blocks: [
+        {
+          kind: "image",
+          title: "staging-1 steady-state metrics",
+          src: DEMO_IMAGE_SRC,
+          alt: "Staging verification dashboard showing 14 of 14 Verus invariants verified and 38 ms p99 latency",
+          caption: "Click the image to inspect full size in the lightbox.",
+        },
+      ],
+    },
   },
   {
     id: "diagram-arch",

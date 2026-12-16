@@ -1,9 +1,28 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import type { PageDoc, RowsMap } from "./types.ts";
 import { validatePageDoc } from "./validate.ts";
+
+const MEDIA_MIME: Record<string, string> = {
+  ".webm": "video/webm",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
+  ".ogg": "video/ogg",
+  ".ogv": "video/ogg",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".svg": "image/svg+xml",
+  ".json": "application/json; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+};
 
 const CHROME_PATHS = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -59,6 +78,7 @@ export interface ShotOptions {
   now?: number;
   out?: string;
   bundlePath?: string;
+  baseDir?: string;
   browser?: Browser;
   validate?: boolean;
 }
@@ -97,8 +117,62 @@ export async function launchChromium(): Promise<Browser> {
   });
 }
 
-export function startAssetServer(bundlePath: string): { url: string; stop: () => void } {
+function serveLocalAsset(req: Request, rootDir: string, pathname: string): Response | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname).replace(/^\/+/, "");
+  } catch {
+    return null;
+  }
+  if (!decoded) return null;
+  const target = resolve(rootDir, decoded);
+  if (target !== rootDir && !target.startsWith(`${rootDir}${sep}`)) return null;
+  if (!existsSync(target)) return null;
+  const stat = statSync(target);
+  if (!stat.isFile()) return null;
+
+  const mime = MEDIA_MIME[extname(target).toLowerCase()] ?? "application/octet-stream";
+  const range = req.headers.get("range");
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (m && (m[1] || m[2])) {
+      let start: number;
+      let end: number;
+      if (m[1]) {
+        start = Number(m[1]);
+        end = m[2] ? Math.min(stat.size - 1, Number(m[2])) : stat.size - 1;
+      } else {
+        const suffix = Number(m[2]);
+        start = Math.max(0, stat.size - suffix);
+        end = stat.size - 1;
+      }
+      if (start >= stat.size || start > end) {
+        return new Response(null, { status: 416, headers: { "content-range": `bytes */${stat.size}` } });
+      }
+      return new Response(Bun.file(target).slice(start, end + 1), {
+        status: 206,
+        headers: {
+          "content-type": mime,
+          "accept-ranges": "bytes",
+          "content-range": `bytes ${start}-${end}/${stat.size}`,
+          "content-length": String(end - start + 1),
+        },
+      });
+    }
+  }
+
+  return new Response(Bun.file(target), {
+    headers: {
+      "content-type": mime,
+      "accept-ranges": "bytes",
+      "content-length": String(stat.size),
+    },
+  });
+}
+
+export function startAssetServer(bundlePath: string, baseDir?: string): { url: string; stop: () => void } {
   const bundleJs = readFileSync(bundlePath, "utf8");
+  const resolvedBase = baseDir ? resolve(baseDir) : null;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -112,6 +186,10 @@ export function startAssetServer(bundlePath: string): { url: string; stop: () =>
       }
       if (path === "/favicon.ico") {
         return new Response(null, { status: 204 });
+      }
+      if (resolvedBase) {
+        const asset = serveLocalAsset(req, resolvedBase, path);
+        if (asset) return asset;
       }
       return new Response("Not Found", { status: 404 });
     },
@@ -206,7 +284,7 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
     }
   }
 
-  const assetServer = startAssetServer(bundlePath);
+  const assetServer = startAssetServer(bundlePath, options.baseDir);
   const ownedBrowser = !options.browser;
   const browser = options.browser ?? (await launchChromium());
   const audits: WidthAudit[] = [];
