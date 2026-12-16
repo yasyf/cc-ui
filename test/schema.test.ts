@@ -457,4 +457,73 @@ describe("page.schema.json", () => {
     expect(safeHref("https://acme.slack.com/archives/C1/p1")).toBeNull();
     expect(safeHref("has space.md")).toBeNull();
   });
+
+  test("widened state and tone enums validate across all inline forms while rejecting unknown values", () => {
+    const states = ["todo", "pending", "working", "waiting", "blocked", "failed", "done", "skipped", "stopped"] as const;
+    const tones = ["plain", "info", "good", "warn", "bad"] as const;
+
+    for (const state of states) {
+      const doc = {
+        title: `State ${state}`,
+        blocks: [
+          { kind: "tasks", tasks: [{ title: `Task ${state}`, state }] },
+          { kind: "path", steps: [{ label: `Step ${state}`, state }] },
+          { kind: "progress", steps: [{ label: `Stage ${state}`, state }] },
+          { kind: "status", state, text: `Single ${state}` },
+          { kind: "status", items: [{ label: "Check", state, text: `Item ${state}` }] },
+        ],
+      };
+      expect(validatePageDoc(doc)).toEqual({ valid: true, errors: [] });
+      expect(distValidate(doc)).toBe(true);
+    }
+
+    for (const tone of tones) {
+      const doc = {
+        title: `Tone ${tone}`,
+        glance: { tone, status: "Status", next: "Next step" },
+        blocks: [
+          { kind: "callout", text: `Callout ${tone}`, tone },
+          {
+            kind: "table",
+            columns: ["Service", "State"],
+            rows: [{ cells: ["api", { text: tone, tone }], tone }],
+          },
+          { kind: "timeline", events: [{ at: "2026-12-16", text: `Event ${tone}`, tone }] },
+          { kind: "change", repo: "acme/shop", number: 42, tone, review: "pending" },
+        ],
+      };
+      expect(validatePageDoc(doc)).toEqual({ valid: true, errors: [] });
+      expect(distValidate(doc)).toBe(true);
+    }
+
+    expect(
+      validatePageDoc({
+        title: "Invalid task state",
+        blocks: [{ kind: "tasks", tasks: [{ title: "Bad", state: "not_started" }] }],
+      }).valid,
+    ).toBe(false);
+    expect(
+      validatePageDoc({
+        title: "Invalid table tone",
+        blocks: [{ kind: "table", columns: ["A"], rows: [[{ text: "x", tone: "neutral" }]] }],
+      }).valid,
+    ).toBe(false);
+    expect(
+      validatePageDoc({
+        title: "Invalid timeline tone",
+        blocks: [{ kind: "timeline", events: [{ at: "now", text: "x", tone: "critical" }] }],
+      }).valid,
+    ).toBe(false);
+  });
+
+  test("validates README inline examples for table, status, tasks, progress, path, and timeline", () => {
+    const readme = readFileSync(resolve(import.meta.dir, "..", "README.md"), "utf8");
+    for (const kind of ["table", "status", "tasks", "progress", "path", "timeline"]) {
+      const match = readme.match(new RegExp(`### \`${kind}\`[\\s\\S]*?\`\`\`json\\n([\\s\\S]*?)\\n\`\`\``));
+      expect(match).not.toBeNull();
+      const doc = JSON.parse(match![1]!);
+      expect(distValidate(doc)).toBe(true);
+      expect(validatePageDoc(doc).valid).toBe(true);
+    }
+  });
 });

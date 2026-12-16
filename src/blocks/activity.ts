@@ -115,7 +115,7 @@ export function renderTimelineBlock(block: TimelineBlock, moments: MomentRow[]):
       const verb = m.kind ? (MOMENT_LABELS[m.kind] ?? m.kind) : "";
       const href = safeHref(m.href ?? m.url);
       const body = href ? renderLink(href, m.text) : inline(m.text);
-      const toneCls = m.tone ? ` class="tone-${m.tone}"` : "";
+      const toneCls = m.tone ? ` class="tone-${esc(m.tone)}"` : "";
       const lead = verb ? `<strong>${esc(verb)}</strong> ` : "";
       const detail = m.detail ? `<span class="cc-muted">${inline(m.detail)}</span> ` : "";
       return `<li data-key="mom-${esc(key)}"${toneCls}><time>${esc(formatTimelineAt(m.at, multiDay, multiYear))}</time><p>${lead}${detail}${body}</p></li>`;

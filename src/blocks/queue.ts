@@ -63,7 +63,15 @@ function normalizeOption(opt: string | DocOption): DocOption {
 }
 
 function safeTone(tone: string | undefined, fallback = "plain"): string {
-  if (tone === "plain" || tone === "good" || tone === "warn" || tone === "bad" || tone === "working") {
+  if (
+    tone === "plain" ||
+    tone === "info" ||
+    tone === "good" ||
+    tone === "warn" ||
+    tone === "bad" ||
+    tone === "working" ||
+    tone === "todo"
+  ) {
     return tone;
   }
   return fallback;
@@ -751,7 +759,12 @@ export function renderProgressBlock(block: ProgressBlock, items: SubjectRow[]): 
         };
       }
       if (step.total != null && step.total > 0) {
-        const done = Math.min(step.done ?? 0, step.total);
+        const done =
+          step.done != null
+            ? Math.min(step.done, step.total)
+            : step.state && statusTone(step.state) === "good"
+              ? step.total
+              : 0;
         const bad = step.state ? statusTone(step.state) === "bad" : false;
         return {
           label: step.label,
@@ -763,7 +776,7 @@ export function renderProgressBlock(block: ProgressBlock, items: SubjectRow[]): 
           state: step.state,
         };
       }
-      const state = step.state ?? "waiting";
+      const state = step.state ?? "todo";
       const tone = statusTone(state);
       const done = tone === "good" ? 1 : 0;
       const pct = tone === "good" || tone === "bad" ? 100 : tone === "working" ? 50 : 0;
@@ -782,16 +795,23 @@ export function renderProgressBlock(block: ProgressBlock, items: SubjectRow[]): 
       .map((s, i) => {
         const tone = s.state ? statusTone(s.state) : null;
         const cls =
-          s.done === s.total && s.total > 0
+          tone === "good" || (s.done === s.total && s.total > 0 && !s.bad)
             ? "done"
             : s.bad
               ? "bad"
               : tone === "working"
                 ? "now"
-                : !s.state && i === activeIdx
-                  ? "now"
-                  : "";
-        return `<li class="${cls}"><i style="--done:${s.pct}%"></i><strong>${inline(s.label)}</strong><small>${inline(s.sub)}</small></li>`;
+                : tone === "warn"
+                  ? "warn"
+                  : tone === "todo"
+                    ? "todo"
+                    : tone === "plain"
+                      ? "muted"
+                      : !s.state && i === activeIdx
+                        ? "now"
+                        : "";
+        const stateAttr = s.state ? ` data-state="${esc(s.state)}"` : "";
+        return `<li class="${cls}"${stateAttr}><i style="--done:${s.pct}%"></i><strong>${inline(s.label)}</strong><small>${inline(s.sub)}</small></li>`;
       })
       .join("")}</ol>`;
   }
@@ -812,12 +832,14 @@ export function renderPathBlock(block: PathBlock, items: SubjectRow[], key = "pa
     const rows = block.steps
       .map((step, idx) => {
         const tone = step.state ? statusTone(step.state) : "plain";
+        const inactiveCls = step.state === "skipped" || step.state === "stopped" ? " inactive" : "";
+        const stateAttr = step.state ? ` data-state="${esc(step.state)}"` : "";
         const stateHtml = step.state ? `<span class="cc-state-pill tone-${tone}">${esc(step.state)}</span>` : "";
         const textHtml = step.text ? `<div class="cc-prose">${prose(step.text)}</div>` : "";
         const imgHtml = step.image
           ? `<div class="cc-howto-media">${renderImageFigure(step.image, `${key}-step-${idx}`)}</div>`
           : "";
-        return `<li class="cc-howto-step tone-${tone}"><span class="cc-howto-num tone-${tone}" aria-hidden="true">${idx + 1}</span><div class="cc-howto-body"><div class="cc-howto-head"><strong>${inline(step.label)}</strong>${stateHtml}</div>${textHtml}${imgHtml}</div></li>`;
+        return `<li class="cc-howto-step tone-${tone}${inactiveCls}"${stateAttr}><span class="cc-howto-num tone-${tone}" aria-hidden="true">${idx + 1}</span><div class="cc-howto-body"><div class="cc-howto-head"><strong>${inline(step.label)}</strong>${stateHtml}</div>${textHtml}${imgHtml}</div></li>`;
       })
       .join("");
     return `<ol class="cc-howto">${rows}</ol>`;

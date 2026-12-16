@@ -61,22 +61,22 @@ A page is `{ "title", "summary"?, "glance"?, "blocks": [...] }`. Every block tak
 
 | Kind | Fields (`?` optional) |
 | --- | --- |
-| page `glance` | `tone`: plain, good, warn or bad; `status`; `next`; `changed?`; `why?` |
+| page `glance` | `tone`: plain, info, good, warn or bad; `status`; `next`; `changed?`; `why?` |
 | `text` | `text` (markdown) |
-| `callout` | `text`; `tone?`: plain, good, warn or bad |
+| `callout` | `text`; `tone?`: plain, info, good, warn or bad |
 | `risk` | `text`; `tone?`: warn or bad |
-| `status` | `state`: working, waiting, blocked, failed or done; `text` — or `items`: [{ `label?`, `state`, `text` }] for a multi-item status card |
-| `table` | `columns`: [string]; `rows`: each row is `[cell]` or `{ cells: [cell], tone? }`, each cell a string or `{ text, tone? }` |
-| `chart` | `chartType`: bar, line or area; `data`: [{ `x`: string or number, `y`: number, `series?` }]; `xLabel?`; `yLabel?`; `caption?` |
+| `status` | `state`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped; `text` — or `items`: [{ `label?`, `state`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped, `text` }] for a multi-item status card |
+| `table` | `columns`: [string]; `rows`: each row is `[cell]` or `{ cells: [cell], tone? }`, each cell a string or `{ text, tone? }`, with `tone`: plain, info, good, warn or bad |
+| `chart` | `chartType?`: bar, line or area; `data`: [{ `x`: string or number, `y`: number, `series?` }]; `xLabel?`; `yLabel?`; `caption?` |
 | `before_after` | `before`; `after` (strings or `{ src, alt, caption?, label? }`); `caption?` |
 | `compare` | `options`: [{ `title`, `points?`: [string], `consequence?`, `code?`, `language?`, `recommended?`: boolean }] |
 | `options` | `options`: [{ `label` (at most 30 characters), `detail?`, `cost?` }]; `recommended?` (a label). Choices to pick between; ordered steps go in `path`, checklist items in `tasks` |
-| `path` | `steps`: [{ `label`, `text?`, `state?`, `image?`: { `src`, `alt`, `caption?` } }] for numbered steps/how-to (or `items`/`orders` with a host `scope`) |
-| `tasks` | `tasks`: [{ `title`, `state`, `role?`, `detail?`, `href?` }] for an inline checklist (or `scope`/`items` for a host-fed timeline) |
-| `progress` | `steps`: [{ `label`, `state?`, `done?`, `total?`, `text?` }] for inline stage bars (or `scope`/`items` for host-fed progress) |
-| `timeline` | `events`: [{ `at` (date, timestamp, or label), `text`, `kind?`, `detail?`, `tone?`, `url?` }]; `limit?` (or `scope`/`items` for host-fed moments) |
+| `path` | `steps`: [{ `label`, `text?`, `state?`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped, `image?`: { `src`, `alt`, `caption?` } }] for numbered steps/how-to (or `items`/`orders` with a host `scope`) |
+| `tasks` | `tasks`: [{ `title`, `state`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped, `role?`, `detail?`, `href?` }] for an inline checklist (or `scope`/`items` for a host-fed timeline) |
+| `progress` | `steps`: [{ `label`, `state?`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped, `done?`, `total?`, `text?` }] for inline stage bars (or `scope`/`items` for host-fed progress) |
+| `timeline` | `events`: [{ `at` (date, timestamp, or label), `text`, `kind?`, `detail?`, `tone?`: plain, info, good, warn or bad, `url?` }]; `limit?` (or `scope`/`items` for host-fed moments) |
 | `story` | `beats`: [{ `label`, `text` }], or `happened` and `matters` |
-| `diagram` | `source` (Mermaid, or DOT with `format`: dot), or `arch` (`arch: 1` system map); `caption?` |
+| `diagram` | `source` (`format?`: mermaid or dot), or `arch` (`arch: 1` system map); `caption?` |
 | `code` | `source`; `language?`; `caption?` |
 | `video` | `src`; `poster?`; `caption?`; `chapters?`: [{ `at` seconds, `label` }] |
 | `image` | `src`; `alt`; `caption?` |

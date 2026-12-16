@@ -1,6 +1,6 @@
 {
   "name": "cc-ui",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Teaches Claude to answer with cc-ui pages: typed block documents for status, plans, incidents, options, architecture, costs and guides, delivered as a cc-present ui.page block or a page file",
   "author": {
     "name": "yasyf"

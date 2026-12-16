@@ -1289,3 +1289,125 @@ test("tasks block draws repeated axis tick labels as empty spans on short spans 
   ]);
   expect(new Set(longTicks.filter(Boolean)).size).toBe(4);
 });
+
+test("inline tasks checklist renders todo and pending distinctly from waiting and done and excludes skipped and stopped from ringTotal", () => {
+  const html = renderTasksBlock(
+    {
+      kind: "tasks",
+      tasks: [
+        { title: "Done item", state: "done", role: "Builder" },
+        { title: "Working item", state: "working" },
+        { title: "Waiting item", state: "waiting" },
+        { title: "Todo item", state: "todo", detail: "Not started yet" },
+        { title: "Pending item", state: "pending" },
+        { title: "Blocked item", state: "blocked" },
+        { title: "Failed item", state: "failed" },
+        { title: "Skipped item", state: "skipped" },
+        { title: "Stopped item", state: "stopped" },
+      ],
+    },
+    [],
+    DEMO_NOW,
+  );
+  expect(html).toContain('aria-label="1 of 7 tasks done"');
+  expect(html).toContain('<span class="cc-stat tone-working"><strong>1</strong><small>working</small></span>');
+  expect(html).toContain('<span class="cc-stat tone-todo"><strong>2</strong><small>todo</small></span>');
+  expect(html).toContain('<span class="cc-stat tone-warn"><strong>1</strong><small>waiting</small></span>');
+  expect(html).toContain('<span class="cc-stat tone-bad"><strong>1</strong><small>blocked</small></span>');
+  expect(html).toContain('<span class="cc-stat tone-bad"><strong>1</strong><small>failed</small></span>');
+  expect(html).toContain('<span class="cc-stat tone-plain"><strong>1</strong><small>skipped</small></span>');
+  expect(html).toContain('<span class="cc-stat tone-plain"><strong>1</strong><small>stopped</small></span>');
+  expect(html).toContain('<li class="cc-checklist-row tone-todo" data-state="todo">');
+  expect(html).toContain('<li class="cc-checklist-row tone-todo" data-state="pending">');
+  expect(html).toContain('<li class="cc-checklist-row tone-warn" data-state="waiting">');
+  expect(html).toContain('<li class="cc-checklist-row tone-good" data-state="done">');
+  expect(html).toContain('<li class="cc-checklist-row tone-plain inactive" data-state="skipped">');
+  expect(html).toContain('<li class="cc-checklist-row tone-plain inactive" data-state="stopped">');
+});
+
+test("inline progress, path, status, table, timeline, and callout render widened states and tones distinctly", async () => {
+  const { renderProgressBlock, renderPathBlock } = await import("../src/blocks/queue.ts");
+  const { renderStatusBlock, renderCalloutBlock, renderTableBlock } = await import("../src/blocks/narrative.ts");
+  const { renderTimelineBlock } = await import("../src/blocks/activity.ts");
+
+  const progressHtml = renderProgressBlock(
+    {
+      kind: "progress",
+      steps: [
+        { label: "Done", state: "done", done: 2, total: 2 },
+        { label: "Working", state: "working", done: 1, total: 2 },
+        { label: "Waiting", state: "waiting", text: "On review" },
+        { label: "Todo", state: "todo", done: 0, total: 2 },
+        { label: "Pending", state: "pending" },
+        { label: "Skipped", state: "skipped" },
+        { label: "Blocked", state: "blocked" },
+      ],
+    },
+    [],
+  );
+  expect(progressHtml).toContain('<li class="done" data-state="done">');
+  expect(progressHtml).toContain('<li class="now" data-state="working">');
+  expect(progressHtml).toContain('<li class="warn" data-state="waiting">');
+  expect(progressHtml).toContain('<li class="todo" data-state="todo">');
+  expect(progressHtml).toContain('<li class="todo" data-state="pending">');
+  expect(progressHtml).toContain('<li class="muted" data-state="skipped">');
+  expect(progressHtml).toContain('<li class="bad" data-state="blocked">');
+
+  const pathHtml = renderPathBlock(
+    {
+      kind: "path",
+      steps: [
+        { label: "Step 1", state: "done" },
+        { label: "Step 2", state: "waiting" },
+        { label: "Step 3", state: "todo" },
+        { label: "Step 4", state: "skipped" },
+      ],
+    },
+    [],
+  );
+  expect(pathHtml).toContain('<li class="cc-howto-step tone-good" data-state="done">');
+  expect(pathHtml).toContain('<li class="cc-howto-step tone-warn" data-state="waiting">');
+  expect(pathHtml).toContain('<li class="cc-howto-step tone-todo" data-state="todo">');
+  expect(pathHtml).toContain('<li class="cc-howto-step tone-plain inactive" data-state="skipped">');
+
+  const statusHtml = renderStatusBlock({
+    kind: "status",
+    items: [
+      { label: "A", state: "done", text: "Green" },
+      { label: "B", state: "waiting", text: "Waiting" },
+      { label: "C", state: "todo", text: "Not started" },
+      { label: "D", state: "stopped", text: "Halted" },
+    ],
+  });
+  expect(statusHtml).toContain('<li class="cc-status-item tone-good" data-state="done">');
+  expect(statusHtml).toContain('<li class="cc-status-item tone-warn" data-state="waiting">');
+  expect(statusHtml).toContain('<li class="cc-status-item tone-todo" data-state="todo">');
+  expect(statusHtml).toContain('<li class="cc-status-item tone-plain inactive" data-state="stopped">');
+
+  const tableHtml = renderTableBlock({
+    kind: "table",
+    columns: ["Service", "State"],
+    rows: [
+      ["billing", { text: "Rolling", tone: "info" }],
+      ["reports", { text: "Not started", tone: "plain" }],
+    ],
+  });
+  expect(tableHtml).toContain('<td class="cc-cell-tone tone-info">Rolling</td>');
+  expect(tableHtml).toContain('<td class="cc-cell-tone tone-plain">Not started</td>');
+
+  const timelineHtml = renderTimelineBlock(
+    {
+      kind: "timeline",
+      events: [
+        { at: "2026-12-15", tone: "info", text: "Started canary" },
+        { at: "2026-12-14", tone: "plain", text: "Baseline recorded" },
+      ],
+    },
+    [],
+  );
+  expect(timelineHtml).toContain('class="tone-info"');
+  expect(timelineHtml).toContain('class="tone-plain"');
+
+  const calloutHtml = renderCalloutBlock({ kind: "callout", tone: "info", text: "Read-only shadow replay." });
+  expect(calloutHtml).toContain('class="cc-callout tone-info"');
+});

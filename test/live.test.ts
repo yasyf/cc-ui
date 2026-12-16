@@ -1796,7 +1796,7 @@ describe("live updates, events, and sandboxed custom block", () => {
   test(
     "multi-day tasks timeline shows day-labeled axis ticks and tooltips without horizontal overflow",
     async () => {
-      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId: "UTC" });
       const page = await context.newPage();
       await page.goto(server.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
@@ -2497,5 +2497,107 @@ describe("live updates, events, and sandboxed custom block", () => {
       }
     },
     30_000,
+  );
+
+  test(
+    "todo renders visibly not started and distinct from waiting and done at 1280 and 390",
+    async () => {
+      const doc: PageDoc = {
+        title: "Not-Started State Distinction",
+        glance: { tone: "info", status: "Active rollout", next: "Finish remaining items" },
+        blocks: [
+          {
+            kind: "tasks",
+            title: "Checklist",
+            tasks: [
+              { title: "Completed item", state: "done", role: "Builder" },
+              { title: "Waiting item", state: "waiting", role: "Reviewer" },
+              { title: "Not started item", state: "todo", role: "Operator" },
+            ],
+          },
+          {
+            kind: "progress",
+            title: "Stages",
+            steps: [
+              { label: "Done", state: "done", done: 2, total: 2 },
+              { label: "Waiting", state: "waiting" },
+              { label: "Todo", state: "todo", done: 0, total: 2 },
+            ],
+          },
+          {
+            kind: "path",
+            title: "Steps",
+            steps: [
+              { label: "Done step", state: "done" },
+              { label: "Waiting step", state: "waiting" },
+              { label: "Todo step", state: "todo" },
+            ],
+          },
+          {
+            kind: "status",
+            title: "Checks",
+            items: [
+              { label: "A", state: "done", text: "Complete" },
+              { label: "B", state: "waiting", text: "Waiting on approval" },
+              { label: "C", state: "todo", text: "Not started" },
+            ],
+          },
+        ],
+      };
+
+      for (const width of [1280, 390]) {
+        const context = await browser.newContext({ viewport: { width, height: 900 } });
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.doc = d;
+        }, doc);
+
+        const styles = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const sig = (el: Element | null) => {
+            if (!el) return null;
+            const cs = getComputedStyle(el);
+            return `${cs.backgroundColor}|${cs.borderTopStyle}|${cs.borderTopColor}|${cs.boxShadow}|${cs.color}`;
+          };
+          return {
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            taskDotDone: sig(root.querySelector('.cc-checklist-row[data-state="done"] .cc-dot')),
+            taskDotWaiting: sig(root.querySelector('.cc-checklist-row[data-state="waiting"] .cc-dot')),
+            taskDotTodo: sig(root.querySelector('.cc-checklist-row[data-state="todo"] .cc-dot')),
+            taskPillDone: sig(root.querySelector('.cc-checklist-row[data-state="done"] .cc-state-pill')),
+            taskPillWaiting: sig(root.querySelector('.cc-checklist-row[data-state="waiting"] .cc-state-pill')),
+            taskPillTodo: sig(root.querySelector('.cc-checklist-row[data-state="todo"] .cc-state-pill')),
+            progressDone: sig(root.querySelector('.cc-progress-steps li[data-state="done"] i')),
+            progressWaiting: sig(root.querySelector('.cc-progress-steps li[data-state="waiting"] i')),
+            progressTodo: sig(root.querySelector('.cc-progress-steps li[data-state="todo"] i')),
+            pathDone: sig(root.querySelector('.cc-howto-step[data-state="done"] .cc-howto-num')),
+            pathWaiting: sig(root.querySelector('.cc-howto-step[data-state="waiting"] .cc-howto-num')),
+            pathTodo: sig(root.querySelector('.cc-howto-step[data-state="todo"] .cc-howto-num')),
+            statusTodoPill: sig(root.querySelector('.cc-status-item[data-state="todo"] .cc-state-pill')),
+            statusWaitingPill: sig(root.querySelector('.cc-status-item[data-state="waiting"] .cc-state-pill')),
+          };
+        });
+
+        expect(styles.overflow).toBe(false);
+        expect(styles.taskDotTodo).not.toBe(styles.taskDotWaiting);
+        expect(styles.taskDotTodo).not.toBe(styles.taskDotDone);
+        expect(styles.taskPillTodo).not.toBe(styles.taskPillWaiting);
+        expect(styles.taskPillTodo).not.toBe(styles.taskPillDone);
+        expect(styles.taskPillTodo).toContain("dashed");
+        expect(styles.progressTodo).not.toBe(styles.progressWaiting);
+        expect(styles.progressTodo).not.toBe(styles.progressDone);
+        expect(styles.progressTodo).toContain("dashed");
+        expect(styles.pathTodo).not.toBe(styles.pathWaiting);
+        expect(styles.pathTodo).not.toBe(styles.pathDone);
+        expect(styles.pathTodo).toContain("dashed");
+        expect(styles.statusTodoPill).not.toBe(styles.statusWaitingPill);
+        expect(styles.statusTodoPill).toContain("dashed");
+        await context.close();
+      }
+    },
+    20_000,
   );
 });
