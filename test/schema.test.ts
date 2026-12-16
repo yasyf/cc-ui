@@ -37,6 +37,163 @@ describe("page.schema.json", () => {
     expect(res.valid).toBe(true);
   });
 
+  test("every block kind in PAGE_SCHEMA has an example in BLOCK_EXAMPLES", () => {
+    const schemaKinds = PAGE_SCHEMA.$defs.block.oneOf.map((b) => b.properties.kind.const);
+    const exampleKinds = new Set(BLOCK_EXAMPLES.map((e) => e.kind));
+    for (const kind of schemaKinds) {
+      expect(exampleKinds.has(kind)).toBe(true);
+    }
+  });
+
+  test("cc-ui validate CLI accepts new media and PR card examples", () => {
+    const cli = resolve(import.meta.dir, "..", "bin", "cc-ui.ts");
+    for (const id of ["video", "image", "before_after-images", "change"]) {
+      const example = BLOCK_EXAMPLES.find((e) => e.id === id);
+      expect(example).toBeDefined();
+      const proc = Bun.spawnSync(["bun", cli, "validate", "-"], {
+        stdin: Buffer.from(JSON.stringify(example!.doc)),
+      });
+      expect(proc.exitCode).toBe(0);
+      expect(proc.stdout.toString().trim()).toBe("valid");
+    }
+  });
+
+  test("validates README video, image, before_after image pair, and change examples and rejects unsafe inputs", () => {
+    const readme = readFileSync(resolve(import.meta.dir, "..", "README.md"), "utf8");
+    for (const heading of ["### `video`", "### `image`", "### `change`"]) {
+      const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = readme.match(new RegExp(`${escaped}[\\s\\S]*?\`\`\`json\\n([\\s\\S]*?)\\n\`\`\``));
+      expect(match).not.toBeNull();
+      const doc = JSON.parse(match![1]!);
+      expect(distValidate(doc)).toBe(true);
+      expect(validatePageDoc(doc).valid).toBe(true);
+    }
+
+    expect(
+      validatePageDoc({
+        title: "Remote and local media",
+        blocks: [
+          {
+            kind: "video",
+            src: "https://cdn.example.com/demos/pr-9801.mp4?sig=abc",
+            poster: "./poster.png",
+            alt: "Demo clip",
+            chapters: [
+              { at: 0, label: "Intro" },
+              { at: 12.5, label: "Result" },
+            ],
+          },
+          { kind: "image", src: "./shot.png", alt: "Screenshot", caption: "Local image" },
+          {
+            kind: "before_after",
+            before: { src: "./before.png", alt: "Before" },
+            after: { src: "https://cdn.example.com/after.png", alt: "After" },
+          },
+        ],
+      }).valid,
+    ).toBe(true);
+
+    expect(
+      validatePageDoc({
+        title: "Bad video src",
+        blocks: [{ kind: "video", src: "javascript:alert(1)" }],
+      }).valid,
+    ).toBe(false);
+
+    expect(
+      validatePageDoc({
+        title: "Bad video poster",
+        blocks: [{ kind: "video", src: "./clip.webm", poster: "data:text/html,<script>alert(1)</script>" }],
+      }).valid,
+    ).toBe(false);
+
+    expect(
+      validatePageDoc({
+        title: "Negative chapter",
+        blocks: [{ kind: "video", src: "./clip.webm", chapters: [{ at: -1, label: "Bad" }] }],
+      }).valid,
+    ).toBe(false);
+
+    expect(
+      validatePageDoc({
+        title: "Image missing alt",
+        blocks: [{ kind: "image", src: "./shot.png" }],
+      }).valid,
+    ).toBe(false);
+
+    expect(
+      validatePageDoc({
+        title: "Unsafe image protocol",
+        blocks: [{ kind: "image", src: "file:///etc/passwd", alt: "Blocked" }],
+      }).valid,
+    ).toBe(false);
+
+    expect(
+      validatePageDoc({
+        title: "Protocol-relative image",
+        blocks: [{ kind: "image", src: "//evil.example/a.png", alt: "Blocked" }],
+      }).valid,
+    ).toBe(false);
+
+    expect(
+      validatePageDoc({
+        title: "Unsafe before_after image",
+        blocks: [
+          {
+            kind: "before_after",
+            before: { src: "javascript:alert(1)", alt: "Bad" },
+            after: { src: "./after.png", alt: "Good" },
+          },
+        ],
+      }).valid,
+    ).toBe(false);
+
+    expect(
+      validatePageDoc({
+        title: "Empty change block",
+        blocks: [{ kind: "change", title: "Missing id" }],
+      }).valid,
+    ).toBe(false);
+
+    expect(
+      validatePageDoc({
+        title: "Unsafe change media",
+        blocks: [
+          {
+            kind: "change",
+            repo: "acme/shop",
+            number: 9801,
+            media: [{ kind: "video", src: "javascript:alert(1)" }],
+          },
+        ],
+      }).valid,
+    ).toBe(false);
+
+    expect(
+      validatePageDoc({
+        title: "Invalid change arch diagram",
+        blocks: [
+          {
+            kind: "change",
+            repo: "acme/shop",
+            number: 9801,
+            diagrams: [
+              {
+                arch: {
+                  arch: 1,
+                  name: "broken",
+                  title: "Broken",
+                  groups: [{ id: "proc", label: "Orphan", kind: "process" }],
+                  nodes: [{ id: "svc", kind: "service", name: "API", role: "Handles requests", group: "proc" }],
+                },
+              },
+            ],
+          },
+        ],
+      }).valid,
+    ).toBe(false);
+  });
+
   test("validates README run example and bound run shape", () => {
     const readme = readFileSync(resolve(import.meta.dir, "..", "README.md"), "utf8");
     const match = readme.match(/### `run`[\s\S]*?```json\n([\s\S]*?)\n```/);

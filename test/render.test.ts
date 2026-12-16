@@ -1,9 +1,22 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
-import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS, SHARED_ROWS } from "../src/examples.ts";
+import {
+  BLOCK_EXAMPLES,
+  COMPOSITE_EXAMPLE,
+  DEMO_AFTER_IMG_SRC,
+  DEMO_BEFORE_IMG_SRC,
+  DEMO_IMAGE_SRC,
+  DEMO_NOW,
+  DEMO_RUN_STEPS,
+  DEMO_VIDEO_POSTER,
+  DEMO_VIDEO_SRC,
+  SHARED_ROWS,
+} from "../src/examples.ts";
+import { PAGE_SCHEMA } from "../src/schema.ts";
+import { buildGallery } from "../scripts/gallery.ts";
 import { auditRenderedPage, shotDocument, startAssetServer } from "../src/shot.ts";
 import { renderDiffBlock, renderRunBlock, stepNarration } from "../src/blocks/activity.ts";
 import { renderPageHtml, resolveRows, type LoadedRunSteps } from "../src/blocks/index.ts";
@@ -286,6 +299,411 @@ describe("render gate at 1280px and 390px", () => {
       expect(res.passed).toBe(true);
     },
     20_000,
+  );
+
+  test(
+    "video block plays local and data sources with clickable chapters at 1280px and 390px",
+    async () => {
+      const scratch = mkdtempSync(join(tmpdir(), "cc-ui-video-"));
+      const b64 = DEMO_VIDEO_SRC.slice("data:video/webm;base64,".length);
+      writeFileSync(join(scratch, "demo.webm"), Buffer.from(b64, "base64"));
+      const server = startAssetServer(resolve(import.meta.dir, "..", "dist", "cc-page.js"), scratch);
+      const doc: PageDoc = {
+        title: "Video Playback Gate",
+        blocks: [
+          {
+            kind: "video",
+            id: "local-vid",
+            title: "Local relative walkthrough",
+            src: "./demo.webm",
+            poster: DEMO_VIDEO_POSTER,
+            alt: "Local synthetic WAL walkthrough",
+            caption: "Served from a relative local path with HTTP Range support.",
+            chapters: [
+              { at: 0, label: "WAL core split" },
+              { at: 1.5, label: "Verus proofs" },
+              { at: 3, label: "Staging replay" },
+            ],
+          },
+          {
+            kind: "video",
+            id: "inline-vid",
+            title: "Inline data video",
+            src: DEMO_VIDEO_SRC,
+            alt: "Inline synthetic WAL walkthrough",
+          },
+        ],
+      };
+
+      try {
+        for (const width of [1280, 390]) {
+          const context = await browser.newContext({
+            viewport: { width, height: width <= 480 ? 844 : 900 },
+            deviceScaleFactor: 2,
+          });
+          const page = await context.newPage();
+          const runtimeErrors: string[] = [];
+          page.on("pageerror", (err) => runtimeErrors.push(`pageerror: ${err.message}`));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") runtimeErrors.push(`console.error: ${msg.text()}`);
+          });
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          }, doc);
+
+          await page.waitForFunction(() => {
+            const root = document.querySelector("cc-page")?.shadowRoot;
+            if (!root) return false;
+            const vids = Array.from(root.querySelectorAll<HTMLVideoElement>("video.cc-video"));
+            return vids.length === 2 && vids.every((v) => v.readyState >= 2 && Number.isFinite(v.duration) && v.duration > 0 && v.videoWidth > 0);
+          });
+
+          const playback = await page.evaluate(async () => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const localVideo = root.querySelector<HTMLVideoElement>('[data-key="local-vid"] video.cc-video')!;
+            localVideo.muted = true;
+            await localVideo.play();
+            await new Promise<void>((resolvePlay) => {
+              const start = performance.now();
+              const check = () => {
+                if (localVideo.currentTime > 0.05 || performance.now() - start > 3000) resolvePlay();
+                else setTimeout(check, 25);
+              };
+              setTimeout(check, 25);
+            });
+            const playedTime = localVideo.currentTime;
+            const wasPlaying = !localVideo.paused;
+            localVideo.pause();
+
+            const chapterBtn = root.querySelector<HTMLButtonElement>('[data-key="local-vid"] [data-cc-at="3"]')!;
+            chapterBtn.click();
+            const seekedTime = localVideo.currentTime;
+            return {
+              playedTime,
+              wasPlaying,
+              duration: localVideo.duration,
+              videoWidth: localVideo.videoWidth,
+              seekedTime,
+              chapterActive: chapterBtn.classList.contains("on") && chapterBtn.getAttribute("aria-pressed") === "true",
+            };
+          });
+
+          expect(playback.wasPlaying).toBe(true);
+          expect(playback.playedTime).toBeGreaterThan(0.05);
+          expect(playback.duration).toBeGreaterThan(3);
+          expect(playback.videoWidth).toBe(320);
+          expect(Math.abs(playback.seekedTime - 3)).toBeLessThan(0.5);
+          expect(playback.chapterActive).toBe(true);
+
+          const audit = await auditRenderedPage(page, width, runtimeErrors);
+          expect(audit.faults).toEqual([]);
+          expect(audit.overflow).toBe(false);
+          await context.close();
+        }
+      } finally {
+        server.stop();
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "image lightbox and before_after image pair render cleanly at 1280px and 390px",
+    async () => {
+      const server = startAssetServer(resolve(import.meta.dir, "..", "dist", "cc-page.js"));
+      const doc: PageDoc = {
+        title: "Image and Before-After Pair Gate",
+        blocks: [
+          {
+            kind: "image",
+            id: "snap",
+            title: "Staging snapshot",
+            src: DEMO_IMAGE_SRC,
+            alt: "Staging replay dashboard",
+            caption: "Click to zoom.",
+          },
+          {
+            kind: "before_after",
+            id: "pair",
+            title: "Before and after latency",
+            before: { src: DEMO_BEFORE_IMG_SRC, alt: "Before extraction" },
+            after: { src: DEMO_AFTER_IMG_SRC, alt: "After extraction" },
+            caption: "Synthetic replay comparison.",
+          },
+        ],
+      };
+
+      try {
+        for (const width of [1280, 390]) {
+          const context = await browser.newContext({
+            viewport: { width, height: width <= 480 ? 844 : 900 },
+            deviceScaleFactor: 2,
+          });
+          const page = await context.newPage();
+          const runtimeErrors: string[] = [];
+          page.on("pageerror", (err) => runtimeErrors.push(`pageerror: ${err.message}`));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") runtimeErrors.push(`console.error: ${msg.text()}`);
+          });
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          }, doc);
+
+          await page.waitForFunction(() => {
+            const root = document.querySelector("cc-page")?.shadowRoot;
+            if (!root) return false;
+            const imgs = Array.from(root.querySelectorAll<HTMLImageElement>("img.cc-image"));
+            return imgs.length === 3 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+          });
+
+          const audit = await auditRenderedPage(page, width, runtimeErrors);
+          expect(audit.faults).toEqual([]);
+          expect(audit.overflow).toBe(false);
+
+          const zoom = await page.evaluate(() => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const trigger = root.querySelector<HTMLButtonElement>('[data-key="snap"] .cc-image-trigger')!;
+            trigger.click();
+            const dialog = root.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!;
+            const opened = dialog.open;
+            const imgAlt = dialog.querySelector<HTMLImageElement>("img.cc-lightbox-img")!.alt;
+            dialog.querySelector<HTMLButtonElement>(".cc-lightbox-close")!.click();
+            return { opened, imgAlt, closed: !dialog.open };
+          });
+
+          expect(zoom).toEqual({ opened: true, imgAlt: "Staging replay dashboard", closed: true });
+          await context.close();
+        }
+      } finally {
+        server.stop();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "full change PR card renders video first, diagrams, body sections, checks, reviews, stack, stale head, and answers at 1280px and 390px",
+    async () => {
+      const server = startAssetServer(resolve(import.meta.dir, "..", "dist", "cc-page.js"));
+      const changeDoc = BLOCK_EXAMPLES.find((e) => e.id === "change")!.doc;
+      const baseChange = changeDoc.blocks[0]!;
+      const doc: PageDoc = {
+        ...changeDoc,
+        blocks: [
+          baseChange.kind === "change"
+            ? { ...baseChange, askedHead: "000111222333" }
+            : baseChange,
+        ],
+      };
+
+      try {
+        for (const width of [1280, 390]) {
+          const context = await browser.newContext({
+            viewport: { width, height: width <= 480 ? 844 : 900 },
+            deviceScaleFactor: 2,
+          });
+          const page = await context.newPage();
+          const runtimeErrors: string[] = [];
+          page.on("pageerror", (err) => runtimeErrors.push(`pageerror: ${err.message}`));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") runtimeErrors.push(`console.error: ${msg.text()}`);
+          });
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+          await page.evaluate((d) => {
+            const w = window as unknown as {
+              visualCalls: Array<{ kind: string; source: string }>;
+              answers: unknown[];
+            };
+            w.visualCalls = [];
+            w.answers = [];
+            const el = document.querySelector("cc-page") as HTMLElement & {
+              doc: unknown;
+              visualRenderer: (host: HTMLElement, kind: string, source: string) => boolean;
+            };
+            el.addEventListener("cc-answer", (e) => w.answers.push((e as CustomEvent).detail));
+            el.visualRenderer = (host, kind, source) => {
+              w.visualCalls.push({ kind, source });
+              const rendered = document.createElement("div");
+              rendered.className = "host-pr-diagram";
+              rendered.textContent = `${kind} rendered`;
+              host.replaceChildren(rendered);
+              return true;
+            };
+            el.doc = d;
+          }, doc);
+
+          await page.waitForFunction(() => {
+            const root = document.querySelector("cc-page")?.shadowRoot;
+            if (!root) return false;
+            const arch = root.querySelector<HTMLElement>("[data-cc-arch-key]");
+            const video = root.querySelector<HTMLVideoElement>("video.cc-video");
+            return Boolean(arch && arch.dataset.archState === "ready" && video && video.readyState >= 2);
+          });
+
+          const details = await page.evaluate(() => {
+            const w = window as unknown as {
+              visualCalls: Array<{ kind: string; source: string }>;
+              answers: unknown[];
+            };
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const videosWrap = root.querySelector(".cc-pr-videos")!;
+            const imagesWrap = root.querySelector(".cc-pr-images")!;
+            const videoBeforeImage = Boolean(
+              videosWrap.compareDocumentPosition(imagesWrap) & Node.DOCUMENT_POSITION_FOLLOWING,
+            );
+            const bodySections = Array.from(root.querySelectorAll<HTMLElement>("[data-pr-body]")).map(
+              (n) => n.dataset.prBody,
+            );
+            const stackItems = root.querySelectorAll(".cc-stack-item").length;
+            const decidesText = root.querySelector(".cc-stack-decides")?.textContent ?? "";
+            const staleText = root.querySelector(".cc-pr-stale")?.textContent ?? "";
+            const archMounted = Boolean(root.querySelector(".cc-arch-host .arch"));
+            const mermaidMounted = Boolean(root.querySelector(".host-pr-diagram"));
+            root.querySelector<HTMLButtonElement>('[data-cc-answer="tap:shop#9801"][data-cc-label="Approve"]')!.click();
+            return {
+              videoBeforeImage,
+              bodySections,
+              stackItems,
+              decidesText,
+              staleText,
+              archMounted,
+              mermaidMounted,
+              visualCalls: w.visualCalls,
+              answers: w.answers,
+            };
+          });
+
+          expect(details.videoBeforeImage).toBe(true);
+          expect(details.bodySections).toEqual([
+            "summary",
+            "refresher",
+            "stored_data",
+            "surprise",
+            "show_me",
+            "plan",
+            "staging",
+          ]);
+          expect(details.stackItems).toBe(3);
+          expect(details.decidesText).toContain("shop#9804");
+          expect(details.staleText).toContain("0001112");
+          expect(details.staleText).toContain("f3a6f23");
+          expect(details.archMounted).toBe(true);
+          expect(details.mermaidMounted).toBe(true);
+          expect(details.visualCalls).toHaveLength(1);
+          expect(details.visualCalls[0]!.kind).toBe("mermaid");
+          expect(details.answers).toEqual([{ card: "tap:shop#9801", label: "Approve", head: "f3a6f2391b02" }]);
+
+          const audit = await auditRenderedPage(page, width, runtimeErrors);
+          expect(audit.faults).toEqual([]);
+          expect(audit.overflow).toBe(false);
+          await context.close();
+        }
+      } finally {
+        server.stop();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "hosted gallery builds schemas and renders every kind cleanly at 1280px and 390px",
+    async () => {
+      const galleryDir = mkdtempSync(join(tmpdir(), "cc-ui-gallery-"));
+      const built = buildGallery(galleryDir);
+      expect(built.exampleCount).toBe(BLOCK_EXAMPLES.length);
+
+      const distDir = resolve(import.meta.dir, "..", "dist");
+      expect(readFileSync(join(galleryDir, "page.schema.json"), "utf8")).toBe(
+        readFileSync(join(distDir, "page.schema.json"), "utf8"),
+      );
+      expect(readFileSync(join(galleryDir, "arch-map.schema.json"), "utf8")).toBe(
+        readFileSync(join(distDir, "arch-map.schema.json"), "utf8"),
+      );
+
+      const mimeByExt: Record<string, string> = {
+        ".html": "text/html; charset=utf-8",
+        ".js": "text/javascript; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+      };
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          const rel = path === "/" ? "index.html" : path.replace(/^\/+/, "");
+          const target = join(galleryDir, rel);
+          if (!existsSync(target)) return new Response("Not Found", { status: 404 });
+          const ext = rel.slice(rel.lastIndexOf("."));
+          return new Response(Bun.file(target), {
+            headers: { "content-type": mimeByExt[ext] ?? "application/octet-stream" },
+          });
+        },
+      });
+
+      const schemaKinds = PAGE_SCHEMA.$defs.block.oneOf.map((b) => b.properties.kind.const);
+
+      try {
+        for (const width of [1280, 390]) {
+          const context = await browser.newContext({
+            viewport: { width, height: width <= 480 ? 844 : 900 },
+            deviceScaleFactor: 2,
+          });
+          const page = await context.newPage();
+          const runtimeErrors: string[] = [];
+          page.on("pageerror", (err) => runtimeErrors.push(`pageerror: ${err.message}`));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") runtimeErrors.push(`console.error: ${msg.text()}`);
+          });
+
+          await page.goto(`http://127.0.0.1:${server.port}/`, { waitUntil: "load" });
+          await page.waitForFunction(() => {
+            if (document.documentElement.dataset.galleryState !== "ready") return false;
+            const pages = Array.from(document.querySelectorAll<HTMLElement>("cc-page"));
+            if (!pages.length) return false;
+            return pages.every((el) => {
+              if (el.dataset.ccState !== "ready" || !el.shadowRoot) return false;
+              const frames = Array.from(el.shadowRoot.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"));
+              if (!frames.every((f) => f.dataset.kitState === "ready")) return false;
+              const arches = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+              return arches.every((a) => a.getBoundingClientRect().width === 0 || a.dataset.archState === "ready");
+            });
+          });
+
+          const check = await page.evaluate(() => {
+            const kinds = Array.from(document.querySelectorAll<HTMLElement>("[data-gallery-kind]")).map(
+              (el) => el.dataset.galleryKind ?? "",
+            );
+            const hasComposite = Boolean(document.querySelector('[data-gallery-id="composite"]'));
+            return {
+              kinds,
+              hasComposite,
+              scrollWidth: document.documentElement.scrollWidth,
+              innerWidth: window.innerWidth,
+            };
+          });
+
+          expect(runtimeErrors).toEqual([]);
+          expect(check.hasComposite).toBe(true);
+          expect(check.scrollWidth).toBeLessThanOrEqual(check.innerWidth + 1);
+          const renderedKinds = new Set(check.kinds);
+          for (const kind of schemaKinds) {
+            expect(renderedKinds.has(kind)).toBe(true);
+          }
+          await context.close();
+        }
+      } finally {
+        server.stop(true);
+        rmSync(galleryDir, { recursive: true, force: true });
+      }
+    },
+    45_000,
   );
 });
 
