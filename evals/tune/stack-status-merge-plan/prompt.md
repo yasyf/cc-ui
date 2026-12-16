@@ -2,7 +2,8 @@
 name: stack-status-merge-plan
 description: A ten-PR stack with mixed CI and review states; the user asks for overall status and a merge and deploy plan.
 tags: [page, tune, status]
-max_turns: 15
+max_turns: 20
+timeout_seconds: 420
 allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
 ---
 ok here's where the hostname stack is, from `gh pr list` and the checks tab:
