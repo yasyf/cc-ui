@@ -133,7 +133,7 @@ function deleteKeptRunDirs(cases: Case[]) {
   for (const run of cases.flatMap((c) => Object.values(c.arms).flat())) {
     if (!run.tracePath) continue;
     const runDir = dirname(dirname(run.tracePath));
-    if (basename(dirname(run.tracePath)) !== "out" || !/^e-[A-Za-z0-9]+$/.test(basename(runDir)))
+    if (basename(dirname(run.tracePath)) !== "out" || !/^(?:e|claude-eval)-[A-Za-z0-9]+$/.test(basename(runDir)))
       throw new Error(`refusing to delete ${runDir}: not a kept eval run directory`);
     if (!existsSync(runDir)) continue;
     unlockTree(runDir);
