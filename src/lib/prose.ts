@@ -62,7 +62,7 @@ export function renderTable(columns: string[], rows: string[][]): string {
   const body = rows
     .map((row) => `<tr>${row.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`)
     .join("");
-  return `<div class="cc-table-scroll" tabindex="0" role="region" aria-label="Data table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  return `<div class="cc-scroll-box" data-cc-scroll-box><div class="cc-table-scroll cc-scroll-track" data-cc-scroll-track tabindex="0" role="region" aria-label="Data table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div><span class="cc-scroll-hint" aria-hidden="true">Scroll →</span></div>`;
 }
 
 export function prose(text: string): string {

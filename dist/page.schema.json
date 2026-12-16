@@ -1297,6 +1297,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string",
               "minLength": 1
@@ -1326,6 +1330,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -1406,6 +1414,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string",
               "minLength": 1
@@ -1446,6 +1458,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string",
               "minLength": 1
@@ -1483,6 +1499,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -1550,6 +1570,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -1606,6 +1630,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -1652,6 +1680,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -1716,6 +1748,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string",
               "minLength": 1
@@ -1755,6 +1791,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -1958,6 +1998,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2009,6 +2053,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2048,6 +2096,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2106,6 +2158,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2195,6 +2251,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2233,6 +2293,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2304,6 +2368,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2359,6 +2427,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2411,6 +2483,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2462,6 +2538,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2528,6 +2608,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2566,6 +2650,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2623,6 +2711,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2764,6 +2856,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"

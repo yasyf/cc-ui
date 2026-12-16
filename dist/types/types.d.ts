@@ -13,6 +13,7 @@ export interface Glance {
 export interface BlockBase {
     id?: string;
     title?: string;
+    tab?: string;
     text?: string;
     fold?: boolean;
     group?: string;

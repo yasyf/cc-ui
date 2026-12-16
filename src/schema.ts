@@ -30,6 +30,7 @@ const archDocSchema: unknown = rewriteArchRefs(
 const BASE_PROPS = {
   id: { type: "string", minLength: 1 },
   title: { type: "string" },
+  tab: { type: "string", minLength: 1 },
   text: { type: "string" },
   fold: { type: "boolean" },
   group: { type: "string", minLength: 1 },

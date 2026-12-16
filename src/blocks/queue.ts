@@ -394,6 +394,17 @@ export function renderDecisionCard(d: DecisionRow): string {
   </article>`;
 }
 
+function isRedundantPrTitle(pr: PrRow, label: string): boolean {
+  const t = pr.title.trim().toLowerCase();
+  if (!t) return true;
+  const refs = [label, pr.key, pr.id];
+  if (pr.number != null) {
+    refs.push(`#${pr.number}`, String(pr.number));
+    if (pr.repo) refs.push(`${pr.repo}#${pr.number}`);
+  }
+  return refs.some((r) => Boolean(r && r.trim().toLowerCase() === t));
+}
+
 export function renderPrCard(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr"): string {
   const cardId = pr.card ?? pr.id;
   const opts = pr.options ?? [];
@@ -431,7 +442,10 @@ export function renderPrCard(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr
   const subMeta = subMetaParts.length ? `<div class="cc-pr-meta">${subMetaParts.join("")}</div>` : "";
 
   const primaryTitle = pr.headline ?? pr.title;
-  const subTitle = pr.headline && pr.title && pr.headline !== pr.title ? `<p class="cc-card-why">${esc(pr.title)}</p>` : "";
+  const subTitle =
+    pr.headline && pr.title && pr.headline !== pr.title && !isRedundantPrTitle(pr, label)
+      ? `<p class="cc-card-why">${esc(pr.title)}</p>`
+      : "";
 
   const lead =
     pr.lead && (pr.lead.why || pr.lead.what || pr.lead.downstream)
@@ -514,7 +528,7 @@ export function renderPrCard(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr
     ${pr.refused ? `<p class="cc-error">${esc(pr.refused)}</p>` : ""}
     ${buttons}
     ${answered}
-    ${renderAskForm(cardId)}
+    ${pr.card || opts.length ? renderAskForm(cardId) : ""}
   </article>`;
 }
 
