@@ -63,11 +63,11 @@ export function renderTable(columns: string[], rows: TableRow[]): string {
   const body = rows
     .map((row) => {
       const cells: TableCell[] = Array.isArray(row) ? row : row.cells;
-      const rowTone = !Array.isArray(row) && row.tone ? ` class="cc-row-tone tone-${row.tone}"` : "";
+      const rowTone = !Array.isArray(row) && row.tone ? ` class="cc-row-tone tone-${esc(row.tone)}"` : "";
       const tds = cells
         .map((cell) => {
           if (typeof cell === "string") return `<td>${inline(cell)}</td>`;
-          const cls = cell.tone ? ` class="cc-cell-tone tone-${cell.tone}"` : "";
+          const cls = cell.tone ? ` class="cc-cell-tone tone-${esc(cell.tone)}"` : "";
           return `<td${cls}>${inline(cell.text)}</td>`;
         })
         .join("");

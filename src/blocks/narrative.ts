@@ -120,13 +120,15 @@ export function renderStatusBlock(block: StatusBlock): string {
     const rows = block.items
       .map((item) => {
         const tone = statusTone(item.state);
+        const inactiveCls = item.state === "skipped" || item.state === "stopped" ? " inactive" : "";
         const label = item.label ? `<strong class="cc-status-item-label">${inline(item.label)}</strong>` : "";
-        return `<li class="cc-status-item tone-${tone}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><span class="cc-state-pill tone-${tone}">${esc(item.state)}</span><div class="cc-status-item-body">${label}<span>${inline(item.text)}</span></div></li>`;
+        return `<li class="cc-status-item tone-${tone}${inactiveCls}" data-state="${esc(item.state)}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><span class="cc-state-pill tone-${tone}">${esc(item.state)}</span><div class="cc-status-item-body">${label}<span>${inline(item.text)}</span></div></li>`;
       })
       .join("");
     return `<ul class="cc-status-list">${rows}</ul>`;
   }
   const state = block.state ?? "waiting";
   const tone = statusTone(state);
-  return `<p class="cc-status-line tone-${tone}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><strong>${esc(state)}</strong><span>${inline(block.text ?? "")}</span></p>`;
+  const inactiveCls = state === "skipped" || state === "stopped" ? " inactive" : "";
+  return `<p class="cc-status-line tone-${tone}${inactiveCls}" data-state="${esc(state)}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><strong>${esc(state)}</strong><span>${inline(block.text ?? "")}</span></p>`;
 }

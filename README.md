@@ -23,10 +23,10 @@ Run `bun run build` to produce the five artifacts in `dist/`:
 
 | Artifact | Purpose | Size |
 | --- | --- | --- |
-| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `275,748` bytes (`85,912` gzipped) |
-| `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `65,511` bytes |
-| `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `148,634` bytes (`51,939` gzipped) |
-| `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `134,621` bytes (`46,480` gzipped) |
+| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `295,552` bytes (`90,540` gzipped) |
+| `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `73,288` bytes |
+| `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `151,842` bytes (`52,168` gzipped) |
+| `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `137,822` bytes (`46,763` gzipped) |
 | `dist/arch-map.schema.json` | Draft 2020-12 schema for `arch/v1` architecture documents | `13,473` bytes |
 
 Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dist/` files from that release's assets into their repository.
@@ -311,7 +311,7 @@ Accepts either prose strings or image objects (`{ src, alt, caption?, label? }`)
 
 ### `table`
 
-Each row is either an array of cells or `{ cells, tone? }`, and each cell is either a string or `{ text, tone? }` (`plain`, `good`, `warn`, or `bad`):
+Each row is either an array of cells or `{ cells, tone? }`, and each cell is either a string or `{ text, tone? }` (`plain`, `info`, `good`, `warn`, or `bad`):
 
 ```json
 {
@@ -323,8 +323,10 @@ Each row is either an array of cells or `{ cells, tone? }`, and each cell is eit
       "columns": ["Service", "Canary", "p99", "State"],
       "rows": [
         ["checkout-api", "100%", "18ms", { "text": "Healthy", "tone": "good" }],
+        ["billing-worker", "60%", "24ms", { "text": "Rolling", "tone": "info" }],
         ["inventory-sync", "50%", "42ms", { "text": "Watching", "tone": "warn" }],
-        { "cells": ["search-index", "10%", "290ms", { "text": "Held", "tone": "bad" }], "tone": "bad" }
+        { "cells": ["search-index", "10%", "290ms", { "text": "Held", "tone": "bad" }], "tone": "bad" },
+        ["reports-export", "0%", "—", { "text": "Not started", "tone": "plain" }]
       ]
     }
   ]
@@ -353,7 +355,7 @@ Each row is either an array of cells or `{ cells, tone? }`, and each cell is eit
 
 ### `status`
 
-Renders either a single status line (`{ state, text }`) or a compact multi-item status card (`{ items: [{ label?, state, text }] }`):
+Renders either a single status line (`{ state, text }`) or a compact multi-item status card (`{ items: [{ label?, state, text }] }`), where `state` is `todo`, `pending`, `working`, `waiting`, `blocked`, `failed`, `done`, `skipped`, or `stopped`:
 
 ```json
 {
@@ -365,7 +367,8 @@ Renders either a single status line (`{ state, text }`) or a compact multi-item 
       "items": [
         { "label": "WAL core", "state": "done", "text": "14 Verus proofs green in 4.2s." },
         { "label": "Staging replay", "state": "working", "text": "Replaying 120k writes on staging-1." },
-        { "label": "Merge gate", "state": "waiting", "text": "Waits on verifier choice." }
+        { "label": "Merge gate", "state": "waiting", "text": "Waits on verifier choice." },
+        { "label": "Prod cutover", "state": "todo", "text": "Starts after staging holds clean for 30 minutes." }
       ]
     }
   ]
@@ -570,7 +573,7 @@ A `diagram` carries either Mermaid or Graphviz DOT `source` with its `format` (d
 
 ### `tasks`
 
-Accepts either a host `scope` (rendering a shared start/finish timeline axis, role swimlanes, done/total ring, spend, and produced records) or an inline `tasks` checklist with no host rows required:
+Accepts either a host `scope` (rendering a shared start/finish timeline axis, role swimlanes, done/total ring, spend, and produced records) or an inline `tasks` checklist (`state`: `todo`, `pending`, `working`, `waiting`, `blocked`, `failed`, `done`, `skipped`, or `stopped`) with no host rows required:
 
 ```json
 {
@@ -582,7 +585,8 @@ Accepts either a host `scope` (rendering a shared start/finish timeline axis, ro
       "tasks": [
         { "title": "Isolate pure WAL state machine", "state": "done", "role": "Builder" },
         { "title": "Flip wal_v2_write on canary shard", "state": "working", "role": "Operator", "detail": "Monitoring p99 append latency" },
-        { "title": "Enable CI proof gate on main", "state": "waiting", "detail": "After canary holds clean for 30 minutes" }
+        { "title": "Approve verifier policy on main", "state": "waiting", "detail": "Waits on sign-off for CI gate mode" },
+        { "title": "Enable CI proof gate on main", "state": "todo", "detail": "Not started; follows canary hold window" }
       ]
     }
   ]
@@ -613,7 +617,7 @@ Accepts either a host `scope` (rendering a shared start/finish timeline axis, ro
 
 ### `progress`
 
-Accepts either host-bound `steps` referencing `items` under a `scope`, or inline `steps` with `state` and optional `done`/`total`/`text`:
+Accepts either host-bound `steps` referencing `items` under a `scope`, or inline `steps` with `state` (`todo`, `pending`, `working`, `waiting`, `blocked`, `failed`, `done`, `skipped`, or `stopped`) and optional `done`/`total`/`text`:
 
 ```json
 {
@@ -625,7 +629,8 @@ Accepts either host-bound `steps` referencing `items` under a `scope`, or inline
       "steps": [
         { "label": "Schema", "state": "done", "done": 3, "total": 3 },
         { "label": "Backfill", "state": "working", "done": 2, "total": 4 },
-        { "label": "Cutover", "state": "waiting", "done": 0, "total": 2 }
+        { "label": "Approval", "state": "waiting", "text": "Waiting on verifier pick" },
+        { "label": "Cutover", "state": "todo", "done": 0, "total": 2 }
       ]
     }
   ]
@@ -634,7 +639,7 @@ Accepts either host-bound `steps` referencing `items` under a `scope`, or inline
 
 ### `path`
 
-Renders either host-bound milestone columns (when steps reference `items` or `orders`) or a numbered inline walkthrough with prose, optional `state`, and optional `image` per step:
+Renders either host-bound milestone columns (when steps reference `items` or `orders`) or a numbered inline walkthrough with prose, optional `state` (`todo`, `pending`, `working`, `waiting`, `blocked`, `failed`, `done`, `skipped`, or `stopped`), and optional `image` per step:
 
 ```json
 {
@@ -646,7 +651,7 @@ Renders either host-bound milestone columns (when steps reference `items` or `or
       "steps": [
         { "label": "Run the Verus proof suite", "state": "done", "text": "Run `cargo verus verify --crate wal_core`." },
         { "label": "Replay the v1 crash fixture", "state": "working", "text": "Confirm byte-identical recovery.", "image": { "src": "./metrics.png", "alt": "Verification dashboard" } },
-        { "label": "Enable the CI gate", "state": "waiting", "text": "Turn on `wal_v2_gate` after staging passes." }
+        { "label": "Enable the CI gate", "state": "todo", "text": "Turn on `wal_v2_gate` after staging passes." }
       ]
     }
   ]
@@ -655,7 +660,7 @@ Renders either host-bound milestone columns (when steps reference `items` or `or
 
 ### `timeline`
 
-Renders either host-fed `moments` under a `scope` or inline dated `events` (`{ at, text, kind?, detail?, tone?, url? }`):
+Renders either host-fed `moments` under a `scope` or inline dated `events` (`{ at, text, kind?, detail?, tone?, url? }`, with `tone`: `plain`, `info`, `good`, `warn`, or `bad`):
 
 ```json
 {
@@ -666,6 +671,7 @@ Renders either host-fed `moments` under a `scope` or inline dated `events` (`{ a
       "title": "Key milestones",
       "events": [
         { "at": "2026-12-16", "kind": "live", "tone": "good", "text": "Staging replay clean at 38ms p99 across 120k writes" },
+        { "at": "2026-12-15", "kind": "deploy", "tone": "info", "text": "Started 50% canary replay on staging-1" },
         { "at": "2026-12-14", "kind": "merged", "tone": "good", "text": "shop#9801: Extract pure WAL state machine", "url": "https://github.com/acme/shop/pull/9801" },
         { "at": "2026-12-12", "kind": "failed", "tone": "warn", "detail": "Kani", "text": "Bounded queue unwind timed out after 10 minutes" }
       ]

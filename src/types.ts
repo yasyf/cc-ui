@@ -11,9 +11,18 @@ export type {
   ArchView,
 } from "./arch-map.js";
 
-export type Tone = "plain" | "good" | "warn" | "bad";
+export type Tone = "plain" | "info" | "good" | "warn" | "bad";
 export type Scope = string;
-export type StatusState = "working" | "waiting" | "blocked" | "failed" | "done";
+export type StatusState =
+  | "todo"
+  | "pending"
+  | "working"
+  | "waiting"
+  | "blocked"
+  | "failed"
+  | "done"
+  | "skipped"
+  | "stopped";
 
 export interface Glance {
   tone: Tone;
@@ -238,7 +247,7 @@ export interface PrReviewDetail {
   reviewers?: PrReviewer[];
 }
 
-export type PrReview = "approved" | "changes" | "stale" | "none" | PrReviewDetail;
+export type PrReview = "approved" | "changes" | "stale" | "pending" | "none" | PrReviewDetail;
 
 export interface PrStackItem {
   key?: string;
@@ -383,7 +392,7 @@ export interface DiffBlock extends BlockBase {
 
 export interface InlineTask {
   title: string;
-  state: StatusState | "stopped";
+  state: StatusState;
   role?: string;
   detail?: string;
   href?: string;

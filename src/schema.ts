@@ -1,6 +1,10 @@
 import archMapSchema from "./arch-map.schema.json";
 
-const TONE = { type: "string", enum: ["plain", "good", "warn", "bad"] };
+const TONE = { type: "string", enum: ["plain", "info", "good", "warn", "bad"] };
+const STATE = {
+  type: "string",
+  enum: ["todo", "pending", "working", "waiting", "blocked", "failed", "done", "skipped", "stopped"],
+};
 const SCOPE_REF = { $ref: "#/$defs/scope" };
 const STRING_LIST = { type: "array", items: { type: "string", minLength: 1 }, minItems: 1 };
 
@@ -106,7 +110,7 @@ export const PAGE_SCHEMA = {
         items: { type: "array", items: { type: "string", minLength: 1 } },
         orders: { type: "array", items: { type: "string", minLength: 1 } },
         text: { type: "string" },
-        state: { type: "string", enum: ["working", "waiting", "blocked", "failed", "done"] },
+        state: STATE,
         done: { type: "integer", minimum: 0 },
         total: { type: "integer", minimum: 1 },
         image: { $ref: "#/$defs/stepImage" },
@@ -146,7 +150,7 @@ export const PAGE_SCHEMA = {
       required: ["state", "text"],
       properties: {
         label: { type: "string", minLength: 1 },
-        state: { type: "string", enum: ["working", "waiting", "blocked", "failed", "done"] },
+        state: STATE,
         text: { type: "string", minLength: 1 },
       },
     },
@@ -156,7 +160,7 @@ export const PAGE_SCHEMA = {
       required: ["title", "state"],
       properties: {
         title: { type: "string", minLength: 1 },
-        state: { type: "string", enum: ["working", "waiting", "blocked", "failed", "done", "stopped"] },
+        state: STATE,
         role: { type: "string", minLength: 1 },
         detail: { type: "string" },
         href: { type: "string", minLength: 1 },
@@ -398,7 +402,7 @@ export const PAGE_SCHEMA = {
     },
     prReview: {
       oneOf: [
-        { type: "string", enum: ["approved", "changes", "stale", "none"] },
+        { type: "string", enum: ["approved", "changes", "stale", "pending", "none"] },
         { $ref: "#/$defs/prReviewDetail" },
       ],
     },
@@ -535,7 +539,7 @@ export const PAGE_SCHEMA = {
         blockSchema(
           "status",
           {
-            state: { type: "string", enum: ["working", "waiting", "blocked", "failed", "done"] },
+            state: STATE,
             text: { type: "string", minLength: 1 },
             items: { type: "array", minItems: 1, items: { $ref: "#/$defs/statusItem" } },
           },

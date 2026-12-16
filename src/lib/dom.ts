@@ -122,6 +122,8 @@ export function statusTone(status: string): string {
   if (s === "failed" || s === "bad" || s === "blocked" || s === "error") return "bad";
   if (s === "held" || s === "waiting" || s === "waiting on you" || s === "warn" || s.startsWith("looks again")) return "warn";
   if (s === "working" || s === "running") return "working";
+  if (s === "info") return "info";
+  if (s === "todo" || s === "pending") return "todo";
   return "plain";
 }
 
