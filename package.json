@@ -24,6 +24,7 @@
   },
   "scripts": {
     "build": "bun run scripts/build.ts",
+    "gallery": "bun run scripts/gallery.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "shot": "bun run bin/cc-ui.ts shot"
