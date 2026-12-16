@@ -42,8 +42,9 @@ CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/vcache/claude-eval-token)" \
 bun evals/check-pages.ts check evals/results/tune.json
 ```
 
-- `--keep-temp` is required, because without it the traces are deleted before `check-pages.ts` can read them. Each kept run directory is left read-only under `/private/tmp/e-*`.
-- `check-pages.ts` writes `check-pages.json` and the rendered pages (`check-pages/<case>/<arm>-<run>/`) next to the JSON it reads.
+- `--keep-temp` is required, because without it the traces are deleted before `check-pages.ts` can read them. The eval tool leaves each kept run directory read-only under `/private/tmp/e-*`.
+- `check-pages.ts` writes `check-pages.json` next to the JSON it reads. For tune cases it records per-case and per-category results and keeps the rendered pages under `check-pages/<case>/<arm>-<run>/`. For held-out cases it records and prints only the totals and deletes the held-out renders, so a run of the checker never tells a tuning lane which held-out case failed.
+- Once its results are written, it deletes the kept run directories named in that aggregate file, and only those.
 - Runs that errored, which the `error` field on the run marks, are excluded from both scores. The eval tool still counts them, so a negative grader can show a pass on a run that never started.
 - Until cc-ui ships a plugin manifest, a run has one arm, and that arm is the no-plugin baseline.
 

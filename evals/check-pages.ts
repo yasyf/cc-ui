@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 const SKILL_NAME = "cc-ui";
 const EVALS_DIR = import.meta.dir;
@@ -10,6 +10,8 @@ type Case = { name: string; arms: Record<string, Run[]> };
 type ToolUse = { name: string; input: Record<string, unknown> };
 type Check = { ok: boolean; output: string };
 type Page = { source: string; file: string; validate: Check; shot: Check };
+type CaseInfo = { kind: "page" | "prose"; split: "tune" | "holdout"; category: string };
+type RunResult = { verdict: "pass" | "fail" | "error"; skillFired?: boolean; pages?: Page[]; error?: string };
 
 const [command, aggregatePath] = process.argv.slice(2);
 if (command === "sync-skill") syncSkillGraders();
@@ -35,43 +37,49 @@ function syncSkillGraders() {
 
 function checkPages(aggregateFile: string) {
   const aggregate = JSON.parse(readFileSync(aggregateFile, "utf8")) as { cases: Case[] };
-  const kinds = caseKinds();
-  const outDir = join(dirname(aggregateFile), "check-pages");
-  const report = aggregate.cases.map((c) => {
-    const kind = kinds.get(c.name);
-    if (!kind) throw new Error(`no prompt.md under evals/ names case ${c.name}`);
+  const infos = caseInfos();
+  const resultsDir = dirname(aggregateFile);
+  const holdoutScratch = join(resultsDir, "check-pages", ".holdout");
+  let holdoutRun = 0;
+  const graded = aggregate.cases.map((c) => {
+    const info = infos.get(c.name);
+    if (!info) throw new Error(`no prompt.md under evals/ names case ${c.name}`);
     const arms = Object.fromEntries(
       Object.entries(c.arms).map(([arm, runs]) => [
         arm,
-        runs.map((run, i) => {
-          if (run.error) return { verdict: "error", error: run.error.slice(0, 200) };
-          if (!run.tracePath || !existsSync(run.tracePath))
-            throw new Error(`${c.name} ${arm} run ${i}: trace ${run.tracePath} is gone; rerun the suite with --keep-temp`);
-          const uses = toolUses(run.tracePath);
-          const skillFired = uses.some((u) => u.name === "Skill" && String(u.input.skill ?? "").split(":").pop() === SKILL_NAME);
-          const pages = pageDocs(uses).map((doc, n) => renderPage(doc, join(outDir, c.name, `${arm}-${i}`, `page-${n}`)));
-          const pagesPass = pages.length > 0 && pages.every((p) => p.validate.ok && p.shot.ok);
-          const verdict = kind === "page" ? (pagesPass ? "pass" : "fail") : pages.length === 0 ? "pass" : "fail";
-          return { verdict, skillFired, pages };
-        }),
+        runs.map((run, i) =>
+          gradeRun(
+            info,
+            run,
+            info.split === "holdout" ? join(holdoutScratch, String(holdoutRun++)) : join(resultsDir, "check-pages", c.name, `${arm}-${i}`),
+          ),
+        ),
       ]),
     );
-    return { name: c.name, kind, arms };
+    return { name: c.name, ...info, arms };
   });
-  const reportFile = join(dirname(aggregateFile), "check-pages.json");
+  rmSync(holdoutScratch, { recursive: true, force: true });
+
+  const tune = graded.filter((g) => g.split === "tune");
+  const holdout = graded.filter((g) => g.split === "holdout");
+  const report = {
+    tune: { cases: tune, byCategory: tally(tune, (g) => g.category) },
+    holdout: holdout.length ? tally(holdout, () => "total").total : null,
+  };
+  const reportFile = join(resultsDir, "check-pages.json");
   writeFileSync(reportFile, JSON.stringify(report, null, 2));
-  for (const row of report) {
+
+  for (const row of tune) {
     for (const [arm, runs] of Object.entries(row.arms)) {
-      const graded = runs.filter((r) => r.verdict !== "error");
-      const passed = graded.filter((r) => r.verdict === "pass").length;
-      const pages = graded.flatMap((r) => ("pages" in r ? r.pages : []));
+      const ran = runs.filter((r) => r.verdict !== "error");
+      const pages = ran.flatMap((r) => r.pages ?? []);
       console.log(
         [
           row.name.padEnd(36),
           row.kind.padEnd(5),
           arm.padEnd(7),
-          `pass ${passed}/${graded.length}`.padEnd(10),
-          `errored ${runs.length - graded.length}`.padEnd(10),
+          `pass ${ran.filter((r) => r.verdict === "pass").length}/${ran.length}`.padEnd(10),
+          `errored ${runs.length - ran.length}`.padEnd(10),
           `pages ${pages.length}`,
           `validate ${pages.filter((p) => p.validate.ok).length}`,
           `shot ${pages.filter((p) => p.shot.ok).length}`,
@@ -79,7 +87,65 @@ function checkPages(aggregateFile: string) {
       );
     }
   }
+  for (const [category, arms] of Object.entries(report.tune.byCategory)) printTally(`tune ${category}`, arms);
+  if (report.holdout) printTally("holdout total", report.holdout);
   console.log(`wrote ${reportFile}`);
+
+  deleteKeptRunDirs(aggregate.cases);
+}
+
+function gradeRun(info: CaseInfo, run: Run, pagesDir: string): RunResult {
+  if (run.error) return { verdict: "error", error: run.error.slice(0, 200) };
+  if (!run.tracePath || !existsSync(run.tracePath))
+    throw new Error(`trace ${run.tracePath} is gone; rerun the suite with --keep-temp`);
+  const uses = toolUses(run.tracePath);
+  const skillFired = uses.some((u) => u.name === "Skill" && String(u.input.skill ?? "").split(":").pop() === SKILL_NAME);
+  const pages = pageDocs(uses).map((doc, n) => renderPage(doc, join(pagesDir, `page-${n}`)));
+  const pagesPass = pages.length > 0 && pages.every((p) => p.validate.ok && p.shot.ok);
+  const passed = info.kind === "page" ? pagesPass : pages.length === 0;
+  return { verdict: passed ? "pass" : "fail", skillFired, pages };
+}
+
+function tally<T extends { arms: Record<string, RunResult[]> }>(cases: T[], key: (c: T) => string) {
+  const totals: Record<string, Record<string, { passed: number; ran: number; errored: number }>> = {};
+  for (const c of cases) {
+    for (const [arm, runs] of Object.entries(c.arms)) {
+      const slot = ((totals[key(c)] ??= {})[arm] ??= { passed: 0, ran: 0, errored: 0 });
+      for (const r of runs) {
+        if (r.verdict === "error") slot.errored++;
+        else {
+          slot.ran++;
+          if (r.verdict === "pass") slot.passed++;
+        }
+      }
+    }
+  }
+  return totals;
+}
+
+function printTally(label: string, arms: Record<string, { passed: number; ran: number; errored: number }>) {
+  for (const [arm, t] of Object.entries(arms))
+    console.log(`${label.padEnd(36)}  ${arm.padEnd(7)}  pass ${t.passed}/${t.ran}  errored ${t.errored}`);
+}
+
+function deleteKeptRunDirs(cases: Case[]) {
+  for (const run of cases.flatMap((c) => Object.values(c.arms).flat())) {
+    if (!run.tracePath) continue;
+    const runDir = dirname(dirname(run.tracePath));
+    if (basename(dirname(run.tracePath)) !== "out" || !/^e-[A-Za-z0-9]+$/.test(basename(runDir)))
+      throw new Error(`refusing to delete ${runDir}: not a kept eval run directory`);
+    if (!existsSync(runDir)) continue;
+    unlockTree(runDir);
+    rmSync(runDir, { recursive: true });
+  }
+}
+
+function unlockTree(dir: string) {
+  chmodSync(dir, 0o700);
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (lstatSync(full).isDirectory()) unlockTree(full);
+  }
 }
 
 function toolUses(tracePath: string): ToolUse[] {
@@ -137,16 +203,20 @@ function runCcUi(args: string[]): Check {
   return { ok: proc.exitCode === 0, output: proc.exitCode === 0 ? "" : output.slice(0, 600) };
 }
 
-function caseKinds(): Map<string, "page" | "prose"> {
-  const kinds = new Map<string, "page" | "prose">();
+function caseInfos(): Map<string, CaseInfo> {
+  const infos = new Map<string, CaseInfo>();
   for (const caseDir of caseDirs()) {
     const front = readFileSync(join(caseDir, "prompt.md"), "utf8").split("---")[1] ?? "";
     const name = front.match(/^name:\s*(.+)$/m)?.[1]?.trim();
     const tags = front.match(/^tags:\s*\[(.*)\]$/m)?.[1]?.split(",").map((t) => t.trim()) ?? [];
     if (!name) throw new Error(`${caseDir}/prompt.md has no name`);
-    kinds.set(name, tags.includes("prose") ? "prose" : "page");
+    const kind = tags.includes("prose") ? "prose" : "page";
+    const split = tags.includes("holdout") ? "holdout" : "tune";
+    const category = kind === "prose" ? "prose" : tags.find((t) => t !== "page" && t !== split);
+    if (!category) throw new Error(`${caseDir}/prompt.md has no category tag`);
+    infos.set(name, { kind, split, category });
   }
-  return kinds;
+  return infos;
 }
 
 function caseDirs(): string[] {
