@@ -82,16 +82,19 @@ The title names the outcome ("Search v2 rollout: 2 services held at 10%"), not t
 
 ## Delivering the page
 
-Deliver the page as one `ui.page` block: the document's fields flat on the block.
+Write the bare document (`title`, `glance`, `blocks`) with the Write tool to `<slug>.page.json`, in the session's scratch directory when it has one and the working directory otherwise.
 
 ```json
-{ "type": "ui.page", "title": "...", "glance": { "tone": "warn", "status": "...", "next": "..." }, "blocks": [ ... ] }
+{ "title": "...", "glance": { "tone": "warn", "status": "...", "next": "..." }, "blocks": [ ... ] }
 ```
 
-- When the cc-present `present` skill is available, show that block on a cc-present board.
-- Otherwise write it with the Write tool to `<slug>.page.json` in the working directory (or the session's scratch directory when it has one).
-- When you have a shell, check it from this plugin's root: `bun bin/cc-ui.ts validate <doc.json>` and `bun bin/cc-ui.ts shot <doc.json> --out <dir>`, on the bare document without `type`. Fix what they report.
+A page the reader has to open from a file path has not been delivered. Put it on their screen:
 
-Then reply in chat in two or three lines: the answer itself (the verdict, the pick, the main number), and where the page is. The page carries the detail, so the chat reply does not repeat it.
+- When you have a shell, check the file first from this plugin's root: `bun bin/cc-ui.ts validate <file>` and `bun bin/cc-ui.ts shot <file> --out <dir>`. Fix what they report.
+- When `cc-present` is on the PATH, run `cc-present show <file>`. That one command is the whole delivery: it opens the page, or adds it to a board this session already has open, and prints a `url:` line to give the reader, with a `tailnet:` line for a reader on another device. Running it again on the same file updates the page in place.
+- A host with its own page surface takes the same document. As a `ui.page` block, the document's fields sit flat on the block beside `"type": "ui.page"`.
+- With no way to open it, the file is the delivery.
+
+Then reply in chat in two or three lines: the answer itself (the verdict, the pick, the main number), and the link `show` printed, or the file's path when nothing could open it. The page carries the detail, so the chat reply does not repeat it.
 
 Reference: the live gallery of every kind at https://yasyf.github.io/cc-ui/ and the README.
