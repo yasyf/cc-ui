@@ -1,6 +1,6 @@
-import type { ArchDoc, Block, Glance, PageDoc, RowsMap, RunStep, ScopeRows } from "../types.ts";
-import { type HostedCardSlot } from "./queue.ts";
-export type { HostedCardSlot };
+import type { Block, Glance, PageDoc, RowsMap, RunStep, ScopeRows } from "../types.ts";
+import { type ArchMountSlot, type HostedCardSlot, type VisualMountSlot } from "./queue.ts";
+export type { ArchMountSlot, HostedCardSlot, VisualMountSlot };
 export interface LoadedRunSteps {
     status: "loading" | "loaded" | "error";
     steps: RunStep[];
@@ -8,16 +8,13 @@ export interface LoadedRunSteps {
     error?: string;
     refreshing?: boolean;
 }
-export interface ArchMountSlot {
-    key: string;
-    doc: ArchDoc;
-}
 export interface RenderState {
     rows: RowsMap;
     now: number;
     storySteps: Map<string, number>;
     groupTabs: Map<string, number>;
     archMounts: ArchMountSlot[];
+    visualMounts?: VisualMountSlot[];
     runSteps: Map<string, LoadedRunSteps>;
     hasStepsLoader: boolean;
     hostedCards: HostedCardSlot[] | null;

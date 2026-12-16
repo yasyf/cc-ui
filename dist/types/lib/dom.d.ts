@@ -5,6 +5,8 @@ export declare function toMs(at: number | string | undefined | null): number | n
 export declare function clock(at: number | string | undefined | null): string;
 export declare function duration(ms: number): string;
 export declare function safeHref(href: string | undefined | null): string | null;
+export declare function safeMediaSrc(src: string | undefined | null): string | null;
+export declare function formatTimestamp(seconds: number): string;
 export declare function hashKey(text: string): string;
 export declare function statusTone(status: string): string;
 export declare function patch(host: Element | ShadowRoot, html: string): void;

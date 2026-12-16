@@ -12,8 +12,8 @@ Run `bun run build` to produce the five artifacts in `dist/`:
 
 | Artifact | Purpose | Size |
 | --- | --- | --- |
-| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `242,206` bytes (`77,253` gzipped) |
-| `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `50,116` bytes |
+| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `275,748` bytes (`85,912` gzipped) |
+| `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `65,511` bytes |
 | `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `148,634` bytes (`51,939` gzipped) |
 | `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `134,621` bytes (`46,480` gzipped) |
 | `dist/arch-map.schema.json` | Draft 2020-12 schema for `arch/v1` architecture documents | `13,473` bytes |

@@ -4,7 +4,7 @@ export declare function renderStoryBlock(block: StoryBlock, blockKey: string, ac
 export declare function renderCalloutBlock(block: CalloutBlock): string;
 export declare function renderRiskBlock(block: RiskBlock): string;
 export declare function renderCompareBlock(block: CompareBlock): string;
-export declare function renderBeforeAfterBlock(block: BeforeAfterBlock): string;
+export declare function renderBeforeAfterBlock(block: BeforeAfterBlock, key?: string): string;
 export declare function renderTableBlock(block: TableBlock): string;
 export declare function renderOptionsBlock(block: OptionsBlock): string;
 export declare function renderStatusBlock(block: StatusBlock): string;
