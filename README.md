@@ -86,16 +86,18 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
 
 To render decision and pull-request cards with the host's own card UI instead of cc-ui's built-in cards, assign `el.cardRenderer = (card, container) => void`. When set, `cards`, `change`, and `options` blocks draw bare without cc-ui's outer block frame, mount a slotted light-DOM container, and pass each `HostCard` payload with `kind: "decision" | "pr"`, `blockKind`, and the card's fields to the callback. Because cc-ui draws no card markup of its own and projects the container from light DOM, host stylesheets and event handlers apply directly. Leaving `cardRenderer` unset keeps cc-ui's built-in card rendering, and answers emitted from sandboxed `custom` frames always retain `fromCustom: true`.
 
+On `el.updateRows(...)`, `<cc-page>` hashes the serialized `HostCard` per slot. When a slot's digest is unchanged, `<cc-page>` leaves its `.cc-card-host` children untouched and skips calling `cardRenderer`. When the digest changes (or `cardRenderer` is replaced), `<cc-page>` clears the reused container with `container.replaceChildren()` before invoking `cardRenderer(card, container)`. A host that caches its previous rendered markup must therefore treat `container.childNodes.length === 0` as a cache miss and repopulate `container`.
+
 ### Properties and methods
 
 | Member | Type | Purpose |
 | --- | --- | --- |
 | `el.doc` | `PageDoc \| null` | Document matching `dist/page.schema.json`. |
 | `el.rows` | `RowsMap` | Map from a scope key or block `id` to `ScopeRows`. Rows under `all` reach every block, and every host-supplied key passes through to blocks and `custom` frames. |
-| `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. |
+| `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. Re-invokes `cardRenderer` only for slots whose serialized `HostCard` digest changed, after emptying the slot's `.cc-card-host`. |
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
 | `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |
-| `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. |
+| `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. Because `<cc-page>` calls `el.replaceChildren()` before every re-render, caching hosts must repopulate when `el.childNodes.length === 0`. |
 | `el.visualRenderer` | `VisualRenderer \| null` | Host hook `(host, kind, source) => void` that draws every `diagram` block and `change` diagram entry with a `source`, where `kind` is its `format` (`mermaid` or `dot`) and `host` is the `<figure>`. Unset, each source shows as a code block. |
 | `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked when a `run` block's collapsed tool-call fold opens, loads more calls, or refreshes on host row updates while a live run's fold is open. |
 | `el.completeResponse(id, chunk)` | `(string, CompletionChunk) => void` | Streams completion chunks back into a sandboxed `custom` iframe after a `cc-model` event. |
@@ -135,6 +137,9 @@ All events bubble and cross Shadow DOM with `composed: true`. `<cc-page>` never 
 # Audit at 1280px and 390px and write desktop-1280.png + mobile-390.png
 bun run shot page.json --rows rows.json --out ./shots
 
+# Serve media referenced outside the document's directory (../ or absolute paths under the root)
+bun run shot docs/page.json --assets-root . --out ./shots
+
 # Single PNG for Slack (1200px @ 2x)
 bun run shot page.json --rows rows.json --width 1200 --out ./shots/slack.png
 
@@ -142,7 +147,7 @@ bun run shot page.json --rows rows.json --width 1200 --out ./shots/slack.png
 bun run bin/cc-ui.ts validate page.json
 ```
 
-`cc-ui shot` validates the document, serves `dist/cc-page.js` locally, and renders inside headless Chromium driven by `playwright-core` using system Chrome or Playwright's cached Chromium, overridable with `CHROME`. It exits non-zero if any width overflows horizontally, clips a block, logs console or page errors, renders blank, or fails to settle a `custom` iframe.
+`cc-ui shot` validates the document, serves `dist/cc-page.js` and a built-in Mermaid `visualRenderer` locally, and renders inside headless Chromium driven by `playwright-core` using system Chrome or Playwright's cached Chromium, overridable with `CHROME`. Pass `--assets-root <dir>` when the document references images or videos outside its own folder (either via `../` or absolute filesystem paths inside that root). When a document contains grouped tabs, `shot` switches through every tab at every width, audits each tab against the same layout gate, and saves `<stem>--tab-<group>-<tab>.png` beside the primary screenshot. It exits non-zero if any width or tab overflows horizontally, clips a block, logs console or page errors, renders blank, or fails to settle a `custom` iframe.
 
 ## Document shape and vocabulary
 
@@ -417,7 +422,7 @@ Renders either a live-bound PR reference (`{ "kind": "change", "change": "shop#9
 
 ### `video`
 
-Plays local or remote video sources (`https:`, `http:`, `blob:`, `data:video/...`, or relative paths) with optional `poster`, `alt`, `caption`, and clickable `chapters` that seek and track playback position:
+Plays local or remote video sources (`https:`, `http:`, `blob:`, `data:video/...`, relative paths, or paths under `--assets-root`) with optional `poster`, `alt`, `caption`, and clickable `chapters` that seek and track playback position. When `poster` is omitted, `<cc-page>` preloads the first frame (`preload="auto"`) and captures it into a default `poster` data URL once decoded (same-origin/data videos), so videos show a thumbnail instead of a black frame:
 
 ```json
 {
@@ -733,11 +738,12 @@ Renders an agent run's final answer as open-by-default markdown (or a `Job` run 
 
 ## Dependencies
 
-The built bundles (`dist/cc-page.js`, `dist/arch-map.js`, `dist/system-map.js`) carry zero runtime dependencies; the packages listed in `package.json` serve only validation, screenshot gating, and TypeScript builds.
+The built bundles (`dist/cc-page.js`, `dist/arch-map.js`, `dist/system-map.js`) carry zero runtime dependencies; the packages listed in `package.json` serve only validation, screenshot gating, gallery Mermaid rendering, and TypeScript builds.
 
 | Package | Role | Justification |
 | --- | --- | --- |
 | `ajv` | Schema validation (`validatePageDoc`, `cc-ui validate`, `cc-ui shot`) | Official Draft 2020-12 JSON Schema validator used to verify every document before render. |
+| `mermaid` | Offline Mermaid rendering in `cc-ui shot` and the gallery (`scripts/gallery.ts`) | Supplies `mermaid/dist/mermaid.min.js` as the built-in `visualRenderer` without adding any runtime dependency to `dist/cc-page.js`. |
 | `playwright-core` | Headless browser control (`cc-ui shot`, render tests) | Drives an already-installed Chrome/Chromium binary without bundling a browser download. |
 | `typescript` (dev) | Type checking (`bun run typecheck`) | Static verification of the schema, renderer, and CLI types. |
 | `@types/bun` (dev) | Bun runtime types | Types for `Bun.build`, `Bun.serve`, and `bun:test`. |

@@ -745,6 +745,15 @@ export interface PrCard extends PrRow {
 
 export type HostCard = DecisionCard | PrCard;
 
+/**
+ * Host hook that renders a decision or PR card into a slotted light-DOM container.
+ *
+ * `<cc-page>` skips invoking this callback while the serialized `HostCard` digest
+ * is unchanged. Whenever the digest changes (for example on `updateRows`) or the
+ * callback itself changes, `<cc-page>` empties `el` with `el.replaceChildren()`
+ * before calling `CardRenderer(card, el)`. A host that caches its previous markup
+ * must treat `el.childNodes.length === 0` as a cache miss and repopulate `el`.
+ */
 export type CardRenderer = (card: HostCard, el: HTMLElement) => void;
 
 export type VisualRenderer = (host: HTMLElement, kind: string, source: string) => Promise<boolean> | boolean;

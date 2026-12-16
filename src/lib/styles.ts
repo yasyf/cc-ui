@@ -373,7 +373,7 @@ svg { display: block; flex-shrink: 0; }
 .cc-table-scroll td.cc-cell-tone.tone-good { background: var(--cc-good-soft); color: var(--cc-good); }
 .cc-table-scroll td.cc-cell-tone.tone-warn { background: var(--cc-warn-soft); color: var(--cc-warn); }
 .cc-table-scroll td.cc-cell-tone.tone-bad { background: var(--cc-bad-soft); color: var(--cc-bad); }
-.cc-scroll-box { position: relative; min-width: 0; max-width: 100%; }
+.cc-scroll-box { position: relative; display: grid; gap: 6px; min-width: 0; max-width: 100%; }
 .cc-scroll-track { overflow-x: auto; max-width: 100%; min-width: 0; -webkit-overflow-scrolling: touch; }
 .cc-scroll-box::before, .cc-scroll-box::after {
   content: "";
@@ -386,27 +386,25 @@ svg { display: block; flex-shrink: 0; }
   transition: opacity 150ms;
   z-index: 2;
 }
+.cc-scroll-box[data-scroll-right="1"]::before, .cc-scroll-box[data-scroll-right="1"]::after { bottom: 26px; }
 .cc-scroll-box::before { left: 1px; background: linear-gradient(to right, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0)); border-radius: 9px 0 0 9px; }
 .cc-scroll-box::after { right: 1px; background: linear-gradient(to left, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0)); border-radius: 0 9px 9px 0; }
 .cc-scroll-box[data-scroll-left="1"]::before { opacity: 1; }
 .cc-scroll-box[data-scroll-right="1"]::after { opacity: 1; }
 .cc-scroll-hint {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  z-index: 3;
+  display: none;
+  justify-self: end;
   padding: 2px 8px;
   border: 1px solid var(--cc-line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--cc-panel);
   color: var(--cc-muted);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.3;
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 150ms;
 }
-.cc-scroll-box[data-scroll-right="1"] > .cc-scroll-hint { opacity: 1; }
+.cc-scroll-box[data-scroll-right="1"] > .cc-scroll-hint { display: inline-flex; }
 .cc-visual-stage {
   padding: 12px;
   border: 1px solid var(--cc-line);
@@ -1037,6 +1035,7 @@ svg { display: block; flex-shrink: 0; }
   .cc-focus-card { padding: 14px 13px; }
   .cc-compare-grid { grid-template-columns: minmax(0, 1fr); }
   .cc-path { grid-template-columns: minmax(0, 1fr); }
+  .cc-arch-host { --smap-max-h: 1600px; }
   .cc-status-item { grid-template-columns: auto minmax(0, 1fr); }
   .cc-status-item > .cc-state-pill { justify-self: start; }
   .cc-status-item-body { grid-column: 1 / -1; }

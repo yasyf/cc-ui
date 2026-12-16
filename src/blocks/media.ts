@@ -20,6 +20,7 @@ export function renderVideoFigure(video: VideoRenderInput, key: string): string 
   const src = safeMediaSrc(video.src);
   if (!src) return `<p class="cc-empty">Unsupported video source.</p>`;
   const poster = video.poster ? safeMediaSrc(video.poster) : null;
+  const preload = poster ? "metadata" : "auto";
   const chapters = video.chapters?.length
     ? [...video.chapters].sort((a, b) => a.at - b.at)
     : [];
@@ -32,7 +33,7 @@ export function renderVideoFigure(video: VideoRenderInput, key: string): string 
         .join("")}</nav>`
     : "";
   const cap = video.caption ? `<figcaption>${inline(video.caption)}</figcaption>` : "";
-  return `<figure class="cc-visual cc-media-figure cc-video-figure" data-key="vidfig-${esc(key)}"><div class="cc-video-frame"><video class="cc-video" controls playsinline preload="metadata" src="${esc(src)}"${poster ? ` poster="${esc(poster)}"` : ""}${video.alt ? ` aria-label="${esc(video.alt)}"` : ""} data-key="vid-${esc(key)}" data-cc-video="${esc(key)}" data-preserve></video></div>${chapterNav}${cap}</figure>`;
+  return `<figure class="cc-visual cc-media-figure cc-video-figure" data-key="vidfig-${esc(key)}"><div class="cc-video-frame"><video class="cc-video" controls playsinline preload="${preload}" src="${esc(src)}"${poster ? ` poster="${esc(poster)}"` : ' data-cc-auto-poster="1"'}${video.alt ? ` aria-label="${esc(video.alt)}"` : ""} data-key="vid-${esc(key)}" data-cc-video="${esc(key)}" data-preserve></video></div>${chapterNav}${cap}</figure>`;
 }
 
 export function renderImageFigure(image: ImageRenderInput, key: string): string {

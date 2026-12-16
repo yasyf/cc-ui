@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE, DEMO_NOW, DEMO_RUN_STEPS } from "../src/examples.ts";
+import { buildMermaidRendererScript, resolveMermaidBundlePath } from "../src/mermaid.ts";
 
 const DIST_FILES = [
   "cc-page.js",
@@ -258,6 +259,7 @@ a:hover { text-decoration: underline; }
   </header>
   <main id="gallery" class="grid"></main>
 </div>
+<script>${buildMermaidRendererScript("./mermaid.min.js")}</script>
 <script type="module">
 import "./cc-page.js";
 
@@ -308,6 +310,7 @@ function mountExampleCard(item, demoNow, demoRunSteps) {
   const el = document.createElement("cc-page");
   el.now = demoNow;
   el.loadSteps = async () => demoRunSteps;
+  if (window.__ccVisualRenderer) el.visualRenderer = window.__ccVisualRenderer;
   el.rows = item.rows || {};
   el.doc = item.doc;
   stage.append(el);
@@ -392,6 +395,7 @@ export function buildGallery(outDir = resolve(import.meta.dir, "..", "site")): {
   for (const file of DIST_FILES) {
     copyFileSync(resolve(distDir, file), resolve(outDir, file));
   }
+  copyFileSync(resolveMermaidBundlePath(), resolve(outDir, "mermaid.min.js"));
 
   writeFileSync(resolve(outDir, ".nojekyll"), "");
 

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE } from "../src/examples.ts";
+import { safeHref } from "../src/lib/dom.ts";
 import { PAGE_SCHEMA } from "../src/schema.ts";
 import { validatePageDoc } from "../src/validate.ts";
 import shop from "./fixtures/arch-shop.json";
@@ -348,5 +349,112 @@ describe("page.schema.json", () => {
 
     expect(systemMap.imports).toEqual([]);
     expect(systemMap.exports.sort()).toEqual(["mount", "validate"]);
+  });
+
+  test("inline forms for table tones, status items, path how-to, tasks, progress, timeline, and tab validate", () => {
+    const validDoc = {
+      title: "Inline Authoring Coverage",
+      blocks: [
+        {
+          kind: "table",
+          columns: ["Service", "State"],
+          rows: [
+            ["checkout-api", { text: "Healthy", tone: "good" }],
+            { cells: ["search-index", { text: "Held", tone: "bad" }], tone: "bad" },
+          ],
+        },
+        {
+          kind: "status",
+          items: [
+            { label: "WAL core", state: "done", text: "14 proofs green" },
+            { state: "working", text: "Replaying staging" },
+          ],
+        },
+        {
+          kind: "path",
+          steps: [
+            { label: "Run verifier", state: "done", text: "Run `cargo verus verify`." },
+            {
+              label: "Inspect snapshot",
+              image: { src: "./metrics.png", alt: "Metrics snapshot", caption: "Expected output" },
+            },
+          ],
+        },
+        {
+          kind: "progress",
+          steps: [
+            { label: "Schema", state: "done", done: 3, total: 3 },
+            { label: "Cutover", state: "working" },
+          ],
+        },
+        {
+          kind: "tasks",
+          tasks: [
+            { title: "Isolate WAL core", state: "done", role: "Builder" },
+            { title: "Flip canary", state: "working", detail: "Monitoring p99", href: "./notes.md" },
+          ],
+        },
+        {
+          kind: "timeline",
+          events: [
+            { at: "2026-12-16", kind: "live", tone: "good", text: "Canary live" },
+            { at: "Day 1", text: "Benchmark started" },
+          ],
+        },
+        {
+          kind: "text",
+          group: "Notes",
+          tab: "Overview",
+          text: "Local link [guide](./guide.md) and parent link [report](../report.pdf).",
+        },
+      ],
+    };
+    expect(validatePageDoc(validDoc)).toEqual({ valid: true, errors: [] });
+    expect(distValidate(validDoc)).toBe(true);
+
+    const badTonedRow = {
+      title: "Bad toned row",
+      blocks: [
+        {
+          kind: "table",
+          columns: ["A", "B"],
+          rows: [{ cells: ["only-one"], tone: "warn" }],
+        },
+      ],
+    };
+    expect(validatePageDoc(badTonedRow).valid).toBe(false);
+
+    const badStepImage = {
+      title: "Unsafe step image",
+      blocks: [
+        {
+          kind: "path",
+          steps: [{ label: "Step 1", image: { src: "javascript:alert(1)", alt: "Bad" } }],
+        },
+      ],
+    };
+    expect(validatePageDoc(badStepImage).valid).toBe(false);
+
+    const emptyStatusItems = {
+      title: "Empty status list",
+      blocks: [{ kind: "status", items: [] }],
+    };
+    expect(validatePageDoc(emptyStatusItems).valid).toBe(false);
+  });
+
+  test("safeHref allows relative and local file paths while rejecting unsafe schemes and Slack hosts", () => {
+    expect(safeHref("./guide.md")).toBe("./guide.md");
+    expect(safeHref("../logs/run.txt")).toBe("../logs/run.txt");
+    expect(safeHref("/var/reports/summary.html")).toBe("/var/reports/summary.html");
+    expect(safeHref("docs/setup.md")).toBe("docs/setup.md");
+    expect(safeHref("notes.txt")).toBe("notes.txt");
+    expect(safeHref("#/item/ord-1")).toBe("#/item/ord-1");
+    expect(safeHref("https://github.com/acme/shop/pull/9801")).toBe("https://github.com/acme/shop/pull/9801");
+    expect(safeHref("javascript:alert(1)")).toBeNull();
+    expect(safeHref("file:///etc/passwd")).toBeNull();
+    expect(safeHref("http://example.com")).toBeNull();
+    expect(safeHref("//evil.example/a")).toBeNull();
+    expect(safeHref("https://acme.slack.com/archives/C1/p1")).toBeNull();
+    expect(safeHref("has space.md")).toBeNull();
   });
 });
