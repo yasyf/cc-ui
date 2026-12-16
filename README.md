@@ -6,6 +6,17 @@ Component vocabulary, framework-free `<cc-page>` renderer, and headless screensh
 
 Live gallery of every block kind: [yasyf.github.io/cc-ui](https://yasyf.github.io/cc-ui/) (also serves `page.schema.json` and `arch-map.schema.json`).
 
+## Claude Code plugin
+
+The repo is a Claude Code plugin and its own marketplace. The plugin's `cc-ui` skill and SessionStart hook teach Claude to answer with a cc-ui page when an answer has structure, and to stay in chat for one-line answers.
+
+```sh
+claude plugin marketplace add yasyf/cc-ui
+claude plugin install cc-ui@cc-ui
+```
+
+`evals/` holds the suite that tunes it; see `evals/README.md`.
+
 ## Build artifacts
 
 Run `bun run build` to produce the five artifacts in `dist/`:
