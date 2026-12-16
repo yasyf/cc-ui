@@ -1,3 +1,4 @@
+import type { TableCell, TableRow } from "../types.ts";
 import { esc, safeHref } from "./dom.ts";
 
 const URL_TEXT = /https?:\/\/[^\s<>|]*[^\s<>|.,;:!?)\]'"`]/g;
@@ -57,12 +58,23 @@ function parseCells(line: string): string[] {
     .map((c) => c.trim());
 }
 
-export function renderTable(columns: string[], rows: string[][]): string {
+export function renderTable(columns: string[], rows: TableRow[]): string {
   const head = columns.map((c) => `<th scope="col">${inline(c)}</th>`).join("");
   const body = rows
-    .map((row) => `<tr>${row.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`)
+    .map((row) => {
+      const cells: TableCell[] = Array.isArray(row) ? row : row.cells;
+      const rowTone = !Array.isArray(row) && row.tone ? ` class="cc-row-tone tone-${row.tone}"` : "";
+      const tds = cells
+        .map((cell) => {
+          if (typeof cell === "string") return `<td>${inline(cell)}</td>`;
+          const cls = cell.tone ? ` class="cc-cell-tone tone-${cell.tone}"` : "";
+          return `<td${cls}>${inline(cell.text)}</td>`;
+        })
+        .join("");
+      return `<tr${rowTone}>${tds}</tr>`;
+    })
     .join("");
-  return `<div class="cc-table-scroll" tabindex="0" role="region" aria-label="Data table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  return `<div class="cc-scroll-box" data-cc-scroll-box><div class="cc-table-scroll cc-scroll-track" data-cc-scroll-track tabindex="0" role="region" aria-label="Data table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div><span class="cc-scroll-hint" aria-hidden="true">Scroll →</span></div>`;
 }
 
 export function prose(text: string): string {

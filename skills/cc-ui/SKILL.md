@@ -41,12 +41,13 @@ Pick the kind whose shape matches the content, and combine several kinds on one 
 | Content | Kinds |
 | --- | --- |
 | Headline state and what happens next | page `glance` |
-| Items with states (PRs, tenants, fixes, packages, tests) | `table`, one `status` per key item |
+| Items with states (PRs, tenants, fixes, packages, tests) | `table` (with toned cells or rows), `status` with `items` (one card), or `tasks` checklist |
 | Numbers across items or over time | `chart`, plus a `table` for exact values |
 | Before against after (cost, latency, a design change) | `before_after`, `chart`, `compare` |
 | Two to four designs or tools to choose between | `options` with `recommended`, `compare` |
 | How a system, process tree or request flow works | `diagram` |
-| What happened, in order, or steps to do in order | `story` with `beats` |
+| Ordered steps, a how-to, or a try-it guide | `path` with inline `steps` (numbered, optional `image` per step), `progress` for stage completion |
+| Dated events, incident log, or rollout history | `timeline` with inline `events`, or `story` with `beats` for narrative arcs |
 | A cause, risk or warning the reader must not miss | `callout`, `risk` |
 | A schema, command or snippet | `code` |
 | A pull request | `change` |
@@ -56,7 +57,7 @@ Use `text` only for short connective prose between other blocks. A page made of 
 
 ## Fields
 
-A page is `{ "title", "summary"?, "glance"?, "blocks": [...] }`. Every block takes `kind`, plus optional `id`, `title`, `text`, `fold` (collapsed) and `group` (blocks sharing a group become tabs). Only the fields below are allowed; an extra field or an unlisted enum value fails validation.
+A page is `{ "title", "summary"?, "glance"?, "blocks": [...] }`. Every block takes `kind`, plus optional `id`, `title`, `text`, `fold` (collapsed), `group` (blocks sharing a group become tabs) and `tab` (short tab label inside a group). Only the fields below are allowed; an extra field or an unlisted enum value fails validation.
 
 | Kind | Fields (`?` optional) |
 | --- | --- |
@@ -64,19 +65,23 @@ A page is `{ "title", "summary"?, "glance"?, "blocks": [...] }`. Every block tak
 | `text` | `text` (markdown) |
 | `callout` | `text`; `tone?`: plain, good, warn or bad |
 | `risk` | `text`; `tone?`: warn or bad |
-| `status` | `state`: working, waiting, blocked, failed or done; `text` |
-| `table` | `columns`: [string]; `rows`: [[string]], every cell a string |
+| `status` | `state`: working, waiting, blocked, failed or done; `text` — or `items`: [{ `label?`, `state`, `text` }] for a multi-item status card |
+| `table` | `columns`: [string]; `rows`: each row is `[cell]` or `{ cells: [cell], tone? }`, each cell a string or `{ text, tone? }` |
 | `chart` | `chartType`: bar, line or area; `data`: [{ `x`: string or number, `y`: number, `series?` }]; `xLabel?`; `yLabel?`; `caption?` |
-| `before_after` | `before`; `after` (strings); `caption?` |
+| `before_after` | `before`; `after` (strings or `{ src, alt, caption?, label? }`); `caption?` |
 | `compare` | `options`: [{ `title`, `points?`: [string], `consequence?`, `code?`, `language?`, `recommended?`: boolean }] |
-| `options` | `options`: [{ `label` (at most 30 characters), `detail?`, `cost?` }]; `recommended?` (a label). Choices to pick between; next steps in order go in `story` beats |
+| `options` | `options`: [{ `label` (at most 30 characters), `detail?`, `cost?` }]; `recommended?` (a label). Choices to pick between; ordered steps go in `path`, checklist items in `tasks` |
+| `path` | `steps`: [{ `label`, `text?`, `state?`, `image?`: { `src`, `alt`, `caption?` } }] for numbered steps/how-to (or `items`/`orders` with a host `scope`) |
+| `tasks` | `tasks`: [{ `title`, `state`, `role?`, `detail?`, `href?` }] for an inline checklist (or `scope`/`items` for a host-fed timeline) |
+| `progress` | `steps`: [{ `label`, `state?`, `done?`, `total?`, `text?` }] for inline stage bars (or `scope`/`items` for host-fed progress) |
+| `timeline` | `events`: [{ `at` (date, timestamp, or label), `text`, `kind?`, `detail?`, `tone?`, `url?` }]; `limit?` (or `scope`/`items` for host-fed moments) |
 | `story` | `beats`: [{ `label`, `text` }], or `happened` and `matters` |
-| `diagram` | `source` (Mermaid, or DOT with `format`: dot); `caption?` |
+| `diagram` | `source` (Mermaid, or DOT with `format`: dot), or `arch` (`arch: 1` system map); `caption?` |
 | `code` | `source`; `language?`; `caption?` |
 | `video` | `src`; `poster?`; `caption?`; `chapters?`: [{ `at` seconds, `label` }] |
 | `image` | `src`; `alt`; `caption?` |
 
-`change` (a full PR card), `diagram` with an `arch` map, `custom` (sandboxed HTML, CSS and JS) and the host-fed kinds `tasks`, `cards`, `live`, `progress`, `path`, `timeline`, `run` and `diff` have richer shapes: read their example in this plugin's `README.md` (two directories above this skill) under "Example documents" before using one. The host-fed kinds render from rows a host supplies under a `scope`, so a page you write yourself uses `story` beats for sequences instead.
+`change` (a full PR card), `diagram` with an `arch` map, `diff`, `run`, `custom` (sandboxed HTML, CSS and JS) and the host-fed kinds `cards` and `live` (plus host-bound `tasks`, `progress`, `path`, `timeline`) have richer shapes: read their examples and the host row shapes in this plugin's `README.md` (two directories above this skill) before using one.
 
 The title names the outcome ("Search v2 rollout: 2 services held at 10%"), not the topic. Every fact the user's question turns on appears on the page, with numbers in tables or charts rather than sentences.
 

@@ -25,4 +25,4 @@ export declare function hasInlinePrFields(block: ChangeBlock): boolean;
 export declare function renderChangeBlock(block: ChangeBlock, blockKey: string, prs: PrRow[], hostedCards?: HostedCardSlot[] | null, mounts?: PrMountTargets): string;
 export declare function renderLiveBlock(block: LiveBlock, items: SubjectRow[]): string;
 export declare function renderProgressBlock(block: ProgressBlock, items: SubjectRow[]): string;
-export declare function renderPathBlock(block: PathBlock, items: SubjectRow[]): string;
+export declare function renderPathBlock(block: PathBlock, items: SubjectRow[], key?: string): string;

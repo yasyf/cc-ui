@@ -87,6 +87,9 @@ export class CcPage extends HTMLElement {
   #frames = new Map<string, CustomFrameEntry>();
   #cardHosts = new Map<string, CardHostEntry>();
   #pendingModels = new Map<string, string>();
+  #scrollObserver: ResizeObserver | null = null;
+  #boundTracks = new WeakSet<HTMLElement>();
+  #boundAutoPosters = new WeakSet<HTMLVideoElement>();
   #onMessage: (event: MessageEvent) => void;
 
   constructor() {
@@ -123,6 +126,8 @@ export class CcPage extends HTMLElement {
   disconnectedCallback(): void {
     window.removeEventListener("message", this.#onMessage);
     this.#clearArchMounts();
+    this.#scrollObserver?.disconnect();
+    this.#scrollObserver = null;
   }
 
   get doc(): PageDoc | null {
@@ -247,11 +252,57 @@ export class CcPage extends HTMLElement {
     const html = renderPageHtml(this.#doc, state);
     patch(this.#mount, html);
     this.#syncVideoChapters();
+    this.#syncVideoPosters();
+    this.#syncScrollBoxes();
     this.#syncCardHosts(hostedCards);
     this.#syncArchMounts(archMounts);
     this.#syncCustomFrames();
     if (this.#visualRenderer) this.#applyVisualRenderer(visualMounts);
     this.dataset.ccState = "ready";
+  }
+
+  #captureVideoPoster(video: HTMLVideoElement): void {
+    if (video.getAttribute("poster") || !video.videoWidth || !video.videoHeight) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    try {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      if (dataUrl.startsWith("data:image/")) {
+        video.setAttribute("poster", dataUrl);
+      }
+    } catch {}
+    delete video.dataset.ccAutoPoster;
+  }
+
+  #syncVideoPosters(): void {
+    for (const video of this.#root.querySelectorAll<HTMLVideoElement>("video[data-cc-auto-poster]")) {
+      if (video.getAttribute("poster")) {
+        delete video.dataset.ccAutoPoster;
+        continue;
+      }
+      const tryCapture = () => {
+        if (video.readyState >= 2 && !video.seeking) this.#captureVideoPoster(video);
+      };
+      if (video.readyState >= 2 && !video.seeking) {
+        this.#captureVideoPoster(video);
+        continue;
+      }
+      if (this.#boundAutoPosters.has(video)) continue;
+      this.#boundAutoPosters.add(video);
+      video.addEventListener("loadeddata", tryCapture, { once: true });
+      video.addEventListener("seeked", tryCapture, { once: true });
+      video.addEventListener(
+        "error",
+        () => {
+          delete video.dataset.ccAutoPoster;
+        },
+        { once: true },
+      );
+    }
   }
 
   #clearArchMounts(): void {
@@ -327,12 +378,112 @@ export class CcPage extends HTMLElement {
     }
   }
 
+  #updateScrollBox(box: HTMLElement, track: HTMLElement): void {
+    const maxScroll = track.scrollWidth - track.clientWidth;
+    if (maxScroll <= 3) {
+      delete box.dataset.scrollLeft;
+      delete box.dataset.scrollRight;
+      return;
+    }
+    if (track.scrollLeft > 3) box.dataset.scrollLeft = "1";
+    else delete box.dataset.scrollLeft;
+    if (track.scrollLeft < maxScroll - 3) box.dataset.scrollRight = "1";
+    else delete box.dataset.scrollRight;
+  }
+
+  #bindScrollBox(box: HTMLElement, track: HTMLElement): void {
+    if (!this.#boundTracks.has(track)) {
+      this.#boundTracks.add(track);
+      track.addEventListener("scroll", () => this.#updateScrollBox(box, track), { passive: true });
+      if (typeof ResizeObserver !== "undefined") {
+        if (!this.#scrollObserver) {
+          this.#scrollObserver = new ResizeObserver(() => this.#syncScrollBoxes());
+        }
+        this.#scrollObserver.observe(track);
+      }
+    }
+    this.#updateScrollBox(box, track);
+  }
+
+  #sizeVisualSvg(svg: SVGSVGElement, track: HTMLElement): void {
+    if (track.clientWidth === 0) return;
+    const vbWidth = svg.viewBox?.baseVal?.width || 0;
+    const attrWidth = Number.parseFloat(svg.getAttribute("width") ?? "");
+    const naturalWidth = vbWidth > 0 ? vbWidth : Number.isFinite(attrWidth) && attrWidth > 0 ? attrWidth : svg.getBoundingClientRect().width;
+    const hostWidth = Math.max(240, track.clientWidth - 24);
+    svg.style.display = "block";
+    svg.style.height = "auto";
+    if (naturalWidth > 0) {
+      if (naturalWidth > hostWidth * 1.45) {
+        const readableWidth = Math.round(Math.min(naturalWidth, Math.max(hostWidth * 1.15, naturalWidth * 0.78)));
+        svg.style.width = `${readableWidth}px`;
+        svg.style.maxWidth = "none";
+      } else {
+        svg.style.width = "100%";
+        svg.style.maxWidth = `${Math.round(naturalWidth)}px`;
+      }
+    }
+  }
+
+  #syncScrollBoxes(): void {
+    for (const box of this.#root.querySelectorAll<HTMLElement>("[data-cc-scroll-box]")) {
+      const track = box.querySelector<HTMLElement>("[data-cc-scroll-track]");
+      if (!track) continue;
+      if (track.classList.contains("cc-visual-stage")) {
+        const svg = track.querySelector<SVGSVGElement>("svg");
+        if (svg) this.#sizeVisualSvg(svg, track);
+      }
+      this.#bindScrollBox(box, track);
+    }
+  }
+
+  #enhanceVisual(fig: HTMLElement): void {
+    const svg = fig.querySelector<SVGSVGElement>("svg");
+    if (!svg || svg.closest(".cc-arch-host") || svg.classList.contains("cc-svg-chart")) return;
+    let box = fig.querySelector<HTMLElement>("[data-cc-scroll-box]");
+    let track = box?.querySelector<HTMLElement>("[data-cc-scroll-track]") ?? null;
+    if (!box || !track) {
+      const caption = fig.querySelector<HTMLElement>(":scope > figcaption");
+      const content = Array.from(fig.childNodes).filter((n) => n !== caption);
+      if (!content.length) return;
+      box = document.createElement("div");
+      box.className = "cc-scroll-box";
+      box.dataset.ccScrollBox = "";
+      track = document.createElement("div");
+      track.className = "cc-scroll-track cc-visual-stage";
+      track.dataset.ccScrollTrack = "";
+      track.tabIndex = 0;
+      for (const node of content) track.appendChild(node);
+      const hint = document.createElement("span");
+      hint.className = "cc-scroll-hint";
+      hint.setAttribute("aria-hidden", "true");
+      hint.textContent = "Scroll →";
+      box.append(track, hint);
+      if (caption) fig.insertBefore(box, caption);
+      else fig.appendChild(box);
+    }
+    this.#sizeVisualSvg(svg, track);
+    this.#bindScrollBox(box, track);
+    requestAnimationFrame(() => {
+      if (box && track) this.#updateScrollBox(box, track);
+    });
+  }
+
   #applyVisualRenderer(slots: VisualMountSlot[]): void {
     const renderer = this.#visualRenderer;
     if (!renderer) return;
     for (const { key, format, source } of slots) {
       const fig = this.#root.querySelector<HTMLElement>(`[data-cc-visual-key="${CSS.escape(key)}"]`);
-      if (fig) void renderer(fig, format, source);
+      if (!fig) continue;
+      fig.dataset.ccVisualState = "loading";
+      Promise.resolve(renderer(fig, format, source))
+        .then(() => {
+          if (fig.isConnected) this.#enhanceVisual(fig);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (fig.isConnected) fig.dataset.ccVisualState = "ready";
+        });
     }
   }
 

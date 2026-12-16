@@ -9,7 +9,7 @@ function usage(): never {
   console.error(
     [
       "Usage:",
-      "  cc-ui shot <doc.json|-> [--rows <rows.json>] [--width 1280,390] [--out <file-or-dir>] [--scale 2] [--now <ms|iso>] [--no-gate]",
+      "  cc-ui shot <doc.json|-> [--rows <rows.json>] [--width 1280,390] [--out <file-or-dir>] [--assets-root <dir>] [--scale 2] [--now <ms|iso>] [--no-gate]",
       "  cc-ui validate <doc.json|->",
     ].join("\n"),
   );
@@ -56,6 +56,7 @@ if (cmd === "shot") {
   let docArg = "";
   let rowsArg = "";
   let outArg = "";
+  let assetsRootArg = "";
   let scale = 2;
   let now: number | undefined;
   let gate = true;
@@ -65,6 +66,7 @@ if (cmd === "shot") {
     const arg = args[i]!;
     if (arg === "--rows") rowsArg = args[++i] ?? "";
     else if (arg === "--out" || arg === "-o") outArg = args[++i] ?? "";
+    else if (arg === "--assets-root") assetsRootArg = args[++i] ?? "";
     else if (arg === "--width" || arg === "-w") widthArgs.push(args[++i] ?? "");
     else if (arg === "--scale") scale = Number(args[++i] ?? "2");
     else if (arg === "--now") {
@@ -88,6 +90,7 @@ if (cmd === "shot") {
     now,
     out: outArg || undefined,
     baseDir: docArg === "-" ? undefined : dirname(resolve(docArg)),
+    assetsRoot: assetsRootArg ? resolve(assetsRootArg) : undefined,
     validate: true,
   });
 

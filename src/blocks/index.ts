@@ -75,7 +75,7 @@ export function renderGlance(glance: Glance): string {
     <div class="cc-glance-status"><span class="cc-dot-lg tone-${esc(glance.tone)}" aria-hidden="true"></span><strong>${esc(glance.status)}</strong></div>
     <dl class="cc-glance-dl">
       ${glance.changed ? `<div><dt>What changed</dt><dd>${inline(glance.changed)}</dd></div>` : ""}
-      <div class="next"><dt>Next</dt><dd><strong>${inline(glance.next)}</strong>${glance.why ? ` <span>${inline(glance.why)}</span>` : ""}</dd></div>
+      <div class="next"><dt>Next</dt><dd><strong>${inline(glance.next)}</strong>${glance.why ? `<span class="cc-glance-why">${inline(glance.why)}</span>` : ""}</dd></div>
     </dl>
   </section>`;
 }
@@ -212,7 +212,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     case "progress":
       return renderProgressBlock(block, scoped.items ?? []);
     case "path":
-      return renderPathBlock(block, scoped.items ?? []);
+      return renderPathBlock(block, scoped.items ?? [], `${key}:${index}`);
     case "timeline":
       return renderTimelineBlock(block, scoped.moments ?? []);
     case "run":
@@ -245,6 +245,29 @@ function renderCard(block: Block, key: string, index: number, state: RenderState
   return `<section class="cc-block kind-${kind}" data-key="${esc(key)}" data-cc-block="${kind}">${content}</section>`;
 }
 
+function groupTabLabel(block: Block, members: Array<{ b: Block }>): string {
+  if (block.tab) return block.tab;
+  if (block.kind === "change" && (block.number != null || block.key)) {
+    const allChanges = members.every((m) => m.b.kind === "change");
+    if (!block.title || allChanges || block.title.length > 28) {
+      const repos = new Set(
+        members
+          .map((m) => (m.b.kind === "change" ? m.b.repo : undefined))
+          .filter((r): r is string => Boolean(r)),
+      );
+      if (block.number != null) {
+        if (repos.size > 1 && block.repo) {
+          const shortRepo = block.repo.includes("/") ? block.repo.split("/").pop()! : block.repo;
+          return `${shortRepo}#${block.number}`;
+        }
+        return `#${block.number}`;
+      }
+      if (block.key) return block.key;
+    }
+  }
+  return block.title || block.kind.replace(/_/g, " ");
+}
+
 export function renderPageHtml(doc: PageDoc, state: RenderState): string {
   const sections: string[] = [];
   const seenGroups = new Set<string>();
@@ -265,7 +288,7 @@ export function renderPageHtml(doc: PageDoc, state: RenderState): string {
       const active = members[at]!;
       const tabs = members
         .map((m, ti) => {
-          const lbl = m.b.title || m.b.kind.replace(/_/g, " ");
+          const lbl = groupTabLabel(m.b, members);
           return `<button type="button" role="tab" aria-selected="${ti === at}" class="cc-tab${ti === at ? " on" : ""}" data-cc-tab="${esc(tabKey)}" data-index="${ti}">${esc(lbl)}</button>`;
         })
         .join("");

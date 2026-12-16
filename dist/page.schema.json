@@ -569,23 +569,32 @@
         }
       }
     },
+    "stepImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "alt"
+      ],
+      "properties": {
+        "src": {
+          "type": "string",
+          "minLength": 1
+        },
+        "alt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caption": {
+          "type": "string"
+        }
+      }
+    },
     "stepSpec": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "label"
-      ],
-      "anyOf": [
-        {
-          "required": [
-            "items"
-          ]
-        },
-        {
-          "required": [
-            "orders"
-          ]
-        }
       ],
       "properties": {
         "label": {
@@ -605,6 +614,200 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "text": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "working",
+            "waiting",
+            "blocked",
+            "failed",
+            "done"
+          ]
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "image": {
+          "$ref": "#/$defs/stepImage"
+        }
+      }
+    },
+    "tableCell": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "tone": {
+              "type": "string",
+              "enum": [
+                "plain",
+                "good",
+                "warn",
+                "bad"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "tableRow": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tableCell"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cells"
+          ],
+          "properties": {
+            "cells": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/tableCell"
+              }
+            },
+            "tone": {
+              "type": "string",
+              "enum": [
+                "plain",
+                "good",
+                "warn",
+                "bad"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "statusItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "text"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "working",
+            "waiting",
+            "blocked",
+            "failed",
+            "done"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "inlineTask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "state"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "working",
+            "waiting",
+            "blocked",
+            "failed",
+            "done",
+            "stopped"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "string"
+        },
+        "href": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "timelineEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "text"
+      ],
+      "properties": {
+        "at": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "string"
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "good",
+            "warn",
+            "bad"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "href": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -1297,6 +1500,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string",
               "minLength": 1
@@ -1326,6 +1533,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -1406,6 +1617,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string",
               "minLength": 1
@@ -1446,6 +1661,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string",
               "minLength": 1
@@ -1483,6 +1702,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -1550,6 +1773,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -1606,6 +1833,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -1627,10 +1858,7 @@
               "type": "array",
               "minItems": 1,
               "items": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
+                "$ref": "#/$defs/tableRow"
               }
             }
           }
@@ -1652,6 +1880,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -1701,9 +1933,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "kind",
-            "state",
-            "text"
+            "kind"
           ],
           "properties": {
             "kind": {
@@ -1715,6 +1945,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string",
@@ -1736,8 +1970,28 @@
                 "failed",
                 "done"
               ]
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/statusItem"
+              }
             }
-          }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "state",
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "items"
+              ]
+            }
+          ]
         },
         {
           "type": "object",
@@ -1755,6 +2009,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -1958,6 +2216,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2009,6 +2271,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2048,6 +2314,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2106,6 +2376,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2195,6 +2469,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2233,6 +2511,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2304,6 +2586,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2325,6 +2611,13 @@
               },
               "minItems": 1
             },
+            "tasks": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/inlineTask"
+              }
+            },
             "groupByRole": {
               "type": "boolean"
             }
@@ -2338,6 +2631,11 @@
             {
               "required": [
                 "items"
+              ]
+            },
+            {
+              "required": [
+                "tasks"
               ]
             }
           ]
@@ -2358,6 +2656,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2411,6 +2713,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2462,6 +2768,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2528,6 +2838,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2567,6 +2881,10 @@
             "title": {
               "type": "string"
             },
+            "tab": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -2588,6 +2906,13 @@
               },
               "minItems": 1
             },
+            "events": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/timelineEvent"
+              }
+            },
             "limit": {
               "type": "integer",
               "minimum": 1,
@@ -2603,6 +2928,11 @@
             {
               "required": [
                 "items"
+              ]
+            },
+            {
+              "required": [
+                "events"
               ]
             }
           ]
@@ -2623,6 +2953,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"
@@ -2764,6 +3098,10 @@
             },
             "title": {
               "type": "string"
+            },
+            "tab": {
+              "type": "string",
+              "minLength": 1
             },
             "text": {
               "type": "string"

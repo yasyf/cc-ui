@@ -116,6 +116,17 @@ export function renderOptionsBlock(block: OptionsBlock): string {
 }
 
 export function renderStatusBlock(block: StatusBlock): string {
-  const tone = statusTone(block.state);
-  return `<p class="cc-status-line tone-${tone}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><strong>${esc(block.state)}</strong><span>${inline(block.text)}</span></p>`;
+  if (block.items?.length) {
+    const rows = block.items
+      .map((item) => {
+        const tone = statusTone(item.state);
+        const label = item.label ? `<strong class="cc-status-item-label">${inline(item.label)}</strong>` : "";
+        return `<li class="cc-status-item tone-${tone}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><span class="cc-state-pill tone-${tone}">${esc(item.state)}</span><div class="cc-status-item-body">${label}<span>${inline(item.text)}</span></div></li>`;
+      })
+      .join("");
+    return `<ul class="cc-status-list">${rows}</ul>`;
+  }
+  const state = block.state ?? "waiting";
+  const tone = statusTone(state);
+  return `<p class="cc-status-line tone-${tone}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><strong>${esc(state)}</strong><span>${inline(block.text ?? "")}</span></p>`;
 }

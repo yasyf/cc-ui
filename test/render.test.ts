@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
@@ -672,7 +672,9 @@ describe("render gate at 1280px and 390px", () => {
               const frames = Array.from(el.shadowRoot.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"));
               if (!frames.every((f) => f.dataset.kitState === "ready")) return false;
               const arches = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
-              return arches.every((a) => a.getBoundingClientRect().width === 0 || a.dataset.archState === "ready");
+              if (!arches.every((a) => a.getBoundingClientRect().width === 0 || a.dataset.archState === "ready")) return false;
+              const visuals = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-visual-state]"));
+              return visuals.every((v) => v.getBoundingClientRect().width === 0 || v.dataset.ccVisualState === "ready");
             });
           });
 
@@ -681,9 +683,12 @@ describe("render gate at 1280px and 390px", () => {
               (el) => el.dataset.galleryKind ?? "",
             );
             const hasComposite = Boolean(document.querySelector('[data-gallery-id="composite"]'));
+            const diagramCard = document.querySelector<HTMLElement>('#ex-diagram cc-page');
+            const mermaidSvg = Boolean(diagramCard?.shadowRoot?.querySelector('[data-cc-visual="mermaid"] svg'));
             return {
               kinds,
               hasComposite,
+              mermaidSvg,
               scrollWidth: document.documentElement.scrollWidth,
               innerWidth: window.innerWidth,
             };
@@ -691,6 +696,7 @@ describe("render gate at 1280px and 390px", () => {
 
           expect(runtimeErrors).toEqual([]);
           expect(check.hasComposite).toBe(true);
+          expect(check.mermaidSvg).toBe(true);
           expect(check.scrollWidth).toBeLessThanOrEqual(check.innerWidth + 1);
           const renderedKinds = new Set(check.kinds);
           for (const kind of schemaKinds) {
@@ -701,6 +707,155 @@ describe("render gate at 1280px and 390px", () => {
       } finally {
         server.stop(true);
         rmSync(galleryDir, { recursive: true, force: true });
+      }
+    },
+    45_000,
+  );
+
+  test(
+    "shot supports --assets-root, audits all tabs, renders mermaid, and captures default video poster",
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "cc-ui-tooling-"));
+      const docsDir = join(root, "docs");
+      const mediaDir = join(root, "media");
+      const outDir = join(root, "shots");
+      mkdirSync(docsDir, { recursive: true });
+      mkdirSync(mediaDir, { recursive: true });
+
+      try {
+        const videoB64 = DEMO_VIDEO_SRC.slice("data:video/webm;base64,".length);
+        const videoFile = join(mediaDir, "walkthrough.webm");
+        writeFileSync(videoFile, Buffer.from(videoB64, "base64"));
+
+        const imgFile = join(mediaDir, "metrics.svg");
+        const imgSvg = decodeURIComponent(DEMO_IMAGE_SRC.slice(DEMO_IMAGE_SRC.indexOf(",") + 1));
+        writeFileSync(imgFile, imgSvg);
+
+        const doc: PageDoc = {
+          title: "Tooling Gate Verification",
+          glance: {
+            tone: "good",
+            status: "All subsystems healthy",
+            next: "Promote canary to 100%",
+            why: "Replay held 38ms p99 across 120k writes.",
+          },
+          blocks: [
+            {
+              kind: "video",
+              title: "No-poster walkthrough",
+              src: "../media/walkthrough.webm",
+              caption: "Local log at [staging report](../media/metrics.svg).",
+            },
+            {
+              kind: "image",
+              title: "Absolute assets-root snapshot",
+              src: imgFile,
+              alt: "Metrics snapshot loaded via assets-root",
+            },
+            {
+              kind: "diagram",
+              title: "Mermaid pipeline",
+              format: "mermaid",
+              source: "flowchart LR\n  A[Ingest] --> B[Verify] --> C[Replay] --> D[Canary] --> E[Promote]",
+            },
+            {
+              kind: "change",
+              group: "Pull requests",
+              repo: "acme/shop",
+              number: 101,
+              title: "#101",
+              headline: "Extract pure WAL state machine",
+              status: "Ready to land",
+              tone: "good",
+              checks: "pass",
+              review: "approved",
+            },
+            {
+              kind: "change",
+              group: "Pull requests",
+              repo: "acme/shop",
+              number: 102,
+              title: "Add linearizable read barrier",
+              status: "Waiting for staging replay verification across all three regional clusters",
+              tone: "warn",
+              checks: "pending",
+              review: "approved",
+            },
+          ],
+        };
+
+        const res = await shotDocument({
+          doc,
+          widths: [1280, 390],
+          out: outDir,
+          baseDir: docsDir,
+          assetsRoot: root,
+          browser,
+        });
+
+        expect(res.valid).toBe(true);
+        expect(res.passed).toBe(true);
+        expect(res.audits).toHaveLength(2);
+        for (const audit of res.audits) {
+          expect(audit.faults).toEqual([]);
+          expect(audit.overflow).toBe(false);
+          expect(audit.outPath && existsSync(audit.outPath)).toBe(true);
+          expect(audit.tabPaths).toHaveLength(1);
+          expect(existsSync(audit.tabPaths![0]!)).toBe(true);
+        }
+
+        const server = startAssetServer(resolve(import.meta.dir, "..", "dist", "cc-page.js"), docsDir, root);
+        try {
+          const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            const w = window as unknown as { __ccVisualRenderer?: unknown };
+            const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown; visualRenderer: unknown };
+            el.visualRenderer = w.__ccVisualRenderer;
+            el.doc = d;
+          }, doc);
+          await page.waitForFunction(() => {
+            const rootEl = document.querySelector("cc-page")?.shadowRoot;
+            if (!rootEl) return false;
+            const fig = rootEl.querySelector<HTMLElement>('[data-cc-visual="mermaid"]');
+            const vid = rootEl.querySelector<HTMLVideoElement>("video.cc-video");
+            const img = rootEl.querySelector<HTMLImageElement>("img.cc-image");
+            return Boolean(
+              fig?.dataset.ccVisualState === "ready" &&
+                fig.querySelector("svg") &&
+                vid?.getAttribute("poster")?.startsWith("data:image/") &&
+                img?.complete &&
+                img.naturalWidth > 0,
+            );
+          });
+          const checks = await page.evaluate(() => {
+            const el = document.querySelector("cc-page")!;
+            const rootEl = el.shadowRoot!;
+            const tabs = Array.from(rootEl.querySelectorAll<HTMLButtonElement>("button[data-cc-tab]")).map((b) =>
+              b.textContent?.trim(),
+            );
+            const sub = rootEl.querySelector(".cc-pr-sub");
+            const ask = rootEl.querySelector(".cc-ask-form");
+            const opened: string[] = [];
+            el.addEventListener("cc-open", (ev) => opened.push((ev as CustomEvent<{ route: string }>).detail.route));
+            const linkBtn = rootEl.querySelector<HTMLButtonElement>(".cc-video-figure figcaption button[data-cc-open]");
+            linkBtn?.click();
+            const linkHref = linkBtn?.getAttribute("data-cc-open") ?? undefined;
+            return { tabs, hasSub: Boolean(sub), hasAsk: Boolean(ask), linkHref, opened };
+          });
+          expect(checks.tabs).toEqual(["#101", "#102"]);
+          expect(checks.hasSub).toBe(false);
+          expect(checks.hasAsk).toBe(false);
+          expect(checks.linkHref).toBe("../media/metrics.svg");
+          expect(checks.opened).toEqual(["../media/metrics.svg"]);
+          await context.close();
+        } finally {
+          server.stop();
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
       }
     },
     45_000,

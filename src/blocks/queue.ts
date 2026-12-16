@@ -394,6 +394,17 @@ export function renderDecisionCard(d: DecisionRow): string {
   </article>`;
 }
 
+function isRedundantPrTitle(pr: PrRow, label: string): boolean {
+  const t = pr.title.trim().toLowerCase();
+  if (!t) return true;
+  const refs = [label, pr.key, pr.id];
+  if (pr.number != null) {
+    refs.push(`#${pr.number}`, String(pr.number));
+    if (pr.repo) refs.push(`${pr.repo}#${pr.number}`);
+  }
+  return refs.some((r) => Boolean(r && r.trim().toLowerCase() === t));
+}
+
 export function renderPrCard(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr"): string {
   const cardId = pr.card ?? pr.id;
   const opts = pr.options ?? [];
@@ -431,7 +442,10 @@ export function renderPrCard(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr
   const subMeta = subMetaParts.length ? `<div class="cc-pr-meta">${subMetaParts.join("")}</div>` : "";
 
   const primaryTitle = pr.headline ?? pr.title;
-  const subTitle = pr.headline && pr.title && pr.headline !== pr.title ? `<p class="cc-card-why">${esc(pr.title)}</p>` : "";
+  const subTitle =
+    pr.headline && pr.title && pr.headline !== pr.title && !isRedundantPrTitle(pr, label)
+      ? `<p class="cc-card-why">${esc(pr.title)}</p>`
+      : "";
 
   const lead =
     pr.lead && (pr.lead.why || pr.lead.what || pr.lead.downstream)
@@ -514,7 +528,7 @@ export function renderPrCard(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr
     ${pr.refused ? `<p class="cc-error">${esc(pr.refused)}</p>` : ""}
     ${buttons}
     ${answered}
-    ${renderAskForm(cardId)}
+    ${pr.card || opts.length ? renderAskForm(cardId) : ""}
   </article>`;
 }
 
@@ -721,17 +735,63 @@ export function renderProgressBlock(block: ProgressBlock, items: SubjectRow[]): 
     const byId = new Map(items.map((i) => [i.id, i]));
     const resolved = block.steps.map((step) => {
       const ids = step.items ?? step.orders ?? [];
-      const members = ids.map((id) => byId.get(id)).filter((x): x is SubjectRow => Boolean(x));
-      const done = members.filter((m) => statusTone(m.status) === "good").length;
-      const bad = members.some((m) => statusTone(m.status) === "bad");
-      return { label: step.label, total: members.length || ids.length, done, bad };
+      if (ids.length) {
+        const members = ids.map((id) => byId.get(id)).filter((x): x is SubjectRow => Boolean(x));
+        const done = members.filter((m) => statusTone(m.status) === "good").length;
+        const total = members.length || ids.length;
+        const bad = members.some((m) => statusTone(m.status) === "bad");
+        return {
+          label: step.label,
+          total,
+          done,
+          bad,
+          pct: total ? Math.round((done / total) * 100) : 0,
+          sub: `${done} of ${total}`,
+          state: undefined as string | undefined,
+        };
+      }
+      if (step.total != null && step.total > 0) {
+        const done = Math.min(step.done ?? 0, step.total);
+        const bad = step.state ? statusTone(step.state) === "bad" : false;
+        return {
+          label: step.label,
+          total: step.total,
+          done,
+          bad,
+          pct: Math.round((done / step.total) * 100),
+          sub: step.text ?? `${done} of ${step.total}`,
+          state: step.state,
+        };
+      }
+      const state = step.state ?? "waiting";
+      const tone = statusTone(state);
+      const done = tone === "good" ? 1 : 0;
+      const pct = tone === "good" || tone === "bad" ? 100 : tone === "working" ? 50 : 0;
+      return {
+        label: step.label,
+        total: 1,
+        done,
+        bad: tone === "bad",
+        pct,
+        sub: step.text ?? state,
+        state,
+      };
     });
     const activeIdx = resolved.findIndex((s) => s.done < s.total);
     return `<ol class="cc-progress-steps">${resolved
       .map((s, i) => {
-        const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
-        const cls = s.done === s.total && s.total > 0 ? "done" : s.bad ? "bad" : i === activeIdx ? "now" : "";
-        return `<li class="${cls}"><i style="--done:${pct}%"></i><strong>${esc(s.label)}</strong><small>${s.done} of ${s.total}</small></li>`;
+        const tone = s.state ? statusTone(s.state) : null;
+        const cls =
+          s.done === s.total && s.total > 0
+            ? "done"
+            : s.bad
+              ? "bad"
+              : tone === "working"
+                ? "now"
+                : !s.state && i === activeIdx
+                  ? "now"
+                  : "";
+        return `<li class="${cls}"><i style="--done:${s.pct}%"></i><strong>${inline(s.label)}</strong><small>${inline(s.sub)}</small></li>`;
       })
       .join("")}</ol>`;
   }
@@ -746,7 +806,23 @@ export function renderProgressBlock(block: ProgressBlock, items: SubjectRow[]): 
   </div>`;
 }
 
-export function renderPathBlock(block: PathBlock, items: SubjectRow[]): string {
+export function renderPathBlock(block: PathBlock, items: SubjectRow[], key = "path"): string {
+  const hasItemRefs = block.steps.some((step) => (step.items?.length ?? 0) > 0 || (step.orders?.length ?? 0) > 0);
+  if (!hasItemRefs) {
+    const rows = block.steps
+      .map((step, idx) => {
+        const tone = step.state ? statusTone(step.state) : "plain";
+        const stateHtml = step.state ? `<span class="cc-state-pill tone-${tone}">${esc(step.state)}</span>` : "";
+        const textHtml = step.text ? `<div class="cc-prose">${prose(step.text)}</div>` : "";
+        const imgHtml = step.image
+          ? `<div class="cc-howto-media">${renderImageFigure(step.image, `${key}-step-${idx}`)}</div>`
+          : "";
+        return `<li class="cc-howto-step tone-${tone}"><span class="cc-howto-num tone-${tone}" aria-hidden="true">${idx + 1}</span><div class="cc-howto-body"><div class="cc-howto-head"><strong>${inline(step.label)}</strong>${stateHtml}</div>${textHtml}${imgHtml}</div></li>`;
+      })
+      .join("");
+    return `<ol class="cc-howto">${rows}</ol>`;
+  }
+
   const byId = new Map(items.map((i) => [i.id, i]));
   const cols = block.steps
     .map((step) => {

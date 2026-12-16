@@ -21,7 +21,7 @@ export const DEMO_VIDEO_SRC =
   "data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAABAlEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEzTbuMU6uEHFO7a1Osgg/p7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDJXQYxMYXZmNjMuMS4xMDJEiYhAsZQAAAAAABZUrmvYrgEAAAAAAABP14EBc8WIqBiW+c0gPEKcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QF9eEA4JGwggFAuoG0moECVbCEVbmBAVXugQDsAQAAAAAAAAIAABJUw2f6c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2My4xLjEwMnNz1WPAi2PFiKgYlvnNIDxCZ8igRaOHRU5DT0RFUkSHk0xhdmM2My4xLjEwMiBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjA0LjUwMDAwMDAwMAAfQ7Z1TjHngQCjQW6BAACAsBgAnQEqQAG0AABHCIWFiIWEiAICG9/oftQUgCrsiH2HwVcEB9v+7mv0BYwD+ALEAWfV1rRTunLi8z0A2RzIo3S0KPRGSY65x3GCoEblvnCA1ZGgQAG3hnS0KPRGSY2H6m6tCbzPQEZddOXF5lKZgmoolIAT9PZ1olO6cuLnpvCzp2iiUgBP5PindOXExRJpjCZjgQAG3hkjQCzhJ+5WMJmOBAAbeGdB5sKAW5W5noCMuunLi8z0BGXXTlxeZ6AjLrpy4vM9ARl105cXmebg/v8iGU1Z5Od/YkeLeb8v/A1QSJB7ftA10ooqAAAQOJBRAebjWBP6YZQ/cT6W5uGoiHiAm/QEcAhmQDuKsQeXve14AAAAJDTWgEOZ94//aS1ScZoz//qgH9B7u/flAAcwosbuAAAYbAMwgGqQDVIBqkA1SADYZ9AJu/fygCIACQoAA2AAoMAfkAXuASuAO2ABH/3jADBiOABPQACjnYEAZACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo5+BAMgA8QIABhDMABgAGFgvt+gIgAAqmzg3CUDQPwAAo52BASwAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOfgQGQAPECAAYQzAAYABhYL7foCIAAKps4NwlA0D8AAKOdgQH0ALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjn4ECWADxAgAGEMwAGAAYWC+36AiAACqbODcJQNA/AACj8YECvABRBQAGEBAUYCbrAr8RfsAI6l31qq4KGH4vyCQasEDEQytMPOrRXRycR2P/SzSeAun24IMAEmZAc4ArsjeAAAFA8AI/h4h5AT1+Ad9AO+gHfQDvoB30A76Ad9AJXAHbAFmgEMgDSgCgwAA1MAAAo6CBAyAAEQMABhDMABgAGFgvcBgIgAArbKynCeeEua6gAKOfgQOEAPECAAYQzAAYABhYL6AYCIAAKptAPwlA0D8AAKOfgQPoAPECAAYQzAAYABhYL6AYCIAAKptAPwlA0D8AAKOfgQRMAPECAAYQzAAYABhYL6AYCIAAKptAPwlA0D8AAKOfgQSwAPECAAYQzAAYABhYL6AYCIAAKptAPwlA0D8AAKOfgQUUAPECAAYQzAAYABhYL6AYCIAAKptAPwlA0D8AAKPZgQV4AJEEAAYQEBRgAGfAvoBg7ESV1TCE5bIFvi+kRET7giIiv2iZ0wzTAAH+geAAABAKaKUAJ6/AO+gHfQDvoB30A76Ad9AO+gErgDtgCzQCGQBpQBQYAACjQw2BBdyAUCEAnQEqQAG0AABHCIWFiIWEiAICG+e//Q/zf6YKUE+Aqeqjf6r+IHKVZf7T+M37ATE3+S/gDjgf0z/gPtwXaB/AfcBwgrAB/AFigv5n+EDp6CVjd6xu9Y3esauVIo//KjJHC18rpjcqMkcLXyumNyoyRwtfK6Uc6K3mDVX2xX9Cd+OKa83ogLaMPWz4VbZ/r6eZdM7we/NLwyj5jWkK83FIr+hO/HFNeb0QFkQQJISwbZ9vFP6E78cU15vRAW0YdYVEt3crGBvW/obiD1I053+huH/xG5bhx1q0CJoGVowepGnO/0Nw/8vjdA3g27wbd4Nu8G3eDbvBt3g27wbd4Nu8G3eDbvBt3g27wbd4Nu8G3dsA/v8iGBsbuIAAAAAAAAAAAAAAA//RS9ogVCCeOxPpTaSvtBtZ4AAAAAAAAAAAAAAAAAAAB3wYFcuAAAAAAAAAAAAAAAAAAAAAKoAAAAAAAAAAAAAAAAAAIapgUEywB/n6K4eAAAAAAAAAAAAAAAAAY+yzLCvmpiPwcq9EuTqgonRBF4AAvgAAAAUgAByAAKAAA5AAFAAAcgACgAAOQABQAAHIAAoAADkAAUAAByAAAAAAAAAAAAAAAAAAAAA0hnohgMnAICMN4kDpOAAD///q339FW8UYAAAAAAAAAAAAA/9GI5oTcdmRAAAAAAAYAADAAAMAABgAAGAAAwAADAAAYAABgAAMAAAwAAAAGf//lxv+XvNr/50YDf+ZSxrZ5KAQ2AAAAAAAAD+ZSAoEgBGckNWAGhgAAAAAAAAAAAx/Q7PGjAAABNwD6BXAMgAgAAAACsAAKwAArAACsAAKwAArAACsAAKwAArAACsAAKwAAAAAAAAAAAAAH/IHv+7c/gf/BKsCv1EQAAAAAAe7OOSsZgABEgAAAAAAAAAAAAAAB//8qCfbhJQkcBDJesSmAAAAAGy7wAAAAAAAAAAAAAAAAABMEbrgCAI/DIrQAAAAAAAAAAAAAAAAAAAyj8Bh7AAAAAAAAAAAAAAAAAAAAAMRWgedDQAAo52BBkAAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOegQakANECAAYQzAAYABhYL8/oCIAAZVnkzNxNSQAAo52BBwgAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOdgQdsALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYEH0ACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo52BCDQAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKNBDYEImAAxBgAGEBAUYCb6jQxEoWrlQdZLFit1VVKqt9KqqqrzqP5VVV8WVVVcaOJHEMilELcoxrMAAGUGGFAABJDwdgAADGAARgABhAAIwAAwgAEYAAYQACMAAMIABGAAGEAAjAADCAARgAAAAnQAqwABW4AACkAAAACcgAJyAAnIACcgAJyAAnIACcgAJyAAnIACcgAJyAAnIACcgAJyAAnIAAAAFbgAAATfnjxQhDqIAAAABgAAMAAAwAAGAAAYAADAAAMAABgAAGAAAwAADAASwRTgAAN8gDLQCC8AAFAAAAPgAA+AAD4AAPgAA+AAD4AAPgAA+AAD4AAPgAA+AAAARyAAAAAAHZAC2AAAo52BCPwAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOdgQlgALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYEJxACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo52BCigAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOdgQqMALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYEK8ACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo0DlgQtUABEGAAYQEBRgAHlgvcBi91S27T4KqVVK7OkpVVK0RL4VVStIOqqWzLYcFG+YbwRwmcuiGABlBhhQAAADGAARgABhAAIwAAwgAEYAAYQACMAAMIABGAAGEAAjAADCAARgABhAAAAE6AFWDkAAmYACZgAJmAAmYACZgAJmAAmYACZgAJmAAmYACZgAJmAAmYACZgAJmABFiAAAQAABgAAIAAAwAAEAAAYAACAAAMAABAAAGAAAgACyAAAAMAAPgAA+AAD4AAPgAA+AAD4AAPgAA+AAD4AAPgAA+AAAAAMCAEngAKNBv4ELuICQGwCdASpAAbQAAEcIhYWIhYSIAgICuTol3j3EIC9yJ/+Ij0BwgH+A+3/doH6AsYB/AFiALUxQmPLdDSRwo9Kynln5oHTOGx1yqwAk4xY4L0hTMgRe/puuVWAEnGLOGx1yqtu7YgYgxI4UelcG8t0NG7kEl9npwuquGMbQm4CMD7PTIYehxo/90G+gkOkXW79ulTQEhcFyhafyn2HDY65VYAScYs4bHW9elCur/i0CJmk4xZw2OuVWAEnGLG+YR0gPEjhR6Vwby3Q0kcKPSuDeW6GkjhR6Vwby3Q0kcKPSuDeW6GkdgP7/Ihi2dKgZ39QrwiNPl0FLRf2gXm/TX4vIAF+GQAARtQeAAeDH9xPc9YRH0cA7T6DhJ0OSxJbZlT30AAAAABqoAmzKKEf7k2D/tpT3//Vvv6D3d+/KAAazeCMEIAB80IAB80IAB80IAB80IAB80IAB80IAB80IAB80IAB80IAB80IAB80IAB80IAB80IAB80IAB80IAAIUIQJhK0fQCbv38oAesQChgmW0Ef/tgDV2CT/IJ+IX3ieAc8Amph/+B3+LL3gAHigk//qiQAqAAH//6hIAAKOdgQwcALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYEMgACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo52BDOQAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOdgQ1IALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYENrACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo52BDhAAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKNAjIEOdACxBQAGEBAUYB9F//1H/Bz2g4PoTw48C5fl+9DmEJzqddBEiRIkSJEjieI+n1aiImACbANwKoABHk+0AX4AAAAAC3c+jC7AArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAArEAAFYgAAkoAEOAABZgAAAAAo52BDtgAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOdgQ88ALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYEPoACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo52BEAQAsQIABhDMABgAGFgv9AAIgAQzX61yT5WAAKOdgRBoALECAAYQzAAYABhYL/QACIAEM1+tck+VgACjnYEQzACxAgAGEMwAGAAYWC/0AAiABDNfrXJPlYAAo6SBETAA8QIABhAQFGAAYWC/0AAiABC+AThbLnDCefgABzpPFAAcU7trt7uPs4EAt4r3gQHxggGy8IEDu5GzggXct4v3gQHxggGy8IIDybuRs4ILuLeL94EB8YIBsvCCCkY=";
 
 export const DEMO_VIDEO_POSTER = svgDataUri(`
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
   <rect width="640" height="360" fill="#1d2420"/>
   <rect x="32" y="32" width="576" height="44" rx="10" fill="#266b5c"/>
   <text x="52" y="60" fill="#ffffff" font-family="system-ui,sans-serif" font-size="18" font-weight="600">ShopDB WAL Extraction · Staging Walkthrough</text>
@@ -40,7 +40,7 @@ export const DEMO_VIDEO_POSTER = svgDataUri(`
 `);
 
 export const DEMO_IMAGE_SRC = svgDataUri(`
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
   <rect width="640" height="360" fill="#f7f8f6"/>
   <rect x="20" y="20" width="600" height="320" rx="14" fill="#ffffff" stroke="#dfe4de"/>
   <text x="44" y="60" fill="#1d2420" font-family="system-ui,sans-serif" font-size="18" font-weight="600">staging-1 · WAL Verification Snapshot</text>
@@ -60,7 +60,7 @@ export const DEMO_IMAGE_SRC = svgDataUri(`
 `);
 
 export const DEMO_BEFORE_IMG_SRC = svgDataUri(`
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270" viewBox="0 0 480 270">
   <rect width="480" height="270" fill="#f3f5f1"/>
   <rect x="16" y="16" width="448" height="238" rx="12" fill="#ffffff" stroke="#dfe4de"/>
   <text x="36" y="50" fill="#b23f2c" font-family="system-ui,sans-serif" font-size="13" font-weight="700">BEFORE · COUPLED ASYNC WAL</text>
@@ -74,7 +74,7 @@ export const DEMO_BEFORE_IMG_SRC = svgDataUri(`
 `);
 
 export const DEMO_AFTER_IMG_SRC = svgDataUri(`
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270" viewBox="0 0 480 270">
   <rect width="480" height="270" fill="#eaf3ee"/>
   <rect x="16" y="16" width="448" height="238" rx="12" fill="#ffffff" stroke="#c2dccb"/>
   <text x="36" y="50" fill="#246b4d" font-family="system-ui,sans-serif" font-size="13" font-weight="700">AFTER · PURE WAL_CORE</text>
@@ -530,6 +530,26 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     },
   },
   {
+    id: "table-toned",
+    kind: "table",
+    description: "Table with toned cells and rows highlighting health states.",
+    doc: {
+      title: "Rollout Health by Service",
+      blocks: [
+        {
+          kind: "table",
+          title: "Canary status",
+          columns: ["Service", "Canary", "p99", "State"],
+          rows: [
+            ["checkout-api", "100%", "18ms", { text: "Healthy", tone: "good" }],
+            ["inventory-sync", "50%", "42ms", { text: "Watching", tone: "warn" }],
+            { cells: ["search-index", "10%", "290ms", { text: "Held", tone: "bad" }], tone: "bad" },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: "options",
     kind: "options",
     description: "Interactive or preview decision option buttons with recommendation.",
@@ -556,6 +576,25 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     doc: {
       title: "Staging Cluster",
       blocks: [{ kind: "status", state: "working", text: "Replaying production read traffic on staging-1." }],
+    },
+  },
+  {
+    id: "status-list",
+    kind: "status",
+    description: "Compact status list grouping several named states in one card.",
+    doc: {
+      title: "Cutover Readiness",
+      blocks: [
+        {
+          kind: "status",
+          title: "Subsystem checks",
+          items: [
+            { label: "WAL core", state: "done", text: "14 Verus proofs green in 4.2s." },
+            { label: "Staging replay", state: "working", text: "Replaying 120k writes on staging-1." },
+            { label: "Merge gate", state: "waiting", text: "Waits on verifier choice." },
+          ],
+        },
+      ],
     },
   },
   {
@@ -845,6 +884,26 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     rows: SHARED_ROWS,
   },
   {
+    id: "tasks-inline",
+    kind: "tasks",
+    description: "Inline task checklist with done ring and states, requiring no host rows.",
+    doc: {
+      title: "Cutover Checklist",
+      blocks: [
+        {
+          kind: "tasks",
+          title: "Pre-cutover tasks",
+          tasks: [
+            { title: "Isolate pure WAL state machine", state: "done", role: "Builder" },
+            { title: "Run 120k synthetic replay on staging-1", state: "done", role: "Verifier" },
+            { title: "Flip wal_v2_write on canary shard", state: "working", role: "Operator", detail: "Monitoring p99 append latency" },
+            { title: "Enable CI proof gate on main", state: "waiting", detail: "After canary holds clean for 30 minutes" },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: "cards",
     kind: "cards",
     description: "Gallery of embedded queue cards for a scope or fixed item ids.",
@@ -887,6 +946,25 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     rows: SHARED_ROWS,
   },
   {
+    id: "progress-inline",
+    kind: "progress",
+    description: "Inline stage bar using done/total counts or explicit states with no host rows.",
+    doc: {
+      title: "Migration Progress",
+      blocks: [
+        {
+          kind: "progress",
+          title: "Rollout stages",
+          steps: [
+            { label: "Schema", state: "done", done: 3, total: 3 },
+            { label: "Backfill", state: "working", done: 2, total: 4 },
+            { label: "Cutover", state: "waiting", done: 0, total: 2 },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: "path",
     kind: "path",
     description: "Ordered milestone track listing each step's items.",
@@ -908,6 +986,42 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
     rows: SHARED_ROWS,
   },
   {
+    id: "path-howto",
+    kind: "path",
+    description: "Inline numbered how-to steps with prose, optional state pills, and step images.",
+    doc: {
+      title: "Try the WAL Verifier Locally",
+      blocks: [
+        {
+          kind: "path",
+          title: "Try it in three steps",
+          steps: [
+            {
+              label: "Run the Verus proof suite",
+              state: "done",
+              text: "Verify all 14 WAL append invariants in under five seconds:\n\n```sh\ncargo verus verify --crate wal_core\n```",
+            },
+            {
+              label: "Replay the v1 crash fixture",
+              state: "working",
+              text: "Confirm byte-identical segment recovery against `tests/wal_v1_crash.bin`.",
+              image: {
+                src: DEMO_IMAGE_SRC,
+                alt: "Staging verification dashboard showing 14 of 14 Verus invariants verified",
+                caption: "Expected steady-state verification metrics.",
+              },
+            },
+            {
+              label: "Enable the CI gate",
+              state: "waiting",
+              text: "Turn on `wal_v2_gate` once both stacked PRs pass staging.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: "timeline",
     kind: "timeline",
     description: "Live chronological feed of moments in scope.",
@@ -916,6 +1030,25 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
       blocks: [{ kind: "timeline", title: "What moved lately", scope: "lane:shopdb-v2" }],
     },
     rows: SHARED_ROWS,
+  },
+  {
+    id: "timeline-events",
+    kind: "timeline",
+    description: "Inline dated event list with optional kinds, details, and tones.",
+    doc: {
+      title: "Rollout Log",
+      blocks: [
+        {
+          kind: "timeline",
+          title: "Key milestones",
+          events: [
+            { at: "2026-12-16", kind: "live", tone: "good", text: "Staging replay clean at 38ms p99 across 120k writes" },
+            { at: "2026-12-14", kind: "merged", tone: "good", text: "shop#9801: Extract pure WAL state machine", url: "https://github.com/acme/shop/pull/9801" },
+            { at: "2026-12-12", kind: "failed", tone: "warn", detail: "Kani", text: "Bounded queue unwind timed out after 10 minutes" },
+          ],
+        },
+      ],
+    },
   },
   {
     id: "run",

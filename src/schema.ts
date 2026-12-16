@@ -30,6 +30,7 @@ const archDocSchema: unknown = rewriteArchRefs(
 const BASE_PROPS = {
   id: { type: "string", minLength: 1 },
   title: { type: "string" },
+  tab: { type: "string", minLength: 1 },
   text: { type: "string" },
   fold: { type: "boolean" },
   group: { type: "string", minLength: 1 },
@@ -86,15 +87,93 @@ export const PAGE_SCHEMA = {
     },
     ...archDefs,
     archDoc: archDocSchema,
+    stepImage: {
+      type: "object",
+      additionalProperties: false,
+      required: ["src", "alt"],
+      properties: {
+        src: { type: "string", minLength: 1 },
+        alt: { type: "string", minLength: 1 },
+        caption: { type: "string" },
+      },
+    },
     stepSpec: {
       type: "object",
       additionalProperties: false,
       required: ["label"],
-      anyOf: [{ required: ["items"] }, { required: ["orders"] }],
       properties: {
         label: { type: "string", minLength: 1 },
         items: { type: "array", items: { type: "string", minLength: 1 } },
         orders: { type: "array", items: { type: "string", minLength: 1 } },
+        text: { type: "string" },
+        state: { type: "string", enum: ["working", "waiting", "blocked", "failed", "done"] },
+        done: { type: "integer", minimum: 0 },
+        total: { type: "integer", minimum: 1 },
+        image: { $ref: "#/$defs/stepImage" },
+      },
+    },
+    tableCell: {
+      oneOf: [
+        { type: "string" },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["text"],
+          properties: {
+            text: { type: "string" },
+            tone: TONE,
+          },
+        },
+      ],
+    },
+    tableRow: {
+      oneOf: [
+        { type: "array", items: { $ref: "#/$defs/tableCell" } },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["cells"],
+          properties: {
+            cells: { type: "array", items: { $ref: "#/$defs/tableCell" } },
+            tone: TONE,
+          },
+        },
+      ],
+    },
+    statusItem: {
+      type: "object",
+      additionalProperties: false,
+      required: ["state", "text"],
+      properties: {
+        label: { type: "string", minLength: 1 },
+        state: { type: "string", enum: ["working", "waiting", "blocked", "failed", "done"] },
+        text: { type: "string", minLength: 1 },
+      },
+    },
+    inlineTask: {
+      type: "object",
+      additionalProperties: false,
+      required: ["title", "state"],
+      properties: {
+        title: { type: "string", minLength: 1 },
+        state: { type: "string", enum: ["working", "waiting", "blocked", "failed", "done", "stopped"] },
+        role: { type: "string", minLength: 1 },
+        detail: { type: "string" },
+        href: { type: "string", minLength: 1 },
+      },
+    },
+    timelineEvent: {
+      type: "object",
+      additionalProperties: false,
+      required: ["at", "text"],
+      properties: {
+        at: { type: ["number", "string"] },
+        text: { type: "string", minLength: 1 },
+        kind: { type: "string", minLength: 1 },
+        detail: { type: "string" },
+        tone: TONE,
+        url: { type: "string", minLength: 1 },
+        href: { type: "string", minLength: 1 },
       },
     },
     diffFile: {
@@ -427,7 +506,7 @@ export const PAGE_SCHEMA = {
           "table",
           {
             columns: { type: "array", minItems: 1, items: { type: "string" } },
-            rows: { type: "array", minItems: 1, items: { type: "array", items: { type: "string" } } },
+            rows: { type: "array", minItems: 1, items: { $ref: "#/$defs/tableRow" } },
           },
           { required: ["columns", "rows"] },
         ),
@@ -458,8 +537,9 @@ export const PAGE_SCHEMA = {
           {
             state: { type: "string", enum: ["working", "waiting", "blocked", "failed", "done"] },
             text: { type: "string", minLength: 1 },
+            items: { type: "array", minItems: 1, items: { $ref: "#/$defs/statusItem" } },
           },
-          { required: ["state", "text"] },
+          { anyOf: [{ required: ["state", "text"] }, { required: ["items"] }] },
         ),
         blockSchema(
           "change",
@@ -579,8 +659,13 @@ export const PAGE_SCHEMA = {
         ),
         blockSchema(
           "tasks",
-          { scope: SCOPE_REF, items: STRING_LIST, groupByRole: { type: "boolean" } },
-          { anyOf: [{ required: ["scope"] }, { required: ["items"] }] },
+          {
+            scope: SCOPE_REF,
+            items: STRING_LIST,
+            tasks: { type: "array", minItems: 1, items: { $ref: "#/$defs/inlineTask" } },
+            groupByRole: { type: "boolean" },
+          },
+          { anyOf: [{ required: ["scope"] }, { required: ["items"] }, { required: ["tasks"] }] },
         ),
         blockSchema("cards", { scope: SCOPE_REF, items: STRING_LIST }, { anyOf: [{ required: ["scope"] }, { required: ["items"] }] }),
         blockSchema("live", { scope: SCOPE_REF, items: STRING_LIST }, { anyOf: [{ required: ["scope"] }, { required: ["items"] }] }),
@@ -600,8 +685,13 @@ export const PAGE_SCHEMA = {
         ),
         blockSchema(
           "timeline",
-          { scope: SCOPE_REF, items: STRING_LIST, limit: { type: "integer", minimum: 1, maximum: 100 } },
-          { anyOf: [{ required: ["scope"] }, { required: ["items"] }] },
+          {
+            scope: SCOPE_REF,
+            items: STRING_LIST,
+            events: { type: "array", minItems: 1, items: { $ref: "#/$defs/timelineEvent" } },
+            limit: { type: "integer", minimum: 1, maximum: 100 },
+          },
+          { anyOf: [{ required: ["scope"] }, { required: ["items"] }, { required: ["events"] }] },
         ),
         blockSchema(
           "run",

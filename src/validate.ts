@@ -26,8 +26,18 @@ export function validatePageDoc(doc: unknown): ValidationResult {
     const b = page.blocks[i]!;
     if (b.kind === "table") {
       for (let r = 0; r < b.rows.length; r++) {
-        if (b.rows[r]!.length !== b.columns.length) {
+        const row = b.rows[r]!;
+        const cells = Array.isArray(row) ? row : row.cells;
+        if (cells.length !== b.columns.length) {
           errors.push(`/blocks/${i}/rows/${r} must have ${b.columns.length} cells`);
+        }
+      }
+    }
+    if ((b.kind === "path" || b.kind === "progress") && b.steps?.length) {
+      for (let si = 0; si < b.steps.length; si++) {
+        const img = b.steps[si]!.image;
+        if (img && !safeMediaSrc(img.src)) {
+          errors.push(`/blocks/${i}/steps/${si}/image/src unsafe or invalid media source`);
         }
       }
     }

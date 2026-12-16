@@ -1,5 +1,6 @@
-import type { TaskRow, TasksBlock } from "../types.ts";
+import type { InlineTask, TaskRow, TasksBlock } from "../types.ts";
 import { clock, counted, duration, esc, money, safeHref, statusTone, toMs } from "../lib/dom.ts";
+import { inline, renderLink } from "../lib/prose.ts";
 
 const FOLD_THRESHOLD = 8;
 const VISIBLE_FINISHED = 3;
@@ -146,7 +147,44 @@ function renderTaskRow(
   </div>`;
 }
 
+function renderInlineTasks(list: InlineTask[]): string {
+  const done = list.filter((t) => statusTone(t.state) === "good").length;
+  const working = list.filter((t) => statusTone(t.state) === "working").length;
+  const held = list.filter((t) => statusTone(t.state) === "warn").length;
+  const failed = list.filter((t) => statusTone(t.state) === "bad").length;
+  const stopped = list.filter((t) => isStopped(t.state)).length;
+  const ringTotal = list.length - stopped;
+  const summaryBits: string[] = [];
+  if (working) summaryBits.push(`<span class="cc-stat working"><strong>${working}</strong><small>working</small></span>`);
+  if (held) summaryBits.push(`<span class="cc-stat warn"><strong>${held}</strong><small>held</small></span>`);
+  if (failed) summaryBits.push(`<span class="cc-stat bad"><strong>${failed}</strong><small>failed</small></span>`);
+  if (stopped) summaryBits.push(`<span class="cc-stat"><strong>${stopped}</strong><small>stopped</small></span>`);
+  const rows = list
+    .map((t) => {
+      const tone = statusTone(t.state);
+      const href = safeHref(t.href);
+      const titleHtml = href ? renderLink(href, t.title, "cc-link") : `<span class="cc-checklist-title">${inline(t.title)}</span>`;
+      const roleHtml = t.role ? `<span class="cc-role">${esc(t.role)}</span>` : "";
+      const detailHtml = t.detail ? `<p class="cc-checklist-detail">${inline(t.detail)}</p>` : "";
+      return `<li class="cc-checklist-row tone-${tone}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><div class="cc-checklist-main"><div class="cc-checklist-top">${titleHtml}${roleHtml}</div>${detailHtml}</div><span class="cc-state-pill tone-${tone}">${esc(t.state)}</span></li>`;
+    })
+    .join("");
+  return `<div class="cc-tasks cc-tasks-inline">
+    <div class="cc-tasks-head">
+      ${renderRing(done, ringTotal)}
+      <div class="cc-tasks-summary">
+        <span class="cc-stat"><strong>${done} / ${ringTotal}</strong><small>tasks done</small></span>
+        ${summaryBits.join("")}
+      </div>
+    </div>
+    <ul class="cc-checklist">${rows}</ul>
+  </div>`;
+}
+
 export function renderTasksBlock(block: TasksBlock, tasks: TaskRow[], nowMs: number): string {
+  if (!tasks.length && block.tasks?.length) {
+    return renderInlineTasks(block.tasks);
+  }
   if (!tasks.length) {
     return `<p class="cc-empty">No tasks in this scope yet.</p>`;
   }

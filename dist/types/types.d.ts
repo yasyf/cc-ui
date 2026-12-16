@@ -13,6 +13,7 @@ export interface Glance {
 export interface BlockBase {
     id?: string;
     title?: string;
+    tab?: string;
     text?: string;
     fold?: boolean;
     group?: string;
@@ -88,10 +89,20 @@ export interface ImageBlock extends BlockBase {
     alt: string;
     caption?: string;
 }
+export interface TonedTableCell {
+    text: string;
+    tone?: Tone;
+}
+export type TableCell = string | TonedTableCell;
+export interface TonedTableRow {
+    cells: TableCell[];
+    tone?: Tone;
+}
+export type TableRow = TableCell[] | TonedTableRow;
 export interface TableBlock extends BlockBase {
     kind: "table";
     columns: string[];
-    rows: string[][];
+    rows: TableRow[];
 }
 export interface DocOption {
     label: string;
@@ -104,10 +115,16 @@ export interface OptionsBlock extends BlockBase {
     recommended?: string;
     card?: string;
 }
-export interface StatusBlock extends BlockBase {
-    kind: "status";
+export interface StatusItem {
+    label?: string;
     state: StatusState;
     text: string;
+}
+export interface StatusBlock extends BlockBase {
+    kind: "status";
+    state?: StatusState;
+    text?: string;
+    items?: StatusItem[];
 }
 export interface PrLead {
     why?: string;
@@ -302,10 +319,18 @@ export interface DiffBlock extends BlockBase {
     files?: DiffFile[];
     comments?: DiffComment[];
 }
+export interface InlineTask {
+    title: string;
+    state: StatusState | "stopped";
+    role?: string;
+    detail?: string;
+    href?: string;
+}
 export interface TasksBlock extends BlockBase {
     kind: "tasks";
     scope?: Scope;
     items?: string[];
+    tasks?: InlineTask[];
     groupByRole?: boolean;
 }
 export interface CardsBlock extends BlockBase {
@@ -318,10 +343,20 @@ export interface LiveBlock extends BlockBase {
     scope?: Scope;
     items?: string[];
 }
+export interface StepImage {
+    src: string;
+    alt: string;
+    caption?: string;
+}
 export interface StepSpec {
     label: string;
     items?: string[];
     orders?: string[];
+    text?: string;
+    state?: StatusState;
+    done?: number;
+    total?: number;
+    image?: StepImage;
 }
 export interface ProgressBlock extends BlockBase {
     kind: "progress";
@@ -334,10 +369,20 @@ export interface PathBlock extends BlockBase {
     scope?: Scope;
     steps: StepSpec[];
 }
+export interface TimelineEvent {
+    at: number | string;
+    text: string;
+    kind?: string;
+    detail?: string;
+    tone?: Tone;
+    url?: string;
+    href?: string;
+}
 export interface TimelineBlock extends BlockBase {
     kind: "timeline";
     scope?: Scope;
     items?: string[];
+    events?: TimelineEvent[];
     limit?: number;
 }
 export interface RunBlock extends BlockBase {
@@ -615,5 +660,14 @@ export interface PrCard extends PrRow {
     blockKind: CardBlockKind;
 }
 export type HostCard = DecisionCard | PrCard;
+/**
+ * Host hook that renders a decision or PR card into a slotted light-DOM container.
+ *
+ * `<cc-page>` skips invoking this callback while the serialized `HostCard` digest
+ * is unchanged. Whenever the digest changes (for example on `updateRows`) or the
+ * callback itself changes, `<cc-page>` empties `el` with `el.replaceChildren()`
+ * before calling `CardRenderer(card, el)`. A host that caches its previous markup
+ * must treat `el.childNodes.length === 0` as a cache miss and repopulate `el`.
+ */
 export type CardRenderer = (card: HostCard, el: HTMLElement) => void;
 export type VisualRenderer = (host: HTMLElement, kind: string, source: string) => Promise<boolean> | boolean;

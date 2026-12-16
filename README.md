@@ -86,16 +86,18 @@ Load `dist/cc-page.js` as a standard module script and feed the element a docume
 
 To render decision and pull-request cards with the host's own card UI instead of cc-ui's built-in cards, assign `el.cardRenderer = (card, container) => void`. When set, `cards`, `change`, and `options` blocks draw bare without cc-ui's outer block frame, mount a slotted light-DOM container, and pass each `HostCard` payload with `kind: "decision" | "pr"`, `blockKind`, and the card's fields to the callback. Because cc-ui draws no card markup of its own and projects the container from light DOM, host stylesheets and event handlers apply directly. Leaving `cardRenderer` unset keeps cc-ui's built-in card rendering, and answers emitted from sandboxed `custom` frames always retain `fromCustom: true`.
 
+On `el.updateRows(...)`, `<cc-page>` hashes the serialized `HostCard` per slot. When a slot's digest is unchanged, `<cc-page>` leaves its `.cc-card-host` children untouched and skips calling `cardRenderer`. When the digest changes (or `cardRenderer` is replaced), `<cc-page>` clears the reused container with `container.replaceChildren()` before invoking `cardRenderer(card, container)`. A host that caches its previous rendered markup must therefore treat `container.childNodes.length === 0` as a cache miss and repopulate `container`.
+
 ### Properties and methods
 
 | Member | Type | Purpose |
 | --- | --- | --- |
 | `el.doc` | `PageDoc \| null` | Document matching `dist/page.schema.json`. |
 | `el.rows` | `RowsMap` | Map from a scope key or block `id` to `ScopeRows`. Rows under `all` reach every block, and every host-supplied key passes through to blocks and `custom` frames. |
-| `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. |
+| `el.updateRows(scope, patch)` | `(string \| RowsMap, ScopeRows?) => void` | Merges live row slices and patches rendered blocks without losing UI state. Re-invokes `cardRenderer` only for slots whose serialized `HostCard` digest changed, after emptying the slot's `.cc-card-host`. |
 | `el.now` | `number \| null` | Optional reference timestamp in milliseconds for deterministic `tasks` timelines and screenshots. |
 | `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |
-| `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. |
+| `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. Because `<cc-page>` calls `el.replaceChildren()` before every re-render, caching hosts must repopulate when `el.childNodes.length === 0`. |
 | `el.visualRenderer` | `VisualRenderer \| null` | Host hook `(host, kind, source) => void` that draws every `diagram` block and `change` diagram entry with a `source`, where `kind` is its `format` (`mermaid` or `dot`) and `host` is the `<figure>`. Unset, each source shows as a code block. |
 | `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked when a `run` block's collapsed tool-call fold opens, loads more calls, or refreshes on host row updates while a live run's fold is open. |
 | `el.completeResponse(id, chunk)` | `(string, CompletionChunk) => void` | Streams completion chunks back into a sandboxed `custom` iframe after a `cc-model` event. |
@@ -114,11 +116,29 @@ All events bubble and cross Shadow DOM with `composed: true`. `<cc-page>` never 
 | `cc-load-steps` | `{ runId, after? }` | Emitted when opening a `run` block's collapsed tool-call transcript or requesting the next page. |
 | `cc-model` | `{ id, messages, fromCustom: true }` | Sandboxed `custom` block calling `kit.model(messages, onToken)`. |
 
+### Host row shapes (`ScopeRows`)
+
+`el.rows` maps a scope key (or block `id`, or `"all"` for every block) to a `ScopeRows` object. Each key feeds the live block kinds listed below; full TypeScript definitions live in `src/types.ts`.
+
+| Key | Consumed by | Row fields (`?` optional) |
+| --- | --- | --- |
+| `tasks` | `tasks` | `{ id, title, role, state, queued?, started?, finished?, dollars?, record?: { kind?, title, path?, url?, href?, body? }, progress?, reason?, href?, attempts?: [{ id, role, status, reason? }] }` |
+| `decisions` | `cards`, `options` | `{ id, card?, title, why?, body?, happened?, matters?, rulings?, options: (string \| { label, detail?, cost? })[], recommended?, answered?: { label, at?, error? }, facts?: [{ label, value }], href?, since?, rank?, blocks?: [{ id, title }] }` |
+| `prs` | `cards`, `change` | `{ id, key?, repo?, number?, card?, title, headline?, url?, href?, author?, base?, branch?, head?, askedHead?, carried?, status?, tone?, checks?, review?, options?, answered?, lead?, risk?, blocker?, sections?, media?, diagrams?, stack?, files?, labels?, additions?, deletions?, changedFiles?, refused?, since?, group? }` |
+| `items` | `cards`, `live`, `progress`, `path` | `{ id, kind?, title, status, open?, reason?, progress?, answer?, brief?, href?, attempts? }` |
+| `moments` | `timeline` | `{ id?, at: number \| string, kind, text, detail?, url?, href? }` |
+| `diffs` | `diff` | `{ id, title?, head?, files: [{ path, status?, was?, added, removed, url?, hunks? }], comments?, more? }` |
+| `runs` | `run` | `{ id, role, title?, model?, host?, about?, attach?, status, reason?, progress?, started?, finished?, dollars?, tokens?, result?, produced?, steps?, has_steps?, step_count?, href? }` |
+| `at` | `tasks`, `custom` | Optional `number` (epoch ms or seconds) recording when the snapshot was taken. |
+
 ## CLI: screenshots and layout gate
 
 ```bash
 # Audit at 1280px and 390px and write desktop-1280.png + mobile-390.png
 bun run shot page.json --rows rows.json --out ./shots
+
+# Serve media referenced outside the document's directory (../ or absolute paths under the root)
+bun run shot docs/page.json --assets-root . --out ./shots
 
 # Single PNG for Slack (1200px @ 2x)
 bun run shot page.json --rows rows.json --width 1200 --out ./shots/slack.png
@@ -127,11 +147,11 @@ bun run shot page.json --rows rows.json --width 1200 --out ./shots/slack.png
 bun run bin/cc-ui.ts validate page.json
 ```
 
-`cc-ui shot` validates the document, serves `dist/cc-page.js` locally, and renders inside headless Chromium driven by `playwright-core` using system Chrome or Playwright's cached Chromium, overridable with `CHROME`. It exits non-zero if any width overflows horizontally, clips a block, logs console or page errors, renders blank, or fails to settle a `custom` iframe.
+`cc-ui shot` validates the document, serves `dist/cc-page.js` and a built-in Mermaid `visualRenderer` locally, and renders inside headless Chromium driven by `playwright-core` using system Chrome or Playwright's cached Chromium, overridable with `CHROME`. Pass `--assets-root <dir>` when the document references images or videos outside its own folder (either via `../` or absolute filesystem paths inside that root). When a document contains grouped tabs, `shot` switches through every tab at every width, audits each tab against the same layout gate, and saves `<stem>--tab-<group>-<tab>.png` beside the primary screenshot. It exits non-zero if any width or tab overflows horizontally, clips a block, logs console or page errors, renders blank, or fails to settle a `custom` iframe.
 
 ## Document shape and vocabulary
 
-Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` adds a top status strip (`{ tone, status, changed?, next, why? }`), `scope` binds live data blocks to the rows under that key, any non-empty string the host picks (rows under `all` reach every block), `fold` collapses a block behind a `<details>` disclosure, `group` merges matching blocks into one tabbed card, and `{target|words}` creates inline subject links emitted through `cc-open`.
+Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` adds a top status strip (`{ tone, status, changed?, next, why? }`), `scope` binds live data blocks to the rows under that key, any non-empty string the host picks (rows under `all` reach every block), `fold` collapses a block behind a `<details>` disclosure, `group` merges matching blocks into one tabbed card (with optional `tab` setting a compact tab label), markdown links accept `https:`, `#/` routes, and local/relative file paths, and `{target|words}` creates inline subject links emitted through `cc-open`.
 
 ### Block kinds
 
@@ -291,18 +311,20 @@ Accepts either prose strings or image objects (`{ src, alt, caption?, label? }`)
 
 ### `table`
 
+Each row is either an array of cells or `{ cells, tone? }`, and each cell is either a string or `{ text, tone? }` (`plain`, `good`, `warn`, or `bad`):
+
 ```json
 {
-  "title": "Verifier Benchmark Results",
+  "title": "Rollout Health by Service",
   "blocks": [
     {
       "kind": "table",
-      "title": "Suite timings",
-      "columns": ["Module", "Tool", "Invariants", "Runtime"],
+      "title": "Canary status",
+      "columns": ["Service", "Canary", "p99", "State"],
       "rows": [
-        ["wal_core", "Verus", "14", "4.2s"],
-        ["mvcc_lock", "Verus", "9", "2.8s"],
-        ["ffi_codec", "Kani", "4", "18.5s"]
+        ["checkout-api", "100%", "18ms", { "text": "Healthy", "tone": "good" }],
+        ["inventory-sync", "50%", "42ms", { "text": "Watching", "tone": "warn" }],
+        { "cells": ["search-index", "10%", "290ms", { "text": "Held", "tone": "bad" }], "tone": "bad" }
       ]
     }
   ]
@@ -331,14 +353,20 @@ Accepts either prose strings or image objects (`{ src, alt, caption?, label? }`)
 
 ### `status`
 
+Renders either a single status line (`{ state, text }`) or a compact multi-item status card (`{ items: [{ label?, state, text }] }`):
+
 ```json
 {
-  "title": "Staging Cluster",
+  "title": "Cutover Readiness",
   "blocks": [
     {
       "kind": "status",
-      "state": "working",
-      "text": "Replaying production read traffic on staging-1."
+      "title": "Subsystem checks",
+      "items": [
+        { "label": "WAL core", "state": "done", "text": "14 Verus proofs green in 4.2s." },
+        { "label": "Staging replay", "state": "working", "text": "Replaying 120k writes on staging-1." },
+        { "label": "Merge gate", "state": "waiting", "text": "Waits on verifier choice." }
+      ]
     }
   ]
 }
@@ -394,7 +422,7 @@ Renders either a live-bound PR reference (`{ "kind": "change", "change": "shop#9
 
 ### `video`
 
-Plays local or remote video sources (`https:`, `http:`, `blob:`, `data:video/...`, or relative paths) with optional `poster`, `alt`, `caption`, and clickable `chapters` that seek and track playback position:
+Plays local or remote video sources (`https:`, `http:`, `blob:`, `data:video/...`, relative paths, or paths under `--assets-root`) with optional `poster`, `alt`, `caption`, and clickable `chapters` that seek and track playback position. When `poster` is omitted, `<cc-page>` preloads the first frame (`preload="auto"`) and captures it into a default `poster` data URL once decoded (same-origin/data videos), so videos show a thumbnail instead of a black frame:
 
 ```json
 {
@@ -542,13 +570,21 @@ A `diagram` carries either Mermaid or Graphviz DOT `source` with its `format` (d
 
 ### `tasks`
 
-Shared start/finish timeline axis across rows, role swimlanes, done/total ring, spend, produced record, and folded earlier attempts; collapses to a vertical list at `<= 640px`.
+Accepts either a host `scope` (rendering a shared start/finish timeline axis, role swimlanes, done/total ring, spend, and produced records) or an inline `tasks` checklist with no host rows required:
 
 ```json
 {
-  "title": "ShopDB v2 Tooling Pass",
+  "title": "Cutover Checklist",
   "blocks": [
-    { "kind": "tasks", "title": "Tasks in progress", "scope": "ask:ask-1072" }
+    {
+      "kind": "tasks",
+      "title": "Pre-cutover tasks",
+      "tasks": [
+        { "title": "Isolate pure WAL state machine", "state": "done", "role": "Builder" },
+        { "title": "Flip wal_v2_write on canary shard", "state": "working", "role": "Operator", "detail": "Monitoring p99 append latency" },
+        { "title": "Enable CI proof gate on main", "state": "waiting", "detail": "After canary holds clean for 30 minutes" }
+      ]
+    }
   ]
 }
 ```
@@ -577,19 +613,19 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ### `progress`
 
+Accepts either host-bound `steps` referencing `items` under a `scope`, or inline `steps` with `state` and optional `done`/`total`/`text`:
+
 ```json
 {
-  "title": "Cutover Stages",
+  "title": "Migration Progress",
   "blocks": [
     {
       "kind": "progress",
-      "title": "Steps to cutover",
-      "scope": "lane:shopdb-v2",
+      "title": "Rollout stages",
       "steps": [
-        { "label": "Research", "items": ["ord-1"] },
-        { "label": "Core split", "items": ["ord-2"] },
-        { "label": "Proofs", "items": ["ord-3"] },
-        { "label": "CI gate", "items": ["ord-4"] }
+        { "label": "Schema", "state": "done", "done": 3, "total": 3 },
+        { "label": "Backfill", "state": "working", "done": 2, "total": 4 },
+        { "label": "Cutover", "state": "waiting", "done": 0, "total": 2 }
       ]
     }
   ]
@@ -598,18 +634,19 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ### `path`
 
+Renders either host-bound milestone columns (when steps reference `items` or `orders`) or a numbered inline walkthrough with prose, optional `state`, and optional `image` per step:
+
 ```json
 {
-  "title": "Path to Done",
+  "title": "Try the WAL Verifier Locally",
   "blocks": [
     {
       "kind": "path",
-      "title": "Milestones",
-      "scope": "lane:shopdb-v2",
+      "title": "Try it in three steps",
       "steps": [
-        { "label": "1. Foundation", "items": ["ord-1", "ord-2"] },
-        { "label": "2. Verification", "items": ["ord-3"] },
-        { "label": "3. Rollout", "items": ["ord-4"] }
+        { "label": "Run the Verus proof suite", "state": "done", "text": "Run `cargo verus verify --crate wal_core`." },
+        { "label": "Replay the v1 crash fixture", "state": "working", "text": "Confirm byte-identical recovery.", "image": { "src": "./metrics.png", "alt": "Verification dashboard" } },
+        { "label": "Enable the CI gate", "state": "waiting", "text": "Turn on `wal_v2_gate` after staging passes." }
       ]
     }
   ]
@@ -618,11 +655,21 @@ Shared start/finish timeline axis across rows, role swimlanes, done/total ring, 
 
 ### `timeline`
 
+Renders either host-fed `moments` under a `scope` or inline dated `events` (`{ at, text, kind?, detail?, tone?, url? }`):
+
 ```json
 {
-  "title": "Recent Activity",
+  "title": "Rollout Log",
   "blocks": [
-    { "kind": "timeline", "title": "What moved lately", "scope": "lane:shopdb-v2" }
+    {
+      "kind": "timeline",
+      "title": "Key milestones",
+      "events": [
+        { "at": "2026-12-16", "kind": "live", "tone": "good", "text": "Staging replay clean at 38ms p99 across 120k writes" },
+        { "at": "2026-12-14", "kind": "merged", "tone": "good", "text": "shop#9801: Extract pure WAL state machine", "url": "https://github.com/acme/shop/pull/9801" },
+        { "at": "2026-12-12", "kind": "failed", "tone": "warn", "detail": "Kani", "text": "Bounded queue unwind timed out after 10 minutes" }
+      ]
+    }
   ]
 }
 ```
@@ -691,11 +738,12 @@ Renders an agent run's final answer as open-by-default markdown (or a `Job` run 
 
 ## Dependencies
 
-The built bundles (`dist/cc-page.js`, `dist/arch-map.js`, `dist/system-map.js`) carry zero runtime dependencies; the packages listed in `package.json` serve only validation, screenshot gating, and TypeScript builds.
+The built bundles (`dist/cc-page.js`, `dist/arch-map.js`, `dist/system-map.js`) carry zero runtime dependencies; the packages listed in `package.json` serve only validation, screenshot gating, gallery Mermaid rendering, and TypeScript builds.
 
 | Package | Role | Justification |
 | --- | --- | --- |
 | `ajv` | Schema validation (`validatePageDoc`, `cc-ui validate`, `cc-ui shot`) | Official Draft 2020-12 JSON Schema validator used to verify every document before render. |
+| `mermaid` | Offline Mermaid rendering in `cc-ui shot` and the gallery (`scripts/gallery.ts`) | Supplies `mermaid/dist/mermaid.min.js` as the built-in `visualRenderer` without adding any runtime dependency to `dist/cc-page.js`. |
 | `playwright-core` | Headless browser control (`cc-ui shot`, render tests) | Drives an already-installed Chrome/Chromium binary without bundling a browser download. |
 | `typescript` (dev) | Type checking (`bun run typecheck`) | Static verification of the schema, renderer, and CLI types. |
 | `@types/bun` (dev) | Bun runtime types | Types for `Bun.build`, `Bun.serve`, and `bun:test`. |

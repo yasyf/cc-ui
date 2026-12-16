@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, extname, join, resolve, sep } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { buildMermaidRendererScript, resolveMermaidBundlePath } from "./mermaid.ts";
 import type { PageDoc, RowsMap } from "./types.ts";
 import { validatePageDoc } from "./validate.ts";
 
@@ -68,6 +69,7 @@ export interface WidthAudit {
   innerWidth: number;
   faults: string[];
   outPath?: string;
+  tabPaths?: string[];
 }
 
 export interface ShotOptions {
@@ -79,6 +81,7 @@ export interface ShotOptions {
   out?: string;
   bundlePath?: string;
   baseDir?: string;
+  assetsRoot?: string;
   browser?: Browser;
   validate?: boolean;
 }
@@ -105,7 +108,8 @@ main{padding:20px;max-width:1280px;margin:0 auto}
 </head>
 <body>
 <main><cc-page id="page"></cc-page></main>
-<script type="module" src="/cc-page.js"></script>
+<script>${buildMermaidRendererScript("/__cc_ui__/mermaid.min.js")}</script>
+<script type="module" src="/__cc_ui__/cc-page.js"></script>
 </body>
 </html>`;
 
@@ -117,16 +121,13 @@ export async function launchChromium(): Promise<Browser> {
   });
 }
 
-function serveLocalAsset(req: Request, rootDir: string, pathname: string): Response | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(pathname).replace(/^\/+/, "");
-  } catch {
-    return null;
-  }
-  if (!decoded) return null;
-  const target = resolve(rootDir, decoded);
-  if (target !== rootDir && !target.startsWith(`${rootDir}${sep}`)) return null;
+function isWithinRoot(target: string, rootDir: string): boolean {
+  if (target === rootDir) return true;
+  const prefix = rootDir === sep ? sep : `${rootDir}${sep}`;
+  return target.startsWith(prefix);
+}
+
+function serveFile(req: Request, target: string): Response | null {
   if (!existsSync(target)) return null;
   const stat = statSync(target);
   if (!stat.isFile()) return null;
@@ -170,22 +171,73 @@ function serveLocalAsset(req: Request, rootDir: string, pathname: string): Respo
   });
 }
 
-export function startAssetServer(bundlePath: string, baseDir?: string): { url: string; stop: () => void } {
+function serveLocalAsset(req: Request, rootDir: string, pathname: string): Response | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname).replace(/^\/+/, "");
+  } catch {
+    return null;
+  }
+  if (!decoded) return null;
+  const target = resolve(rootDir, decoded);
+  if (!isWithinRoot(target, rootDir)) return null;
+  return serveFile(req, target);
+}
+
+function serveAbsoluteAsset(req: Request, rootDir: string, pathname: string): Response | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  if (!decoded || decoded === "/") return null;
+  const target = resolve(decoded);
+  if (!isWithinRoot(target, rootDir)) return null;
+  return serveFile(req, target);
+}
+
+export function startAssetServer(
+  bundlePath: string,
+  baseDir?: string,
+  assetsRoot?: string,
+): { url: string; stop: () => void } {
   const bundleJs = readFileSync(bundlePath, "utf8");
+  const mermaidPath = resolveMermaidBundlePath();
   const resolvedBase = baseDir ? resolve(baseDir) : null;
+  const resolvedAssets = assetsRoot ? resolve(assetsRoot) : null;
+  let entryPath = "/";
+  if (resolvedAssets && resolvedBase && isWithinRoot(resolvedBase, resolvedAssets) && resolvedBase !== resolvedAssets) {
+    const rel = relative(resolvedAssets, resolvedBase)
+      .split(sep)
+      .filter(Boolean)
+      .map(encodeURIComponent)
+      .join("/");
+    if (rel) entryPath = `/${rel}/`;
+  }
+  const entryIndex = `${entryPath}index.html`;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;
-      if (path === "/" || path === "/index.html") {
+      if (path === "/" || path === "/index.html" || path === entryPath || path === entryIndex) {
         return new Response(HOST_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
       }
-      if (path === "/cc-page.js") {
+      if (path === "/cc-page.js" || path === "/__cc_ui__/cc-page.js") {
         return new Response(bundleJs, { headers: { "content-type": "text/javascript; charset=utf-8" } });
+      }
+      if (path === "/__cc_ui__/mermaid.min.js") {
+        return new Response(Bun.file(mermaidPath), { headers: { "content-type": "text/javascript; charset=utf-8" } });
       }
       if (path === "/favicon.ico") {
         return new Response(null, { status: 204 });
+      }
+      if (resolvedAssets) {
+        const abs = serveAbsoluteAsset(req, resolvedAssets, path);
+        if (abs) return abs;
+        const rel = serveLocalAsset(req, resolvedAssets, path);
+        if (rel) return rel;
       }
       if (resolvedBase) {
         const asset = serveLocalAsset(req, resolvedBase, path);
@@ -194,7 +246,7 @@ export function startAssetServer(bundlePath: string, baseDir?: string): { url: s
       return new Response("Not Found", { status: 404 });
     },
   });
-  return { url: `http://127.0.0.1:${server.port}/`, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}${entryPath}`, stop: () => server.stop(true) };
 }
 
 export async function auditRenderedPage(page: Page, width: number, runtimeErrors: string[]): Promise<WidthAudit> {
@@ -271,6 +323,58 @@ function outputPathFor(out: string | undefined, widths: number[], width: number)
   return join(dir, `${label}-${width}.png`);
 }
 
+function slugPart(raw: string, fallback: string): string {
+  const s = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return s || fallback;
+}
+
+function tabOutputPathFor(baseOutPath: string, groupName: string, tabLabel: string, idx: number): string {
+  const stem = baseOutPath.replace(/\.png$/i, "");
+  return `${stem}--tab-${slugPart(groupName, "group")}-${slugPart(tabLabel, `tab-${idx + 1}`)}.png`;
+}
+
+async function waitForPageSettled(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const el = document.querySelector<HTMLElement>("cc-page");
+    if (!el || el.dataset.ccState !== "ready" || !el.shadowRoot) return false;
+    const frames = Array.from(el.shadowRoot.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"));
+    if (!frames.every((f) => f.dataset.kitState === "ready" || f.dataset.kitState === "failed")) return false;
+    const arches = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+    if (!arches.every((a) => a.getBoundingClientRect().width === 0 || a.dataset.archState === "ready")) return false;
+    const visuals = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-visual-state]"));
+    if (!visuals.every((v) => v.getBoundingClientRect().width === 0 || v.dataset.ccVisualState === "ready")) return false;
+    const videos = Array.from(el.shadowRoot.querySelectorAll<HTMLVideoElement>("video[data-cc-auto-poster]"));
+    if (!videos.every((v) => v.getBoundingClientRect().width === 0 || (v.readyState >= 2 && !v.seeking) || v.error != null)) {
+      return false;
+    }
+    return true;
+  });
+  await page.evaluate(() => document.fonts.ready);
+  await Promise.all(
+    page.frames().map((f) =>
+      f.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))),
+    ),
+  );
+}
+
+async function waitForImagesLoaded(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const root = document.querySelector<HTMLElement>("cc-page")?.shadowRoot;
+    if (!root) return true;
+    const imgs = Array.from(root.querySelectorAll<HTMLImageElement>("img"));
+    return imgs.every((img) => img.getBoundingClientRect().width === 0 || img.complete);
+  });
+  await Promise.all(
+    page.frames().map((f) =>
+      f.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))),
+    ),
+  );
+}
+
 export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
   const widths = options.widths?.length ? options.widths : [1280, 390];
   const scale = options.scale ?? 2;
@@ -284,7 +388,7 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
     }
   }
 
-  const assetServer = startAssetServer(bundlePath, options.baseDir);
+  const assetServer = startAssetServer(bundlePath, options.baseDir, options.assetsRoot);
   const ownedBrowser = !options.browser;
   const browser = options.browser ?? (await launchChromium());
   const audits: WidthAudit[] = [];
@@ -307,11 +411,16 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
       await page.evaluate(
         ({ doc, rows, now }) => {
+          const w = window as unknown as {
+            __ccVisualRenderer?: (host: HTMLElement, kind: string, source: string) => Promise<boolean> | boolean;
+          };
           const el = document.querySelector("cc-page") as HTMLElement & {
             doc: unknown;
             rows: unknown;
             now: number | null;
+            visualRenderer: unknown;
           };
+          if (w.__ccVisualRenderer) el.visualRenderer = w.__ccVisualRenderer;
           if (now != null) el.now = now;
           el.rows = rows;
           el.doc = doc;
@@ -319,15 +428,7 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
         { doc: options.doc, rows: options.rows ?? {}, now: options.now ?? null },
       );
 
-      await page.waitForFunction(() => {
-        const el = document.querySelector<HTMLElement>("cc-page");
-        if (!el || el.dataset.ccState !== "ready" || !el.shadowRoot) return false;
-        const frames = Array.from(el.shadowRoot.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"));
-        if (!frames.every((f) => f.dataset.kitState === "ready" || f.dataset.kitState === "failed")) return false;
-        const arches = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
-        return arches.every((a) => a.getBoundingClientRect().width === 0 || a.dataset.archState === "ready");
-      });
-      await page.evaluate(() => document.fonts.ready);
+      await waitForPageSettled(page);
 
       const audit = await auditRenderedPage(page, width, runtimeErrors);
       const outPath = outputPathFor(options.out, widths, width);
@@ -335,14 +436,74 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
         if (audit.height > viewportHeight) {
           await page.setViewportSize({ width, height: Math.min(16384, audit.height) });
         }
-        await Promise.all(
-          page.frames().map((f) =>
-            f.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))),
-          ),
-        );
+        await waitForImagesLoaded(page);
         await page.screenshot({ path: outPath, fullPage: true });
         audit.outPath = outPath;
       }
+
+      const tabGroups = await page.evaluate(() => {
+        const root = document.querySelector("cc-page")?.shadowRoot;
+        if (!root) return [];
+        return Array.from(root.querySelectorAll<HTMLElement>("[data-cc-group-key]")).map((sec) => {
+          const groupKey = sec.dataset.ccGroupKey ?? "";
+          const groupName = sec.querySelector<HTMLElement>(".cc-tabs-head .cc-block-title")?.textContent?.trim() || groupKey;
+          const tabs = Array.from(sec.querySelectorAll<HTMLButtonElement>(':scope > .cc-tabs-head button[data-cc-tab]')).map(
+            (btn) => ({
+              idx: Number(btn.dataset.index ?? "0"),
+              label: btn.textContent?.trim() || `tab-${Number(btn.dataset.index ?? "0") + 1}`,
+            }),
+          );
+          return { groupKey, groupName, tabs };
+        });
+      });
+
+      const tabPaths: string[] = [];
+      for (const group of tabGroups) {
+        if (group.tabs.length <= 1) continue;
+        for (const tab of group.tabs) {
+          if (tab.idx === 0) continue;
+          const errStart = runtimeErrors.length;
+          await page.evaluate(
+            ({ groupKey, idx }) => {
+              const root = document.querySelector("cc-page")?.shadowRoot;
+              const btn = root?.querySelector<HTMLButtonElement>(
+                `button[data-cc-tab="${CSS.escape(groupKey)}"][data-index="${idx}"]`,
+              );
+              btn?.click();
+            },
+            { groupKey: group.groupKey, idx: tab.idx },
+          );
+          await waitForPageSettled(page);
+          const tabAudit = await auditRenderedPage(page, width, runtimeErrors.slice(errStart));
+          for (const fault of tabAudit.faults) {
+            audit.faults.push(`[tab ${group.groupName} / ${tab.label}] ${fault}`);
+          }
+          if (tabAudit.overflow) {
+            audit.overflow = true;
+            audit.scrollWidth = Math.max(audit.scrollWidth, tabAudit.scrollWidth);
+          }
+          if (outPath) {
+            await page.setViewportSize({ width, height: Math.min(16384, Math.max(viewportHeight, tabAudit.height)) });
+            await waitForImagesLoaded(page);
+            const tabOut = tabOutputPathFor(outPath, group.groupName, tab.label, tab.idx);
+            await page.screenshot({ path: tabOut, fullPage: true });
+            tabPaths.push(tabOut);
+          }
+        }
+        await page.evaluate(
+          ({ groupKey }) => {
+            const root = document.querySelector("cc-page")?.shadowRoot;
+            const btn = root?.querySelector<HTMLButtonElement>(
+              `button[data-cc-tab="${CSS.escape(groupKey)}"][data-index="0"]`,
+            );
+            btn?.click();
+          },
+          { groupKey: group.groupKey },
+        );
+        await waitForPageSettled(page);
+      }
+      if (tabPaths.length) audit.tabPaths = tabPaths;
+
       audits.push(audit);
       await context.close();
     }

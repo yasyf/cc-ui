@@ -43,9 +43,8 @@ const CSS = String.raw`
 .smap.focused > .smap-bar .smap-crumbs, .smap.leveled > .smap-bar .smap-crumbs { display: flex; }
 .smap-crumbs button { background: none; border: 0; padding: 0; cursor: pointer; color: var(--wb-marker); font-weight: 600; }
 .smap-crumbs b { color: var(--wb-ink); font-weight: 650; }
-.smap-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; flex: 1 1 220px; min-width: 0; padding: 2px 0; }
-.smap-chips::-webkit-scrollbar { display: none; }
-.smap-chip { border: 1.5px solid var(--wb-line); background: transparent; border-radius: 999px; padding: 4px 12px; white-space: nowrap; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--wb-ink-2); }
+.smap-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 220px; min-width: 0; padding: 2px 0; }
+.smap-chip { border: 1.5px solid var(--wb-line); background: transparent; border-radius: 999px; padding: 4px 12px; max-width: 100%; white-space: normal; text-align: left; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--wb-ink-2); }
 .smap-chip:hover { border-color: var(--wb-ink-3); color: var(--wb-ink); }
 .smap-chip[aria-pressed="true"] { background: var(--wb-ink); color: var(--wb-paper); border-color: var(--wb-ink); }
 .smap-chip.ok::before, .smap-chip.fail::before, .smap-chip.wait::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-red); margin-right: 7px; vertical-align: 1px; }
@@ -584,9 +583,10 @@ function tracks(routes) {
   }
 }
 
-function placer(hard) {
+function placer(hard, band = null) {
   const taken = hard.map((r) => ({ ...r }));
   const leads = [];
+  const outX = (r) => (band ? Math.max(0, band.x0 - r.x) + Math.max(0, r.x + r.w - band.x1) : 0);
   const through = (r, [[x1, y1], [x2, y2]]) => {
     const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 3);
     for (let i = 0; i <= n; i++) {
@@ -620,20 +620,39 @@ function placer(hard) {
     }
     return false;
   };
-  const spiral = (size, mx, my, soft, strict, reach, lead) => {
+  const spiral = (size, mx, my, soft, strict, reach, lead, own) => {
+    let best = null;
     for (let rad = 30; rad <= (reach || 520); rad += 14) {
-      let best = null;
+      let ring = null;
       for (let k = 0; k < 24; k++) {
         const a = (k / 24) * Math.PI * 2;
         const r = { x: mx + Math.cos(a) * rad - size.w / 2, y: my + Math.sin(a) * rad - size.h / 2, w: size.w, h: size.h };
         if (!free(r)) continue;
         const cost = soft.filter((p) => crosses(p, r)).length;
-        if (strict && ((strict === "clear" && cost) || !lead(r))) continue;
-        if (!best || cost < best.cost) best = { r, cost };
+        const l = lead ? lead(r) : null;
+        if (strict && ((strict === "clear" && cost) || !l)) continue;
+        const lc = l
+          ? soft.filter(
+              (p) =>
+                p !== own &&
+                crosses(p, {
+                  x: Math.min(l[0][0], l[1][0]),
+                  y: Math.min(l[0][1], l[1][1]),
+                  w: Math.max(1, Math.abs(l[1][0] - l[0][0])),
+                  h: Math.max(1, Math.abs(l[1][1] - l[0][1])),
+                }),
+            ).length
+          : 0;
+        const ox = outX(r);
+        const score = cost * 4000 + ox * 8 + lc * 14 + rad * 0.4;
+        if (!ring || score < ring.score) ring = { r, cost, ox, lc, score };
       }
-      if (best) return best.r;
+      if (ring) {
+        if (!best || ring.score < best.score) best = ring;
+        if (!ring.cost && !ring.ox && !ring.lc) return ring.r;
+      }
     }
-    return null;
+    return best ? best.r : null;
   };
   const near = (size, pts, soft, strict) => {
     const segs = [];
@@ -652,22 +671,25 @@ function placer(hard) {
             const r = { x, y, w: size.w, h: size.h };
             if (!free(r)) continue;
             const n = soft.filter((s) => crosses(s, r)).length;
-            const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 40;
-            if (!best || cost < best.cost) best = { r, cost, n };
+            const ox = outX(r);
+            const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 4000 + ox * 8;
+            if (!best || cost < best.cost) best = { r, cost, n, ox };
           }
         }
       }
     });
-    if (best && !best.n) { taken.push(best.r); return { r: best.r, leader: null }; }
+    if (best && !best.n && !best.ox) { taken.push(best.r); return { r: best.r, leader: null }; }
     const [p, q] = segs[0] || [pts[0], pts[pts.length - 1]];
     const mx = (p[0] + q[0]) / 2;
     const my = (p[1] + q[1]) / 2;
     const first = strict ? (r) => toward(r, p, q) : (r) => tie(r, mx, my);
     const along = (r) => segs.flatMap(([a, b]) => [0.5, 0.3, 0.7, 0.15, 0.85].map((t) => tie(r, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))).find((l) => !cuts(l)) || null;
     const lead = (r) => { const l = first(r); return cuts(l) ? along(r) : l; };
-    const clear = spiral(size, mx, my, soft, "clear", 120, lead);
-    if (best && !clear) { taken.push(best.r); return { r: best.r, leader: null }; }
-    const r = clear || spiral(size, mx, my, soft, "tied", 520, lead) || spiral(size, mx, my, soft);
+    const clear = spiral(size, mx, my, soft, "clear", band ? 220 : 140, lead, pts);
+    if (best && !best.n && (!clear || outX(clear) >= best.ox)) { taken.push(best.r); return { r: best.r, leader: null }; }
+    const wide = clear || spiral(size, mx, my, soft, "clear", 520, lead, pts);
+    if (best && !wide) { taken.push(best.r); return { r: best.r, leader: null }; }
+    const r = wide || spiral(size, mx, my, soft, "tied", 520, lead, pts) || spiral(size, mx, my, soft, null, 520, null, pts);
     if (!r) return null;
     const leader = lead(r);
     taken.push(r);
@@ -686,18 +708,19 @@ function placer(hard) {
       const r = { x, y, w: size.w, h: size.h };
       if (!free(r)) return;
       const n = cut(r);
-      const cost = i + n * 400 + outside(r) * 0.6;
-      if (!best || cost < best.cost) best = { r, cost, n };
+      const ox = outX(r);
+      const cost = i + n * 4000 + outside(r) * 0.6 + ox * 8;
+      if (!best || cost < best.cost) best = { r, cost, n, ox };
     });
-    if (best && best.n) {
+    if (best && (best.n || best.ox)) {
       const cx = bx.x + bx.w / 2;
       const cy = bx.y + bx.h / 2;
       for (const loose of [false, true]) {
-        for (let rad = 30; rad <= 260 && best.n; rad += 14) {
+        for (let rad = 30; rad <= 260 && (best.n || (best.ox && !loose)); rad += 14) {
           for (let k = 0; k < 24; k++) {
             const a = (k / 24) * Math.PI * 2;
             const r = { x: cx + Math.cos(a) * rad - size.w / 2, y: cy + Math.sin(a) * rad - size.h / 2, w: size.w, h: size.h };
-            if (free(r) && !cut(r) && (loose || !outside(r))) { best = { r, n: 0 }; break; }
+            if (free(r) && !cut(r) && (!band || !outX(r) || (loose && best.n)) && (loose || !outside(r))) { best = { r, n: 0, ox: outX(r) }; break; }
           }
         }
       }
@@ -1238,7 +1261,7 @@ class Board {
     const thesis = compact ? [] : wrap(B.thesis, Math.max(width, 300), this.ty.thesis);
     const thesisTop = this.L.margin;
     const thesisBottom = thesisTop + thesis.length * this.ty.thesis.lh;
-    const topY = thesisBottom + (compact ? 14 : tall && showLanes ? 64 : 50);
+    const topY = thesisBottom + (compact ? 14 : tall && showLanes ? 64 : 62);
     const rowY = [];
     let y = topY;
     for (let j = 0; j < ny; j++) { rowY[j] = y; y += rowH[j] + (j < ny - 1 ? rgap[j] : 0); }
@@ -1278,7 +1301,8 @@ class Board {
       if (parts.length) frames.push({ f, rect: union(parts) });
     }
     frames.sort((a, b) => (a.f.scope === "machine" ? 0 : 1) - (b.f.scope === "machine" ? 0 : 1));
-    const fixed = [...B.blocks.map((b) => grow(box[b.id], b.critical && !compact ? 14 : 2)),...B.blocks.map((b) => this.marksZone(b.id, box[b.id])).filter(Boolean), { x: left, y: thesisTop, w: width, h: thesisBottom - thesisTop + 8 }];
+    const thesisW = thesis.length ? Math.max(...thesis.map((ln) => measure(ln, this.ty.thesis))) + 6 : 0;
+    const fixed = [...B.blocks.map((b) => grow(box[b.id], b.critical && !compact ? 14 : 2)), ...B.blocks.map((b) => this.marksZone(b.id, box[b.id])).filter(Boolean), ...(thesisW ? [{ x: left, y: thesisTop, w: thesisW, h: thesisBottom - thesisTop + 8 }] : [])];
     const busy = [...fixed];
     for (const fr of frames) {
       const w = measure(fr.f.label, this.ty.frame) + 10;
@@ -1312,7 +1336,8 @@ class Board {
     }
     const all = [...Object.values(box), ...frames.flatMap((fr) => (fr.label ? [fr.rect, fr.label] : [fr.rect])), ...(thesis.length ? [{ x: left, y: thesisTop, w: Math.max(width, ...thesis.map((ln) => measure(ln, this.ty.thesis) + 6)), h: thesisBottom - thesisTop }] : [])];
     const ext = union(all);
-    const vg = [colX[0] - 40, ...colX.slice(0, -1).map((cx, i) => cx + colW[i] + gut[i] / 2), right + 40];
+    const sidePad = this.st.stack && nx === 1 ? 22 : 40;
+    const vg = [colX[0] - sidePad, ...colX.slice(0, -1).map((cx, i) => cx + colW[i] + gut[i] / 2), right + sidePad];
     const hg = [topY - 26, ...rowY.slice(0, -1).map((ry, j) => ry + rowH[j] + rgap[j] / 2), bottom + 40];
     return { box, text, frames, lanes, thesis: { x: left, y: thesisTop, lines: thesis, w: width }, vg, hg, ext, colX, colW, rowY, rowH, gx, gy, col, fixed };
   }
@@ -1937,9 +1962,16 @@ class Board {
     this.placed.push(cap.r);
   }
 
+  stackBand() {
+    if (!this.st.stack || !this.G?.colX?.length) return null;
+    const x0 = this.G.colX[0] - 26;
+    const x1 = this.G.colX[0] + Math.max(this.G.colW[0] + 188, 344);
+    return { x0, x1 };
+  }
+
   drawLinks() {
     const B = this.B;
-    const place = placer(this.obstacles());
+    const place = placer(this.obstacles(), this.stackBand());
     this.place = place;
     this.placed = [];
     const edges = this.G.frames.map(({ rect: f }) => [[f.x, f.y], [f.x + f.w, f.y], [f.x + f.w, f.y + f.h], [f.x, f.y + f.h], [f.x, f.y]]);
@@ -1965,7 +1997,6 @@ class Board {
     soft.push(...Object.values(this.railPts), ...Object.values(this.loosePts));
     this.bars = {};
     if (!this.o.compact) B.spine.steps.forEach((s, i) => { if (s.waitsFor) this.bars[i] = this.waitBar(i, s.waitsFor); });
-    this.drawCallouts();
     const order = B.links.map((l, i) => i).sort((a, b) => (this.SM.on[b] ? 1 : 0) - (this.SM.on[a] ? 1 : 0) || (this.rec.has(a) ? 1 : 0) - (this.rec.has(b) ? 1 : 0) || a - b);
     for (const i of order) {
       const l = B.links[i];
@@ -2010,6 +2041,7 @@ class Board {
       this.drawLoose(g, s, B.spine.steps, "marker", false, this.T.step, n, this.el("g", { class: "step", "data-step": n }, this.layers.spineRing), place, soft);
       this.wireStep(g, n, null);
     }
+    this.drawCallouts();
   }
 
   wireStep(g, n, p) {
@@ -2145,9 +2177,27 @@ class Board {
     if (!p) return;
     const hard = [...this.obstacles(), ...this.svg.querySelectorAll(".overview .note")].map((x) => (x instanceof Element ? this.boxOf(x) : x));
     for (const e of this.labEls || []) if (!e.g.classList.contains("gone")) hard.push(this.boxOf(e.g));
-    const place = placer(hard);
+    const place = placer(hard, this.stackBand());
+    const linkDirs = {};
+    p.steps.forEach((s) => {
+      if (s.from !== s.to) {
+        const li = this.linkFor(s.from, s.to);
+        if (li >= 0) {
+          const d = this.B.links[li].from === s.from ? "f" : "r";
+          (linkDirs[li] = linkDirs[li] || new Set()).add(d);
+        }
+      }
+    });
     const onLink = {};
-    p.steps.forEach((s, i) => { if (s.from !== s.to) { const li = this.linkFor(s.from, s.to); if (li >= 0) (onLink[li] = onLink[li] || []).push(i); } });
+    p.steps.forEach((s, i) => {
+      if (s.from !== s.to) {
+        const li = this.linkFor(s.from, s.to);
+        if (li >= 0) {
+          const dirKey = linkDirs[li].size > 1 ? `${li}:${this.B.links[li].from === s.from ? "f" : "r"}` : String(li);
+          (onLink[dirKey] = onLink[dirKey] || []).push(i);
+        }
+      }
+    });
     const lines = this.routes.filter(Boolean).map((r) => r.pts);
     const loose = p.steps.map((s) => (s.from !== s.to && this.linkFor(s.from, s.to) < 0 ? this.loose(s.from, s.to, p.steps).pts : null));
     const tags = [];
@@ -2164,17 +2214,20 @@ class Board {
         tags.push(lab);
       } else {
         const base = this.routes[li].pts;
-        const pts = this.B.links[li].from === s.from ? base : [...base].reverse();
+        const forward = this.B.links[li].from === s.from;
+        const bi = linkDirs[li].size > 1;
+        const pts = forward ? base : bi ? offsetLine([...base].reverse(), -11) : [...base].reverse();
+        const dirKey = bi ? `${li}:${forward ? "f" : "r"}` : String(li);
         const hl = this.el("g", { class: "hl" }, g);
         this.R("k-hl", this.rc.path(this.arrowPath(pts), this.O({ strokeWidth: 12, roughness: 0.5 })), hl);
         const cls = tone === "red" ? "k-red" : tone === "ink2" ? "k-ink2" : "k-marker";
         this.drawArrow(g, pts, 2.8, s.risk ? [11, 8] : null, "fill", cls, cls.replace("k-", "fh-"));
         if (s.stop) { const m = pts.length > 2 ? pts[Math.floor(pts.length / 2)] : [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2]; this.octagon(g, m[0], m[1]); }
-        if (!done.has(li)) {
-          done.add(li);
-          const rows = onLink[li].map((n) => { const x = p.steps[n]; return { n, text: x.say, tone: x.risk ? "red" : x.stop ? "ink2" : "marker" }; });
+        if (!done.has(dirKey)) {
+          done.add(dirKey);
+          const rows = onLink[dirKey].map((n) => { const x = p.steps[n]; return { n, text: x.say, tone: x.risk ? "red" : x.stop ? "ink2" : "marker" }; });
           const size = this.rowsOf(rows, this.T.step);
-          const spot = place(size, base, lines, true);
+          const spot = place(size, pts, lines, true);
           if (spot) {
             const lab = this.el("g", { class: "step", "data-step": i }, layer);
             this.leader(lab, spot, "k-marker");
@@ -2946,8 +2999,9 @@ class Board {
     const h = r.height / k;
     if (sb && (sb.w + m * 2 > w || sb.h + m * 2 > h)) return this.fitAspect(grow(sb, m));
     const at = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : clamp(v, lo, hi));
+    const tallX = box.w <= w ? box.x + box.w / 2 - w / 2 : at(box.x + box.w / 2 - w / 2, core.x + core.w - w, core.x);
     return {
-      x: tall && !sb ? span.x + span.w / 2 - w / 2 : at(sb ? sb.x + sb.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
+      x: tall && !sb ? tallX : at(sb ? sb.x + sb.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
       y: at(sb ? sb.y + sb.h / 2 - h / 2 : box.y, box.y, box.y + box.h - h),
       w,
       h,
