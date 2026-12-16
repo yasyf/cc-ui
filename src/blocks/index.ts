@@ -15,18 +15,21 @@ import {
 } from "./narrative.ts";
 import { renderTasksBlock } from "./tasks.ts";
 import {
+  hasInlinePrFields,
   hostCardSlot,
   renderCardsBlock,
   renderChangeBlock,
   renderLiveBlock,
   renderPathBlock,
   renderProgressBlock,
+  type ArchMountSlot,
   type HostedCardSlot,
+  type VisualMountSlot,
 } from "./queue.ts";
 import { renderDiffBlock, renderRunBlock, renderTimelineBlock } from "./activity.ts";
 import { renderImageBlock, renderVideoBlock } from "./media.ts";
 
-export type { HostedCardSlot };
+export type { ArchMountSlot, HostedCardSlot, VisualMountSlot };
 
 export interface LoadedRunSteps {
   status: "loading" | "loaded" | "error";
@@ -36,17 +39,13 @@ export interface LoadedRunSteps {
   refreshing?: boolean;
 }
 
-export interface ArchMountSlot {
-  key: string;
-  doc: ArchDoc;
-}
-
 export interface RenderState {
   rows: RowsMap;
   now: number;
   storySteps: Map<string, number>;
   groupTabs: Map<string, number>;
   archMounts: ArchMountSlot[];
+  visualMounts?: VisualMountSlot[];
   runSteps: Map<string, LoadedRunSteps>;
   hasStepsLoader: boolean;
   hostedCards: HostedCardSlot[] | null;
@@ -155,11 +154,21 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
       return renderStatusBlock(block);
     case "change": {
       const prs = scoped.prs ?? [];
+      const ref =
+        block.change ??
+        block.key ??
+        (block.repo && block.number != null ? `${block.repo.split("/").pop()}#${block.number}` : undefined);
       const fallbackPr =
-        state.hostedCards && !prs.some((p) => p.id === block.change || p.key === block.change)
-          ? findPr(state.rows, block.change)
+        state.hostedCards && ref && !prs.some((p) => p.id === ref || p.key === ref)
+          ? findPr(state.rows, ref)
           : undefined;
-      return renderChangeBlock(block, `${key}:${index}`, fallbackPr ? [...prs, fallbackPr] : prs, state.hostedCards);
+      return renderChangeBlock(
+        block,
+        `${key}:${index}`,
+        fallbackPr ? [...prs, fallbackPr] : prs,
+        state.hostedCards,
+        { archMounts: state.archMounts, visualMounts: state.visualMounts },
+      );
     }
     case "video":
       return renderVideoBlock(block, `${key}:${index}`);
@@ -171,6 +180,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
         return `<figure class="cc-visual">${mountArchSlot(state, `${key}:${index}`, block.arch)}${cap}</figure>`;
       }
       const format = block.format ?? "mermaid";
+      state.visualMounts?.push({ key, format, source: block.source ?? "" });
       return `<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(block.source ?? "", format)}${cap}</figure>`;
     }
     case "chart": {
@@ -188,7 +198,15 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
       return renderTasksBlock(block, list, state.now);
     }
     case "cards":
-      return renderCardsBlock(block, `${key}:${index}`, scoped.decisions ?? [], scoped.prs ?? [], scoped.items ?? [], state.hostedCards);
+      return renderCardsBlock(
+        block,
+        `${key}:${index}`,
+        scoped.decisions ?? [],
+        scoped.prs ?? [],
+        scoped.items ?? [],
+        state.hostedCards,
+        { archMounts: state.archMounts, visualMounts: state.visualMounts },
+      );
     case "live":
       return renderLiveBlock(block, scoped.items ?? []);
     case "progress":
@@ -219,7 +237,8 @@ function renderCard(block: Block, key: string, index: number, state: RenderState
     return `<section class="cc-block kind-${kind} cc-hosted-card" data-key="${esc(key)}" data-cc-block="${kind}">${inner}</section>`;
   }
   const hasIntro = block.text && block.kind !== "text" && block.kind !== "status" && !block.fold;
-  const heading = !bare && block.title ? `<h2 class="cc-block-title">${esc(block.title)}</h2>` : "";
+  const suppressTitle = block.kind === "change" && hasInlinePrFields(block);
+  const heading = !bare && !suppressTitle && block.title ? `<h2 class="cc-block-title">${esc(block.title)}</h2>` : "";
   const intro = !bare && hasIntro ? `<p class="cc-block-intro">${inline(block.text!)}</p>` : "";
   const content = `${heading}${intro}${inner}`;
   if (bare) return `<div class="cc-tab-inner" data-key="${esc(key)}" data-cc-block="${kind}">${content}</div>`;

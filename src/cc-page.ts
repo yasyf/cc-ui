@@ -23,6 +23,7 @@ import {
   type HostedCardSlot,
   type LoadedRunSteps,
   type RenderState,
+  type VisualMountSlot,
 } from "./blocks/index.ts";
 
 interface ArchMountEntry {
@@ -251,12 +252,14 @@ export class CcPage extends HTMLElement {
     this.dataset.ccState = "drawing";
     const hostedCards: HostedCardSlot[] | null = this.#cardRenderer ? [] : null;
     const archMounts: ArchMountSlot[] = [];
+    const visualMounts: VisualMountSlot[] = [];
     const state: RenderState = {
       rows: this.#rows,
       now: this.#now ?? Date.now(),
       storySteps: this.#storySteps,
       groupTabs: this.#groupTabs,
       archMounts,
+      visualMounts,
       runSteps: this.#runSteps,
       hasStepsLoader: this.#loadSteps !== null,
       hostedCards,
@@ -267,7 +270,7 @@ export class CcPage extends HTMLElement {
     this.#syncCardHosts(hostedCards);
     this.#syncArchMounts(archMounts);
     this.#syncCustomFrames();
-    if (this.#visualRenderer) this.#applyVisualRenderer();
+    if (this.#visualRenderer) this.#applyVisualRenderer(visualMounts);
     this.dataset.ccState = "ready";
   }
 
@@ -344,15 +347,12 @@ export class CcPage extends HTMLElement {
     }
   }
 
-  #applyVisualRenderer(): void {
+  #applyVisualRenderer(slots: VisualMountSlot[]): void {
     const renderer = this.#visualRenderer;
-    if (!renderer || !this.#doc) return;
-    for (let i = 0; i < this.#doc.blocks.length; i++) {
-      const b = this.#doc.blocks[i]!;
-      if (b.kind !== "diagram" || b.arch) continue;
-      const key = blockKeyOf(b, i);
+    if (!renderer) return;
+    for (const { key, format, source } of slots) {
       const fig = this.#root.querySelector<HTMLElement>(`[data-cc-visual-key="${CSS.escape(key)}"]`);
-      if (fig) void renderer(fig, b.format ?? "mermaid", b.source ?? "");
+      if (fig) void renderer(fig, format, source);
     }
   }
 

@@ -64,6 +64,29 @@ export function validatePageDoc(doc: unknown): ValidationResult {
         errors.push(`/blocks/${i}/after/src unsafe or invalid media source`);
       }
     }
+    if (b.kind === "change") {
+      if (b.media?.length) {
+        for (let mi = 0; mi < b.media.length; mi++) {
+          const m = b.media[mi]!;
+          if (!safeMediaSrc(m.src)) {
+            errors.push(`/blocks/${i}/media/${mi}/src unsafe or invalid media source`);
+          }
+          if (m.kind === "video" && m.poster && !safeMediaSrc(m.poster)) {
+            errors.push(`/blocks/${i}/media/${mi}/poster unsafe or invalid media source`);
+          }
+        }
+      }
+      if (b.diagrams?.length) {
+        for (let di = 0; di < b.diagrams.length; di++) {
+          const d = b.diagrams[di]!;
+          if (d.arch) {
+            for (const problem of validateArch(d.arch)) {
+              errors.push(`/blocks/${i}/diagrams/${di}/arch ${problem}`);
+            }
+          }
+        }
+      }
+    }
   }
   return { valid: errors.length === 0, errors };
 }
