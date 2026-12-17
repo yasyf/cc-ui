@@ -643,7 +643,10 @@ function placer(hard, band = null, tight = false, single = false) {
     return false;
   };
   const spiral = (size, mx, my, soft, strict, reach, lead, own) => {
+    const yLo = own?.length ? Math.min(...own.map((p) => p[1])) : my;
+    const yHi = own?.length ? Math.max(...own.map((p) => p[1])) : my;
     const scoreOf = (r, dist) => {
+      if (single && strict && own?.length && (r.y + r.h / 2 < yLo - 120 || r.y + r.h / 2 > yHi + 120)) return null;
       if (!free(r)) return null;
       const cost = soft.filter((p) => crosses(p, r)).length;
       const l = lead ? lead(r) : null;
@@ -652,7 +655,8 @@ function placer(hard, band = null, tight = false, single = false) {
         ? soft.filter((p) => p !== own && crosses(p, { x: Math.min(l[0][0], l[1][0]), y: Math.min(l[0][1], l[1][1]), w: Math.max(1, Math.abs(l[1][0] - l[0][0])), h: Math.max(1, Math.abs(l[1][1] - l[0][1])) })).length
         : 0;
       const ox = outX(r);
-      return { r, cost, ox, lc, score: cost * 4000 + oxCost(ox) + lc * 14 + dist * 0.4 };
+      const d = single && l ? Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]) : dist;
+      return { r, cost, ox, lc, score: cost * 4000 + oxCost(ox) + lc * 14 + d * 0.4 };
     };
     let best = null;
     for (let rad = 30; rad <= (reach || 520); rad += 14) {
@@ -674,9 +678,7 @@ function placer(hard, band = null, tight = false, single = false) {
       const add = (x) => { const v = clamp(x, lo, hi); if (!xs.some((u) => Math.abs(u - v) < 4)) xs.push(v); };
       for (const x of [mx - size.w / 2, mx - size.w - 5, mx + 5, lo, hi]) add(x);
       for (let x = lo + 20; x < hi; x += 24) add(x);
-      const lim = reach || 520;
-      const yLo = own?.length ? Math.min(...own.map((p) => p[1])) : my;
-      const yHi = own?.length ? Math.max(...own.map((p) => p[1])) : my;
+      const lim = single && own?.length ? 120 : reach || 520;
       for (const o of taken) {
         for (const y of [o.y + o.h + 0.5, o.y - size.h - 0.5]) {
           const cy = y + size.h / 2;
@@ -690,7 +692,8 @@ function placer(hard, band = null, tight = false, single = false) {
     }
     return best ? best.r : null;
   };
-  const near = (size, pts, soft, strict) => {
+  const near = (size, pts, soft, strict, dry = false, minY = null, active = null) => {
+    const keep = (r, leader = null) => { if (!dry) { taken.push(r); if (leader) leads.push(leader); } return { r, leader }; };
     const segs = [];
     for (let i = 0; i < pts.length - 1; i++) segs.push([pts[i], pts[i + 1], Math.abs(pts[i + 1][0] - pts[i][0]) + Math.abs(pts[i + 1][1] - pts[i][1])]);
     segs.sort((p, q) => q[2] - p[2]);
@@ -718,15 +721,16 @@ function placer(hard, band = null, tight = false, single = false) {
             const gap = !single ? null : horiz
               ? { x: r.x, y: r.y > cy ? cy + 0.5 : r.y + r.h, w: r.w, h: Math.max(0, (r.y > cy ? r.y - cy : cy - r.y - r.h) - 0.5) }
               : { x: r.x > cx ? cx + 0.5 : r.x + r.w, y: r.y, w: Math.max(0, (r.x > cx ? r.x - cx : cx - r.x - r.w) - 0.5), h: r.h };
-            const between = gap && gap.w > 0 && gap.h > 0 ? soft.filter((s) => s !== pts && crosses(s, gap)).length : 0;
+            const between = gap && gap.w > 0 && gap.h > 0 ? (active || soft).filter((s) => s !== pts && crosses(s, gap)).length : 0;
             const ox = outX(r);
-            const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 4000 + between * 400 + oxCost(ox);
+            const orderCost = single && minY != null && r.y < minY ? 120 : 0;
+            const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 4000 + between * 400 + oxCost(ox) + orderCost;
             if (!best || cost < best.cost) best = { r, cost, n, ox };
           }
         }
       }
     });
-    if (best && !best.n && !best.ox) { taken.push(best.r); return { r: best.r, leader: null }; }
+    if (best && !best.n && !best.ox) return keep(best.r);
     const [p, q] = segs[0] || [pts[0], pts[pts.length - 1]];
     const mx = (p[0] + q[0]) / 2;
     const my = (p[1] + q[1]) / 2;
@@ -734,16 +738,13 @@ function placer(hard, band = null, tight = false, single = false) {
     const along = (r) => segs.flatMap(([a, b]) => [0.5, 0.3, 0.7, 0.15, 0.85].map((t) => tie(r, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))).find((l) => !cuts(l)) || null;
     const lead = (r) => { const l = first(r); return cuts(l) ? along(r) : l; };
     const clear = spiral(size, mx, my, soft, "clear", band ? 360 : 140, lead, pts);
-    if (best && !best.n && !(tight && best.ox) && (!clear || outX(clear) >= best.ox)) { taken.push(best.r); return { r: best.r, leader: null }; }
+    if (best && !best.n && !(tight && best.ox) && (!clear || outX(clear) >= best.ox)) return keep(best.r);
     const wide = (tight ? clear && !outX(clear) : clear) ? clear : spiral(size, mx, my, soft, "clear", 520, lead, pts);
-    if (tight && best && !best.ox && (!wide || outX(wide) > 0)) { taken.push(best.r); return { r: best.r, leader: null }; }
-    if (best && !wide) { taken.push(best.r); return { r: best.r, leader: null }; }
+    if (tight && best && !best.ox && (!wide || outX(wide) > 0)) return keep(best.r);
+    if (best && !wide) return keep(best.r);
     const r = (tight && wide && outX(wide) ? null : wide) || spiral(size, mx, my, soft, "tied", 520, lead, pts) || (tight ? wide : null) || spiral(size, mx, my, soft, null, 520, null, pts);
     if (!r) return null;
-    const leader = lead(r);
-    taken.push(r);
-    if (leader) leads.push(leader);
-    return { r, leader };
+    return keep(r, lead(r));
   };
   near.around = (size, bx, soft, within) => {
     const opts = [];
@@ -787,6 +788,7 @@ function placer(hard, band = null, tight = false, single = false) {
     return r;
   };
   near.add = (r) => taken.push(r);
+  near.commit = (s) => { if (!s) return; taken.push(s.r); if (s.leader) leads.push(s.leader); };
   near.free = free;
   return near;
 }
@@ -1441,7 +1443,9 @@ class Board {
             addGap(pRgap, j, sh, 28 + (this.K[lo].badges.length ? 14 : 0));
           } else {
             const lo = Math.min(ga, gb);
-            rgap[lo] = Math.max(rgap[lo], Math.min(sh + 24, 120));
+            const railW = nx === 1 && fw - colW[0] < 160 ? Math.min(stepW, Math.max(48, Math.floor(colW[0] / 2 - 22))) : stepW;
+            const rh = railW < stepW ? this.rowsOf(g.rows, this.T.step, railW, true).h : sh;
+            rgap[lo] = Math.max(rgap[lo], Math.min(Math.max(sh, rh) + 24, 160));
           }
         }
         for (const [k, { h: gh, pad }] of Object.entries(pSgap)) sgap[k] = Math.max(sgap[k] || 0, gh + pad);
@@ -2304,6 +2308,76 @@ class Board {
     return Math.min(this.L.labelW, Math.max(68, Math.floor(side - pad)));
   }
 
+  railCorridors(pts, softLines) {
+    if (!this.st.stack || !this.band || this.G?.colX?.length !== 1 || !pts || pts.length < 2) return [];
+    let seg = [pts[0], pts[1], -1];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const L = Math.abs(pts[i + 1][0] - pts[i][0]) + Math.abs(pts[i + 1][1] - pts[i][1]);
+      if (L > seg[2]) seg = [pts[i], pts[i + 1], L];
+    }
+    const [p, q] = seg;
+    if (Math.abs(p[0] - q[0]) >= 1) return [];
+    const { x1 } = this.band;
+    const bx0 = this.G.colX[0];
+    const bx1 = bx0 + this.G.colW[0];
+    if (p[0] >= bx0 && p[0] <= bx1) return [];
+    const y0 = Math.min(p[1], q[1]);
+    const y1 = Math.max(p[1], q[1]);
+    const pad = 36;
+    const out = [];
+    const add = (w) => { const v = Math.min(this.L.labelW, Math.floor(w)); if (v >= 44 && !out.includes(v)) out.push(v); };
+    if (p[0] > bx1) {
+      let edge = p[0];
+      let mid = -Infinity;
+      for (const s of softLines) {
+        for (let i = 0; i < s.length - 1; i++) {
+          if (Math.abs(s[i][0] - s[i + 1][0]) >= 1 || Math.min(s[i][1], s[i + 1][1]) >= y1 || Math.max(s[i][1], s[i + 1][1]) <= y0) continue;
+          if (s[i][0] > edge) edge = s[i][0];
+          if (s[i][0] >= bx0 && s[i][0] < p[0] - 1) mid = Math.max(mid, s[i][0]);
+        }
+      }
+      add(x1 - (p[0] + 5) - pad);
+      if (edge > p[0]) add(x1 - (edge + 5) - pad);
+      if (mid > -Infinity) add(p[0] - 5 - (mid + 3) - pad);
+    } else {
+      let edge = p[0];
+      let mid = Infinity;
+      for (const s of softLines) {
+        for (let i = 0; i < s.length - 1; i++) {
+          if (Math.abs(s[i][0] - s[i + 1][0]) >= 1 || Math.min(s[i][1], s[i + 1][1]) >= y1 || Math.max(s[i][1], s[i + 1][1]) <= y0) continue;
+          if (s[i][0] > edge && s[i][0] < bx0) edge = s[i][0];
+          if (s[i][0] >= bx0 && s[i][0] <= bx1 && s[i][0] < mid) mid = s[i][0];
+        }
+      }
+      if (mid < Infinity) {
+        add(mid - 3 - (p[0] + 5) - pad);
+        if (edge > p[0]) add(mid - 3 - (edge + 5) - pad);
+      }
+    }
+    return out.sort((a, b) => b - a);
+  }
+
+  placeStep(place, rows, ty, pts, soft, strict, minY = null, active = null) {
+    const sw = this.stepLabelW(pts, soft);
+    let size = this.rowsOf(rows, ty, sw || undefined, !!sw);
+    let spot = place(size, pts, soft, strict, true, minY, active);
+    if (!spot || spot.leader) {
+      const leadLen = (s) => (s?.leader ? Math.hypot(s.leader[1][0] - s.leader[0][0], s.leader[1][1] - s.leader[0][1]) : s ? 0 : Infinity);
+      for (const nw of this.railCorridors(pts, soft)) {
+        if (nw >= (sw || this.L.labelW)) continue;
+        const altSize = this.rowsOf(rows, ty, nw, true);
+        const altSpot = place(altSize, pts, soft, strict, true, minY, active);
+        if (altSpot && (!altSpot.leader || leadLen(altSpot) + 12 < leadLen(spot))) {
+          size = altSize;
+          spot = altSpot;
+          if (!spot.leader) break;
+        }
+      }
+    }
+    place.commit(spot);
+    return { size, spot };
+  }
+
   frameBand() {
     const fw = this.frameW();
     if (!fw || !this.G?.colX?.length) return null;
@@ -2430,15 +2504,14 @@ class Board {
     return { pts: offsetLine(p === a ? pts : [...pts].reverse(), 9) };
   }
 
-  drawLoose(g, s, steps, tone, dashed, ty, n, under, place, soft = []) {
-    const route = s.from === s.to ? null : this.loose(s.from, s.to, steps);
-    const sw = this.stepLabelW(route ? route.pts : null, soft, s.from === s.to ? this.G.box[s.from] : null);
-    const size = this.rowsOf([{ n, text: s.say, tone }], ty, sw || undefined, !!sw);
+  drawLoose(g, s, steps, tone, dashed, ty, n, under, place, soft = [], minY = null, active = null) {
     const lab = this.el("g", { class: "step", "data-step": n });
     const cls = tone === "red" ? "k-red" : tone === "ink2" ? "k-ink2" : "k-marker";
     const mode = tone === "red" ? "risk" : tone === "ink2" ? "stop" : "spine";
     if (s.from === s.to) {
       const r = this.G.box[s.from];
+      const sw = this.stepLabelW(null, soft, r);
+      const size = this.rowsOf([{ n, text: s.say, tone }], ty, sw || undefined, !!sw);
       const heap = this.heapBox(s);
       const ug = under || g;
       if (heap) {
@@ -2466,11 +2539,12 @@ class Board {
       g.append(lab);
       return lab;
     }
+    const route = this.loose(s.from, s.to, steps);
     const hl = this.el("g", { class: "hl" }, g);
     this.R("k-hl", this.rc.path(this.arrowPath(route.pts), this.O({ strokeWidth: 12, roughness: 0.5 })), hl);
     this.drawArrow(this.el("g", { class: "loose" }, g), route.pts, 2.6, dashed ? [11, 8] : null, "fill", cls, cls.replace("k-", "fh-"));
-    const spot = place(size, route.pts, [...soft, route.pts], soft.length > 0);
-    if (spot) { this.leader(lab, spot, cls); this.drawRows(lab, spot.r, size, mode); this.placed.push(spot.r); }
+    const placed = this.placeStep(place, [{ n, text: s.say, tone }], ty, route.pts, [...soft, route.pts], soft.length > 0, minY, active ? [...active, route.pts] : null);
+    if (placed.spot) { this.leader(lab, placed.spot, cls); this.drawRows(lab, placed.spot.r, placed.size, mode); this.placed.push(placed.spot.r); }
     g.append(lab);
     return lab;
   }
@@ -2607,7 +2681,7 @@ class Board {
     this.layers.pathRing.replaceChildren();
     const flows = p ? new Set(p.steps.flatMap((s) => s.flows)) : null;
     this.litLinks = p ? new Set(this.B.links.map((l, i) => (l.flows.some((f) => flows.has(f)) ? i : -1)).filter((i) => i >= 0)) : null;
-    const obs = p && this.st.layout === "tall" ? [...Object.values(this.G.box), ...[...(this.G.noteSpots?.values() || [])].map((n) => n.inner)] : null;
+    const obs = p && this.st.stack ? [...Object.values(this.G.box), ...[...(this.G.noteSpots?.values() || [])].map((n) => n.inner)] : null;
     const storyRoutes = obs ? this.storyRoutes(p, obs) : null;
     const nextOver = new Set();
     for (const i of new Set([...(this.storyLinks || []), ...Object.keys(storyRoutes || {}).map(Number)])) {
@@ -2661,9 +2735,17 @@ class Board {
       return obs && off.length > 2 && obs.some((o) => this.crossesRect(off.slice(1, -1), grow(o, 4))) ? offsetLine(rev, 11) : off;
     });
     const loose = p.steps.map((s) => (s.from !== s.to && this.linkFor(s.from, s.to) < 0 ? this.loose(s.from, s.to, p.steps).pts : null));
+    const active = [...stepPts.filter(Boolean), ...loose.filter(Boolean)];
     const lines = [...this.routes.filter((r, i) => r && !storyRoutes?.[i]).map((r) => r.pts), ...stepPts.filter(Boolean)];
     const tags = [];
     const done = new Set();
+    const stepY = [];
+    const minYOf = (i) => {
+      if (!this.st.stack || this.G.colX.length !== 1) return null;
+      let m = -Infinity;
+      for (let k = 0; k < i; k++) if (stepY[k] != null && stepY[k] > m) m = stepY[k];
+      return m > -Infinity ? m : null;
+    };
     const order = this.st.stack && this.band
       ? p.steps.map((_, i) => i).sort((a, b) => (p.steps[b].from === p.steps[b].to ? 1 : 0) - (p.steps[a].from === p.steps[a].to ? 1 : 0) || a - b)
       : p.steps.map((_, i) => i);
@@ -2674,7 +2756,9 @@ class Board {
       this.seed = hash(`path-${p.id}-${i}`);
       const g = this.el("g", { class: "step", "data-step": i }, layer);
       if (li < 0) {
-        const lab = this.drawLoose(g, s, p.steps, tone, !!s.risk, this.T.step, i, this.el("g", { class: "step", "data-step": i }, this.layers.pathRing), place, [...lines, ...loose.filter((x, k) => x && k !== i)]);
+        const prevPlaced = this.placed.length;
+        const lab = this.drawLoose(g, s, p.steps, tone, !!s.risk, this.T.step, i, this.el("g", { class: "step", "data-step": i }, this.layers.pathRing), place, [...lines, ...loose.filter((x, k) => x && k !== i)], minYOf(i), active);
+        if (this.placed.length > prevPlaced) stepY[i] = this.placed[this.placed.length - 1].y;
         if (s.stop) { const at = this.boxOf(g); this.octagon(g, at.x - 12, at.y + 11); }
         this.wireStep(lab, i, p);
         tags.push(lab);
@@ -2692,10 +2776,9 @@ class Board {
           done.add(dirKey);
           const rows = onLink[dirKey].map((n) => { const x = p.steps[n]; return { n, text: x.say, tone: x.risk ? "red" : x.stop ? "ink2" : "marker" }; });
           const soft = [...lines, ...loose.filter(Boolean)];
-          const sw = this.stepLabelW(pts, soft);
-          const size = this.rowsOf(rows, this.T.step, sw || undefined, !!sw);
-          const spot = place(size, pts, soft, true);
+          const { size, spot } = this.placeStep(place, rows, this.T.step, pts, soft, true, minYOf(i), active);
           if (spot) {
+            for (const n of onLink[dirKey]) stepY[n] = spot.r.y;
             const lab = this.el("g", { class: "step", "data-step": i }, layer);
             this.leader(lab, spot, "k-marker");
             this.drawRows(lab, spot.r, size, "spine", (rg, row) => this.wireStep(rg, row.n, p));
