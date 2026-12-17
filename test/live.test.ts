@@ -2881,28 +2881,28 @@ describe("live updates, events, and sandboxed custom block", () => {
         title: "Synthetic map for compact view, containment, floor, and print checks",
         groups: [{ id: "core", label: "Core zone", kind: "zone" }],
         nodes: [
-          { id: "caller", kind: "actor", name: "Caller", role: "Starts requests" },
-          { id: "gate", kind: "service", name: "Gateway", role: "Checks input", group: "core" },
+          { id: "caller", kind: "actor", name: "Caller", role: "Submits incoming workflow requests" },
+          { id: "gate", kind: "service", name: "Gateway", role: "Validates tokens and routes traffic", group: "core" },
           {
             id: "hub",
             kind: "service",
             name: "Router Hub",
-            role: "Dispatches work",
+            role: "Dispatches work and tracks state",
             group: "core",
             nodes: [
-              { id: "intake", kind: "service", name: "Intake", role: "Accepts calls" },
+              { id: "intake", kind: "service", name: "Intake", role: "Parses requests and queues jobs" },
               {
                 id: "worker",
                 kind: "worker",
                 name: "Worker",
-                role: "Runs tasks",
-                nodes: [{ id: "step", kind: "worker", name: "Runner", role: "Executes step" }],
+                role: "Runs scheduled background tasks",
+                nodes: [{ id: "step", kind: "worker", name: "Runner", role: "Executes one atomic step" }],
               },
             ],
           },
-          { id: "ledger", kind: "store", name: "Ledger", role: "Stores state", medium: "disk", group: "core" },
-          { id: "relay", kind: "worker", name: "Relay", role: "Ships updates", lane: "background", status: "planned", group: "core" },
-          { id: "sink", kind: "external", name: "Sink", role: "Receives events", lane: "background" },
+          { id: "ledger", kind: "store", name: "Ledger", role: "Persists durable workflow state", medium: "disk", group: "core" },
+          { id: "relay", kind: "worker", name: "Relay", role: "Ships batched downstream updates", lane: "background", status: "planned", group: "core" },
+          { id: "sink", kind: "external", name: "Sink", role: "Receives delivered webhook events", lane: "background" },
         ],
         edges: [
           { from: "caller", to: "gate", label: "submit" },
@@ -2911,6 +2911,10 @@ describe("live updates, events, and sandboxed custom block", () => {
           { from: "step", to: "ledger", label: "commit" },
           { from: "ledger", to: "relay", kind: "async", label: "stream" },
           { from: "relay", to: "sink", kind: "async", label: "deliver" },
+        ],
+        notes: [
+          { on: "ledger", text: "Durable state kept across restarts" },
+          { edge: { from: "relay", to: "sink" }, text: "Batched every two seconds" },
         ],
         stories: [
           { id: "alpha", label: "Alpha path", tone: "ok", steps: [{ from: "caller", to: "gate", say: "send alpha" }] },
@@ -3002,7 +3006,7 @@ describe("live updates, events, and sandboxed custom block", () => {
 
           handle.show({ block: "hub", part: "worker" });
           host.style.width = "1200px";
-          while (smap.classList.contains("compact")) await raf();
+          for (let i = 0; i < 60 && smap.classList.contains("compact"); i++) await raf();
           await raf();
 
           const widenedInside = smap.classList.contains("inside");
