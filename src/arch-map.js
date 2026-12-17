@@ -294,6 +294,7 @@ export function mount(host, doc, opts = {}) {
   let focus = start.focus ?? null;
   const root = document.createElement("div");
   root.className = "arch";
+  root.addEventListener("click", (e) => e.stopPropagation());
   host.replaceChildren(root);
   const emit = (v) => { if (opts.onState) opts.onState({ ...(focus != null ? { focus } : {}), ...v }); };
   const go = (next, view) => {

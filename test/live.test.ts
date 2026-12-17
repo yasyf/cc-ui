@@ -2870,4 +2870,200 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "compact summary saves latest show(view), contains clicks inside surrounding answer, keeps 11px floor, and hides deeper nav only in print",
+    async () => {
+      const archBundle = readFileSync(resolve(import.meta.dir, "..", "dist", "arch-map.js"), "utf8");
+      const doc: ArchDoc = {
+        arch: 1,
+        name: "Synthetic Flow",
+        title: "Synthetic map for compact view, containment, floor, and print checks",
+        groups: [{ id: "core", label: "Core zone", kind: "zone" }],
+        nodes: [
+          { id: "caller", kind: "actor", name: "Caller", role: "Starts requests" },
+          { id: "gate", kind: "service", name: "Gateway", role: "Checks input", group: "core" },
+          {
+            id: "hub",
+            kind: "service",
+            name: "Router Hub",
+            role: "Dispatches work",
+            group: "core",
+            nodes: [
+              { id: "intake", kind: "service", name: "Intake", role: "Accepts calls" },
+              {
+                id: "worker",
+                kind: "worker",
+                name: "Worker",
+                role: "Runs tasks",
+                nodes: [{ id: "step", kind: "worker", name: "Runner", role: "Executes step" }],
+              },
+            ],
+          },
+          { id: "ledger", kind: "store", name: "Ledger", role: "Stores state", medium: "disk", group: "core" },
+          { id: "relay", kind: "worker", name: "Relay", role: "Ships updates", lane: "background", status: "planned", group: "core" },
+          { id: "sink", kind: "external", name: "Sink", role: "Receives events", lane: "background" },
+        ],
+        edges: [
+          { from: "caller", to: "gate", label: "submit" },
+          { from: "gate", to: "intake", label: "forward" },
+          { from: "intake", to: "step", label: "enqueue" },
+          { from: "step", to: "ledger", label: "commit" },
+          { from: "ledger", to: "relay", kind: "async", label: "stream" },
+          { from: "relay", to: "sink", kind: "async", label: "deliver" },
+        ],
+        stories: [
+          { id: "alpha", label: "Alpha path", tone: "ok", steps: [{ from: "caller", to: "gate", say: "send alpha" }] },
+          { id: "beta", label: "Beta path", tone: "fail", steps: [{ from: "relay", to: "sink", say: "send beta" }] },
+        ],
+      };
+
+      const testServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          if (new URL(req.url).pathname === "/arch-map.js") {
+            return new Response(archBundle, { headers: { "content-type": "text/javascript; charset=utf-8" } });
+          }
+          return new Response(
+            `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}#host{width:390px}</style></head><body><div id="wrap" data-cc-answer="dec-1" data-cc-label="Pick A"><span id="outside">Pick A</span><div id="host"></div></div></body></html>`,
+            { headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        },
+      });
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 640 } });
+      try {
+        const page = await context.newPage();
+        await page.goto(`http://127.0.0.1:${testServer.port}/`, { waitUntil: "load" });
+        const result = await page.evaluate(async (d) => {
+          const raf = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          let answers = 0;
+          document.addEventListener("click", (e) => {
+            const target = e.target instanceof Element ? e.target : null;
+            if (target?.closest("[data-cc-answer]")) answers += 1;
+          });
+          const modUrl = "/arch-map.js";
+          const { mount } = (await import(modUrl)) as {
+            mount: (
+              host: HTMLElement,
+              doc: unknown,
+              opts?: Record<string, unknown>,
+            ) => { ready: Promise<void>; show: (v: Record<string, unknown>) => void };
+          };
+          const host = document.getElementById("host")!;
+          const handle = mount(host, d, { compact: false });
+          await handle.ready;
+          await raf();
+
+          const smap = host.querySelector<HTMLElement>(".smap")!;
+          const svg = host.querySelector<SVGSVGElement>(".smap-svg")!;
+          const glimpse = host.querySelector<HTMLElement>(".smap-glimpse")!;
+          const initialCompact = smap.classList.contains("compact");
+          const shown = (el: Element) => {
+            for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+              const cs = getComputedStyle(n);
+              if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+            }
+            return true;
+          };
+          const visiblePx = Array.from(svg.querySelectorAll("text"))
+            .filter((t) => t.textContent?.trim() && shown(t))
+            .map((t) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a);
+
+          handle.show({ story: "alpha" });
+          handle.show({ story: "beta" });
+
+          const readDlgStory = () =>
+            host.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null;
+          const closeDlg = async () => {
+            host.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] [data-z="close"]')!.click();
+            await raf();
+          };
+
+          glimpse.querySelector<HTMLButtonElement>(".smap-open")!.click();
+          await raf();
+          const openStory = readDlgStory();
+          await closeDlg();
+
+          svg.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          await raf();
+          const bgStory = readDlgStory();
+          await closeDlg();
+
+          glimpse.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          glimpse.querySelector<HTMLButtonElement>('.smap-chip[data-s="alpha"]')!.click();
+          await raf();
+          const chipStory = readDlgStory();
+          await closeDlg();
+
+          host.querySelector<HTMLElement>(".arch-key")!.click();
+          const answersAfterMapClicks = answers;
+
+          handle.show({ block: "hub", part: "worker" });
+          host.style.width = "1200px";
+          while (smap.classList.contains("compact")) await raf();
+          await raf();
+
+          const widenedInside = smap.classList.contains("inside");
+          const widenedReadout = host.querySelector<HTMLElement>(".smap-readout")!.innerText;
+          const deeper = host.querySelector<HTMLElement>(".smap-deeper");
+          const deeperScreen = deeper ? getComputedStyle(deeper).display : null;
+
+          document.documentElement.setAttribute("data-print", "");
+          await raf();
+          const deeperPrint = host.querySelector<HTMLElement>(".smap-deeper");
+          const printDisplays = {
+            deeper: deeperPrint ? getComputedStyle(deeperPrint).display : null,
+            bar: getComputedStyle(host.querySelector<HTMLElement>(".smap-bar")!).display,
+            glimpse: getComputedStyle(glimpse).display,
+          };
+
+          document.documentElement.removeAttribute("data-print");
+          await raf();
+          const deeperAfterUnprint = host.querySelector<HTMLElement>(".smap-deeper");
+          const unprintDeeper = deeperAfterUnprint ? getComputedStyle(deeperAfterUnprint).display : null;
+
+          document.getElementById("outside")!.click();
+          return {
+            initialCompact,
+            compact: smap.classList.contains("compact"),
+            visibleTextCount: visiblePx.length,
+            minSummaryPx: Math.min(...visiblePx),
+            openStory,
+            bgStory,
+            chipStory,
+            answersAfterMapClicks,
+            widenedInside,
+            widenedReadout,
+            deeperScreen,
+            printDisplays,
+            unprintDeeper,
+            answersAfterOutsideClick: answers,
+          };
+        }, doc);
+
+        expect(result.initialCompact).toBe(true);
+        expect(result.compact).toBe(false);
+        expect(result.visibleTextCount).toBeGreaterThan(0);
+        expect(result.minSummaryPx).toBeGreaterThanOrEqual(11);
+        expect(result.openStory).toBe("beta");
+        expect(result.bgStory).toBe("beta");
+        expect(result.chipStory).toBe("alpha");
+        expect(result.answersAfterMapClicks).toBe(0);
+        expect(result.widenedInside).toBe(true);
+        expect(result.widenedReadout).toContain("Worker");
+        expect(result.deeperScreen).not.toBeNull();
+        expect(result.deeperScreen).not.toBe("none");
+        expect(result.printDisplays).toEqual({ deeper: "none", bar: "none", glimpse: "none" });
+        expect(result.unprintDeeper).not.toBeNull();
+        expect(result.unprintDeeper).not.toBe("none");
+        expect(result.answersAfterOutsideClick).toBe(1);
+      } finally {
+        await context.close();
+        testServer.stop(true);
+      }
+    },
+    30_000,
+  );
 });
