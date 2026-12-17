@@ -1975,18 +1975,26 @@ describe("live updates, events, and sandboxed custom block", () => {
             const steps = Array.from(svg.querySelectorAll(".overview .spine > .step"))
               .filter(shown)
               .map(joinText);
+            const cr = canvas.getBoundingClientRect();
+            const inBounds = (b: DOMRect) =>
+              b.left >= cr.left - 1 && b.right <= cr.right + 1 && b.top >= cr.top - 1 && b.bottom <= cr.bottom + 1;
+            const clipped = Array.from(svg.querySelectorAll(".overview text"))
+              .filter((t) => t.textContent?.trim() && shown(t) && !inBounds(t.getBoundingClientRect()))
+              .map(joinText);
             const smapHandle = (host.querySelector(".arch-map") as unknown as { smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> } })?.smap;
             const audit = smapHandle ? await smapHandle.audit() : [];
             return {
               compact: smap.classList.contains("compact"),
+              cut: smap.classList.contains("cut"),
               barShown: getComputedStyle(bar).display !== "none",
               glimpseHidden: getComputedStyle(glimpse).display === "none",
-              canvasHeight: Math.round(canvas.getBoundingClientRect().height),
+              canvasHeight: Math.round(cr.height),
               roles,
               badgesByBlock,
               notes,
               labels,
               steps,
+              clipped,
               audit,
             };
           };
@@ -2038,11 +2046,204 @@ describe("live updates, events, and sandboxed custom block", () => {
         if (viewport.width === 1280) {
           expect(inspected.small.canvasHeight).toBeLessThan(480);
           expect(inspected.design.canvasHeight).toBeLessThan(520);
-          expect(inspected.bookshop.canvasHeight).toBeLessThan(560);
-        } else {
-          expect(inspected.design.canvasHeight).toBeLessThanOrEqual(Math.ceil(viewport.height * 0.8) + 1);
+          expect(inspected.bookshop.canvasHeight).toBeLessThan(820);
           expect(inspected.bookshop.audit).toEqual([]);
+        } else {
+          expect(inspected.bookshop.audit).toEqual([]);
+          if (viewport.width === 390) {
+            expect(inspected.bookshop.cut).toBe(false);
+            expect(inspected.bookshop.clipped).toEqual([]);
+          }
         }
+
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "inline noncompact arch map fits narrow phone and desktop nested frames without clipping or horizontal scroll",
+    async () => {
+      const libraryMap: ArchDoc = {
+        arch: 1,
+        name: "Lending library holds",
+        title: "Four ways for the downtown lending library to find unlabelled books before opening the new reading room",
+        nodes: [
+          { id: "clerk", kind: "actor", name: "Head clerk", role: "decides when the old card reader can go" },
+          { id: "count", kind: "service", name: "Shelf label count", role: "counts shelves below label step 7", status: "planned" },
+          { id: "shelf", kind: "store", name: "A relabelled shelf", role: "cards and label step on one shelf", medium: "disk", status: "planned" },
+          { id: "tally", kind: "service", name: "Ported card tally", role: "reads open shelves' cards", status: "planned" },
+          { id: "survey", kind: "service", name: "Branch survey", role: "asks each branch once" },
+          { id: "sweep", kind: "service", name: "One-off sweep", role: "reads today's two old card drawers once" },
+          { id: "desk", kind: "service", name: "Returns desk", role: "stamps a new label step before each relabel", status: "planned" },
+        ],
+        edges: [
+          { from: "clerk", to: "count", label: "any shelf below step 7?" },
+          { from: "count", to: "shelf", label: "reads each label step" },
+          { from: "clerk", to: "tally", label: "how many old cards?" },
+          { from: "tally", to: "shelf", label: "reads open shelves' cards" },
+          { from: "clerk", to: "survey", label: "one read-only question per branch" },
+          { from: "survey", to: "shelf" },
+          { from: "clerk", to: "sweep", label: "run once at rollout" },
+          { from: "sweep", to: "shelf" },
+          { from: "desk", to: "shelf", label: "writes new label first" },
+          { from: "clerk", to: "desk", label: "orders relabel" },
+        ],
+        notes: [
+          { on: "tally", text: "Branch 9: 0 old cards after the Oct 3 noon hour" },
+          { on: "survey", text: "Closed branches are skipped or opened" },
+          { on: "desk", text: "Step 7 is the last step that changes the card format" },
+          { on: "count", text: "Must cover closed branches too" },
+        ],
+        stories: [
+          {
+            id: "s-label",
+            label: "Count by label step",
+            tone: "ok",
+            steps: [
+              { from: "clerk", to: "count", say: "Asks which shelves sit below step 7" },
+              { from: "count", to: "shelf", say: "Reads only the label step" },
+            ],
+          },
+          {
+            id: "s-tally",
+            label: "Port today's tally",
+            steps: [
+              { from: "clerk", to: "tally", say: "Asks how many old cards remain" },
+              { from: "tally", to: "shelf", say: "Reads every open shelf's cards" },
+            ],
+          },
+          {
+            id: "s-survey",
+            label: "Ask each branch",
+            steps: [
+              { from: "clerk", to: "survey", say: "Sends one read-only question" },
+              { from: "survey", to: "shelf", say: "Each branch answers" },
+            ],
+          },
+          {
+            id: "s-sweep",
+            label: "Sweep today's drawers once",
+            steps: [
+              { from: "clerk", to: "sweep", say: "Runs once at rollout" },
+              { from: "sweep", to: "shelf", say: "Reads two old drawers" },
+            ],
+          },
+        ],
+      };
+
+      const doc: PageDoc = {
+        title: "Lending Library Options",
+        blocks: [{ kind: "diagram", id: "library", title: "Hold lookup options", arch: libraryMap }],
+      };
+
+      for (const { width, height, outerPad } of [
+        { width: 390, height: 844, outerPad: 41 },
+        { width: 1024, height: 768, outerPad: 33 },
+        { width: 1280, height: 900, outerPad: 33 },
+      ]) {
+        const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate(
+          ({ d, pad }) => {
+            const main = document.querySelector("main")!;
+            main.style.padding = `12px ${pad}px`;
+            main.style.maxWidth = "none";
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          },
+          { d: doc, pad: outerPad },
+        );
+        await page.waitForFunction(() => {
+          const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+          return host?.dataset.archState === "ready";
+        });
+
+        const res = await page.evaluate(async () => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const host = root.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+          const smap = host.querySelector<HTMLElement>(".smap")!;
+          const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+          const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = canvas.getBoundingClientRect();
+          const vb = svg.viewBox.baseVal;
+          const shown = (el: Element) => {
+            for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+              const cs = getComputedStyle(n);
+              if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+            }
+            return true;
+          };
+          const inBounds = (b: DOMRect) =>
+            b.left >= cr.left - 1 && b.right <= cr.right + 1 && b.top >= cr.top - 1 && b.bottom <= cr.bottom + 1;
+          const texts = Array.from(svg.querySelectorAll(".overview text")).filter(
+            (t) => t.textContent?.trim() && shown(t),
+          );
+          const clipped = texts
+            .filter((t) => !inBounds(t.getBoundingClientRect()))
+            .map((t) => t.textContent?.trim() ?? "");
+          const thesis = svg.querySelector(".overview .thesis");
+          const joinText = (el: Element) =>
+            Array.from(el.querySelectorAll("tspan"))
+              .map((t) => t.textContent?.trim() ?? "")
+              .filter(Boolean)
+              .join(" ") || (el.textContent?.trim() ?? "");
+          const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((g) => ({
+            id: g.dataset.block ?? "",
+            r: g.getBoundingClientRect(),
+          }));
+          const dist = (a: DOMRect, b: DOMRect) =>
+            Math.hypot(Math.max(0, a.left - b.right, b.left - a.right), Math.max(0, a.top - b.bottom, b.top - a.bottom));
+          const noteNearest = Object.fromEntries(
+            Array.from(svg.querySelectorAll<SVGGElement>(".overview .note"))
+              .filter(shown)
+              .map((g) => {
+                const nr = g.getBoundingClientRect();
+                const sorted = blocks.map((b) => ({ id: b.id, d: dist(nr, b.r) })).sort((a, b) => a.d - b.d);
+                return [joinText(g), { nearest: sorted[0]?.id ?? "", gap: (sorted[1]?.d ?? 0) - (sorted[0]?.d ?? 0) }];
+              }),
+          );
+          const smapHandle = (host.querySelector(".arch-map") as unknown as {
+            smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> };
+          })?.smap;
+          return {
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            canvasWidth: Math.round(cr.width),
+            scale: cr.width / vb.width,
+            compact: smap.classList.contains("compact"),
+            cut: smap.classList.contains("cut"),
+            readout: host.querySelector<HTMLElement>(".smap-readout")!.innerText.trim(),
+            thesisVisible: Boolean(thesis && inBounds(thesis.getBoundingClientRect())),
+            textCount: texts.length,
+            clipped,
+            rolesCount: Array.from(svg.querySelectorAll(".overview .block > text.t-ink2")).filter(shown).length,
+            notesCount: Array.from(svg.querySelectorAll(".overview .note")).filter(shown).length,
+            noteNearest,
+            labelsCount: Array.from(svg.querySelectorAll(".overview .lab")).filter(shown).length,
+            audit: smapHandle ? await smapHandle.audit() : [],
+          };
+        });
+
+        expect(res.overflow).toBe(false);
+        expect(res.canvasWidth).toBe(width - 114);
+        expect(res.compact).toBe(false);
+        expect(res.cut).toBe(false);
+        expect(res.readout).not.toContain("Drag to see the rest");
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.thesisVisible).toBe(true);
+        expect(res.textCount).toBeGreaterThanOrEqual(30);
+        expect(res.clipped).toEqual([]);
+        expect(res.rolesCount).toBe(7);
+        expect(res.notesCount).toBe(4);
+        for (const note of libraryMap.notes!) {
+          if (!("on" in note)) continue;
+          expect(res.noteNearest[note.text]?.nearest).toBe(note.on);
+          expect(res.noteNearest[note.text]?.gap).toBeGreaterThan(20);
+        }
+        expect(res.labelsCount).toBe(8);
+        expect(res.audit).toEqual([]);
 
         await context.close();
       }
@@ -2461,7 +2662,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         expect(interactive.docHeight).toBeGreaterThan(1200);
         expect(interactive.barsVisible).toBe(true);
         expect(interactive.glimpsesHidden).toBe(true);
-        expect(interactive.maxHeights.every((h) => h !== "none")).toBe(true);
+        expect(interactive.maxHeights).toEqual(["none", "none"]);
         expect(interactive.visibleStories).toBe(0);
 
         await page.evaluate(async () => {
