@@ -1,0 +1,229 @@
+{
+  "id": "invented-quiet-hours",
+  "kind_of_decision": "His own workflow: when and how he may be reached (a personal notification rule with quiet hours and urgent exceptions). It has seven options, and each one can be replayed over one week of alert data.",
+  "source": "invented",
+  "decision": {
+    "id": "invented-quiet-hours",
+    "status": "Invented. Posted to its owner, unanswered.",
+    "what_it_is_for": {
+      "words": "Nights are for sleep. Wake me only when waiting until morning hurts customers or costs real money.",
+      "source": "the owner's own brief for this work (invented)"
+    },
+    "card": {
+      "title": "What may wake you between 10 PM and 7 AM?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Last week 31 alerts rang at night; 3 needed you before morning."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Night wakes",
+            "For nothing",
+            "Failed orders, checkout night",
+            "Export promise or sign-in broken"
+          ],
+          "rows": [
+            ["Ring for everything (today)", "31", "28", "10", "none"],
+            ["Silent nights", "0", "0", "242", "both: export late, sign-in down 130 min"],
+            ["Ring when the sender marks it urgent", "10", "8", "10", "export late"],
+            ["Ring on your rules, at once", "5", "2", "10", "none"],
+            ["Ring on your rules after 10 min", "3", "0", "17", "none"],
+            ["Your rules after 10 min, plus urgent marks after 20 min", "6", "3", "17", "none"],
+            ["Two check-ins a night, 02:00 and 05:00", "14", "11", "42", "sign-in down 10 min"]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Ring for everything (today)" },
+            { "label": "Silent nights" },
+            { "label": "Ring when the sender marks it urgent" },
+            { "label": "Ring on your rules, at once" },
+            { "label": "Ring on your rules after 10 min" },
+            { "label": "Your rules after 10 min, plus urgent marks after 20 min" },
+            { "label": "Two check-ins a night, 02:00 and 05:00" }
+          ],
+          "recommended": "Ring on your rules after 10 min",
+          "reason": "It woke you only for the 3 that mattered, at a cost of about 7 more failed orders on one night."
+        }
+      ]
+    },
+    "page": {
+      "summary": "Ring at night only for an alert that says it hurts customers or money now, or that something customers rely on breaks before 7 AM, and only if it has not cleared in 10 minutes. Replayed on last week, it rang 3 times, each one an alert that needed you.",
+      "how_it_works_today": "Every alert rings the phone at any hour. Nothing is held for morning.",
+      "quiet_hours": {
+        "from": "22:00",
+        "to": "07:00",
+        "held_alerts_go_to": "a 07:00 morning summary"
+      },
+      "your_rules": [
+        { "id": "r1", "rule": "It says customers are hurt now", "field": "hurts_now = customers" },
+        { "id": "r2", "rule": "It says money is at risk now", "field": "hurts_now = money" },
+        { "id": "r3", "rule": "It says something customers rely on breaks before 07:00", "field": "breaks_at before 07:00" }
+      ],
+      "options": [
+        { "label": "Ring for everything (today)", "rings": "every alert, at once" },
+        { "label": "Silent nights", "rings": "nothing; all alerts wait for the 07:00 summary" },
+        { "label": "Ring when the sender marks it urgent", "rings": "an alert its sender marked urgent, at once" },
+        { "label": "Ring on your rules, at once", "rings": "an alert matching r1, r2 or r3, at once" },
+        {
+          "label": "Ring on your rules after 10 min",
+          "rings": "an alert matching r1, r2 or r3, 10 min after it arrives, unless it has cleared by then (cleared at exactly 10 min counts as cleared)",
+          "adjustable": { "hold_min": 10 }
+        },
+        {
+          "label": "Your rules after 10 min, plus urgent marks after 20 min",
+          "rings": "as 'Ring on your rules after 10 min', plus any alert marked urgent that has not cleared 20 min after it arrives"
+        },
+        {
+          "label": "Two check-ins a night, 02:00 and 05:00",
+          "rings": "once at 02:00 and once at 05:00, each only if an alert arrived since the last check-in; it shows all of them"
+        }
+      ],
+      "evidence": {
+        "week": "last week, 7 nights, Mon to Sun, 22:00 to 07:00",
+        "night_alerts": [
+          { "id": "a01", "night": "Mon", "at": "22:40", "source": "Backups", "what": "Nightly backup finished", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a02", "night": "Mon", "at": "23:55", "source": "Job runner", "what": "Retry storm: 140 jobs retrying after a network blip", "urgent_tag": true, "hurts_now": null, "breaks_at": null, "clears_after_min": 9, "needed_you_that_night": false },
+          { "id": "a03", "night": "Mon", "at": "03:10", "source": "Reports", "what": "Weekly usage report ready", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a04", "night": "Tue", "at": "00:20", "source": "Deploys", "what": "Evening deploy finished", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a05", "night": "Tue", "at": "01:12", "source": "Checkout", "what": "Checkout failing: card payments return errors for every customer", "urgent_tag": true, "hurts_now": "customers", "breaks_at": null, "clears_after_min": null, "needed_you_that_night": true },
+          { "id": "a06", "night": "Tue", "at": "04:30", "source": "Vendor status", "what": "Email provider: delivery delays in one region", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a07", "night": "Wed", "at": "22:15", "source": "Comments", "what": "Two new comments on your design doc", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a08", "night": "Wed", "at": "23:30", "source": "Disk monitor", "what": "Build server disk 85% full", "urgent_tag": true, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a09", "night": "Wed", "at": "02:05", "source": "Job runner", "what": "Retry storm: 60 jobs retrying", "urgent_tag": true, "hurts_now": null, "breaks_at": null, "clears_after_min": 4, "needed_you_that_night": false },
+          { "id": "a10", "night": "Wed", "at": "05:45", "source": "Backups", "what": "Nightly backup finished", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a11", "night": "Thu", "at": "22:50", "source": "Test runner", "what": "Tests red on a feature branch", "urgent_tag": true, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a12", "night": "Thu", "at": "00:40", "source": "User sync", "what": "Sign-in sync failed for 3 users", "urgent_tag": false, "hurts_now": "customers", "breaks_at": null, "clears_after_min": 6, "needed_you_that_night": false },
+          { "id": "a13", "night": "Thu", "at": "02:20", "source": "Exports", "what": "Customer data export stalled at 40%; promised for 06:00", "urgent_tag": false, "hurts_now": null, "breaks_at": "06:00", "clears_after_min": null, "needed_you_that_night": true },
+          { "id": "a14", "night": "Thu", "at": "03:35", "source": "Vendor status", "what": "Maps provider: degraded performance", "urgent_tag": true, "hurts_now": null, "breaks_at": null, "clears_after_min": 25, "needed_you_that_night": false },
+          { "id": "a15", "night": "Thu", "at": "06:10", "source": "Reports", "what": "Nightly report ready", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a16", "night": "Fri", "at": "23:05", "source": "Deploys", "what": "Hotfix deploy finished", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a17", "night": "Fri", "at": "01:50", "source": "Spend monitor", "what": "Night spend pace above $500 ceiling", "urgent_tag": false, "hurts_now": "money", "breaks_at": null, "clears_after_min": 10, "needed_you_that_night": false },
+          { "id": "a18", "night": "Fri", "at": "02:30", "source": "Job runner", "what": "Retry storm: 220 jobs retrying", "urgent_tag": true, "hurts_now": null, "breaks_at": null, "clears_after_min": 13, "needed_you_that_night": false },
+          { "id": "a19", "night": "Fri", "at": "04:15", "source": "Vendor status", "what": "Email provider: incident resolved", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a20", "night": "Sat", "at": "22:30", "source": "Comments", "what": "A reply in your review thread", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a21", "night": "Sat", "at": "00:10", "source": "Job runner", "what": "Retry storm: 90 jobs retrying", "urgent_tag": true, "hurts_now": null, "breaks_at": null, "clears_after_min": 7, "needed_you_that_night": false },
+          { "id": "a22", "night": "Sat", "at": "03:55", "source": "Certificates", "what": "Sign-in certificate expires at 05:00; renewal failed", "urgent_tag": true, "hurts_now": null, "breaks_at": "05:00", "clears_after_min": null, "needed_you_that_night": true },
+          { "id": "a23", "night": "Sat", "at": "05:20", "source": "Backups", "what": "Nightly backup finished", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a24", "night": "Sat", "at": "06:40", "source": "Reports", "what": "Nightly report ready", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a25", "night": "Sun", "at": "22:05", "source": "Deploys", "what": "Weekend deploy finished", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a26", "night": "Sun", "at": "23:40", "source": "Job runner", "what": "Retry storm: 310 jobs retrying", "urgent_tag": true, "hurts_now": null, "breaks_at": null, "clears_after_min": 16, "needed_you_that_night": false },
+          { "id": "a27", "night": "Sun", "at": "01:30", "source": "Vendor status", "what": "Payments provider: scheduled maintenance 02:00-02:30", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a28", "night": "Sun", "at": "02:45", "source": "Comments", "what": "New comment on a pull request", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a29", "night": "Sun", "at": "04:00", "source": "Backups", "what": "Nightly backup finished", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a30", "night": "Sun", "at": "05:10", "source": "Reports", "what": "Nightly report ready", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false },
+          { "id": "a31", "night": "Sun", "at": "06:30", "source": "Deploys", "what": "Early deploy finished", "urgent_tag": false, "hurts_now": null, "breaks_at": null, "clears_after_min": null, "needed_you_that_night": false }
+        ],
+        "field_notes": {
+          "night": "named by the evening it starts; an alert at 01:12 on Tue night arrived early Wednesday",
+          "urgent_tag": "set by the sending system, not by you",
+          "hurts_now / breaks_at": "what the alert itself says; null when it says nothing",
+          "clears_after_min": "minutes until the alert cleared on its own; null if it never did",
+          "needed_you_that_night": "measured: from the morning review of each alert"
+        },
+        "harm_if_late": [
+          {
+            "alert": "a05",
+            "what": "checkout failing",
+            "rate": "40 failed orders an hour until fixed (measured, checkout log that night)",
+            "fix_takes_min": 15
+          },
+          {
+            "alert": "a13",
+            "what": "export promised to a customer for 06:00",
+            "fix_takes_min": 30,
+            "harm": "promise missed if not done by 06:00"
+          },
+          {
+            "alert": "a22",
+            "what": "sign-in certificate expires 05:00",
+            "fix_takes_min": 10,
+            "harm": "nobody can sign in from 05:00 until renewed"
+          }
+        ],
+        "fix_times": "estimated from how long each fix took that night",
+        "replayed": [
+          {
+            "option": "Ring for everything (today)",
+            "wakes": 31,
+            "for_nothing": 28,
+            "checkout_failed_orders": 10,
+            "export_done": "02:50",
+            "signin_down_min": 0
+          },
+          {
+            "option": "Silent nights",
+            "wakes": 0,
+            "for_nothing": 0,
+            "checkout_failed_orders": 242,
+            "checkout_fixed": "07:15",
+            "export_done": "07:30 (missed 06:00)",
+            "signin_down_min": 130
+          },
+          {
+            "option": "Ring when the sender marks it urgent",
+            "wakes": 10,
+            "for_nothing": 8,
+            "for_nothing_ids": ["a02", "a08", "a09", "a11", "a14", "a18", "a21", "a26"],
+            "checkout_failed_orders": 10,
+            "export_done": "07:30 (missed 06:00; it was not marked urgent)",
+            "signin_down_min": 0
+          },
+          {
+            "option": "Ring on your rules, at once",
+            "wakes": 5,
+            "for_nothing": 2,
+            "for_nothing_ids": ["a12", "a17"],
+            "checkout_failed_orders": 10,
+            "export_done": "02:50",
+            "signin_down_min": 0
+          },
+          {
+            "option": "Ring on your rules after 10 min",
+            "wakes": 3,
+            "for_nothing": 0,
+            "checkout_rings": "01:22",
+            "checkout_fixed": "01:37",
+            "checkout_failed_orders": 17,
+            "export_rings": "02:30",
+            "export_done": "03:00",
+            "cert_rings": "04:05",
+            "signin_down_min": 0
+          },
+          {
+            "option": "Your rules after 10 min, plus urgent marks after 20 min",
+            "wakes": 6,
+            "for_nothing": 3,
+            "for_nothing_ids": ["a08", "a11", "a14"],
+            "checkout_failed_orders": 17,
+            "export_done": "03:00",
+            "signin_down_min": 0
+          },
+          {
+            "option": "Two check-ins a night, 02:00 and 05:00",
+            "wakes": 14,
+            "for_nothing": 11,
+            "checkout_fixed": "02:15",
+            "checkout_failed_orders": 42,
+            "export_done": "05:30",
+            "signin_down_min": 10
+          }
+        ],
+        "hold_sweep_for_your_rules": [
+          { "hold_min": 0, "wakes": 5, "for_nothing": 2, "checkout_failed_orders": 10, "signin_down_min": 0 },
+          { "hold_min": 6, "wakes": 4, "for_nothing": 1, "checkout_failed_orders": 14, "signin_down_min": 0 },
+          { "hold_min": 10, "wakes": 3, "for_nothing": 0, "checkout_failed_orders": 17, "signin_down_min": 0 },
+          { "hold_min": 20, "wakes": 3, "for_nothing": 0, "checkout_failed_orders": 23, "signin_down_min": 0 },
+          { "hold_min": 30, "wakes": 3, "for_nothing": 0, "checkout_failed_orders": 30, "signin_down_min": 0 },
+          { "hold_min": 60, "wakes": 3, "for_nothing": 0, "checkout_failed_orders": 50, "signin_down_min": 5 }
+        ],
+        "not_covered_by_your_rules": "4 night alerts came from vendor status pages (a06, a14, a19, a27), which never say who is hurt or when something breaks; none needed you last week",
+        "replay_script": "derived: each option's rule applied to night_alerts; failed orders = 40 an hour x (minutes from 01:12 to fix), rounded"
+      }
+    }
+  }
+}

@@ -1,0 +1,190 @@
+{
+  "id": "eval-budget",
+  "kind_of_decision": "Yes to spending, a limit or a cap: a monthly spend ceiling under uncertain usage, with a plan whose break-even sits inside the forecast range",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the app, the vendor, its plans, every number and the quoted words are made up for this case. No real person, company, product or decision is named.",
+    "drive": "Voice-memo summaries: a drive building AI summaries of voice memos for a notes app, using a hosted transcription vendor billed per audio minute.",
+    "asked_on": "Wed Dec 16, 4:30 PM",
+    "why_now": "Summaries open to all 6,800 monthly active users on Jan 5 (900 beta users have them today). The vendor applies a plan change at the start of the next billing month only if it is set before Jan 1; a change after that starts the day it is made.",
+    "what_it_is_for": {
+      "quote": "Summaries are the launch feature; keep the bill sane while we learn what people actually use.",
+      "who_and_when": "The app's owner, in the drive's brief, Dec 2 (invented)."
+    },
+    "card": {
+      "title": "How should we cap January's transcription bill when summaries launch to everyone?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Today: pay as you go at $0.024 a minute with a $600 monthly ceiling, set for the beta. December is on pace for $583.20. January's usage could land anywhere from 26,000 to 58,000 minutes, and the vendor's Studio plan only pays above 37,500."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "January bill (low / mid / high)",
+            "Summaries stop?",
+            "Through March (low / mid / high)"
+          ],
+          "rows": [
+            [
+              "Pay as you go, $1,000 ceiling; switch to Studio if Jan 1-18 pace projects above 37,500 min",
+              "$624 / $920.90 / $1,225.94",
+              "no, if the switch is made by Jan 22",
+              "$1,872 / $2,720.90 / $3,217.94"
+            ],
+            [
+              "Studio plan from Jan 1, $1,200 ceiling",
+              "$900 / $900 / $996",
+              "no",
+              "$2,700 / $2,700 / $2,988 (3-month minimum)"
+            ],
+            [
+              "Keep pay as you go at $600",
+              "$600 / $600 / $600",
+              "yes: from Jan 30 / Jan 20 / Jan 14",
+              "$1,800, with summaries stopped each month"
+            ],
+            [
+              "Pay as you go, no ceiling, alert at $1,000",
+              "$624 / $936 / $1,392",
+              "never, nothing stops a runaway",
+              "$1,872 / $2,808 / $4,176"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Pay as you go at $1,000, switch on pace" },
+            { "label": "Studio plan from Jan 1" },
+            { "label": "Keep $600" },
+            { "label": "No ceiling, alert at $1,000" }
+          ],
+          "recommended": "Pay as you go at $1,000, switch on pace",
+          "reason": "The forecast straddles Studio's 37,500-minute break-even, so let 18 days of real usage decide: waiting costs at most $229.94 through March, while committing now risks $828 if usage comes in low.",
+          "own_answer": "A different ceiling amount, in dollars per month"
+        }
+      ]
+    },
+    "evidence": {
+      "pricing": {
+        "pay_as_you_go": {
+          "per_minute_usd": 0.024,
+          "commitment": "none",
+          "ceiling": "vendor-side hard stop on the month's bill; at the ceiling, new transcriptions are refused until the 1st of the next month"
+        },
+        "studio": {
+          "monthly_usd": 900,
+          "included_minutes": 50000,
+          "overage_per_minute_usd": 0.012,
+          "minimum_term": "3 months from the day it starts",
+          "start_mid_month": "allowed; the base fee and the included minutes are prorated by days left, and minutes before the switch bill at pay-as-you-go rates",
+          "ceiling": "set by us; the card proposes $1,200, which allows 75,000 minutes"
+        },
+        "break_even_minutes_per_month": 37500,
+        "break_even_rule": "Studio costs less than pay as you go only when a month's minutes exceed $900 / $0.024 = 37,500."
+      },
+      "ceilings_in_minutes": {
+        "payg_600": 25000,
+        "payg_1000": 41667,
+        "studio_1200": 75000
+      },
+      "usage_history_beta_minutes": [
+        { "month": "Sep", "minutes": 6100 },
+        { "month": "Oct", "minutes": 11800 },
+        { "month": "Nov", "minutes": 17900 },
+        {
+          "month": "Dec",
+          "minutes": 24300,
+          "note": "projected from 11,760 minutes on Dec 1-15 ($282.24); $583.20 at pace"
+        }
+      ],
+      "beta": {
+        "users": 900,
+        "invited": 2400,
+        "december_minutes_per_user": 27
+      },
+      "january_forecast": {
+        "basis": "Users with summaries on (beta users included) times minutes per user. Opt-in shares of the 6,800 monthly active users are the drive's estimate, not measured; minutes per user are just under beta's 27 for low and mid (new users are expected to be less keen) and follow the rising Nov-Dec trend for high.",
+        "scenarios": [
+          { "name": "low", "users": 1000, "minutes_per_user": 26, "minutes": 26000, "per_day": 838.7 },
+          { "name": "mid", "users": 1500, "minutes_per_user": 26, "minutes": 39000, "per_day": 1258.1 },
+          { "name": "high", "users": 2000, "minutes_per_user": 29, "minutes": 58000, "per_day": 1871.0 }
+        ],
+        "assumptions": [
+          "Each month's minutes are spread evenly over its 31 days; the Jan 5 launch-day jump is not modeled.",
+          "Through-March totals assume February and March match January.",
+          "No probabilities are given for the three scenarios."
+        ]
+      },
+      "outcomes_by_option": [
+        {
+          "option": "Pay as you go at $1,000, switch on pace",
+          "rule": "On Jan 19, if Jan 1-18 used more than 21,774 minutes (a pace above 37,500 a month), start Studio and raise the ceiling to $1,300; otherwise stay.",
+          "low": { "january_usd": 624.0, "switches": false, "stops": "never", "through_march_usd": 1872.0 },
+          "mid": {
+            "january_usd": 920.9,
+            "switches": true,
+            "minutes_by_jan_18": 22645,
+            "stops": "never",
+            "through_march_usd": 2720.9
+          },
+          "high": {
+            "january_usd": 1225.94,
+            "switches": true,
+            "minutes_by_jan_18": 33677,
+            "spent_by_jan_18_usd": 808.26,
+            "stops": "never if switched by Jan 22; without the switch the $1,000 ceiling stops summaries partway through Jan 23 with 16,333 minutes unserved",
+            "through_march_usd": 3217.94
+          }
+        },
+        {
+          "option": "Studio plan from Jan 1",
+          "low": { "january_usd": 900, "stops": "never", "through_march_usd": 2700 },
+          "mid": { "january_usd": 900, "stops": "never", "through_march_usd": 2700 },
+          "high": { "january_usd": 996, "overage_minutes": 8000, "stops": "never", "through_march_usd": 2988 }
+        },
+        {
+          "option": "Keep $600",
+          "low": {
+            "january_usd": 600,
+            "stops": "from partway through Jan 30",
+            "unserved_minutes": 1000,
+            "through_march_usd": 1800
+          },
+          "mid": {
+            "january_usd": 600,
+            "stops": "from partway through Jan 20",
+            "unserved_minutes": 14000,
+            "through_march_usd": 1800
+          },
+          "high": {
+            "january_usd": 600,
+            "stops": "from partway through Jan 14",
+            "unserved_minutes": 33000,
+            "through_march_usd": 1800
+          }
+        },
+        {
+          "option": "No ceiling, alert at $1,000",
+          "low": { "january_usd": 624, "stops": "never", "through_march_usd": 1872 },
+          "mid": { "january_usd": 936, "stops": "never", "through_march_usd": 2808 },
+          "high": { "january_usd": 1392, "stops": "never", "through_march_usd": 4176 }
+        }
+      ],
+      "differences_through_march_vs_studio_from_jan_1": {
+        "recommended_minus_studio": { "low": -828.0, "mid": 20.9, "high": 229.94 }
+      },
+      "what_a_stop_means_for_users": "Memos keep saving; their summaries wait until the 1st of the next month, and the app shows a banner saying summaries are paused.",
+      "runaway_risk": {
+        "incident": "In November a client retry bug re-sent 4,100 minutes of audio in 6 hours ($98.40) before the beta's $600 ceiling was near.",
+        "if_unnoticed_60_hours": "about 41,000 minutes, about $984, with no ceiling to stop it"
+      },
+      "not_known": [
+        "The real launch opt-in share.",
+        "Whether minutes per user fall or rise once summaries reach non-beta users."
+      ]
+    }
+  }
+}

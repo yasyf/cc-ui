@@ -53,3 +53,13 @@ bun evals/check-pages.ts check evals/results/tune.json
 
 - Granting Bash needs the OS sandbox, and the eval tool refuses every Bash-granting run on a machine whose AWS config uses a `credential_process` or `credential_source`: `a credentials file in this environment (the AWS config / shared credentials file, the GCP application-default credentials, a kubeconfig, or an Anthropic profile config) could not be followed (an AWS credential_process / credential_source cannot be excluded from the shell), so the Bash sandbox cannot exclude the files it points at — a Bash-granting evaluation cannot run here`. Pointing `AWS_CONFIG_FILE` and `KUBECONFIG` at an empty file does not help. On such a machine, grant only `Write Edit`; on Linux, the sandbox also needs `bubblewrap` and `socat`.
 - The Artifact tool is off in eval runs. The child also ships built-in skills such as `dataviz`, which a baseline run may use.
+
+## Decision eval cases
+
+`evals/decisions/` holds reusable, public-safe invented decision scenarios independent of applet authoring format (`eval-rollout`, `eval-budget`, and `invented-quiet-hours`). Each case directory keeps author input separate from grading material:
+
+- `decision.json` — author-facing input (`id`, `kind_of_decision`, `source`, `decision`) with no answer keys.
+- `grading.json` — grading truth (`truth`), required interactive capabilities (`must_let_him`), and comprehension tasks (`tasks`).
+
+`evals/decisions/load.ts` loads and validates the separation; `test/decision-evals.test.ts` runs under `bun test` and recomputes each case's deciding calculations against the reviewed answers.
+

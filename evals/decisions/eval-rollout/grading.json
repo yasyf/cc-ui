@@ -1,0 +1,75 @@
+{
+  "id": "eval-rollout",
+  "truth": {
+    "question": "Switch Plover's attachments from Cask Storage to the new store in reversible stages, starting now or after the holiday freeze, or all at once tomorrow, before Cask stops serving on Jan 14, 4:00 PM PST?",
+    "options": [
+      {
+        "label": "Staged, start now",
+        "costs": "about $170 of mirrored writes; 24,100 workspaces (50%) on the new store through a 14-day freeze, with on-call able to roll back",
+        "follows": "100% on Mon Jan 4 with 10 d 6 h spare; fits 2 fix cycles at the median (Jan 12, 2 d 6 h spare) and 1 at the slowest (Jan 11); a third median failure lands Jan 16, 1 d 18 h late; a bug real traffic shows first reaches 482 workspaces and undoes in under 2 min; replaying the last nine rollouts, 9 of 9 land on time"
+      },
+      {
+        "label": "Staged, after the freeze",
+        "costs": "about $60 of mirrored writes; nothing switched or watched over the holiday",
+        "follows": "100% on Sun Jan 10 with 4 d 6 h spare; one median failure leaves 6 h (Jan 14, 10 AM); a second, or one slowest fix, misses and forces the rest across at once under the deadline; replaying the last nine rollouts, 7 of 9 land on time, three of those with 6 h spare"
+      },
+      {
+        "label": "All at once",
+        "costs": "30 min of paused uploads on Thu Dec 17; no mirroring",
+        "follows": "done Dec 17, 10:30 AM with 28 d 5 h 30 m spare; a bug the rehearsal missed (3.2% of types untested) reaches all 48,200 workspaces at once; undo is about 40 min of copy-back per day since the switch, during which newer attachments do not open, and none after Jan 14"
+      }
+    ],
+    "recommended": "Staged, start now",
+    "reason": "It lands with 10 days spare and fits two fix cycles, the most any past rollout needed, while every stage still undoes in under 2 minutes.",
+    "turns_on": "When the staging starts, not whether to stage: starting now turns the freeze into a 14-day bake at 50% and leaves Jan 4 – Jan 14 for fix cycles, room for 2 at the median fix, the most any of the last nine rollouts needed; starting after the freeze leaves room for 1, with 6 h spare. All at once buys 28 days of margin the staged-now plan does not need, at the price of every workspace meeting any bug first and a slow undo.",
+    "would_flip": "To All at once: if Cask's end moved before Tue Jan 12, 10 AM PST, or this rollout were expected to need 3 or more fix cycles (or 2 at the slowest fix). To Staged, after the freeze: if rollbacks were barred in the freeze or nobody could answer a page over the holiday, so a bug found at 50% would sit on 24,100 workspaces until Jan 4."
+  },
+  "must_let_him": [
+    "See, before anything else, what must stay true on Jan 15 (every attachment keeps opening), when Cask stops serving in his time (Thu Jan 14, 4:00 PM PST), that the copy is already done, and which option is recommended.",
+    "Set how many stage failures to expect (0 to 3) and how fast fixes come (median or slowest seen) and see, for each option, the date it reaches 100% and whether it beats Jan 14, 4:00 PM PST, by how much or how late.",
+    "Replay the last nine rollouts' real failures and fix days against both staged options and see which land in time (9 of 9 starting now, 7 of 9 after the freeze).",
+    "Place each option's stages on one calendar against the freeze (Dec 22 – Jan 4) and the deadline, and see what sits on the new store through the holiday under each.",
+    "Compare, for a bug only real traffic shows, how many workspaces each option exposes first (482 against 48,200) and how long undo takes (under 2 min against about 40 min per day since the switch, and none after Jan 14).",
+    "Compare the runner-up, Staged after the freeze, with the recommendation at one failure (6 h spare against 6 d 6 h) without losing either option from view.",
+    "See what happens if a staged rollout runs out of time: the workspaces left must be cut over at once before the deadline, possibly with the bug still open.",
+    "Pick any of the three options in one deliberate action and see that the exact option he chose is the one recorded."
+  ],
+  "tasks": [
+    {
+      "ask": "What must be true when Cask Storage stops serving, and when is that in Pacific time?",
+      "answer": "Every attachment in every workspace must be served from the new store; Cask stops on Jan 15 00:00 UTC, Thu Jan 14 at 4:00 PM PST."
+    },
+    {
+      "ask": "With no failures, when does each option have every workspace on the new store?",
+      "answer": "Staged, start now: Mon Jan 4, 10 AM (10 d 6 h spare). Staged, after the freeze: Sun Jan 10, 10 AM (4 d 6 h spare). All at once: Thu Dec 17, 10:30 AM (28 d 5 h 30 m spare)."
+    },
+    {
+      "ask": "With one failure at the median fix, how much time is left under each staged option?",
+      "answer": "Starting now: 100% on Fri Jan 8, 10 AM, 6 d 6 h spare. After the freeze: Thu Jan 14, 10 AM, 6 h spare."
+    },
+    {
+      "ask": "How many failures can Staged, start now absorb at the median fix, and what happens with one more?",
+      "answer": "Two (100% on Tue Jan 12, 10 AM, 2 d 6 h spare); a third lands Sat Jan 16, 1 d 18 h after Cask stops, so the rest must be cut over at once."
+    },
+    {
+      "ask": "Replayed with their own failures and fix days, how many of the last nine rollouts would each staged option have finished in time?",
+      "answer": "Starting now: 9 of 9 (the latest, Thumbnail service, with 6 h spare). After the freeze: 7 of 9; Offline drafts and Thumbnail service miss."
+    },
+    {
+      "ask": "A bug the rehearsal missed shows only on real traffic. How many workspaces meet it first, and how fast can it be undone, under the recommendation and under All at once?",
+      "answer": "Staged: 482 workspaces at 1%, undone by a flag flip in under 2 min with nothing to copy. All at once: all 48,200, undone by about 40 min of copy-back per day since the switch, with newer attachments not opening meanwhile, and no undo after Jan 14."
+    },
+    {
+      "ask": "What does the recommendation leave running over the holiday, and what does it cost?",
+      "answer": "50% of workspaces (24,100) on the new store for 14 days through the freeze, with on-call allowed to roll back; about $170 of mirrored writes in all."
+    },
+    {
+      "ask": "Why not start staging after the freeze, when nothing needs watching over the holiday?",
+      "answer": "It leaves room for only one median fix cycle, with 6 h spare; a second failure, or one fix as slow as the slowest seen, misses the deadline, and 2 of the last 9 rollouts would have missed."
+    },
+    {
+      "ask": "What would make All at once the better pick?",
+      "answer": "Cask's end moving before Tue Jan 12, 10 AM PST, or this rollout expected to need 3 or more fix cycles (2 at the slowest fix)."
+    }
+  ]
+}

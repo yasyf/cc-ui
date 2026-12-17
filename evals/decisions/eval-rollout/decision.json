@@ -1,0 +1,201 @@
+{
+  "id": "eval-rollout",
+  "kind_of_decision": "How a change goes live: a reversible staged rollout against an immediate launch, under a hard outside deadline, where a holiday change freeze and the team's history of fix cycles decide whether staging still lands in time",
+  "source": "invented",
+  "decision": {
+    "id": "dec-invented-rollout",
+    "drive": "Plover Notes attachments move (an invented drive; Plover Notes is a fictional shared-notes app)",
+    "purpose": "From the invented drive's brief: \"Every attachment in every workspace keeps opening after Cask Storage switches off our account. No workspace loses a file, and nobody waits on us over the holidays unless something breaks.\"",
+    "status_when_built": "waiting on him; posted Wed Dec 16, 4:30 PM PST",
+    "card": {
+      "title": "Switch attachments to the new store in stages, or all at once?",
+      "text": "Cask Storage stops serving our account Jan 15 00:00 UTC (Jan 14, 4:00 PM PST); every attachment is already copied, so only the switch is left.",
+      "table": {
+        "columns": [
+          "Option",
+          "100% on new store (no failures)",
+          "Fix cycles that still fit",
+          "First reach of a bug real traffic shows",
+          "Undo"
+        ],
+        "rows": [
+          [
+            "Staged, start now",
+            "Mon Jan 4, 10 AM",
+            "2 (median fix)",
+            "482 workspaces (1%)",
+            "flag flip, under 2 min"
+          ],
+          [
+            "Staged, after the freeze",
+            "Sun Jan 10, 10 AM",
+            "1, with 6 h spare",
+            "482 workspaces (1%)",
+            "flag flip, under 2 min"
+          ],
+          [
+            "All at once",
+            "Thu Dec 17, 10:30 AM",
+            "not needed",
+            "all 48,200 workspaces",
+            "~40 min of copy-back per day since the switch"
+          ]
+        ]
+      },
+      "options": [
+        { "label": "Staged, start now" },
+        { "label": "Staged, after the freeze" },
+        { "label": "All at once" }
+      ],
+      "recommended": "Staged, start now",
+      "reason": "It lands with 10 days spare and fits two fix cycles, the most any past rollout needed, while every stage still undoes in under 2 minutes."
+    },
+    "evidence": {
+      "deadline": {
+        "what": "Cask Storage (fictional old host) ends the contract as it closes the region; no extension is offered. After it, any read still routed to Cask fails and that attachment does not open.",
+        "at_utc": "2027-01-15T00:00Z",
+        "at_pst": "Thu Jan 14 2027, 4:00 PM"
+      },
+      "already_done": {
+        "attachments": 2400000,
+        "size_tb": 61,
+        "copied_to_new_store_pct": 99.97,
+        "remaining": "the last 0.03% copy continuously; the switch of reads and writes is what is left"
+      },
+      "workspaces": {
+        "total": 48200,
+        "at_1pct": 482,
+        "at_10pct": 4820,
+        "at_50pct": 24100
+      },
+      "traffic": {
+        "new_attachments_per_day": 41000,
+        "avg_attachment_mb": 17,
+        "new_writes_tb_per_day": 0.7,
+        "holiday_opens_vs_normal_pct": 38
+      },
+      "freeze": {
+        "from": "Tue Dec 22 2026, 12:00 AM PST",
+        "to": "Mon Jan 4 2027, 9:00 AM PST",
+        "rule": "No deploys, fixes or rollout steps. Rollbacks are allowed and the existing on-call rota answers pages."
+      },
+      "staged_plan": {
+        "stages_pct": [1, 10, 50, 100],
+        "bake_hours_per_stage": 48,
+        "steps": "a flag change at 10:00 AM PST on any day outside the freeze; a step that falls due in the freeze waits for Jan 4, 10:00 AM",
+        "mirroring": "while staged, every new attachment is written to both stores, so moving any workspace back needs nothing copied",
+        "mirroring_cost_usd_per_day": 6,
+        "undo": "flag flip back to the previous stage, under 2 min, allowed in the freeze",
+        "failure_rule": "a failure costs one fix (median 2 days, slowest seen 5) plus a 48 h re-bake of the stage it hit; figures place each failure where it costs most, so each adds 4 days at the median fix and 7 at the slowest",
+        "if_time_runs_out": "the workspaces not yet switched must be cut over at once before Jan 14, 4:00 PM PST, with whatever bug stopped the rollout possibly still open"
+      },
+      "calendars": {
+        "Staged, start now": [
+          { "at": "Thu Dec 17, 10 AM", "stage": "1%" },
+          { "at": "Sat Dec 19, 10 AM", "stage": "10%" },
+          { "at": "Mon Dec 21, 10 AM", "stage": "50%" },
+          {
+            "at": "Tue Dec 22 – Mon Jan 4",
+            "stage": "holds at 50% (24,100 workspaces) for 14 days through the freeze"
+          },
+          { "at": "Mon Jan 4, 10 AM", "stage": "100%" }
+        ],
+        "Staged, after the freeze": [
+          { "at": "Dec 17 – Jan 4", "stage": "nothing switched" },
+          { "at": "Mon Jan 4, 10 AM", "stage": "1%" },
+          { "at": "Wed Jan 6, 10 AM", "stage": "10%" },
+          { "at": "Fri Jan 8, 10 AM", "stage": "50%" },
+          { "at": "Sun Jan 10, 10 AM", "stage": "100%" }
+        ],
+        "All at once": [
+          {
+            "at": "Thu Dec 17, 10:00–10:30 AM",
+            "stage": "uploads paused 30 min; every workspace switched; no mirroring"
+          }
+        ]
+      },
+      "finish_by_failures": {
+        "columns": ["Option", "failures", "fix speed", "100% at (PST)", "against Jan 14, 4 PM"],
+        "rows": [
+          ["Staged, start now", 0, "-", "Mon Jan 4, 10 AM", "10 d 6 h spare"],
+          ["Staged, start now", 1, "median", "Fri Jan 8, 10 AM", "6 d 6 h spare"],
+          ["Staged, start now", 2, "median", "Tue Jan 12, 10 AM", "2 d 6 h spare"],
+          ["Staged, start now", 3, "median", "Sat Jan 16, 10 AM", "1 d 18 h late"],
+          ["Staged, start now", 1, "slowest", "Mon Jan 11, 10 AM", "3 d 6 h spare"],
+          ["Staged, start now", 2, "slowest", "Mon Jan 18, 10 AM", "3 d 18 h late"],
+          ["Staged, after the freeze", 0, "-", "Sun Jan 10, 10 AM", "4 d 6 h spare"],
+          ["Staged, after the freeze", 1, "median", "Thu Jan 14, 10 AM", "6 h spare"],
+          ["Staged, after the freeze", 2, "median", "Mon Jan 18, 10 AM", "3 d 18 h late"],
+          ["Staged, after the freeze", 1, "slowest", "Sun Jan 17, 10 AM", "2 d 18 h late"],
+          ["All at once", "any", "-", "Thu Dec 17, 10:30 AM", "28 d 5 h 30 m spare"]
+        ]
+      },
+      "past_rollouts": {
+        "note": "the team's last nine staged rollouts (invented); fix days are per failure",
+        "rows": [
+          { "name": "Search index v3", "month": "Mar", "failures": 0, "caught_at": [], "fix_days": [] },
+          { "name": "Avatar resizing", "month": "Apr", "failures": 0, "caught_at": [], "fix_days": [] },
+          { "name": "Export to PDF", "month": "May", "failures": 1, "caught_at": ["10%"], "fix_days": [1] },
+          {
+            "name": "Offline drafts",
+            "month": "Jun",
+            "failures": 2,
+            "caught_at": ["1%", "50%"],
+            "fix_days": [2, 3]
+          },
+          { "name": "Login session store", "month": "Jul", "failures": 1, "caught_at": ["1%"], "fix_days": [2] },
+          { "name": "Comment mentions", "month": "Aug", "failures": 0, "caught_at": [], "fix_days": [] },
+          { "name": "Sharing links v2", "month": "Sep", "failures": 1, "caught_at": ["50%"], "fix_days": [2] },
+          {
+            "name": "Thumbnail service",
+            "month": "Oct",
+            "failures": 2,
+            "caught_at": ["10%", "10%"],
+            "fix_days": [5, 1]
+          },
+          { "name": "Calendar sync", "month": "Nov", "failures": 1, "caught_at": ["1%"], "fix_days": [2] }
+        ],
+        "summary": {
+          "failures_total": 8,
+          "fix_days_median": 2,
+          "fix_days_slowest": 5,
+          "most_failures_in_one_rollout": 2,
+          "caught_at_1pct": 3,
+          "caught_at_10pct": 3,
+          "caught_at_50pct": 2
+        },
+        "replayed_with_their_own_fix_days": {
+          "Staged, start now": "9 of 9 on time; the latest, Thumbnail service, lands Thu Jan 14, 10 AM with 6 h spare",
+          "Staged, after the freeze": "7 of 9 on time; Export to PDF lands Jan 13, three land Jan 14, 10 AM with 6 h spare; Offline drafts and Thumbnail service miss",
+          "all_failures_at_slowest_fix": {
+            "Staged, start now": "7 of 9",
+            "Staged, after the freeze": "3 of 9"
+          }
+        }
+      },
+      "rehearsal": {
+        "when": "Mon Dec 14",
+        "on": "a copy of 1,000 workspaces",
+        "found": [
+          "file names holding '#' returned not-found (fixed)",
+          "byte-range reads of videos over 2 GB stalled (fixed)"
+        ],
+        "open_bugs": 0,
+        "types_covered_by_count_pct": 96.8,
+        "not_covered": "3.2%: old bundle formats and files over 5 GB",
+        "copy_back_tb_per_hour": 1.1
+      },
+      "all_at_once_undo": {
+        "how": "copy every attachment written since the switch back to Cask, then point reads back",
+        "rate": "about 40 min per day since the switch (0.7 TB a day at 1.1 TB/h)",
+        "while_it_runs": "attachments added since the switch do not open, for every workspace",
+        "after_jan_14": "no undo: Cask is gone"
+      },
+      "costs_usd": {
+        "Staged, start now": "about $170 of mirrored writes (Dec 17 – Jan 14)",
+        "Staged, after the freeze": "about $60 of mirrored writes (Jan 4 – Jan 14)",
+        "All at once": "none; 30 min of paused uploads"
+      }
+    }
+  }
+}

@@ -1,0 +1,663 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  DECISIONS_DIR,
+  listDecisionCaseIds,
+  loadDecisionCase,
+  loadDecisionCases,
+  loadDecisionGrading,
+  loadDecisionInput,
+} from "../evals/decisions/load.ts";
+
+const EXPECTED_IDS = ["eval-budget", "eval-rollout", "invented-quiet-hours"];
+
+const PST_OFFSET_HOURS = 8;
+const MS_PER_MIN = 60_000;
+const MS_PER_HOUR = 60 * MS_PER_MIN;
+const MS_PER_DAY = 24 * MS_PER_HOUR;
+
+function pstUtcMs(year: number, month: number, day: number, hour: number, minute = 0): number {
+  return Date.UTC(year, month - 1, day, hour + PST_OFFSET_HOURS, minute);
+}
+
+function formatPstStamp(utcMs: number): string {
+  const pst = new Date(utcMs - PST_OFFSET_HOURS * MS_PER_HOUR);
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const h24 = pst.getUTCHours();
+  const min = pst.getUTCMinutes();
+  const ampm = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  const time = min === 0 ? `${h12} ${ampm}` : `${h12}:${String(min).padStart(2, "0")} ${ampm}`;
+  return `${days[pst.getUTCDay()]} ${months[pst.getUTCMonth()]} ${pst.getUTCDate()}, ${time}`;
+}
+
+function formatDelta(diffMs: number): string {
+  const absMin = Math.round(Math.abs(diffMs) / MS_PER_MIN);
+  const d = Math.floor(absMin / (24 * 60));
+  const h = Math.floor((absMin % (24 * 60)) / 60);
+  const m = absMin % 60;
+  const parts: string[] = [];
+  if (d > 0) parts.push(`${d} d`);
+  if (h > 0) parts.push(`${h} h`);
+  if (m > 0) parts.push(`${m} m`);
+  return `${parts.join(" ")} ${diffMs >= 0 ? "spare" : "late"}`;
+}
+
+function roundCents(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function quietMinutesSince22(hhmm: string): number {
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  return h >= 22 ? (h - 22) * 60 + m : (h + 2) * 60 + m;
+}
+
+function formatClockFrom22(minsSince22: number): string {
+  const totalMin = (22 * 60 + minsSince22) % (24 * 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+describe("decision eval cases loader and separation", () => {
+  test("loads exactly the three invented cases with author input separate from grading keys", () => {
+    expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
+    const cases = loadDecisionCases();
+    expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
+
+    for (const c of cases) {
+      expect(c.input.source).toBe("invented");
+      expect(loadDecisionInput(c.id)).toEqual(c.input);
+      expect(loadDecisionGrading(c.id)).toEqual(c.grading);
+
+      const rawInput = JSON.parse(readFileSync(join(c.dir, "decision.json"), "utf8")) as Record<string, unknown>;
+      expect("truth" in rawInput).toBe(false);
+      expect("tasks" in rawInput).toBe(false);
+      expect("must_let_him" in rawInput).toBe(false);
+      expect("note" in rawInput).toBe(false);
+      expect("note_to_reviewer" in rawInput).toBe(false);
+      expect("reviewer_note" in rawInput).toBe(false);
+
+      const rawGrading = JSON.parse(readFileSync(join(c.dir, "grading.json"), "utf8")) as Record<string, unknown>;
+      expect("decision" in rawGrading).toBe(false);
+      expect(c.grading.truth.question.length).toBeGreaterThan(0);
+      expect(c.grading.truth.options.length).toBeGreaterThanOrEqual(3);
+      expect(c.grading.truth.options.some((o) => o.label === c.grading.truth.recommended)).toBe(true);
+      expect(c.grading.truth.turns_on.length).toBeGreaterThan(0);
+      expect(c.grading.truth.would_flip.length).toBeGreaterThan(0);
+      expect(c.grading.must_let_him.length).toBeGreaterThanOrEqual(7);
+      expect(c.grading.tasks.length).toBeGreaterThanOrEqual(8);
+
+      // Keep plugin evals/check-pages.ts untouched by not putting prompt.md under evals/decisions/
+      expect(existsSync(join(c.dir, "prompt.md"))).toBe(false);
+    }
+  });
+
+  test("rejects author inputs that leak grading keys and grading keys that embed decision input", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "cc-ui-decision-eval-"));
+    try {
+      const caseDir = join(tmp, "sample");
+      mkdirSync(caseDir, { recursive: true });
+      writeFileSync(
+        join(caseDir, "decision.json"),
+        JSON.stringify({ id: "sample", kind_of_decision: "test", source: "invented", decision: {}, truth: {} }),
+      );
+      writeFileSync(
+        join(caseDir, "grading.json"),
+        JSON.stringify({ id: "sample", decision: {}, truth: {}, must_let_him: ["x"], tasks: [{ ask: "a", answer: "b" }] }),
+      );
+      expect(() => loadDecisionInput("sample", tmp)).toThrow(/must not contain grading key "truth"/);
+      expect(() => loadDecisionGrading("sample", tmp)).toThrow(/must stay separate from author decision input/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("contains public-safe invented data only with no numeric decision IDs, local paths, or private identifiers", () => {
+    const forbidden = [
+      /\/home\/example-dev\//i,
+      /\.localcache\//i,
+      /scratch\/case-/i,
+      /compute\.py/i,
+      /generate\.py/i,
+      /\bexample-owner\b/i,
+      /\bdec-\d{6}\b/i,
+      /\bcobaltdb\b/i,
+      /\bqvstore\b/i,
+      /\bamberauth\b/i,
+      /\bmeridian-labs\b/i,
+      /\bchat\.example\.invalid\b/i,
+    ];
+    for (const id of listDecisionCaseIds(DECISIONS_DIR)) {
+      for (const file of ["decision.json", "grading.json"]) {
+        const text = readFileSync(join(DECISIONS_DIR, id, file), "utf8");
+        for (const pattern of forbidden) {
+          expect(pattern.test(text)).toBe(false);
+        }
+      }
+    }
+  });
+});
+
+describe("eval-rollout deciding calculations", () => {
+  const rollout = loadDecisionCase("eval-rollout");
+  const decision = rollout.input.decision as {
+    card: { recommended: string; options: Array<{ label: string }> };
+    evidence: {
+      deadline: { at_utc: string };
+      workspaces: { total: number; at_1pct: number; at_10pct: number; at_50pct: number };
+      traffic: { new_writes_tb_per_day: number };
+      staged_plan: { bake_hours_per_stage: number; mirroring_cost_usd_per_day: number };
+      finish_by_failures: { rows: Array<[string, number | string, string, string, string]> };
+      past_rollouts: {
+        rows: Array<{ name: string; failures: number; caught_at: string[]; fix_days: number[] }>;
+        summary: {
+          failures_total: number;
+          fix_days_median: number;
+          fix_days_slowest: number;
+          most_failures_in_one_rollout: number;
+          caught_at_1pct: number;
+          caught_at_10pct: number;
+          caught_at_50pct: number;
+        };
+      };
+      rehearsal: { copy_back_tb_per_hour: number };
+    };
+  };
+  const ev = decision.evidence;
+  const deadlineMs = Date.parse(ev.deadline.at_utc);
+  const freezeStartMs = pstUtcMs(2026, 12, 22, 0, 0);
+  const freezeResumeStepMs = pstUtcMs(2027, 1, 4, 10, 0);
+
+  function computeNoFailureFinishMs(startMs: number): number {
+    const stepMs = ev.staged_plan.bake_hours_per_stage * MS_PER_HOUR;
+    let current = startMs;
+    // 3 transitions: 1% -> 10% -> 50% -> 100%
+    for (let i = 0; i < 3; i++) {
+      current += stepMs;
+      if (current >= freezeStartMs && current < freezeResumeStepMs) {
+        current = freezeResumeStepMs;
+      }
+    }
+    return current;
+  }
+
+  test("recomputes staged calendars, failure schedule, and deadline margins against every reviewed row", () => {
+    expect(deadlineMs).toBe(pstUtcMs(2027, 1, 14, 16, 0));
+    expect(decision.card.recommended).toBe(rollout.grading.truth.recommended);
+
+    const startNowBase = computeNoFailureFinishMs(pstUtcMs(2026, 12, 17, 10, 0));
+    const afterFreezeBase = computeNoFailureFinishMs(pstUtcMs(2027, 1, 4, 10, 0));
+    const allAtOnceDone = pstUtcMs(2026, 12, 17, 10, 30);
+
+    const bakeDays = ev.staged_plan.bake_hours_per_stage / 24;
+    const medianFixDays = ev.past_rollouts.summary.fix_days_median;
+    const slowestFixDays = ev.past_rollouts.summary.fix_days_slowest;
+
+    for (const [option, failures, speed, expectedAt, expectedMargin] of ev.finish_by_failures.rows) {
+      let finishMs: number;
+      if (option === "All at once") {
+        finishMs = allAtOnceDone;
+      } else {
+        const base = option === "Staged, start now" ? startNowBase : afterFreezeBase;
+        const count = Number(failures);
+        const fixDays = speed === "slowest" ? slowestFixDays : speed === "median" ? medianFixDays : 0;
+        finishMs = base + count * (fixDays + bakeDays) * MS_PER_DAY;
+      }
+      expect(formatPstStamp(finishMs)).toBe(expectedAt);
+      expect(formatDelta(deadlineMs - finishMs)).toBe(expectedMargin);
+    }
+  });
+
+  test("recomputes past rollout summary, replays, workspace reach, mirroring costs, and copy-back rate", () => {
+    const allFixDays = ev.past_rollouts.rows.flatMap((r) => r.fix_days).sort((a, b) => a - b);
+    const allCaught = ev.past_rollouts.rows.flatMap((r) => r.caught_at);
+    const mid = Math.floor(allFixDays.length / 2);
+    const median =
+      allFixDays.length % 2 === 0 ? (allFixDays[mid - 1]! + allFixDays[mid]!) / 2 : allFixDays[mid]!;
+
+    expect(allFixDays.length).toBe(ev.past_rollouts.summary.failures_total);
+    expect(median).toBe(ev.past_rollouts.summary.fix_days_median);
+    expect(Math.max(...allFixDays)).toBe(ev.past_rollouts.summary.fix_days_slowest);
+    expect(Math.max(...ev.past_rollouts.rows.map((r) => r.failures))).toBe(
+      ev.past_rollouts.summary.most_failures_in_one_rollout,
+    );
+    expect(allCaught.filter((s) => s === "1%").length).toBe(ev.past_rollouts.summary.caught_at_1pct);
+    expect(allCaught.filter((s) => s === "10%").length).toBe(ev.past_rollouts.summary.caught_at_10pct);
+    expect(allCaught.filter((s) => s === "50%").length).toBe(ev.past_rollouts.summary.caught_at_50pct);
+
+    const bakeDays = ev.staged_plan.bake_hours_per_stage / 24;
+    const startNowBase = computeNoFailureFinishMs(pstUtcMs(2026, 12, 17, 10, 0));
+    const afterFreezeBase = computeNoFailureFinishMs(pstUtcMs(2027, 1, 4, 10, 0));
+
+    const replayOwn = (base: number) =>
+      ev.past_rollouts.rows.map((r) => {
+        const delayDays = r.fix_days.reduce((sum, d) => sum + d + bakeDays, 0);
+        const finishMs = base + delayDays * MS_PER_DAY;
+        return { name: r.name, finishMs, onTime: finishMs <= deadlineMs };
+      });
+
+    const startNowOwn = replayOwn(startNowBase);
+    const afterFreezeOwn = replayOwn(afterFreezeBase);
+    expect(startNowOwn.filter((r) => r.onTime)).toHaveLength(9);
+    const thumbnailNow = startNowOwn.find((r) => r.name === "Thumbnail service")!;
+    expect(formatPstStamp(thumbnailNow.finishMs)).toBe("Thu Jan 14, 10 AM");
+    expect(formatDelta(deadlineMs - thumbnailNow.finishMs)).toBe("6 h spare");
+
+    expect(afterFreezeOwn.filter((r) => r.onTime)).toHaveLength(7);
+    expect(afterFreezeOwn.filter((r) => !r.onTime).map((r) => r.name)).toEqual([
+      "Offline drafts",
+      "Thumbnail service",
+    ]);
+
+    const slowestStepDays = ev.past_rollouts.summary.fix_days_slowest + bakeDays;
+    const startNowSlowestOnTime = ev.past_rollouts.rows.filter(
+      (r) => startNowBase + r.failures * slowestStepDays * MS_PER_DAY <= deadlineMs,
+    );
+    const afterFreezeSlowestOnTime = ev.past_rollouts.rows.filter(
+      (r) => afterFreezeBase + r.failures * slowestStepDays * MS_PER_DAY <= deadlineMs,
+    );
+    expect(startNowSlowestOnTime).toHaveLength(7);
+    expect(afterFreezeSlowestOnTime).toHaveLength(3);
+
+    expect(ev.workspaces.total * 0.01).toBe(ev.workspaces.at_1pct);
+    expect(ev.workspaces.total * 0.1).toBe(ev.workspaces.at_10pct);
+    expect(ev.workspaces.total * 0.5).toBe(ev.workspaces.at_50pct);
+
+    const startNowMirrorUsd = 28 * ev.staged_plan.mirroring_cost_usd_per_day;
+    const afterFreezeMirrorUsd = 10 * ev.staged_plan.mirroring_cost_usd_per_day;
+    expect(startNowMirrorUsd).toBe(168);
+    expect(afterFreezeMirrorUsd).toBe(60);
+
+    const copyBackMinPerDay = (ev.traffic.new_writes_tb_per_day / ev.rehearsal.copy_back_tb_per_hour) * 60;
+    expect(Math.round(copyBackMinPerDay)).toBe(38);
+    expect(rollout.grading.tasks[5]!.answer).toContain("40 min");
+  });
+});
+
+describe("eval-budget deciding calculations", () => {
+  const budget = loadDecisionCase("eval-budget");
+  const decision = budget.input.decision as {
+    evidence: {
+      pricing: {
+        pay_as_you_go: { per_minute_usd: number };
+        studio: { monthly_usd: number; included_minutes: number; overage_per_minute_usd: number };
+        break_even_minutes_per_month: number;
+      };
+      ceilings_in_minutes: { payg_600: number; payg_1000: number; studio_1200: number };
+      beta: { users: number; december_minutes_per_user: number };
+      usage_history_beta_minutes: Array<{ month: string; minutes: number }>;
+      january_forecast: {
+        scenarios: Array<{ name: "low" | "mid" | "high"; users: number; minutes_per_user: number; minutes: number; per_day: number }>;
+      };
+      outcomes_by_option: Array<{
+        option: string;
+        low: { january_usd: number; through_march_usd: number; unserved_minutes?: number };
+        mid: { january_usd: number; through_march_usd: number; minutes_by_jan_18?: number; unserved_minutes?: number };
+        high: {
+          january_usd: number;
+          through_march_usd: number;
+          minutes_by_jan_18?: number;
+          spent_by_jan_18_usd?: number;
+          overage_minutes?: number;
+          unserved_minutes?: number;
+        };
+      }>;
+      differences_through_march_vs_studio_from_jan_1: {
+        recommended_minus_studio: { low: number; mid: number; high: number };
+      };
+    };
+  };
+  const ev = decision.evidence;
+  const paygRate = ev.pricing.pay_as_you_go.per_minute_usd;
+  const studioBase = ev.pricing.studio.monthly_usd;
+  const studioIncluded = ev.pricing.studio.included_minutes;
+  const studioOverage = ev.pricing.studio.overage_per_minute_usd;
+  const janDays = 31;
+  const preSwitchDays = 18;
+  const postSwitchDays = janDays - preSwitchDays;
+
+  function studioMonthBill(minutes: number): number {
+    return roundCents(studioBase + Math.max(0, minutes - studioIncluded) * studioOverage);
+  }
+
+  function switchOnPaceJanBill(minutes: number, triggerMinutes: number): {
+    switches: boolean;
+    janUsd: number;
+    throughMarchUsd: number;
+    minutesByJan18: number;
+    spentByJan18Usd: number;
+  } {
+    const minutesByJan18Exact = (minutes * preSwitchDays) / janDays;
+    const spentByJan18Exact = minutesByJan18Exact * paygRate;
+    const switches = minutesByJan18Exact > triggerMinutes;
+    if (!switches) {
+      const janUsd = roundCents(minutes * paygRate);
+      return {
+        switches: false,
+        janUsd,
+        throughMarchUsd: roundCents(janUsd * 3),
+        minutesByJan18: Math.round(minutesByJan18Exact),
+        spentByJan18Usd: roundCents(spentByJan18Exact),
+      };
+    }
+    const postMinutes = (minutes * postSwitchDays) / janDays;
+    const proratedBase = (studioBase * postSwitchDays) / janDays;
+    const proratedIncluded = (studioIncluded * postSwitchDays) / janDays;
+    const proratedOverage = Math.max(0, postMinutes - proratedIncluded) * studioOverage;
+    const janUsd = roundCents(spentByJan18Exact + proratedBase + proratedOverage);
+    const throughMarchUsd = roundCents(janUsd + 2 * studioMonthBill(minutes));
+    return {
+      switches: true,
+      janUsd,
+      throughMarchUsd,
+      minutesByJan18: Math.round(minutesByJan18Exact),
+      spentByJan18Usd: roundCents(spentByJan18Exact),
+    };
+  }
+
+  function paygStopDay(minutes: number, ceilingUsd: number): { dayOfMonth: number; unserved: number } {
+    const allowedMinutes = ceilingUsd / paygRate;
+    const daysCovered = allowedMinutes / (minutes / janDays);
+    return {
+      dayOfMonth: Math.floor(daysCovered) + 1,
+      unserved: Math.round(Math.max(0, minutes - allowedMinutes)),
+    };
+  }
+
+  test("recomputes break-even, ceilings, switch trigger, and all four options across low, mid, and high", () => {
+    const breakEven = studioBase / paygRate;
+    expect(breakEven).toBe(ev.pricing.break_even_minutes_per_month);
+    expect(breakEven).toBe(37_500);
+
+    expect(Math.round(600 / paygRate)).toBe(ev.ceilings_in_minutes.payg_600);
+    expect(Math.round(1000 / paygRate)).toBe(ev.ceilings_in_minutes.payg_1000);
+    expect(studioIncluded + (1200 - studioBase) / studioOverage).toBe(ev.ceilings_in_minutes.studio_1200);
+
+    const decMinutes = ev.usage_history_beta_minutes.find((m) => m.month === "Dec")!.minutes;
+    expect(decMinutes / ev.beta.users).toBe(ev.beta.december_minutes_per_user);
+    expect(roundCents(decMinutes * paygRate)).toBe(583.2);
+    expect(roundCents(11_760 * paygRate)).toBe(282.24);
+
+    const triggerMinutes = Math.floor((breakEven * preSwitchDays) / janDays);
+    expect(triggerMinutes).toBe(21_774);
+
+    const byName = Object.fromEntries(ev.january_forecast.scenarios.map((s) => [s.name, s])) as Record<
+      "low" | "mid" | "high",
+      (typeof ev.january_forecast.scenarios)[number]
+    >;
+    for (const s of ev.january_forecast.scenarios) {
+      expect(s.users * s.minutes_per_user).toBe(s.minutes);
+      expect(Math.round((s.minutes / janDays) * 10) / 10).toBe(s.per_day);
+    }
+
+    const recRow = ev.outcomes_by_option.find((o) => o.option === "Pay as you go at $1,000, switch on pace")!;
+    const studioRow = ev.outcomes_by_option.find((o) => o.option === "Studio plan from Jan 1")!;
+    const keep600Row = ev.outcomes_by_option.find((o) => o.option === "Keep $600")!;
+    const noCeilRow = ev.outcomes_by_option.find((o) => o.option === "No ceiling, alert at $1,000")!;
+
+    for (const scenario of ["low", "mid", "high"] as const) {
+      const mins = byName[scenario].minutes;
+      const rec = switchOnPaceJanBill(mins, triggerMinutes);
+      expect(rec.janUsd).toBe(recRow[scenario].january_usd);
+      expect(rec.throughMarchUsd).toBe(recRow[scenario].through_march_usd);
+      if (scenario === "mid") {
+        expect(rec.minutesByJan18).toBe(recRow.mid.minutes_by_jan_18!);
+      }
+      if (scenario === "high") {
+        expect(rec.minutesByJan18).toBe(recRow.high.minutes_by_jan_18!);
+        expect(rec.spentByJan18Usd).toBe(recRow.high.spent_by_jan_18_usd!);
+      }
+
+      const stJan = studioMonthBill(mins);
+      expect(stJan).toBe(studioRow[scenario].january_usd);
+      expect(roundCents(stJan * 3)).toBe(studioRow[scenario].through_march_usd);
+
+      expect(roundCents(rec.throughMarchUsd - stJan * 3)).toBe(
+        ev.differences_through_march_vs_studio_from_jan_1.recommended_minus_studio[scenario],
+      );
+
+      const uncapJan = roundCents(mins * paygRate);
+      expect(uncapJan).toBe(noCeilRow[scenario].january_usd);
+      expect(roundCents(uncapJan * 3)).toBe(noCeilRow[scenario].through_march_usd);
+    }
+
+    expect(byName.high.minutes - studioIncluded).toBe(studioRow.high.overage_minutes!);
+
+    expect(paygStopDay(byName.low.minutes, 600)).toEqual({ dayOfMonth: 30, unserved: keep600Row.low.unserved_minutes! });
+    expect(paygStopDay(byName.mid.minutes, 600)).toEqual({ dayOfMonth: 20, unserved: keep600Row.mid.unserved_minutes! });
+    expect(paygStopDay(byName.high.minutes, 600)).toEqual({
+      dayOfMonth: 14,
+      unserved: keep600Row.high.unserved_minutes!,
+    });
+
+    expect(paygStopDay(byName.high.minutes, 1000)).toEqual({ dayOfMonth: 23, unserved: 16_333 });
+    expect(paygStopDay(byName.mid.minutes, 800)).toEqual({ dayOfMonth: 27, unserved: 5_667 });
+    expect(budget.grading.tasks[8]!.answer).toContain("Jan 27");
+    expect(budget.grading.tasks[8]!.answer).toContain("5,667");
+
+    expect(roundCents(4_100 * paygRate)).toBe(98.4);
+    expect(roundCents(4_100 * 10 * paygRate)).toBe(984);
+    expect(Math.ceil(breakEven / 26)).toBe(1443);
+    expect(roundCents(studioMonthBill(byName.low.minutes) - byName.low.minutes * paygRate)).toBe(276);
+  });
+});
+
+describe("invented-quiet-hours deciding calculations", () => {
+  const workflow = loadDecisionCase("invented-quiet-hours");
+  interface NightAlert {
+    id: string;
+    night: string;
+    at: string;
+    source: string;
+    urgent_tag: boolean;
+    hurts_now: "customers" | "money" | null;
+    breaks_at: string | null;
+    clears_after_min: number | null;
+    needed_you_that_night: boolean;
+  }
+  const decision = workflow.input.decision as {
+    page: {
+      evidence: {
+        night_alerts: NightAlert[];
+        replayed: Array<{
+          option: string;
+          wakes: number;
+          for_nothing: number;
+          for_nothing_ids?: string[];
+          checkout_failed_orders: number;
+          checkout_rings?: string;
+          checkout_fixed?: string;
+          export_rings?: string;
+          export_done: string;
+          cert_rings?: string;
+          signin_down_min: number;
+        }>;
+        hold_sweep_for_your_rules: Array<{
+          hold_min: number;
+          wakes: number;
+          for_nothing: number;
+          checkout_failed_orders: number;
+          signin_down_min: number;
+        }>;
+      };
+    };
+  };
+  const alerts = decision.page.evidence.night_alerts;
+  const replayed = decision.page.evidence.replayed;
+  const holdSweep = decision.page.evidence.hold_sweep_for_your_rules;
+
+  const CHECKOUT_FIX = 15;
+  const EXPORT_FIX = 30;
+  const CERT_FIX = 10;
+  const MORNING_MINS = quietMinutesSince22("07:00");
+  const CERT_EXPIRES_MINS = quietMinutesSince22("05:00");
+
+  function matchesYourRules(a: NightAlert): boolean {
+    return a.hurts_now === "customers" || a.hurts_now === "money" || (a.breaks_at !== null && a.breaks_at < "07:00");
+  }
+
+  function survivesHold(a: NightAlert, holdMin: number): boolean {
+    return a.clears_after_min === null || a.clears_after_min > holdMin;
+  }
+
+  function simulateDirect(ringDelayFor: (a: NightAlert) => number | null) {
+    const rung: NightAlert[] = [];
+    const ringTime = new Map<string, number>();
+    for (const a of alerts) {
+      const delay = ringDelayFor(a);
+      if (delay !== null) {
+        rung.push(a);
+        ringTime.set(a.id, quietMinutesSince22(a.at) + delay);
+      }
+    }
+    const forNothing = rung.filter((a) => !a.needed_you_that_night);
+
+    const a05 = alerts.find((a) => a.id === "a05")!;
+    const a13 = alerts.find((a) => a.id === "a13")!;
+    const a22 = alerts.find((a) => a.id === "a22")!;
+
+    const checkoutSeen = ringTime.get("a05") ?? MORNING_MINS;
+    const checkoutFixed = checkoutSeen + CHECKOUT_FIX;
+    const checkoutDuration = checkoutFixed - quietMinutesSince22(a05.at);
+    const checkoutFailedOrders = Math.round((40 * checkoutDuration) / 60);
+
+    const exportSeen = ringTime.get("a13") ?? MORNING_MINS;
+    const exportDone = exportSeen + EXPORT_FIX;
+
+    const certSeen = ringTime.get("a22") ?? MORNING_MINS;
+    const certFixed = certSeen + CERT_FIX;
+    const signinDownMin = Math.max(0, certFixed - CERT_EXPIRES_MINS);
+
+    return {
+      wakes: rung.length,
+      forNothing: forNothing.length,
+      forNothingIds: forNothing.map((a) => a.id),
+      checkoutRings: ringTime.has("a05") ? formatClockFrom22(checkoutSeen) : null,
+      checkoutFixed: formatClockFrom22(checkoutFixed),
+      checkoutFailedOrders,
+      exportRings: ringTime.has("a13") ? formatClockFrom22(exportSeen) : null,
+      exportDone: formatClockFrom22(exportDone),
+      certRings: ringTime.has("a22") ? formatClockFrom22(certSeen) : null,
+      signinDownMin,
+    };
+  }
+
+  function simulateCheckIns() {
+    const nights = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const check1 = quietMinutesSince22("02:00");
+    const check2 = quietMinutesSince22("05:00");
+    let wakes = 0;
+    let forNothing = 0;
+    const seenAt = new Map<string, number>();
+
+    for (const night of nights) {
+      const nightAlerts = alerts.filter((a) => a.night === night);
+      const slot1 = nightAlerts.filter((a) => quietMinutesSince22(a.at) <= check1);
+      const slot2 = nightAlerts.filter((a) => {
+        const t = quietMinutesSince22(a.at);
+        return t > check1 && t <= check2;
+      });
+      for (const [slot, t] of [
+        [slot1, check1],
+        [slot2, check2],
+      ] as const) {
+        if (slot.length > 0) {
+          wakes++;
+          if (!slot.some((a) => a.needed_you_that_night)) forNothing++;
+          for (const a of slot) seenAt.set(a.id, t);
+        }
+      }
+    }
+
+    const a05 = alerts.find((a) => a.id === "a05")!;
+    const checkoutFixed = (seenAt.get("a05") ?? MORNING_MINS) + CHECKOUT_FIX;
+    const checkoutFailedOrders = Math.round((40 * (checkoutFixed - quietMinutesSince22(a05.at))) / 60);
+    const exportDone = (seenAt.get("a13") ?? MORNING_MINS) + EXPORT_FIX;
+    const certFixed = (seenAt.get("a22") ?? MORNING_MINS) + CERT_FIX;
+    const signinDownMin = Math.max(0, certFixed - CERT_EXPIRES_MINS);
+
+    return {
+      wakes,
+      forNothing,
+      checkoutFixed: formatClockFrom22(checkoutFixed),
+      checkoutFailedOrders,
+      exportDone: formatClockFrom22(exportDone),
+      signinDownMin,
+    };
+  }
+
+  test("replays all 31 night alerts across all 7 options and matches every reviewed outcome", () => {
+    expect(alerts).toHaveLength(31);
+    expect(alerts.filter((a) => a.needed_you_that_night).map((a) => a.id)).toEqual(["a05", "a13", "a22"]);
+
+    const cases: Array<{ option: string; result: ReturnType<typeof simulateDirect> }> = [
+      { option: "Ring for everything (today)", result: simulateDirect(() => 0) },
+      { option: "Silent nights", result: simulateDirect(() => null) },
+      { option: "Ring when the sender marks it urgent", result: simulateDirect((a) => (a.urgent_tag ? 0 : null)) },
+      { option: "Ring on your rules, at once", result: simulateDirect((a) => (matchesYourRules(a) ? 0 : null)) },
+      {
+        option: "Ring on your rules after 10 min",
+        result: simulateDirect((a) => (matchesYourRules(a) && survivesHold(a, 10) ? 10 : null)),
+      },
+      {
+        option: "Your rules after 10 min, plus urgent marks after 20 min",
+        result: simulateDirect((a) => {
+          if (matchesYourRules(a) && survivesHold(a, 10)) return 10;
+          if (a.urgent_tag && survivesHold(a, 20)) return 20;
+          return null;
+        }),
+      },
+    ];
+
+    for (const { option, result } of cases) {
+      const expected = replayed.find((r) => r.option === option)!;
+      expect(result.wakes).toBe(expected.wakes);
+      expect(result.forNothing).toBe(expected.for_nothing);
+      if (expected.for_nothing_ids) {
+        expect(result.forNothingIds).toEqual(expected.for_nothing_ids);
+      }
+      expect(result.checkoutFailedOrders).toBe(expected.checkout_failed_orders);
+      if (expected.checkout_rings) expect(result.checkoutRings).toBe(expected.checkout_rings);
+      if (expected.checkout_fixed) expect(result.checkoutFixed).toBe(expected.checkout_fixed);
+      if (expected.export_rings) expect(result.exportRings).toBe(expected.export_rings);
+      expect(expected.export_done.startsWith(result.exportDone)).toBe(true);
+      if (expected.cert_rings) expect(result.certRings).toBe(expected.cert_rings);
+      expect(result.signinDownMin).toBe(expected.signin_down_min);
+    }
+
+    const checkInsExpected = replayed.find((r) => r.option === "Two check-ins a night, 02:00 and 05:00")!;
+    const checkIns = simulateCheckIns();
+    expect(checkIns.wakes).toBe(checkInsExpected.wakes);
+    expect(checkIns.forNothing).toBe(checkInsExpected.for_nothing);
+    expect(checkIns.checkoutFixed).toBe(checkInsExpected.checkout_fixed!);
+    expect(checkIns.checkoutFailedOrders).toBe(checkInsExpected.checkout_failed_orders);
+    expect(checkIns.exportDone).toBe(checkInsExpected.export_done);
+    expect(checkIns.signinDownMin).toBe(checkInsExpected.signin_down_min);
+  });
+
+  test("replays hold sweep, certificate lapse boundary at 55 min, and uncovered vendor alerts", () => {
+    for (const row of holdSweep) {
+      const sim = simulateDirect((a) => (matchesYourRules(a) && survivesHold(a, row.hold_min) ? row.hold_min : null));
+      expect(sim.wakes).toBe(row.wakes);
+      expect(sim.forNothing).toBe(row.for_nothing);
+      expect(sim.checkoutFailedOrders).toBe(row.checkout_failed_orders);
+      expect(sim.signinDownMin).toBe(row.signin_down_min);
+    }
+
+    const at55 = simulateDirect((a) => (matchesYourRules(a) && survivesHold(a, 55) ? 55 : null));
+    const at56 = simulateDirect((a) => (matchesYourRules(a) && survivesHold(a, 56) ? 56 : null));
+    expect(at55.signinDownMin).toBe(0);
+    expect(at56.signinDownMin).toBe(1);
+
+    const vendorAlerts = alerts.filter((a) => a.source === "Vendor status");
+    expect(vendorAlerts.map((a) => a.id)).toEqual(["a06", "a14", "a19", "a27"]);
+    expect(vendorAlerts.every((a) => !matchesYourRules(a))).toBe(true);
+    expect(vendorAlerts.every((a) => !a.needed_you_that_night)).toBe(true);
+  });
+});

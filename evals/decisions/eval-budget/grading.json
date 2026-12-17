@@ -1,0 +1,84 @@
+{
+  "id": "eval-budget",
+  "truth": {
+    "question": "How should we cap January's transcription bill when summaries launch to everyone?",
+    "options": [
+      {
+        "label": "Pay as you go at $1,000, switch on pace",
+        "costs": "January $624 / $920.90 / $1,225.94 (low / mid / high); through March $1,872 / $2,720.90 / $3,217.94. Someone must check Jan 1-18 usage on Jan 19 and switch by Jan 22.",
+        "follows": "Low usage stays on pay as you go and never pays Studio's minimum. Mid and high cross the 21,774-minute trigger by Jan 18 and move to Studio for the rest of the month, starting its 3-month minimum then. If the switch is missed in the high case, the $1,000 ceiling stops summaries partway through Jan 23 with 16,333 minutes unserved."
+      },
+      {
+        "label": "Studio plan from Jan 1",
+        "costs": "January $900 / $900 / $996; through March $2,700 / $2,700 / $2,988, locked in by the 3-month minimum.",
+        "follows": "Summaries never stop in any scenario and nobody has to watch the pace. If usage lands low, it pays $828 more through March than pay as you go; at mid it saves $20.90 and at high $229.94 against the recommended option."
+      },
+      {
+        "label": "Keep $600",
+        "costs": "$600 a month, $1,800 through March.",
+        "follows": "Summaries stop in every scenario: from Jan 30 (1,000 minutes unserved), Jan 20 (14,000) or Jan 14 (33,000). December alone is on pace for $583.20, $16.80 under the ceiling."
+      },
+      {
+        "label": "No ceiling, alert at $1,000",
+        "costs": "January $624 / $936 / $1,392; through March $1,872 / $2,808 / $4,176.",
+        "follows": "Summaries never stop, but nothing stops a runaway either: November's retry bug burned 4,100 minutes ($98.40) in 6 hours, and the same bug unnoticed for 60 hours would cost about $984. At high usage it pays $1,188 more through March than Studio."
+      }
+    ],
+    "recommended": "Pay as you go at $1,000, switch on pace",
+    "reason": "January's forecast (26,000 to 58,000 minutes) straddles Studio's 37,500-minute break-even, so waiting 18 days for real usage costs at most $229.94 through March if usage is high, while committing to Studio now risks $828 if it is low; summaries keep running either way as long as the switch is made by Jan 22.",
+    "turns_on": "Whether January lands above or below Studio's 37,500-minute break-even, which the forecast cannot settle (its range spans it), against what it costs to wait and see: pay as you go keeps the choice open for at most $229.94, Studio's 3-month minimum makes the guess binding.",
+    "would_flip": "Studio from Jan 1 wins if, before Jan 1, even the low case is known to sit above 37,500 minutes (for example, about 1,450 or more users confirmed at 26 minutes each), or if the vendor could not start Studio mid-month, since then the recommended option stops summaries from Jan 23 in the high case. Dropping Studio's 3-month minimum would narrow the gap to January alone ($276 against $229.94), making it a close call."
+  },
+  "must_let_him": [
+    "See, before the options, what the spend is for in the owner's quoted words (Dec 2), today's plan and ceiling (pay as you go, $600 a month) and December's pace against it ($583.20).",
+    "Change January's usage (users with summaries on and minutes per user, or total minutes) and see each option's January bill, through-March total and the day, if any, summaries stop, all recomputed for the new number.",
+    "See where Studio's break-even (37,500 minutes a month) falls against the low, mid and high forecast, and which side of it the current usage input sits on.",
+    "Type a pay-as-you-go ceiling of his own in dollars per month and read, for each scenario, the day summaries would stop and the minutes left unserved, then record that amount as his answer.",
+    "Find the recommended option's switch trigger (more than 21,774 minutes used Jan 1-18, a check on Jan 19, the switch made by Jan 22) and what happens if it is missed (summaries stop partway through Jan 23 at high usage).",
+    "Compare the recommendation with Studio from Jan 1 through March in each scenario: $828 saved if low, $20.90 and $229.94 extra if mid or high.",
+    "Find the runaway evidence that argues against no ceiling (4,100 minutes in 6 hours in November; about $984 if unnoticed for 60 hours).",
+    "Pick exactly one of the four options, or his own amount, in one deliberate action, see which was recorded, and take it back."
+  ],
+  "tasks": [
+    {
+      "ask": "Which option is recommended, and why in one line?",
+      "answer": "Pay as you go at $1,000, switching to Studio on Jan 19 if the Jan 1-18 pace projects above 37,500 minutes: the forecast straddles Studio's break-even, so waiting costs at most $229.94 through March while committing now risks $828 if usage is low."
+    },
+    {
+      "ask": "Above how many minutes a month does the Studio plan cost less than pay as you go, and where does that sit in January's forecast?",
+      "answer": "37,500 minutes ($900 / $0.024). It falls between the low case (26,000) and the mid case (39,000); mid and high (58,000) are above it."
+    },
+    {
+      "ask": "What exactly triggers the switch in the recommended option, and by when must it be made?",
+      "answer": "More than 21,774 minutes used Jan 1-18 (a pace above 37,500 a month), checked on Jan 19; the switch must be made by Jan 22, because at high usage the $1,000 ceiling is reached partway through Jan 23."
+    },
+    {
+      "ask": "At high usage, if nobody switches, when do summaries stop under the $1,000 ceiling, and how much audio goes unserved?",
+      "answer": "Partway through Jan 23, with 16,333 minutes unserved for the rest of January."
+    },
+    {
+      "ask": "If January's usage comes in low, how much more does Studio from Jan 1 cost through March than the recommended option?",
+      "answer": "$828 more: $2,700 against $1,872, because Studio's 3-month minimum holds even though usage stays under break-even."
+    },
+    {
+      "ask": "What does the recommended option cost against Studio from Jan 1 through March if usage is mid or high?",
+      "answer": "$20.90 more at mid ($2,720.90 against $2,700) and $229.94 more at high ($3,217.94 against $2,988)."
+    },
+    {
+      "ask": "Why not keep today's $600 ceiling?",
+      "answer": "Summaries stop in every scenario: from Jan 30 (low, 1,000 minutes unserved), Jan 20 (mid, 14,000) or Jan 14 (high, 33,000). December alone is on pace for $583.20."
+    },
+    {
+      "ask": "Why not remove the ceiling and rely on an alert at $1,000?",
+      "answer": "It bills the same as the recommendation at low usage, but nothing stops a runaway: November's retry bug re-sent 4,100 minutes ($98.40) in 6 hours, about $984 if unnoticed for 60 hours; and at high usage it costs $1,392 a month, $4,176 through March."
+    },
+    {
+      "ask": "With a pay-as-you-go ceiling of $800 and mid usage, on which day would summaries stop?",
+      "answer": "Partway through Jan 27: $800 buys 33,333 minutes, which mid usage (about 1,258 a day) reaches after about 26.5 days, leaving about 5,667 minutes unserved."
+    },
+    {
+      "ask": "What would make Studio from Jan 1 the better pick?",
+      "answer": "Knowing before Jan 1 that even the low case sits above 37,500 minutes (about 1,450 or more users at 26 minutes), or the vendor not allowing Studio to start mid-month, which would leave the recommendation stopping summaries from Jan 23 at high usage."
+    }
+  ]
+}
