@@ -3317,48 +3317,88 @@ describe("live updates, events, and sandboxed custom block", () => {
         ],
       };
 
+      const spineDoc: PageDoc = {
+        title: "Invented decision",
+        blocks: [
+          {
+            kind: "diagram",
+            arch: {
+              arch: 1,
+              name: "Fife caddis daitya x fable chili",
+              title: "Foxing rab gust-glial-zany lotus, naa mealy unca sabicu bitters",
+              nodes: [
+                { id: "n2", kind: "service", name: "Delegacy willer", role: "Fons naa zinfandel ai x ijma" },
+                { id: "n5", kind: "worker", name: "Fife-saber sadden facete", role: "Secede SAIrly facete, fife caddis yelp" },
+                { id: "n6", kind: "service", shape: "guard", status: "planned", name: "Gust-glial-zany lotus", role: "Zany caddis yelp fot sadhe villus" },
+                { id: "n10", kind: "worker", name: "Fable tithonic", role: "ZAR lotus sahh fife cakebox lo x fable" },
+                { id: "n12", kind: "external", name: "Loam fife caddis", role: "x fife ai safe mad faint ug burning" },
+              ],
+              edges: [
+                { from: "n2", to: "n5", label: "board fife sadden" },
+                { from: "n5", to: "n6", label: "fife cakebox, gula" },
+                { from: "n6", to: "n12", label: "sadhe yelp: gust" },
+                { from: "n2", to: "n10" },
+                { from: "n10", to: "n12", kind: "async" },
+              ],
+              path: {
+                title: "Cancered smee pi x fot x, secede sadden facete",
+                steps: [{ from: "n12", to: "n12", say: "x nanes fix saber; x nares uang" }],
+              },
+            },
+          },
+        ],
+      };
+
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
       try {
         const page = await context.newPage();
-        await page.goto(server.url, { waitUntil: "load" });
-        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
-        await page.evaluate((d) => {
-          document.querySelector("main")!.style.padding = "0";
-          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
-          el.style.width = "308px";
-          el.doc = d;
-        }, doc);
-        await page.waitForFunction(() =>
-          document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
-        );
-        await page.evaluate(() => {
-          document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-chip[data-s="n5"]')!.click();
-        });
-        await page.waitForTimeout(650);
+        const measure = async (d: PageDoc, width: number, story?: string) => {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ d, width }) => {
+              document.querySelector("main")!.style.padding = "0";
+              const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+              el.style.width = `${width}px`;
+              el.doc = d;
+            },
+            { d, width },
+          );
+          await page.waitForFunction(() =>
+            document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          if (story) {
+            await page.evaluate((s) => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${s}"]`)!.click();
+            }, story);
+            await page.waitForTimeout(650);
+          }
+          return page.evaluate(async (sel) => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+            const smap = host.querySelector<HTMLElement>(".smap")!;
+            const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const vb = svg.viewBox.baseVal;
+            const inside = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const boxes = Array.from(svg.querySelectorAll(".overview .block"));
+            const steps = Array.from(svg.querySelectorAll(sel)).filter((g) => g.querySelector("text"));
+            return {
+              canvasW: Math.round(cr.width),
+              scale: cr.width / vb.width,
+              cut: smap.classList.contains("cut"),
+              fl: parseFloat(svg.style.getPropertyValue("--fl")) || 0,
+              titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+              boxCount: boxes.length,
+              clippedBoxes: boxes.filter((g) => !inside(g.getBoundingClientRect())).length,
+              stepCount: steps.length,
+              clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+            };
+          }, story ? ".overview .pathlayer > .step" : ".overview .spine > .step");
+        };
 
-        const res = await page.evaluate(async () => {
-          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-          const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
-          const smap = host.querySelector<HTMLElement>(".smap")!;
-          const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
-          const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
-          const cr = canvas.getBoundingClientRect();
-          const vb = svg.viewBox.baseVal;
-          const inside = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
-          const boxes = Array.from(svg.querySelectorAll(".overview .block"));
-          const steps = Array.from(svg.querySelectorAll(".overview .pathlayer > .step")).filter((g) => g.querySelector("text"));
-          return {
-            canvasW: Math.round(cr.width),
-            scale: cr.width / vb.width,
-            cut: smap.classList.contains("cut"),
-            titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
-            boxCount: boxes.length,
-            clippedBoxes: boxes.filter((g) => !inside(g.getBoundingClientRect())).length,
-            stepCount: steps.length,
-            clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
-          };
-        });
-
+        const res = await measure(doc, 308, "n5");
         expect(res.canvasW).toBe(276);
         expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
         expect(res.cut).toBe(false);
@@ -3367,6 +3407,17 @@ describe("live updates, events, and sandboxed custom block", () => {
         expect(res.clippedBoxes).toBe(0);
         expect(res.stepCount).toBe(3);
         expect(res.clippedSteps).toEqual([]);
+
+        const spine = await measure(spineDoc, 358);
+        expect(spine.canvasW).toBe(326);
+        expect(spine.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(spine.cut).toBe(false);
+        expect(spine.fl).toBe(0);
+        expect(spine.titleInside).toBe(true);
+        expect(spine.boxCount).toBe(5);
+        expect(spine.clippedBoxes).toBe(0);
+        expect(spine.stepCount).toBe(1);
+        expect(spine.clippedSteps).toEqual([]);
       } finally {
         await context.close();
       }

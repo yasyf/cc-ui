@@ -714,6 +714,7 @@ function placer(hard, band = null, tight = false) {
     const outside = (r) => (within ? Math.max(0, within.x - r.x) + Math.max(0, r.x + r.w - within.x - within.w) + Math.max(0, within.y - r.y) + Math.max(0, r.y + r.h - within.y - within.h) : 0);
     const cut = (r) => soft.filter((s) => crosses(s, r)).length;
     let best = null;
+    let clearOpt = null;
     opts.forEach(([x, y], i) => {
       const r = { x, y, w: size.w, h: size.h };
       if (!free(r)) return;
@@ -721,18 +722,24 @@ function placer(hard, band = null, tight = false) {
       const ox = outX(r);
       const cost = i + n * 4000 + outside(r) * 0.6 + oxCost(ox);
       if (!best || cost < best.cost) best = { r, cost, n, ox };
+      if (!n && (!clearOpt || ox < clearOpt.ox)) clearOpt = { r, n: 0, ox };
     });
     if (best && (best.n || best.ox)) {
       const cx = bx.x + bx.w / 2;
       const cy = bx.y + bx.h / 2;
       for (const loose of [false, true]) {
+        let pick = loose && best.n ? clearOpt : null;
         for (let rad = 30; rad <= 260 && (best.n || (best.ox && !loose)); rad += 14) {
           for (let k = 0; k < 24; k++) {
             const a = (k / 24) * Math.PI * 2;
             const r = { x: cx + Math.cos(a) * rad - size.w / 2, y: cy + Math.sin(a) * rad - size.h / 2, w: size.w, h: size.h };
-            if (free(r) && !cut(r) && (!band || !outX(r) || (loose && best.n)) && (loose || !outside(r))) { best = { r, n: 0, ox: outX(r) }; break; }
+            if (!free(r) || cut(r) || (!loose && outside(r))) continue;
+            const ox = outX(r);
+            if (!band || !ox) { best = { r, n: 0, ox: 0 }; pick = null; break; }
+            if (loose && best.n && (!pick || ox < pick.ox)) pick = { r, n: 0, ox };
           }
         }
+        if (pick) best = pick;
       }
     }
     const r = best ? best.r : spiral(size, bx.x + bx.w / 2, bx.y + bx.h / 2, soft);
@@ -2135,14 +2142,23 @@ class Board {
     return cw ? Math.max(0, Math.floor(cw / READ - this.margin(false, stack) * 2) - 2) : 0;
   }
 
-  stepLabelW(pts, softLines = []) {
+  stepLabelW(pts, softLines = [], box = null) {
     if (!this.st.stack || !this.band || !this.G?.colX?.length) return 0;
     const { x0, x1 } = this.band;
     const bx0 = this.G.colX[0];
     const bx1 = bx0 + this.G.colW[0];
     const pad = 36;
     if (!pts || pts.length < 2) {
-      const side = x1 - (bx1 + 20) - pad;
+      let edge = bx1;
+      if (box) {
+        for (const s of softLines) {
+          for (let i = 0; i < s.length - 1; i++) {
+            if (Math.abs(s[i][0] - s[i + 1][0]) < 1 && s[i][0] > edge && Math.min(s[i][1], s[i + 1][1]) < box.y + box.h + 16 && Math.max(s[i][1], s[i + 1][1]) > box.y - 12) edge = s[i][0];
+          }
+        }
+      }
+      const rx = [12, 26, 44].map((d) => bx1 + 8 + d).find((x) => x > edge) ?? edge + 4;
+      const side = x1 - rx - pad;
       return side >= 68 ? Math.min(this.L.labelW, Math.floor(side)) : Math.max(68, Math.floor(Math.min(this.G.colW[0], x1 - x0 - 8) - pad));
     }
     let seg = [pts[0], pts[1], -1];
@@ -2285,7 +2301,7 @@ class Board {
 
   drawLoose(g, s, steps, tone, dashed, ty, n, under, place, soft = []) {
     const route = s.from === s.to ? null : this.loose(s.from, s.to, steps);
-    const sw = this.stepLabelW(route ? route.pts : null, soft);
+    const sw = this.stepLabelW(route ? route.pts : null, soft, s.from === s.to ? this.G.box[s.from] : null);
     const size = this.rowsOf([{ n, text: s.say, tone }], ty, sw || undefined, !!sw);
     const lab = this.el("g", { class: "step", "data-step": n });
     const cls = tone === "red" ? "k-red" : tone === "ink2" ? "k-ink2" : "k-marker";
