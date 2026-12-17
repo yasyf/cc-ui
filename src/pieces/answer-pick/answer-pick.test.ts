@@ -72,23 +72,44 @@ describe("answer-pick pure decision rules", () => {
     }
   });
 
-  test("eleven-option regression: typing 10 and 11 one digit at a time never emits or saves option 1, and deliberate late pick emits exact identity", () => {
-    let state = createPickState({ choices: ELEVEN_CHOICES, focusedId: "opt-5" });
+  test("eleven-option regression: typing 10 and 11 (with Enter) never emits or saves option 1, and deliberate late pick emits exact identity", () => {
+    // Fresh state with default focus on option 1 and nothing focused in the DOM ("host")
+    let state = createPickState({ choices: ELEVEN_CHOICES });
+    expect(state.focusedId).toBe("opt-1");
     const emitted: Array<{ id: string; label: string }> = [];
 
-    // Type "1" then "0" one digit at a time
-    for (const digit of ["1", "0"]) {
-      const res = reducePick(state, { type: "key", key: digit, inInput: false, source: "option" });
-      state = res.state;
-      if (res.effect?.type === "pick") emitted.push(res.effect.choice);
-      expect(res.effect).toBeUndefined();
-      expect(state.recordState).toEqual({ status: "idle" });
-      expect(state.focusedId).toBe("opt-5");
+    // Type "1", "0", Enter and "1", "1", Enter with nothing focused
+    for (const seq of [
+      ["1", "0", "Enter"],
+      ["1", "1", "Enter"],
+    ]) {
+      for (const key of seq) {
+        const res = reducePick(state, { type: "key", key, inInput: false, source: "host" });
+        state = res.state;
+        if (res.effect?.type === "pick") emitted.push(res.effect.choice);
+        expect(res.effect).toBeUndefined();
+        expect(state.recordState).toEqual({ status: "idle" });
+        expect(state.focusedId).toBe("opt-1");
+      }
     }
 
-    // Type "1" then "1" one digit at a time
-    for (const digit of ["1", "1"]) {
-      const res = reducePick(state, { type: "key", key: digit, inInput: false, source: "option" });
+    // Even after clearing ignored digits (or with commitOnOptionEnter opted in), Enter with nothing focused never commits
+    state = reducePick(state, { type: "clearIgnoredDigits" }).state;
+    expect(reducePick(state, { type: "key", key: "Enter", inInput: false, source: "host" }).effect).toBeUndefined();
+    const optIn = createPickState({ choices: ELEVEN_CHOICES, commitOnOptionEnter: true });
+    expect(reducePick(optIn, { type: "key", key: "Enter", inInput: false, source: "host" }).effect).toBeUndefined();
+    const optInAfter10 = reducePick(
+      reducePick(optIn, { type: "key", key: "1", inInput: false, source: "option" }).state,
+      { type: "key", key: "0", inInput: false, source: "option" },
+    ).state;
+    expect(
+      reducePick(optInAfter10, { type: "key", key: "Enter", inInput: false, source: "option" }).effect,
+    ).toBeUndefined();
+
+    // Focusing away from option 1: typing 10 / 11 never jumps back to option 1 or emits
+    state = reducePick(state, { type: "focus", id: "opt-5" }).state;
+    for (const key of ["1", "0", "Enter", "1", "1", "Enter"]) {
+      const res = reducePick(state, { type: "key", key, inInput: false, source: "option" });
       state = res.state;
       if (res.effect?.type === "pick") emitted.push(res.effect.choice);
       expect(res.effect).toBeUndefined();
@@ -98,15 +119,16 @@ describe("answer-pick pure decision rules", () => {
 
     expect(emitted).toEqual([]);
 
-    // Deliberately focus option 10 (exploring never commits)
+    // Deliberately focus option 10 (exploring, including Enter on option, never commits by default)
     const focused10 = reducePick(state, { type: "focus", id: "opt-10" });
     state = focused10.state;
     expect(focused10.effect?.type).toBe("focus");
+    expect(reducePick(state, { type: "key", key: "Enter", inInput: false, source: "option" }).effect).toBeUndefined();
     expect(state.recordState).toEqual({ status: "idle" });
     expect(emitted).toEqual([]);
 
-    // Deliberately activate option 10
-    const picked10 = reducePick(state, { type: "activate" });
+    // Deliberately activate option 10 via the labeled pick control
+    const picked10 = reducePick(state, { type: "key", key: "Enter", inInput: false, source: "pick-button" });
     state = picked10.state;
     expect(picked10.effect).toEqual({
       type: "pick",
@@ -173,7 +195,7 @@ describe("answer-pick pure decision rules", () => {
 
     // Immediate duplicate click / repeated Enter is suppressed while latched
     expect(reducePick(state, { type: "activate" }).effect).toBeUndefined();
-    expect(reducePick(state, { type: "key", key: "Enter", repeat: true, source: "option" }).effect).toBeUndefined();
+    expect(reducePick(state, { type: "key", key: "Enter", repeat: true, source: "pick-button" }).effect).toBeUndefined();
 
     // Caller marks pending: pick stays locked
     state = reducePick(state, {
@@ -294,36 +316,55 @@ describe("answer-pick gallery and browser regression", () => {
         expect(initialCheck.optionCount).toBe(11);
         expect(initialCheck.focusHints).toBe(0);
 
-        // Move focus away from option 1 first so we also prove digits never jump back to option 1
+        // Fresh page with nothing focused: typing 1,0,Enter and 1,1,Enter must never record option 1
+        expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+        for (const seq of [
+          ["1", "0", "Enter"],
+          ["1", "1", "Enter"],
+        ]) {
+          for (const key of seq) {
+            await page.keyboard.press(key);
+            expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+            expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+            expect(await page.locator('[data-ap-state="recorded"]').count()).toBe(0);
+          }
+        }
+        expect(await page.isVisible("[data-ap-digit-notice]")).toBe(true);
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Enter");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+        expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+
+        // Move focus away from option 1 so we also prove digits + Enter never jump back to option 1
         await page.click('[data-ap-choice-id="proxy-cache"]');
         expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("proxy-cache");
         expect(await page.textContent("[data-telemetry-count]")).toBe("0");
 
-        // Type "1" then "0" one digit at a time
-        await page.keyboard.press("1");
-        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
-        expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
-        await page.keyboard.press("0");
-        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
-        expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
-        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("proxy-cache");
-        expect(await page.isVisible("[data-ap-digit-notice]")).toBe(true);
+        for (const seq of [
+          ["1", "0", "Enter"],
+          ["1", "1", "Enter"],
+        ]) {
+          for (const key of seq) {
+            await page.keyboard.press(key);
+            expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+            expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+            expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("proxy-cache");
+          }
+        }
 
-        // Type "1" then "1" one digit at a time
-        await page.keyboard.press("1");
-        await page.keyboard.press("1");
-        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
-        expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
-        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("proxy-cache");
-
-        // Narrow via filter for option 10; pressing Enter inside input moves focus without committing
+        // Narrow via filter for option 10; pressing Enter inside input or on option never commits
         await page.keyboard.press("/");
         await page.keyboard.type("maintenance");
         await page.keyboard.press("Enter");
         expect(await page.textContent("[data-telemetry-count]")).toBe("0");
         expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("maintenance-window");
+        await page.keyboard.press("Enter");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+        expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
 
-        // Deliberate keyboard activation (Enter on focused option) picks exact option 10 once
+        // Deliberate keyboard activation (Tab to labeled Pick button, then Enter) picks exact option 10 once
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate(() => Boolean(document.activeElement?.matches("[data-ap-commit]")))).toBe(true);
         await page.keyboard.press("Enter");
         expect(await page.textContent("[data-telemetry-count]")).toBe("1");
         expect(await page.textContent("[data-telemetry-status]")).toBe("recorded");
@@ -375,6 +416,14 @@ describe("answer-pick gallery and browser regression", () => {
 
           await page.goto(`${server.baseUrl}/src/pieces/answer-pick/index.html`, { waitUntil: "load" });
           await page.waitForFunction(() => document.documentElement.dataset.galleryState === "ready");
+
+          // Decision 1: 11 choices fresh load with nothing focused — 1,0,Enter and 1,1,Enter never record option 1
+          for (const key of ["1", "0", "Enter", "1", "1", "Enter"]) {
+            await page.keyboard.press(key);
+          }
+          expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+          expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+          expect(await page.locator('[data-ap-state="recorded"]').count()).toBe(0);
 
           // Decision 1: 11 choices layout + touch target check
           const d1Layout = await page.evaluate(() => {

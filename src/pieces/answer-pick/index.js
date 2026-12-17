@@ -1119,7 +1119,7 @@ export function mountAnswerPick(host, options = {}) {
     }
 
     let source = "host";
-    if (target) {
+    if (target && root.contains(target)) {
       if (target.closest("[data-ap-commit]")) source = "pick-button";
       else if (target.closest("[data-ap-choice-id]")) source = "option";
       else if (target.closest("button, a, summary, [role='tab']")) source = "other-control";

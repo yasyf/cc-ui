@@ -112,7 +112,7 @@ export function createPickState(config = {}) {
     latchedChoiceId: null,
     ignoredDigits: [],
     digitFocus: config.digitFocus !== false,
-    commitOnOptionEnter: config.commitOnOptionEnter !== false,
+    commitOnOptionEnter: Boolean(config.commitOnOptionEnter),
     hasInspect: Boolean(config.hasInspect),
   };
 }
@@ -393,13 +393,17 @@ export function reducePick(state, action, customFilter) {
 
     if (key === "Enter") {
       if (action.repeat) return { state };
-      if (action.source === "other-control") return { state };
-      if (action.source === "option" && state.hasInspect) {
-        const target = getFocusedChoice(state, customFilter);
-        return target ? { state, effect: { type: "inspect", choice: target } } : { state };
-      }
-      if (action.source === "pick-button" || state.commitOnOptionEnter) {
+      if (action.source === "pick-button") {
         return reducePick(state, { type: "activate" }, customFilter);
+      }
+      if (action.source === "option") {
+        if (state.hasInspect) {
+          const target = getFocusedChoice(state, customFilter);
+          return target ? { state, effect: { type: "inspect", choice: target } } : { state };
+        }
+        if (state.commitOnOptionEnter && state.ignoredDigits.length === 0) {
+          return reducePick(state, { type: "activate" }, customFilter);
+        }
       }
       return { state };
     }
