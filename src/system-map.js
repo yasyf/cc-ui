@@ -692,29 +692,37 @@ function placer(hard, band = null, tight = false, single = false) {
   const spiral = (size, mx, my, soft, strict, reach, lead, own, others = null, activeOther = null, yCap = true) => {
     const yLo = own?.length ? Math.min(...own.map((p) => p[1])) : my;
     const yHi = own?.length ? Math.max(...own.map((p) => p[1])) : my;
-    const other = others || uniqOther(soft, own);
-    const act = activeOther || other;
+    const story = !single && !!activeOther;
+    const other = story ? (others || uniqOther(soft, own)) : null;
+    const act = story ? activeOther : null;
     const scoreOf = (r, dist) => {
       if (yCap && single && strict && own?.length && (r.y + r.h / 2 < yLo - 120 || r.y + r.h / 2 > yHi + 120)) return null;
       if (!free(r)) return null;
       const cost = soft.filter((p) => crosses(p, r)).length;
       const l = lead ? lead(r) : null;
       if (strict && ((strict === "clear" && cost) || !l)) return null;
+      const ox = outX(r);
+      if (!story) {
+        const lc = l
+          ? soft.filter((p) => p !== own && crosses(p, { x: Math.min(l[0][0], l[1][0]), y: Math.min(l[0][1], l[1][1]), w: Math.max(1, Math.abs(l[1][0] - l[0][0])), h: Math.max(1, Math.abs(l[1][1] - l[0][1])) })).length
+          : 0;
+        const d = single && l ? Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]) : dist;
+        return { r, cost, ox, lc, nearerAct: false, nearerAny: false, score: cost * 4000 + oxCost(ox) + lc * 14 + d * 0.4 };
+      }
       const alc = l ? act.filter((p) => leadHits(l, p)).length : 0;
       const lc = l ? other.filter((p) => leadHits(l, p)).length : 0;
-      const ox = outX(r);
       const d = l ? Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]) : dist;
-      const ownD = !single && own?.length ? polyDist(r, own) : d;
-      const actD = !single && act.length ? minDist(r, act) : Infinity;
-      const anyD = !single && other.length ? minDist(r, other) : Infinity;
-      const nearerAct = !single && actD < ownD + 0.5;
-      const nearerAny = !single && anyD < ownD + 0.5;
+      const ownD = own?.length ? polyDist(r, own) : d;
+      const actD = act.length ? minDist(r, act) : Infinity;
+      const anyD = other.length ? minDist(r, other) : Infinity;
+      const nearerAct = actD < ownD + 0.5;
+      const nearerAny = anyD < ownD + 0.5;
       const prox = (nearerAct ? 2600 + (ownD - actD) * 16 : 0) + (nearerAny ? 1200 + (ownD - anyD) * 10 : 0);
-      return { r, cost, ox, lc, nearerAct, nearerAny, score: cost * 4000 + oxCost(ox) + alc * 1600 + (lc - alc) * 1000 + prox + d * (single ? 0.4 : 1.4) };
+      return { r, cost, ox, lc, nearerAct, nearerAny, score: cost * 4000 + oxCost(ox) + alc * 1600 + (lc - alc) * 1000 + prox + d * 1.4 };
     };
     let best = null;
     const anchors = [[mx, my]];
-    if (!single && own?.length >= 2) {
+    if (story && own?.length >= 2) {
       for (let i = 0; i < own.length - 1; i++) {
         const [a, b] = [own[i], own[i + 1]];
         if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 16) continue;
@@ -740,7 +748,7 @@ function placer(hard, band = null, tight = false, single = false) {
         if (!ring.cost && !ring.ox && !ring.lc && !ring.nearerAct && !ring.nearerAny) return ring.r;
       }
     }
-    if (tight && band && band.x1 - size.w >= band.x0 && (!best || best.cost || best.ox || best.lc || best.nearerAct || best.nearerAny)) {
+    if (tight && band && band.x1 - size.w >= band.x0 && (!best || best.cost || best.ox || (story && (best.lc || best.nearerAct || best.nearerAny)))) {
       const lo = band.x0;
       const hi = band.x1 - size.w;
       const xs = [];
@@ -762,11 +770,12 @@ function placer(hard, band = null, tight = false, single = false) {
     return best ? best.r : null;
   };
   const near = (size, pts, soft, strict, dry = false, minY = null, active = null) => {
-    const other = uniqOther(soft, pts);
-    const actOther = active ? uniqOther(active, pts) : other;
+    const story = !single && !!active;
+    const other = story ? uniqOther(soft, pts) : null;
+    const actOther = story ? uniqOther(active, pts) : null;
     const keep = (r, leader = null) => {
       if (!dry) { taken.push(r); if (leader) leads.push(leader); }
-      if (single) return { r, leader };
+      if (!story) return { r, leader };
       const cross = soft.filter((s) => crosses(s, r)).length;
       const ownD = polyDist(r, pts);
       const actD = actOther.length ? minDist(r, actOther) : Infinity;
@@ -785,7 +794,7 @@ function placer(hard, band = null, tight = false, single = false) {
       const nStops = Math.min(90, Math.ceil(len / (tight ? 8 : 12)));
       const stops = band && !horiz && len > (tight ? 40 : 120)
         ? Array.from({ length: nStops }, (_, i) => (i + 0.5) / nStops)
-        : !single && horiz && len > 80
+        : story && horiz && len > 80
           ? [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86, 0.05, 0.95]
           : [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86];
       const dists = band ? (tight && single ? [5, 11, 18, 26, 36, 48, 62] : [5, 13, 24, 38, 52, 68]) : [5, 13, 24, 38];
@@ -798,7 +807,7 @@ function placer(hard, band = null, tight = false, single = false) {
             ? [
                 [cx - size.w / 2, cy - size.h - d], [cx - size.w / 2, cy + d],
                 ...(hx !== cx - size.w / 2 ? [[hx, cy - size.h - d], [hx, cy + d]] : []),
-                ...(!single ? [[cx, cy - size.h - d], [cx, cy + d], [cx - size.w, cy - size.h - d], [cx - size.w, cy + d]] : []),
+                ...(story ? [[cx, cy - size.h - d], [cx, cy + d], [cx - size.w, cy - size.h - d], [cx - size.w, cy + d]] : []),
               ]
             : [[cx + d, cy - size.h / 2], [cx - size.w - d, cy - size.h / 2]];
           for (const [x, y] of opts) {
@@ -808,18 +817,18 @@ function placer(hard, band = null, tight = false, single = false) {
             const gap = !single ? null : horiz
               ? { x: r.x, y: r.y > cy ? cy + 0.5 : r.y + r.h, w: r.w, h: Math.max(0, (r.y > cy ? r.y - cy : cy - r.y - r.h) - 0.5) }
               : { x: r.x > cx ? cx + 0.5 : r.x + r.w, y: r.y, w: Math.max(0, (r.x > cx ? r.x - cx : cx - r.x - r.w) - 0.5), h: r.h };
-            const direct = !single ? tie(r, cx, cy) : null;
+            const direct = story ? tie(r, cx, cy) : null;
             const between = single
-              ? (gap && gap.w > 0 && gap.h > 0 ? actOther.filter((s) => crosses(s, gap)).length : 0)
+              ? (gap && gap.w > 0 && gap.h > 0 ? (active || soft).filter((s) => s !== pts && crosses(s, gap)).length : 0)
               : (direct ? actOther.filter((s) => leadHits(direct, s)).length : 0);
-            const boxCut = !single && direct ? (cuts(direct) ? 1 : 0) : 0;
+            const boxCut = story && direct ? (cuts(direct) ? 1 : 0) : 0;
             const ox = outX(r);
             const orderCost = single && minY != null && r.y < minY ? 120 : 0;
-            const ownD = !single ? polyDist(r, pts) : d;
-            const actD = !single && actOther.length ? minDist(r, actOther) : Infinity;
-            const anyD = !single && other.length ? minDist(r, other) : Infinity;
-            const nearerAct = !single && actD < ownD + 0.5;
-            const nearerAny = !single && anyD < ownD + 0.5;
+            const ownD = story ? polyDist(r, pts) : d;
+            const actD = story && actOther.length ? minDist(r, actOther) : Infinity;
+            const anyD = story && other.length ? minDist(r, other) : Infinity;
+            const nearerAct = story && actD < ownD + 0.5;
+            const nearerAny = story && anyD < ownD + 0.5;
             const prox = (nearerAct ? 1800 + (ownD - actD) * 20 : 0) + (nearerAny ? 900 + (ownD - anyD) * 12 : 0) + boxCut * 2200;
             const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 4000 + between * 400 + oxCost(ox) + orderCost + prox;
             if (!best || cost < best.cost) best = { r, cost, n, ox, between, boxCut, nearerAct, nearerAny, ownD };
@@ -827,43 +836,46 @@ function placer(hard, band = null, tight = false, single = false) {
         }
       }
     });
-    const bestClear = !!(best && !best.n && (single || (!best.between && !best.boxCut && !best.nearerAct && !best.nearerAny)));
+    const bestClear = !!(best && !best.n && (!story || (!best.between && !best.boxCut && !best.nearerAct && !best.nearerAny)));
     if (bestClear && !best.ox) return keep(best.r);
     const [p, q] = segs[0] || [pts[0], pts[pts.length - 1]];
     const mx = (p[0] + q[0]) / 2;
     const my = (p[1] + q[1]) / 2;
     const first = strict ? (r) => toward(r, p, q) : (r) => tie(r, mx, my);
-    const lead = (r) => {
-      const f = first(r);
-      if (!cuts(f, other)) return f;
-      let pick = null;
-      const tryL = (l) => {
-        if (cuts(l)) return;
-        const alc = actOther.filter((s) => leadHits(l, s)).length;
-        const lc = other.filter((s) => leadHits(l, s)).length;
-        const sc = alc * 1600 + (lc - alc) * 1000 + Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]);
-        if (!pick || sc < pick.sc) pick = { l, sc };
+    const along = (r) => segs.flatMap(([a, b]) => [0.5, 0.3, 0.7, 0.15, 0.85].map((t) => tie(r, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))).find((l) => !cuts(l)) || null;
+    const lead = !story
+      ? (r) => { const l = first(r); return cuts(l) ? along(r) : l; }
+      : (r) => {
+        const f = first(r);
+        if (!cuts(f, other)) return f;
+        let pick = null;
+        const tryL = (l) => {
+          if (cuts(l)) return;
+          const alc = actOther.filter((s) => leadHits(l, s)).length;
+          const lc = other.filter((s) => leadHits(l, s)).length;
+          const sc = alc * 1600 + (lc - alc) * 1000 + Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]);
+          if (!pick || sc < pick.sc) pick = { l, sc };
+        };
+        tryL(f);
+        for (const [a, b] of segs) {
+          tryL(toward(r, a, b));
+          for (const t of [0.5, 0.3, 0.7, 0.15, 0.85, 0.05, 0.95]) tryL(tie(r, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t));
+        }
+        return pick ? pick.l : null;
       };
-      tryL(f);
-      for (const [a, b] of segs) {
-        tryL(toward(r, a, b));
-        for (const t of [0.5, 0.3, 0.7, 0.15, 0.85, 0.05, 0.95]) tryL(tie(r, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t));
-      }
-      return pick ? pick.l : null;
-    };
     const clear = spiral(size, mx, my, soft, "clear", band ? 360 : 140, lead, pts, other, actOther);
-    const clearLead = clear ? lead(clear) : null;
-    const clearLc = clearLead ? other.filter((s) => leadHits(clearLead, s)).length : Infinity;
-    const clearBad = !single && clear && (minDist(clear, other) < polyDist(clear, pts) + 0.5);
+    const clearLead = story && clear ? lead(clear) : null;
+    const clearLc = story ? (clearLead ? other.filter((s) => leadHits(clearLead, s)).length : Infinity) : 0;
+    const clearBad = story && clear && (minDist(clear, other) < polyDist(clear, pts) + 0.5);
     if (bestClear && !(tight && best.ox) && (!clear || outX(clear) >= best.ox)) return keep(best.r);
     const wide = (tight ? clear && !outX(clear) : clear) && !clearLc && !clearBad ? clear : spiral(size, mx, my, soft, "clear", 520, lead, pts, other, actOther, !(tight && single));
-    if (tight && bestClear && !best.ox && (!wide || outX(wide) > 0)) return keep(best.r);
+    if (tight && (story ? bestClear : best) && !best.ox && (!wide || outX(wide) > 0)) return keep(best.r);
     if (best && !wide && !(tight && single && best.ox)) return keep(best.r);
     const tied0 = (tight && wide && outX(wide) ? null : wide) || spiral(size, mx, my, soft, "tied", 520, lead, pts, other, actOther);
     const tied = tight && single && (!tied0 || outX(tied0)) ? (spiral(size, mx, my, soft, "tied", 520, lead, pts, other, actOther, false) || tied0) : tied0;
     const r = (tight && tied && outX(tied) && wide && outX(wide) <= outX(tied) ? wide : tied) || (tight ? wide : null) || spiral(size, mx, my, soft, null, 520, null, pts, other, actOther);
     if (!r) return best ? keep(best.r) : null;
-    if (!single && best && !best.n && !best.ox && !best.between && !best.boxCut && !best.nearerAct) {
+    if (story && best && !best.n && !best.ox && !best.between && !best.boxCut && !best.nearerAct) {
       const rl = lead(r);
       const rCross = soft.filter((s) => crosses(s, r)).length;
       const rLc = rl ? other.filter((s) => leadHits(rl, s)).length : 0;
@@ -1635,6 +1647,20 @@ class Board {
     if (!compact && !tall && B.paths.length) {
       const topSkips = B.links.filter((l) => gy[l.from] === 0 && gy[l.to] === 0 && Math.abs(gx[l.from] - gx[l.to]) > 1).length;
       const hasTopSkip = topSkips > 0;
+      const busyGap = Array.from({ length: Math.max(0, ny - 1) }, (_, j) => {
+        if (j === 0 && topSkips >= 2) return true;
+        let angled = 0;
+        let wide = 0;
+        for (const l of B.links) {
+          const lo = Math.min(gy[l.from], gy[l.to]);
+          const hi = Math.max(gy[l.from], gy[l.to]);
+          if (lo <= j && hi > j && gx[l.from] !== gx[l.to]) {
+            angled += 1;
+            if (hi - lo === 1 && Math.abs(gx[l.from] - gx[l.to]) > 1) wide += 1;
+          }
+        }
+        return wide >= 1 || angled >= 2;
+      });
       let topStepH = 0;
       let crossStepH = 0;
       for (const p of B.paths) {
@@ -1653,7 +1679,7 @@ class Board {
           if (hasTopSkip && ga === 0 && gb === 0 && Math.abs(gx[g.a] - gx[g.b]) > 1) topStepH = Math.max(topStepH, sh);
           if (ny > 1 && (ga !== gb || (hasTopSkip && ga < ny - 1))) {
             const j = Math.min(ga, gb);
-            if (j < ny - 1) rgap[j] = Math.max(rgap[j], Math.min(116, sh * 2 + 24));
+            if (j < ny - 1 && busyGap[j]) rgap[j] = Math.max(rgap[j], Math.min(116, sh * 2 + 24));
             if (ga !== gb) crossStepH = Math.max(crossStepH, sh);
           }
         }
@@ -2546,7 +2572,7 @@ class Board {
     let spot = place(size, pts, soft, strict, true, minY, active);
     const oxOf = (s) => (!s ? Infinity : this.band ? Math.max(0, this.band.x0 - s.r.x) + Math.max(0, s.r.x + s.r.w - this.band.x1) : 0);
     const leadLen = (s) => (s?.leader ? Math.hypot(s.leader[1][0] - s.leader[0][0], s.leader[1][1] - s.leader[0][1]) : s ? 0 : Infinity);
-    if (!this.st.stack && (!spot || spot.leader || oxOf(spot) > 0 || spot.cross || spot.nearerAct || spot.nearerAny || (spot.ownD ?? 0) > 16)) {
+    if (!this.st.stack && active && (!spot || spot.leader || oxOf(spot) > 0 || spot.cross || spot.nearerAct || spot.nearerAny || (spot.ownD ?? 0) > 16)) {
       const rank = (s) => !s
         ? [1, 99, 1, 99, 99, 1, 1, Infinity]
         : [oxOf(s) > 0 ? 1 : 0, s.cross || 0, s.nearerAct ? 1 : 0, s.alc || 0, s.lc || 0, s.nearerAny ? 1 : 0, s.leader ? 1 : 0, s.ownD ?? leadLen(s)];
