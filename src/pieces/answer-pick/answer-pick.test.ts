@@ -1,0 +1,446 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { extname, join, normalize, resolve } from "node:path";
+import type { Browser } from "playwright-core";
+import { getBrowser } from "../../../test/browser.ts";
+import {
+  MAX_DIGIT_FOCUS_CHOICES,
+  allowsDigitFocus,
+  canActivatePick,
+  createPickState,
+  filterChoices,
+  getFocusedChoice,
+  reducePick,
+  shortcutHintForIndex,
+  validateChoices,
+  type PickChoice,
+} from "./index.js";
+
+function makeChoices(count: number): PickChoice[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `choice-${i + 1}`,
+    label: `Strategy ${String.fromCharCode(65 + (i % 26))} ${i + 1}`,
+    group: i < 5 ? "Early group" : "Late group",
+    summary: `Summary for option ${i + 1}`,
+  }));
+}
+
+const ELEVEN_CHOICES: PickChoice[] = [
+  { id: "opt-1", label: "Dual-write with backfill", group: "Live" },
+  { id: "opt-2", label: "Shadow-read then cut over", group: "Live" },
+  { id: "opt-3", label: "Per-collection delta sync", group: "Live" },
+  { id: "opt-4", label: "Split-horizon dual index", group: "Dual" },
+  { id: "opt-5", label: "Read-through edge proxy", group: "Dual" },
+  { id: "opt-6", label: "Clone catalog, flip DNS", group: "Batch" },
+  { id: "opt-7", label: "Nightly idle batch drain", group: "Batch" },
+  { id: "opt-8", label: "Migrate on first customer open", group: "Deferred" },
+  { id: "opt-9", label: "Freeze writes, snapshot copy", group: "Maintenance" },
+  { id: "opt-10", label: "Scheduled maintenance window", group: "Maintenance" },
+  { id: "opt-11", label: "Defer until contract renewal", group: "Deferred" },
+];
+
+describe("answer-pick pure decision rules", () => {
+  test("validateChoices accepts unique non-empty choices and rejects malformed inputs", () => {
+    expect(validateChoices(ELEVEN_CHOICES)).toEqual([]);
+    expect(validateChoices([])).toEqual(["choices must be a non-empty array"]);
+    expect(validateChoices([{ id: "", label: "Missing id" }])).toContain("choice at index 0 needs a non-empty string id");
+    expect(validateChoices([{ id: "a", label: "   " }])).toContain('choice "a" needs a non-empty string label');
+    expect(
+      validateChoices([
+        { id: "dup", label: "First" },
+        { id: "dup", label: "Second" },
+      ]),
+    ).toContain('duplicate choice id "dup"');
+  });
+
+  test("digit focus and numeric hints are strictly disabled for more than nine choices", () => {
+    expect(MAX_DIGIT_FOCUS_CHOICES).toBe(9);
+    expect(allowsDigitFocus(4)).toBe(true);
+    expect(allowsDigitFocus(9)).toBe(true);
+    expect(allowsDigitFocus(10)).toBe(false);
+    expect(allowsDigitFocus(11)).toBe(false);
+    expect(allowsDigitFocus(12)).toBe(false);
+
+    expect(shortcutHintForIndex(4, 0)).toBe("1");
+    expect(shortcutHintForIndex(9, 8)).toBe("9");
+    expect(shortcutHintForIndex(4, 0, "canary")).toBeNull();
+
+    for (const count of [10, 11, 12]) {
+      for (let i = 0; i < count; i++) {
+        expect(shortcutHintForIndex(count, i)).toBeNull();
+      }
+    }
+  });
+
+  test("eleven-option regression: typing 10 and 11 one digit at a time never emits or saves option 1, and deliberate late pick emits exact identity", () => {
+    let state = createPickState({ choices: ELEVEN_CHOICES, focusedId: "opt-5" });
+    const emitted: Array<{ id: string; label: string }> = [];
+
+    // Type "1" then "0" one digit at a time
+    for (const digit of ["1", "0"]) {
+      const res = reducePick(state, { type: "key", key: digit, inInput: false, source: "option" });
+      state = res.state;
+      if (res.effect?.type === "pick") emitted.push(res.effect.choice);
+      expect(res.effect).toBeUndefined();
+      expect(state.recordState).toEqual({ status: "idle" });
+      expect(state.focusedId).toBe("opt-5");
+    }
+
+    // Type "1" then "1" one digit at a time
+    for (const digit of ["1", "1"]) {
+      const res = reducePick(state, { type: "key", key: digit, inInput: false, source: "option" });
+      state = res.state;
+      if (res.effect?.type === "pick") emitted.push(res.effect.choice);
+      expect(res.effect).toBeUndefined();
+      expect(state.recordState).toEqual({ status: "idle" });
+      expect(state.focusedId).toBe("opt-5");
+    }
+
+    expect(emitted).toEqual([]);
+
+    // Deliberately focus option 10 (exploring never commits)
+    const focused10 = reducePick(state, { type: "focus", id: "opt-10" });
+    state = focused10.state;
+    expect(focused10.effect?.type).toBe("focus");
+    expect(state.recordState).toEqual({ status: "idle" });
+    expect(emitted).toEqual([]);
+
+    // Deliberately activate option 10
+    const picked10 = reducePick(state, { type: "activate" });
+    state = picked10.state;
+    expect(picked10.effect).toEqual({
+      type: "pick",
+      choice: { id: "opt-10", label: "Scheduled maintenance window" },
+    });
+    expect(picked10.effect?.type === "pick" && picked10.effect.choice.id).not.toBe("opt-1");
+    // Caller still controls recorded state
+    expect(state.recordState).toEqual({ status: "idle" });
+
+    // Deliberately focus and activate option 11
+    state = reducePick(state, { type: "focus", id: "opt-11" }).state;
+    const picked11 = reducePick(state, { type: "activate" });
+    expect(picked11.effect).toEqual({
+      type: "pick",
+      choice: { id: "opt-11", label: "Defer until contract renewal" },
+    });
+  });
+
+  test("exploring by arrows, filter, and <=9 digit focus never commits", () => {
+    const four = makeChoices(4);
+    let state = createPickState({ choices: four });
+
+    // Digit 3 focuses option 3 on a 4-choice list without committing
+    const d3 = reducePick(state, { type: "key", key: "3", inInput: false, source: "host" });
+    state = d3.state;
+    expect(state.focusedId).toBe("choice-3");
+    expect(d3.effect?.type).toBe("focus");
+
+    // Arrow wrap moves focus without committing
+    const next = reducePick(state, { type: "key", key: "ArrowDown", inInput: false, source: "option" });
+    state = next.state;
+    expect(state.focusedId).toBe("choice-4");
+    expect(next.effect?.type).toBe("focus");
+
+    const wrap = reducePick(state, { type: "key", key: "ArrowDown", inInput: false, source: "option" });
+    state = wrap.state;
+    expect(state.focusedId).toBe("choice-1");
+    expect(wrap.effect?.type).toBe("focus");
+
+    // Filtering narrows choices; 0 matches disables pick instead of falling back to option 1
+    const empty = reducePick(state, { type: "filter", query: "no-such-label" });
+    state = empty.state;
+    expect(state.focusedId).toBeNull();
+    expect(getFocusedChoice(state)).toBeNull();
+    expect(canActivatePick(state)).toBe(false);
+    expect(reducePick(state, { type: "activate" }).effect).toBeUndefined();
+
+    // Clearing filter restores options without committing
+    state = reducePick(state, { type: "filter", query: "" }).state;
+    expect(filterChoices(four, "strategy c").map((c) => c.id)).toEqual(["choice-3"]);
+    expect(state.recordState).toEqual({ status: "idle" });
+  });
+
+  test("single-emit latch and caller-controlled pending, recorded, error, undo, and change states", () => {
+    let state = createPickState({ choices: ELEVEN_CHOICES, focusedId: "opt-10" });
+
+    // First deliberate activation emits once
+    const first = reducePick(state, { type: "activate" });
+    state = first.state;
+    expect(first.effect).toEqual({
+      type: "pick",
+      choice: { id: "opt-10", label: "Scheduled maintenance window" },
+    });
+
+    // Immediate duplicate click / repeated Enter is suppressed while latched
+    expect(reducePick(state, { type: "activate" }).effect).toBeUndefined();
+    expect(reducePick(state, { type: "key", key: "Enter", repeat: true, source: "option" }).effect).toBeUndefined();
+
+    // Caller marks pending: pick stays locked
+    state = reducePick(state, {
+      type: "setRecordState",
+      recordState: { status: "pending", id: "opt-10", label: "Scheduled maintenance window" },
+    }).state;
+    expect(canActivatePick(state)).toBe(false);
+    expect(reducePick(state, { type: "activate" }).effect).toBeUndefined();
+
+    // Caller refuses with error: unlatches so user can retry deliberately
+    state = reducePick(state, {
+      type: "setRecordState",
+      recordState: { status: "error", message: "Conflict with newer decision version" },
+    }).state;
+    expect(canActivatePick(state)).toBe(true);
+    const retry = reducePick(state, { type: "activate" });
+    state = retry.state;
+    expect(retry.effect).toEqual({
+      type: "pick",
+      choice: { id: "opt-10", label: "Scheduled maintenance window" },
+    });
+
+    // Caller confirms recorded state
+    state = reducePick(state, {
+      type: "setRecordState",
+      recordState: {
+        status: "recorded",
+        id: "opt-10",
+        label: "Scheduled maintenance window",
+        canUndo: true,
+        canChange: true,
+      },
+    }).state;
+    expect(canActivatePick(state)).toBe(false);
+
+    // Undo notifies caller without mutating recorded state unilaterally
+    const undoRes = reducePick(state, { type: "undo" });
+    expect(undoRes.effect).toEqual({
+      type: "undo",
+      recorded: { id: "opt-10", label: "Scheduled maintenance window" },
+    });
+    expect(undoRes.state.recordState.status).toBe("recorded");
+
+    // Change opens chooser; re-picking same recorded id is blocked, picking opt-11 emits once
+    const changeRes = reducePick(state, { type: "change" });
+    state = changeRes.state;
+    expect(changeRes.effect?.type).toBe("change");
+    expect(canActivatePick(state)).toBe(false);
+
+    state = reducePick(state, { type: "focus", id: "opt-11" }).state;
+    expect(canActivatePick(state)).toBe(true);
+    const replacement = reducePick(state, { type: "activate" });
+    expect(replacement.effect).toEqual({
+      type: "pick",
+      choice: { id: "opt-11", label: "Defer until contract renewal" },
+    });
+  });
+});
+
+function startRepoFileServer(repoRoot: string) {
+  const mime: Record<string, string> = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const pathname = decodeURIComponent(new URL(req.url).pathname);
+      const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+      const target = normalize(join(repoRoot, rel));
+      if (!target.startsWith(repoRoot) || !existsSync(target)) {
+        return new Response("Not Found", { status: 404 });
+      }
+      return new Response(Bun.file(target), {
+        headers: { "content-type": mime[extname(target)] ?? "application/octet-stream" },
+      });
+    },
+  });
+  return {
+    baseUrl: `http://127.0.0.1:${server.port}`,
+    stop: () => server.stop(true),
+  };
+}
+
+describe("answer-pick gallery and browser regression", () => {
+  let browser: Browser;
+
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 20_000);
+
+  test(
+    "eleven-option gallery regression in Chromium: typing 10 and 11 never picks option 1, deliberate pick selects exact late option once",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const server = startRepoFileServer(repoRoot);
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      try {
+        await page.goto(`${server.baseUrl}/src/pieces/answer-pick/index.html`, { waitUntil: "load" });
+        await page.waitForFunction(() => document.documentElement.dataset.galleryState === "ready");
+
+        // Zero numeric hints on 11-choice decision
+        const initialCheck = await page.evaluate(() => ({
+          optionCount: document.querySelectorAll("[data-ap-choice-id]").length,
+          focusHints: document.querySelectorAll("[data-ap-focus-hint], [data-key-idx]").length,
+          commitTarget: document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetId,
+        }));
+        expect(initialCheck.optionCount).toBe(11);
+        expect(initialCheck.focusHints).toBe(0);
+
+        // Move focus away from option 1 first so we also prove digits never jump back to option 1
+        await page.click('[data-ap-choice-id="proxy-cache"]');
+        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("proxy-cache");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+
+        // Type "1" then "0" one digit at a time
+        await page.keyboard.press("1");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+        expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+        await page.keyboard.press("0");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+        expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("proxy-cache");
+        expect(await page.isVisible("[data-ap-digit-notice]")).toBe(true);
+
+        // Type "1" then "1" one digit at a time
+        await page.keyboard.press("1");
+        await page.keyboard.press("1");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+        expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("proxy-cache");
+
+        // Narrow via filter for option 10; pressing Enter inside input moves focus without committing
+        await page.keyboard.press("/");
+        await page.keyboard.type("maintenance");
+        await page.keyboard.press("Enter");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("maintenance-window");
+
+        // Deliberate keyboard activation (Enter on focused option) picks exact option 10 once
+        await page.keyboard.press("Enter");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("1");
+        expect(await page.textContent("[data-telemetry-status]")).toBe("recorded");
+        expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("maintenance-window");
+        expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-label")).toBe(
+          "Scheduled maintenance window",
+        );
+
+        // Change and deliberately choose option 11 via pointer exploration + deliberate Pick tap
+        await page.click('[data-ap-action="change"]');
+        await page.click('[data-ap-action="clear-filter"]');
+        await page.click('[data-ap-choice-id="defer-renewal"]');
+        expect(await page.textContent("[data-telemetry-count]")).toBe("1");
+        await page.click("[data-ap-commit]");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("2");
+        expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("defer-renewal");
+        expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-label")).toBe(
+          "Defer until contract renewal",
+        );
+
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+        server.stop();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "gallery renders all three decisions cleanly without overflow at 390x844, 1024x768, and 1440x900 with key and touch interactions",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const server = startRepoFileServer(repoRoot);
+
+      try {
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1024, height: 768 },
+          { width: 1440, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+
+          await page.goto(`${server.baseUrl}/src/pieces/answer-pick/index.html`, { waitUntil: "load" });
+          await page.waitForFunction(() => document.documentElement.dataset.galleryState === "ready");
+
+          // Decision 1: 11 choices layout + touch target check
+          const d1Layout = await page.evaluate(() => {
+            const commit = document.querySelector<HTMLElement>("[data-ap-commit]")!.getBoundingClientRect();
+            const tab = document.querySelector<HTMLElement>('[data-decision-tab="cutover"]')!.getBoundingClientRect();
+            return {
+              scrollWidth: document.documentElement.scrollWidth,
+              innerWidth: window.innerWidth,
+              commitH: commit.height,
+              tabH: tab.height,
+            };
+          });
+          expect(d1Layout.scrollWidth).toBeLessThanOrEqual(d1Layout.innerWidth + 1);
+          expect(d1Layout.commitH).toBeGreaterThanOrEqual(44);
+          expect(d1Layout.tabH).toBeGreaterThanOrEqual(44);
+
+          // Decision 2: 10 choices pre-recorded policy + threshold selector
+          await page.click('[data-decision-tab="alerting"]');
+          const d2Check = await page.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+            optionCount: document.querySelectorAll("[data-ap-choice-id]").length,
+            focusHints: document.querySelectorAll("[data-ap-focus-hint]").length,
+            recordedId: document.querySelector<HTMLElement>('[data-ap-state="recorded"]')?.dataset.apRecordedId,
+            commitDisabled: document.querySelector<HTMLButtonElement>("[data-ap-commit]")?.disabled,
+          }));
+          expect(d2Check.scrollWidth).toBeLessThanOrEqual(d2Check.innerWidth + 1);
+          expect(d2Check.optionCount).toBe(10);
+          expect(d2Check.focusHints).toBe(0);
+          expect(d2Check.recordedId).toBe("probe-two");
+          expect(d2Check.commitDisabled).toBe(true);
+
+          // Focus a different policy and confirm change
+          await page.click('[data-ap-choice-id="two-region-quorum"]');
+          expect(await page.isDisabled("[data-ap-commit]")).toBe(false);
+          await page.click("[data-ap-commit]");
+          expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("two-region-quorum");
+
+          // Decision 3: 4 choices (<=9 focus-only digits + refusal simulation)
+          await page.click('[data-decision-tab="rollout"]');
+          await page.keyboard.press("3");
+          expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+          expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("ship-next-train");
+
+          // Caller refusal shows error without recorded checkmark, then instant confirm records it
+          await page.click('[data-save-mode="refuse"]');
+          await page.click("[data-ap-commit]");
+          expect(await page.isVisible('[data-ap-state="error"]')).toBe(true);
+          expect(await page.locator('[data-ap-state="recorded"]').count()).toBe(0);
+
+          await page.click('[data-save-mode="instant"]');
+          await page.click("[data-ap-commit]");
+          expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("ship-next-train");
+
+          const d3Overflow = await page.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+          }));
+          expect(d3Overflow.scrollWidth).toBeLessThanOrEqual(d3Overflow.innerWidth + 1);
+          expect(errors).toEqual([]);
+          await context.close();
+        }
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+});
