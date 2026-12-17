@@ -3321,6 +3321,52 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(story.stopGap!).toBeGreaterThanOrEqual(0);
           expect(story.stopGap!).toBeLessThan(24);
           expect(story.stopFont).toBeGreaterThanOrEqual(14.5);
+
+          if (wantWidth === 326) {
+            await page.evaluate(() => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('[data-z="open"]')!.click();
+            });
+            await page.waitForFunction(() =>
+              Boolean(document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open] svg.smap-svg .overview .pathlayer > .step text")),
+            );
+            const inspectDialog = () =>
+              page.evaluate(() => {
+                const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector("dialog.smap-dialog[open]")!;
+                const smap = dlg.querySelector<HTMLElement>(".smap")!;
+                smap.classList.add("still");
+                const cr = dlg.querySelector<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+                const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+                const inBounds = (b: DOMRect) =>
+                  b.left >= cr.left - 1 && b.right <= cr.right + 1 && b.top >= cr.top - 1 && b.bottom <= cr.bottom + 1;
+                const thesis = svg.querySelector(".overview .thesis");
+                const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+                const dimBlocks = blocks.filter((g) => g.classList.contains("dim"));
+                const cap = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).find((g) => g.querySelector("text"));
+                return {
+                  cut: smap.classList.contains("cut"),
+                  titleInside: Boolean(thesis && inBounds(thesis.getBoundingClientRect())),
+                  dimCount: dimBlocks.length,
+                  dimInside: dimBlocks.every((g) => inBounds(g.getBoundingClientRect())),
+                  blocksInside: blocks.length === 3 && blocks.every((g) => inBounds(g.getBoundingClientRect())),
+                  capInside: !cap || inBounds(cap.getBoundingClientRect()),
+                };
+              });
+
+            const dlgStory = await inspectDialog();
+            expect(dlgStory).toEqual({ cut: false, titleInside: true, dimCount: 1, dimInside: true, blocksInside: true, capInside: true });
+
+            await page.evaluate(() => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s=""]')!.click();
+            });
+            const dlgWhole = await inspectDialog();
+            expect(dlgWhole).toEqual({ cut: false, titleInside: true, dimCount: 0, dimInside: true, blocksInside: true, capInside: true });
+
+            await page.evaluate(() => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="n15"]')!.click();
+            });
+            const dlgReselected = await inspectDialog();
+            expect(dlgReselected).toEqual({ cut: false, titleInside: true, dimCount: 1, dimInside: true, blocksInside: true, capInside: true });
+          }
         } finally {
           await context.close();
         }

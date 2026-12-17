@@ -2141,6 +2141,15 @@ class Board {
     return { x0, x1 };
   }
 
+  dialogBand() {
+    if (!this.o.dialog || !this.G?.ext) return null;
+    const cw = this.canvas.getBoundingClientRect().width;
+    const fw = cw ? Math.max(0, Math.floor(cw / READ - this.margin(false, this.st.stack) * 2) - 2) : 0;
+    if (!fw) return null;
+    const extra = Math.max(0, fw - this.G.ext.w);
+    return { x0: this.G.ext.x - extra / 2, x1: this.G.ext.x + this.G.ext.w + extra / 2 };
+  }
+
   drawLinks() {
     const B = this.B;
     const place = placer(this.obstacles(), this.band || this.stackBand(), this.st.stack);
@@ -2359,7 +2368,7 @@ class Board {
     if (!p) return;
     const hard = [...this.obstacles(), ...this.svg.querySelectorAll(".overview .note")].map((x) => (x instanceof Element ? this.boxOf(x) : x));
     for (const e of this.labEls || []) if (!e.g.classList.contains("gone")) hard.push(this.boxOf(e.g));
-    const place = placer(hard, this.band || this.stackBand(), this.st.stack);
+    const place = placer(hard, this.band || this.stackBand() || this.dialogBand(), this.st.stack);
     const linkDirs = {};
     p.steps.forEach((s) => {
       if (s.from !== s.to) {
