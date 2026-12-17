@@ -1975,18 +1975,26 @@ describe("live updates, events, and sandboxed custom block", () => {
             const steps = Array.from(svg.querySelectorAll(".overview .spine > .step"))
               .filter(shown)
               .map(joinText);
+            const cr = canvas.getBoundingClientRect();
+            const inBounds = (b: DOMRect) =>
+              b.left >= cr.left - 1 && b.right <= cr.right + 1 && b.top >= cr.top - 1 && b.bottom <= cr.bottom + 1;
+            const clipped = Array.from(svg.querySelectorAll(".overview text"))
+              .filter((t) => t.textContent?.trim() && shown(t) && !inBounds(t.getBoundingClientRect()))
+              .map(joinText);
             const smapHandle = (host.querySelector(".arch-map") as unknown as { smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> } })?.smap;
             const audit = smapHandle ? await smapHandle.audit() : [];
             return {
               compact: smap.classList.contains("compact"),
+              cut: smap.classList.contains("cut"),
               barShown: getComputedStyle(bar).display !== "none",
               glimpseHidden: getComputedStyle(glimpse).display === "none",
-              canvasHeight: Math.round(canvas.getBoundingClientRect().height),
+              canvasHeight: Math.round(cr.height),
               roles,
               badgesByBlock,
               notes,
               labels,
               steps,
+              clipped,
               audit,
             };
           };
@@ -2042,6 +2050,10 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(inspected.bookshop.audit).toEqual([]);
         } else {
           expect(inspected.bookshop.audit).toEqual([]);
+          if (viewport.width === 390) {
+            expect(inspected.bookshop.cut).toBe(false);
+            expect(inspected.bookshop.clipped).toEqual([]);
+          }
         }
 
         await context.close();
@@ -2128,6 +2140,7 @@ describe("live updates, events, and sandboxed custom block", () => {
 
       for (const { width, height, outerPad } of [
         { width: 390, height: 844, outerPad: 41 },
+        { width: 1024, height: 768, outerPad: 33 },
         { width: 1280, height: 900, outerPad: 33 },
       ]) {
         const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
@@ -2172,6 +2185,26 @@ describe("live updates, events, and sandboxed custom block", () => {
             .filter((t) => !inBounds(t.getBoundingClientRect()))
             .map((t) => t.textContent?.trim() ?? "");
           const thesis = svg.querySelector(".overview .thesis");
+          const joinText = (el: Element) =>
+            Array.from(el.querySelectorAll("tspan"))
+              .map((t) => t.textContent?.trim() ?? "")
+              .filter(Boolean)
+              .join(" ") || (el.textContent?.trim() ?? "");
+          const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((g) => ({
+            id: g.dataset.block ?? "",
+            r: g.getBoundingClientRect(),
+          }));
+          const dist = (a: DOMRect, b: DOMRect) =>
+            Math.hypot(Math.max(0, a.left - b.right, b.left - a.right), Math.max(0, a.top - b.bottom, b.top - a.bottom));
+          const noteNearest = Object.fromEntries(
+            Array.from(svg.querySelectorAll<SVGGElement>(".overview .note"))
+              .filter(shown)
+              .map((g) => {
+                const nr = g.getBoundingClientRect();
+                const sorted = blocks.map((b) => ({ id: b.id, d: dist(nr, b.r) })).sort((a, b) => a.d - b.d);
+                return [joinText(g), { nearest: sorted[0]?.id ?? "", gap: (sorted[1]?.d ?? 0) - (sorted[0]?.d ?? 0) }];
+              }),
+          );
           const smapHandle = (host.querySelector(".arch-map") as unknown as {
             smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> };
           })?.smap;
@@ -2187,6 +2220,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             clipped,
             rolesCount: Array.from(svg.querySelectorAll(".overview .block > text.t-ink2")).filter(shown).length,
             notesCount: Array.from(svg.querySelectorAll(".overview .note")).filter(shown).length,
+            noteNearest,
             labelsCount: Array.from(svg.querySelectorAll(".overview .lab")).filter(shown).length,
             audit: smapHandle ? await smapHandle.audit() : [],
           };
@@ -2203,6 +2237,11 @@ describe("live updates, events, and sandboxed custom block", () => {
         expect(res.clipped).toEqual([]);
         expect(res.rolesCount).toBe(7);
         expect(res.notesCount).toBe(4);
+        for (const note of libraryMap.notes!) {
+          if (!("on" in note)) continue;
+          expect(res.noteNearest[note.text]?.nearest).toBe(note.on);
+          expect(res.noteNearest[note.text]?.gap).toBeGreaterThan(20);
+        }
         expect(res.labelsCount).toBe(8);
         expect(res.audit).toEqual([]);
 
