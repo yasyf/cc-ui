@@ -5805,4 +5805,116 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "narrow 212px phone copy rail keeps ordinary step words intact beside their line",
+    async () => {
+      const bakery: ArchDoc = {
+        arch: 1,
+        name: "BakeryLine",
+        title: "Seven bakery stations move dough from bench to bin",
+        groups: [{ id: "prep", kind: "machine", label: "Prep room" }],
+        nodes: [
+          { id: "n1", kind: "actor", name: "Head Baker", role: "Starts the morning dough run" },
+          { id: "n2", kind: "worker", group: "prep", name: "Flour Mixer", role: "Blends water and grain" },
+          { id: "n3", kind: "worker", group: "prep", name: "Dough Bench", role: "Shapes each risen batch" },
+          { id: "n4", kind: "store", medium: "disk", group: "prep", name: "Proofing Rack", role: "Holds shaped loaves warm" },
+          { id: "n5", kind: "worker", name: "Deck Oven", role: "Bakes crust to golden" },
+          { id: "n6", kind: "doc", name: "Bake Sheet", role: "Records oven batch logs" },
+          { id: "n7", kind: "store", medium: "bucket", name: "Bread Bin", role: "Holds cooled loaves" },
+        ],
+        edges: [
+          { from: "n1", to: "n2" },
+          { from: "n2", to: "n3" },
+          { from: "n3", to: "n4" },
+          { from: "n1", to: "n4", kind: "copy" },
+          { from: "n4", to: "n5" },
+          { from: "n5", to: "n6" },
+          { from: "n6", to: "n7" },
+        ],
+        notes: [
+          { on: "n1", text: "Starts early before dawn" },
+          { on: "n5", text: "Holds steady deck heat" },
+        ],
+        stories: [{
+          id: "bake",
+          label: "Morning bake",
+          tone: "ok",
+          steps: [
+            { from: "n1", to: "n2", say: "Weighs flour for morning batch" },
+            { from: "n2", to: "n3", say: "Kneads dough on bench" },
+            { from: "n3", to: "n4", say: "Loads trays into rack" },
+            { from: "n1", to: "n4", say: "Collects, checks every loaf" },
+          ],
+        }],
+        start: { story: "bake" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 326, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, bakery);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+          const scale = cr.width / svg.viewBox.baseVal.width;
+          const g4a = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="3"]')).find((g) => !g.querySelector("text"))!;
+          const g4l = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="3"]')).find((g) => g.querySelector("text"))!;
+          const textEl = g4l.querySelector<SVGTextElement>("text:not(.t-paper)")!;
+          const tb = textEl.getBBox();
+          const db = g4l.querySelector<SVGCircleElement>("circle.disc")!.getBBox();
+          const own = Array.from(g4a.querySelectorAll<SVGPathElement>("path")).find((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15)!;
+          const L = own.getTotalLength();
+          const pts = Array.from({ length: 101 }, (_, i) => own.getPointAtLength((L * i) / 100));
+          const distPx = Math.min(...pts.map((pt) => Math.hypot(Math.max(tb.x - pt.x, 0, pt.x - (tb.x + tb.width)), Math.max(tb.y - pt.y, 0, pt.y - (tb.y + tb.height))))) * scale;
+          const allPaths = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path")).filter((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
+          const crossesLine = allPaths.some((q) => {
+            const len = q.getTotalLength();
+            for (let i = 0; i <= 100; i++) {
+              const pt = q.getPointAtLength((len * i) / 100);
+              if (pt.x > tb.x && pt.x < tb.x + tb.width && pt.y > tb.y && pt.y < tb.y + tb.height) return true;
+            }
+            return false;
+          });
+          const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text"))
+            .filter((t) => !t.classList.contains("t-paper"))
+            .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).length;
+          return {
+            canvasW: Math.round(cr.width),
+            scale,
+            distPx,
+            hasLead: Boolean(g4l.querySelector(".lead")),
+            clippedX,
+            crossesLine,
+            discClear: db.y + db.height < tb.y,
+            lines: Array.from(textEl.querySelectorAll("tspan")).map((t) => t.textContent ?? ""),
+          };
+        });
+        expect(res.canvasW).toBe(212);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.distPx).toBeGreaterThanOrEqual(4);
+        expect(res.distPx).toBeLessThanOrEqual(16);
+        expect(res.hasLead).toBe(false);
+        expect(res.clippedX).toBe(0);
+        expect(res.crossesLine).toBe(false);
+        expect(res.discClear).toBe(true);
+        expect(res.lines.join(" ")).toBe("Collects, checks every loaf");
+        expect(res.lines.some((ln) => ln.includes("Collects,"))).toBe(true);
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });

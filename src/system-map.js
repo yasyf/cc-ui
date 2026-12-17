@@ -309,6 +309,7 @@ const measure = (s, ty) => {
   return widths.get(k);
 };
 
+const maxWord = (text, ty) => Math.max(0, ...String(text).split(/\s+/).filter(Boolean).flatMap((w) => w.split(/(?<=[/_.:-])/)).map((b) => measure(b, ty)));
 const chop = (word, maxW, ty) => {
   if (measure(word, ty) <= maxW) return [word];
   const out = [];
@@ -1215,9 +1216,11 @@ class Board {
     const tight = strict || (!width && this.st.stack && fw > 0 && fw < 460);
     const maxW = width || (tight ? Math.min(this.L.labelW, 92) : this.L.labelW);
     const out = rows.map((r) => {
-      const lines = r.text ? balance(r.text, maxW, ty, tight) : [];
-      const w = (lines.length ? Math.max(...lines.map((ln) => measure(ln, ty))) : 0) + (r.n != null ? 28 : 0);
-      return { ...r, lines, w, h: Math.max(r.n != null ? 22 : 0, lines.length * ty.lh) };
+      const stack = !!(this.st.stack && tight && r.n != null && r.text && maxWord(r.text, ty) > maxW);
+      const lines = r.text ? balance(r.text, stack ? maxW + 28 : maxW, ty, tight) : [];
+      const tw = lines.length ? Math.max(...lines.map((ln) => measure(ln, ty))) : 0;
+      const w = stack ? Math.max(22, tw) : tw + (r.n != null ? 28 : 0);
+      return { ...r, stack, lines, w, h: stack ? 27 + lines.length * ty.lh : Math.max(r.n != null ? 22 : 0, lines.length * ty.lh) };
     });
     return { rows: out, w: Math.max(...out.map((r) => r.w)) + 8, h: out.reduce((s, r) => s + r.h, 0) + (out.length - 1) * 5 + 6, ty };
   }
@@ -2642,15 +2645,17 @@ class Board {
       const rg = this.el("g", {}, g);
       this.el("rect", { x: at.x, y: y - 2, width: at.w, height: row.h + 4, fill: "transparent" }, rg);
       let x = at.x + 4;
+      let ty = y;
       if (row.n != null) {
         const tone = row.tone === "red" ? " risk" : row.tone === "ink2" ? " stop" : "";
         this.el("circle", { cx: x + 11, cy: y + 11, r: 11, class: `disc${tone}` }, rg);
         this.text(rg, x + 11, y + 15.5, [String(row.n + 1)], this.T.disc, "t-paper", "middle");
-        x += 28;
+        if (row.stack) ty += 27;
+        else x += 28;
       }
       const cls = mode === "plain" ? "t-ink2" : row.tone === "red" ? "t-red" : row.tone === "ink2" ? "t-ink2" : "t-marker";
       const lh = size.ty.lh;
-      const top = row.n != null && row.lines.length === 1 ? y + 11 - lh / 2 : y;
+      const top = !row.stack && row.n != null && row.lines.length === 1 ? y + 11 - lh / 2 : ty;
       this.text(rg, x, top + size.ty.size - 2, row.lines, size.ty, `${cls} halo`);
       if (wire && row.n != null) wire(rg, row);
       y += row.h + 5;
