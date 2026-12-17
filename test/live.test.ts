@@ -2827,4 +2827,112 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "story dimming keeps map title at full opacity for default and selected stories while dimming non-story context",
+    async () => {
+      const doc: PageDoc = {
+        title: "Story Title Opacity",
+        blocks: [
+          {
+            kind: "diagram",
+            id: "story-map",
+            title: "Bookshop map",
+            arch: { ...(shop as ArchDoc), start: { story: "search-catches-up" } },
+          },
+        ],
+      };
+
+      for (const viewport of [
+        { width: 1280, height: 900 },
+        { width: 390, height: 844 },
+      ]) {
+        const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, doc);
+        await page.waitForFunction(() => {
+          const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+          return host?.dataset.archState === "ready";
+        });
+
+        const settle = (inId: string, offId: string) =>
+          page.waitForFunction(
+            ({ inBlock, offBlock }) => {
+              const svg = document.querySelector("cc-page")?.shadowRoot?.querySelector<SVGSVGElement>("svg.smap-svg");
+              const on = svg?.querySelector(`.overview .block[data-block="${inBlock}"]`);
+              const off = svg?.querySelector(`.overview .block[data-block="${offBlock}"]`);
+              if (!svg || !on || !off || on.classList.contains("dim") || !off.classList.contains("dim")) return false;
+              return svg.getAnimations({ subtree: true }).every((a) => a.playState !== "running");
+            },
+            { inBlock: inId, offBlock: offId },
+          );
+
+        const snap = async (inId: string, offId: string) =>
+          page.evaluate(
+            ({ inBlock, offBlock }) => {
+              const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const op = (sel: string) => {
+                const el = svg.querySelector(sel);
+                return el ? Number(getComputedStyle(el).opacity) : -1;
+              };
+              const steps = Array.from(svg.querySelectorAll(".overview .pathlayer > .step"));
+              const cls = (sel: string) => Array.from(svg.querySelector(sel)?.classList ?? []);
+              const thesisEl = svg.querySelector(".overview .thesis");
+              return {
+                title: Array.from(thesisEl?.querySelectorAll("tspan") ?? [])
+                  .map((t) => t.textContent?.trim() ?? "")
+                  .filter(Boolean)
+                  .join(" ") || (thesisEl?.textContent?.trim() ?? ""),
+                inClass: cls(`.overview .block[data-block="${inBlock}"]`),
+                offClass: cls(`.overview .block[data-block="${offBlock}"]`),
+                thesis: op(".overview .thesis"),
+                inBlock: op(`.overview .block[data-block="${inBlock}"]`),
+                offBlock: op(`.overview .block[data-block="${offBlock}"]`),
+                frame: op(".overview .frame"),
+                lanes: op(".overview .lanes"),
+                litLink: op(".overview .link.lit"),
+                dimLink: op(".overview .link.dim"),
+                steps: steps.length,
+                stepOpacity: steps.length ? Number(getComputedStyle(steps[0]!).opacity) : -1,
+              };
+            },
+            { inBlock: inId, offBlock: offId },
+          );
+
+        const check = (s: Awaited<ReturnType<typeof snap>>) => {
+          expect(s.title).toBe((shop as ArchDoc).title);
+          expect(s.inClass).not.toContain("dim");
+          expect(s.offClass).toContain("dim");
+          expect(s.thesis).toBe(1);
+          expect(s.inBlock).toBe(1);
+          expect(s.offBlock).toBeCloseTo(0.25, 2);
+          expect(s.frame).toBeCloseTo(0.25, 2);
+          expect(s.lanes).toBeCloseTo(0.25, 2);
+          expect(s.litLink).toBe(1);
+          expect(s.dimLink).toBeCloseTo(0.25, 2);
+          expect(s.steps).toBeGreaterThan(0);
+          expect(s.stepOpacity).toBe(1);
+        };
+
+        await settle("relay", "payments");
+        check(await snap("relay", "payments"));
+
+        await page.evaluate(() => {
+          document
+            .querySelector("cc-page")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[data-s="declined"]')!
+            .click();
+        });
+
+        await settle("payments", "relay");
+        check(await snap("payments", "relay"));
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });
