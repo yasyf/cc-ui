@@ -2879,7 +2879,7 @@ class Board {
     let stack = false;
     const print = !this.o.dialog && printing();
     this.root.classList.toggle("printing", print);
-    if (!this.o.dialog && !print && !this.o.fill && !this.o.noCompact) {
+    if (!this.o.dialog && !print && !this.o.fill && !(this.o.noCompact && lay === "wide")) {
       const mh = this.maxH();
       const f = this.sizeOf(lay, false, false);
       compact = Math.min(cw / f.w, mh / f.h) < READ;
