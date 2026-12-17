@@ -5191,4 +5191,93 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "phone four-box story keeps each step label closer to its own arrow than other lit step lines without crossings",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "invented",
+        title: "Agami x2 acetic Athar astay bide",
+        nodes: [
+          { id: "ci", kind: "service", name: "DI", role: "Arride abu aerie abey almond" },
+          { id: "nextest", kind: "worker", name: "acridan", role: "Auca cur Cine aerie" },
+          { id: "cargo", kind: "worker", name: "Abnet", role: "Cine'x acidness armil hoit" },
+          { id: "struo", kind: "worker", name: "Aorta", role: "Aboard ablow acmatic anigh", status: "planned" },
+        ],
+        edges: [{ from: "ci", to: "struo" }, { from: "ci", to: "cargo" }, { from: "ci", to: "nextest" }],
+        stories: [{
+          id: "opt-a",
+          label: "DI bind aulu: auryl amy blas",
+          title: "Aorta acetal DI'z bough androl anaphase, ahsan ge P3",
+          tone: "pending",
+          steps: [
+            { from: "ci", to: "struo", say: "Abridge abu Ahey argal cine no ti" },
+            { from: "ci", to: "nextest", say: "Alop argal clep no acquire" },
+            { from: "ci", to: "cargo", say: "Agger acana lier abu aliunde" },
+          ],
+        }],
+        start: { story: "opt-a" },
+      };
+
+      for (const { vw, pad, wantW } of [{ vw: 390, pad: 41, wantW: 276 }, { vw: 326, pad: 16, wantW: 262 }]) {
+        const context = await browser.newContext({ viewport: { width: vw, height: 844 }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(({ d, pad }) => {
+            const main = document.querySelector("main")!;
+            main.style.padding = `12px ${pad}px`;
+            main.style.maxWidth = "none";
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+          }, { d: arch, pad });
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const scale = cr.width / svg.viewBox.baseVal.width;
+            const lines = new Map<number, Array<{ x: number; y: number }>>();
+            const labels = new Map<number, { x: number; y: number; w: number; h: number }>();
+            for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
+              const s = Number(g.dataset.step);
+              const texts = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)"));
+              if (texts.length) {
+                const bbs = texts.map((t) => t.getBBox());
+                const x = Math.min(...bbs.map((b) => b.x)), y = Math.min(...bbs.map((b) => b.y));
+                labels.set(s, { x, y, w: Math.max(...bbs.map((b) => b.x + b.width)) - x, h: Math.max(...bbs.map((b) => b.y + b.height)) - y });
+              } else {
+                const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
+                if (p) { const L = p.getTotalLength(); lines.set(s, Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100))); }
+              }
+            }
+            const dist = (b: { x: number; y: number; w: number; h: number }, pts: Array<{ x: number; y: number }>) =>
+              Math.min(...pts.map((pt) => Math.hypot(Math.max(b.x - pt.x, 0, pt.x - (b.x + b.w)), Math.max(b.y - pt.y, 0, pt.y - (b.y + b.h))))) * scale;
+            const proximity = [0, 1, 2].map((s) => ({
+              step: s + 1,
+              own: dist(labels.get(s)!, lines.get(s)!),
+              other: Math.min(...[0, 1, 2].filter((k) => k !== s).map((k) => dist(labels.get(s)!, lines.get(k)!))),
+            }));
+            const hits = [...lines.values()].flatMap((pts) =>
+              [...labels.entries()].filter(([, b]) => pts.some((pt) => pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h)).map(([s]) => s + 1),
+            );
+            const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)"))
+              .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).length;
+            return { canvasW: Math.round(cr.width), scale, proximity, hits, clippedX };
+          });
+          expect(res.canvasW).toBe(wantW);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.hits).toEqual([]);
+          expect(res.clippedX).toBe(0);
+          for (const p of res.proximity) expect(p.own).toBeLessThan(p.other);
+        } finally {
+          await context.close();
+        }
+      }
+    },
+    30_000,
+  );
 });

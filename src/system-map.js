@@ -707,8 +707,12 @@ function placer(hard, band = null, tight = false) {
             const r = { x, y, w: size.w, h: size.h };
             if (!free(r)) continue;
             const n = soft.filter((s) => crosses(s, r)).length;
+            const gap = horiz
+              ? { x: r.x, y: r.y > cy ? cy + 0.5 : r.y + r.h, w: r.w, h: Math.max(0, (r.y > cy ? r.y - cy : cy - r.y - r.h) - 0.5) }
+              : { x: r.x > cx ? cx + 0.5 : r.x + r.w, y: r.y, w: Math.max(0, (r.x > cx ? r.x - cx : cx - r.x - r.w) - 0.5), h: r.h };
+            const between = gap.w > 0 && gap.h > 0 ? soft.filter((s) => s !== pts && crosses(s, gap)).length : 0;
             const ox = outX(r);
-            const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 4000 + oxCost(ox);
+            const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 4000 + between * 400 + oxCost(ox);
             if (!best || cost < best.cost) best = { r, cost, n, ox };
           }
         }
