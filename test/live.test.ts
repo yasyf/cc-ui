@@ -5479,4 +5479,173 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "desktop multi-story first arrows and 276px phone return rails keep step labels attached",
+    async () => {
+      const desktopSeven: ArchDoc = {
+        arch: 1,
+        name: "CiderPress",
+        title: "Seven orchard press runs share one wash hopper",
+        nodes: [
+          { id: "hop", kind: "actor", name: "Wash Hopper", role: "Rinses orchard apples" },
+          { id: "mill", kind: "service", name: "Scratter Mill", role: "Grinds fruit to pomace" },
+          { id: "press", kind: "worker", name: "Rack Press", role: "Squeezes sweet juice" },
+          { id: "v1", kind: "store", medium: "bucket", name: "Vat One", role: "Dry heritage blend" },
+          { id: "v2", kind: "store", medium: "bucket", name: "Vat Two", role: "Crisp russet batch" },
+          { id: "v3", kind: "store", medium: "bucket", name: "Vat Three", role: "Oak barrel reserve" },
+          { id: "v4", kind: "store", medium: "bucket", name: "Vat Four", role: "Spiced autumn cask" },
+          { id: "v5", kind: "store", medium: "bucket", name: "Vat Five", role: "Late frost blend" },
+          { id: "v6", kind: "store", medium: "bucket", name: "Vat Six", role: "Cellar trial jug" },
+          { id: "v7", kind: "store", medium: "bucket", name: "Vat Seven", role: "Vinegar mother cask" },
+        ],
+        edges: [
+          { from: "hop", to: "mill", label: "rinse" },
+          { from: "mill", to: "press", label: "grind" },
+          { from: "press", to: "v1", label: "vat 1" },
+          { from: "press", to: "v2", label: "vat 2" },
+          { from: "press", to: "v3", label: "vat 3" },
+          { from: "press", to: "v4", label: "vat 4" },
+          { from: "press", to: "v5", label: "vat 5" },
+          { from: "press", to: "v6", label: "vat 6" },
+          { from: "press", to: "v7", label: "vat 7" },
+          { from: "hop", to: "v1", label: "run 1" },
+          { from: "hop", to: "v2", label: "run 2" },
+          { from: "hop", to: "v3", label: "run 3" },
+          { from: "hop", to: "v4", label: "run 4" },
+          { from: "hop", to: "v5", label: "run 5" },
+          { from: "hop", to: "v6", label: "run 6" },
+          { from: "hop", to: "v7", label: "run 7" },
+        ],
+        stories: [
+          { id: "r1", label: "Run 1", steps: [{ from: "hop", to: "v1", say: "Routes run one to vat one" }, { from: "press", to: "v1", say: "Presses vat one" }] },
+          { id: "r2", label: "Run 2", steps: [{ from: "hop", to: "v2", say: "Routes run two to vat two" }, { from: "press", to: "v2", say: "Presses vat two" }] },
+          { id: "r3", label: "Run 3", steps: [{ from: "hop", to: "v3", say: "Routes run three to vat three" }, { from: "press", to: "v3", say: "Presses vat three" }] },
+          { id: "r4", label: "Run 4", steps: [{ from: "hop", to: "v4", say: "Routes run four to vat four" }, { from: "press", to: "v4", say: "Presses vat four" }] },
+          { id: "r5", label: "Run 5", steps: [{ from: "hop", to: "v5", say: "Routes run five to vat five" }, { from: "press", to: "v5", say: "Presses vat five" }] },
+          { id: "r6", label: "Run 6", steps: [{ from: "hop", to: "v6", say: "Routes run six to vat six" }, { from: "press", to: "v6", say: "Presses vat six" }] },
+          { id: "r7", label: "Run 7", steps: [{ from: "hop", to: "v7", say: "Routes run seven to vat seven" }, { from: "press", to: "v7", say: "Presses vat seven" }] },
+        ],
+        start: { story: "r1" },
+      };
+
+      const phoneReturn: ArchDoc = {
+        arch: 1,
+        name: "ParcelRoom",
+        title: "Parcel station return rail above lower storage tiers",
+        nodes: [
+          { id: "b1", kind: "actor", name: "Intake Desk", role: "Logs incoming parcels" },
+          { id: "b2", kind: "service", name: "Weigh Belt", role: "Checks box weight" },
+          { id: "b3", kind: "worker", name: "Stamp Press", role: "Prints route tag" },
+          { id: "b4", kind: "service", name: "Sort Gate", role: "Routes to dock bay" },
+          { id: "b5", kind: "store", medium: "disk", name: "North Bay", role: "Holds local vans" },
+          { id: "b6", kind: "store", medium: "disk", name: "South Bay", role: "Holds night freight" },
+          { id: "b7", kind: "store", medium: "bucket", name: "Archive Bin", role: "Stores manifest slips" },
+        ],
+        edges: [
+          { from: "b1", to: "b2", label: "log" },
+          { from: "b2", to: "b3", label: "weigh" },
+          { from: "b3", to: "b4", label: "stamp" },
+          { from: "b4", to: "b5", label: "north" },
+          { from: "b5", to: "b6", label: "south" },
+          { from: "b6", to: "b7", label: "archive" },
+          { from: "b4", to: "b1", label: "return slip" },
+          { from: "b5", to: "b1", label: "north slip" },
+        ],
+        stories: [{
+          id: "ret",
+          label: "Return slip to desk",
+          tone: "ok",
+          steps: [
+            { from: "b1", to: "b2", say: "Logs intake ticket at counter" },
+            { from: "b2", to: "b3", say: "Weighs parcel on roller belt" },
+            { from: "b3", to: "b4", say: "Stamps route tag onto crate" },
+            { from: "b4", to: "b1", say: "Sends receipt slip back to intake desk" },
+          ],
+        }],
+        start: { story: "ret" },
+      };
+
+      const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await desktopCtx.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.maxWidth = "none";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "860px";
+          el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, desktopSeven);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        for (const sid of ["r4", "r6", "r7"]) {
+          await page.evaluate((s) => {
+            const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+            smap.classList.add("still");
+            smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${s}"]`)!.click();
+          }, sid);
+          const distPx = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const scale = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+            const g0a = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="0"]')).find((g) => !g.querySelector("text"))!;
+            const g0l = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="0"]')).find((g) => g.querySelector("text"))!;
+            const p = Array.from(g0a.querySelectorAll<SVGPathElement>("path")).find((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15)!;
+            const L = p.getTotalLength();
+            const pts = Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100));
+            const b = g0l.getBBox();
+            return Math.min(...pts.map((pt) => Math.hypot(Math.max(b.x - pt.x, 0, pt.x - (b.x + b.width)), Math.max(b.y - pt.y, 0, pt.y - (b.y + b.height))))) * scale;
+          });
+          expect(distPx).toBeLessThanOrEqual(16);
+        }
+      } finally {
+        await desktopCtx.close();
+      }
+
+      const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await phoneCtx.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, phoneReturn);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+          const scale = cr.width / svg.viewBox.baseVal.width;
+          const b1 = svg.querySelector<SVGGElement>('.overview .block[data-block="b1"] rect.paper, .overview .block[data-block="b1"] .paper')!.getBBox();
+          const g4a = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="3"]')).find((g) => !g.querySelector("text"))!;
+          const g4l = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="3"]')).find((g) => g.querySelector("text"))!;
+          const p = Array.from(g4a.querySelectorAll<SVGPathElement>("path")).find((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15)!;
+          const L = p.getTotalLength();
+          const pts = Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100));
+          const b = g4l.getBBox();
+          const distPx = Math.min(...pts.map((pt) => Math.hypot(Math.max(b.x - pt.x, 0, pt.x - (b.x + b.width)), Math.max(b.y - pt.y, 0, pt.y - (b.y + b.height))))) * scale;
+          const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text"))
+            .filter((t) => !t.classList.contains("t-paper"))
+            .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).length;
+          return { canvasW: Math.round(cr.width), scale, distPx, hasLead: Boolean(g4l.querySelector(".lead")), belowFirstTop: b.y >= b1.y, clippedX };
+        });
+        expect(res.canvasW).toBe(276);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.distPx).toBeLessThanOrEqual(16);
+        expect(res.hasLead).toBe(false);
+        expect(res.belowFirstTop).toBe(true);
+        expect(res.clippedX).toBe(0);
+      } finally {
+        await phoneCtx.close();
+      }
+    },
+    30_000,
+  );
 });
