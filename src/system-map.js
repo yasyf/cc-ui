@@ -2520,16 +2520,37 @@ class Board {
 
   storyRoutes(p, obs) {
     const G = this.G;
-    const rightGutter = this.st.stack && G.colX.length === 1 ? G.vg[G.vg.length - 1] : null;
+    const single = this.st.stack && G.colX.length === 1;
+    const leftGutter = single ? G.vg[0] : null;
+    const rightGutter = single ? G.vg[G.vg.length - 1] : null;
+    const straightY = single
+      ? p.steps
+          .map((s) => (s.from === s.to ? null : this.routes[this.linkFor(s.from, s.to)]))
+          .filter((r) => r?.straight && Math.abs(r.pts[0][0] - r.pts[1][0]) < 1)
+          .map((r) => [Math.min(r.pts[0][1], r.pts[1][1]), Math.max(r.pts[0][1], r.pts[1][1])])
+      : [];
     const taken = [];
     const routes = [];
     const pairs = {};
+    const leftBusy = (lo, hi) =>
+      taken.some((pts) =>
+        pts.slice(1).some((q, i) => Math.abs(pts[i][0] - q[0]) < 1 && Math.abs(pts[i][0] - leftGutter) < 6 && Math.min(pts[i][1], q[1]) < hi + 14 && Math.max(pts[i][1], q[1]) > lo - 14),
+      );
     for (const s of p.steps) {
       if (s.from === s.to) continue;
       const li = this.linkFor(s.from, s.to);
       if (li < 0 || routes[li]) continue;
       const l = this.B.links[li];
-      const r = this.go(l.from, l.to, taken, rightGutter, 40);
+      let pref = rightGutter;
+      if (straightY.length && !this.routes[li]?.straight) {
+        const A = G.box[l.from];
+        const Z = G.box[l.to];
+        const ay = clamp(Z.y + Z.h / 2, A.y + 14, A.y + A.h - 14);
+        const zy = clamp(A.y + A.h / 2, Z.y + 14, Z.y + Z.h - 14);
+        const [lo, hi] = ay < zy ? [ay, zy] : [zy, ay];
+        if (straightY.some(([a, b]) => lo < b && hi > a) && !leftBusy(lo, hi)) pref = leftGutter;
+      }
+      const r = this.go(l.from, l.to, taken, pref, 40);
       const key = [l.from, l.to].sort().join("|");
       const k = (pairs[key] = (pairs[key] || 0) + 1);
       if (k > 1 && r.straight) {

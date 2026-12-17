@@ -4401,4 +4401,104 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "phone 276px inline story routes keep active lines clear of step labels",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "idle-tray",
+        title: "Opening an idle tray",
+        nodes: [
+          { id: "reader", kind: "worker", name: "Tray reader", role: "Fetches the tray's loaves on demand", status: "planned" },
+          { id: "list", kind: "store", name: "Tray list", role: "Lists the loaves the tray reads", status: "planned", medium: "bucket" },
+          { id: "side", kind: "store", name: "Side list (option 2)", role: "Oven loaves the tray reads", status: "planned", medium: "bucket" },
+          { id: "oven", kind: "store", name: "Oven list", role: "Lists the oven's own loaves", status: "planned", medium: "bucket" },
+          { id: "whole", kind: "store", name: "Whole-shop list (option 4)", role: "One cut of every loaf of a shop", status: "planned", medium: "bucket" },
+          { id: "crumb", kind: "store", name: "Crumb maps (option 5)", role: "Crumb to loaf, per batch", status: "planned", medium: "bucket" },
+        ],
+        edges: [
+          { from: "reader", to: "list", label: "reads" },
+          { from: "reader", to: "side", label: "reads" },
+          { from: "reader", to: "oven", label: "reads" },
+          { from: "reader", to: "whole", label: "reads" },
+          { from: "reader", to: "crumb", label: "reads" },
+        ],
+        stories: [
+          { id: "one", label: "Tray lists loaves: 1 read", tone: "ok", steps: [{ from: "reader", to: "list", say: "Open: one read lists every loaf" }] },
+          { id: "two", label: "Side list: 2 reads", steps: [{ from: "reader", to: "list", say: "First read points to a list" }, { from: "reader", to: "side", say: "Second read before any loaf", mark: "risk" }] },
+          { id: "s-oven", label: "Point at oven: 2-4 reads", steps: [{ from: "reader", to: "list", say: "First read names the oven" }, { from: "reader", to: "oven", say: "Each oven read adds a hop", mark: "risk" }] },
+          { id: "s-whole", label: "Tray whole shop: no gain today", steps: [{ from: "reader", to: "whole", say: "One cut of the whole shop" }] },
+          { id: "s-crumb", label: "Crumb map: 300x warm memory", steps: [{ from: "reader", to: "crumb", say: "Every crumb held warm", mark: "risk" }] },
+        ],
+        start: { story: "one" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, { title: "Opening an idle tray", blocks: [{ kind: "diagram", arch }] } as PageDoc);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        for (const st of arch.stories!) {
+          await page.evaluate((sid) => {
+            const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+            smap.classList.add("still");
+            smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${sid}"]`)!.click();
+          }, st.id);
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const labels = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .map((t) => ({ text: t.textContent?.trim() ?? "", bb: t.getBBox() }));
+            const hits: string[] = [];
+            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path")) {
+              if (p.closest(".hl") || !shown(p) || getComputedStyle(p).stroke === "none") continue;
+              const len = p.getTotalLength();
+              if (len < 15) continue;
+              for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
+                const pt = p.getPointAtLength((len * i) / n);
+                for (const l of labels) {
+                  if (pt.x >= l.bb.x && pt.x <= l.bb.x + l.bb.width && pt.y >= l.bb.y && pt.y <= l.bb.y + l.bb.height && !hits.includes(l.text)) {
+                    hits.push(l.text);
+                  }
+                }
+              }
+            }
+            const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; })
+              .map((t) => t.textContent?.trim() ?? "");
+            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, labelCount: labels.length, hits, clippedX };
+          });
+          expect(res.canvasW).toBe(276);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.labelCount).toBe(st.steps.length);
+          expect(res.hits).toEqual([]);
+          expect(res.clippedX).toEqual([]);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });
