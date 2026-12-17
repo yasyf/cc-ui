@@ -5805,4 +5805,226 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "desktop seven-story six-node map keeps every step label closest to its own route",
+    async () => {
+      const loomHouse: ArchDoc = {
+        arch: 1,
+        name: "LoomHouse",
+        title: "Six weaving stations move flax yarn onto steamed linen racks",
+        nodes: [
+          { id: "a", kind: "actor", name: "Weavers", role: "Prepares raw linen skeins" },
+          { id: "b", kind: "service", name: "M4", role: "Schedules daily loom runs" },
+          { id: "c", kind: "actor", name: "Cloth Tailor", role: "Checks finished fabric rolls" },
+          { id: "d", kind: "worker", name: "Spindle", role: "Twists yarn onto wooden bobbins" },
+          { id: "e", kind: "worker", name: "Looms", role: "Weaves warp threads into cloth" },
+          { id: "f", kind: "worker", name: "Racks", role: "Holds steamed linen bolts" },
+        ],
+        edges: [
+          { from: "a", to: "e" },
+          { from: "a", to: "f" },
+          { from: "c", to: "e" },
+          { from: "c", to: "f" },
+          { from: "b", to: "f" },
+          { from: "b", to: "e" },
+          { from: "b", to: "d" },
+        ],
+        stories: [
+          {
+            id: "s1",
+            label: "Plain twill",
+            steps: [
+              { from: "b", to: "f", say: "Checks dry linen bolts on rack 10" },
+              { from: "b", to: "d", say: "Starts cedar spindle frame" },
+              { from: "b", to: "e", say: "Sets warp tension across bay" },
+            ],
+          },
+          {
+            id: "s2",
+            label: "Bolt check",
+            steps: [
+              { from: "b", to: "f", say: "Logs fresh woven rolls on top racks" },
+              { from: "c", to: "f", say: "Inspects stacked linen bolts" },
+              { from: "a", to: "e", say: "Loads fresh yarn beam" },
+            ],
+          },
+          {
+            id: "s3",
+            label: "Fine twist",
+            steps: [
+              { from: "b", to: "f", say: "Verifies finished roll yardages" },
+              { from: "b", to: "d", say: "Feeds fine flax thread closely" },
+            ],
+          },
+          {
+            id: "s4",
+            label: "Bleached warp",
+            steps: [
+              { from: "a", to: "f", say: "Hangs damp linen lengths" },
+              { from: "a", to: "e", say: "Threads bleached warp into loom" },
+              { from: "b", to: "e", say: "Locks heddle" },
+            ],
+          },
+          {
+            id: "s5",
+            label: "Winter lot",
+            steps: [
+              { from: "b", to: "f", say: "Checks winter rack count early" },
+              { from: "b", to: "e", say: "Shifts woven cloth onto roller" },
+            ],
+          },
+          {
+            id: "s6",
+            label: "Rack rinse",
+            steps: [
+              { from: "a", to: "f", say: "Drains washed linen bolts onto racks" },
+              { from: "b", to: "f", say: "Clears rack tallies" },
+              { from: "b", to: "e", say: "Starts narrow twill weave pass" },
+            ],
+          },
+          {
+            id: "s7",
+            label: "Final bolt",
+            steps: [
+              { from: "a", to: "f", say: "Drops raw linen skeins" },
+              { from: "b", to: "f", say: "Records plain loom yardage" },
+              { from: "b", to: "e", say: "Runs brisk weft cycle" },
+            ],
+          },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        for (const hostWidth of [966, 1080, 1240]) {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ d, w }) => {
+              document.querySelector("main")!.style.maxWidth = "none";
+              const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+              el.style.width = `${w}px`;
+              el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+            },
+            { d: loomHouse, w: hostWidth },
+          );
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          let labelCount = 0;
+          let nearerOther = 0;
+          let clipped = 0;
+          let fadedHits = 0;
+          let leaderCrossings = 0;
+          let s4Step3Dist = 0;
+          let s4Step3Diag = false;
+          const afFirstDists: number[] = [];
+          for (let si = 0; si < loomHouse.stories!.length; si++) {
+            const sid = loomHouse.stories![si]!.id;
+            await page.evaluate((id) => {
+              const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+              smap.classList.add("still");
+              smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${id}"]`)!.click();
+            }, sid);
+            const res = await page.evaluate(async () => {
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+              const scale = cr.width / svg.viewBox.baseVal.width;
+              const sample = (p: SVGPathElement) => {
+                const L = p.getTotalLength();
+                return Array.from({ length: 101 }, (_, i) => {
+                  const q = p.getPointAtLength((L * i) / 100);
+                  return [q.x, q.y] as [number, number];
+                });
+              };
+              const distBox = (x0: number, y0: number, x1: number, y1: number, poly: [number, number][]) =>
+                Math.min(...poly.map(([x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1))));
+              const ccw = (a: [number, number], b: [number, number], c: [number, number]) =>
+                (c[1] - a[1]) * (b[0] - a[0]) - (b[1] - a[1]) * (c[0] - a[0]);
+              const crosses = (a: [number, number], b: [number, number], poly: [number, number][]) => {
+                for (let i = 0; i < poly.length - 1; i++) {
+                  const c = poly[i]!;
+                  const d = poly[i + 1]!;
+                  const d1 = ccw(a, b, c), d2 = ccw(a, b, d), d3 = ccw(c, d, a), d4 = ccw(c, d, b);
+                  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+                }
+                return false;
+              };
+              const stepGroups = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step"));
+              const arrows = new Map<number, [number, number][]>();
+              for (const g of stepGroups) {
+                if (g.querySelector("text")) continue;
+                const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find(
+                  (q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15,
+                );
+                if (p) arrows.set(Number(g.dataset.step), sample(p));
+              }
+              const faded = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link.dim"))
+                .map((g) => Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15))
+                .filter((p): p is SVGPathElement => Boolean(p))
+                .map(sample);
+              const out = [];
+              for (const g of stepGroups) {
+                const els = Array.from(g.querySelectorAll<SVGGraphicsElement>("circle.disc, text:not(.t-paper)"));
+                if (!els.length) continue;
+                const idx = Number(g.dataset.step);
+                const bbs = els.map((e) => e.getBBox());
+                const x0 = Math.min(...bbs.map((q) => q.x)), y0 = Math.min(...bbs.map((q) => q.y));
+                const x1 = Math.max(...bbs.map((q) => q.x + q.width)), y1 = Math.max(...bbs.map((q) => q.y + q.height));
+                const own = arrows.get(idx) || [];
+                const ownD = distBox(x0, y0, x1, y1, own) * scale;
+                let otherAct = Infinity;
+                for (const [k, pts] of arrows) if (k !== idx) otherAct = Math.min(otherAct, distBox(x0, y0, x1, y1, pts) * scale);
+                const clip = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)")).some((t) => {
+                  const r = t.getBoundingClientRect();
+                  return r.left < cr.left - 1 || r.right > cr.right + 1 || r.top < cr.top - 1 || r.bottom > cr.bottom + 1;
+                });
+                const fHit = faded.some((pts) => pts.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1));
+                const lead = g.querySelector<SVGPathElement>(".lead path");
+                let lc = 0;
+                let diag = false;
+                if (lead) {
+                  const L = lead.getTotalLength();
+                  const p0 = lead.getPointAtLength(0);
+                  const p1 = lead.getPointAtLength(L);
+                  diag = Math.abs(p0.x - p1.x) > 8 && Math.abs(p0.y - p1.y) > 8 && L * scale > 24;
+                  for (const [k, pts] of arrows) if (k !== idx && crosses([p0.x, p0.y], [p1.x, p1.y], pts)) lc += 1;
+                }
+                out.push({ idx, ownD, otherAct, clip, fHit, lc, diag });
+              }
+              return out;
+            });
+            for (const l of res) {
+              labelCount += 1;
+              if (l.otherAct + 0.5 < l.ownD) nearerOther += 1;
+              if (l.clip) clipped += 1;
+              if (l.fHit) fadedHits += 1;
+              leaderCrossings += l.lc;
+              if ((si === 3 || si === 5 || si === 6) && l.idx === 0) afFirstDists.push(l.ownD);
+              if (si === 3 && l.idx === 2) {
+                s4Step3Dist = l.ownD;
+                s4Step3Diag = l.diag;
+              }
+            }
+          }
+          expect(labelCount).toBe(19);
+          expect(nearerOther).toBe(0);
+          expect(clipped).toBe(0);
+          expect(fadedHits).toBe(0);
+          expect(leaderCrossings).toBe(0);
+          expect(s4Step3Dist).toBeLessThanOrEqual(16);
+          expect(s4Step3Diag).toBe(false);
+          if (hostWidth >= 1080) {
+            for (const d of afFirstDists) expect(d).toBeLessThanOrEqual(16);
+          }
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });
