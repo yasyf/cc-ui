@@ -4274,4 +4274,131 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "tall phone story routing keeps active story arrows outside unrelated boxes and notes at 326px",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "tray-cases",
+        title: "The recommended tray, case by case",
+        nodes: [
+          { id: "caller", kind: "actor", name: "Tray caller", role: "Asks for a tray at a time or now", status: "live" },
+          { id: "planner", kind: "worker", name: "Tray planner", role: "Picks the batch; writes the list", status: "planned" },
+          { id: "owriter", kind: "worker", name: "Oven's writer", role: "Fixes the batch between two writes", status: "planned" },
+          { id: "upl", kind: "worker", name: "Oven's loader", role: "Loads rounds; cuts a loaf at the tray", status: "planned", shape: "uploader" },
+          { id: "expiry", kind: "worker", name: "Expiry", role: "Deletes loaves no list lists", status: "planned", shape: "recovery" },
+          { id: "reader", kind: "worker", name: "Tray's reader", role: "Fetches the tray's loaves on demand", status: "planned" },
+          { id: "twriter", kind: "worker", name: "Tray's own writer", role: "Drops oven names once detached", status: "planned" },
+          { id: "orec", kind: "store", name: "Oven's list", role: "Lists every oven loaf in its window", status: "planned", medium: "bucket" },
+          { id: "ochg", kind: "store", name: "Oven's change loaves", role: "Snapshot, merged loaves, cut loaf", status: "planned", medium: "bucket" },
+          { id: "trec", kind: "store", name: "Tray's list", role: "Oven loaves, origin, own newest", status: "planned", medium: "bucket" },
+          { id: "tchg", kind: "store", name: "Tray's change loaves", role: "Only what the tray writes after", status: "planned", medium: "bucket" },
+          { id: "mark", kind: "store", name: "Expiry mark", role: "Expiry's cutoff, one per shop storage", status: "planned", medium: "bucket" },
+          { id: "today", kind: "store", name: "Today's tray lists", role: "One list loaf per tray shop", status: "planned", medium: "bucket" },
+          { id: "cat", kind: "store", name: "Shelf catalog", role: "Lists a shop's split loaves", status: "planned", medium: "bucket" },
+        ],
+        edges: [
+          { from: "caller", to: "planner", label: "asks" }, { from: "planner", to: "owriter", label: "fixes" },
+          { from: "planner", to: "trec", label: "writes" }, { from: "planner", to: "upl", label: "ends round", kind: "control" },
+          { from: "planner", to: "mark", label: "reads" }, { from: "owriter", to: "upl", label: "hands", kind: "async" },
+          { from: "upl", to: "orec", label: "writes" }, { from: "upl", to: "ochg", label: "uploads" },
+          { from: "expiry", to: "orec", label: "reads", kind: "control" }, { from: "expiry", to: "ochg", label: "deletes" },
+          { from: "expiry", to: "trec", label: "checks", kind: "control" }, { from: "reader", to: "trec", label: "reads" },
+          { from: "reader", to: "orec", label: "reads" }, { from: "reader", to: "ochg", label: "reads" },
+          { from: "reader", to: "tchg", label: "reads" }, { from: "twriter", to: "trec", label: "drops", kind: "async" },
+          { from: "twriter", to: "tchg", label: "writes" }, { from: "today", to: "trec", label: "switches", kind: "copy" },
+          { from: "cat", to: "trec", label: "names", kind: "control" }, { from: "orec", to: "trec", label: "copies", kind: "copy" },
+          { from: "mark", to: "expiry", label: "sets", kind: "control" }, { from: "reader", to: "cat", label: "reads" },
+        ],
+        notes: [
+          { on: "reader", text: "Read of a small loaf file: about 25 ms" },
+          { on: "orec", text: "Up to 30,000 names per shop" },
+          { on: "ochg", text: "No tray copies a loaf" },
+          { on: "trec", text: "Same shop only" },
+        ],
+        stories: [
+          { id: "latest", label: "Tray at the latest batch", tone: "ok", steps: [{ from: "caller", to: "planner", say: "Tray at the latest batch" }, { from: "planner", to: "owriter", say: "Writer fixes the tray's batch" }, { from: "planner", to: "upl", say: "End the load round there" }, { from: "upl", to: "ochg", say: "Load a loaf ending at it" }, { from: "upl", to: "orec", say: "Oven's list lists that loaf" }, { from: "reader", to: "orec", say: "One read of the oven's list" }, { from: "planner", to: "trec", say: "Tray's list lists the loaves" }, { from: "planner", to: "mark", say: "Re-read expiry mark; retry if past" }] },
+          { id: "past", label: "Tray at a past time", tone: "ok", steps: [{ from: "caller", to: "planner", say: "Tray at a past time" }, { from: "reader", to: "orec", say: "One read of the oven's list" }, { from: "planner", to: "trec", say: "Tray's list lists the loaves" }, { from: "planner", to: "mark", say: "Re-read the expiry mark" }] },
+          { id: "detach", label: "Open, then detach", tone: "ok", steps: [{ from: "caller", to: "planner", say: "Open the tray" }, { from: "reader", to: "trec", say: "Read the tray's list" }, { from: "twriter", to: "tchg", say: "Write own loaves" }, { from: "twriter", to: "trec", say: "Drop oven names once detached" }] },
+          { id: "s-expiry", label: "Expiry keeps listed loaves", tone: "ok", steps: [{ from: "mark", to: "expiry", say: "Set the cutoff" }, { from: "expiry", to: "orec", say: "Read the oven's list" }, { from: "expiry", to: "trec", say: "Keep what any tray lists" }, { from: "expiry", to: "ochg", say: "Delete only unlisted loaves", mark: "risk" }] },
+          { id: "switch", label: "Today's trays switch over", tone: "ok", steps: [{ from: "today", to: "trec", say: "Copy each old list across" }, { from: "reader", to: "trec", say: "Reads the new list" }, { from: "orec", to: "trec", say: "Copy oven names once" }] },
+          { id: "split", label: "Shop with a split shelf", steps: [{ from: "cat", to: "trec", say: "Name the split loaves" }, { from: "reader", to: "cat", say: "Read the shelf catalog" }, { from: "reader", to: "tchg", say: "Read each split part", mark: "risk" }] },
+        ],
+        start: { story: "latest" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 16px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, { title: "Tray cases", blocks: [{ kind: "diagram", arch }] } as PageDoc);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        for (const st of arch.stories!) {
+          await page.evaluate((sid) => {
+            const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+            smap.classList.add("still");
+            smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${sid}"]`)!.click();
+          }, st.id);
+          const res = await page.evaluate(async (steps) => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const targets = [
+              ...Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((b) => {
+                const bb = b.querySelector<SVGGraphicsElement>("rect.paper, .paper")!.getBBox();
+                return { id: b.dataset.block || "?", x: bb.x, y: bb.y, w: bb.width, h: bb.height };
+              }),
+              ...Array.from(svg.querySelectorAll<SVGGElement>(".overview .note")).map((n, i) => {
+                const bb = n.getBBox();
+                return { id: `note-${i}`, x: bb.x, y: bb.y, w: bb.width, h: bb.height };
+              }),
+            ];
+            const hits = new Set<string>();
+            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path, .overview .link.lit path")) {
+              if (p.closest(".hl") || !shown(p) || getComputedStyle(p).stroke === "none") continue;
+              const s = p.closest<SVGGElement>(".step") ? steps[Number(p.closest<SVGGElement>(".step")!.dataset.step)] : null;
+              const len = p.getTotalLength();
+              if (len < 15) continue;
+              for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
+                const pt = p.getPointAtLength((len * i) / n);
+                for (const t of targets) {
+                  if (s && (t.id === s.from || t.id === s.to)) continue;
+                  if (pt.x >= t.x + 5 && pt.x <= t.x + t.w - 5 && pt.y >= t.y + 5 && pt.y <= t.y + t.h - 5) hits.add(t.id);
+                }
+              }
+            }
+            const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; })
+              .map((t) => t.textContent?.trim() ?? "");
+            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, hits: [...hits], clippedX };
+          }, st.steps);
+          expect(res.canvasW).toBe(326);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.hits).toEqual([]);
+          expect(res.clippedX).toEqual([]);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });

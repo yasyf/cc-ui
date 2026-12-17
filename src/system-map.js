@@ -558,7 +558,7 @@ function router(boxes, vg, hg, avoid) {
   };
 }
 
-function tracks(routes) {
+function tracks(routes, obs = null) {
   const lanes = new Map();
   routes.forEach((r) => {
     if (!r || !r.gut) return;
@@ -569,14 +569,24 @@ function tracks(routes) {
     const hi = kind === "v" ? Math.max(p[1], q[1]) : Math.max(p[0], q[0]);
     const key = `${kind}${Math.round(at)}`;
     if (!lanes.has(key)) lanes.set(key, []);
-    lanes.get(key).push({ r, kind, lo, hi });
+    lanes.get(key).push({ r, kind, at, lo, hi });
   });
+  const clear = (s, k) => {
+    if (!obs) return true;
+    const v = s.at + k;
+    return !obs.some((o) =>
+      s.kind === "v"
+        ? s.lo < o.y + o.h + 7 && s.hi > o.y - 7 && v > o.x - 8 && v < o.x + o.w + 8
+        : s.lo < o.x + o.w + 7 && s.hi > o.x - 7 && v > o.y - 8 && v < o.y + o.h + 8
+    );
+  };
+  const offs = obs ? [0, 10, -10, 20, -20, 30, -30, 40, -40, 50, -50, 60, -60] : [0, 10, -10, 20, -20, 30, -30, 40, -40];
   for (const segs of lanes.values()) {
     const used = [];
     for (const s of segs) {
       let off = 0;
-      for (const k of [0, 10, -10, 20, -20, 30, -30, 40, -40]) {
-        if (!used.some((u) => u.off === k && u.lo < s.hi + 14 && s.lo < u.hi + 14)) { off = k; break; }
+      for (const k of offs) {
+        if (clear(s, k) && !used.some((u) => u.off === k && u.lo < s.hi + 14 && s.lo < u.hi + 14)) { off = k; break; }
       }
       used.push({ off, lo: s.lo, hi: s.hi });
       const ax = s.kind === "v" ? 0 : 1;
@@ -2307,6 +2317,7 @@ class Board {
     const soft = [...this.routes.filter(Boolean).map((r) => r.pts), ...edges];
     this.labEls = [];
     this.linkEls = [];
+    this.storyLinks = new Set();
     const put = (size, pts, others) => {
       const spot = place(size, pts, others);
       if (spot) this.placed.push(spot.r);
@@ -2341,11 +2352,9 @@ class Board {
       const l = B.links[i];
       const r = this.routes[i];
       const spine = !!this.SM.on[i];
-      const st = LINK[l.kind];
-      this.seed = hash(`link-${i}-${l.from}-${l.to}`);
       const rec = this.rec.has(i) && !spine ? " rec" : "";
       const g = this.el("g", { class: `link${rec}`, "data-link": i }, this.layers.links);
-      this.drawArrow(g, r.pts, spine ? 2.8 : st.sw, spine ? null : st.dash, spine ? "fill" : st.head, spine ? "k-marker" : st.cls, spine ? "fh-marker" : st.fh);
+      this.drawLink(g, i, r.pts);
       this.linkEls[i] = g;
       const size = this.linkLabel(i);
       if (!size) continue;
@@ -2500,6 +2509,42 @@ class Board {
     });
   }
 
+  drawLink(g, i, pts) {
+    const l = this.B.links[i];
+    const spine = !!this.SM.on[i];
+    const st = LINK[l.kind];
+    this.seed = hash(`link-${i}-${l.from}-${l.to}`);
+    g.replaceChildren();
+    this.drawArrow(g, pts, spine ? 2.8 : st.sw, spine ? null : st.dash, spine ? "fill" : st.head, spine ? "k-marker" : st.cls, spine ? "fh-marker" : st.fh);
+  }
+
+  storyRoutes(p, obs) {
+    const G = this.G;
+    const rightGutter = this.st.stack && G.colX.length === 1 ? G.vg[G.vg.length - 1] : null;
+    const taken = [];
+    const routes = [];
+    const pairs = {};
+    for (const s of p.steps) {
+      if (s.from === s.to) continue;
+      const li = this.linkFor(s.from, s.to);
+      if (li < 0 || routes[li]) continue;
+      const l = this.B.links[li];
+      const r = this.go(l.from, l.to, taken, rightGutter, 40);
+      const key = [l.from, l.to].sort().join("|");
+      const k = (pairs[key] = (pairs[key] || 0) + 1);
+      if (k > 1 && r.straight) {
+        const d = (k % 2 === 0 ? 1 : -1) * Math.ceil((k - 1) / 2) * 10;
+        const ax = r.pts[0][1] === r.pts[1][1] ? 1 : 0;
+        for (const pt of r.pts) pt[ax] += d;
+      }
+      routes[li] = r;
+      taken.push(r.pts);
+    }
+    tracks(routes, obs);
+    this.spread(routes);
+    return routes;
+  }
+
   drawPath() {
     const layer = this.layers.path;
     layer.replaceChildren();
@@ -2509,6 +2554,17 @@ class Board {
     this.layers.pathRing.replaceChildren();
     const flows = p ? new Set(p.steps.flatMap((s) => s.flows)) : null;
     this.litLinks = p ? new Set(this.B.links.map((l, i) => (l.flows.some((f) => flows.has(f)) ? i : -1)).filter((i) => i >= 0)) : null;
+    const obs = p && this.st.layout === "tall" ? [...Object.values(this.G.box), ...[...(this.G.noteSpots?.values() || [])].map((n) => n.inner)] : null;
+    const storyRoutes = obs ? this.storyRoutes(p, obs) : null;
+    const nextOver = new Set();
+    for (const i of new Set([...(this.storyLinks || []), ...Object.keys(storyRoutes || {}).map(Number)])) {
+      const g = this.linkEls?.[i];
+      if (!g) continue;
+      const r = storyRoutes?.[i];
+      if (r) nextOver.add(i);
+      this.drawLink(g, i, (r || this.routes[i]).pts);
+    }
+    this.storyLinks = nextOver;
     for (const e of this.labEls || []) {
       const carries = p && p.steps.some((s) => s.from !== s.to && this.linkFor(s.from, s.to) === e.i);
       const off = !!p && !this.litLinks.has(e.i);
@@ -2543,13 +2599,17 @@ class Board {
       if (s.from === s.to) return null;
       const li = this.linkFor(s.from, s.to);
       if (li < 0) return null;
-      const base = this.routes[li].pts;
+      const base = (storyRoutes?.[li] || this.routes[li]).pts;
       const forward = this.B.links[li].from === s.from;
-      return forward ? base : linkDirs[li].size > 1 ? offsetLine([...base].reverse(), -11) : [...base].reverse();
+      if (forward) return base;
+      if (linkDirs[li].size <= 1) return [...base].reverse();
+      const rev = [...base].reverse();
+      const off = offsetLine(rev, -11);
+      return obs && off.length > 2 && obs.some((o) => this.crossesRect(off.slice(1, -1), grow(o, 4))) ? offsetLine(rev, 11) : off;
     });
     const loose = p.steps.map((s) => (s.from !== s.to && this.linkFor(s.from, s.to) < 0 ? this.loose(s.from, s.to, p.steps).pts : null));
     const lines = inBand
-      ? [...this.routes.filter((r, i) => r && this.litLinks.has(i)).map((r) => r.pts), ...stepPts.filter(Boolean)]
+      ? [...this.routes.filter((r, i) => r && this.litLinks.has(i) && !storyRoutes?.[i]).map((r) => r.pts), ...stepPts.filter(Boolean)]
       : this.routes.filter(Boolean).map((r) => r.pts);
     const tags = [];
     const done = new Set();
