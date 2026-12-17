@@ -4575,7 +4575,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${id}"]`)!.click();
             }, sid);
           }
-          const res = await page.evaluate(async () => {
+          const res = await page.evaluate(async (checkHits) => {
             await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
             const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
             const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
@@ -4586,17 +4586,33 @@ describe("live updates, events, and sandboxed custom block", () => {
               }
               return true;
             };
-            const labelCount = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)"))
-              .filter((t) => t.textContent?.trim() && shown(t)).length;
+            const labels = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .map((t) => ({ text: t.textContent?.trim() ?? "", bb: t.getBBox() }));
+            const hits: string[] = [];
+            if (checkHits) {
+              for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path")) {
+                if (p.closest(".hl") || !shown(p) || getComputedStyle(p).stroke === "none") continue;
+                const len = p.getTotalLength();
+                if (len < 15) continue;
+                for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
+                  const pt = p.getPointAtLength((len * i) / n);
+                  for (const l of labels) {
+                    if (pt.x >= l.bb.x && pt.x <= l.bb.x + l.bb.width && pt.y >= l.bb.y && pt.y <= l.bb.y + l.bb.height && !hits.includes(l.text)) hits.push(l.text);
+                  }
+                }
+              }
+            }
             const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text"))
               .filter((t) => t.textContent?.trim() && shown(t))
               .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; })
               .map((t) => t.textContent?.trim() ?? "");
-            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, labelCount, clippedX };
-          });
+            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, labelCount: labels.length, hits, clippedX };
+          }, sid === "s3");
           expect(res.canvasW).toBe(276);
           expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
           expect(res.labelCount).toBe(stepCount);
+          expect(res.hits).toEqual([]);
           expect(res.clippedX).toEqual([]);
         }
       } finally {

@@ -2542,15 +2542,15 @@ class Board {
       const li = this.linkFor(s.from, s.to);
       if (li < 0 || routes[li]) continue;
       const l = this.B.links[li];
-      let pref = rightGutter;
+      let left = false;
       if (blockedY.length && !this.routes[li]?.straight) {
         const A = G.box[l.from];
         const Z = G.box[l.to];
         const ay = clamp(Z.y + Z.h / 2, A.y + 14, A.y + A.h - 14);
         const zy = clamp(A.y + A.h / 2, Z.y + 14, Z.y + Z.h - 14);
-        if (blockedY.some(([a, b]) => Math.min(ay, zy) < b && Math.max(ay, zy) > a)) pref = leftGutter;
+        left = blockedY.some(([a, b]) => Math.min(ay, zy) < b && Math.max(ay, zy) > a);
       }
-      const r = this.go(l.from, l.to, taken, pref, 40);
+      const r = this.go(l.from, l.to, left ? [] : taken, left ? leftGutter : rightGutter, 40);
       const key = [l.from, l.to].sort().join("|");
       const k = (pairs[key] = (pairs[key] || 0) + 1);
       if (k > 1 && r.straight) {
