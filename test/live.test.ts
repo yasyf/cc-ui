@@ -3374,4 +3374,92 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "planned disk log separates PLANNED badge and four log glyphs inside the block in a 276px phone column",
+    async () => {
+      const dispatchMap: ArchDoc = {
+        arch: 1,
+        name: "Parcel dispatch",
+        title: "Planned parcel dispatch services append every step to a disk log",
+        nodes: [
+          { id: "intake", kind: "service", name: "Intake desk", role: "accepts parcel requests", status: "planned" },
+          { id: "router", kind: "service", name: "Route planner", role: "picks the carrier lane", status: "planned" },
+          { id: "packer", kind: "service", name: "Pack station", role: "prints the box label", status: "planned" },
+          { id: "journal", kind: "log", medium: "disk", name: "Dispatch log", role: "records every parcel step", status: "planned" },
+        ],
+        edges: [
+          { from: "intake", to: "router", label: "submit parcel" },
+          { from: "router", to: "packer", label: "assign lane" },
+          { from: "router", to: "journal", label: "append route" },
+          { from: "packer", to: "journal", label: "append label" },
+        ],
+        stories: [
+          {
+            id: "rush",
+            label: "Rush parcel",
+            tone: "ok",
+            steps: [
+              { from: "intake", to: "router", say: "accepts the rush request" },
+              { from: "router", to: "packer", say: "assigns express lane" },
+              { from: "packer", to: "journal", say: "appends dispatch entry" },
+            ],
+          },
+        ],
+        start: { story: "rush" },
+      };
+      const doc: PageDoc = {
+        title: "Parcel Dispatch Plan",
+        blocks: [{ kind: "diagram", id: "dispatch", title: "Dispatch map", arch: dispatchMap }],
+      };
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, doc);
+        await page.waitForFunction(() => {
+          const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+          return host?.dataset.archState === "ready";
+        });
+        const res = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const host = root.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+          const canvasWidth = Math.round(host.querySelector<HTMLElement>(".smap-canvas")!.getBoundingClientRect().width);
+          const block = host.querySelector<SVGGElement>('.overview .block[data-block="journal"]')!;
+          const paper = block.querySelector<SVGRectElement>("rect.paper")!.getBoundingClientRect();
+          const pillEl = block.querySelector<SVGGElement>(".pill.warn")!;
+          const pill = pillEl.getBoundingClientRect();
+          const glyphs = Array.from(block.querySelectorAll<SVGGElement>(":scope > g.k-ink2")).map((el) => el.getBoundingClientRect());
+          const inside = (r: DOMRect) =>
+            r.left >= paper.left && r.right <= paper.right && r.top >= paper.top && r.bottom <= paper.bottom;
+          const overlap = (a: DOMRect, b: DOMRect) =>
+            Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
+            Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+          return {
+            canvasWidth,
+            pillText: pillEl.textContent?.trim() ?? "",
+            glyphCount: glyphs.length,
+            pillInside: inside(pill),
+            glyphsInside: glyphs.every(inside),
+            overlapPx2: glyphs.reduce((sum, g) => sum + overlap(pill, g), 0),
+          };
+        });
+        expect(res.canvasWidth).toBe(276);
+        expect(res.pillText).toBe("PLANNED");
+        expect(res.glyphCount).toBe(4);
+        expect(res.pillInside).toBe(true);
+        expect(res.glyphsInside).toBe(true);
+        expect(res.overlapPx2).toBe(0);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });
