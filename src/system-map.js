@@ -1041,16 +1041,35 @@ class Board {
     return Math.max(...b.name.split(/\s+/).map((x) => measure(x, this.ty.name))) + k.g + k.l + k.r + 4;
   }
 
+  blockFooter(b, tw) {
+    if (this.o.compact) return { pills: [], logOff: null, h: this.unbuilt(b) ? 26 : 0 };
+    const tag = this.tagOf(b);
+    const raw = [...(tag ? [{ text: tag, cls: "", w: this.pillW(tag) }] : []), ...(this.unbuilt(b) ? [{ text: b.status, cls: "warn", w: this.pillW(b.status) }] : [])];
+    const rows = [];
+    for (const p of raw) {
+      const cur = rows[rows.length - 1];
+      if (cur && cur.w + 6 + p.w <= tw) { cur.items.push({ ...p, dx: cur.w + 6 }); cur.w += 6 + p.w; }
+      else rows.push({ w: p.w, items: [{ ...p, dx: 0 }] });
+    }
+    const log = b.kind === "log";
+    if (!rows.length) return { pills: [], logOff: log ? 15 : null, h: log ? 26 : 0 };
+    const pills = rows.flatMap((row, i) => row.items.map((p) => ({ text: p.text, cls: p.cls, dx: p.dx, off: 19 + (rows.length - 1 - i) * 22 })));
+    const baseH = 26 + (rows.length - 1) * 22;
+    if (!log || rows[rows.length - 1].w + 8 + 68 <= tw) return { pills, logOff: log ? 15 : null, h: baseH };
+    const logOff = 34 + (rows.length - 1) * 22;
+    return { pills, logOff, h: logOff + 8 };
+  }
+
   blockText(b, w) {
     const k = this.inset(b);
     const tw = w - k.l - k.r;
     const name = wrap(b.name, tw - k.g, this.ty.name);
     const role = this.o.compact ? [] : wrap(b.role, this.sil(b) === "actor" ? tw - k.g : tw, this.T.role);
-    const foot = this.unbuilt(b) || (!this.o.compact && (this.tagOf(b) || b.kind === "log")) ? 26 : 0;
+    const foot = this.blockFooter(b, tw);
     const strip = this.o.compact ? [] : this.stripOf(b);
     const heaps = this.o.compact ? [] : this.heapOf(b).map((m) => { const p = this.shapeOf(m); return { m, lines: wrap(p && p.role ? p.role : this.labelOf(m), w - 76, this.T.heap) }; });
     const heapH = heaps.reduce((s, x) => s + Math.max(46, x.lines.length * this.T.heap.lh + 18) + 8, 0);
-    return { k, name, role, foot, strip, heaps, h: k.t + name.length * this.ty.name.lh + 4 + role.length * this.T.role.lh + (strip.length ? 44 : 0) + (heapH ? heapH + 6 : 0) + foot + k.b };
+    return { k, name, role, foot, strip, heaps, h: k.t + name.length * this.ty.name.lh + 4 + role.length * this.T.role.lh + (strip.length ? 44 : 0) + (heapH ? heapH + 6 : 0) + foot.h + k.b };
   }
 
   heapOf(b) {
@@ -1833,7 +1852,7 @@ class Board {
     if (kind === "worker") D.cycle(g, x + w - 21, y + 25, 8);
     if (kind === "external") D.plug(g, x + w - 21, y + 25);
     if (kind === "key") D.key(g, x + w - 42, y + 28, 0.38);
-    if (b.kind === "log") for (let i = 0; i < 4; i++) this.R("k-ink2", this.rc.rectangle(x + w - k.r - 4 * 17 + i * 17, y + h - k.b - 15, 13, 9, this.O({ strokeWidth: 1.1, roughness: 0.7 })), g);
+    if (tx.foot.logOff != null) for (let i = 0; i < 4; i++) this.R("k-ink2", this.rc.rectangle(x + w - k.r - 4 * 17 + i * 17, y + h - k.b - tx.foot.logOff, 13, 9, this.O({ strokeWidth: 1.1, roughness: 0.7 })), g);
     let ty = y + k.t + this.ty.name.size - 3;
     this.text(g, x + k.l, ty, tx.name, this.ty.name, "");
     ty += (tx.name.length - 1) * this.ty.name.lh + 6 + this.T.role.size;
@@ -1845,11 +1864,7 @@ class Board {
       this.drawHeapIn(g, hp, { x: x + 10, y: cy, w: w - 20, h: hh });
       cy += hh + 8;
     }
-    const tag = this.tagOf(b);
-    const fy = y + h - k.b - 19;
-    let fx = x + k.l;
-    if (tag) fx = this.pill(g, fx, fy, tag, "") + 6;
-    if (dashed) this.pill(g, fx, fy, b.status, "warn");
+    for (const p of tx.foot.pills) this.pill(g, x + k.l + p.dx, y + h - k.b - p.off, p.text, p.cls);
     this.drawBadges(b, g);
   }
 
