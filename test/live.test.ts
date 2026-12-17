@@ -4501,4 +4501,108 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "phone 276px inline card keeps step labels within horizontal bounds",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "recipe-check",
+        title: "Where a new recipe is judged: on its spare-rack tray before the swap, or live after it",
+        nodes: [
+          {
+            id: "oven", kind: "worker", shape: "module", name: "Bakery's main oven", role: "Bakes on the live rack; picks recipe tweaks", status: "planned",
+            nodes: [
+              { id: "tally", kind: "store", medium: "memory", name: "Oven's own tally of heat per tray", role: "kept in memory", status: "planned" },
+              { id: "slow", kind: "store", medium: "memory", name: "Recipe and weights of slow trays", role: "kept in memory", status: "planned" },
+              { id: "before", kind: "store", medium: "memory", name: "Counts before the swap, per tray", role: "kept in memory", status: "planned" },
+            ],
+          },
+          { id: "builder", kind: "worker", shape: "recovery", name: "Tray builder", role: "Bakes the new recipe on a spare rack, then catches up", status: "planned" },
+          { id: "ledger", kind: "log", medium: "disk", name: "Oven's swap ledger", role: "Holds the rack swap entry", status: "planned" },
+          { id: "oldbook", kind: "service", name: "Old recipe book", role: "Slow trays and candidate tweaks per shelf", status: "retired" },
+          { id: "board", kind: "app", shape: "ui", name: "Shop board", role: "Shows each recipe and failed bakes", status: "planned" },
+        ],
+        edges: [
+          { from: "oven", to: "builder", label: "hands off", kind: "async" },
+          { from: "builder", to: "ledger", label: "writes" },
+          { from: "ledger", to: "oven", label: "swaps rack", kind: "control" },
+          { from: "oven", to: "oldbook", label: "reads", kind: "control" },
+          { from: "oldbook", to: "board", label: "shows", kind: "copy" },
+          { from: "builder", to: "board", label: "reports", kind: "control" },
+        ],
+        stories: [
+          {
+            id: "s1", label: "Test tray: tasted trays only", title: "Re-taste slow trays judged on the spare rack before the swap", tone: "ok",
+            steps: [
+              { from: "oven", to: "oven", say: "a tray keeps baking slow (and 2 more)" },
+              { from: "oven", to: "builder", say: "bake it, after its build entry" },
+              { from: "builder", to: "builder", say: "plans and heat counted on real trays" },
+              { from: "builder", to: "oven", say: "re-taste the recorded trays once" },
+              { from: "builder", to: "ledger", say: "less heat: swap entry" },
+              { from: "ledger", to: "oven", say: "oven switches to the spare" },
+            ],
+          },
+          { id: "s2", label: "No taste: bad recipe stays", title: "Nothing tastes the recipe, so a bad one stays live", tone: "fail", steps: [{ from: "oven", to: "builder", say: "bake it with no taste test" }, { from: "builder", to: "ledger", say: "swap entry written anyway" }, { from: "ledger", to: "oven", say: "slow tray stays slow", mark: "risk" }] },
+          { id: "s3", label: "Undo later: shops bake on it", title: "Shops bake on the recipe until an undo runs", tone: "pending", steps: [{ from: "oven", to: "builder", say: "bake and swap at once" }, { from: "ledger", to: "oven", say: "shops bake on it" }, { from: "oven", to: "oldbook", say: "slow count read later" }, { from: "oldbook", to: "board", say: "undo shown on the board" }] },
+          { id: "s4", label: "Undo + drop: most new parts", title: "Undo and drop the recipe needs the most new parts", tone: "pending", steps: [{ from: "oven", to: "builder", say: "bake and swap" }, { from: "builder", to: "board", say: "report the drop" }, { from: "ledger", to: "oven", say: "undo entry" }, { from: "oven", to: "oven", say: "drop the recipe" }] },
+          { id: "s5", label: "Watch: waits on a person", title: "A person watches the board before each swap", tone: "pending", steps: [{ from: "builder", to: "board", say: "report the bake" }, { from: "oldbook", to: "board", say: "slow trays shown" }, { from: "ledger", to: "oven", say: "swap after a person says yes", mark: "stop" }] },
+        ],
+        start: { story: "s1" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, { title: "Recipe check", blocks: [{ kind: "diagram", arch }] } as PageDoc);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const checks: Array<[string | null, number]> = [[null, arch.stories![0]!.steps.length], ...arch.stories!.map((st): [string | null, number] => [st.id, st.steps.length])];
+        for (const [sid, stepCount] of checks) {
+          if (sid) {
+            await page.evaluate((id) => {
+              const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+              smap.classList.add("still");
+              smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${id}"]`)!.click();
+            }, sid);
+          }
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const labelCount = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)"))
+              .filter((t) => t.textContent?.trim() && shown(t)).length;
+            const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; })
+              .map((t) => t.textContent?.trim() ?? "");
+            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, labelCount, clippedX };
+          });
+          expect(res.canvasW).toBe(276);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.labelCount).toBe(stepCount);
+          expect(res.clippedX).toEqual([]);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });
