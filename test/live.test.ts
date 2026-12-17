@@ -1978,9 +1978,30 @@ describe("live updates, events, and sandboxed custom block", () => {
             const cr = canvas.getBoundingClientRect();
             const inBounds = (b: DOMRect) =>
               b.left >= cr.left - 1 && b.right <= cr.right + 1 && b.top >= cr.top - 1 && b.bottom <= cr.bottom + 1;
-            const clipped = Array.from(svg.querySelectorAll(".overview text"))
-              .filter((t) => t.textContent?.trim() && shown(t) && !inBounds(t.getBoundingClientRect()))
+            const clipped = Array.from(svg.querySelectorAll(".overview text, .overview .note"))
+              .filter((el) => el.textContent?.trim() && shown(el) && !inBounds(el.getBoundingClientRect()))
               .map(joinText);
+            const noteLinkNearest = Object.fromEntries(
+              Array.from(svg.querySelectorAll<SVGGElement>(".overview .note"))
+                .filter(shown)
+                .map((n) => {
+                  const nr = n.getBBox();
+                  const ranked = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link"))
+                    .map((g) => {
+                      const p = g.querySelector("path")!;
+                      const L = p.getTotalLength();
+                      let d = Infinity;
+                      for (let s = 0; s <= L; s += 4) {
+                        const q = p.getPointAtLength(s);
+                        d = Math.min(d, Math.hypot(Math.max(0, nr.x - q.x, q.x - nr.x - nr.width), Math.max(0, nr.y - q.y, q.y - nr.y - nr.height)));
+                      }
+                      const lab = svg.querySelector(`.overview .lab[data-link="${g.dataset.link}"]`);
+                      return { label: lab ? joinText(lab) : "", d };
+                    })
+                    .sort((a, b) => a.d - b.d);
+                  return [joinText(n), { nearest: ranked[0]?.label ?? "", gap: (ranked[1]?.d ?? 0) - (ranked[0]?.d ?? 0) }];
+                }),
+            );
             const smapHandle = (host.querySelector(".arch-map") as unknown as { smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> } })?.smap;
             const audit = smapHandle ? await smapHandle.audit() : [];
             return {
@@ -1995,6 +2016,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               labels,
               steps,
               clipped,
+              noteLinkNearest,
               audit,
             };
           };
@@ -2051,8 +2073,12 @@ describe("live updates, events, and sandboxed custom block", () => {
         } else {
           expect(inspected.bookshop.audit).toEqual([]);
           if (viewport.width === 390) {
-            expect(inspected.bookshop.cut).toBe(false);
+            expect(inspected.design.clipped).toEqual([]);
+            expect(inspected.design.cut).toBe(false);
+            expect(inspected.design.noteLinkNearest["Single ACID transaction"]?.nearest).toBe("commit row");
+            expect(inspected.design.noteLinkNearest["Single ACID transaction"]?.gap).toBeGreaterThan(20);
             expect(inspected.bookshop.clipped).toEqual([]);
+            expect(inspected.bookshop.cut).toBe(false);
           }
         }
 

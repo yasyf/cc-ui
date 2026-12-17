@@ -537,9 +537,9 @@ function router(boxes, vg, hg, avoid) {
     }
     return out.map((c) => ({ ...c, pts: c.pts.filter((p, i, xs) => i === 0 || p[0] !== xs[i - 1][0] || p[1] !== xs[i - 1][1]) }));
   };
-  return (a, b, taken) => {
+  return (a, b, taken, pref = null) => {
     let best = null;
-    const score = (c) => len(c.pts) + (c.pts.length - 2) * 48 + crossings(c.pts, taken) * 36 + shy.reduce((n, r) => n + c.pts.slice(1).filter((p, i) => segHits(c.pts[i][0], c.pts[i][1], p[0], p[1], r, 2)).length, 0) * 400;
+    const score = (c) => len(c.pts) + (c.pts.length - 2) * 48 + crossings(c.pts, taken) * 36 + shy.reduce((n, r) => n + c.pts.slice(1).filter((p, i) => segHits(c.pts[i][0], c.pts[i][1], p[0], p[1], r, 2)).length, 0) * 400 + (pref != null && c.gut?.[0] === "v" && Math.abs(c.gut[1] - pref) > 1 ? 200 : 0);
     for (const c of [...candidates(a, b), ...detours(a, b)]) {
       if (c.via) continue;
       if (blocked(c.pts, a, b)) continue;
@@ -1294,7 +1294,7 @@ class Board {
     for (const list of Object.values(cells)) {
       for (let n = 1; n < list.length; n++) {
         const nh = blockNoteH(list[n - 1]);
-        if (nh) sgap[list[n]] = Math.max(sgap[list[n]] || 0, nh + 18);
+        if (nh) sgap[list[n]] = nh + (sgap[list[n]] ? Math.max(18, sgap[list[n]] + (this.K[list[n]].badges.length ? 14 : 0)) : 18);
       }
     }
     const stackGap = (id, i) => (i === 0 ? 0 : Math.max(this.L.stack, sgap[id] || 0));
@@ -1425,13 +1425,18 @@ class Board {
     const G = this.G;
     const B = this.B;
     const go = router({ ...G.box, ...G.noteObs }, G.vg, G.hg, G.frames.map((fr) => fr.label).filter(Boolean));
+    const rightGutter = this.st.stack && G.colX.length === 1 ? G.vg[G.vg.length - 1] : null;
+    const noted = rightGutter == null ? null : new Set((B.callouts || []).filter((c) => c.link).map((c) => {
+      const [a, z] = c.link.map((id) => B.owner[id]);
+      return B.links.findIndex((l) => (l.from === a && l.to === z) || (l.from === z && l.to === a));
+    }).filter((i) => i >= 0));
     const order = B.links.map((l, i) => i).sort((a, b) => (this.SM.on[b] ? 1 : 0) - (this.SM.on[a] ? 1 : 0) || (this.rec.has(a) ? 1 : 0) - (this.rec.has(b) ? 1 : 0) || (B.links[a].kind === "sync" ? 0 : 1) - (B.links[b].kind === "sync" ? 0 : 1) || a - b);
     const taken = [];
     const routes = [];
     const pairs = {};
     for (const i of order) {
       const l = B.links[i];
-      const r = go(l.from, l.to, taken);
+      const r = go(l.from, l.to, taken, noted?.has(i) && !this.SM.on[i] ? rightGutter : null);
       const key = [l.from, l.to].sort().join("|");
       const k = (pairs[key] = (pairs[key] || 0) + 1);
       if (k > 1 && r.straight) {
