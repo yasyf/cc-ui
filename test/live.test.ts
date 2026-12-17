@@ -2935,4 +2935,98 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "digit shortcuts do not answer a decision while a map control has focus or a map dialog is open, and still work outside the map",
+    async () => {
+      const doc: PageDoc = {
+        title: "Bookshop Rollout Decision",
+        blocks: [
+          { kind: "diagram", id: "shop-map", title: "Bookshop map", arch: shop as ArchDoc },
+          {
+            kind: "options",
+            id: "shop-choice",
+            title: "Choose checkout policy",
+            card: "dec-shop-keys",
+            options: [
+              { label: "Keep sync charge" },
+              { label: "Queue charge async" },
+              { label: "Hold stock longer" },
+            ],
+          },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const w = window as unknown as { answers: unknown[]; bubbledKeys: string[] };
+          w.answers = [];
+          w.bubbledKeys = [];
+          window.addEventListener("keydown", (e) => w.bubbledKeys.push(e.key));
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.addEventListener("cc-answer", (e) => w.answers.push((e as CustomEvent).detail));
+          el.doc = d;
+        }, doc);
+        await page.waitForFunction(() => {
+          const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+          return host?.dataset.archState === "ready";
+        });
+
+        await page.evaluate(() => {
+          document
+            .querySelector("cc-page")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[data-s="declined"]')!
+            .focus();
+        });
+        await page.keyboard.press("3");
+        await page.keyboard.press("2");
+
+        await page.evaluate(() => {
+          document
+            .querySelector("cc-page")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!
+            .click();
+        });
+        await page.waitForFunction(() =>
+          Boolean(document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open] .smap-chip")),
+        );
+        await page.keyboard.press("3");
+        await page.keyboard.press("2");
+        await page.evaluate(() => {
+          const chip = document
+            .querySelector("cc-page")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="search-catches-up"]')!;
+          chip.focus();
+        });
+        await page.keyboard.press("3");
+        await page.keyboard.press("2");
+
+        const mid = await page.evaluate(() => {
+          const w = window as unknown as { answers: unknown[]; bubbledKeys: string[] };
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const dialogOpen = Boolean(root.querySelector("dialog.smap-dialog[open]"));
+          root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] button[data-z="close"]')!.click();
+          const dialogClosed = !root.querySelector("dialog.smap-dialog[open]");
+          root.querySelector<HTMLButtonElement>('button[data-key-idx="1"]')!.focus();
+          return { answers: [...w.answers], bubbledKeys: [...w.bubbledKeys], dialogOpen, dialogClosed };
+        });
+
+        expect(mid.dialogOpen).toBe(true);
+        expect(mid.dialogClosed).toBe(true);
+        expect(mid.answers).toEqual([]);
+        expect(mid.bubbledKeys).toEqual(["3", "2", "3", "2", "3", "2"]);
+
+        await page.keyboard.press("2");
+        const after = await page.evaluate(() => (window as unknown as { answers: unknown[] }).answers);
+        expect(after).toEqual([{ card: "dec-shop-keys", label: "Queue charge async" }]);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });
