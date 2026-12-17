@@ -3029,4 +3029,133 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "phone story map opens on a story with readable label sizes and horizontal bounds inline and in dialog",
+    async () => {
+      const parcelMap: ArchDoc = {
+        arch: 1,
+        name: "Parcel Sortation",
+        title: "Compare rush routing and overflow dispatch for peak evening parcels",
+        nodes: [
+          { id: "dock", kind: "actor", name: "Receiving Dock", role: "Feeds incoming evening parcels" },
+          { id: "scanner", kind: "service", name: "Label Scanner", role: "Reads barcode and checks route", badges: [{ tone: "ok", text: "Settled" }] },
+          { id: "sorter", kind: "service", name: "Belt Sorter", role: "Steers parcels onto dispatch lanes", status: "planned" },
+          { id: "bin", kind: "store", name: "Dispatch Bin", role: "Holds staged parcels by zip code", medium: "disk", tag: "BIN" },
+          { id: "overflow", kind: "worker", name: "Overflow Cart", role: "Drains jammed lanes during surges", lane: "background", badges: [{ tone: "ask", text: "Open" }] },
+          { id: "courier", kind: "external", name: "Courier Van", role: "Loads sealed bins at cutoff" },
+        ],
+        edges: [
+          { from: "dock", to: "scanner", label: "scan parcel" },
+          { from: "scanner", to: "sorter", label: "route code" },
+          { from: "sorter", to: "bin", label: "drop into lane" },
+          { from: "sorter", to: "overflow", kind: "async", label: "divert surge" },
+          { from: "overflow", to: "bin", kind: "async", label: "requeue bin" },
+          { from: "bin", to: "courier", label: "hand off manifest" },
+          { from: "dock", to: "bin", kind: "control", label: "direct rush drop" },
+        ],
+        stories: [
+          {
+            id: "rush",
+            label: "Rush lane",
+            tone: "ok",
+            steps: [
+              { from: "dock", to: "scanner", say: "Reads express barcode before belt entry" },
+              { from: "scanner", to: "sorter", say: "Assigns priority lane and prints slot tag" },
+              { from: "sorter", to: "bin", say: "Drops parcel into cutoff dispatch bin" },
+              { from: "dock", to: "bin", say: "Bypasses main belt when express bin opens" },
+            ],
+          },
+          {
+            id: "surge",
+            label: "Surge overflow",
+            tone: "fail",
+            steps: [
+              { from: "scanner", to: "sorter", say: "Detects full lane sensor on belt" },
+              { from: "sorter", to: "overflow", mark: "risk", say: "Diverts excess parcels to holding cart" },
+              { from: "overflow", to: "bin", say: "Requeues held parcels after lane clears" },
+            ],
+          },
+        ],
+        start: { story: "rush" },
+      };
+
+      const doc: PageDoc = {
+        title: "Phone Story Map",
+        blocks: [{ kind: "diagram", id: "parcel", title: "Sortation map", arch: parcelMap }],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, doc);
+        await page.waitForFunction(() => {
+          const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+          return host?.dataset.archState === "ready";
+        });
+
+        const measure = (sel: string) =>
+          page.evaluate((rootSel) => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const smap = root.querySelector<HTMLElement>(rootSel)!;
+            const canvas = smap.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const vb = svg.viewBox.baseVal;
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text")).filter((t) => t.textContent?.trim() && shown(t));
+            const steps = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)")).filter((t) => t.textContent?.trim() && shown(t));
+            const px = (t: SVGTextElement) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a;
+            return {
+              overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+              cut: smap.classList.contains("cut"),
+              scale: cr.width / vb.width,
+              minTextPx: Math.min(...texts.map(px)),
+              minStepPx: Math.min(...steps.map(px)),
+              stepCount: steps.length,
+              clippedX: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).map((t) => t.textContent?.trim() ?? ""),
+              clippedY: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.top < cr.top - 1 || r.bottom > cr.bottom + 1; }).map((t) => t.textContent?.trim() ?? ""),
+            };
+          }, sel);
+
+        const inline = await measure(".arch-map > .smap");
+        expect(inline.overflow).toBe(false);
+        expect(inline.cut).toBe(false);
+        expect(inline.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(inline.minTextPx).toBeGreaterThanOrEqual(10.8);
+        expect(inline.minStepPx).toBeGreaterThanOrEqual(12.4);
+        expect(inline.stepCount).toBeGreaterThanOrEqual(4);
+        expect(inline.clippedX).toEqual([]);
+        expect(inline.clippedY).toEqual([]);
+
+        await page.evaluate(() => {
+          document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
+        });
+        await page.waitForFunction(() => {
+          const svg = document.querySelector("cc-page")?.shadowRoot?.querySelector<SVGSVGElement>("dialog.smap-dialog[open] svg.smap-svg");
+          return Boolean(svg && svg.viewBox.baseVal.width > 0 && svg.querySelectorAll(".overview .pathlayer > .step text:not(.t-paper)").length >= 4);
+        });
+
+        const dialog = await measure("dialog.smap-dialog[open] > .smap");
+        expect(dialog.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(dialog.minTextPx).toBeGreaterThanOrEqual(10.8);
+        expect(dialog.minStepPx).toBeGreaterThanOrEqual(12.4);
+        expect(dialog.stepCount).toBeGreaterThanOrEqual(4);
+        expect(dialog.clippedX).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });
