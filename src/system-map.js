@@ -2531,7 +2531,11 @@ class Board {
       : this.routes.filter(Boolean).map((r) => r.pts);
     const tags = [];
     const done = new Set();
-    p.steps.forEach((s, i) => {
+    const order = this.st.stack && this.band
+      ? p.steps.map((_, i) => i).sort((a, b) => (p.steps[b].from === p.steps[b].to ? 1 : 0) - (p.steps[a].from === p.steps[a].to ? 1 : 0) || a - b)
+      : p.steps.map((_, i) => i);
+    for (const i of order) {
+      const s = p.steps[i];
       const tone = s.risk ? "red" : s.stop ? "ink2" : "marker";
       const li = s.from === s.to ? -1 : this.linkFor(s.from, s.to);
       this.seed = hash(`path-${p.id}-${i}`);
@@ -2567,7 +2571,7 @@ class Board {
         }
       }
       this.wireStep(g, i, p);
-    });
+    }
     layer.append(...tags);
   }
 

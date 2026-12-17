@@ -3349,6 +3349,50 @@ describe("live updates, events, and sandboxed custom block", () => {
         ],
       };
 
+      const noteLoopDoc: PageDoc = {
+        title: "Invented note loop",
+        blocks: [
+          {
+            kind: "diagram",
+            arch: {
+              arch: 1,
+              name: "vcogvur-pok-pii-tkfjtkwkof",
+              title: "Mncf rkcxkv bogkt kcen pqfjpo",
+              nodes: [
+                { id: "q1", kind: "app", name: "Bgwjo Ccesijrrv qchk", role: "pok erjes tbov pok vetjqf", status: "live" },
+                { id: "q3", kind: "service", name: "Ljxk tkqcjt qjkekv", role: "tkeptg qrcekwkof, njvfptz tkqcjt", status: "live" },
+                { id: "q4", kind: "service", name: "TcogTRP vetjqfv", role: "cgwjo vetjqfv fncf fpben TcogTRP", status: "live" },
+                { id: "q5", kind: "service", name: "Zntkk cqq-gcfcdcvk vetjqfv", role: "tkvfptk tkeptgv, chkof bvktv, T4 rphv", status: "live" },
+                { id: "q6", kind: "worker", name: "Tjy vfptkg erbvfkt lpdv", role: "itpako epqjkv, enkesv, lpbtocr qcvv", status: "live" },
+                { id: "q10", kind: "artifact", name: "hjf njvfptz", role: "skkqv kxktz gkrkfkg ijrk", status: "live" },
+                { id: "q11", kind: "service", name: "x3 vktxkt", role: "tkdbjrgv opok pi fnkvk qjkekv", status: "planned" },
+                { id: "q12", kind: "service", name: "x3 enkesv po gkwcog", role: "enkes cog tkepbof, porz ji cggkg", status: "planned" },
+              ],
+              edges: [
+                { from: "q1", to: "q4", label: "tbov pok vetjqf qkt erjes" },
+                { from: "q1", to: "q5", label: "tbov pok vetjqf qkt erjes" },
+                { from: "q6", to: "q4", label: "pok lpd tbov vetjqfv" },
+                { from: "q10", to: "q3", label: "c tkxktf dtjohv c qjkek dces", kind: "copy" },
+                { from: "q12", to: "q11", label: "cggkg porz ji enkesv ctk tkdbjrf" },
+              ],
+              notes: [{ on: "q6", text: "Wcjo qtpgbefjpo erbvfkt: op tkwpxcr pt lpbtocr mtjfk zkf" }],
+              stories: [
+                {
+                  id: "q14",
+                  label: "Tcwk; 4 cqq vetjqfv, op kog",
+                  tone: "pending",
+                  steps: [
+                    { from: "q3", to: "q10", say: "Ukqcjt qjkekv cog lpdv hp poek gpok" },
+                    { from: "q4", to: "q10", say: "TcogTRP vetjqfv hp poek gpok" },
+                    { from: "q5", to: "q5", say: "4 vetjqfv vfcz; op qrco tkwpxkv fnkw" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      };
+
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
       try {
         const page = await context.newPage();
@@ -3383,6 +3427,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             const vb = svg.viewBox.baseVal;
             const inside = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
             const boxes = Array.from(svg.querySelectorAll(".overview .block"));
+            const selected = boxes.filter((g) => !g.classList.contains("dim"));
             const steps = Array.from(svg.querySelectorAll(sel)).filter((g) => g.querySelector("text"));
             return {
               canvasW: Math.round(cr.width),
@@ -3392,6 +3437,8 @@ describe("live updates, events, and sandboxed custom block", () => {
               titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
               boxCount: boxes.length,
               clippedBoxes: boxes.filter((g) => !inside(g.getBoundingClientRect())).length,
+              selectedBoxes: selected.length,
+              clippedSelectedBoxes: selected.filter((g) => !inside(g.getBoundingClientRect())).length,
               stepCount: steps.length,
               clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
             };
@@ -3418,6 +3465,18 @@ describe("live updates, events, and sandboxed custom block", () => {
         expect(spine.clippedBoxes).toBe(0);
         expect(spine.stepCount).toBe(1);
         expect(spine.clippedSteps).toEqual([]);
+
+        const noteLoop = await measure(noteLoopDoc, 308, "q14");
+        expect(noteLoop.canvasW).toBe(276);
+        expect(noteLoop.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(noteLoop.cut).toBe(false);
+        expect(noteLoop.fl).toBe(0);
+        expect(noteLoop.titleInside).toBe(true);
+        expect(noteLoop.selectedBoxes).toBe(4);
+        expect(noteLoop.clippedSelectedBoxes).toBe(0);
+        expect(noteLoop.clippedBoxes).toBe(0);
+        expect(noteLoop.stepCount).toBe(3);
+        expect(noteLoop.clippedSteps).toEqual([]);
       } finally {
         await context.close();
       }
