@@ -1,0 +1,1272 @@
+import {
+  MAX_DIGIT_FOCUS_CHOICES,
+  allowsDigitFocus,
+  canActivatePick,
+  createPickState,
+  filterChoices,
+  getFocusedChoice,
+  getVisibleChoices,
+  isChooserOpen,
+  reducePick,
+  shortcutHintForIndex,
+  validateChoices,
+} from "./core.js";
+
+export {
+  MAX_DIGIT_FOCUS_CHOICES,
+  allowsDigitFocus,
+  canActivatePick,
+  createPickState,
+  filterChoices,
+  getFocusedChoice,
+  getVisibleChoices,
+  isChooserOpen,
+  reducePick,
+  shortcutHintForIndex,
+  validateChoices,
+};
+
+const STYLE_ID = "cc-answer-pick-styles";
+
+const STYLES = String.raw`
+.cc-ap {
+  --ap-bg: var(--cc-ap-bg, var(--cc-bg, #f7f8f6));
+  --ap-paper: var(--cc-ap-paper, var(--cc-paper, #ffffff));
+  --ap-panel: var(--cc-ap-panel, var(--cc-panel, #f3f5f1));
+  --ap-ink: var(--cc-ap-ink, var(--cc-ink, #1d2420));
+  --ap-ink-2: var(--cc-ap-ink-2, var(--cc-ink-2, #424e46));
+  --ap-muted: var(--cc-ap-muted, var(--cc-muted, #66706a));
+  --ap-line: var(--cc-ap-line, var(--cc-line, #dfe4de));
+  --ap-accent: var(--cc-ap-accent, var(--cc-accent, #266b5c));
+  --ap-accent-soft: var(--cc-ap-accent-soft, var(--cc-accent-soft, #eaf3ee));
+  --ap-good: var(--cc-ap-good, var(--cc-good, #246b4d));
+  --ap-good-soft: var(--cc-ap-good-soft, var(--cc-good-soft, #e9f5ee));
+  --ap-warn: var(--cc-ap-warn, var(--cc-warn, #a66a1d));
+  --ap-warn-soft: var(--cc-ap-warn-soft, var(--cc-warn-soft, #fcf4e6));
+  --ap-bad: var(--cc-ap-bad, var(--cc-bad, #b23f2c));
+  --ap-bad-soft: var(--cc-ap-bad-soft, var(--cc-bad-soft, #fdf0ec));
+  --ap-font: var(--cc-ap-font, var(--cc-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif));
+  --ap-mono: var(--cc-ap-mono, var(--cc-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace));
+  --ap-radius: 14px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ap-ink);
+  font: 14px/1.5 var(--ap-font);
+  box-sizing: border-box;
+}
+.cc-ap *, .cc-ap *::before, .cc-ap *::after { box-sizing: border-box; }
+.cc-ap [hidden] { display: none !important; }
+.cc-ap button, .cc-ap input { font: inherit; color: inherit; }
+.cc-ap button { cursor: pointer; touch-action: manipulation; }
+.cc-ap button:disabled { opacity: 0.48; cursor: not-allowed; }
+.cc-ap :focus-visible {
+  outline: 2.5px solid var(--ap-accent);
+  outline-offset: 2px;
+}
+
+.cc-ap-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--ap-warn) 35%, var(--ap-line));
+  border-radius: 10px;
+  background: var(--ap-warn-soft);
+  color: var(--ap-ink);
+  font-size: 13px;
+}
+.cc-ap-notice-btn {
+  min-height: 36px;
+  padding: 4px 12px;
+  border: 1px solid var(--ap-line);
+  border-radius: 8px;
+  background: var(--ap-paper);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.cc-ap-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-radius: var(--ap-radius);
+  border: 1px solid var(--ap-line);
+  background: var(--ap-paper);
+}
+.cc-ap-status.is-recorded {
+  border-color: color-mix(in srgb, var(--ap-good) 38%, var(--ap-line));
+  background: var(--ap-good-soft);
+}
+.cc-ap-status.is-pending {
+  border-color: color-mix(in srgb, var(--ap-warn) 38%, var(--ap-line));
+  background: var(--ap-warn-soft);
+}
+.cc-ap-status.is-error {
+  border-color: color-mix(in srgb, var(--ap-bad) 42%, var(--ap-line));
+  background: var(--ap-bad-soft);
+}
+.cc-ap-status-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.cc-ap-status-head {
+  font-weight: 650;
+  color: var(--ap-ink);
+  overflow-wrap: anywhere;
+}
+.cc-ap-status.is-recorded .cc-ap-status-head { color: var(--ap-good); }
+.cc-ap-status.is-pending .cc-ap-status-head { color: var(--ap-warn); }
+.cc-ap-status.is-error .cc-ap-status-head { color: var(--ap-bad); }
+.cc-ap-status-detail {
+  font-size: 13px;
+  color: var(--ap-ink-2);
+  overflow-wrap: anywhere;
+}
+.cc-ap-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cc-ap-sec-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--ap-line);
+  border-radius: 10px;
+  background: var(--ap-paper);
+  color: var(--ap-ink);
+  font-weight: 550;
+  font-size: 13.5px;
+}
+.cc-ap-sec-btn:hover:not(:disabled) {
+  border-color: var(--ap-accent);
+  color: var(--ap-accent);
+}
+
+.cc-ap-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.cc-ap-filter-wrap {
+  flex: 1 1 220px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--ap-line);
+  border-radius: 10px;
+  background: var(--ap-paper);
+  min-width: 0;
+}
+.cc-ap-filter-wrap:focus-within {
+  border-color: var(--ap-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ap-accent) 18%, transparent);
+}
+.cc-ap-filter-slash {
+  color: var(--ap-muted);
+  font: 600 12px/1 var(--ap-mono);
+  flex: 0 0 auto;
+}
+.cc-ap-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 9px 0;
+  font-size: 16px;
+  line-height: 1.3;
+}
+.cc-ap-filter-input:focus { outline: none; }
+.cc-ap-count {
+  font: 550 12px/1.2 var(--ap-mono);
+  color: var(--ap-muted);
+  white-space: nowrap;
+}
+.cc-ap-hint-note {
+  font-size: 12.5px;
+  color: var(--ap-muted);
+  margin: 0;
+}
+
+.cc-ap-body {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+@media (min-width: 900px) {
+  .cc-ap-body.has-preview {
+    grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.95fr);
+    align-items: start;
+  }
+  .cc-ap-preview {
+    position: sticky;
+    top: 14px;
+  }
+}
+
+.cc-ap-list {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.cc-ap-group {
+  margin: 8px 2px 2px;
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ap-muted);
+}
+.cc-ap-group:first-child { margin-top: 0; }
+
+.cc-ap-opt {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 14px;
+  border: 1px solid var(--ap-line);
+  border-radius: 11px;
+  background: var(--ap-paper);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 120ms ease, background-color 120ms ease;
+  min-width: 0;
+}
+.cc-ap-opt:hover {
+  border-color: color-mix(in srgb, var(--ap-accent) 55%, var(--ap-line));
+}
+.cc-ap-opt.is-focused {
+  border-color: var(--ap-accent);
+  background: var(--ap-accent-soft);
+  box-shadow: inset 3px 0 0 var(--ap-accent);
+}
+.cc-ap-opt.is-recorded {
+  border-color: color-mix(in srgb, var(--ap-good) 55%, var(--ap-line));
+}
+.cc-ap-opt.is-struck {
+  background: var(--ap-panel);
+  border-style: dashed;
+}
+.cc-ap-opt.is-struck.is-focused {
+  background: var(--ap-accent-soft);
+  border-style: solid;
+}
+.cc-ap-opt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.cc-ap-opt-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.cc-ap-opt-label {
+  font-weight: 600;
+  color: var(--ap-ink);
+  overflow-wrap: anywhere;
+}
+.cc-ap-opt.is-struck .cc-ap-opt-label {
+  color: var(--ap-ink-2);
+}
+.cc-ap-opt-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cc-ap-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  background: var(--ap-panel);
+  color: var(--ap-ink-2);
+}
+.cc-ap-badge.tone-accent { background: var(--ap-accent-soft); color: var(--ap-accent); }
+.cc-ap-badge.tone-good { background: var(--ap-good-soft); color: var(--ap-good); }
+.cc-ap-badge.tone-warn { background: var(--ap-warn-soft); color: var(--ap-warn); }
+.cc-ap-badge.tone-bad { background: var(--ap-bad-soft); color: var(--ap-bad); }
+.cc-ap-badge.tone-muted { background: var(--ap-panel); color: var(--ap-muted); }
+
+.cc-ap-kbd {
+  display: inline-grid;
+  place-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--ap-line);
+  border-radius: 5px;
+  background: var(--ap-paper);
+  color: var(--ap-muted);
+  font: 600 11px/1 var(--ap-mono);
+  white-space: nowrap;
+}
+.cc-ap-opt-summary {
+  font-size: 13px;
+  color: var(--ap-ink-2);
+  overflow-wrap: anywhere;
+}
+.cc-ap-opt-cost {
+  font-size: 12.5px;
+  color: var(--ap-muted);
+  overflow-wrap: anywhere;
+}
+.cc-ap-opt-struck {
+  font-size: 12px;
+  color: var(--ap-warn);
+  overflow-wrap: anywhere;
+}
+
+.cc-ap-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 16px;
+  border: 1px dashed var(--ap-line);
+  border-radius: var(--ap-radius);
+  background: var(--ap-paper);
+  color: var(--ap-ink-2);
+}
+
+.cc-ap-preview {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--ap-line);
+  border-radius: var(--ap-radius);
+  background: var(--ap-paper);
+  min-width: 0;
+}
+.cc-ap-preview-eyebrow {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ap-muted);
+}
+.cc-ap-preview-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.cc-ap-preview-text {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ap-ink-2);
+  overflow-wrap: anywhere;
+}
+.cc-ap-preview-cost {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ap-muted);
+  overflow-wrap: anywhere;
+}
+.cc-ap-preview-struck {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ap-warn-soft);
+  color: var(--ap-warn);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.cc-ap-bar-slot {
+  position: sticky;
+  bottom: 8px;
+  z-index: 8;
+}
+.cc-ap-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--ap-accent) 28%, var(--ap-line));
+  border-radius: var(--ap-radius);
+  background: color-mix(in srgb, var(--ap-paper) 97%, var(--ap-bg));
+  box-shadow: 0 4px 18px rgba(20, 36, 28, 0.1);
+  min-width: 0;
+}
+.cc-ap-bar-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.cc-ap-bar-target {
+  font-size: 13px;
+  color: var(--ap-ink-2);
+  overflow-wrap: anywhere;
+}
+.cc-ap-bar-hint {
+  font-size: 12px;
+  color: var(--ap-muted);
+}
+.cc-ap-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.cc-ap .cc-ap-commit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--ap-accent);
+  color: #ffffff;
+  font-weight: 650;
+  font-size: 14px;
+  line-height: 1.25;
+  text-align: center;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.cc-ap .cc-ap-commit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ap-accent) 88%, #000000);
+}
+.cc-ap .cc-ap-commit:disabled {
+  background: var(--ap-panel);
+  border-color: var(--ap-line);
+  color: var(--ap-muted);
+  opacity: 1;
+}
+.cc-ap .cc-ap-commit .cc-ap-kbd {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+@media (max-width: 640px) {
+  .cc-ap-bar {
+    padding: 10px 12px;
+  }
+  .cc-ap-bar-actions {
+    width: 100%;
+  }
+  .cc-ap-commit {
+    width: 100%;
+  }
+  .cc-ap-kbd-desktop {
+    display: none;
+  }
+}
+`;
+
+function ensureStyles(host) {
+  const root = host.getRootNode ? host.getRootNode() : document;
+  const target = root instanceof ShadowRoot ? root : document.head;
+  if (!target) return;
+  if (root instanceof ShadowRoot) {
+    if (root.querySelector(`style[data-cc-style="${STYLE_ID}"]`)) return;
+  } else if (document.getElementById(STYLE_ID)) {
+    return;
+  }
+  const style = document.createElement("style");
+  if (!(root instanceof ShadowRoot)) style.id = STYLE_ID;
+  style.dataset.ccStyle = STYLE_ID;
+  style.textContent = STYLES;
+  target.appendChild(style);
+}
+
+const DEFAULT_COPY = {
+  listLabel: "Choices",
+  filterPlaceholder: "Filter choices by label...",
+  filterAriaLabel: "Filter choices by label",
+  clearFilterLabel: "Clear filter",
+  emptyFilterText: (q) => `No choice matches "${q}".`,
+  countText: (shown, total) => `${shown} of ${total}`,
+  pickButtonText: (choice, recordState) =>
+    recordState.status === "recorded" ? `Change to "${choice.label}"` : `Pick "${choice.label}"`,
+  alreadyRecordedButtonText: (choice) => `Already recorded: "${choice.label}"`,
+  noSelectionButtonText: "Select a choice to pick",
+  pendingText: (_id, label) => `Recording "${label}"...`,
+  recordedHeading: (_id, label) => `Recorded: "${label}"`,
+  errorHeading: (message) => message,
+  undoLabel: "Undo",
+  changeLabel: "Change",
+  cancelChangeLabel: "Keep current",
+  dismissNoticeLabel: "Dismiss",
+  ignoredDigitText: (digits, count) =>
+    `Typed ${digits.join(", then ")}: nothing picked. Digits are disabled for ${count} choices; choose by label.`,
+  focusHintNote: (count, digitFocusAllowed) =>
+    digitFocusAllowed
+      ? "Arrow keys or 1-" + count + " focus only; activate the labeled Pick button to choose."
+      : `${count} choices: no digit shortcuts. Use arrow keys, filter, or tap a choice, then activate the labeled Pick button.`,
+  recordedBadge: "Recorded",
+  struckPrefix: "Tradeoff:",
+  previewHeading: "Focused choice",
+  barAriaLabel: "Pick action",
+  barTargetText: (choice) => `Focused: ${choice.label}`,
+  barPendingHint: "Waiting for confirmation before allowing another pick.",
+  barSameRecordedHint: "Focus another choice to propose a change.",
+  barExploreHint: "Exploring never commits. Activate the button to confirm this exact choice.",
+  barNoSelectionHint: "Adjust or clear the filter to focus a choice.",
+  enterKeyHint: "Enter",
+};
+
+function resolveCopy(overrides) {
+  return { ...DEFAULT_COPY, ...(overrides || {}) };
+}
+
+function isEditableTarget(el) {
+  if (!el || !(el instanceof Element)) return false;
+  return Boolean(el.closest("input, textarea, select, [contenteditable='true']"));
+}
+
+export function mountAnswerPick(host, options = {}) {
+  if (!host || !(host instanceof Element)) {
+    throw new Error("mountAnswerPick requires a host Element");
+  }
+  ensureStyles(host);
+
+  let copy = resolveCopy(options.copy);
+  let showList = options.showList !== false;
+  let showPreview = options.showPreview !== false;
+  let filterable = typeof options.filterable === "boolean" ? options.filterable : null;
+  let filterFn = typeof options.filterFn === "function" ? options.filterFn : undefined;
+  let onPick = typeof options.onPick === "function" ? options.onPick : null;
+  let onFocus = typeof options.onFocus === "function" ? options.onFocus : null;
+  let onUndo = typeof options.onUndo === "function" ? options.onUndo : null;
+  let onChange = typeof options.onChange === "function" ? options.onChange : null;
+  let onInspect = typeof options.onInspect === "function" ? options.onInspect : null;
+  let shortcutTarget = options.shortcutTarget === undefined ? host : options.shortcutTarget;
+
+  let state = createPickState({
+    choices: options.choices || [],
+    focusedId: options.focusedId,
+    recordState: options.recordState,
+    openChooserWhenRecorded: options.openChooserWhenRecorded,
+    digitFocus: options.digitFocus,
+    commitOnOptionEnter: options.commitOnOptionEnter,
+    hasInspect: Boolean(onInspect),
+    filterFn,
+  });
+
+  const root = document.createElement("section");
+  root.className = "cc-ap";
+  root.dataset.ccAnswerPick = "1";
+
+  const noticeSlot = document.createElement("div");
+  const statusSlot = document.createElement("div");
+  const toolbarSlot = document.createElement("div");
+  const bodySlot = document.createElement("div");
+  const barSlot = document.createElement("div");
+  barSlot.className = "cc-ap-bar-slot";
+
+  // Persistent filter elements so typing never loses input focus or cursor position
+  const filterWrap = document.createElement("label");
+  filterWrap.className = "cc-ap-filter-wrap";
+  const filterSlash = document.createElement("span");
+  filterSlash.className = "cc-ap-filter-slash";
+  filterSlash.setAttribute("aria-hidden", "true");
+  filterSlash.textContent = "/";
+  const filterInput = document.createElement("input");
+  filterInput.type = "search";
+  filterInput.className = "cc-ap-filter-input";
+  filterInput.autocomplete = "off";
+  filterInput.spellcheck = false;
+  filterInput.dataset.apFilter = "1";
+  const countEl = document.createElement("span");
+  countEl.className = "cc-ap-count";
+  countEl.dataset.apCount = "1";
+  filterWrap.append(filterSlash, filterInput, countEl);
+
+  const clearFilterBtn = document.createElement("button");
+  clearFilterBtn.type = "button";
+  clearFilterBtn.className = "cc-ap-sec-btn";
+  clearFilterBtn.dataset.apAction = "clear-filter";
+
+  const hintNoteEl = document.createElement("p");
+  hintNoteEl.className = "cc-ap-hint-note";
+
+  const toolbarRow = document.createElement("div");
+  toolbarRow.className = "cc-ap-toolbar";
+  toolbarRow.append(filterWrap, clearFilterBtn);
+  toolbarSlot.append(toolbarRow, hintNoteEl);
+
+  root.append(noticeSlot, statusSlot, toolbarSlot, bodySlot, barSlot);
+  host.replaceChildren(root);
+
+  function dispatchEffect(effect) {
+    if (!effect) return;
+    if (effect.type === "pick") {
+      if (onPick) onPick({ id: effect.choice.id, label: effect.choice.label });
+      root.dispatchEvent(
+        new CustomEvent("cc-pick", {
+          bubbles: true,
+          composed: true,
+          detail: { id: effect.choice.id, label: effect.choice.label },
+        }),
+      );
+    } else if (effect.type === "focus") {
+      if (onFocus) onFocus(effect.choice);
+    } else if (effect.type === "undo") {
+      if (onUndo) onUndo(effect.recorded);
+    } else if (effect.type === "change") {
+      if (onChange) onChange(effect.recorded);
+    } else if (effect.type === "inspect") {
+      if (onInspect) onInspect(effect.choice);
+    }
+  }
+
+  function apply(action, focusOpts = {}) {
+    const res = reducePick(state, action, filterFn);
+    const prevState = state;
+    state = res.state;
+    const shouldFocusOption =
+      focusOpts.focusOption ||
+      Boolean(res.effect && res.effect.moveDomFocus);
+    render({ focusOption: shouldFocusOption });
+    if (res.effect) dispatchEffect(res.effect);
+    return prevState !== state || Boolean(res.effect);
+  }
+
+  function shouldShowFilter() {
+    if (!showList || !isChooserOpen(state)) return false;
+    if (filterable !== null) return filterable;
+    return state.choices.length >= 6;
+  }
+
+  function renderNotice() {
+    noticeSlot.replaceChildren();
+    if (!state.ignoredDigits.length) {
+      noticeSlot.hidden = true;
+      return;
+    }
+    noticeSlot.hidden = false;
+    const banner = document.createElement("div");
+    banner.className = "cc-ap-notice";
+    banner.setAttribute("role", "status");
+    banner.setAttribute("aria-live", "polite");
+    banner.dataset.apDigitNotice = "1";
+
+    const msg = document.createElement("span");
+    msg.textContent = copy.ignoredDigitText(state.ignoredDigits, state.choices.length);
+
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "cc-ap-notice-btn";
+    dismiss.dataset.apAction = "dismiss-notice";
+    dismiss.textContent = copy.dismissNoticeLabel;
+
+    banner.append(msg, dismiss);
+    noticeSlot.append(banner);
+  }
+
+  function renderStatus() {
+    statusSlot.replaceChildren();
+    const rs = state.recordState;
+    if (rs.status === "idle") {
+      statusSlot.hidden = true;
+      return;
+    }
+    statusSlot.hidden = false;
+
+    const card = document.createElement("div");
+    card.className = `cc-ap-status is-${rs.status}`;
+    card.dataset.apState = rs.status;
+    card.setAttribute("role", rs.status === "error" ? "alert" : "status");
+    card.setAttribute("aria-live", rs.status === "error" ? "assertive" : "polite");
+    if (rs.status === "pending") card.setAttribute("aria-busy", "true");
+    if (rs.status === "recorded") {
+      card.dataset.apRecordedId = rs.id;
+      card.dataset.apRecordedLabel = rs.label;
+    }
+
+    const copyCol = document.createElement("div");
+    copyCol.className = "cc-ap-status-copy";
+    const head = document.createElement("div");
+    head.className = "cc-ap-status-head";
+    if (rs.status === "pending") head.textContent = copy.pendingText(rs.id, rs.label, rs.detail);
+    else if (rs.status === "recorded") head.textContent = copy.recordedHeading(rs.id, rs.label, rs.detail);
+    else if (rs.status === "error") head.textContent = copy.errorHeading(rs.message);
+    copyCol.append(head);
+
+    if (rs.detail) {
+      const detail = document.createElement("div");
+      detail.className = "cc-ap-status-detail";
+      detail.textContent = rs.detail;
+      copyCol.append(detail);
+    }
+    card.append(copyCol);
+
+    if (rs.status === "recorded" && (rs.canUndo || rs.canChange)) {
+      const actions = document.createElement("div");
+      actions.className = "cc-ap-status-actions";
+      if (rs.canUndo) {
+        const undoBtn = document.createElement("button");
+        undoBtn.type = "button";
+        undoBtn.className = "cc-ap-sec-btn";
+        undoBtn.dataset.apAction = "undo";
+        undoBtn.textContent = copy.undoLabel;
+        if (!state.changing) {
+          const kbd = document.createElement("kbd");
+          kbd.className = "cc-ap-kbd cc-ap-kbd-desktop";
+          kbd.textContent = "u";
+          undoBtn.append(kbd);
+        }
+        actions.append(undoBtn);
+      }
+      if (rs.canChange) {
+        const changeBtn = document.createElement("button");
+        changeBtn.type = "button";
+        changeBtn.className = "cc-ap-sec-btn";
+        changeBtn.dataset.apAction = state.changing ? "cancel-change" : "change";
+        changeBtn.textContent = state.changing ? copy.cancelChangeLabel : copy.changeLabel;
+        if (!state.changing) {
+          const kbd = document.createElement("kbd");
+          kbd.className = "cc-ap-kbd cc-ap-kbd-desktop";
+          kbd.textContent = "c";
+          changeBtn.append(kbd);
+        }
+        actions.append(changeBtn);
+      }
+      card.append(actions);
+    }
+
+    statusSlot.append(card);
+  }
+
+  function renderToolbar(visible) {
+    const chooserOpen = showList && isChooserOpen(state);
+    toolbarSlot.hidden = !chooserOpen;
+    if (!chooserOpen) return;
+
+    const showFilter = shouldShowFilter();
+    toolbarRow.hidden = !showFilter;
+    if (showFilter) {
+      filterInput.placeholder = copy.filterPlaceholder;
+      filterInput.setAttribute("aria-label", copy.filterAriaLabel);
+      if (filterInput.value !== state.filter) filterInput.value = state.filter;
+      filterInput.disabled = state.recordState.status === "pending";
+      countEl.textContent = copy.countText(visible.length, state.choices.length);
+      clearFilterBtn.textContent = copy.clearFilterLabel;
+      clearFilterBtn.hidden = !state.filter;
+      clearFilterBtn.disabled = state.recordState.status === "pending";
+    }
+
+    const digitFocusAllowed = state.digitFocus && allowsDigitFocus(state.choices.length);
+    hintNoteEl.textContent = copy.focusHintNote(state.choices.length, digitFocusAllowed);
+  }
+
+  function renderBody(visible, focused, { focusOption } = {}) {
+    const chooserOpen = showList && isChooserOpen(state);
+    bodySlot.replaceChildren();
+    bodySlot.hidden = !chooserOpen;
+    if (!chooserOpen) return;
+
+    const container = document.createElement("div");
+    const wantPreview = showPreview && Boolean(focused);
+    container.className = `cc-ap-body${wantPreview ? " has-preview" : ""}`;
+
+    const listWrap = document.createElement("div");
+    if (visible.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "cc-ap-empty";
+      const txt = document.createElement("span");
+      txt.textContent = copy.emptyFilterText(state.filter);
+      empty.append(txt);
+      if (state.filter) {
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "cc-ap-sec-btn";
+        clearBtn.dataset.apAction = "clear-filter";
+        clearBtn.textContent = copy.clearFilterLabel;
+        empty.append(clearBtn);
+      }
+      listWrap.append(empty);
+    } else {
+      const listbox = document.createElement("div");
+      listbox.className = "cc-ap-list";
+      listbox.setAttribute("role", "listbox");
+      listbox.setAttribute("aria-label", copy.listLabel);
+      listbox.dataset.apList = "1";
+
+      let lastGroup = null;
+      const total = state.choices.length;
+      const showKeyHints = state.digitFocus && allowsDigitFocus(total) && !state.filter.trim();
+
+      for (let i = 0; i < visible.length; i++) {
+        const choice = visible[i];
+        if (choice.group && choice.group !== lastGroup) {
+          lastGroup = choice.group;
+          const heading = document.createElement("p");
+          heading.className = "cc-ap-group";
+          heading.textContent = choice.group;
+          listbox.append(heading);
+        }
+
+        const isFocused = Boolean(focused && focused.id === choice.id);
+        const isRecorded = state.recordState.status === "recorded" && state.recordState.id === choice.id;
+        const optEl = document.createElement("div");
+        optEl.setAttribute("role", "option");
+        optEl.setAttribute("aria-selected", isFocused ? "true" : "false");
+        optEl.tabIndex = isFocused ? 0 : -1;
+        optEl.className =
+          "cc-ap-opt" +
+          (isFocused ? " is-focused" : "") +
+          (isRecorded ? " is-recorded" : "") +
+          (choice.struck ? " is-struck" : "");
+        optEl.dataset.apChoiceId = choice.id;
+        optEl.dataset.apChoiceLabel = choice.label;
+
+        const top = document.createElement("div");
+        top.className = "cc-ap-opt-top";
+        const left = document.createElement("div");
+        left.className = "cc-ap-opt-left";
+
+        if (showKeyHints) {
+          const hint = shortcutHintForIndex(total, i, state.filter);
+          if (hint) {
+            const kbd = document.createElement("kbd");
+            kbd.className = "cc-ap-kbd cc-ap-kbd-desktop";
+            kbd.dataset.apFocusHint = hint;
+            kbd.setAttribute("aria-hidden", "true");
+            kbd.textContent = hint;
+            left.append(kbd);
+          }
+        }
+
+        const labelSpan = document.createElement("span");
+        labelSpan.className = "cc-ap-opt-label";
+        labelSpan.textContent = choice.label;
+        left.append(labelSpan);
+        top.append(left);
+
+        if (choice.badge || isRecorded) {
+          const badges = document.createElement("span");
+          badges.className = "cc-ap-opt-badges";
+          if (isRecorded) {
+            const recBadge = document.createElement("span");
+            recBadge.className = "cc-ap-badge tone-good";
+            recBadge.textContent = copy.recordedBadge;
+            badges.append(recBadge);
+          }
+          if (choice.badge) {
+            const b = document.createElement("span");
+            b.className = `cc-ap-badge tone-${choice.badgeTone || "accent"}`;
+            b.textContent = choice.badge;
+            badges.append(b);
+          }
+          top.append(badges);
+        }
+
+        optEl.append(top);
+
+        if (choice.summary) {
+          const sum = document.createElement("span");
+          sum.className = "cc-ap-opt-summary";
+          sum.textContent = choice.summary;
+          optEl.append(sum);
+        }
+        if (choice.cost) {
+          const cost = document.createElement("span");
+          cost.className = "cc-ap-opt-cost";
+          cost.textContent = choice.cost;
+          optEl.append(cost);
+        }
+        if (choice.struck && choice.struckReason) {
+          const sr = document.createElement("span");
+          sr.className = "cc-ap-opt-struck";
+          sr.textContent = `${copy.struckPrefix} ${choice.struckReason}`;
+          optEl.append(sr);
+        }
+
+        listbox.append(optEl);
+      }
+
+      listWrap.append(listbox);
+    }
+
+    container.append(listWrap);
+
+    if (wantPreview && focused) {
+      const preview = document.createElement("aside");
+      preview.className = "cc-ap-preview";
+      preview.dataset.apPreview = "1";
+      preview.setAttribute("aria-live", "polite");
+
+      const eyebrow = document.createElement("span");
+      eyebrow.className = "cc-ap-preview-eyebrow";
+      eyebrow.textContent = copy.previewHeading;
+      preview.append(eyebrow);
+
+      const title = document.createElement("h3");
+      title.className = "cc-ap-preview-title";
+      title.textContent = focused.label;
+      preview.append(title);
+
+      if (focused.detail || focused.summary) {
+        const text = document.createElement("p");
+        text.className = "cc-ap-preview-text";
+        text.textContent = focused.detail || focused.summary;
+        preview.append(text);
+      }
+      if (focused.cost) {
+        const cost = document.createElement("p");
+        cost.className = "cc-ap-preview-cost";
+        cost.textContent = focused.cost;
+        preview.append(cost);
+      }
+      if (focused.struck && focused.struckReason) {
+        const struck = document.createElement("p");
+        struck.className = "cc-ap-preview-struck";
+        struck.textContent = `${copy.struckPrefix} ${focused.struckReason}`;
+        preview.append(struck);
+      }
+
+      container.append(preview);
+    }
+
+    bodySlot.append(container);
+
+    if (focusOption && focused) {
+      const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(focused.id)}"]`);
+      if (el instanceof HTMLElement) {
+        el.focus({ preventScroll: false });
+        if (typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ block: "nearest" });
+        }
+      }
+    }
+  }
+
+  function renderBar(focused) {
+    barSlot.replaceChildren();
+    const chooserOpen = isChooserOpen(state);
+    if (!chooserOpen) {
+      barSlot.hidden = true;
+      return;
+    }
+    barSlot.hidden = false;
+
+    const bar = document.createElement("div");
+    bar.className = "cc-ap-bar";
+    bar.setAttribute("role", "region");
+    bar.setAttribute("aria-label", copy.barAriaLabel);
+    bar.dataset.apBar = "1";
+
+    const meta = document.createElement("div");
+    meta.className = "cc-ap-bar-meta";
+    const targetLine = document.createElement("span");
+    targetLine.className = "cc-ap-bar-target";
+    const hintLine = document.createElement("span");
+    hintLine.className = "cc-ap-bar-hint";
+
+    const canCommit = canActivatePick(state, filterFn);
+    const sameAsRecorded =
+      Boolean(focused) &&
+      state.recordState.status === "recorded" &&
+      state.recordState.id === focused.id;
+
+    if (state.recordState.status === "pending") {
+      targetLine.textContent = copy.pendingText(state.recordState.id, state.recordState.label);
+      hintLine.textContent = copy.barPendingHint;
+    } else if (focused) {
+      targetLine.textContent = copy.barTargetText(focused);
+      hintLine.textContent = sameAsRecorded ? copy.barSameRecordedHint : copy.barExploreHint;
+    } else {
+      targetLine.textContent = copy.noSelectionButtonText;
+      hintLine.textContent = copy.barNoSelectionHint;
+    }
+    meta.append(targetLine, hintLine);
+
+    const actions = document.createElement("div");
+    actions.className = "cc-ap-bar-actions";
+
+    const commitBtn = document.createElement("button");
+    commitBtn.type = "button";
+    commitBtn.className = "cc-ap-commit";
+    commitBtn.dataset.apCommit = "1";
+    commitBtn.disabled = !canCommit;
+
+    if (focused) {
+      commitBtn.dataset.apTargetId = focused.id;
+      commitBtn.dataset.apTargetLabel = focused.label;
+      if (state.recordState.status === "pending") {
+        commitBtn.textContent = copy.pendingText(state.recordState.id, state.recordState.label);
+      } else if (sameAsRecorded) {
+        commitBtn.textContent = copy.alreadyRecordedButtonText(focused);
+      } else {
+        commitBtn.textContent = copy.pickButtonText(focused, state.recordState);
+      }
+      if (canCommit && state.commitOnOptionEnter && !state.hasInspect) {
+        const kbd = document.createElement("kbd");
+        kbd.className = "cc-ap-kbd cc-ap-kbd-desktop";
+        kbd.setAttribute("aria-hidden", "true");
+        kbd.textContent = copy.enterKeyHint;
+        commitBtn.append(kbd);
+      }
+    } else {
+      commitBtn.textContent = copy.noSelectionButtonText;
+    }
+
+    actions.append(commitBtn);
+    bar.append(meta, actions);
+    barSlot.append(bar);
+  }
+
+  function render(opts = {}) {
+    const visible = getVisibleChoices(state, filterFn);
+    const focused = getFocusedChoice(state, filterFn);
+    renderNotice();
+    renderStatus();
+    renderToolbar(visible);
+    renderBody(visible, focused, opts);
+    renderBar(focused);
+  }
+
+  function handleClick(ev) {
+    const target = ev.target instanceof Element ? ev.target : null;
+    if (!target) return;
+
+    const commitBtn = target.closest("[data-ap-commit]");
+    if (commitBtn && root.contains(commitBtn)) {
+      ev.preventDefault();
+      apply({ type: "activate" });
+      return;
+    }
+
+    const actionBtn = target.closest("[data-ap-action]");
+    if (actionBtn && root.contains(actionBtn)) {
+      const act = actionBtn.dataset.apAction;
+      if (act === "clear-filter") {
+        apply({ type: "filter", query: "" });
+        if (!toolbarRow.hidden) filterInput.focus();
+      } else if (act === "dismiss-notice") {
+        apply({ type: "clearIgnoredDigits" });
+      } else if (act === "undo") {
+        apply({ type: "undo" });
+      } else if (act === "change") {
+        apply({ type: "change" }, { focusOption: true });
+      } else if (act === "cancel-change") {
+        apply({ type: "cancelChange" });
+      }
+      return;
+    }
+
+    const optEl = target.closest("[data-ap-choice-id]");
+    if (optEl && root.contains(optEl)) {
+      const id = optEl.dataset.apChoiceId;
+      if (id) {
+        apply({ type: "focus", id }, { focusOption: true });
+      }
+    }
+  }
+
+  function handleFilterInput() {
+    apply({ type: "filter", query: filterInput.value });
+  }
+
+  function handleKeydown(ev) {
+    const target = ev.target instanceof Element ? ev.target : null;
+    const inInput = isEditableTarget(target);
+    const outsideInteractive =
+      Boolean(target) &&
+      !root.contains(target) &&
+      Boolean(target.closest("button, a, summary, [role='tab'], [role='menuitem'], [role='option']"));
+
+    if (outsideInteractive && !/^[0-9]$/.test(ev.key)) {
+      return;
+    }
+
+    if (!inInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "/" && shouldShowFilter()) {
+      ev.preventDefault();
+      filterInput.focus();
+      filterInput.select();
+      return;
+    }
+
+    let source = "host";
+    if (target && root.contains(target)) {
+      if (target.closest("[data-ap-commit]")) source = "pick-button";
+      else if (target.closest("[data-ap-choice-id]")) source = "option";
+      else if (target.closest("button, a, summary, [role='tab']")) source = "other-control";
+    }
+
+    // Native button activation already fires click on Enter/Space; avoid double-handling
+    if (source === "pick-button" && (ev.key === "Enter" || ev.key === " ")) {
+      if (ev.repeat) ev.preventDefault();
+      return;
+    }
+
+    if (source === "option" && ev.key === " ") {
+      ev.preventDefault();
+      return;
+    }
+
+    const isHandledKey =
+      /^[0-9]$/.test(ev.key) ||
+      ev.key === "ArrowDown" ||
+      ev.key === "ArrowUp" ||
+      ev.key === "ArrowLeft" ||
+      ev.key === "ArrowRight" ||
+      ev.key === "Home" ||
+      ev.key === "End" ||
+      ev.key === "Escape" ||
+      ev.key === "Enter" ||
+      ev.key === "u" ||
+      ev.key === "c";
+
+    if (!isHandledKey) return;
+
+    if (inInput && ev.key === "Enter" && target === filterInput) {
+      ev.preventDefault();
+      const visible = getVisibleChoices(state, filterFn);
+      if (visible.length > 0) {
+        const focusId = state.focusedId || visible[0].id;
+        apply({ type: "focus", id: focusId }, { focusOption: true });
+      }
+      return;
+    }
+
+    const prevState = state;
+    const res = reducePick(
+      state,
+      {
+        type: "key",
+        key: ev.key,
+        ctrlKey: ev.ctrlKey,
+        metaKey: ev.metaKey,
+        altKey: ev.altKey,
+        repeat: ev.repeat,
+        inInput,
+        source,
+      },
+      filterFn,
+    );
+
+    const changed = res.state !== prevState || Boolean(res.effect);
+    if (!changed) return;
+
+    if (
+      !inInput &&
+      (ev.key.startsWith("Arrow") || ev.key === "Home" || ev.key === "End" || ev.key === "Enter" || ev.key === "Escape")
+    ) {
+      ev.preventDefault();
+    } else if (inInput && (ev.key === "Escape" || ev.key === "ArrowDown")) {
+      ev.preventDefault();
+    }
+
+    state = res.state;
+    const moveDomFocus =
+      !inInput &&
+      showList &&
+      (Boolean(res.effect && res.effect.moveDomFocus) ||
+        (res.effect && (res.effect.type === "focus" || res.effect.type === "change")));
+    const focusAfterInput = inInput && Boolean(res.effect && res.effect.moveDomFocus);
+    render({ focusOption: moveDomFocus || focusAfterInput });
+    if (res.effect) dispatchEffect(res.effect);
+  }
+
+  root.addEventListener("click", handleClick);
+  filterInput.addEventListener("input", handleFilterInput);
+  if (shortcutTarget && typeof shortcutTarget.addEventListener === "function") {
+    shortcutTarget.addEventListener("keydown", handleKeydown);
+  }
+
+  render();
+
+  return {
+    getState() {
+      return {
+        ...state,
+        choices: state.choices.map((c) => ({ ...c })),
+        ignoredDigits: state.ignoredDigits.slice(),
+        recordState: { ...state.recordState },
+      };
+    },
+    getFocused() {
+      return getFocusedChoice(state, filterFn);
+    },
+    setFocus(id) {
+      apply({ type: "focus", id });
+    },
+    setFilter(query) {
+      apply({ type: "filter", query });
+    },
+    setChoices(choices, focusedId) {
+      apply({ type: "setChoices", choices, focusedId });
+    },
+    setRecordState(recordState, opts = {}) {
+      apply({ type: "setRecordState", recordState, keepChooserOpen: Boolean(opts.keepChooserOpen) });
+    },
+    update(patch = {}) {
+      if (patch.copy) copy = resolveCopy(patch.copy);
+      if (typeof patch.showList === "boolean") showList = patch.showList;
+      if (typeof patch.showPreview === "boolean") showPreview = patch.showPreview;
+      if (typeof patch.filterable === "boolean" || patch.filterable === null) filterable = patch.filterable;
+      if (patch.filterFn !== undefined) filterFn = patch.filterFn;
+      if (patch.onPick !== undefined) onPick = patch.onPick;
+      if (patch.onFocus !== undefined) onFocus = patch.onFocus;
+      if (patch.onUndo !== undefined) onUndo = patch.onUndo;
+      if (patch.onChange !== undefined) onChange = patch.onChange;
+      if (patch.onInspect !== undefined) {
+        onInspect = patch.onInspect;
+        state = { ...state, hasInspect: Boolean(onInspect) };
+      }
+      if (patch.choices) {
+        state = reducePick(state, { type: "setChoices", choices: patch.choices, focusedId: patch.focusedId }, filterFn).state;
+      } else if (patch.focusedId) {
+        state = reducePick(state, { type: "focus", id: patch.focusedId }, filterFn).state;
+      }
+      if (patch.recordState) {
+        state = reducePick(
+          state,
+          { type: "setRecordState", recordState: patch.recordState, keepChooserOpen: Boolean(patch.keepChooserOpen) },
+          filterFn,
+        ).state;
+      }
+      render();
+    },
+    destroy() {
+      root.removeEventListener("click", handleClick);
+      filterInput.removeEventListener("input", handleFilterInput);
+      if (shortcutTarget && typeof shortcutTarget.removeEventListener === "function") {
+        shortcutTarget.removeEventListener("keydown", handleKeydown);
+      }
+      root.remove();
+    },
+  };
+}
