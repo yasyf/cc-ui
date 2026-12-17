@@ -623,35 +623,49 @@ function placer(hard, band = null, tight = false) {
     return false;
   };
   const spiral = (size, mx, my, soft, strict, reach, lead, own) => {
+    const scoreOf = (r, dist) => {
+      if (!free(r)) return null;
+      const cost = soft.filter((p) => crosses(p, r)).length;
+      const l = lead ? lead(r) : null;
+      if (strict && ((strict === "clear" && cost) || !l)) return null;
+      const lc = l
+        ? soft.filter((p) => p !== own && crosses(p, { x: Math.min(l[0][0], l[1][0]), y: Math.min(l[0][1], l[1][1]), w: Math.max(1, Math.abs(l[1][0] - l[0][0])), h: Math.max(1, Math.abs(l[1][1] - l[0][1])) })).length
+        : 0;
+      const ox = outX(r);
+      return { r, cost, ox, lc, score: cost * 4000 + oxCost(ox) + lc * 14 + dist * 0.4 };
+    };
     let best = null;
     for (let rad = 30; rad <= (reach || 520); rad += 14) {
       let ring = null;
       for (let k = 0; k < 24; k++) {
         const a = (k / 24) * Math.PI * 2;
-        const r = { x: mx + Math.cos(a) * rad - size.w / 2, y: my + Math.sin(a) * rad - size.h / 2, w: size.w, h: size.h };
-        if (!free(r)) continue;
-        const cost = soft.filter((p) => crosses(p, r)).length;
-        const l = lead ? lead(r) : null;
-        if (strict && ((strict === "clear" && cost) || !l)) continue;
-        const lc = l
-          ? soft.filter(
-              (p) =>
-                p !== own &&
-                crosses(p, {
-                  x: Math.min(l[0][0], l[1][0]),
-                  y: Math.min(l[0][1], l[1][1]),
-                  w: Math.max(1, Math.abs(l[1][0] - l[0][0])),
-                  h: Math.max(1, Math.abs(l[1][1] - l[0][1])),
-                }),
-            ).length
-          : 0;
-        const ox = outX(r);
-        const score = cost * 4000 + oxCost(ox) + lc * 14 + rad * 0.4;
-        if (!ring || score < ring.score) ring = { r, cost, ox, lc, score };
+        const cand = scoreOf({ x: mx + Math.cos(a) * rad - size.w / 2, y: my + Math.sin(a) * rad - size.h / 2, w: size.w, h: size.h }, rad);
+        if (cand && (!ring || cand.score < ring.score)) ring = cand;
       }
       if (ring) {
         if (!best || ring.score < best.score) best = ring;
         if (!ring.cost && !ring.ox && !ring.lc) return ring.r;
+      }
+    }
+    if (tight && band && band.x1 - size.w >= band.x0 && (!best || best.cost || best.ox)) {
+      const lo = band.x0;
+      const hi = band.x1 - size.w;
+      const xs = [];
+      const add = (x) => { const v = clamp(x, lo, hi); if (!xs.some((u) => Math.abs(u - v) < 4)) xs.push(v); };
+      for (const x of [mx - size.w / 2, mx - size.w - 5, mx + 5, lo, hi]) add(x);
+      for (let x = lo + 20; x < hi; x += 24) add(x);
+      const lim = reach || 520;
+      const yLo = own?.length ? Math.min(...own.map((p) => p[1])) : my;
+      const yHi = own?.length ? Math.max(...own.map((p) => p[1])) : my;
+      for (const o of taken) {
+        for (const y of [o.y + o.h + 0.5, o.y - size.h - 0.5]) {
+          const cy = y + size.h / 2;
+          if (cy < yLo - lim || cy > yHi + lim) continue;
+          for (const x of xs) {
+            const cand = scoreOf({ x, y, w: size.w, h: size.h }, Math.hypot(x + size.w / 2 - mx, cy - my));
+            if (cand && (!best || cand.score < best.score)) best = cand;
+          }
+        }
       }
     }
     return best ? best.r : null;
@@ -696,7 +710,7 @@ function placer(hard, band = null, tight = false) {
     const along = (r) => segs.flatMap(([a, b]) => [0.5, 0.3, 0.7, 0.15, 0.85].map((t) => tie(r, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))).find((l) => !cuts(l)) || null;
     const lead = (r) => { const l = first(r); return cuts(l) ? along(r) : l; };
     const clear = spiral(size, mx, my, soft, "clear", band ? 360 : 140, lead, pts);
-    if (best && !best.n && (!clear || outX(clear) >= best.ox)) { taken.push(best.r); return { r: best.r, leader: null }; }
+    if (best && !best.n && !(tight && best.ox) && (!clear || outX(clear) >= best.ox)) { taken.push(best.r); return { r: best.r, leader: null }; }
     const wide = (tight ? clear && !outX(clear) : clear) ? clear : spiral(size, mx, my, soft, "clear", 520, lead, pts);
     if (tight && best && !best.ox && (!wide || outX(wide) > 0)) { taken.push(best.r); return { r: best.r, leader: null }; }
     if (best && !wide) { taken.push(best.r); return { r: best.r, leader: null }; }
@@ -1448,7 +1462,7 @@ class Board {
     for (let i = 0; i < nx; i++) { colX[i] = x; x += colW[i] + (i < nx - 1 ? gut[i] : 0); }
     const right = x;
     const width = right - left;
-    const thesisMaxW = fw ? Math.min(Math.max(width, 300), fw) : Math.max(width, 300);
+    const thesisMaxW = fw ? Math.min(Math.max(width, 300), Math.max(60, fw - 6)) : Math.max(width, 300);
     const thesis = compact ? [] : wrap(B.thesis, thesisMaxW, this.ty.thesis);
     const thesisTop = this.L.margin;
     const thesisBottom = thesisTop + thesis.length * this.ty.thesis.lh;
@@ -3357,9 +3371,12 @@ class Board {
     if (!tall && focus && (focus.w + m * 2 > w || focus.h + m * 2 > h)) return this.fitAspect(grow(focus, m));
     const at = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : clamp(v, lo, hi));
     const tallX = box.w <= w ? box.x + box.w / 2 - w / 2 : at(box.x + box.w / 2 - w / 2, core.x + core.w - w, core.x);
+    const tallSbX = focus && core.w <= w
+      ? at(focus.x + focus.w / 2 - w / 2, Math.max(box.x, core.x + core.w - w), Math.min(box.x + box.w - w, core.x))
+      : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w);
     const sy = tall && sb && sb.h + m * 2 > h ? sb.y - m : focus ? focus.y + focus.h / 2 - h / 2 : box.y;
     return {
-      x: tall && !sb ? tallX : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
+      x: tall ? (sb ? tallSbX : tallX) : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
       y: at(sy, box.y, box.y + box.h - h),
       w,
       h,
