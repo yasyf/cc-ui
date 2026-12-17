@@ -3832,4 +3832,115 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "phone card launch story keeps title, all blocks, and step captions inside 326px and 276px canvases",
+    async () => {
+      const baseArch: ArchDoc = {
+        arch: 1,
+        name: "vcogvur-pok-pii-tkfjtkwkof",
+        title: "Mncf rkcxkv bogkt kcen pqfjpo",
+        summary: "Zpgcz'v TcogTRP ecttjkv 37 pok-pii ijy qjkekv: tkqcjt qjkekv, cgwjo-qchk vetjqfv cog vfptkg erbvfkt lpdv. Fcen pqfjpo vczv mnjen rkcxk cog mnko; x3 tkdbjrgv opok pi fnkw kyekqf bogkt fnk pqfjpo fncf cggv x3 enkesv.",
+        nodes: [
+          { id: "q1", kind: "app", name: "Bgwjo Ccesijrrv qchk", role: "pok erjes tbov pok vetjqf", status: "live", about: "Cbjrf fpgcz: fnk cqq'v cgwjo qchk rjvfv tkhjvfktkg pok-pii vetjqfv; kcen erjes tbov pok." },
+          { id: "q3", kind: "service", name: "Ljxk tkqcjt qjkekv", role: "tkeptg qrcekwkof, njvfptz tkqcjt", status: "live", about: "Cbjrf fpgcz: fnk qrcekwkof tkqcjt, jfv tbo-poek epqz, fnk rpecr vfctf enkes, fnk ekovbv cog fnk njvfptz tkqcjt. Fcen ijykg pok qcvf wjvfcsk." },
+          { id: "q4", kind: "service", name: "TcogTRP vetjqfv", role: "cgwjo vetjqfv fncf fpben TcogTRP", status: "live", about: "Cbjrf fpgcz: pok-pii cgwjo-qchk vetjqfv fncf encohk pt tkcg TcogTRP gcfcdcvkv pt fnk drpd vfptk." },
+          { id: "q5", kind: "service", name: "Zntkk cqq-gcfcdcvk vetjqfv", role: "tkvfptk tkeptgv, chkof bvktv, T4 rphv", status: "live", about: "Cbjrf fpgcz: fntkk pok-pii vetjqfv fncf mtjfk fnk cqq'v pmo gcfcdcvk: pok tkmtjfkv fnk fcdrk gkvetjqfjpo kcen TcogTRP tkvfptk ecttjkv, pok gkrkfkv prg chkof bvktv, pok tkwpxkv prg fcvs-ftcesjoh ijrkv." },
+          { id: "q6", kind: "worker", name: "Tjy vfptkg erbvfkt lpdv", role: "itpako epqjkv, enkesv, lpbtocr qcvv", status: "live", about: "Cbjrf fpgcz: vbvqkogkg erbvfkt lpdv ipt tkwpxjoh itpako epqjkv, c gcfcdcvk enkes, c drpd tkepbof, gkrkfjoh fmp ncri-tkvfptkg koxjtpowkofv, fnk lpbtocr qcvv cog fnk vnctkg dcesijrr lpd'v TcogTRP vfkqv." },
+          { id: "q10", kind: "artifact", name: "hjf njvfptz", role: "skkqv kxktz gkrkfkg ijrk", status: "live" },
+          { id: "q11", kind: "service", name: "x3 vktxkt", role: "tkdbjrgv opok pi fnkvk qjkekv", status: "planned", about: "Opf dbjrf: fnk tkmtjfk zpbt dtjki vkfv, tkbvjoh op ebttkof epgk. Fcen qjkek fncf rkcxkv jv rjvfkg cv co jofkogkg gjiiktkoek." },
+          { id: "q12", kind: "service", name: "x3 enkesv po gkwcog", role: "enkes cog tkepbof, porz ji cggkg", status: "planned", about: "Opf dbjrf: porz fnk pqfjpo fncf tkdbjrgv fnk enkesv jo x3 cggv jf. Jfv vjak jv opf wkcvbtkg." },
+        ],
+        edges: [
+          { from: "q1", to: "q4", label: "tbov pok vetjqf qkt erjes" },
+          { from: "q1", to: "q5", label: "tbov pok vetjqf qkt erjes" },
+          { from: "q6", to: "q4", label: "pok lpd tbov vetjqfv" },
+          { from: "q10", to: "q3", label: "c tkxktf dtjohv c qjkek dces", kind: "copy" },
+          { from: "q12", to: "q11", label: "cggkg porz ji enkesv ctk tkdbjrf" },
+        ],
+        notes: [{ on: "q6", text: "Wcjo qtpgbefjpo erbvfkt: op tkwpxcr pt lpbtocr mtjfk zkf" }],
+        stories: [
+          {
+            id: "q13",
+            label: "Brr 37 hp; enkesv epwk ijtvf",
+            tone: "ok",
+            steps: [
+              { from: "q6", to: "q6", say: "Ipbtocr qcvv, epqz tkwpxcr tbo ijtvf" },
+              { from: "q6", to: "q10", say: "Znko fnk vjy lpdv ctk gkrkfkg" },
+              { from: "q3", to: "q10", say: "Ukqcjt qjkekv hp poek mpts jv gpok" },
+              { from: "q4", to: "q10", say: "TcogTRP vetjqfv hp poek gpok" },
+              { from: "q5", to: "q10", say: "Bqq-gcfcdcvk vetjqfv hp cifkt enkesv" },
+              { from: "q11", to: "q11", say: "x3 tkdbjrgv opok pi fnkw" },
+            ],
+          },
+          { id: "q14", label: "Tcwk; 4 cqq vetjqfv, op kog", tone: "pending", steps: [{ from: "q3", to: "q10", say: "Ukqcjt qjkekv cog lpdv hp poek gpok" }, { from: "q4", to: "q10", say: "TcogTRP vetjqfv hp poek gpok" }, { from: "q5", to: "q5", say: "4 vetjqfv vfcz; op qrco tkwpxkv fnkw" }] },
+          { id: "q15", label: "Tcwk; 3 icjrjoh enkesv vfcz", tone: "pending", steps: [{ from: "q6", to: "q6", say: "Dnkes cog tkepbof vfcz tkcgz fp vfctf" }, { from: "q3", to: "q10", say: "Znk ijykv hp poek fnkjt mpts jv gpok" }] },
+          { id: "q16", label: "Tcwk; 26 vqkof vetjqfv vfcz", tone: "pending", steps: [{ from: "q1", to: "q4", say: "Fxktz vetjqf vfczv rjvfkg, joktf" }, { from: "q1", to: "q5", say: "Znkvk 4 vfcz rjvfkg fpp" }, { from: "q3", to: "q10", say: "Ukqcjt qjkekv cog lpdv hp poek gpok" }] },
+          { id: "q17", label: "Nkkq crr; erkcobq vfjrr gbk", tone: "pending", steps: [{ from: "q3", to: "q3", say: "Fxktz qjkek vfczv qbf" }, { from: "q4", to: "q4", say: "Tetjqfv cog lpdv pbfrjxk fnk vmjfen" }] },
+          { id: "q18", label: "Bgg x3 enkesv: wptk okm epgk", tone: "pending", steps: [{ from: "q3", to: "q10", say: "Znk ijykv hp poek fnkjt mpts jv gpok" }, { from: "q12", to: "q11", say: "x3 hcjov c enkes cog tkepbof" }] },
+        ],
+        start: { story: "q13" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        for (const { outerPad, wantWidth } of [
+          { outerPad: 16, wantWidth: 326 },
+          { outerPad: 41, wantWidth: 276 },
+        ]) {
+          for (const arch of [baseArch, { ...baseArch, notes: [] }]) {
+            await page.goto(server.url, { waitUntil: "load" });
+            await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+            await page.evaluate(
+              ({ d, pad }) => {
+                const main = document.querySelector("main")!;
+                main.style.padding = `12px ${pad}px`;
+                main.style.maxWidth = "none";
+                (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+              },
+              { d: { title: "Invented launch card", blocks: [{ kind: "diagram", arch }] } as PageDoc, pad: outerPad },
+            );
+            await page.waitForFunction(
+              () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+            );
+            const res = await page.evaluate(async () => {
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+              const smap = host.querySelector<HTMLElement>(".smap")!;
+              const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+              const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = canvas.getBoundingClientRect();
+              const vb = svg.viewBox.baseVal;
+              const inside = (r: DOMRect) =>
+                r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+              const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+              const steps = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).filter((g) => g.querySelector("text"));
+              return {
+                canvasW: Math.round(cr.width),
+                scale: cr.width / vb.width,
+                cut: smap.classList.contains("cut"),
+                titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+                boxCount: blocks.length,
+                clippedBoxes: blocks.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.dataset.block ?? ""),
+                stepCount: steps.length,
+                clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+              };
+            });
+            expect(res.canvasW).toBe(wantWidth);
+            expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+            expect(res.cut).toBe(false);
+            expect(res.titleInside).toBe(true);
+            expect(res.boxCount).toBe(8);
+            expect(res.clippedBoxes).toEqual([]);
+            expect(res.stepCount).toBe(6);
+            expect(res.clippedSteps).toEqual([]);
+          }
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });
