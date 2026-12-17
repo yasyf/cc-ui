@@ -1856,7 +1856,7 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
-    "inline arch maps with 5+ nodes preserve supplied badges, roles, notes, and labels with normal sizing and mobile readability",
+    "inline arch maps keep badges, roles, notes, and labels on wide pages and show the kit's glimpse on phones",
     async () => {
       const designMap: ArchDoc = {
         arch: 1,
@@ -1914,10 +1914,10 @@ describe("live updates, events, and sandboxed custom block", () => {
         ],
       };
 
-      for (const viewport of [
-        { width: 1280, height: 900 },
-        { width: 900, height: 900 },
-        { width: 390, height: 844 },
+      for (const { expectCompact, ...viewport } of [
+        { width: 1280, height: 900, expectCompact: { small: false, design: false, bookshop: false } },
+        { width: 900, height: 900, expectCompact: { small: false, design: false, bookshop: false } },
+        { width: 390, height: 844, expectCompact: { small: false, design: true, bookshop: true } },
       ]) {
         const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
         const page = await context.newPage();
@@ -1933,7 +1933,8 @@ describe("live updates, events, and sandboxed custom block", () => {
           return hosts.length === 3 && hosts.every((h) => h.dataset.archState === "ready");
         });
 
-        const inspected = await page.evaluate(async () => {
+        const inspectMaps = () =>
+          page.evaluate(async () => {
           const root = document.querySelector("cc-page")!.shadowRoot!;
           const readHost = async (keyPrefix: string) => {
             const host = root.querySelector<HTMLElement>(`[data-cc-arch-key^="${keyPrefix}:"]`)!;
@@ -2027,45 +2028,64 @@ describe("live updates, events, and sandboxed custom block", () => {
             bookshop: await readHost("bookshop"),
           };
         });
+        const inspected = await inspectMaps();
 
         expect(inspected.overflow).toBe(false);
 
-        expect(inspected.design.compact).toBe(false);
-        expect(inspected.design.barShown).toBe(true);
-        expect(inspected.design.glimpseHidden).toBe(true);
-        expect(inspected.design.roles).toEqual([
-          "Submits checkout requests",
-          "Validates tokens and routes traffic",
-          "Writes orders and schedules charge",
-          "Durable order records",
-          "Handles failed card charges",
-          "Authorizes and captures payments",
-        ]);
-        expect(inspected.design.badgesByBlock).toEqual({
-          client: [],
-          gateway: ["✓ Settled"],
-          orders: ["✓ Settled"],
-          ledger: ["v2 schema"],
-          retry: ["? Open"],
-          billing: ["! Rate limit"],
-        });
-        expect(inspected.design.notes).toEqual([
-          "Idempotency key required on every write",
-          "Backoff cap still undecided",
-          "Single ACID transaction",
-        ]);
-        expect(inspected.design.labels).toHaveLength(6);
-        expect(inspected.design.labels).toEqual(
-          expect.arrayContaining(["POST /checkout", "place order", "commit row", "charge card", "enqueue retry", "retry charge"]),
-        );
-        expect(inspected.design.audit).toEqual([]);
+        const wide = viewport.width === 1280;
+        for (const name of ["small", "design", "bookshop"] as const) {
+          const map = inspected[name];
+          const compact = expectCompact[name];
+          expect(map.compact).toBe(compact);
+          expect(map.barShown).toBe(!compact);
+          expect(map.glimpseHidden).toBe(!compact);
+        }
 
-        expect(inspected.bookshop.compact).toBe(false);
-        expect(inspected.bookshop.roles).toHaveLength(7);
-        expect(inspected.bookshop.notes).toEqual(["events kept for 7 days", "about 2 s behind"]);
-        expect(inspected.bookshop.labels.length + inspected.bookshop.steps.length).toBeGreaterThanOrEqual(6);
+        if (!expectCompact.design) {
+          expect(inspected.design.roles).toEqual([
+            "Submits checkout requests",
+            "Validates tokens and routes traffic",
+            "Writes orders and schedules charge",
+            "Durable order records",
+            "Handles failed card charges",
+            "Authorizes and captures payments",
+          ]);
+          expect(inspected.design.badgesByBlock).toEqual({
+            client: [],
+            gateway: ["✓ Settled"],
+            orders: ["✓ Settled"],
+            ledger: ["v2 schema"],
+            retry: ["? Open"],
+            billing: ["! Rate limit"],
+          });
+          expect(inspected.design.notes).toEqual([
+            "Idempotency key required on every write",
+            "Backoff cap still undecided",
+            "Single ACID transaction",
+          ]);
+          expect(inspected.design.labels).toHaveLength(6);
+          expect(inspected.design.labels).toEqual(
+            expect.arrayContaining(["POST /checkout", "place order", "commit row", "charge card", "enqueue retry", "retry charge"]),
+          );
+          expect(inspected.design.audit).toEqual([]);
+        } else {
+          expect(inspected.design.roles).toEqual([]);
+          expect(inspected.design.notes).toEqual([]);
+          expect(inspected.design.labels).toEqual([]);
+        }
 
-        if (viewport.width === 1280) {
+        if (!expectCompact.bookshop) {
+          expect(inspected.bookshop.roles).toHaveLength(7);
+          expect(inspected.bookshop.notes).toEqual(["events kept for 7 days", "about 2 s behind"]);
+          expect(inspected.bookshop.labels.length + inspected.bookshop.steps.length).toBeGreaterThanOrEqual(6);
+        } else {
+          expect(inspected.bookshop.roles).toEqual([]);
+          expect(inspected.bookshop.notes).toEqual([]);
+          expect(inspected.bookshop.labels).toEqual([]);
+          expect(inspected.bookshop.steps).toEqual([]);
+        }
+
+        if (wide) {
           expect(inspected.small.canvasHeight).toBeLessThan(480);
           expect(inspected.design.canvasHeight).toBeLessThan(520);
           expect(inspected.bookshop.canvasHeight).toBeLessThan(820);
@@ -2075,10 +2095,21 @@ describe("live updates, events, and sandboxed custom block", () => {
           if (viewport.width === 390) {
             expect(inspected.design.clipped).toEqual([]);
             expect(inspected.design.cut).toBe(false);
-            expect(inspected.design.noteLinkNearest["Single ACID transaction"]?.nearest).toBe("commit row");
-            expect(inspected.design.noteLinkNearest["Single ACID transaction"]?.gap).toBeGreaterThan(20);
             expect(inspected.bookshop.clipped).toEqual([]);
             expect(inspected.bookshop.cut).toBe(false);
+            await page.evaluate(async () => {
+              document.documentElement.setAttribute("data-print", "");
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            });
+            const printed = await inspectMaps();
+            expect(printed.design.compact).toBe(false);
+            expect(printed.design.clipped).toEqual([]);
+            expect(printed.design.cut).toBe(false);
+            expect(printed.design.noteLinkNearest["Single ACID transaction"]?.nearest).toBe("commit row");
+            expect(printed.design.noteLinkNearest["Single ACID transaction"]?.gap).toBeGreaterThan(20);
+            expect(printed.bookshop.compact).toBe(false);
+            expect(printed.bookshop.clipped).toEqual([]);
+            expect(printed.bookshop.cut).toBe(false);
           }
         }
 
@@ -2187,7 +2218,8 @@ describe("live updates, events, and sandboxed custom block", () => {
           return host?.dataset.archState === "ready";
         });
 
-        const res = await page.evaluate(async () => {
+        const readMap = () =>
+          page.evaluate(async () => {
           const root = document.querySelector("cc-page")!.shadowRoot!;
           const host = root.querySelector<HTMLElement>("[data-cc-arch-key]")!;
           const smap = host.querySelector<HTMLElement>(".smap")!;
@@ -2251,7 +2283,21 @@ describe("live updates, events, and sandboxed custom block", () => {
             audit: smapHandle ? await smapHandle.audit() : [],
           };
         });
+        let res = await readMap();
 
+        expect(res.overflow).toBe(false);
+        expect(res.canvasWidth).toBe(width - 114);
+        if (width === 390) {
+          expect(res.compact).toBe(true);
+          expect(res.cut).toBe(false);
+          expect(res.clipped).toEqual([]);
+          expect(res.audit).toEqual([]);
+          await page.evaluate(async () => {
+            document.documentElement.setAttribute("data-print", "");
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          });
+          res = await readMap();
+        }
         expect(res.overflow).toBe(false);
         expect(res.canvasWidth).toBe(width - 114);
         expect(res.compact).toBe(false);
@@ -2686,8 +2732,8 @@ describe("live updates, events, and sandboxed custom block", () => {
         });
         expect(interactive.overflow).toBe(false);
         expect(interactive.docHeight).toBeGreaterThan(1200);
-        expect(interactive.barsVisible).toBe(true);
-        expect(interactive.glimpsesHidden).toBe(true);
+        expect(interactive.barsVisible).toBe(viewport.width === 1280);
+        expect(interactive.glimpsesHidden).toBe(viewport.width === 1280);
         expect(interactive.maxHeights).toEqual(["none", "none"]);
         expect(interactive.visibleStories).toBe(0);
 
@@ -2859,22 +2905,39 @@ describe("live updates, events, and sandboxed custom block", () => {
           return host?.dataset.archState === "ready";
         });
 
+        const isPhone = viewport.width === 390;
+        if (isPhone) {
+          const compact = await page.evaluate(() => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const smap = root.querySelector<HTMLElement>(".smap")!;
+            const wasCompact = smap.classList.contains("compact");
+            smap.querySelector<HTMLButtonElement>(".smap-open")!.click();
+            return wasCompact;
+          });
+          expect(compact).toBe(true);
+          await page.waitForFunction(() =>
+            Boolean(document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open] svg.smap-svg")),
+          );
+        }
+
         const settle = (inId: string, offId: string) =>
           page.waitForFunction(
-            ({ inBlock, offBlock }) => {
-              const svg = document.querySelector("cc-page")?.shadowRoot?.querySelector<SVGSVGElement>("svg.smap-svg");
+            ({ inBlock, offBlock, useDialog }) => {
+              const root = document.querySelector("cc-page")?.shadowRoot;
+              const svg = root?.querySelector<SVGSVGElement>(useDialog ? "dialog.smap-dialog[open] svg.smap-svg" : "svg.smap-svg");
               const on = svg?.querySelector(`.overview .block[data-block="${inBlock}"]`);
               const off = svg?.querySelector(`.overview .block[data-block="${offBlock}"]`);
               if (!svg || !on || !off || on.classList.contains("dim") || !off.classList.contains("dim")) return false;
               return svg.getAnimations({ subtree: true }).every((a) => a.playState !== "running");
             },
-            { inBlock: inId, offBlock: offId },
+            { inBlock: inId, offBlock: offId, useDialog: isPhone },
           );
 
         const snap = async (inId: string, offId: string) =>
           page.evaluate(
-            ({ inBlock, offBlock }) => {
-              const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            ({ inBlock, offBlock, useDialog }) => {
+              const root = document.querySelector("cc-page")!.shadowRoot!;
+              const svg = root.querySelector<SVGSVGElement>(useDialog ? "dialog.smap-dialog[open] svg.smap-svg" : "svg.smap-svg")!;
               const op = (sel: string) => {
                 const el = svg.querySelector(sel);
                 return el ? Number(getComputedStyle(el).opacity) : -1;
@@ -2900,7 +2963,7 @@ describe("live updates, events, and sandboxed custom block", () => {
                 stepOpacity: steps.length ? Number(getComputedStyle(steps[0]!).opacity) : -1,
               };
             },
-            { inBlock: inId, offBlock: offId },
+            { inBlock: inId, offBlock: offId, useDialog: isPhone },
           );
 
         const check = (s: Awaited<ReturnType<typeof snap>>) => {
@@ -2921,15 +2984,290 @@ describe("live updates, events, and sandboxed custom block", () => {
         await settle("relay", "payments");
         check(await snap("relay", "payments"));
 
-        await page.evaluate(() => {
+        await page.evaluate((useDialog) => {
           document
             .querySelector("cc-page")!
-            .shadowRoot!.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[data-s="declined"]')!
+            .shadowRoot!.querySelector<HTMLButtonElement>(
+              useDialog
+                ? 'dialog.smap-dialog[open] .smap-chips .smap-chip[data-s="declined"]'
+                : '.smap-chips .smap-chip[data-s="declined"]',
+            )!
             .click();
-        });
+        }, isPhone);
 
         await settle("payments", "relay");
         check(await snap("payments", "relay"));
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "compact summary preserves show(view), keeps 11px floor, and hides deeper nav in print",
+    async () => {
+      const archBundle = readFileSync(resolve(import.meta.dir, "..", "dist", "arch-map.js"), "utf8");
+      const doc: ArchDoc = {
+        arch: 1,
+        name: "Synthetic Flow",
+        title: "Synthetic map for compact view, floor, and print checks",
+        groups: [{ id: "core", label: "Core zone", kind: "zone" }],
+        nodes: [
+          { id: "caller", kind: "actor", name: "Caller", role: "Submits incoming workflow requests" },
+          { id: "gate", kind: "service", name: "Gateway", role: "Validates tokens and routes traffic", group: "core" },
+          {
+            id: "hub",
+            kind: "service",
+            name: "Router Hub",
+            role: "Dispatches work and tracks state",
+            group: "core",
+            nodes: [
+              { id: "intake", kind: "service", name: "Intake", role: "Parses requests and queues jobs" },
+              {
+                id: "worker",
+                kind: "worker",
+                name: "Worker",
+                role: "Runs scheduled background tasks",
+                nodes: [{ id: "step", kind: "worker", name: "Runner", role: "Executes one atomic step" }],
+              },
+            ],
+          },
+          { id: "ledger", kind: "store", name: "Ledger", role: "Persists durable workflow state", medium: "disk", group: "core" },
+          { id: "relay", kind: "worker", name: "Relay", role: "Ships batched downstream updates", lane: "background", status: "planned", group: "core" },
+          { id: "sink", kind: "external", name: "Sink", role: "Receives delivered webhook events", lane: "background" },
+        ],
+        edges: [
+          { from: "caller", to: "gate", label: "submit" },
+          { from: "gate", to: "intake", label: "forward" },
+          { from: "intake", to: "step", label: "enqueue" },
+          { from: "step", to: "ledger", label: "commit" },
+          { from: "ledger", to: "relay", kind: "async", label: "stream" },
+          { from: "relay", to: "sink", kind: "async", label: "deliver" },
+        ],
+        notes: [
+          { on: "ledger", text: "Durable state kept across restarts" },
+          { edge: { from: "relay", to: "sink" }, text: "Batched every two seconds" },
+        ],
+        stories: [
+          { id: "alpha", label: "Alpha path", tone: "ok", steps: [{ from: "caller", to: "gate", say: "send alpha" }] },
+          { id: "beta", label: "Beta path", tone: "fail", steps: [{ from: "relay", to: "sink", say: "send beta" }] },
+        ],
+      };
+
+      const testServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const p = new URL(req.url).pathname;
+          if (p === "/arch-map.js") return new Response(archBundle, { headers: { "content-type": "text/javascript; charset=utf-8" } });
+          return new Response(
+            `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}</style></head><body></body></html>`,
+            { headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        },
+      });
+
+      const baseUrl = `http://127.0.0.1:${testServer.port}/`;
+      const context = await browser.newContext({ viewport: { width: 1280, height: 640 } });
+      try {
+        const page = await context.newPage();
+        await page.goto(baseUrl, { waitUntil: "load" });
+        const result = await page.evaluate(async (d) => {
+          const raf = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const { mount } = (await import("/arch-map.js" as string)) as {
+            mount: (
+              host: HTMLElement,
+              doc: unknown,
+              opts?: Record<string, unknown>,
+            ) => { ready: Promise<void>; show: (v: Record<string, unknown>) => void };
+          };
+          const host = document.createElement("div");
+          host.style.width = "390px";
+          document.body.append(host);
+          const handle = mount(host, d, { compact: false });
+          await handle.ready;
+          await raf();
+
+          const smap = host.querySelector<HTMLElement>(".smap")!;
+          const svg = host.querySelector<SVGSVGElement>(".smap-svg")!;
+          const glimpse = host.querySelector<HTMLElement>(".smap-glimpse")!;
+          const initialCompact = smap.classList.contains("compact");
+          const shown = (el: Element) => {
+            for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+              const cs = getComputedStyle(n);
+              if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+            }
+            return true;
+          };
+          const visiblePx = Array.from(svg.querySelectorAll("text"))
+            .filter((t) => t.textContent?.trim() && shown(t))
+            .map((t) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a);
+
+          handle.show({ story: "alpha" });
+          handle.show({ story: "beta" });
+
+          const readDlgStory = () =>
+            host.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null;
+          const closeDlg = async () => {
+            host.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] [data-z="close"]')!.click();
+            await raf();
+          };
+
+          glimpse.querySelector<HTMLButtonElement>(".smap-open")!.click();
+          await raf();
+          const openStory = readDlgStory();
+          await closeDlg();
+
+          svg.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          await raf();
+          const bgStory = readDlgStory();
+          await closeDlg();
+
+          glimpse.querySelector<HTMLButtonElement>('.smap-chip[data-s="alpha"]')!.click();
+          await raf();
+          const chipStory = readDlgStory();
+          await closeDlg();
+
+          handle.show({ block: "hub", part: "worker" });
+          host.style.width = "1200px";
+          for (let i = 0; i < 60 && smap.classList.contains("compact"); i++) await raf();
+          await raf();
+
+          const widenedInside = smap.classList.contains("inside");
+          const widenedReadout = host.querySelector<HTMLElement>(".smap-readout")!.innerText;
+          const deeper = host.querySelector<HTMLElement>(".smap-deeper");
+          const deeperScreen = deeper ? getComputedStyle(deeper).display : null;
+
+          document.documentElement.setAttribute("data-print", "");
+          await raf();
+          const deeperPrint = host.querySelector<HTMLElement>(".smap-deeper");
+          const printDisplays = {
+            deeper: deeperPrint ? getComputedStyle(deeperPrint).display : null,
+            bar: getComputedStyle(host.querySelector<HTMLElement>(".smap-bar")!).display,
+            glimpse: getComputedStyle(glimpse).display,
+          };
+
+          document.documentElement.removeAttribute("data-print");
+          await raf();
+          const deeperAfterUnprint = host.querySelector<HTMLElement>(".smap-deeper");
+          const unprintDeeper = deeperAfterUnprint ? getComputedStyle(deeperAfterUnprint).display : null;
+
+          return {
+            initialCompact,
+            compact: smap.classList.contains("compact"),
+            visibleTextCount: visiblePx.length,
+            minSummaryPx: Math.min(...visiblePx),
+            openStory,
+            bgStory,
+            chipStory,
+            widenedInside,
+            widenedReadout,
+            deeperScreen,
+            printDisplays,
+            unprintDeeper,
+          };
+        }, doc);
+
+        expect(result.initialCompact).toBe(true);
+        expect(result.compact).toBe(false);
+        expect(result.visibleTextCount).toBeGreaterThan(0);
+        expect(result.minSummaryPx).toBeGreaterThanOrEqual(11);
+        expect(result.openStory).toBe("beta");
+        expect(result.bgStory).toBe("beta");
+        expect(result.chipStory).toBe("alpha");
+        expect(result.widenedInside).toBe(true);
+        expect(result.widenedReadout).toContain("Worker");
+        expect(result.deeperScreen).not.toBeNull();
+        expect(result.deeperScreen).not.toBe("none");
+        expect(result.printDisplays).toEqual({ deeper: "none", bar: "none", glimpse: "none" });
+        expect(result.unprintDeeper).not.toBeNull();
+        expect(result.unprintDeeper).not.toBe("none");
+      } finally {
+        await context.close();
+        testServer.stop(true);
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "summary chip selection remembers the latest story on generic reopen and widening",
+    async () => {
+      const doc: PageDoc = {
+        title: "Summary Chip Memory",
+        blocks: [{ kind: "diagram", id: "bookshop", title: "Bookshop map", arch: shop as ArchDoc }],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 375, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, doc);
+        await page.waitForFunction(() => {
+          const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+          return host?.dataset.archState === "ready";
+        });
+
+        const reopen = await page.evaluate(async () => {
+          const raf = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const smap = root.querySelector<HTMLElement>(".smap")!;
+          const glimpse = smap.querySelector<HTMLElement>(".smap-glimpse")!;
+          const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const readDlgStory = () =>
+            root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null;
+          const closeDlg = async () => {
+            root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] [data-z="close"]')!.click();
+            await raf();
+          };
+
+          const initialCompact = smap.classList.contains("compact");
+
+          glimpse.querySelector<HTMLButtonElement>(".smap-open")!.click();
+          await raf();
+          root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chips .smap-chip[data-s="declined"]')!.click();
+          await raf();
+          const selectedInDialog = readDlgStory();
+          await closeDlg();
+
+          glimpse.querySelector<HTMLButtonElement>('.smap-chip[data-s="search-catches-up"]')!.click();
+          await raf();
+          const openedFromChip = readDlgStory();
+          await closeDlg();
+
+          glimpse.querySelector<HTMLButtonElement>(".smap-open")!.click();
+          await raf();
+          const reopenedByButton = readDlgStory();
+          await closeDlg();
+
+          svg.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          await raf();
+          const reopenedByCanvas = readDlgStory();
+          await closeDlg();
+
+          return { initialCompact, selectedInDialog, openedFromChip, reopenedByButton, reopenedByCanvas };
+        });
+
+        expect(reopen.initialCompact).toBe(true);
+        expect(reopen.selectedInDialog).toBe("declined");
+        expect(reopen.openedFromChip).toBe("search-catches-up");
+        expect(reopen.reopenedByButton).toBe("search-catches-up");
+        expect(reopen.reopenedByCanvas).toBe("search-catches-up");
+
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.waitForFunction(() => {
+          const smap = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>(".smap");
+          return Boolean(smap && !smap.classList.contains("compact"));
+        });
+        const widenedStory = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          return root.querySelector<HTMLButtonElement>('.smap:not(.dialog) .smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null;
+        });
+        expect(widenedStory).toBe("search-catches-up");
+      } finally {
         await context.close();
       }
     },

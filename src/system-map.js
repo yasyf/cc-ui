@@ -215,7 +215,7 @@ const TY = {
   disc: { size: 13, weight: 700, lh: 16, sans: true },
   title: { size: 28, weight: 700, lh: 32 },
 };
-const GLIMPSE = { ...TY, thesis: { size: 34, weight: 600, lh: 40 }, name: { size: 30, weight: 700, lh: 34 }, frame: { size: 17, weight: 600, lh: 21 }, badge: { size: 20, weight: 700, lh: 24, sans: true } };
+const GLIMPSE = { ...TY, thesis: { size: 34, weight: 600, lh: 40 }, name: { size: 30, weight: 700, lh: 34 }, frame: { size: 18.5, weight: 600, lh: 22 }, badge: { size: 20, weight: 700, lh: 24, sans: true }, tag: { size: 18.5, weight: 700, lh: 21, sans: true } };
 const CLEAN_TY = {
   thesis: { size: 20, weight: 650, lh: 26, sans: true },
   name: { size: 16.5, weight: 650, lh: 21, sans: true },
@@ -235,7 +235,7 @@ const CLEAN_TY = {
   disc: { size: 12, weight: 700, lh: 15, sans: true },
   title: { size: 24, weight: 700, lh: 28, sans: true },
 };
-const CLEAN_GLIMPSE = { ...CLEAN_TY, thesis: { size: 28, weight: 650, lh: 34, sans: true }, name: { size: 25, weight: 650, lh: 30, sans: true }, frame: { size: 14.5, weight: 650, lh: 18, sans: true }, badge: { size: 18, weight: 700, lh: 22, sans: true } };
+const CLEAN_GLIMPSE = { ...CLEAN_TY, thesis: { size: 28, weight: 650, lh: 34, sans: true }, name: { size: 25, weight: 650, lh: 30, sans: true }, frame: { size: 15.5, weight: 650, lh: 19, sans: true }, badge: { size: 18, weight: 700, lh: 22, sans: true }, tag: { size: 15.5, weight: 700, lh: 18, sans: true } };
 const LY = { pad: 14, minW: 176, maxW: 204, phone: 165, stack: 22, rowGap: 40, phoneRowGap: 70, gutter: [60, 190], phoneGutter: [40, 120], frame: 16, inset: 16, margin: 22, lane: 28, labelW: 116 };
 const SKINS = {
   sketch: { ty: TY, glimpse: GLIMPSE, ly: LY, least: { note: 16, step: 14.5, block: 14, part: 12.5, edge: 13, glimpse: 17.5 }, clean: false },
@@ -969,17 +969,14 @@ class Board {
   }
 
   setModel(model, view) {
-    const was = this.view();
+    const was = this.mode ? this.want : this.view();
     this.M = model;
     this.rev += 1;
     this.full = {};
     this.derive();
-    this.st.story = null;
-    this.st.shape = null;
-    this.st.part = null;
-    this.st.sel = null;
-    this.st.step = null;
-    this.applyView(view || was);
+    this.clearView();
+    if (this.mode) this.want = this.resolveView(view || was);
+    else this.applyView(view || was);
     this.key = null;
     this.refresh();
   }
@@ -988,13 +985,19 @@ class Board {
     return { story: this.st.story || undefined, block: this.st.shape || this.st.sel || undefined, part: this.st.part || undefined };
   }
 
+  resolveView(v) {
+    if (!v || !this.K) return {};
+    const story = v.story && this.P[v.story] ? v.story : undefined;
+    const part = v.part && this.items[v.part] && this.openable(this.blockOf[v.part]) ? v.part : undefined;
+    const block = part ? this.blockOf[part] : v.block && this.K[v.block] ? v.block : undefined;
+    return { story, block, part };
+  }
+
   applyView(v) {
-    if (!v || !this.K) return;
-    if (v.story && this.P[v.story]) this.st.story = v.story;
-    const pid = v.part && this.items[v.part] && this.K[this.blockOf[v.part]] && this.K[this.blockOf[v.part]].open ? v.part : null;
-    const bid = pid ? this.blockOf[pid] : v.block && this.K[v.block] ? v.block : null;
-    if (bid && this.K[bid].open) { this.st.shape = bid; this.st.part = pid; }
-    else if (bid) this.st.sel = bid;
+    const q = this.resolveView(v);
+    if (q.story) this.st.story = q.story;
+    if (q.block && this.openable(q.block)) { this.st.shape = q.block; this.st.part = q.part || null; }
+    else if (q.block) this.st.sel = q.block;
   }
 
   derive() {
@@ -1033,7 +1036,7 @@ class Board {
 
   wantW(b) {
     const k = this.inset(b);
-    return Math.max(measure(b.name, this.ty.name) + k.g, this.o.compact ? 0 : measure(b.role, this.T.role)) + k.l + k.r + 4;
+    return Math.max(measure(b.name, this.ty.name) + k.g, this.o.compact ? (this.unbuilt(b) ? this.pillW(b.status) : 0) : measure(b.role, this.T.role)) + k.l + k.r + 4;
   }
 
   wordW(b) {
@@ -1046,7 +1049,7 @@ class Board {
     const tw = w - k.l - k.r;
     const name = wrap(b.name, tw - k.g, this.ty.name);
     const role = this.o.compact ? [] : wrap(b.role, this.sil(b) === "actor" ? tw - k.g : tw, this.T.role);
-    const foot = this.unbuilt(b) || (!this.o.compact && (this.tagOf(b) || b.kind === "log")) ? 26 : 0;
+    const foot = this.unbuilt(b) ? (this.o.compact ? this.pillH() + 9 : 26) : !this.o.compact && (this.tagOf(b) || b.kind === "log") ? 26 : 0;
     const strip = this.o.compact ? [] : this.stripOf(b);
     const heaps = this.o.compact ? [] : this.heapOf(b).map((m) => { const p = this.shapeOf(m); return { m, lines: wrap(p && p.role ? p.role : this.labelOf(m), w - 76, this.T.heap) }; });
     const heapH = heaps.reduce((s, x) => s + Math.max(46, x.lines.length * this.T.heap.lh + 18) + 8, 0);
@@ -1821,7 +1824,7 @@ class Board {
     this.blockEls[b.id] = { g, box: r };
     if (compact) {
       this.text(g, x + k.l, y + k.t + this.ty.name.size - 3, tx.name, this.ty.name, "");
-      if (dashed) this.pill(g, x + k.l, y + h - k.b - 19, b.status, "warn");
+      if (dashed) this.pill(g, x + k.l, y + h - k.b - (this.pillH() + 2), b.status, "warn");
       this.drawBadges(b, g);
       return;
     }
@@ -1878,15 +1881,21 @@ class Board {
     this.text(hg, r.x + 50, r.y + 9 + this.T.heap.size, hp.lines, this.T.heap, "t-ink2 halo");
   }
 
+  pillH() {
+    return this.o.compact ? Math.round(this.ty.tag.size + 7) : 17;
+  }
+
   pillW(text) {
-    return measure(text.toUpperCase(), this.T.tag) + 0.8 * text.length + 14;
+    return measure(text.toUpperCase(), this.ty.tag) + 0.8 * text.length + 14;
   }
 
   pill(g, x, y, text, cls) {
+    const ty = this.ty.tag;
     const pw = this.pillW(text);
+    const ph = this.pillH();
     const pg = this.el("g", { class: `pill ${cls}` }, g);
-    this.el("rect", { x, y, width: pw, height: 17, rx: 8.5 }, pg);
-    const t = this.text(pg, x + 7, y + 12.5, [text.toUpperCase()], this.T.tag, `t-caps ${cls === "warn" ? "t-amber" : "t-ink3"}`);
+    this.el("rect", { x, y, width: pw, height: ph, rx: ph / 2 }, pg);
+    const t = this.text(pg, x + 7, y + ph / 2 + ty.size * 0.36, [text.toUpperCase()], ty, `t-caps ${cls === "warn" ? "t-amber" : "t-ink3"}`);
     t.setAttribute("letter-spacing", "0.8");
     return x + pw;
   }
@@ -3016,7 +3025,7 @@ class Board {
     const print = !this.o.dialog && printing();
     this.root.classList.toggle("printing", print);
     this.root.classList.toggle("inline-fit", this.fitInline() && !print);
-    if (!this.o.dialog && !print && !this.o.fill && !this.o.noCompact) {
+    if (!this.o.dialog && !print && !this.o.fill && !(this.o.noCompact && lay === "wide")) {
       const mh = this.maxH();
       const f = this.sizeOf(lay, false, false, 0);
       compact = Math.min(cw / f.w, mh / f.h) < READ;
@@ -3416,7 +3425,8 @@ class Board {
   }
 
   show(q) {
-    if (!this.B || this.o.compact) return;
+    if (!this.B) return;
+    if (this.o.compact) { this.want = this.resolveView(q); return; }
     const story = q.story && this.path(q.story) ? q.story : null;
     if (story !== this.st.story) this.setStory(story, true);
     const pid = q.part && this.items[q.part] && this.openable(this.blockOf[q.part]) ? q.part : null;
@@ -3454,7 +3464,7 @@ class Board {
       this.setStory(b.dataset.s || null);
     }));
     row.querySelector(".smap-open").addEventListener("click", () => this.o.onOpen(this.want || {}));
-    row.querySelectorAll(".smap-chip").forEach((b) => b.addEventListener("click", () => this.o.onOpen({ story: b.dataset.s })));
+    row.querySelectorAll(".smap-chip").forEach((b) => b.addEventListener("click", () => { this.want = this.resolveView({ story: b.dataset.s }); this.o.onOpen(this.want); }));
   }
 
   renderCrumbs() {
@@ -3491,7 +3501,7 @@ class Board {
       const about = this.st.part ? this.items[id].what : this.K[id].what;
       html = `<b>${esc(name)}</b>${role ? ` · ${esc(role)}` : ""}${about ? `. ${esc(about)}` : ""}`;
       const deeper = this.o.nav && this.o.nav.deeper(id);
-      if (deeper) html += ` <button type="button" class="smap-deeper" data-down="${esc(id)}">${esc(deeper)} ›</button>`;
+      if (deeper) html += ` <button type="button" class="smap-deeper smap-chrome" data-down="${esc(id)}">${esc(deeper)} ›</button>`;
     } else if (p) {
       html = `<b>${esc(p.title)}</b> ${steps(p.steps)}`;
     } else {
@@ -3804,8 +3814,10 @@ export function mount(host, map, opts) {
     ready,
     update: set,
     show(view) {
-      if (modal && modal.open) dlg.show(view);
-      else if (inline) inline.show(view);
+      if (modal && modal.open) {
+        dlg.show(view);
+        if (inline && inline.mode) inline.show(view);
+      } else if (inline) inline.show(view);
     },
     async reset() {
       close();
