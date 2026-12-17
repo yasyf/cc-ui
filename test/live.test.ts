@@ -3292,7 +3292,11 @@ describe("live updates, events, and sandboxed custom block", () => {
                 hostD.id = "host-d";
                 hostD.style.padding = "12px";
                 optD.append(hostD);
-                const handleD = mountMap(hostD, { title: "", blocks: [] }, { skin: "clean" });
+                const handleD = mountMap(
+                  hostD,
+                  { title: "Invalid system map", blocks: [{ id: "s", kind: "store", name: "Store", role: "Missing medium" }] },
+                  { skin: "clean" },
+                );
 
                 await Promise.all([handleA.ready, handleB.ready, handleC.ready, handleD.ready]);
                 await raf();
