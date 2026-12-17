@@ -2257,18 +2257,20 @@ class Board {
       if (L > seg[2]) seg = [pts[i], pts[i + 1], L];
     }
     const [p, q] = seg;
-    if (Math.abs(p[0] - q[0]) < 1 && p[0] > bx1) {
+    if (Math.abs(p[0] - q[0]) < 1 && p[0] >= bx0) {
       const y0 = Math.min(p[1], q[1]);
       const y1 = Math.max(p[1], q[1]);
-      let edge = p[0];
+      let edge = Math.max(p[0], bx1);
       for (const s of softLines) {
         for (let i = 0; i < s.length - 1; i++) {
           if (Math.abs(s[i][0] - s[i + 1][0]) < 1 && s[i][0] > edge && Math.min(s[i][1], s[i + 1][1]) < y1 && Math.max(s[i][1], s[i + 1][1]) > y0) edge = s[i][0];
         }
       }
-      const right = x1 - (edge + 12) - pad;
-      if (right >= 68) return Math.min(this.L.labelW, Math.floor(right));
-      return Math.min(this.L.labelW, Math.max(68, Math.floor(p[0] - 6 - x0 - pad)));
+      if (p[0] > bx1 || edge > bx1) {
+        const right = x1 - (edge + (p[0] > bx1 ? 12 : 6)) - pad;
+        if (right >= 68) return Math.min(this.L.labelW, Math.floor(right));
+        if (p[0] > bx1) return Math.min(this.L.labelW, Math.max(68, Math.floor(p[0] - 6 - x0 - pad)));
+      }
     }
     const side = Math.abs(p[0] - q[0]) < 1 ? (p[0] < bx0 ? x1 - (p[0] + 6) : Math.max(x1 - (p[0] + 6), p[0] - 6 - x0)) : x1 - x0 - 8;
     return Math.min(this.L.labelW, Math.max(68, Math.floor(side - pad)));
@@ -2528,10 +2530,12 @@ class Board {
       ? p.steps.flatMap((s, i) => {
           const r = s.from === s.to ? null : this.routes[this.linkFor(s.from, s.to)];
           if (!r?.straight || Math.abs(r.pts[0][0] - r.pts[1][0]) >= 1) return [];
-          const sw = this.stepLabelW(r.pts);
+          const y0 = Math.min(r.pts[0][1], r.pts[1][1]);
+          const y1 = Math.max(r.pts[0][1], r.pts[1][1]);
+          const sw = this.stepLabelW(r.pts, [[[rightGutter, y0], [rightGutter, y1]]]);
           const w = this.rowsOf([{ n: i, text: s.say }], this.T.step, sw || undefined, !!sw).w;
-          if (r.pts[0][0] + 5 + w <= rightGutter || rightGutter + w <= band.x1) return [];
-          return [[Math.min(r.pts[0][1], r.pts[1][1]), Math.max(r.pts[0][1], r.pts[1][1])]];
+          if (r.pts[0][0] + 5 + w <= rightGutter || rightGutter + 5 + w <= band.x1) return [];
+          return [[y0, y1]];
         })
       : [];
     const taken = [];
