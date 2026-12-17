@@ -620,7 +620,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(await frame.locator("#count").textContent()).toBe("5");
 
       await frame.locator("#ask-model").click();
-      await page.waitForFunction(() => true);
+      await frame.waitForFunction(() => Boolean(document.getElementById("reply")?.textContent), undefined, { timeout: 5_000 });
       expect(await frame.locator("#reply").textContent()).toBe("All 5 tasks tracked.");
 
       await page.evaluate(() => {
