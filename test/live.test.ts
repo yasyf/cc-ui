@@ -1914,10 +1914,10 @@ describe("live updates, events, and sandboxed custom block", () => {
         ],
       };
 
-      for (const viewport of [
-        { width: 1280, height: 900 },
-        { width: 900, height: 900 },
-        { width: 390, height: 844 },
+      for (const { expectCompact, ...viewport } of [
+        { width: 1280, height: 900, expectCompact: { small: false, design: false, bookshop: false } },
+        { width: 900, height: 900, expectCompact: { small: false, design: false, bookshop: false } },
+        { width: 390, height: 844, expectCompact: { small: false, design: true, bookshop: true } },
       ]) {
         const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
         const page = await context.newPage();
@@ -2032,22 +2032,16 @@ describe("live updates, events, and sandboxed custom block", () => {
 
         expect(inspected.overflow).toBe(false);
 
-        expect(inspected.small.compact).toBe(false);
         const wide = viewport.width === 1280;
-        if (wide) {
-          expect(inspected.design.compact).toBe(false);
-          expect(inspected.bookshop.compact).toBe(false);
-        }
-        if (viewport.width === 390) {
-          expect(inspected.design.compact).toBe(true);
-          expect(inspected.bookshop.compact).toBe(true);
-        }
-        for (const map of [inspected.design, inspected.bookshop]) {
-          expect(map.barShown).toBe(!map.compact);
-          expect(map.glimpseHidden).toBe(!map.compact);
+        for (const name of ["small", "design", "bookshop"] as const) {
+          const map = inspected[name];
+          const compact = expectCompact[name];
+          expect(map.compact).toBe(compact);
+          expect(map.barShown).toBe(!compact);
+          expect(map.glimpseHidden).toBe(!compact);
         }
 
-        if (!inspected.design.compact) {
+        if (!expectCompact.design) {
           expect(inspected.design.roles).toEqual([
             "Submits checkout requests",
             "Validates tokens and routes traffic",
@@ -2074,12 +2068,21 @@ describe("live updates, events, and sandboxed custom block", () => {
             expect.arrayContaining(["POST /checkout", "place order", "commit row", "charge card", "enqueue retry", "retry charge"]),
           );
           expect(inspected.design.audit).toEqual([]);
+        } else {
+          expect(inspected.design.roles).toEqual([]);
+          expect(inspected.design.notes).toEqual([]);
+          expect(inspected.design.labels).toEqual([]);
         }
 
-        if (!inspected.bookshop.compact) {
+        if (!expectCompact.bookshop) {
           expect(inspected.bookshop.roles).toHaveLength(7);
           expect(inspected.bookshop.notes).toEqual(["events kept for 7 days", "about 2 s behind"]);
           expect(inspected.bookshop.labels.length + inspected.bookshop.steps.length).toBeGreaterThanOrEqual(6);
+        } else {
+          expect(inspected.bookshop.roles).toEqual([]);
+          expect(inspected.bookshop.notes).toEqual([]);
+          expect(inspected.bookshop.labels).toEqual([]);
+          expect(inspected.bookshop.steps).toEqual([]);
         }
 
         if (wide) {
