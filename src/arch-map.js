@@ -294,6 +294,8 @@ export function mount(host, doc, opts = {}) {
   let focus = start.focus ?? null;
   const root = document.createElement("div");
   root.className = "arch";
+  root.dataset.ccMapOwned = "arch";
+  host.dataset.ccMapOwned = "arch";
   host.replaceChildren(root);
   const emit = (v) => { if (opts.onState) opts.onState({ ...(focus != null ? { focus } : {}), ...v }); };
   const go = (next, view) => {
@@ -359,6 +361,6 @@ export function mount(host, doc, opts = {}) {
       if (f !== focus) go(f, view);
       else map.show(view);
     },
-    destroy() { if (map) map.destroy(); host.replaceChildren(); },
+    destroy() { if (map) map.destroy(); delete host.dataset.ccMapOwned; host.replaceChildren(); },
   };
 }

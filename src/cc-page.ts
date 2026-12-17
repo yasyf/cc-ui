@@ -68,6 +68,31 @@ function mergeRunSteps(prior: RunStep[], incoming: RunStep[]): RunStep[] {
   return merged;
 }
 
+function isMapOwnedElement(node: EventTarget): boolean {
+  return (
+    node instanceof Element &&
+    (node.hasAttribute("data-cc-map-owned") ||
+      node.hasAttribute("data-cc-arch-key") ||
+      node.hasAttribute("data-smap"))
+  );
+}
+
+function isMapOwnedEvent(event: Event, boundary: Element): boolean {
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  if (path.length) {
+    for (const node of path) {
+      if (isMapOwnedElement(node)) return true;
+      if (node === boundary) return false;
+    }
+  }
+  for (let cur: Node | null = event.target instanceof Node ? event.target : null; cur; ) {
+    if (isMapOwnedElement(cur)) return true;
+    if (cur === boundary) return false;
+    cur = cur.parentNode ?? (cur instanceof ShadowRoot ? cur.host : null);
+  }
+  return false;
+}
+
 export class CcPage extends HTMLElement {
   #root: ShadowRoot;
   #mount: HTMLDivElement;
@@ -604,6 +629,7 @@ export class CcPage extends HTMLElement {
 
     const answerBtn = target.closest<HTMLButtonElement>("[data-cc-answer]");
     if (answerBtn && !answerBtn.disabled && answerBtn.dataset.ccAnswer && answerBtn.dataset.ccLabel) {
+      if (isMapOwnedEvent(event, answerBtn)) return;
       this.#emit("cc-answer", {
         card: answerBtn.dataset.ccAnswer,
         label: answerBtn.dataset.ccLabel,
