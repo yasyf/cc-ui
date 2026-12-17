@@ -55,6 +55,8 @@ const CSS = String.raw`
 .smap-tools button:hover, .smap-open:hover { border-color: var(--wb-ink-3); }
 .smap-canvas { position: relative; min-width: 0; height: 360px; max-height: var(--smap-max-h, 80vh); overflow: hidden; touch-action: pan-y; }
 .smap.dialog > .smap-canvas { height: auto; max-height: none; touch-action: none; }
+.smap.dialog.scroll-y > .smap-canvas { overflow-y: auto; touch-action: pan-y; scrollbar-width: none; }
+.smap.dialog.scroll-y > .smap-canvas::-webkit-scrollbar { display: none; }
 .smap.inline-fit > .smap-canvas { max-height: none; }
 .smap.compact > .smap-canvas { touch-action: auto; }
 .smap-canvas svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; -webkit-user-select: none; }
@@ -1007,6 +1009,7 @@ class Board {
     this.st.sel = null;
     this.st.step = null;
     this.applyView(view || was);
+    this.canvas.scrollTop = 0;
     this.key = null;
     this.refresh();
   }
@@ -3366,22 +3369,32 @@ class Board {
     const title = t.lines.length ? { x: t.x, y: t.y, w: Math.max(...t.lines.map((ln) => measure(ln, this.ty.thesis))), h: t.lines.length * this.ty.thesis.lh } : null;
     const core = grow(this.union([...Object.values(this.G.box), ...this.G.frames.map((f) => f.rect), ...(title ? [title] : [])]), m);
     const span = r.width / box.w >= READ ? box : core;
+    const at = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : clamp(v, lo, hi));
+    const focus = sb && this.wideInline() && title ? this.union([sb, title]) : sb;
+    const tallXFor = (w) => {
+      if (!sb) return box.w <= w ? box.x + box.w / 2 - w / 2 : at(box.x + box.w / 2 - w / 2, core.x + core.w - w, core.x);
+      return focus && core.w <= w
+        ? at(focus.x + focus.w / 2 - w / 2, Math.max(box.x, core.x + core.w - w), Math.min(box.x + box.w - w, core.x))
+        : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w);
+    };
+    if (this.o.dialog && tall) {
+      const k = Math.min(1, Math.max(READ, r.width / box.w));
+      const scrollH = Math.ceil(box.h * k);
+      if (scrollH > r.height + 1) {
+        const w = r.width / k;
+        return { x: tallXFor(w), y: box.y, w, h: scrollH / k, scrollH };
+      }
+    }
     let k = tall ? Math.max(READ, Math.min(r.width / span.w, Math.max(READ, r.height / box.h), 1.25)) : READ;
     if (tall && sb && (sb.w + m * 2 > r.width / k || sb.h + m * 2 > r.height / k)) {
       k = Math.max(READ, Math.min(k, r.width / (sb.w + m * 2), r.height / (sb.h + m * 2)));
     }
     const w = r.width / k;
     const h = r.height / k;
-    const focus = sb && this.wideInline() && title ? this.union([sb, title]) : sb;
     if (!tall && focus && (focus.w + m * 2 > w || focus.h + m * 2 > h)) return this.fitAspect(grow(focus, m));
-    const at = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : clamp(v, lo, hi));
-    const tallX = box.w <= w ? box.x + box.w / 2 - w / 2 : at(box.x + box.w / 2 - w / 2, core.x + core.w - w, core.x);
-    const tallSbX = focus && core.w <= w
-      ? at(focus.x + focus.w / 2 - w / 2, Math.max(box.x, core.x + core.w - w), Math.min(box.x + box.w - w, core.x))
-      : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w);
     const sy = tall && sb && sb.h + m * 2 > h ? sb.y - m : focus ? focus.y + focus.h / 2 - h / 2 : box.y;
     return {
-      x: tall ? (sb ? tallSbX : tallX) : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
+      x: tall ? tallXFor(w) : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
       y: at(sy, box.y, box.y + box.h - h),
       w,
       h,
@@ -3445,7 +3458,26 @@ class Board {
     return { x: this.inAnchor.x, y: this.inAnchor.y - top < h * 0.75 ? top : clamp(this.inAnchor.y - h * 0.42, top, b.y + b.h * 1.03 - h), w, h };
   }
 
+  freezeScroll() {
+    if (!this.scrollY || !this.st.vb) return;
+    const r = this.canvas.getBoundingClientRect();
+    const svgH = this.svg.getBoundingClientRect().height || r.height;
+    const vb = this.st.vb;
+    const top = this.canvas.scrollTop;
+    this.setVB({ x: vb.x, y: vb.y + (top / svgH) * vb.h, w: vb.w, h: (r.height / svgH) * vb.h });
+  }
+
   setVB(vb) {
+    const scrollH = vb.scrollH || 0;
+    if (scrollH) {
+      if (!this.scrollY) { this.scrollY = true; this.root.classList.add("scroll-y"); this.canvas.scrollTop = 0; }
+      this.svg.style.height = `${scrollH}px`;
+    } else if (this.scrollY) {
+      this.scrollY = false;
+      this.root.classList.remove("scroll-y");
+      this.svg.style.height = "";
+      this.canvas.scrollTop = 0;
+    }
     this.st.vb = vb;
     this.svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     if (!this.G) return;
@@ -3459,6 +3491,8 @@ class Board {
 
   animateTo(target, ms) {
     cancelAnimationFrame(this.anim);
+    if (target.scrollH) { this.setVB(target); this.canvas.scrollTop = 0; return; }
+    if (this.scrollY) this.freezeScroll();
     if (this.root.classList.contains("still") || matchMedia("(prefers-reduced-motion: reduce)").matches) { this.setVB(target); return; }
     const from = { ...this.st.vb };
     const t0 = performance.now();
@@ -3486,7 +3520,7 @@ class Board {
       if (!this.st.vb || this.o.compact) return;
       pts.set(e.pointerId, [e.clientX, e.clientY]);
       this.dragMoved = false;
-      start = { vb: { ...this.st.vb }, pts: new Map(pts) };
+      start = { vb: { ...this.st.vb }, pts: new Map(pts), scrollTop: this.canvas.scrollTop };
     });
     svg.addEventListener("pointermove", (e) => {
       if (!pts.has(e.pointerId) || !start) return;
@@ -3494,12 +3528,18 @@ class Board {
       const r = this.canvas.getBoundingClientRect();
       const k = start.vb.w / r.width;
       if (pts.size === 1) {
+        if (this.scrollY && e.pointerType === "touch") return;
         const [sx, sy] = start.pts.get(e.pointerId) || [e.clientX, e.clientY];
         const dx = e.clientX - sx;
         const dy = e.clientY - sy;
         if (Math.hypot(dx, dy) > 5) { this.dragMoved = true; svg.classList.add("dragging"); if (!svg.hasPointerCapture(e.pointerId)) svg.setPointerCapture(e.pointerId); }
-        if (this.dragMoved) { cancelAnimationFrame(this.anim); this.setVB({ ...start.vb, x: start.vb.x - dx * k, y: start.vb.y - dy * k }); }
+        if (this.dragMoved) {
+          cancelAnimationFrame(this.anim);
+          if (this.scrollY) this.canvas.scrollTop = start.scrollTop - dy;
+          else this.setVB({ ...start.vb, x: start.vb.x - dx * k, y: start.vb.y - dy * k });
+        }
       } else if (pts.size === 2 && start.pts.size === 2) {
+        if (this.scrollY) { this.freezeScroll(); start = { vb: { ...this.st.vb }, pts: new Map(pts), scrollTop: 0 }; return; }
         const [a, b] = [...pts.values()];
         const [a0, b0] = [...start.pts.values()];
         const f = Math.hypot(a0[0] - b0[0], a0[1] - b0[1]) / Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 1);
@@ -3514,14 +3554,16 @@ class Board {
     const end = (e) => {
       pts.delete(e.pointerId);
       svg.classList.remove("dragging");
-      start = pts.size ? { vb: { ...this.st.vb }, pts: new Map(pts) } : null;
+      start = pts.size ? { vb: { ...this.st.vb }, pts: new Map(pts), scrollTop: this.canvas.scrollTop } : null;
       setTimeout(() => { if (!pts.size) this.dragMoved = false; }, 0);
     };
     svg.addEventListener("pointerup", end);
     svg.addEventListener("pointercancel", end);
     svg.addEventListener("wheel", (e) => {
       if (!this.st.vb || this.o.compact || !(this.o.dialog || e.ctrlKey || e.metaKey)) return;
+      if (this.scrollY && !e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
+      if (this.scrollY) this.freezeScroll();
       cancelAnimationFrame(this.anim);
       const f = Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0016));
       const [ux, uy] = units(e.clientX, e.clientY);
@@ -3536,6 +3578,7 @@ class Board {
       else if (this.st.sel) { this.st.sel = null; this.applyFocus(); this.renderReadout(); this.emit(); }
     });
     const zoomBy = (f) => {
+      if (this.scrollY) this.freezeScroll();
       const vb = this.st.vb;
       const cx = vb.x + vb.w / 2;
       const cy = vb.y + vb.h / 2;
@@ -3968,7 +4011,7 @@ export function mount(host, map, opts) {
     modal.setAttribute("aria-label", model.thesis);
     if (!modal.open) modal.showModal();
     if (!dlg) dlg = new Board(modal, model, { rough: opts.rough, skin: opts.skin, nav: opts.nav, dialog: true, state: view, onState: (v) => { if (inline.mode) inline.want = v; onState(v); }, onOpen: () => {}, onClose: close });
-    else { dlg.refresh(); dlg.show(view); }
+    else { dlg.canvas.scrollTop = 0; dlg.refresh(); dlg.show(view); }
     await dlg.ready;
     return dlg;
   };

@@ -3160,6 +3160,179 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
+    "tall full-screen phone dialogs keep title at top and readout fixed while scrolling to the final step at readable size",
+    async () => {
+      const minMap: ArchDoc = {
+        arch: 1,
+        name: "Ntdu ipvmwy avftmr o woedu ybdtw",
+        title: "Tmytau wsu bpyw-onwuf-yoku fvduy, oma xsufu uois isptiu atnnufy",
+        nodes: [
+          { id: "q2", kind: "service", name: "Aowoeoyu xftwuf", role: "Fvmy pmu ywowucumw ow o wtcu" },
+          { id: "q6", kind: "service", shape: "guard", name: "Bpyw-onwuf-yoku fvduy", role: "Yuma ipvmwy pmdq npf yokua xftwuy" },
+          { id: "q10", kind: "worker", name: "Woedu wftrrufy", role: "YGD fvduy ipbq ntdu isomruy wp o woedu" },
+          { id: "q12", kind: "external", name: "Wuoc ntdu ipvmwy", role: "O ntdu ow zufp coq dowuf eu auduwua" },
+        ],
+        edges: [{ from: "q2", to: "q10" }, { from: "q10", to: "q12", kind: "async" }],
+        notes: [{ on: "q10", text: "O woedu fuevtda afpby wsu wftrrufy" }],
+        stories: [
+          {
+            id: "q13",
+            label: "Qpvf Mpk 41 wftrrufy",
+            tone: "pending",
+            title: "Iomiudua yxob xtws woedu wftrrufy",
+            steps: [
+              { from: "q2", to: "q10", say: "Wftrruf xftwuy o pvw, j tm" },
+              { from: "q10", to: "q12", say: "Iomiudua: wspyu fpxy komtys wpp" },
+              { from: "q10", to: "q10", say: "Ujwfo xftwu buf ntdu; fuevtday afpb tw", mark: "risk" },
+            ],
+          },
+        ],
+      };
+      const r4Map: ArchDoc = {
+        arch: 1,
+        name: "YomaYGD k5 fubdtio nfuysmuyy",
+        title: "Xsp coq kpvis wsow o ipbq ty nfuys",
+        summary: "O MPMU fuoa, pmu wsow coq eu ywodu, rpuy wp wsu fubdtio pm ompwsuf mpau.",
+        nodes: [
+          { id: "q1", kind: "service", name: "Fubdtio", role: "obbdtuy wsu ywfuoc, yufkuy MPMU fuoay", status: "planned" },
+          { id: "q2", kind: "service", name: "Xftwuf", role: "ipcctwy xftwuy, omyxufy bfpeuy", status: "planned" },
+          { id: "q3", kind: "log", medium: "disk", name: "Pbumfonw buufy", role: "oihua xftwuy, xsp pxmy uois aowoeoyu", status: "planned" },
+          { id: "q4", kind: "service", name: "Mux xftwuf", role: "wohuy pkuf onwuf o mpau yuucy dpyw", status: "planned" },
+        ],
+        edges: [
+          { from: "q1", to: "q2", label: "bfpeu", kind: "control" },
+          { from: "q2", to: "q1", label: "xftwuy, wsum uisp", kind: "copy" },
+          { from: "q2", to: "q3", label: "ywtdd ctmu?" },
+          { from: "q4", to: "q3", label: "idotcy tw" },
+        ],
+        stories: [
+          { id: "q5", label: "Xftwuf isuihy ntfyw (btih)", title: "Fuipccumaua: wsu xftwuf oyhy Pbumfonw eunpfu uois uisp", tone: "ok", steps: [{ from: "q2", to: "q3", say: "fubdtio'y ywocbua bfpeu: ywtdd ctmu?" }, { from: "q2", to: "q1", say: "uisp, pf o cpkua mpwtiu" }, { from: "q1", to: "q1", say: "uisp tm epvma: yufku; udyu fudoq" }] },
+          { id: "q6", label: "Fubdtio isuihy wpp", title: "Wsu fubdtio odyp isuihy, xtws o buuf pm twy pxm mpau", tone: "pending", steps: [{ from: "q2", to: "q3", say: "xftwuf ywtdd isuihy npf fudoqua fuoay" }, { from: "q2", to: "q1", say: "uisp, vmisuihua" }, { from: "q1", to: "q1", say: "twy mpau'y buuf orfuuy: yufku" }] },
+          { id: "q7", label: "Mp isuih", title: "Mp isuih: pmdq wsu cpkua mpwtiu xofmy wsu fubdtio", tone: "fail", steps: [{ from: "q4", to: "q3", say: "idotcy tw; pda xftwuf fvmy pm" }, { from: "q2", to: "q1", say: "pda xftwuf ywtdd uispuy" }, { from: "q1", to: "q1", say: "yufkuy o ipbq ctyytmr xftwuy", mark: "risk" }] },
+          { id: "q8", label: "Mux xftwuf xotwy o duoyu", title: "Wsu pda xftwuf uispuy vmauf o duoyu; wsu mux xotwy tw pvw", tone: "pending", steps: [{ from: "q2", to: "q3", say: "uois xftwu fumuxy twy duoyu" }, { from: "q2", to: "q1", say: "uispuy pmdq xstdu wsu duoyu doywy" }, { from: "q4", to: "q3", say: "xotwy pvw wsu duoyu, wsum idotcy" }] },
+          { id: "q9", label: "Bpxuf pnn wsu pda mpau", title: "Wsu mux xftwuf bpxufy pnn wsu pda mpau eunpfu tw idotcy", tone: "pending", steps: [{ from: "q4", to: "q3", say: "bpxufy pnn wsu pda mpau, wsum idotcy" }, { from: "q2", to: "q1", say: "fubdoiua pm o dtku mpau: ywtdd uispuy", mark: "risk" }] },
+        ],
+        start: { story: "q5" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        const checkScrollDialog = async (arch: ArchDoc, story: string) => {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: "Phone Dialog", blocks: [{ kind: "diagram", arch: d }] };
+          }, arch);
+          await page.waitForFunction(() =>
+            document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          await page.evaluate((s) => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            root.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${s}"]`)!.click();
+            root.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
+          }, story);
+          await page.waitForFunction((s) => {
+            const dlg = document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open]");
+            const svg = dlg?.querySelector<SVGSVGElement>("svg.smap-svg");
+            return Boolean(
+              dlg?.querySelector(`.smap-chip[data-s="${s}"][aria-pressed="true"]`) &&
+              svg && svg.viewBox.baseVal.width > 0 && svg.querySelectorAll(".overview .pathlayer > .step text:not(.t-paper)").length >= 3,
+            );
+          }, story);
+          const before = await page.evaluate(async () => {
+            const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
+            dlg.classList.add("still");
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+            const readout = dlg.querySelector<HTMLElement>(".smap-readout")!;
+            const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const rr = readout.getBoundingClientRect();
+            const inFrame = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text")).filter((t) => t.textContent?.trim() && shown(t));
+            const steps = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)")).filter((t) => t.textContent?.trim() && shown(t));
+            const px = (t: SVGTextElement) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a;
+            return {
+              cx: cr.left + cr.width / 2,
+              cy: cr.top + cr.height / 2,
+              scrollable: canvas.scrollHeight > canvas.clientHeight + 1,
+              scrollTop: canvas.scrollTop,
+              titleInside: inFrame(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+              readoutTop: rr.top,
+              readoutVisible: rr.height > 0 && rr.top >= cr.bottom - 1 && rr.bottom <= window.innerHeight + 1,
+              scale: cr.width / svg.viewBox.baseVal.width,
+              minTextPx: Math.min(...texts.map(px)),
+              minStepPx: Math.min(...steps.map(px)),
+              clippedX: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).map((t) => t.textContent?.trim() ?? ""),
+            };
+          });
+          await page.mouse.move(before.cx, before.cy);
+          await page.mouse.wheel(0, 400);
+          await page.waitForFunction(() => {
+            const canvas = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("dialog.smap-dialog[open] .smap-canvas");
+            return Boolean(canvas && canvas.scrollTop > 0);
+          });
+          const after = await page.evaluate(async (beforeReadoutTop) => {
+            const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
+            const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+            const readout = dlg.querySelector<HTMLElement>(".smap-readout")!;
+            const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const inFrame = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const wheelScrolled = canvas.scrollTop > 0;
+            const stepEls = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).filter((g) => g.querySelector("text:not(.t-paper)"));
+            const lastStep = stepEls[stepEls.length - 1]!;
+            const sr = lastStep.getBoundingClientRect();
+            canvas.scrollTop = Math.max(0, Math.min(canvas.scrollHeight - canvas.clientHeight, canvas.scrollTop + sr.top - cr.top - (cr.height - sr.height) / 2));
+            await new Promise<void>((r) => requestAnimationFrame(() => r()));
+            const finalStepInside = inFrame(lastStep.getBoundingClientRect());
+            canvas.scrollTop = canvas.scrollHeight - canvas.clientHeight;
+            await new Promise<void>((r) => requestAnimationFrame(() => r()));
+            const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+            const lowest = blocks.reduce((a, b) => (b.getBoundingClientRect().bottom > a.getBoundingClientRect().bottom ? b : a));
+            const rr = readout.getBoundingClientRect();
+            const stepTexts = Array.from(lastStep.querySelectorAll<SVGTextElement>("text:not(.t-paper)")).filter((t) => t.textContent?.trim());
+            const px = (t: SVGTextElement) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a;
+            return {
+              wheelScrolled,
+              finalStepInside,
+              lowestBoxInside: inFrame(lowest.getBoundingClientRect()),
+              readoutFixed: Math.abs(rr.top - beforeReadoutTop) <= 1 && rr.bottom <= window.innerHeight + 1,
+              finalStepPx: Math.min(...stepTexts.map(px)),
+            };
+          }, before.readoutTop);
+          return { before, after };
+        };
+
+        for (const [arch, story] of [[minMap, "q13"], [r4Map, "q8"]] as const) {
+          const { before, after } = await checkScrollDialog(arch, story);
+          expect(before.scrollable).toBe(true);
+          expect(before.scrollTop).toBe(0);
+          expect(before.titleInside).toBe(true);
+          expect(before.readoutVisible).toBe(true);
+          expect(before.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(before.minTextPx).toBeGreaterThanOrEqual(10.8);
+          expect(before.minStepPx).toBeGreaterThanOrEqual(12.4);
+          expect(before.clippedX).toEqual([]);
+          expect(after).toEqual({ wheelScrolled: true, finalStepInside: true, lowestBoxInside: true, readoutFixed: true, finalStepPx: expect.any(Number) });
+          expect(after.finalStepPx).toBeGreaterThanOrEqual(12.4);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
     "wide inline story framing keeps title outside fade and selected story in bounds at readable scale",
     async () => {
       const arch: ArchDoc = {
