@@ -620,7 +620,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(await frame.locator("#count").textContent()).toBe("5");
 
       await frame.locator("#ask-model").click();
-      await page.waitForFunction(() => true);
+      await frame.waitForFunction(() => Boolean(document.getElementById("reply")?.textContent), undefined, { timeout: 5_000 });
       expect(await frame.locator("#reply").textContent()).toBe("All 5 tasks tracked.");
 
       await page.evaluate(() => {
@@ -3148,6 +3148,231 @@ describe("live updates, events, and sandboxed custom block", () => {
       }
     },
     20_000,
+  );
+
+  test(
+    "narrow phone maps keep edge labels and story stop captions within the column beside arrows at 276px and 326px",
+    async () => {
+      const wholeDoc: PageDoc = {
+        title: "Invented decision",
+        blocks: [
+          {
+            kind: "diagram",
+            arch: {
+              arch: 1,
+              name: "Fife caddis daitya x fable chili",
+              title: "Foxing rab gust-glial-zany lotus, naa mealy unca sabicu bitters",
+              nodes: [
+                { id: "n2", kind: "service", name: "Delegacy willer", role: "Fons naa zinfandel ai x ijma" },
+                { id: "n5", kind: "worker", name: "Fife-saber sadden facete", role: "Secede SAIrly facete, fife caddis yelp" },
+                { id: "n6", kind: "service", shape: "guard", status: "planned", name: "Gust-glial-zany lotus", role: "Zany caddis yelp fot sadhe villus" },
+                { id: "n10", kind: "worker", name: "Fable tithonic", role: "ZAR lotus sahh fife cakebox lo x fable" },
+                { id: "n12", kind: "external", name: "Loam fife caddis", role: "x fife ai safe mad faint ug burning" },
+              ],
+              edges: [
+                { from: "n2", to: "n5", label: "board fife sadden" },
+                { from: "n5", to: "n6", label: "fife cakebox, gula" },
+                { from: "n6", to: "n12", label: "sadhe yelp: gust" },
+                { from: "n2", to: "n10" },
+                { from: "n10", to: "n12", kind: "async" },
+              ],
+              path: {
+                title: "Cancered smee pi x fot x, secede sadden facete",
+                steps: [{ from: "n12", to: "n12", say: "x nanes fix saber; x nares uang" }],
+              },
+            },
+          },
+        ],
+      };
+
+      const storyDoc: PageDoc = {
+        title: "Invented decision",
+        blocks: [
+          {
+            kind: "diagram",
+            arch: {
+              arch: 1,
+              name: "Fife caddis daitya x fable chili",
+              title: "Foxing rab gust-glial-zany lotus, naa mealy unca sabicu bitters",
+              nodes: [
+                { id: "n3", kind: "worker", name: "Faddy'x fife cabaret", role: "Caddis fife cakebox fam ae fam" },
+                { id: "n4", kind: "worker", name: "Chili'x sadden facete", role: "Fackins villus maiid x fable charac" },
+                { id: "n12", kind: "external", name: "Loam fife caddis", role: "x fife ai safe mad faint ug burning" },
+              ],
+              edges: [{ from: "n3", to: "n4", kind: "control" }],
+              stories: [
+                {
+                  id: "n15",
+                  label: "Faddy'x cabaret",
+                  tone: "fail",
+                  title: "Faddy'x cabaret kozo x chili sialic",
+                  steps: [{ from: "n3", to: "n4", say: "Chili sialic: willer zincous", mark: "stop" }],
+                },
+              ],
+            },
+          },
+        ],
+      };
+
+      for (const { outerPad, wantWidth } of [
+        { outerPad: 41, wantWidth: 276 },
+        { outerPad: 16, wantWidth: 326 },
+      ]) {
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          const inspect = async (doc: PageDoc, storyId: string | null) => {
+            await page.goto(server.url, { waitUntil: "load" });
+            await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+            await page.evaluate(
+              ({ d, pad }) => {
+                const main = document.querySelector("main")!;
+                main.style.padding = `12px ${pad}px`;
+                main.style.maxWidth = "none";
+                (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+              },
+              { d: doc, pad: outerPad },
+            );
+            await page.waitForFunction(() => {
+              const h = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+              return h?.dataset.archState === "ready";
+            });
+            if (storyId) {
+              await page.evaluate((s) => {
+                document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${s}"]`)!.click();
+              }, storyId);
+              await page.waitForFunction(() => {
+                const svg = document.querySelector("cc-page")?.shadowRoot?.querySelector<SVGSVGElement>("svg.smap-svg");
+                return Boolean(svg?.querySelector(".overview .pathlayer > .step text"));
+              });
+            }
+            return page.evaluate(async () => {
+              const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+              const smap = host.querySelector<HTMLElement>(".smap")!;
+              const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+              const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = canvas.getBoundingClientRect();
+              const vb = svg.viewBox.baseVal;
+              const shown = (el: Element) => {
+                for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                  const cs = getComputedStyle(n);
+                  if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+                }
+                return true;
+              };
+              const inBounds = (b: DOMRect) =>
+                b.left >= cr.left - 1 && b.right <= cr.right + 1 && b.top >= cr.top - 1 && b.bottom <= cr.bottom + 1;
+              const clipped = Array.from(svg.querySelectorAll(".overview text"))
+                .filter((t) => t.textContent?.trim() && shown(t) && !inBounds(t.getBoundingClientRect()))
+                .map((t) => t.textContent?.trim() ?? "");
+              const blockBoxes = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((g) => g.getBBox());
+              const colLeft = Math.min(...blockBoxes.map((b) => b.x));
+              const labs = Array.from(svg.querySelectorAll<SVGGElement>(".overview .lab, .overview .spine > .step"))
+                .filter((g) => shown(g) && Boolean(g.querySelector("text")))
+                .map((g) => {
+                  const bb = g.getBBox();
+                  const sizes = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)")).map((t) => parseFloat(getComputedStyle(t).fontSize));
+                  return { x: bb.x, minFont: Math.min(...sizes) };
+                });
+              const pathArrow = svg.querySelector<SVGPathElement>(".overview .pathlayer > .step path:not(.paper):not(.fh-ink2)")?.getBBox();
+              const pathCap = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step"))
+                .find((g) => g.querySelector("text"));
+              const capText = pathCap?.querySelector<SVGTextElement>("text:not(.t-paper)");
+              const capDisc = pathCap?.querySelector<SVGCircleElement>("circle.disc");
+              const capLeft = capDisc ? capDisc.getBBox().x : capText ? capText.getBBox().x : null;
+              const stopGap = pathArrow && capLeft != null ? capLeft - (pathArrow.x + pathArrow.width) : null;
+              const stopFont = capText ? parseFloat(getComputedStyle(capText).fontSize) : null;
+              const smapHandle = (host.querySelector(".arch-map") as unknown as {
+                smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> };
+              })?.smap;
+              return {
+                canvasWidth: Math.round(cr.width),
+                scale: cr.width / vb.width,
+                cut: smap.classList.contains("cut"),
+                clipped,
+                colLeft,
+                labs,
+                stopGap,
+                stopFont,
+                audit: smapHandle ? await smapHandle.audit() : [],
+              };
+            });
+          };
+
+          const whole = await inspect(wholeDoc, null);
+          expect(whole.canvasWidth).toBe(wantWidth);
+          expect(whole.cut).toBe(false);
+          expect(whole.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(whole.clipped).toEqual([]);
+          expect(whole.audit).toEqual([]);
+          expect(whole.labs.length).toBe(4);
+          for (const lab of whole.labs) {
+            expect(lab.x).toBeGreaterThanOrEqual(whole.colLeft - 4);
+            expect(lab.minFont).toBeGreaterThanOrEqual(13);
+          }
+
+          const story = await inspect(storyDoc, "n15");
+          expect(story.canvasWidth).toBe(wantWidth);
+          expect(story.cut).toBe(false);
+          expect(story.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(story.clipped).toEqual([]);
+          expect(story.audit).toEqual([]);
+          expect(story.stopGap).not.toBeNull();
+          expect(story.stopGap!).toBeGreaterThanOrEqual(0);
+          expect(story.stopGap!).toBeLessThan(24);
+          expect(story.stopFont).toBeGreaterThanOrEqual(14.5);
+
+          if (wantWidth === 326) {
+            await page.evaluate(() => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('[data-z="open"]')!.click();
+            });
+            await page.waitForFunction(() =>
+              Boolean(document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open] svg.smap-svg .overview .pathlayer > .step text")),
+            );
+            const inspectDialog = () =>
+              page.evaluate(() => {
+                const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector("dialog.smap-dialog[open]")!;
+                const smap = dlg.querySelector<HTMLElement>(".smap")!;
+                smap.classList.add("still");
+                const cr = dlg.querySelector<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+                const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+                const inBounds = (b: DOMRect) =>
+                  b.left >= cr.left - 1 && b.right <= cr.right + 1 && b.top >= cr.top - 1 && b.bottom <= cr.bottom + 1;
+                const thesis = svg.querySelector(".overview .thesis");
+                const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+                const dimBlocks = blocks.filter((g) => g.classList.contains("dim"));
+                const cap = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).find((g) => g.querySelector("text"));
+                return {
+                  cut: smap.classList.contains("cut"),
+                  titleInside: Boolean(thesis && inBounds(thesis.getBoundingClientRect())),
+                  dimCount: dimBlocks.length,
+                  dimInside: dimBlocks.every((g) => inBounds(g.getBoundingClientRect())),
+                  blocksInside: blocks.length === 3 && blocks.every((g) => inBounds(g.getBoundingClientRect())),
+                  capInside: !cap || inBounds(cap.getBoundingClientRect()),
+                };
+              });
+
+            const dlgStory = await inspectDialog();
+            expect(dlgStory).toEqual({ cut: false, titleInside: true, dimCount: 1, dimInside: true, blocksInside: true, capInside: true });
+
+            await page.evaluate(() => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s=""]')!.click();
+            });
+            const dlgWhole = await inspectDialog();
+            expect(dlgWhole).toEqual({ cut: false, titleInside: true, dimCount: 0, dimInside: true, blocksInside: true, capInside: true });
+
+            await page.evaluate(() => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="n15"]')!.click();
+            });
+            const dlgReselected = await inspectDialog();
+            expect(dlgReselected).toEqual({ cut: false, titleInside: true, dimCount: 1, dimInside: true, blocksInside: true, capInside: true });
+          }
+        } finally {
+          await context.close();
+        }
+      }
+    },
+    30_000,
   );
 
   test(
