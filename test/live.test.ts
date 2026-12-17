@@ -5648,4 +5648,396 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "desktop six-node story 2 keeps option step labels near their routes without crossing other routes",
+    async () => {
+      const tideMill: ArchDoc = {
+        arch: 1,
+        name: "TideMill",
+        title: "Six tide-mill stations turn coastal sluices into dry salt",
+        nodes: [
+          { id: "a", kind: "worker", name: "Sluice Valve", role: "Opens tidal timber gates on rising water" },
+          { id: "b", kind: "worker", name: "Intake Channel", role: "Routes incoming seawater to boiling basins" },
+          { id: "c", kind: "worker", name: "Brine Evaporator", role: "Warms shallow brine pans over cedar fires" },
+          { id: "d", kind: "worker", name: "Salt Rake Grinder", role: "Scrapes coarse flakes off warm iron" },
+          { id: "e", kind: "worker", name: "Drying Spinner", role: "Tumbles damp sea crystals in willow baskets" },
+          { id: "f", kind: "doc", status: "planned", name: "Coastal Yield Ledger", role: "Logs daily barrel yield and clarity" },
+        ],
+        edges: [
+          { from: "b", to: "a" },
+          { from: "b", to: "c" },
+          { from: "b", to: "d" },
+          { from: "a", to: "e" },
+          { from: "c", to: "e" },
+          { from: "d", to: "e", kind: "copy" },
+          { from: "e", to: "f" },
+        ],
+        stories: [
+          {
+            id: "s1",
+            label: "Spring",
+            steps: [
+              { from: "b", to: "a", say: "Opens outer pine sluice boards" },
+              { from: "b", to: "c", say: "Fills shallow boiler trays slow" },
+              { from: "b", to: "d", say: "Holds rake bench clear of wet", mark: "stop" },
+              { from: "a", to: "e", say: "Drains clear brine to spin" },
+              { from: "c", to: "e", say: "Scoops warm dry crystals" },
+              { from: "e", to: "f", say: "Marks dry weight in book" },
+            ],
+          },
+          {
+            id: "s2",
+            label: "Flood tide",
+            steps: [
+              { from: "b", to: "a", say: "Wide bay" },
+              { from: "b", to: "c", say: "Fills twin cedar boils" },
+              { from: "b", to: "d", say: "Warms iron hearth before raking" },
+              { from: "c", to: "e", say: "Pours dense salt baskets" },
+              { from: "d", to: "e", say: "Copies flakes" },
+              { from: "e", to: "f", say: "Writes evening tallies" },
+            ],
+          },
+          {
+            id: "s3",
+            label: "Winter storm bypass",
+            steps: [
+              { from: "b", to: "a", say: "Shuts tidal gate fast", mark: "stop" },
+              { from: "e", to: "f", say: "Logs storm halt note", mark: "stop" },
+            ],
+          },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.maxWidth = "none";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "966px";
+          el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, tideMill);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        await page.evaluate(() => {
+          const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+          smap.classList.add("still");
+          smap.querySelector<HTMLButtonElement>('.smap-chip[data-s="s2"]')!.click();
+        });
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+          const scale = cr.width / svg.viewBox.baseVal.width;
+          const sample = (p: SVGPathElement) => {
+            const L = p.getTotalLength();
+            return Array.from({ length: 101 }, (_, i) => {
+              const q = p.getPointAtLength((L * i) / 100);
+              return [q.x, q.y] as [number, number];
+            });
+          };
+          const ccw = (a: [number, number], b: [number, number], c: [number, number]) =>
+            (c[1] - a[1]) * (b[0] - a[0]) - (b[1] - a[1]) * (c[0] - a[0]);
+          const crosses = (a: [number, number], b: [number, number], poly: [number, number][]) => {
+            for (let i = 0; i < poly.length - 1; i++) {
+              const c = poly[i]!;
+              const d = poly[i + 1]!;
+              const d1 = ccw(a, b, c), d2 = ccw(a, b, d), d3 = ccw(c, d, a), d4 = ccw(c, d, b);
+              if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+            }
+            return false;
+          };
+          const stepGroups = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step"));
+          const arrows = new Map<number, [number, number][]>();
+          for (const g of stepGroups) {
+            if (g.querySelector("text")) continue;
+            const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find(
+              (q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15,
+            );
+            if (p) arrows.set(Number(g.dataset.step), sample(p));
+          }
+          const links = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link"))
+            .map((g) => Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15))
+            .filter((p): p is SVGPathElement => Boolean(p))
+            .map(sample);
+          let maxSep = 0;
+          let leaderCrossings = 0;
+          let labelCount = 0;
+          let clipped = 0;
+          for (const g of stepGroups) {
+            const texts = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)"));
+            if (!texts.length) continue;
+            labelCount += 1;
+            const idx = Number(g.dataset.step);
+            const bbs = texts.map((t) => t.getBBox());
+            const x0 = Math.min(...bbs.map((q) => q.x)), y0 = Math.min(...bbs.map((q) => q.y));
+            const x1 = Math.max(...bbs.map((q) => q.x + q.width)), y1 = Math.max(...bbs.map((q) => q.y + q.height));
+            const own = arrows.get(idx) || [];
+            const distPx = Math.min(...own.map(([x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)))) * scale;
+            maxSep = Math.max(maxSep, distPx);
+            if (texts.some((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1 || r.top < cr.top - 1 || r.bottom > cr.bottom + 1; })) clipped += 1;
+            const lead = g.querySelector<SVGPathElement>(".lead path");
+            if (lead) {
+              const L = lead.getTotalLength();
+              const p0 = lead.getPointAtLength(0);
+              const p1 = lead.getPointAtLength(L);
+              const a: [number, number] = [p0.x, p0.y];
+              const b: [number, number] = [p1.x, p1.y];
+              for (const [k, pts] of arrows) if (k !== idx && crosses(a, b, pts)) leaderCrossings += 1;
+              for (const pts of links) if (crosses(a, b, pts)) leaderCrossings += 1;
+            }
+          }
+          return { scale, labelCount, maxSep, leaderCrossings, clipped };
+        });
+
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.labelCount).toBe(6);
+        expect(res.clipped).toBe(0);
+        expect(res.leaderCrossings).toBe(0);
+        expect(res.maxSep).toBeLessThanOrEqual(80);
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "desktop seven-story six-node map keeps every step label closest to its own route without diagonal detours",
+    async () => {
+      const packMill: ArchDoc = {
+        arch: 1,
+        name: "PackMill",
+        title: "Six sorting stations route parcel crates onto loading bays",
+        nodes: [
+          { id: "a", kind: "actor", name: "Pickers", role: "Loads incoming bins from bay" },
+          { id: "b", kind: "service", name: "K2", role: "Directs hourly bay dispatch" },
+          { id: "c", kind: "actor", name: "Packing Desk", role: "Seals outbound parcel boxes" },
+          { id: "d", kind: "worker", name: "Sorters", role: "Splits light parcel cartons" },
+          { id: "e", kind: "worker", name: "Belts", role: "Moves crates down main line" },
+          { id: "f", kind: "worker", name: "Trays", role: "Holds staged parcel batches" },
+        ],
+        edges: [
+          { from: "a", to: "e" },
+          { from: "a", to: "f" },
+          { from: "c", to: "e" },
+          { from: "c", to: "f" },
+          { from: "b", to: "f" },
+          { from: "b", to: "e" },
+          { from: "b", to: "d" },
+        ],
+        stories: [
+          {
+            id: "s1",
+            label: "Morning run",
+            steps: [
+              { from: "b", to: "f", say: "Checks staged trays in lane three" },
+              { from: "b", to: "d", say: "Starts light parcel sorter" },
+              { from: "b", to: "e", say: "Sets main belt speed to high" },
+            ],
+          },
+          {
+            id: "s2",
+            label: "Desk check",
+            steps: [
+              { from: "b", to: "f", say: "Logs packed cartons onto upper tray" },
+              { from: "c", to: "f", say: "Scans sealed parcels on tray" },
+              { from: "a", to: "e", say: "Drops fresh tote fast" },
+            ],
+          },
+          {
+            id: "s3",
+            label: "Light sort",
+            steps: [
+              { from: "b", to: "f", say: "Counts sealed trays in bay four" },
+              { from: "b", to: "d", say: "Feeds thin envelopes to sorter" },
+            ],
+          },
+          {
+            id: "s4",
+            label: "Bulk load",
+            steps: [
+              { from: "a", to: "f", say: "Stacks heavy crates here" },
+              { from: "a", to: "e", say: "Pushes mixed bins onto conveyor" },
+              { from: "b", to: "e", say: "Locks roller" },
+            ],
+          },
+          {
+            id: "s5",
+            label: "Late shift",
+            steps: [
+              { from: "b", to: "f", say: "Checks late tray counts nicely" },
+              { from: "b", to: "e", say: "Shifts packed boxes onto belts" },
+            ],
+          },
+          {
+            id: "s6",
+            label: "Tray flush",
+            steps: [
+              { from: "a", to: "f", say: "Clears washed parcel trays onto rack" },
+              { from: "b", to: "f", say: "Resets tray tallies" },
+              { from: "b", to: "e", say: "Starts narrow lane belt sweeps" },
+            ],
+          },
+          {
+            id: "s7",
+            label: "Final bay",
+            steps: [
+              { from: "a", to: "f", say: "Drops empty bin stacks" },
+              { from: "b", to: "f", say: "Records final tray figures" },
+              { from: "b", to: "e", say: "Runs brisk belt cycle" },
+            ],
+          },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        for (const hostWidth of [966, 1080, 1240]) {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ d, w }) => {
+              document.querySelector("main")!.style.maxWidth = "none";
+              const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+              el.style.width = `${w}px`;
+              el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+            },
+            { d: packMill, w: hostWidth },
+          );
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          let labelCount = 0;
+          let nearerOther = 0;
+          let clipped = 0;
+          let fadedHits = 0;
+          let leaderCrossings = 0;
+          let s4Step3Dist = 0;
+          let s4Step3Diag = false;
+          const afFirstDists: number[] = [];
+          for (let si = 0; si < packMill.stories!.length; si++) {
+            const sid = packMill.stories![si]!.id;
+            await page.evaluate((id) => {
+              const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+              smap.classList.add("still");
+              smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${id}"]`)!.click();
+            }, sid);
+            const res = await page.evaluate(async () => {
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+              const scale = cr.width / svg.viewBox.baseVal.width;
+              const sample = (p: SVGPathElement) => {
+                const L = p.getTotalLength();
+                return Array.from({ length: 101 }, (_, i) => {
+                  const q = p.getPointAtLength((L * i) / 100);
+                  return [q.x, q.y] as [number, number];
+                });
+              };
+              const samePath = (a: [number, number][], b: [number, number][]) => {
+                if (!a.length || !b.length) return false;
+                const nearPt = (u: [number, number], v: [number, number]) => Math.hypot(u[0] - v[0], u[1] - v[1]) < 3;
+                const a0 = a[0]!, a1 = a[a.length - 1]!, b0 = b[0]!, b1 = b[b.length - 1]!;
+                return (nearPt(a0, b0) && nearPt(a1, b1)) || (nearPt(a0, b1) && nearPt(a1, b0));
+              };
+              const distBox = (x0: number, y0: number, x1: number, y1: number, poly: [number, number][]) =>
+                Math.min(...poly.map(([x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1))));
+              const ccw = (a: [number, number], b: [number, number], c: [number, number]) =>
+                (c[1] - a[1]) * (b[0] - a[0]) - (b[1] - a[1]) * (c[0] - a[0]);
+              const crosses = (a: [number, number], b: [number, number], poly: [number, number][]) => {
+                for (let i = 0; i < poly.length - 1; i++) {
+                  const c = poly[i]!;
+                  const d = poly[i + 1]!;
+                  const d1 = ccw(a, b, c), d2 = ccw(a, b, d), d3 = ccw(c, d, a), d4 = ccw(c, d, b);
+                  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+                }
+                return false;
+              };
+              const stepGroups = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step"));
+              const arrows = new Map<number, [number, number][]>();
+              for (const g of stepGroups) {
+                if (g.querySelector("text")) continue;
+                const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find(
+                  (q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15,
+                );
+                if (p) arrows.set(Number(g.dataset.step), sample(p));
+              }
+              const allLinks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link"))
+                .map((g) => ({
+                  dim: g.classList.contains("dim"),
+                  pts: (() => {
+                    const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
+                    return p ? sample(p) : null;
+                  })(),
+                }))
+                .filter((x): x is { dim: boolean; pts: [number, number][] } => Boolean(x.pts));
+              const out = [];
+              for (const g of stepGroups) {
+                const els = Array.from(g.querySelectorAll<SVGGraphicsElement>("circle.disc, text:not(.t-paper)"));
+                if (!els.length) continue;
+                const idx = Number(g.dataset.step);
+                const bbs = els.map((e) => e.getBBox());
+                const x0 = Math.min(...bbs.map((q) => q.x)), y0 = Math.min(...bbs.map((q) => q.y));
+                const x1 = Math.max(...bbs.map((q) => q.x + q.width)), y1 = Math.max(...bbs.map((q) => q.y + q.height));
+                const own = arrows.get(idx) || [];
+                const ownD = distBox(x0, y0, x1, y1, own) * scale;
+                let otherD = Infinity;
+                for (const [k, pts] of arrows) if (k !== idx) otherD = Math.min(otherD, distBox(x0, y0, x1, y1, pts) * scale);
+                for (const lk of allLinks) if (!samePath(lk.pts, own)) otherD = Math.min(otherD, distBox(x0, y0, x1, y1, lk.pts) * scale);
+                const clip = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)")).some((t) => {
+                  const r = t.getBoundingClientRect();
+                  return r.left < cr.left - 1 || r.right > cr.right + 1 || r.top < cr.top - 1 || r.bottom > cr.bottom + 1;
+                });
+                const fHit = allLinks.some((lk) => lk.dim && lk.pts.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1));
+                const lead = g.querySelector<SVGPathElement>(".lead path");
+                let lc = 0;
+                let diag = false;
+                if (lead) {
+                  const L = lead.getTotalLength();
+                  const p0 = lead.getPointAtLength(0);
+                  const p1 = lead.getPointAtLength(L);
+                  diag = Math.abs(p0.x - p1.x) > 8 && Math.abs(p0.y - p1.y) > 8 && L * scale > 24;
+                  for (const [k, pts] of arrows) if (k !== idx && crosses([p0.x, p0.y], [p1.x, p1.y], pts)) lc += 1;
+                  for (const lk of allLinks) if (!samePath(lk.pts, own) && crosses([p0.x, p0.y], [p1.x, p1.y], lk.pts)) lc += 1;
+                }
+                out.push({ idx, ownD, otherD, clip, fHit, lc, diag });
+              }
+              return out;
+            });
+            for (const l of res) {
+              labelCount += 1;
+              if (l.otherD + 0.5 < l.ownD) nearerOther += 1;
+              if (l.clip) clipped += 1;
+              if (l.fHit) fadedHits += 1;
+              leaderCrossings += l.lc;
+              if ((si === 3 || si === 5 || si === 6) && l.idx === 0) afFirstDists.push(l.ownD);
+              if (si === 3 && l.idx === 2) {
+                s4Step3Dist = l.ownD;
+                s4Step3Diag = l.diag;
+              }
+            }
+          }
+          expect(labelCount).toBe(19);
+          expect(nearerOther).toBe(0);
+          expect(clipped).toBe(0);
+          expect(fadedHits).toBe(0);
+          expect(leaderCrossings).toBe(0);
+          expect(s4Step3Dist).toBeLessThanOrEqual(16);
+          expect(s4Step3Diag).toBe(false);
+          if (hostWidth >= 1080) {
+            for (const d of afFirstDists) expect(d).toBeLessThanOrEqual(16);
+          }
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });
