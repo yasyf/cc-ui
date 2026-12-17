@@ -5280,4 +5280,80 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "desktop wide story keeps parallel-exit step labels clear of unrelated faded links",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "invented-wide",
+        title: "Full map",
+        nodes: [
+          { id: "u", kind: "actor", name: "User", role: "Starts" },
+          { id: "ui", kind: "app", name: "UI", role: "Sends" },
+          { id: "gw", kind: "service", name: "Gateway", role: "Routes" },
+          { id: "rt", kind: "service", name: "Planner", role: "Picks" },
+          { id: "w1", kind: "worker", name: "Ingest", role: "Writes" },
+          { id: "w2", kind: "worker", name: "Compact", role: "Merges" },
+          { id: "s1", kind: "store", name: "Hot", role: "Pages", medium: "memory" },
+          { id: "s2", kind: "store", name: "Cold", role: "Chunks", medium: "bucket" },
+        ],
+        edges: [
+          { from: "u", to: "ui" }, { from: "ui", to: "gw" }, { from: "gw", to: "rt" }, { from: "rt", to: "w1" },
+          { from: "w1", to: "s1" }, { from: "w1", to: "s2" }, { from: "w2", to: "s1" }, { from: "w2", to: "s2" },
+          { from: "gw", to: "s1" }, { from: "rt", to: "s2" }, { from: "ui", to: "rt" }, { from: "gw", to: "w1" },
+          { from: "gw", to: "w2" }, { from: "rt", to: "w2" },
+        ],
+        stories: [{
+          id: "o1",
+          label: "Parallel exits",
+          steps: [
+            { from: "w1", to: "s1", say: "Buffer page in memory" },
+            { from: "w1", to: "s2", say: "Flush chunk to bucket" },
+          ],
+        }],
+        start: { story: "o1" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.maxWidth = "none";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "966px";
+          el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, arch);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        const fadedHits = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const faded = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link.dim")).map((g) => {
+            const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
+            if (!p) return [];
+            const L = p.getTotalLength();
+            return Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100));
+          });
+          const hits: number[] = [];
+          for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
+            const texts = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)"));
+            if (!texts.length) continue;
+            const bbs = texts.map((t) => t.getBBox());
+            const x0 = Math.min(...bbs.map((b) => b.x)), y0 = Math.min(...bbs.map((b) => b.y));
+            const x1 = Math.max(...bbs.map((b) => b.x + b.width)), y1 = Math.max(...bbs.map((b) => b.y + b.height));
+            if (faded.some((pts) => pts.some((pt) => pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1))) hits.push(Number(g.dataset.step) + 1);
+          }
+          return hits;
+        });
+        expect(fadedHits).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });
