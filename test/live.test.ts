@@ -1856,7 +1856,7 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
-    "inline arch maps with 5+ nodes preserve supplied badges, roles, notes, and labels with normal sizing and mobile readability",
+    "inline arch maps keep badges, roles, notes, and labels on wide pages and show the kit's glimpse on phones",
     async () => {
       const designMap: ArchDoc = {
         arch: 1,
@@ -1933,7 +1933,8 @@ describe("live updates, events, and sandboxed custom block", () => {
           return hosts.length === 3 && hosts.every((h) => h.dataset.archState === "ready");
         });
 
-        const inspected = await page.evaluate(async () => {
+        const inspectMaps = () =>
+          page.evaluate(async () => {
           const root = document.querySelector("cc-page")!.shadowRoot!;
           const readHost = async (keyPrefix: string) => {
             const host = root.querySelector<HTMLElement>(`[data-cc-arch-key^="${keyPrefix}:"]`)!;
@@ -2027,45 +2028,61 @@ describe("live updates, events, and sandboxed custom block", () => {
             bookshop: await readHost("bookshop"),
           };
         });
+        const inspected = await inspectMaps();
 
         expect(inspected.overflow).toBe(false);
 
-        expect(inspected.design.compact).toBe(false);
-        expect(inspected.design.barShown).toBe(true);
-        expect(inspected.design.glimpseHidden).toBe(true);
-        expect(inspected.design.roles).toEqual([
-          "Submits checkout requests",
-          "Validates tokens and routes traffic",
-          "Writes orders and schedules charge",
-          "Durable order records",
-          "Handles failed card charges",
-          "Authorizes and captures payments",
-        ]);
-        expect(inspected.design.badgesByBlock).toEqual({
-          client: [],
-          gateway: ["✓ Settled"],
-          orders: ["✓ Settled"],
-          ledger: ["v2 schema"],
-          retry: ["? Open"],
-          billing: ["! Rate limit"],
-        });
-        expect(inspected.design.notes).toEqual([
-          "Idempotency key required on every write",
-          "Backoff cap still undecided",
-          "Single ACID transaction",
-        ]);
-        expect(inspected.design.labels).toHaveLength(6);
-        expect(inspected.design.labels).toEqual(
-          expect.arrayContaining(["POST /checkout", "place order", "commit row", "charge card", "enqueue retry", "retry charge"]),
-        );
-        expect(inspected.design.audit).toEqual([]);
+        expect(inspected.small.compact).toBe(false);
+        const wide = viewport.width === 1280;
+        if (wide) {
+          expect(inspected.design.compact).toBe(false);
+          expect(inspected.bookshop.compact).toBe(false);
+        }
+        if (viewport.width === 390) {
+          expect(inspected.design.compact).toBe(true);
+          expect(inspected.bookshop.compact).toBe(true);
+        }
+        for (const map of [inspected.design, inspected.bookshop]) {
+          expect(map.barShown).toBe(!map.compact);
+          expect(map.glimpseHidden).toBe(!map.compact);
+        }
 
-        expect(inspected.bookshop.compact).toBe(false);
-        expect(inspected.bookshop.roles).toHaveLength(7);
-        expect(inspected.bookshop.notes).toEqual(["events kept for 7 days", "about 2 s behind"]);
-        expect(inspected.bookshop.labels.length + inspected.bookshop.steps.length).toBeGreaterThanOrEqual(6);
+        if (!inspected.design.compact) {
+          expect(inspected.design.roles).toEqual([
+            "Submits checkout requests",
+            "Validates tokens and routes traffic",
+            "Writes orders and schedules charge",
+            "Durable order records",
+            "Handles failed card charges",
+            "Authorizes and captures payments",
+          ]);
+          expect(inspected.design.badgesByBlock).toEqual({
+            client: [],
+            gateway: ["✓ Settled"],
+            orders: ["✓ Settled"],
+            ledger: ["v2 schema"],
+            retry: ["? Open"],
+            billing: ["! Rate limit"],
+          });
+          expect(inspected.design.notes).toEqual([
+            "Idempotency key required on every write",
+            "Backoff cap still undecided",
+            "Single ACID transaction",
+          ]);
+          expect(inspected.design.labels).toHaveLength(6);
+          expect(inspected.design.labels).toEqual(
+            expect.arrayContaining(["POST /checkout", "place order", "commit row", "charge card", "enqueue retry", "retry charge"]),
+          );
+          expect(inspected.design.audit).toEqual([]);
+        }
 
-        if (viewport.width === 1280) {
+        if (!inspected.bookshop.compact) {
+          expect(inspected.bookshop.roles).toHaveLength(7);
+          expect(inspected.bookshop.notes).toEqual(["events kept for 7 days", "about 2 s behind"]);
+          expect(inspected.bookshop.labels.length + inspected.bookshop.steps.length).toBeGreaterThanOrEqual(6);
+        }
+
+        if (wide) {
           expect(inspected.small.canvasHeight).toBeLessThan(480);
           expect(inspected.design.canvasHeight).toBeLessThan(520);
           expect(inspected.bookshop.canvasHeight).toBeLessThan(820);
@@ -2075,10 +2092,21 @@ describe("live updates, events, and sandboxed custom block", () => {
           if (viewport.width === 390) {
             expect(inspected.design.clipped).toEqual([]);
             expect(inspected.design.cut).toBe(false);
-            expect(inspected.design.noteLinkNearest["Single ACID transaction"]?.nearest).toBe("commit row");
-            expect(inspected.design.noteLinkNearest["Single ACID transaction"]?.gap).toBeGreaterThan(20);
             expect(inspected.bookshop.clipped).toEqual([]);
             expect(inspected.bookshop.cut).toBe(false);
+            await page.evaluate(async () => {
+              document.documentElement.setAttribute("data-print", "");
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            });
+            const printed = await inspectMaps();
+            expect(printed.design.compact).toBe(false);
+            expect(printed.design.clipped).toEqual([]);
+            expect(printed.design.cut).toBe(false);
+            expect(printed.design.noteLinkNearest["Single ACID transaction"]?.nearest).toBe("commit row");
+            expect(printed.design.noteLinkNearest["Single ACID transaction"]?.gap).toBeGreaterThan(20);
+            expect(printed.bookshop.compact).toBe(false);
+            expect(printed.bookshop.clipped).toEqual([]);
+            expect(printed.bookshop.cut).toBe(false);
           }
         }
 
@@ -2187,7 +2215,8 @@ describe("live updates, events, and sandboxed custom block", () => {
           return host?.dataset.archState === "ready";
         });
 
-        const res = await page.evaluate(async () => {
+        const readMap = () =>
+          page.evaluate(async () => {
           const root = document.querySelector("cc-page")!.shadowRoot!;
           const host = root.querySelector<HTMLElement>("[data-cc-arch-key]")!;
           const smap = host.querySelector<HTMLElement>(".smap")!;
@@ -2251,7 +2280,21 @@ describe("live updates, events, and sandboxed custom block", () => {
             audit: smapHandle ? await smapHandle.audit() : [],
           };
         });
+        let res = await readMap();
 
+        expect(res.overflow).toBe(false);
+        expect(res.canvasWidth).toBe(width - 114);
+        if (width === 390) {
+          expect(res.compact).toBe(true);
+          expect(res.cut).toBe(false);
+          expect(res.clipped).toEqual([]);
+          expect(res.audit).toEqual([]);
+          await page.evaluate(async () => {
+            document.documentElement.setAttribute("data-print", "");
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          });
+          res = await readMap();
+        }
         expect(res.overflow).toBe(false);
         expect(res.canvasWidth).toBe(width - 114);
         expect(res.compact).toBe(false);
@@ -2686,8 +2729,8 @@ describe("live updates, events, and sandboxed custom block", () => {
         });
         expect(interactive.overflow).toBe(false);
         expect(interactive.docHeight).toBeGreaterThan(1200);
-        expect(interactive.barsVisible).toBe(true);
-        expect(interactive.glimpsesHidden).toBe(true);
+        expect(interactive.barsVisible).toBe(viewport.width === 1280);
+        expect(interactive.glimpsesHidden).toBe(viewport.width === 1280);
         expect(interactive.maxHeights).toEqual(["none", "none"]);
         expect(interactive.visibleStories).toBe(0);
 
