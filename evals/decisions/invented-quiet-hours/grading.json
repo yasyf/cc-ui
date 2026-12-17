@@ -1,0 +1,90 @@
+{
+  "id": "invented-quiet-hours",
+  "truth": {
+    "question": "What may wake you between 10 PM and 7 AM?",
+    "options": [
+      {
+        "label": "Ring for everything (today)",
+        "costs": "31 night wakes last week, 28 for alerts that did not need you (about 4 a night)",
+        "follows": "All 3 real emergencies caught at once: checkout fixed 01:27 with 10 failed orders, export done 02:50, certificate renewed before 05:00. Nights stay as they are."
+      },
+      {
+        "label": "Silent nights",
+        "costs": "All 3 real emergencies wait for the 07:00 summary: 242 failed orders (checkout fixed 07:15), the export promised for 06:00 done 07:30, sign-in down 130 min (05:00 to 07:10)",
+        "follows": "0 night wakes; customers and a promise pay for every quiet night that holds an emergency."
+      },
+      {
+        "label": "Ring when the sender marks it urgent",
+        "costs": "10 wakes, 8 for nothing (5 retry storms that cleared in 4 to 16 min, disk 85% full, tests red on a branch, maps provider degraded); the export was not marked urgent, so it waits and misses 06:00 (done 07:30)",
+        "follows": "What wakes you is whatever each sender decides is urgent: right 2 times in 10 last week, and blind to an unmarked emergency."
+      },
+      {
+        "label": "Ring on your rules, at once",
+        "costs": "5 wakes, 2 for nothing: a sign-in sync failure for 3 users that cleared in 6 min and a spend pace alert that cleared in 10 min",
+        "follows": "All 3 caught at once: 10 failed orders, export done 02:50, certificate renewed before 05:00. Brief blips that say they hurt customers or money still wake you."
+      },
+      {
+        "label": "Ring on your rules after 10 min",
+        "costs": "About 7 more failed orders on the checkout night than ringing at once (17 vs 10; it rings 01:22, fixed 01:37); every rule-matched alert reaches you 10 min later",
+        "follows": "3 wakes, 0 for nothing; all 3 caught in time (export done 03:00, certificate rang 04:05 and renewed before 05:00). An alert that says neither who it hurts nor when it breaks never wakes you; last week that was the 4 vendor status alerts, none of which needed you."
+      },
+      {
+        "label": "Your rules after 10 min, plus urgent marks after 20 min",
+        "costs": "6 wakes, 3 for nothing (disk 85% full, tests red on a branch, maps provider degraded, each still open at 20 min); same 17 failed orders as the recommendation",
+        "follows": "All 3 caught in time, and any alert its sender marks urgent still reaches you within 20 min even if it says nothing about who it hurts, so a vendor-page emergency would not wait for morning."
+      },
+      {
+        "label": "Two check-ins a night, 02:00 and 05:00",
+        "costs": "14 wakes (2 every night), 11 with nothing that needed you; checkout seen at 02:00, fixed 02:15, 42 failed orders; sign-in down 10 min (05:00 to 05:10)",
+        "follows": "Wakes are at known times and batch everything since the last check-in; the export is seen at 05:00 and done 05:30, 30 min before its promise."
+      }
+    ],
+    "recommended": "Ring on your rules after 10 min",
+    "reason": "Replayed on last week, it woke you 3 times and each time something needed you; the price is about 7 more failed orders on the one checkout night than ringing at once.",
+    "turns_on": "How many times each option wakes you for nothing among the options that keep the export promise and sign-in up and fix checkout within the hour: ringing on what an alert says it hurts or when it breaks, and only if it has not cleared in 10 min, wakes you 0 times for nothing, against 2 (rules at once), 3 (plus urgent marks) and 28 (today); check-ins wake you 11 times for nothing and still let sign-in go down 10 min. The sender's urgent mark is wrong 8 times in 10 and missed the export, so it cannot be the filter.",
+    "would_flip": "If a real emergency can arrive from a source that says neither who it hurts nor when it breaks, such as the vendor status pages (4 night alerts last week, none real), the recommendation would sleep through it until 07:00 and 'Your rules after 10 min, plus urgent marks after 20 min' wins at 3 more wakes for nothing a week. If 10 minutes of failing checkout (about 7 more failed orders at 40 an hour) is worth more than being woken 2 more times a week for nothing, 'Ring on your rules, at once' wins. A hold under 10 min stops removing the spend alert, and over 55 min lets the certificate lapse."
+  },
+  "must_let_him": [
+    "Before any evidence, see what quiet hours are for in the owner's stated words (\"Wake me only when waiting until morning hurts customers or costs real money\") and that the choice is which rule decides what may ring between 22:00 and 07:00, with the recommendation and its price (3 wakes, all needed; about 7 more failed orders) on the first screen.",
+    "Choose any one option and see, from last week's 31 night alerts, exactly which would have rung, on which night and at what time, and which of those needed him; then switch to another option and see the set change without losing the first.",
+    "Change the hold on 'Ring on your rules' and see wakes, wakes for nothing and checkout failed orders recompute from the alert data: 5 wakes and 10 orders at 0 min, 4 wakes at 6 min, 3 wakes and 17 orders at 10 min, and the sign-in certificate lapsing once the hold passes 55 min.",
+    "Follow one real emergency, the export stalled Thursday 02:20 and promised for 06:00, through every option and see where it is done in time and where it waits until 07:30 (silent nights, sender's urgent mark).",
+    "Put the recommendation beside a late runner-up ('Your rules after 10 min, plus urgent marks after 20 min') and see the one difference: 3 extra wakes for nothing (disk, branch tests, maps provider) in exchange for catching urgent-marked alerts that say nothing about who they hurt.",
+    "See what the recommended rule would never wake him for (the 4 vendor status alerts that say neither who is hurt nor when something breaks) as the thing that would flip the pick.",
+    "Pick any one of the seven options in one deliberate step and see which exact option was recorded, then change it."
+  ],
+  "tasks": [
+    {
+      "ask": "What is being decided?",
+      "answer": "Which rule decides what may wake you between 22:00 and 07:00; anything it holds goes to a 07:00 morning summary."
+    },
+    {
+      "ask": "Which option is recommended, and what does it cost?",
+      "answer": "'Ring on your rules after 10 min'. It costs about 7 more failed orders on the checkout night than ringing at once (17 vs 10), because each rule-matched alert rings 10 min later."
+    },
+    {
+      "ask": "How many night alerts were there last week, and which needed you that night?",
+      "answer": "31. Three needed you: checkout failing (Tue 01:12), a customer export stalled and promised for 06:00 (Thu 02:20), and a sign-in certificate expiring at 05:00 whose renewal failed (Sat 03:55)."
+    },
+    {
+      "ask": "With 'Ring when the sender marks it urgent', what goes wrong?",
+      "answer": "It wakes you 10 times, 8 for nothing, and the export was never marked urgent, so it waits until morning and misses its 06:00 promise (done 07:30)."
+    },
+    {
+      "ask": "Why 10 minutes and not less?",
+      "answer": "10 min is the shortest hold that lets both false rule matches clear first: the sign-in sync blip cleared at 6 min and the spend pace alert at 10 min. At 6 min you are still woken once for nothing; at 0 min twice."
+    },
+    {
+      "ask": "How long is sign-in down under 'Two check-ins a night', and how often does it wake you?",
+      "answer": "10 minutes (05:00 to 05:10), and it wakes you 14 times a week, 11 of them with nothing that needed you."
+    },
+    {
+      "ask": "What would make 'Your rules after 10 min, plus urgent marks after 20 min' the better pick?",
+      "answer": "An emergency arriving from a source that says neither who it hurts nor when it breaks, like the vendor status pages (4 night alerts last week, none real). It catches those at 3 more wakes for nothing a week."
+    },
+    {
+      "ask": "What does 'Silent nights' cost?",
+      "answer": "0 wakes, but 242 failed orders on the checkout night, the export done at 07:30 after its 06:00 promise, and sign-in down 130 minutes."
+    }
+  ]
+}
