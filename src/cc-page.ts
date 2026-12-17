@@ -68,6 +68,8 @@ function mergeRunSteps(prior: RunStep[], incoming: RunStep[]): RunStep[] {
   return merged;
 }
 
+const MAP_SCOPE = "[data-cc-arch-key], [data-smap], .smap, dialog.smap-dialog";
+
 export class CcPage extends HTMLElement {
   #root: ShadowRoot;
   #mount: HTMLDivElement;
@@ -832,6 +834,22 @@ export class CcPage extends HTMLElement {
     if (input) input.value = "";
   }
 
+  #mapOwnsDigit(path: EventTarget[]): boolean {
+    if (this.#root.querySelector("dialog.smap-dialog[open]") || this.querySelector("dialog.smap-dialog[open]")) {
+      return true;
+    }
+    for (const n of path) {
+      if (n === this) break;
+      if (n instanceof Element && n.matches(MAP_SCOPE)) return true;
+    }
+    let active: Element | null = this.#root.activeElement;
+    if (!active && document.activeElement && document.activeElement !== this && this.contains(document.activeElement)) {
+      active = document.activeElement;
+    }
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    return Boolean(active?.closest(MAP_SCOPE));
+  }
+
   #handleKeydown(event: KeyboardEvent): void {
     if (this.#lightbox?.open) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -886,6 +904,7 @@ export class CcPage extends HTMLElement {
     }
 
     if (/^[1-9]$/.test(event.key)) {
+      if (this.#mapOwnsDigit(path)) return;
       const btn = this.#root.querySelector<HTMLButtonElement>(`button[data-key-idx="${event.key}"]:not(:disabled)`);
       if (btn) {
         event.preventDefault();
