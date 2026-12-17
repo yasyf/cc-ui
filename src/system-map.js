@@ -537,9 +537,9 @@ function router(boxes, vg, hg, avoid) {
     }
     return out.map((c) => ({ ...c, pts: c.pts.filter((p, i, xs) => i === 0 || p[0] !== xs[i - 1][0] || p[1] !== xs[i - 1][1]) }));
   };
-  return (a, b, taken, pref = null, pen = 200) => {
+  return (a, b, taken, pref = null) => {
     let best = null;
-    const score = (c) => len(c.pts) + (c.pts.length - 2) * 48 + crossings(c.pts, taken) * 36 + shy.reduce((n, r) => n + c.pts.slice(1).filter((p, i) => segHits(c.pts[i][0], c.pts[i][1], p[0], p[1], r, 2)).length, 0) * 400 + (pref != null && c.gut?.[0] === "v" && Math.abs(c.gut[1] - pref) > 1 ? pen : 0);
+    const score = (c) => len(c.pts) + (c.pts.length - 2) * 48 + crossings(c.pts, taken) * 36 + shy.reduce((n, r) => n + c.pts.slice(1).filter((p, i) => segHits(c.pts[i][0], c.pts[i][1], p[0], p[1], r, 2)).length, 0) * 400 + (pref != null && c.gut?.[0] === "v" && Math.abs(c.gut[1] - pref) > 1 ? 200 : 0);
     for (const c of [...candidates(a, b), ...detours(a, b)]) {
       if (c.via) continue;
       if (blocked(c.pts, a, b)) continue;
@@ -1294,7 +1294,7 @@ class Board {
     for (const list of Object.values(cells)) {
       for (let n = 1; n < list.length; n++) {
         const nh = blockNoteH(list[n - 1]);
-        if (nh) sgap[list[n]] = Math.max(sgap[list[n]] || 0, nh + 18);
+        if (nh) sgap[list[n]] = nh + (sgap[list[n]] ? Math.max(18, sgap[list[n]] + (this.K[list[n]].badges.length ? 14 : 0)) : 18);
       }
     }
     const stackGap = (id, i) => (i === 0 ? 0 : Math.max(this.L.stack, sgap[id] || 0));
@@ -1436,7 +1436,7 @@ class Board {
     const pairs = {};
     for (const i of order) {
       const l = B.links[i];
-      const r = go(l.from, l.to, taken, rightGutter != null && !this.SM.on[i] ? rightGutter : null, noted?.has(i) ? 200 : 1);
+      const r = go(l.from, l.to, taken, noted?.has(i) && !this.SM.on[i] ? rightGutter : null);
       const key = [l.from, l.to].sort().join("|");
       const k = (pairs[key] = (pairs[key] || 0) + 1);
       if (k > 1 && r.straight) {
