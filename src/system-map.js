@@ -2285,6 +2285,21 @@ class Board {
         if (p[0] > bx1) return Math.min(this.L.labelW, Math.max(68, Math.floor(p[0] - 6 - x0 - pad)));
       }
     }
+    if (Math.abs(p[0] - q[0]) < 1 && p[0] < bx0) {
+      const y0 = Math.min(p[1], q[1]);
+      const y1 = Math.max(p[1], q[1]);
+      const mid = (bx0 + bx1) / 2;
+      let left = p[0];
+      let right = x1;
+      for (const s of softLines) {
+        for (let i = 0; i < s.length - 1; i++) {
+          if (Math.abs(s[i][0] - s[i + 1][0]) >= 1 || Math.min(s[i][1], s[i + 1][1]) >= y1 || Math.max(s[i][1], s[i + 1][1]) <= y0) continue;
+          if (s[i][0] > left && s[i][0] < mid) left = s[i][0];
+          if (s[i][0] > mid && s[i][0] < right) right = s[i][0];
+        }
+      }
+      if (right < x1) return Math.min(this.L.labelW, Math.max(68, Math.floor(right - 4 - (left + 4) - pad)));
+    }
     const side = Math.abs(p[0] - q[0]) < 1 ? (p[0] < bx0 ? x1 - (p[0] + 6) : Math.max(x1 - (p[0] + 6), p[0] - 6 - x0)) : x1 - x0 - 8;
     return Math.min(this.L.labelW, Math.max(68, Math.floor(side - pad)));
   }
@@ -3610,11 +3625,11 @@ class Board {
     const fr = rectY(first);
     if (!fr) return 0;
     const base = fr[1] + pad <= cr.height ? 0 : clamp(fr[0] - pad, 0, max);
-    const ref = home ? this.path(home) : null;
-    const shared = ref ? new Set(ref.steps.flatMap((s) => [s.from, s.to])) : null;
-    const fresh = [...new Set(p.steps.map((s) => s.to))].filter((id) => (!shared || !shared.has(id)) && this.G.box[id] && this.blockEls[id]).map(rectY).filter(Boolean);
+    const ref = home ? [this.path(home)].filter(Boolean) : this.B.paths.filter((q) => q !== p);
+    const shared = ref.length ? new Set(ref.flatMap((q) => q.steps.flatMap((s) => [s.from, s.to]))) : null;
+    const fresh = shared ? [...new Set(p.steps.map((s) => s.to))].filter((id) => !shared.has(id) && this.G.box[id] && this.blockEls[id]).map(rectY).filter(Boolean) : [];
     const end = fresh.length ? Math.max(...fresh.map((r) => r[1])) : 0;
-    return end && end + pad > base + cr.height && ((shared ? shared.has(first) : base === 0) || end - fr[0] + pad * 2 <= cr.height) ? clamp(end + pad - cr.height, 0, max) : base;
+    return end && end + pad > base + cr.height && (shared.has(first) || end - fr[0] + pad * 2 <= cr.height) ? clamp(end + pad - cr.height, 0, max) : base;
   }
 
   animateTo(target, ms, focus) {
