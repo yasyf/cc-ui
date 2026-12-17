@@ -4002,4 +4002,103 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "phone 276px card keeps step 1 badge disc, backing, and text inside margin when self-loop shares adjacent gap",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "Bakery freshness",
+        title: "Who may promise that a tray is ready",
+        summary: "An invented bakery: an oven bakes trays and a shelf sells them.",
+        nodes: [
+          { id: "shelf", kind: "service", name: "Shelf", role: "holds the trays, sells loaves to callers", status: "planned" },
+          { id: "oven", kind: "service", name: "Oven", role: "bakes the trays, answers checks", status: "planned" },
+        ],
+        edges: [{ from: "oven", to: "shelf", label: "bakes, then replies", kind: "copy" }],
+        stories: [
+          {
+            id: "s1",
+            label: "Oven checks first (pick)",
+            title: "Picked: the oven asks the book before each reply",
+            tone: "ok",
+            steps: [
+              { from: "oven", to: "shelf", say: "reply, or a moved notice" },
+              { from: "shelf", to: "shelf", say: "reply in time: sell; else pass on" },
+            ],
+          },
+        ],
+        start: { story: "s1" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate(
+          (d) => {
+            const main = document.querySelector("main")!;
+            main.style.padding = "12px 41px";
+            main.style.maxWidth = "none";
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          },
+          { title: "Bakery freshness", blocks: [{ kind: "diagram", arch }] } as PageDoc,
+        );
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const measure = () =>
+          page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+            const smap = host.querySelector<HTMLElement>(".smap")!;
+            const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const vb = svg.viewBox.baseVal;
+            const inside = (r: DOMRect) =>
+              r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const steps = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).filter((g) => g.querySelector("text"));
+            const parts = steps.flatMap((g) => Array.from(g.querySelectorAll<SVGElement>("rect, circle, text")));
+            const discs = steps.map((g) => g.querySelector("circle")!.getBoundingClientRect().left - cr.left);
+            const backs = steps.map((g) => g.querySelector("rect")!.getBoundingClientRect().left - cr.left);
+            return {
+              canvasW: Math.round(cr.width),
+              scale: cr.width / vb.width,
+              cut: smap.classList.contains("cut"),
+              titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+              clippedBoxes: Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).filter((g) => !inside(g.getBoundingClientRect())).length,
+              stepCount: steps.length,
+              clippedParts: parts.filter((el) => !inside(el.getBoundingClientRect())).length,
+              minDiscLeft: Math.min(...discs),
+              minBackLeft: Math.min(...backs),
+            };
+          });
+
+        for (const step of ["launch", "story1"] as const) {
+          if (step === "story1") {
+            await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-chip[data-s=""]')!.click());
+            await page.waitForTimeout(600);
+            await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-chip[data-s="s1"]')!.click());
+            await page.waitForTimeout(650);
+          }
+          const res = await measure();
+          expect(res.canvasW).toBe(276);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.cut).toBe(false);
+          expect(res.titleInside).toBe(true);
+          expect(res.clippedBoxes).toBe(0);
+          expect(res.stepCount).toBe(2);
+          expect(res.clippedParts).toBe(0);
+          expect(res.minDiscLeft).toBeGreaterThanOrEqual(12);
+          expect(res.minBackLeft).toBeGreaterThanOrEqual(12);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });

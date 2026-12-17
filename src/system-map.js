@@ -1370,6 +1370,9 @@ class Board {
       for (const p of B.paths) {
         const dirs = {};
         const groups = {};
+        const pRgap = {};
+        const pSgap = {};
+        const addGap = (m, k, h, pad) => { m[k] = m[k] ? { h: m[k].h + h + 12, pad: Math.max(m[k].pad, pad) } : { h, pad }; };
         p.steps.forEach((s) => {
           if (s.from === s.to) return;
           const li = this.linkFor(s.from, s.to);
@@ -1383,11 +1386,11 @@ class Board {
             const sh = this.rowsOf([{ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" }], this.T.step, loopW, true).h;
             const list = cells[`${gx[s.from]},${j}`];
             const idx = list.indexOf(s.from);
-            const need = sh + 34 + (this.K[s.from].badges.length ? 14 : 0);
-            if (idx > 0) sgap[s.from] = Math.max(sgap[s.from] || 0, need);
-            else if (j > 0) rgap[j - 1] = Math.max(rgap[j - 1], need);
-            else if (list.length > 1) sgap[list[1]] = Math.max(sgap[list[1]] || 0, need);
-            else if (rgap.length) rgap[0] = Math.max(rgap[0], need);
+            const pad = 34 + (this.K[s.from].badges.length ? 14 : 0);
+            if (idx > 0) addGap(pSgap, s.from, sh, pad);
+            else if (j > 0) addGap(pRgap, j - 1, sh, pad);
+            else if (list.length > 1) addGap(pSgap, list[1], sh, pad);
+            else if (rgap.length) addGap(pRgap, 0, sh, pad);
             return;
           }
           const li = this.linkFor(s.from, s.to);
@@ -1405,17 +1408,19 @@ class Board {
             const ib = list.indexOf(g.to);
             if (Math.abs(ia - ib) === 1) {
               const lo = list[Math.max(ia, ib)];
-              sgap[lo] = Math.max(sgap[lo] || 0, sh + 24 + (this.K[lo].badges.length ? 14 : 0));
+              addGap(pSgap, lo, sh, 24 + (this.K[lo].badges.length ? 14 : 0));
             }
           } else if (Math.abs(ga - gb) === 1) {
             const j = Math.min(ga, gb);
             const lo = ga < gb ? g.to : g.from;
-            rgap[j] = Math.max(rgap[j], sh + 28 + (this.K[lo].badges.length ? 14 : 0));
+            addGap(pRgap, j, sh, 28 + (this.K[lo].badges.length ? 14 : 0));
           } else {
             const lo = Math.min(ga, gb);
             rgap[lo] = Math.max(rgap[lo], Math.min(sh + 24, 120));
           }
         }
+        for (const [k, { h: gh, pad }] of Object.entries(pSgap)) sgap[k] = Math.max(sgap[k] || 0, gh + pad);
+        for (const [k, { h: gh, pad }] of Object.entries(pRgap)) rgap[k] = Math.max(rgap[k], gh + pad);
       }
     }
     const noteByBlock = {};
