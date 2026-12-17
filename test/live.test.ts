@@ -3158,4 +3158,124 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "wide inline story framing keeps title outside fade and selected story in bounds at readable scale",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "Parcel router",
+        title: "Compare how parcel routes and receipts move across storage and workers",
+        nodes: [
+          { id: "n1", kind: "app", name: "Dispatch console", role: "Submits parcel batches" },
+          { id: "n2", kind: "service", name: "Intake router", role: "Validates and fans out" },
+          {
+            id: "n3", kind: "store", name: "Parcel store", role: "Holds active routes", medium: "disk",
+            nodes: [
+              { id: "n4", kind: "store", name: "Route ledger", role: "Active parcel entries", medium: "disk" },
+              { id: "n5", kind: "store", name: "Staging log", role: "Pending route changes", medium: "disk" },
+            ],
+          },
+          { id: "n6", kind: "worker", name: "Manifest worker", role: "Builds carrier sheets" },
+          { id: "n7", kind: "store", name: "Receipt cache", role: "Recent dispatch replies", medium: "memory" },
+          { id: "n8", kind: "store", name: "Archive bucket", role: "Long-term parcel records", medium: "bucket" },
+          { id: "n9", kind: "service", name: "Audit tracker", role: "Records dispatch events" },
+        ],
+        edges: [
+          { from: "n1", to: "n2", label: "submit batch" },
+          { from: "n2", to: "n3", label: "write route" },
+          { from: "n3", to: "n8", label: "archive copy" },
+          { from: "n2", to: "n6", label: "queue manifest" },
+          { from: "n6", to: "n7", label: "store receipt" },
+          { from: "n7", to: "n1", label: "confirm receipt" },
+          { from: "n2", to: "n9", label: "log dispatch" },
+        ],
+        stories: [
+          { id: "s1", label: "Direct route", steps: [{ from: "n1", to: "n2", say: "send parcel batch" }, { from: "n2", to: "n4", say: "save route row" }] },
+          { id: "s2", label: "Archive sync", steps: [{ from: "n2", to: "n4", say: "save route row" }, { from: "n3", to: "n8", say: "copy to archive" }] },
+          { id: "s3", label: "Audit log", steps: [{ from: "n1", to: "n2", say: "send parcel batch" }, { from: "n2", to: "n9", say: "emit audit record" }] },
+          {
+            id: "s4", label: "Retry with cached receipt",
+            steps: [
+              { from: "n1", to: "n2", say: "Submit batch with retry id" },
+              { from: "n2", to: "n4", say: "Check route ledger rows" },
+              { from: "n2", to: "n1", say: "Return provisional batch ack" },
+              { from: "n6", to: "n7", say: "Store carrier receipts" },
+              { from: "n2", to: "n4", say: "Commit final route ledger state" },
+            ],
+          },
+        ],
+      };
+
+      const doc: PageDoc = {
+        title: "Parcel Router Decision",
+        blocks: [{ kind: "diagram", id: "parcel-map", title: "Topology", arch }],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.padding = "0";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "966px";
+          el.doc = d;
+        }, doc);
+        await page.waitForFunction(() => {
+          const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+          return host?.dataset.archState === "ready";
+        });
+
+        await page.evaluate(() => {
+          document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-chip[data-s="s4"]')!.click();
+        });
+        await page.waitForTimeout(650);
+
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+          const smap = host.querySelector<HTMLElement>(".smap")!;
+          const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+          const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = canvas.getBoundingClientRect();
+          const vb = svg.viewBox.baseVal;
+          const tr = svg.querySelector(".overview .thesis")!.getBoundingClientRect();
+          const pr = svg.querySelector(".overview .pathlayer")!.getBoundingClientRect();
+          const fade = (name: string) => parseFloat(svg.style.getPropertyValue(name)) || 0;
+          const [ft, fb, fl, fr] = [fade("--ft"), fade("--fb"), fade("--fl"), fade("--fr")];
+          const steps = Array.from(svg.querySelectorAll(".overview .pathlayer > .step")).filter((g) => g.querySelector("text"));
+          const clippedSteps = steps
+            .filter((g) => {
+              const r = g.getBoundingClientRect();
+              return r.left < cr.left - 1 || r.right > cr.right + 1 || r.top < cr.top - 1 || r.bottom > cr.bottom + 1;
+            })
+            .map((g) => g.textContent?.trim() ?? "");
+          return {
+            hostWidth: Math.round(host.getBoundingClientRect().width),
+            scale: cr.width / vb.width,
+            cut: smap.classList.contains("cut"),
+            ft,
+            titleOutsideFade: tr.top >= cr.top + ft && tr.bottom <= cr.bottom - fb && tr.left >= cr.left + fl && tr.right <= cr.right - fr,
+            storyInBounds: pr.left >= cr.left - 1 && pr.right <= cr.right + 1 && pr.top >= cr.top - 1 && pr.bottom <= cr.bottom + 1,
+            stepLabelCount: steps.length,
+            clippedSteps,
+          };
+        });
+
+        expect(res.hostWidth).toBe(920);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.cut).toBe(false);
+        expect(res.ft).toBe(0);
+        expect(res.titleOutsideFade).toBe(true);
+        expect(res.storyInBounds).toBe(true);
+        expect(res.stepLabelCount).toBe(4);
+        expect(res.clippedSteps).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });
