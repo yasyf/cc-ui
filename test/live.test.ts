@@ -3462,4 +3462,105 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "external Metering block keeps plug and 24-character role text separated at 390px and 1280px",
+    async () => {
+      const cases = [
+        { width: 390, height: 844, role: "sends the lamp-hour bill" },
+        { width: 1280, height: 900, role: "billing for each lamp-hr" },
+      ] as const;
+      for (const { width, height, role } of cases) {
+        const lampMap: ArchDoc = {
+          arch: 1,
+          name: "Street lamp billing",
+          title: "Street lamp transformer logs burn hours and bills via Metering",
+          nodes: [
+            { id: "transformer", kind: "service", name: "Transformer", role: "feeds the street lamps" },
+            { id: "ledger", kind: "store", medium: "disk", name: "Usage ledger", role: "stores lamp burn totals" },
+            { id: "metering", kind: "external", name: "Metering", role },
+          ],
+          edges: [
+            { from: "transformer", to: "ledger", label: "log burn" },
+            { from: "ledger", to: "metering", label: "send hours" },
+          ],
+          stories: [
+            {
+              id: "nightly",
+              label: "Nightly bill",
+              tone: "ok",
+              steps: [
+                { from: "transformer", to: "ledger", say: "records lamp burn hours" },
+                { from: "ledger", to: "metering", say: "sends nightly lamp usage" },
+              ],
+            },
+          ],
+          start: { story: "nightly" },
+        };
+        const doc: PageDoc = {
+          title: "Lamp Billing Map",
+          blocks: [{ kind: "diagram", id: "lamp-billing", title: "Lamp billing map", arch: lampMap }],
+        };
+        const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          }, doc);
+          await page.waitForFunction(() => {
+            const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+            return host?.dataset.archState === "ready";
+          });
+          const res = await page.evaluate(() => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const host = root.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+            const block = host.querySelector<SVGGElement>('.overview .block[data-block="metering"]')!;
+            const paper = block.querySelector<SVGRectElement>("rect.paper")!.getBoundingClientRect();
+            const plugParts = Array.from(block.querySelectorAll<SVGGElement>(":scope > g.k-ink2")).map((el) =>
+              el.getBoundingClientRect(),
+            );
+            const plug = {
+              left: Math.min(...plugParts.map((r) => r.left)),
+              right: Math.max(...plugParts.map((r) => r.right)),
+              top: Math.min(...plugParts.map((r) => r.top)),
+              bottom: Math.max(...plugParts.map((r) => r.bottom)),
+            };
+            const roleEl = block.querySelector<SVGTextElement>("text.t-ink2")!;
+            const roleSpans = Array.from(roleEl.querySelectorAll<SVGTSpanElement>("tspan"));
+            const roleLines = roleSpans.map((el) => el.getBoundingClientRect());
+            const textLines = Array.from(block.querySelectorAll<SVGTSpanElement>("text tspan")).map((el) =>
+              el.getBoundingClientRect(),
+            );
+            const inside = (r: { left: number; right: number; top: number; bottom: number }) =>
+              r.left >= paper.left && r.right <= paper.right && r.top >= paper.top && r.bottom <= paper.bottom;
+            const hits = (a: DOMRect, b: { left: number; right: number; top: number; bottom: number }) =>
+              a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top;
+            return {
+              plugParts: plugParts.length,
+              roleText: roleSpans.map((el) => el.textContent ?? "").join(" "),
+              roleLineCount: roleLines.length,
+              plugInside: inside(plug),
+              roleInside: roleLines.every(inside),
+              roleHitsPlug: roleLines.filter((r) => hits(r, plug)).length,
+              textHitsPlug: textLines.filter((r) => hits(r, plug)).length,
+              partHits: textLines.reduce((sum, t) => sum + plugParts.filter((p) => hits(t, p)).length, 0),
+            };
+          });
+          expect(res.plugParts).toBe(4);
+          expect(res.roleText).toBe(role);
+          expect(res.roleLineCount).toBeGreaterThanOrEqual(2);
+          expect(res.plugInside).toBe(true);
+          expect(res.roleInside).toBe(true);
+          expect(res.roleHitsPlug).toBe(0);
+          expect(res.textHitsPlug).toBe(0);
+          expect(res.partHits).toBe(0);
+        } finally {
+          await context.close();
+        }
+      }
+    },
+    30_000,
+  );
 });
