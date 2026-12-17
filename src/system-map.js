@@ -2402,7 +2402,7 @@ class Board {
     (this.linkEls || []).forEach((g, i) => g && g.classList.toggle("dim", !!p && !(this.litLinks && this.litLinks.has(i))));
     for (const e of this.labEls || []) e.g.classList.toggle("dim", !!p && !(this.litLinks && this.litLinks.has(e.i)));
     for (const e of [...(this.linkEls || []), ...(this.labEls || []).map((x) => x.g)]) if (e) e.classList.toggle("lit", !!p && !!this.litLinks && this.litLinks.has(Number(e.dataset.link)));
-    this.svg.querySelectorAll(".frame, .lanes, .thesis").forEach((x) => x.classList.toggle("dim", !!p));
+    this.svg.querySelectorAll(".frame, .lanes").forEach((x) => x.classList.toggle("dim", !!p));
     this.svg.querySelectorAll(".part").forEach((x) => x.classList.toggle("on", x.dataset.part === this.st.part));
     this.svg.querySelectorAll(".edge, .elab").forEach((x) => x.classList.toggle("on", !!this.st.part && (x.dataset.a === this.st.part || x.dataset.b === this.st.part)));
     this.svg.querySelector(".inside-art")?.classList.toggle("picked", !!this.st.part);
