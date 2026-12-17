@@ -664,8 +664,8 @@ function placer(hard, band = null, tight = false) {
     segs.forEach(([p, q, len], rank) => {
       if (len < 10) return;
       const horiz = Math.abs(p[1] - q[1]) < Math.abs(p[0] - q[0]);
-      const nStops = Math.min(90, Math.ceil(len / 12));
-      const stops = band && !horiz && len > (tight ? 60 : 120)
+      const nStops = Math.min(90, Math.ceil(len / (tight ? 8 : 12)));
+      const stops = band && !horiz && len > (tight ? 40 : 120)
         ? Array.from({ length: nStops }, (_, i) => (i + 0.5) / nStops)
         : [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86];
       const dists = band ? (tight ? [5, 11, 18, 26, 36, 48, 62] : [5, 13, 24, 38, 52, 68]) : [5, 13, 24, 38];
@@ -674,7 +674,9 @@ function placer(hard, band = null, tight = false) {
         const cy = p[1] + (q[1] - p[1]) * t;
         const hx = tight && band ? clamp(cx - size.w / 2, band.x0, Math.max(band.x0, band.x1 - size.w)) : cx - size.w / 2;
         for (const d of dists) {
-          const opts = horiz ? [[hx, cy - size.h - d], [hx, cy + d]] : [[cx + d, cy - size.h / 2], [cx - size.w - d, cy - size.h / 2]];
+          const opts = horiz
+            ? [[cx - size.w / 2, cy - size.h - d], [cx - size.w / 2, cy + d], ...(hx !== cx - size.w / 2 ? [[hx, cy - size.h - d], [hx, cy + d]] : [])]
+            : [[cx + d, cy - size.h / 2], [cx - size.w - d, cy - size.h / 2]];
           for (const [x, y] of opts) {
             const r = { x, y, w: size.w, h: size.h };
             if (!free(r)) continue;
@@ -1052,16 +1054,35 @@ class Board {
     return Math.max(...b.name.split(/\s+/).map((x) => measure(x, this.ty.name))) + k.g + k.l + k.r + 4;
   }
 
+  blockFooter(b, tw) {
+    if (this.o.compact) return { pills: [], logOff: null, h: this.unbuilt(b) ? 26 : 0 };
+    const tag = this.tagOf(b);
+    const raw = [...(tag ? [{ text: tag, cls: "", w: this.pillW(tag) }] : []), ...(this.unbuilt(b) ? [{ text: b.status, cls: "warn", w: this.pillW(b.status) }] : [])];
+    const rows = [];
+    for (const p of raw) {
+      const cur = rows[rows.length - 1];
+      if (cur && cur.w + 6 + p.w <= tw) { cur.items.push({ ...p, dx: cur.w + 6 }); cur.w += 6 + p.w; }
+      else rows.push({ w: p.w, items: [{ ...p, dx: 0 }] });
+    }
+    const log = b.kind === "log";
+    if (!rows.length) return { pills: [], logOff: log ? 15 : null, h: log ? 26 : 0 };
+    const pills = rows.flatMap((row, i) => row.items.map((p) => ({ text: p.text, cls: p.cls, dx: p.dx, off: 19 + (rows.length - 1 - i) * 22 })));
+    const baseH = 26 + (rows.length - 1) * 22;
+    if (!log || rows[rows.length - 1].w + 8 + 68 <= tw) return { pills, logOff: log ? 15 : null, h: baseH };
+    const logOff = 34 + (rows.length - 1) * 22;
+    return { pills, logOff, h: logOff + 8 };
+  }
+
   blockText(b, w) {
     const k = this.inset(b);
     const tw = w - k.l - k.r;
     const name = wrap(b.name, tw - k.g, this.ty.name);
     const role = this.o.compact ? [] : wrap(b.role, this.sil(b) === "actor" ? tw - k.g : tw, this.T.role);
-    const foot = this.unbuilt(b) || (!this.o.compact && (this.tagOf(b) || b.kind === "log")) ? 26 : 0;
+    const foot = this.blockFooter(b, tw);
     const strip = this.o.compact ? [] : this.stripOf(b);
     const heaps = this.o.compact ? [] : this.heapOf(b).map((m) => { const p = this.shapeOf(m); return { m, lines: wrap(p && p.role ? p.role : this.labelOf(m), w - 76, this.T.heap) }; });
     const heapH = heaps.reduce((s, x) => s + Math.max(46, x.lines.length * this.T.heap.lh + 18) + 8, 0);
-    return { k, name, role, foot, strip, heaps, h: k.t + name.length * this.ty.name.lh + 4 + role.length * this.T.role.lh + (strip.length ? 44 : 0) + (heapH ? heapH + 6 : 0) + foot + k.b };
+    return { k, name, role, foot, strip, heaps, h: k.t + name.length * this.ty.name.lh + 4 + role.length * this.T.role.lh + (strip.length ? 44 : 0) + (heapH ? heapH + 6 : 0) + foot.h + k.b };
   }
 
   heapOf(b) {
@@ -1287,8 +1308,49 @@ class Board {
     const stackNotes = !compact && this.st.stack && fw > 0 && fw < 460;
     const belowNotes = stackNotes || (!compact && this.st.cols > 0);
     if (stackNotes) {
-      const tallLab = Math.max(0, ...B.links.map((_, i) => this.linkLabel(i)?.h || 0));
-      if (tallLab) for (let j = 0; j < rgap.length; j++) rgap[j] = Math.max(rgap[j], tallLab + 24);
+      if (nx === 1) {
+        const seq = [];
+        for (let j = 0; j < ny; j++) for (const id of cells[`0,${j}`] || []) seq.push({ id, j });
+        const pos = Object.fromEntries(seq.map((s, k) => [s.id, k]));
+        const need = Array(Math.max(0, seq.length - 1)).fill(0);
+        const selfNeed = Array(Math.max(0, seq.length - 1)).fill(0);
+        const span = (a, b, h) => {
+          if (!h || pos[a] == null || pos[b] == null) return;
+          for (let k = Math.min(pos[a], pos[b]); k < Math.max(pos[a], pos[b]); k++) need[k] = Math.max(need[k], h);
+        };
+        const stepH = (rows) => this.rowsOf(rows, this.T.step).h;
+        const recSelf = (s, n) => {
+          if (s.from !== s.to || pos[s.from] == null || pos[s.from] >= selfNeed.length) return;
+          selfNeed[pos[s.from]] = Math.max(selfNeed[pos[s.from]], stepH([{ n, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" }]));
+        };
+        B.links.forEach((l, i) => span(l.from, l.to, this.linkLabel(i)?.h || 0));
+        for (const rl of this.SM.rails) {
+          const l = B.links[rl.link];
+          span(l.from, l.to, stepH([{ n: rl.i, text: B.spine.steps[rl.i].say, tone: "marker" }]));
+        }
+        this.SM.free.forEach((n) => recSelf(B.spine.steps[n], n));
+        for (const p of B.paths) {
+          const byLink = {};
+          p.steps.forEach((s, i) => {
+            if (s.from === s.to) { recSelf(s, i); return; }
+            const li = this.linkFor(s.from, s.to);
+            const k = li >= 0 ? `${li}:${B.links[li].from === s.from ? "f" : "r"}` : `l:${i}`;
+            (byLink[k] = byLink[k] || { a: s.from, b: s.to, rows: [] }).rows.push({ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" });
+          });
+          for (const g of Object.values(byLink)) span(g.a, g.b, stepH(g.rows));
+        }
+        for (let k = 0; k < seq.length - 1; k++) {
+          const cur = seq[k];
+          const nxt = seq[k + 1];
+          const gap = Math.max(need[k] ? need[k] + (cur.j === nxt.j ? 20 : 24) : 0, selfNeed[k] ? selfNeed[k] + 26 : 0);
+          if (!gap) continue;
+          if (cur.j === nxt.j) sgap[nxt.id] = Math.max(sgap[nxt.id] || 0, gap);
+          else rgap[cur.j] = Math.max(rgap[cur.j], gap);
+        }
+      } else {
+        const tallLab = Math.max(0, ...B.links.map((_, i) => this.linkLabel(i)?.h || 0));
+        if (tallLab) for (let j = 0; j < rgap.length; j++) rgap[j] = Math.max(rgap[j], tallLab + 24);
+      }
       const stepW = Math.min(this.L.labelW, Math.max(68, fw - colW[0] - 88));
       const loopW = Math.max(68, Math.floor(Math.min(colW[0], fw - 8) - 36));
       for (const p of B.paths) {
@@ -1899,7 +1961,7 @@ class Board {
     if (kind === "worker") D.cycle(g, x + w - 21, y + 25, 8);
     if (kind === "external") D.plug(g, x + w - 21, y + 25);
     if (kind === "key") D.key(g, x + w - 42, y + 28, 0.38);
-    if (b.kind === "log") for (let i = 0; i < 4; i++) this.R("k-ink2", this.rc.rectangle(x + w - k.r - 4 * 17 + i * 17, y + h - k.b - 15, 13, 9, this.O({ strokeWidth: 1.1, roughness: 0.7 })), g);
+    if (tx.foot.logOff != null) for (let i = 0; i < 4; i++) this.R("k-ink2", this.rc.rectangle(x + w - k.r - 4 * 17 + i * 17, y + h - k.b - tx.foot.logOff, 13, 9, this.O({ strokeWidth: 1.1, roughness: 0.7 })), g);
     let ty = y + k.t + this.ty.name.size - 3;
     this.text(g, x + k.l, ty, tx.name, this.ty.name, "");
     ty += (tx.name.length - 1) * this.ty.name.lh + 6 + this.T.role.size;
@@ -1911,11 +1973,7 @@ class Board {
       this.drawHeapIn(g, hp, { x: x + 10, y: cy, w: w - 20, h: hh });
       cy += hh + 8;
     }
-    const tag = this.tagOf(b);
-    const fy = y + h - k.b - 19;
-    let fx = x + k.l;
-    if (tag) fx = this.pill(g, fx, fy, tag, "") + 6;
-    if (dashed) this.pill(g, fx, fy, b.status, "warn");
+    for (const p of tx.foot.pills) this.pill(g, x + k.l + p.dx, y + h - k.b - p.off, p.text, p.cls);
     this.drawBadges(b, g);
   }
 
@@ -2209,6 +2267,15 @@ class Board {
     return { x0, x1 };
   }
 
+  dialogBand() {
+    if (!this.o.dialog || !this.G?.ext) return null;
+    const cw = this.canvas.getBoundingClientRect().width;
+    const fw = cw ? Math.max(0, Math.floor(cw / READ - this.margin(false, this.st.stack) * 2) - 2) : 0;
+    if (!fw) return null;
+    const extra = Math.max(0, fw - this.G.ext.w);
+    return { x0: this.G.ext.x - extra / 2, x1: this.G.ext.x + this.G.ext.w + extra / 2 };
+  }
+
   drawLinks() {
     const B = this.B;
     const place = placer(this.obstacles(), this.band || this.stackBand(), this.st.stack);
@@ -2237,6 +2304,16 @@ class Board {
     soft.push(...Object.values(this.railPts), ...Object.values(this.loosePts));
     this.bars = {};
     if (!this.o.compact) B.spine.steps.forEach((s, i) => { if (s.waitsFor) this.bars[i] = this.waitBar(i, s.waitsFor); });
+    const sp = this.layers.spine;
+    const drawFree = (n) => {
+      const s = B.spine.steps[n];
+      const g = this.el("g", { class: "step", "data-step": n }, sp);
+      this.seed = hash(`spine-free-${n}`);
+      this.drawLoose(g, s, B.spine.steps, "marker", false, this.T.step, n, this.el("g", { class: "step", "data-step": n }, this.layers.spineRing), place, soft);
+      this.wireStep(g, n, null);
+    };
+    const selfFree = this.st.stack ? this.SM.free.filter((n) => B.spine.steps[n].from === B.spine.steps[n].to) : [];
+    for (const n of selfFree) drawFree(n);
     const order = B.links.map((l, i) => i).sort((a, b) => (this.SM.on[b] ? 1 : 0) - (this.SM.on[a] ? 1 : 0) || (this.rec.has(a) ? 1 : 0) - (this.rec.has(b) ? 1 : 0) || a - b);
     for (const i of order) {
       const l = B.links[i];
@@ -2263,7 +2340,6 @@ class Board {
       }
       this.labEls.push({ g: lab, i, spine });
     }
-    const sp = this.layers.spine;
     for (const rl of this.SM.rails) {
       const pts = this.railPts[rl.i];
       this.seed = hash(`rail-${rl.i}`);
@@ -2274,13 +2350,7 @@ class Board {
       if (spot) { leader(g, spot, "k-marker"); this.drawRows(g, spot.r, size, "spine"); }
       this.wireStep(g, rl.i, null);
     }
-    for (const n of this.SM.free) {
-      const s = B.spine.steps[n];
-      const g = this.el("g", { class: "step", "data-step": n }, sp);
-      this.seed = hash(`spine-free-${n}`);
-      this.drawLoose(g, s, B.spine.steps, "marker", false, this.T.step, n, this.el("g", { class: "step", "data-step": n }, this.layers.spineRing), place, soft);
-      this.wireStep(g, n, null);
-    }
+    for (const n of this.SM.free) if (!selfFree.includes(n)) drawFree(n);
     this.drawCallouts();
   }
 
@@ -2426,7 +2496,7 @@ class Board {
     const hard = [...this.obstacles(), ...this.svg.querySelectorAll(".overview .note")].map((x) => (x instanceof Element ? this.boxOf(x) : x));
     for (const e of this.labEls || []) if (!e.g.classList.contains("gone")) hard.push(this.boxOf(e.g));
     const inBand = !!(this.band && (this.st.stack || this.wideInline()));
-    const place = placer(hard, this.band || this.stackBand(), this.st.stack || inBand);
+    const place = placer(hard, this.band || this.stackBand() || this.dialogBand(), this.st.stack || inBand);
     const linkDirs = {};
     p.steps.forEach((s) => {
       if (s.from !== s.to) {
@@ -2480,7 +2550,7 @@ class Board {
         this.R("k-hl", this.rc.path(this.arrowPath(pts), this.O({ strokeWidth: 12, roughness: 0.5 })), hl);
         const cls = tone === "red" ? "k-red" : tone === "ink2" ? "k-ink2" : "k-marker";
         this.drawArrow(g, pts, 2.8, s.risk ? [11, 8] : null, "fill", cls, cls.replace("k-", "fh-"));
-        if (s.stop) { const m = pts.length > 2 ? pts[Math.floor(pts.length / 2)] : [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2]; this.octagon(g, m[0], m[1]); }
+        if (s.stop) { const m = pts.length > 2 ? pts[Math.floor(pts.length / 2)] : [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2]; this.octagon(g, m[0], m[1]); place.add({ x: m[0] - 12, y: m[1] - 12, w: 24, h: 24 }); }
         if (!done.has(dirKey)) {
           done.add(dirKey);
           const rows = onLink[dirKey].map((n) => { const x = p.steps[n]; return { n, text: x.say, tone: x.risk ? "red" : x.stop ? "ink2" : "marker" }; });
