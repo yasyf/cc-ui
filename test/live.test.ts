@@ -5093,4 +5093,102 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "expanded phone page map reveals the consequence destination on story 3 and reopen and restores the starting view on story 1",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "who-reads-card",
+        title: "Who reads the card, and who pays under each option",
+        nodes: [
+          { id: "taste", kind: "service", name: "Taste test", role: "Tries each new tray on a sample first", status: "planned" },
+          { id: "slot", kind: "service", name: "Oven slot", role: "One big bake per oven; others queue", status: "planned" },
+          { id: "others", kind: "app", name: "Other bakeries", role: "Share the oven's bake slot", status: "live" },
+          { id: "card", kind: "store", name: "Card box", role: "One card per burnt tray", status: "planned", medium: "pages" },
+          { id: "sweep", kind: "worker", name: "Sweeper job", role: "Log option: bins done cards", status: "planned" },
+          { id: "admin", kind: "app", name: "Counter board", role: "Shows each tray and its state", status: "planned" },
+          { id: "list", kind: "store", name: "Oven's own list", role: "The oven's list of baked trays", status: "live", medium: "pages" },
+        ],
+        edges: [
+          { from: "taste", to: "slot", label: "rebakes" },
+          { from: "slot", to: "others", label: "blocks" },
+          { from: "taste", to: "card", label: "burns: 1 card" },
+          { from: "sweep", to: "card", label: "bins", kind: "control" },
+          { from: "admin", to: "card", label: "reads" },
+          { from: "admin", to: "list", label: "reads" },
+        ],
+        stories: [
+          { id: "s-card", label: "Card per burnt tray; no log", tone: "ok", steps: [{ from: "taste", to: "card", say: "burn: one card" }, { from: "admin", to: "card", say: "board reads one card" }] },
+          { id: "s-log", label: "Log cards + sweeper job", steps: [{ from: "taste", to: "card", say: "every tray: a card" }, { from: "sweep", to: "card", say: "sweeper bins done cards" }, { from: "admin", to: "list", say: "board reads the list" }] },
+          { id: "s-head", label: "Head: relearned each shift", tone: "fail", steps: [{ from: "taste", to: "slot", say: "Rebake after a shift: up to 150 s" }, { from: "slot", to: "others", say: "If loaves return: est. 1,550 s/day", mark: "risk" }] },
+          { id: "s-recheck", label: "Recheck each card per shift", steps: [{ from: "taste", to: "card", say: "burn: one card" }, { from: "admin", to: "card", say: "each shift: one read per card" }] },
+        ],
+        start: { story: "s-card" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => { (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: "Page map consequence", blocks: [{ kind: "diagram", arch: d }] }; }, arch);
+        await page.waitForFunction(() => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready");
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click());
+        await page.waitForFunction(() => {
+          const dlg = document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open]");
+          const svg = dlg?.querySelector<SVGSVGElement>("svg.smap-svg");
+          return Boolean(dlg?.querySelector('.smap-chip[data-s="s-card"][aria-pressed="true"]') && svg && svg.viewBox.baseVal.width > 0);
+        });
+
+        const measure = () =>
+          page.evaluate(async () => {
+            const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
+            dlg.classList.add("still");
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const inFrame = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const box = (id: string) => svg.querySelector<SVGGElement>(`.overview .block[data-block="${id}"]`)!.getBoundingClientRect();
+            return {
+              story: dlg.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null,
+              scrollTop: canvas.scrollTop,
+              titleInside: inFrame(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+              tasteInside: inFrame(box("taste")),
+              slotInside: inFrame(box("slot")),
+              othersInside: inFrame(box("others")),
+            };
+          });
+
+        const start = await measure();
+        expect(start).toEqual({ story: "s-card", scrollTop: 0, titleInside: true, tasteInside: true, slotInside: true, othersInside: false });
+
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-head"]')!.click());
+        const on3 = await measure();
+        expect(on3.story).toBe("s-head");
+        expect(on3.scrollTop).toBeGreaterThan(0);
+        expect(on3.slotInside).toBe(true);
+        expect(on3.othersInside).toBe(true);
+
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-card"]')!.click());
+        expect(await measure()).toEqual(start);
+
+        await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-head"]')!.click();
+          root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] [data-z="close"]')!.click();
+          root.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
+        });
+        const reopened = await measure();
+        expect(reopened.story).toBe("s-head");
+        expect(reopened.scrollTop).toBeGreaterThan(0);
+        expect(reopened.slotInside).toBe(true);
+        expect(reopened.othersInside).toBe(true);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });

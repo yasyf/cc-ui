@@ -3577,24 +3577,24 @@ class Board {
   storyScroll(prev) {
     const p = this.st.story && this.path(this.st.story);
     if (!p || !this.G || !this.blockEls) return 0;
+    const home = this.o.home || (this.B.start && this.B.start.story);
+    if (home && this.st.story === home) return 0;
     const ids = [...new Set(p.steps.flatMap((s) => [s.from, s.to]))].filter((id) => this.G.box[id] && this.blockEls[id]);
     if (!ids.length) return 0;
-    const topOf = (xs) => xs.reduce((a, b) => (this.G.box[b].y < this.G.box[a].y ? b : a));
     const cr = this.canvas.getBoundingClientRect();
     if (!cr.height) return 0;
     const pad = 16;
     const max = Math.max(0, this.canvas.scrollHeight - this.canvas.clientHeight);
     const rectY = (id) => { const br = this.blockEls[id].g.getBoundingClientRect(); return br.height ? [this.canvas.scrollTop + br.top - cr.top, this.canvas.scrollTop + br.bottom - cr.top] : null; };
-    const to = (r) => (r[1] + pad <= cr.height ? 0 : clamp(r[0] - pad, 0, max));
-    const first = topOf(ids);
+    const first = ids.reduce((a, b) => (this.G.box[b].y < this.G.box[a].y ? b : a));
     const fr = rectY(first);
     if (!fr) return 0;
-    const base = to(fr);
-    const was = prev && this.path(prev);
-    const shared = was ? new Set(was.steps.flatMap((s) => [s.from, s.to])) : null;
-    const fresh = shared && shared.has(first) ? ids.filter((id) => !shared.has(id)) : [];
-    const nr = fresh.length ? rectY(topOf(fresh)) : null;
-    return nr && nr[0] >= base + cr.height ? to(nr) : base;
+    const base = fr[1] + pad <= cr.height ? 0 : clamp(fr[0] - pad, 0, max);
+    const ref = this.path(home || prev);
+    const shared = ref ? new Set(ref.steps.flatMap((s) => [s.from, s.to])) : null;
+    const fresh = shared ? [...new Set(p.steps.map((s) => s.to))].filter((id) => !shared.has(id) && this.G.box[id] && this.blockEls[id]).map(rectY).filter(Boolean) : [];
+    const end = fresh.length ? Math.max(...fresh.map((r) => r[1])) : 0;
+    return end && end + pad > base + cr.height && (shared.has(first) || end - fr[0] + pad * 2 <= cr.height) ? clamp(end + pad - cr.height, 0, max) : base;
   }
 
   animateTo(target, ms, focus, prev) {
@@ -4119,9 +4119,12 @@ export function mount(host, map, opts) {
     }
     modal.setAttribute("aria-label", model.thesis);
     if (!modal.open) modal.showModal();
-    if (!dlg) dlg = new Board(modal, model, { rough: opts.rough, skin: opts.skin, nav: opts.nav, dialog: true, state: view, onState: (v) => { if (inline) { if (inline.mode) inline.want = v; else inline.show(v); } onState(v); }, onOpen: () => {}, onClose: close });
+    if (!dlg) dlg = new Board(modal, model, { rough: opts.rough, skin: opts.skin, nav: opts.nav, dialog: true, state: view, home: opts.state && opts.state.story, onState: (v) => { if (inline) { if (inline.mode) inline.want = v; else inline.show(v); } onState(v); }, onOpen: () => {}, onClose: close });
     else { dlg.canvas.scrollTop = 0; dlg.refresh(); dlg.show(view); }
+    const focus = () => { if (dlg.scrollY && !dlg.st.shape) dlg.canvas.scrollTop = dlg.storyScroll(); };
+    focus();
     await dlg.ready;
+    focus();
     return dlg;
   };
   const set = (next, view) => {
