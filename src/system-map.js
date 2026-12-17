@@ -55,6 +55,8 @@ const CSS = String.raw`
 .smap-tools button:hover, .smap-open:hover { border-color: var(--wb-ink-3); }
 .smap-canvas { position: relative; min-width: 0; height: 360px; max-height: var(--smap-max-h, 80vh); overflow: hidden; touch-action: pan-y; }
 .smap.dialog > .smap-canvas { height: auto; max-height: none; touch-action: none; }
+.smap.dialog.scroll-y > .smap-canvas { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; }
+.smap.dialog.scroll-y > .smap-canvas::-webkit-scrollbar { display: none; }
 .smap.inline-fit > .smap-canvas { max-height: none; }
 .smap.compact > .smap-canvas { touch-action: auto; }
 .smap-canvas svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; -webkit-user-select: none; }
@@ -86,7 +88,7 @@ const CSS = String.raw`
 .smap-story-dot.pending { background: var(--wb-amber); }
 .smap-problems { padding: 12px 14px; color: var(--wb-red); font-size: 13px; }
 .smap-problems ul { margin: 6px 0 0; padding-left: 18px; }
-.smap-dialog { padding: 0; margin: 0; border: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: 100vw; max-height: 100dvh; background: var(--wb-paper, #fbfaf5); overflow: hidden; }
+.smap-dialog { padding: 0; margin: 0; border: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: 100vw; max-height: 100dvh; background: var(--wb-paper, #fbfaf5); overflow: hidden; overscroll-behavior: contain; }
 .smap-dialog::backdrop { background: rgba(20, 22, 26, .5); }
 .smap.printing { break-inside: avoid; }
 .smap.printing > .smap-canvas { max-height: none; }
@@ -222,17 +224,17 @@ const CLEAN_TY = {
   role: { size: 14, weight: 400, lh: 18.5, sans: true },
   step: { size: 15, weight: 600, lh: 19.5, sans: true },
   link: { size: 13.5, weight: 500, lh: 17, sans: true },
-  frame: { size: 12.5, weight: 650, lh: 15, sans: true },
+  frame: { size: 13, weight: 650, lh: 16, sans: true },
   note: { size: 14.5, weight: 500, lh: 19.5, sans: true },
   heap: { size: 13, weight: 500, lh: 16.5, sans: true },
   member: { size: 14.5, weight: 650, lh: 18.5, sans: true },
   mrole: { size: 13, weight: 400, lh: 16.5, sans: true },
   hold: { size: 13, weight: 500, lh: 16.5, sans: true },
   small: { size: 13, weight: 500, lh: 17, sans: true },
-  badge: { size: 12, weight: 700, lh: 15, sans: true },
-  tag: { size: 11, weight: 700, lh: 13, sans: true },
-  lane: { size: 11.5, weight: 650, lh: 14, sans: true },
-  disc: { size: 12, weight: 700, lh: 15, sans: true },
+  badge: { size: 13, weight: 700, lh: 16, sans: true },
+  tag: { size: 13, weight: 700, lh: 16, sans: true },
+  lane: { size: 13, weight: 650, lh: 16, sans: true },
+  disc: { size: 13, weight: 700, lh: 16, sans: true },
   title: { size: 24, weight: 700, lh: 28, sans: true },
 };
 const CLEAN_GLIMPSE = { ...CLEAN_TY, thesis: { size: 28, weight: 650, lh: 34, sans: true }, name: { size: 25, weight: 650, lh: 30, sans: true }, frame: { size: 14.5, weight: 650, lh: 18, sans: true }, badge: { size: 18, weight: 700, lh: 22, sans: true } };
@@ -537,9 +539,9 @@ function router(boxes, vg, hg, avoid) {
     }
     return out.map((c) => ({ ...c, pts: c.pts.filter((p, i, xs) => i === 0 || p[0] !== xs[i - 1][0] || p[1] !== xs[i - 1][1]) }));
   };
-  return (a, b, taken, pref = null) => {
+  return (a, b, taken, pref = null, weight = 200) => {
     let best = null;
-    const score = (c) => len(c.pts) + (c.pts.length - 2) * 48 + crossings(c.pts, taken) * 36 + shy.reduce((n, r) => n + c.pts.slice(1).filter((p, i) => segHits(c.pts[i][0], c.pts[i][1], p[0], p[1], r, 2)).length, 0) * 400 + (pref != null && c.gut?.[0] === "v" && Math.abs(c.gut[1] - pref) > 1 ? 200 : 0);
+    const score = (c) => len(c.pts) + (c.pts.length - 2) * 48 + crossings(c.pts, taken) * 36 + shy.reduce((n, r) => n + c.pts.slice(1).filter((p, i) => segHits(c.pts[i][0], c.pts[i][1], p[0], p[1], r, 2)).length, 0) * 400 + (pref != null && c.gut?.[0] === "v" && Math.abs(c.gut[1] - pref) > 1 ? weight : 0);
     for (const c of [...candidates(a, b), ...detours(a, b)]) {
       if (c.via) continue;
       if (blocked(c.pts, a, b)) continue;
@@ -556,7 +558,7 @@ function router(boxes, vg, hg, avoid) {
   };
 }
 
-function tracks(routes) {
+function tracks(routes, obs = null) {
   const lanes = new Map();
   routes.forEach((r) => {
     if (!r || !r.gut) return;
@@ -567,14 +569,24 @@ function tracks(routes) {
     const hi = kind === "v" ? Math.max(p[1], q[1]) : Math.max(p[0], q[0]);
     const key = `${kind}${Math.round(at)}`;
     if (!lanes.has(key)) lanes.set(key, []);
-    lanes.get(key).push({ r, kind, lo, hi });
+    lanes.get(key).push({ r, kind, at, lo, hi });
   });
+  const clear = (s, k) => {
+    if (!obs) return true;
+    const v = s.at + k;
+    return !obs.some((o) =>
+      s.kind === "v"
+        ? s.lo < o.y + o.h + 7 && s.hi > o.y - 7 && v > o.x - 8 && v < o.x + o.w + 8
+        : s.lo < o.x + o.w + 7 && s.hi > o.x - 7 && v > o.y - 8 && v < o.y + o.h + 8
+    );
+  };
+  const offs = obs ? [0, 10, -10, 20, -20, 30, -30, 40, -40, 50, -50, 60, -60] : [0, 10, -10, 20, -20, 30, -30, 40, -40];
   for (const segs of lanes.values()) {
     const used = [];
     for (const s of segs) {
       let off = 0;
-      for (const k of [0, 10, -10, 20, -20, 30, -30, 40, -40]) {
-        if (!used.some((u) => u.off === k && u.lo < s.hi + 14 && s.lo < u.hi + 14)) { off = k; break; }
+      for (const k of offs) {
+        if (clear(s, k) && !used.some((u) => u.off === k && u.lo < s.hi + 14 && s.lo < u.hi + 14)) { off = k; break; }
       }
       used.push({ off, lo: s.lo, hi: s.hi });
       const ax = s.kind === "v" ? 0 : 1;
@@ -584,11 +596,11 @@ function tracks(routes) {
   }
 }
 
-function placer(hard, band = null, narrow = false) {
+function placer(hard, band = null, tight = false) {
   const taken = hard.map((r) => ({ ...r }));
   const leads = [];
   const outX = (r) => (band ? Math.max(0, band.x0 - r.x) + Math.max(0, r.x + r.w - band.x1) : 0);
-  const oxW = narrow ? 60 : 8;
+  const oxCost = (ox) => (tight && ox > 0 ? 10000 + ox * 20 : ox * 8);
   const through = (r, [[x1, y1], [x2, y2]]) => {
     const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 3);
     for (let i = 0; i <= n; i++) {
@@ -623,35 +635,49 @@ function placer(hard, band = null, narrow = false) {
     return false;
   };
   const spiral = (size, mx, my, soft, strict, reach, lead, own) => {
+    const scoreOf = (r, dist) => {
+      if (!free(r)) return null;
+      const cost = soft.filter((p) => crosses(p, r)).length;
+      const l = lead ? lead(r) : null;
+      if (strict && ((strict === "clear" && cost) || !l)) return null;
+      const lc = l
+        ? soft.filter((p) => p !== own && crosses(p, { x: Math.min(l[0][0], l[1][0]), y: Math.min(l[0][1], l[1][1]), w: Math.max(1, Math.abs(l[1][0] - l[0][0])), h: Math.max(1, Math.abs(l[1][1] - l[0][1])) })).length
+        : 0;
+      const ox = outX(r);
+      return { r, cost, ox, lc, score: cost * 4000 + oxCost(ox) + lc * 14 + dist * 0.4 };
+    };
     let best = null;
     for (let rad = 30; rad <= (reach || 520); rad += 14) {
       let ring = null;
       for (let k = 0; k < 24; k++) {
         const a = (k / 24) * Math.PI * 2;
-        const r = { x: mx + Math.cos(a) * rad - size.w / 2, y: my + Math.sin(a) * rad - size.h / 2, w: size.w, h: size.h };
-        if (!free(r)) continue;
-        const cost = soft.filter((p) => crosses(p, r)).length;
-        const l = lead ? lead(r) : null;
-        if (strict && ((strict === "clear" && cost) || !l)) continue;
-        const lc = l
-          ? soft.filter(
-              (p) =>
-                p !== own &&
-                crosses(p, {
-                  x: Math.min(l[0][0], l[1][0]),
-                  y: Math.min(l[0][1], l[1][1]),
-                  w: Math.max(1, Math.abs(l[1][0] - l[0][0])),
-                  h: Math.max(1, Math.abs(l[1][1] - l[0][1])),
-                }),
-            ).length
-          : 0;
-        const ox = outX(r);
-        const score = cost * 4000 + ox * oxW + lc * 14 + rad * 0.4;
-        if (!ring || score < ring.score) ring = { r, cost, ox, lc, score };
+        const cand = scoreOf({ x: mx + Math.cos(a) * rad - size.w / 2, y: my + Math.sin(a) * rad - size.h / 2, w: size.w, h: size.h }, rad);
+        if (cand && (!ring || cand.score < ring.score)) ring = cand;
       }
       if (ring) {
         if (!best || ring.score < best.score) best = ring;
         if (!ring.cost && !ring.ox && !ring.lc) return ring.r;
+      }
+    }
+    if (tight && band && band.x1 - size.w >= band.x0 && (!best || best.cost || best.ox)) {
+      const lo = band.x0;
+      const hi = band.x1 - size.w;
+      const xs = [];
+      const add = (x) => { const v = clamp(x, lo, hi); if (!xs.some((u) => Math.abs(u - v) < 4)) xs.push(v); };
+      for (const x of [mx - size.w / 2, mx - size.w - 5, mx + 5, lo, hi]) add(x);
+      for (let x = lo + 20; x < hi; x += 24) add(x);
+      const lim = reach || 520;
+      const yLo = own?.length ? Math.min(...own.map((p) => p[1])) : my;
+      const yHi = own?.length ? Math.max(...own.map((p) => p[1])) : my;
+      for (const o of taken) {
+        for (const y of [o.y + o.h + 0.5, o.y - size.h - 0.5]) {
+          const cy = y + size.h / 2;
+          if (cy < yLo - lim || cy > yHi + lim) continue;
+          for (const x of xs) {
+            const cand = scoreOf({ x, y, w: size.w, h: size.h }, Math.hypot(x + size.w / 2 - mx, cy - my));
+            if (cand && (!best || cand.score < best.score)) best = cand;
+          }
+        }
       }
     }
     return best ? best.r : null;
@@ -664,16 +690,16 @@ function placer(hard, band = null, narrow = false) {
     segs.forEach(([p, q, len], rank) => {
       if (len < 10) return;
       const horiz = Math.abs(p[1] - q[1]) < Math.abs(p[0] - q[0]);
-      const nStops = Math.min(90, Math.ceil(len / (narrow ? 8 : 12)));
-      const stops = band && !horiz && len > (narrow ? 40 : 120)
+      const nStops = Math.min(90, Math.ceil(len / (tight ? 8 : 12)));
+      const stops = band && !horiz && len > (tight ? 40 : 120)
         ? Array.from({ length: nStops }, (_, i) => (i + 0.5) / nStops)
         : [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86];
-      const dists = band ? [5, 13, 24, 38, 52, 68] : [5, 13, 24, 38];
+      const dists = band ? (tight ? [5, 11, 18, 26, 36, 48, 62] : [5, 13, 24, 38, 52, 68]) : [5, 13, 24, 38];
       for (const t of stops) {
         const cx = p[0] + (q[0] - p[0]) * t;
         const cy = p[1] + (q[1] - p[1]) * t;
+        const hx = tight && band ? clamp(cx - size.w / 2, band.x0, Math.max(band.x0, band.x1 - size.w)) : cx - size.w / 2;
         for (const d of dists) {
-          const hx = narrow && band ? clamp(cx - size.w / 2, band.x0, Math.max(band.x0, band.x1 - size.w)) : cx - size.w / 2;
           const opts = horiz
             ? [[cx - size.w / 2, cy - size.h - d], [cx - size.w / 2, cy + d], ...(hx !== cx - size.w / 2 ? [[hx, cy - size.h - d], [hx, cy + d]] : [])]
             : [[cx + d, cy - size.h / 2], [cx - size.w - d, cy - size.h / 2]];
@@ -682,7 +708,7 @@ function placer(hard, band = null, narrow = false) {
             if (!free(r)) continue;
             const n = soft.filter((s) => crosses(s, r)).length;
             const ox = outX(r);
-            const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 4000 + ox * oxW;
+            const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 4000 + oxCost(ox);
             if (!best || cost < best.cost) best = { r, cost, n, ox };
           }
         }
@@ -696,10 +722,11 @@ function placer(hard, band = null, narrow = false) {
     const along = (r) => segs.flatMap(([a, b]) => [0.5, 0.3, 0.7, 0.15, 0.85].map((t) => tie(r, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))).find((l) => !cuts(l)) || null;
     const lead = (r) => { const l = first(r); return cuts(l) ? along(r) : l; };
     const clear = spiral(size, mx, my, soft, "clear", band ? 360 : 140, lead, pts);
-    if (best && !best.n && (!clear || outX(clear) >= best.ox)) { taken.push(best.r); return { r: best.r, leader: null }; }
-    const wide = clear || spiral(size, mx, my, soft, "clear", 520, lead, pts);
+    if (best && !best.n && !(tight && best.ox) && (!clear || outX(clear) >= best.ox)) { taken.push(best.r); return { r: best.r, leader: null }; }
+    const wide = (tight ? clear && !outX(clear) : clear) ? clear : spiral(size, mx, my, soft, "clear", 520, lead, pts);
+    if (tight && best && !best.ox && (!wide || outX(wide) > 0)) { taken.push(best.r); return { r: best.r, leader: null }; }
     if (best && !wide) { taken.push(best.r); return { r: best.r, leader: null }; }
-    const r = wide || spiral(size, mx, my, soft, "tied", 520, lead, pts) || spiral(size, mx, my, soft, null, 520, null, pts);
+    const r = (tight && wide && outX(wide) ? null : wide) || spiral(size, mx, my, soft, "tied", 520, lead, pts) || (tight ? wide : null) || spiral(size, mx, my, soft, null, 520, null, pts);
     if (!r) return null;
     const leader = lead(r);
     taken.push(r);
@@ -708,31 +735,39 @@ function placer(hard, band = null, narrow = false) {
   };
   near.around = (size, bx, soft, within) => {
     const opts = [];
+    const ax = (x) => (tight && band ? clamp(x, band.x0, Math.max(band.x0, band.x1 - size.w)) : x);
     for (const d of [12, 26, 44]) {
-      opts.push([bx.x + bx.w + d, bx.y + bx.h - size.h + 8], [bx.x + bx.w + d, bx.y - 4], [bx.x + bx.w - size.w + 20, bx.y + bx.h + d], [bx.x, bx.y + bx.h + d], [bx.x + bx.w - size.w, bx.y - size.h - d], [bx.x - size.w - d, bx.y + bx.h - size.h], [bx.x - size.w - d, bx.y]);
+      opts.push([bx.x + bx.w + d, bx.y + bx.h - size.h + 8], [bx.x + bx.w + d, bx.y - 4], [ax(bx.x + bx.w - size.w + 20), bx.y + bx.h + d], [ax(bx.x), bx.y + bx.h + d], [ax(bx.x + bx.w - size.w), bx.y - size.h - d], ...(tight ? [[ax(bx.x), bx.y - size.h - d]] : []), [bx.x - size.w - d, bx.y + bx.h - size.h], [bx.x - size.w - d, bx.y]);
     }
     const outside = (r) => (within ? Math.max(0, within.x - r.x) + Math.max(0, r.x + r.w - within.x - within.w) + Math.max(0, within.y - r.y) + Math.max(0, r.y + r.h - within.y - within.h) : 0);
     const cut = (r) => soft.filter((s) => crosses(s, r)).length;
     let best = null;
+    let clearOpt = null;
     opts.forEach(([x, y], i) => {
       const r = { x, y, w: size.w, h: size.h };
       if (!free(r)) return;
       const n = cut(r);
       const ox = outX(r);
-      const cost = i + n * 4000 + outside(r) * 0.6 + ox * 8;
+      const cost = i + n * 4000 + outside(r) * 0.6 + oxCost(ox);
       if (!best || cost < best.cost) best = { r, cost, n, ox };
+      if (!n && (!clearOpt || ox < clearOpt.ox)) clearOpt = { r, n: 0, ox };
     });
     if (best && (best.n || best.ox)) {
       const cx = bx.x + bx.w / 2;
       const cy = bx.y + bx.h / 2;
       for (const loose of [false, true]) {
+        let pick = loose && best.n ? clearOpt : null;
         for (let rad = 30; rad <= 260 && (best.n || (best.ox && !loose)); rad += 14) {
           for (let k = 0; k < 24; k++) {
             const a = (k / 24) * Math.PI * 2;
             const r = { x: cx + Math.cos(a) * rad - size.w / 2, y: cy + Math.sin(a) * rad - size.h / 2, w: size.w, h: size.h };
-            if (free(r) && !cut(r) && (!band || !outX(r) || (loose && best.n)) && (loose || !outside(r))) { best = { r, n: 0, ox: outX(r) }; break; }
+            if (!free(r) || cut(r) || (!loose && outside(r))) continue;
+            const ox = outX(r);
+            if (!band || !ox) { best = { r, n: 0, ox: 0 }; pick = null; break; }
+            if (loose && best.n && (!pick || ox < pick.ox)) pick = { r, n: 0, ox };
           }
         }
+        if (pick) best = pick;
       }
     }
     const r = best ? best.r : spiral(size, bx.x + bx.w / 2, bx.y + bx.h / 2, soft);
@@ -984,6 +1019,7 @@ class Board {
     this.st.sel = null;
     this.st.step = null;
     this.applyView(view || was);
+    this.canvas.scrollTop = 0;
     this.key = null;
     this.refresh();
   }
@@ -1110,9 +1146,10 @@ class Board {
     return same >= 0 || strict ? same : pick(b, a);
   }
 
-  rowsOf(rows, ty, width) {
-    const tight = !width && this.st.stack && this.frameW() > 0 && this.frameW() < 420;
-    const maxW = tight ? Math.min(this.L.labelW, 92) : (width || this.L.labelW);
+  rowsOf(rows, ty, width, strict = false) {
+    const fw = this.frameW();
+    const tight = strict || (!width && this.st.stack && fw > 0 && fw < 460);
+    const maxW = width || (tight ? Math.min(this.L.labelW, 92) : this.L.labelW);
     const out = rows.map((r) => {
       const lines = r.text ? balance(r.text, maxW, ty, tight) : [];
       const w = (lines.length ? Math.max(...lines.map((ln) => measure(ln, ty))) : 0) + (r.n != null ? 28 : 0);
@@ -1297,44 +1334,106 @@ class Board {
     const fw = this.frameW();
     const stackNotes = !compact && this.st.stack && fw > 0 && fw < 460;
     const belowNotes = stackNotes || (!compact && this.st.cols > 0);
-    if (stackNotes && nx === 1) {
-      const seq = [];
-      for (let j = 0; j < ny; j++) for (const id of cells[`0,${j}`] || []) seq.push({ id, j });
-      const pos = Object.fromEntries(seq.map((s, k) => [s.id, k]));
-      const need = Array(Math.max(0, seq.length - 1)).fill(0);
-      const selfNeed = Array(Math.max(0, seq.length - 1)).fill(0);
-      const span = (a, b, h) => {
-        if (!h || pos[a] == null || pos[b] == null) return;
-        for (let k = Math.min(pos[a], pos[b]); k < Math.max(pos[a], pos[b]); k++) need[k] = Math.max(need[k], h);
-      };
-      const stepH = (rows) => this.rowsOf(rows, this.T.step).h;
-      const recSelf = (s, n) => {
-        if (s.from !== s.to || pos[s.from] == null || pos[s.from] >= selfNeed.length) return;
-        selfNeed[pos[s.from]] = Math.max(selfNeed[pos[s.from]], stepH([{ n, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" }]));
-      };
-      B.links.forEach((l, i) => span(l.from, l.to, this.linkLabel(i)?.h || 0));
-      for (const rl of this.SM.rails) {
-        const l = B.links[rl.link];
-        span(l.from, l.to, stepH([{ n: rl.i, text: B.spine.steps[rl.i].say, tone: "marker" }]));
+    if (stackNotes) {
+      if (nx === 1) {
+        const seq = [];
+        for (let j = 0; j < ny; j++) for (const id of cells[`0,${j}`] || []) seq.push({ id, j });
+        const pos = Object.fromEntries(seq.map((s, k) => [s.id, k]));
+        const need = Array(Math.max(0, seq.length - 1)).fill(0);
+        const selfNeed = Array(Math.max(0, seq.length - 1)).fill(0);
+        const span = (a, b, h) => {
+          if (!h || pos[a] == null || pos[b] == null) return;
+          for (let k = Math.min(pos[a], pos[b]); k < Math.max(pos[a], pos[b]); k++) need[k] = Math.max(need[k], h);
+        };
+        const stepH = (rows) => this.rowsOf(rows, this.T.step).h;
+        const recSelf = (s, n) => {
+          if (s.from !== s.to || pos[s.from] == null || pos[s.from] >= selfNeed.length) return;
+          selfNeed[pos[s.from]] = Math.max(selfNeed[pos[s.from]], stepH([{ n, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" }]));
+        };
+        B.links.forEach((l, i) => span(l.from, l.to, this.linkLabel(i)?.h || 0));
+        for (const rl of this.SM.rails) {
+          const l = B.links[rl.link];
+          span(l.from, l.to, stepH([{ n: rl.i, text: B.spine.steps[rl.i].say, tone: "marker" }]));
+        }
+        this.SM.free.forEach((n) => recSelf(B.spine.steps[n], n));
+        for (const p of B.paths) {
+          const byLink = {};
+          p.steps.forEach((s, i) => {
+            if (s.from === s.to) { recSelf(s, i); return; }
+            const li = this.linkFor(s.from, s.to);
+            const k = li >= 0 ? `${li}:${B.links[li].from === s.from ? "f" : "r"}` : `l:${i}`;
+            (byLink[k] = byLink[k] || { a: s.from, b: s.to, rows: [] }).rows.push({ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" });
+          });
+          for (const g of Object.values(byLink)) span(g.a, g.b, stepH(g.rows));
+        }
+        for (let k = 0; k < seq.length - 1; k++) {
+          const cur = seq[k];
+          const nxt = seq[k + 1];
+          const gap = Math.max(need[k] ? need[k] + (cur.j === nxt.j ? 20 : 24) : 0, selfNeed[k] ? selfNeed[k] + 26 : 0);
+          if (!gap) continue;
+          if (cur.j === nxt.j) sgap[nxt.id] = Math.max(sgap[nxt.id] || 0, gap);
+          else rgap[cur.j] = Math.max(rgap[cur.j], gap);
+        }
+      } else {
+        const tallLab = Math.max(0, ...B.links.map((_, i) => this.linkLabel(i)?.h || 0));
+        if (tallLab) for (let j = 0; j < rgap.length; j++) rgap[j] = Math.max(rgap[j], tallLab + 24);
       }
-      this.SM.free.forEach((n) => recSelf(B.spine.steps[n], n));
+      const stepW = Math.min(this.L.labelW, Math.max(68, fw - colW[0] - 88));
+      const loopW = Math.max(68, Math.floor(Math.min(colW[0], fw - 8) - 36));
       for (const p of B.paths) {
-        const byLink = {};
-        p.steps.forEach((s, i) => {
-          if (s.from === s.to) { recSelf(s, i); return; }
+        const dirs = {};
+        const groups = {};
+        const pRgap = {};
+        const pSgap = {};
+        const addGap = (m, k, h, pad) => { m[k] = m[k] ? { h: m[k].h + h + 12, pad: Math.max(m[k].pad, pad) } : { h, pad }; };
+        p.steps.forEach((s) => {
+          if (s.from === s.to) return;
           const li = this.linkFor(s.from, s.to);
-          const k = li >= 0 ? `${li}:${B.links[li].from === s.from ? "f" : "r"}` : `l:${i}`;
-          (byLink[k] = byLink[k] || { a: s.from, b: s.to, rows: [] }).rows.push({ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" });
+          if (li >= 0) (dirs[li] = dirs[li] || new Set()).add(B.links[li].from === s.from ? "f" : "r");
         });
-        for (const g of Object.values(byLink)) span(g.a, g.b, stepH(g.rows));
-      }
-      for (let k = 0; k < seq.length - 1; k++) {
-        const cur = seq[k];
-        const nxt = seq[k + 1];
-        const gap = Math.max(need[k] ? need[k] + (cur.j === nxt.j ? 20 : 24) : 0, selfNeed[k] ? selfNeed[k] + 26 : 0);
-        if (!gap) continue;
-        if (cur.j === nxt.j) sgap[nxt.id] = Math.max(sgap[nxt.id] || 0, gap);
-        else rgap[cur.j] = Math.max(rgap[cur.j], gap);
+        p.steps.forEach((s, i) => {
+          if (s.from === s.to) {
+            if (fw - colW[0] >= 150) return;
+            const j = gy[s.from];
+            if (j == null) return;
+            const sh = this.rowsOf([{ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" }], this.T.step, loopW, true).h;
+            const list = cells[`${gx[s.from]},${j}`];
+            const idx = list.indexOf(s.from);
+            const pad = 34 + (this.K[s.from].badges.length ? 14 : 0);
+            if (idx > 0) addGap(pSgap, s.from, sh, pad);
+            else if (j > 0) addGap(pRgap, j - 1, sh, pad);
+            else if (list.length > 1) addGap(pSgap, list[1], sh, pad);
+            else if (rgap.length) addGap(pRgap, 0, sh, pad);
+            return;
+          }
+          const li = this.linkFor(s.from, s.to);
+          const key = li >= 0 ? (dirs[li].size > 1 ? `${li}:${B.links[li].from === s.from ? "f" : "r"}` : String(li)) : `loose:${i}`;
+          (groups[key] = groups[key] || { from: s.from, to: s.to, rows: [] }).rows.push({ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" });
+        });
+        for (const g of Object.values(groups)) {
+          const sh = this.rowsOf(g.rows, this.T.step, stepW, true).h;
+          const ga = gy[g.from];
+          const gb = gy[g.to];
+          if (ga == null || gb == null) continue;
+          if (ga === gb) {
+            const list = cells[`${gx[g.from]},${ga}`];
+            const ia = list.indexOf(g.from);
+            const ib = list.indexOf(g.to);
+            if (Math.abs(ia - ib) === 1) {
+              const lo = list[Math.max(ia, ib)];
+              addGap(pSgap, lo, sh, 24 + (this.K[lo].badges.length ? 14 : 0));
+            }
+          } else if (Math.abs(ga - gb) === 1) {
+            const j = Math.min(ga, gb);
+            const lo = ga < gb ? g.to : g.from;
+            addGap(pRgap, j, sh, 28 + (this.K[lo].badges.length ? 14 : 0));
+          } else {
+            const lo = Math.min(ga, gb);
+            rgap[lo] = Math.max(rgap[lo], Math.min(sh + 24, 120));
+          }
+        }
+        for (const [k, { h: gh, pad }] of Object.entries(pSgap)) sgap[k] = Math.max(sgap[k] || 0, gh + pad);
+        for (const [k, { h: gh, pad }] of Object.entries(pRgap)) rgap[k] = Math.max(rgap[k], gh + pad);
       }
     }
     const noteByBlock = {};
@@ -1381,7 +1480,7 @@ class Board {
     for (let i = 0; i < nx; i++) { colX[i] = x; x += colW[i] + (i < nx - 1 ? gut[i] : 0); }
     const right = x;
     const width = right - left;
-    const thesisMaxW = fw ? Math.min(Math.max(width, 300), fw) : Math.max(width, 300);
+    const thesisMaxW = fw ? Math.min(Math.max(width, 300), Math.max(60, fw - 6)) : Math.max(width, 300);
     const thesis = compact ? [] : wrap(B.thesis, thesisMaxW, this.ty.thesis);
     const thesisTop = this.L.margin;
     const thesisBottom = thesisTop + thesis.length * this.ty.thesis.lh;
@@ -1489,13 +1588,15 @@ class Board {
       const [a, z] = c.link.map((id) => B.owner[id]);
       return B.links.findIndex((l) => (l.from === a && l.to === z) || (l.from === z && l.to === a));
     }).filter((i) => i >= 0));
+    const storyLinks = rightGutter == null ? null : new Set(B.paths.flatMap((p) => p.steps.filter((s) => s.from !== s.to).map((s) => this.linkFor(s.from, s.to))).filter((i) => i >= 0));
     const order = B.links.map((l, i) => i).sort((a, b) => (this.SM.on[b] ? 1 : 0) - (this.SM.on[a] ? 1 : 0) || (this.rec.has(a) ? 1 : 0) - (this.rec.has(b) ? 1 : 0) || (B.links[a].kind === "sync" ? 0 : 1) - (B.links[b].kind === "sync" ? 0 : 1) || a - b);
     const taken = [];
     const routes = [];
     const pairs = {};
     for (const i of order) {
       const l = B.links[i];
-      const r = go(l.from, l.to, taken, noted?.has(i) && !this.SM.on[i] ? rightGutter : null);
+      const pref = !this.SM.on[i] && (noted?.has(i) || storyLinks?.has(i)) ? rightGutter : null;
+      const r = go(l.from, l.to, taken, pref, noted?.has(i) ? 200 : 40);
       const key = [l.from, l.to].sort().join("|");
       const k = (pairs[key] = (pairs[key] || 0) + 1);
       if (k > 1 && r.straight) {
@@ -1940,8 +2041,8 @@ class Board {
   pill(g, x, y, text, cls) {
     const pw = this.pillW(text);
     const pg = this.el("g", { class: `pill ${cls}` }, g);
-    this.el("rect", { x, y, width: pw, height: 17, rx: 8.5 }, pg);
-    const t = this.text(pg, x + 7, y + 12.5, [text.toUpperCase()], this.T.tag, `t-caps ${cls === "warn" ? "t-amber" : "t-ink3"}`);
+    this.el("rect", { x, y, width: pw, height: 19, rx: 9.5 }, pg);
+    const t = this.text(pg, x + 7, y + 14, [text.toUpperCase()], this.T.tag, `t-caps ${cls === "warn" ? "t-amber" : "t-ink3"}`);
     t.setAttribute("letter-spacing", "0.8");
     return x + pw;
   }
@@ -2126,9 +2227,53 @@ class Board {
   }
 
   frameW(stack = this.st.stack) {
-    if (!this.fitInline()) return 0;
+    if (!this.fitInline() && !(this.o.dialog && stack)) return 0;
     const cw = this.canvas.getBoundingClientRect().width;
     return cw ? Math.max(0, Math.floor(cw / READ - this.margin(false, stack) * 2) - 2) : 0;
+  }
+
+  stepLabelW(pts, softLines = [], box = null) {
+    if (!this.st.stack || !this.band || !this.G?.colX?.length) return 0;
+    const { x0, x1 } = this.band;
+    const bx0 = this.G.colX[0];
+    const bx1 = bx0 + this.G.colW[0];
+    const pad = 36;
+    if (!pts || pts.length < 2) {
+      let edge = bx1;
+      if (box) {
+        for (const s of softLines) {
+          for (let i = 0; i < s.length - 1; i++) {
+            if (Math.abs(s[i][0] - s[i + 1][0]) < 1 && s[i][0] > edge && Math.min(s[i][1], s[i + 1][1]) < box.y + box.h + 16 && Math.max(s[i][1], s[i + 1][1]) > box.y - 12) edge = s[i][0];
+          }
+        }
+      }
+      const rx = [12, 26, 44].map((d) => bx1 + 8 + d).find((x) => x > edge) ?? edge + 4;
+      const side = x1 - rx - pad;
+      return side >= 68 ? Math.min(this.L.labelW, Math.floor(side)) : Math.max(68, Math.floor(Math.min(this.G.colW[0], x1 - x0 - 8) - pad));
+    }
+    let seg = [pts[0], pts[1], -1];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const L = Math.abs(pts[i + 1][0] - pts[i][0]) + Math.abs(pts[i + 1][1] - pts[i][1]);
+      if (L > seg[2]) seg = [pts[i], pts[i + 1], L];
+    }
+    const [p, q] = seg;
+    if (Math.abs(p[0] - q[0]) < 1 && p[0] >= bx0) {
+      const y0 = Math.min(p[1], q[1]);
+      const y1 = Math.max(p[1], q[1]);
+      let edge = Math.max(p[0], bx1);
+      for (const s of softLines) {
+        for (let i = 0; i < s.length - 1; i++) {
+          if (Math.abs(s[i][0] - s[i + 1][0]) < 1 && s[i][0] > edge && Math.min(s[i][1], s[i + 1][1]) < y1 && Math.max(s[i][1], s[i + 1][1]) > y0) edge = s[i][0];
+        }
+      }
+      if (p[0] > bx1 || edge > bx1) {
+        const right = x1 - (edge + (p[0] > bx1 ? 12 : 6)) - pad;
+        if (right >= 68) return Math.min(this.L.labelW, Math.floor(right));
+        if (p[0] > bx1) return Math.min(this.L.labelW, Math.max(68, Math.floor(p[0] - 6 - x0 - pad)));
+      }
+    }
+    const side = Math.abs(p[0] - q[0]) < 1 ? (p[0] < bx0 ? x1 - (p[0] + 6) : Math.max(x1 - (p[0] + 6), p[0] - 6 - x0)) : x1 - x0 - 8;
+    return Math.min(this.L.labelW, Math.max(68, Math.floor(side - pad)));
   }
 
   frameBand() {
@@ -2174,6 +2319,7 @@ class Board {
     const soft = [...this.routes.filter(Boolean).map((r) => r.pts), ...edges];
     this.labEls = [];
     this.linkEls = [];
+    this.storyLinks = new Set();
     const put = (size, pts, others) => {
       const spot = place(size, pts, others);
       if (spot) this.placed.push(spot.r);
@@ -2208,11 +2354,9 @@ class Board {
       const l = B.links[i];
       const r = this.routes[i];
       const spine = !!this.SM.on[i];
-      const st = LINK[l.kind];
-      this.seed = hash(`link-${i}-${l.from}-${l.to}`);
       const rec = this.rec.has(i) && !spine ? " rec" : "";
       const g = this.el("g", { class: `link${rec}`, "data-link": i }, this.layers.links);
-      this.drawArrow(g, r.pts, spine ? 2.8 : st.sw, spine ? null : st.dash, spine ? "fill" : st.head, spine ? "k-marker" : st.cls, spine ? "fh-marker" : st.fh);
+      this.drawLink(g, i, r.pts);
       this.linkEls[i] = g;
       const size = this.linkLabel(i);
       if (!size) continue;
@@ -2259,7 +2403,9 @@ class Board {
   }
 
   drawLoose(g, s, steps, tone, dashed, ty, n, under, place, soft = []) {
-    const size = this.rowsOf([{ n, text: s.say, tone }], ty);
+    const route = s.from === s.to ? null : this.loose(s.from, s.to, steps);
+    const sw = this.stepLabelW(route ? route.pts : null, soft, s.from === s.to ? this.G.box[s.from] : null);
+    const size = this.rowsOf([{ n, text: s.say, tone }], ty, sw || undefined, !!sw);
     const lab = this.el("g", { class: "step", "data-step": n });
     const cls = tone === "red" ? "k-red" : tone === "ink2" ? "k-ink2" : "k-marker";
     const mode = tone === "red" ? "risk" : tone === "ink2" ? "stop" : "spine";
@@ -2292,7 +2438,6 @@ class Board {
       g.append(lab);
       return lab;
     }
-    const route = this.loose(s.from, s.to, steps);
     const hl = this.el("g", { class: "hl" }, g);
     this.R("k-hl", this.rc.path(this.arrowPath(route.pts), this.O({ strokeWidth: 12, roughness: 0.5 })), hl);
     this.drawArrow(this.el("g", { class: "loose" }, g), route.pts, 2.6, dashed ? [11, 8] : null, "fill", cls, cls.replace("k-", "fh-"));
@@ -2366,6 +2511,65 @@ class Board {
     });
   }
 
+  drawLink(g, i, pts) {
+    const l = this.B.links[i];
+    const spine = !!this.SM.on[i];
+    const st = LINK[l.kind];
+    this.seed = hash(`link-${i}-${l.from}-${l.to}`);
+    g.replaceChildren();
+    this.drawArrow(g, pts, spine ? 2.8 : st.sw, spine ? null : st.dash, spine ? "fill" : st.head, spine ? "k-marker" : st.cls, spine ? "fh-marker" : st.fh);
+  }
+
+  storyRoutes(p, obs) {
+    const G = this.G;
+    const single = this.st.stack && G.colX.length === 1;
+    const leftGutter = single ? G.vg[0] : null;
+    const rightGutter = single ? G.vg[G.vg.length - 1] : null;
+    const band = single ? this.band || this.stackBand() || this.dialogBand() : null;
+    const blockedY = band
+      ? p.steps.flatMap((s, i) => {
+          const r = s.from === s.to ? null : this.routes[this.linkFor(s.from, s.to)];
+          if (!r?.straight || Math.abs(r.pts[0][0] - r.pts[1][0]) >= 1) return [];
+          const y0 = Math.min(r.pts[0][1], r.pts[1][1]);
+          const y1 = Math.max(r.pts[0][1], r.pts[1][1]);
+          const sw = this.stepLabelW(r.pts, [[[rightGutter, y0], [rightGutter, y1]]]);
+          const w = this.rowsOf([{ n: i, text: s.say }], this.T.step, sw || undefined, !!sw).w;
+          if (r.pts[0][0] + 5 + w <= rightGutter || rightGutter + 5 + w <= band.x1) return [];
+          return [[y0, y1]];
+        })
+      : [];
+    const taken = [];
+    const routes = [];
+    const pairs = {};
+    for (const s of p.steps) {
+      if (s.from === s.to) continue;
+      const li = this.linkFor(s.from, s.to);
+      if (li < 0 || routes[li]) continue;
+      const l = this.B.links[li];
+      let left = false;
+      if (blockedY.length && !this.routes[li]?.straight) {
+        const A = G.box[l.from];
+        const Z = G.box[l.to];
+        const ay = clamp(Z.y + Z.h / 2, A.y + 14, A.y + A.h - 14);
+        const zy = clamp(A.y + A.h / 2, Z.y + 14, Z.y + Z.h - 14);
+        left = blockedY.some(([a, b]) => Math.min(ay, zy) < b && Math.max(ay, zy) > a);
+      }
+      const r = this.go(l.from, l.to, left ? [] : taken, left ? leftGutter : rightGutter, 40);
+      const key = [l.from, l.to].sort().join("|");
+      const k = (pairs[key] = (pairs[key] || 0) + 1);
+      if (k > 1 && r.straight) {
+        const d = (k % 2 === 0 ? 1 : -1) * Math.ceil((k - 1) / 2) * 10;
+        const ax = r.pts[0][1] === r.pts[1][1] ? 1 : 0;
+        for (const pt of r.pts) pt[ax] += d;
+      }
+      routes[li] = r;
+      taken.push(r.pts);
+    }
+    tracks(routes, obs);
+    this.spread(routes);
+    return routes;
+  }
+
   drawPath() {
     const layer = this.layers.path;
     layer.replaceChildren();
@@ -2375,6 +2579,17 @@ class Board {
     this.layers.pathRing.replaceChildren();
     const flows = p ? new Set(p.steps.flatMap((s) => s.flows)) : null;
     this.litLinks = p ? new Set(this.B.links.map((l, i) => (l.flows.some((f) => flows.has(f)) ? i : -1)).filter((i) => i >= 0)) : null;
+    const obs = p && this.st.layout === "tall" ? [...Object.values(this.G.box), ...[...(this.G.noteSpots?.values() || [])].map((n) => n.inner)] : null;
+    const storyRoutes = obs ? this.storyRoutes(p, obs) : null;
+    const nextOver = new Set();
+    for (const i of new Set([...(this.storyLinks || []), ...Object.keys(storyRoutes || {}).map(Number)])) {
+      const g = this.linkEls?.[i];
+      if (!g) continue;
+      const r = storyRoutes?.[i];
+      if (r) nextOver.add(i);
+      this.drawLink(g, i, (r || this.routes[i]).pts);
+    }
+    this.storyLinks = nextOver;
     for (const e of this.labEls || []) {
       const carries = p && p.steps.some((s) => s.from !== s.to && this.linkFor(s.from, s.to) === e.i);
       const off = !!p && !this.litLinks.has(e.i);
@@ -2383,7 +2598,8 @@ class Board {
     if (!p) return;
     const hard = [...this.obstacles(), ...this.svg.querySelectorAll(".overview .note")].map((x) => (x instanceof Element ? this.boxOf(x) : x));
     for (const e of this.labEls || []) if (!e.g.classList.contains("gone")) hard.push(this.boxOf(e.g));
-    const place = placer(hard, this.band || this.stackBand() || this.dialogBand(), this.st.stack);
+    const inBand = !!(this.band && (this.st.stack || this.wideInline()));
+    const place = placer(hard, this.band || this.stackBand() || this.dialogBand(), this.st.stack || inBand);
     const linkDirs = {};
     p.steps.forEach((s) => {
       if (s.from !== s.to) {
@@ -2404,11 +2620,29 @@ class Board {
         }
       }
     });
-    const lines = this.routes.filter(Boolean).map((r) => r.pts);
+    const stepPts = p.steps.map((s) => {
+      if (s.from === s.to) return null;
+      const li = this.linkFor(s.from, s.to);
+      if (li < 0) return null;
+      const base = (storyRoutes?.[li] || this.routes[li]).pts;
+      const forward = this.B.links[li].from === s.from;
+      if (forward) return base;
+      if (linkDirs[li].size <= 1) return [...base].reverse();
+      const rev = [...base].reverse();
+      const off = offsetLine(rev, -11);
+      return obs && off.length > 2 && obs.some((o) => this.crossesRect(off.slice(1, -1), grow(o, 4))) ? offsetLine(rev, 11) : off;
+    });
     const loose = p.steps.map((s) => (s.from !== s.to && this.linkFor(s.from, s.to) < 0 ? this.loose(s.from, s.to, p.steps).pts : null));
+    const lines = inBand
+      ? [...this.routes.filter((r, i) => r && this.litLinks.has(i) && !storyRoutes?.[i]).map((r) => r.pts), ...stepPts.filter(Boolean)]
+      : this.routes.filter(Boolean).map((r) => r.pts);
     const tags = [];
     const done = new Set();
-    p.steps.forEach((s, i) => {
+    const order = this.st.stack && this.band
+      ? p.steps.map((_, i) => i).sort((a, b) => (p.steps[b].from === p.steps[b].to ? 1 : 0) - (p.steps[a].from === p.steps[a].to ? 1 : 0) || a - b)
+      : p.steps.map((_, i) => i);
+    for (const i of order) {
+      const s = p.steps[i];
       const tone = s.risk ? "red" : s.stop ? "ink2" : "marker";
       const li = s.from === s.to ? -1 : this.linkFor(s.from, s.to);
       this.seed = hash(`path-${p.id}-${i}`);
@@ -2419,10 +2653,9 @@ class Board {
         this.wireStep(lab, i, p);
         tags.push(lab);
       } else {
-        const base = this.routes[li].pts;
         const forward = this.B.links[li].from === s.from;
         const bi = linkDirs[li].size > 1;
-        const pts = forward ? base : bi ? offsetLine([...base].reverse(), -11) : [...base].reverse();
+        const pts = stepPts[i];
         const dirKey = bi ? `${li}:${forward ? "f" : "r"}` : String(li);
         const hl = this.el("g", { class: "hl" }, g);
         this.R("k-hl", this.rc.path(this.arrowPath(pts), this.O({ strokeWidth: 12, roughness: 0.5 })), hl);
@@ -2432,8 +2665,10 @@ class Board {
         if (!done.has(dirKey)) {
           done.add(dirKey);
           const rows = onLink[dirKey].map((n) => { const x = p.steps[n]; return { n, text: x.say, tone: x.risk ? "red" : x.stop ? "ink2" : "marker" }; });
-          const size = this.rowsOf(rows, this.T.step);
-          const spot = place(size, pts, lines, true);
+          const soft = [...lines, ...loose.filter(Boolean)];
+          const sw = this.stepLabelW(pts, soft);
+          const size = this.rowsOf(rows, this.T.step, sw || undefined, !!sw);
+          const spot = place(size, pts, soft, true);
           if (spot) {
             const lab = this.el("g", { class: "step", "data-step": i }, layer);
             this.leader(lab, spot, "k-marker");
@@ -2443,7 +2678,7 @@ class Board {
         }
       }
       this.wireStep(g, i, p);
-    });
+    }
     layer.append(...tags);
   }
 
@@ -3111,7 +3346,7 @@ class Board {
         }
       }
     }
-    if (!compact && lay === "tall") stack = cw / this.sizeOf("tall", false, false, 0).w < READ;
+    if (!compact && lay === "tall") stack = (this.B.paths.length > 0 && cw < 480) || cw / this.sizeOf("tall", false, false, 0).w < READ;
     if (compact !== !!this.mode) {
       if (compact) { this.want = this.view(); this.clearView(); }
       else if (this.want) { this.clearView(); this.applyView(this.want); this.want = null; }
@@ -3135,7 +3370,7 @@ class Board {
   }
 
   layoutKey(lay, compact, stack, cols = 0) {
-    const fw = this.fitInline() ? this.frameW(stack) : 0;
+    const fw = this.frameW(stack);
     return `${this.rev}|${lay}|${fontGen}|${compact}|${stack}|${cols}|${fw}`;
   }
 
@@ -3187,7 +3422,7 @@ class Board {
       this.canvas.style.height = "auto";
       return;
     }
-    const e = this.wideInline() ? this.extentBox() : this.G.ext;
+    const e = this.fitInline() ? this.extentBox() : this.G.ext;
     const w = e.w + m * 2;
     const h = e.h + m * 2;
     this.canvas.style.aspectRatio = "";
@@ -3219,16 +3454,33 @@ class Board {
     const title = t.lines.length ? { x: t.x, y: t.y, w: Math.max(...t.lines.map((ln) => measure(ln, this.ty.thesis))), h: t.lines.length * this.ty.thesis.lh } : null;
     const core = grow(this.union([...Object.values(this.G.box), ...this.G.frames.map((f) => f.rect), ...(title ? [title] : [])]), m);
     const span = r.width / box.w >= READ ? box : core;
-    const k = tall ? Math.min(r.width / span.w, Math.max(READ, r.height / box.h), 1.25) : READ;
+    const at = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : clamp(v, lo, hi));
+    const focus = sb && this.wideInline() && title ? this.union([sb, title]) : sb;
+    const tallXFor = (w) => {
+      if (!sb) return box.w <= w ? box.x + box.w / 2 - w / 2 : at(box.x + box.w / 2 - w / 2, core.x + core.w - w, core.x);
+      return focus && core.w <= w
+        ? at(focus.x + focus.w / 2 - w / 2, Math.max(box.x, core.x + core.w - w), Math.min(box.x + box.w - w, core.x))
+        : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w);
+    };
+    if (this.o.dialog && tall) {
+      const k = Math.min(1, Math.max(READ, r.width / box.w));
+      const scrollH = Math.ceil(box.h * k);
+      if (scrollH > r.height + 1) {
+        const w = r.width / k;
+        return { x: tallXFor(w), y: box.y, w, h: scrollH / k, scrollH };
+      }
+    }
+    let k = tall ? Math.max(READ, Math.min(r.width / span.w, Math.max(READ, r.height / box.h), 1.25)) : READ;
+    if (tall && sb && (sb.w + m * 2 > r.width / k || sb.h + m * 2 > r.height / k)) {
+      k = Math.max(READ, Math.min(k, r.width / (sb.w + m * 2), r.height / (sb.h + m * 2)));
+    }
     const w = r.width / k;
     const h = r.height / k;
-    const focus = sb && this.wideInline() && title ? this.union([sb, title]) : sb;
-    if (focus && (focus.w + m * 2 > w || focus.h + m * 2 > h)) return this.fitAspect(grow(focus, m));
-    const at = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : clamp(v, lo, hi));
-    const tallX = box.w <= w ? box.x + box.w / 2 - w / 2 : at(box.x + box.w / 2 - w / 2, core.x + core.w - w, core.x);
+    if (!tall && focus && (focus.w + m * 2 > w || focus.h + m * 2 > h)) return this.fitAspect(grow(focus, m));
+    const sy = tall && sb && sb.h + m * 2 > h ? sb.y - m : focus ? focus.y + focus.h / 2 - h / 2 : box.y;
     return {
-      x: tall && !sb ? tallX : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
-      y: at(focus ? focus.y + focus.h / 2 - h / 2 : box.y, box.y, box.y + box.h - h),
+      x: tall ? tallXFor(w) : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
+      y: at(sy, box.y, box.y + box.h - h),
       w,
       h,
     };
@@ -3291,7 +3543,26 @@ class Board {
     return { x: this.inAnchor.x, y: this.inAnchor.y - top < h * 0.75 ? top : clamp(this.inAnchor.y - h * 0.42, top, b.y + b.h * 1.03 - h), w, h };
   }
 
+  freezeScroll() {
+    if (!this.scrollY || !this.st.vb) return;
+    const r = this.canvas.getBoundingClientRect();
+    const svgH = this.svg.getBoundingClientRect().height || r.height;
+    const vb = this.st.vb;
+    const top = this.canvas.scrollTop;
+    this.setVB({ x: vb.x, y: vb.y + (top / svgH) * vb.h, w: vb.w, h: (r.height / svgH) * vb.h });
+  }
+
   setVB(vb) {
+    const scrollH = vb.scrollH || 0;
+    if (scrollH) {
+      if (!this.scrollY) { this.scrollY = true; this.root.classList.add("scroll-y"); this.canvas.scrollTop = 0; }
+      this.svg.style.height = `${scrollH}px`;
+    } else if (this.scrollY) {
+      this.scrollY = false;
+      this.root.classList.remove("scroll-y");
+      this.svg.style.height = "";
+      this.canvas.scrollTop = 0;
+    }
     this.st.vb = vb;
     this.svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     if (!this.G) return;
@@ -3303,8 +3574,33 @@ class Board {
     this.root.classList.toggle("cut", Object.values(sides).some(Boolean));
   }
 
-  animateTo(target, ms) {
+  storyScroll(prev) {
+    const p = this.st.story && this.path(this.st.story);
+    if (!p || !this.G || !this.blockEls) return 0;
+    const ids = [...new Set(p.steps.flatMap((s) => [s.from, s.to]))].filter((id) => this.G.box[id] && this.blockEls[id]);
+    if (!ids.length) return 0;
+    const topOf = (xs) => xs.reduce((a, b) => (this.G.box[b].y < this.G.box[a].y ? b : a));
+    const cr = this.canvas.getBoundingClientRect();
+    if (!cr.height) return 0;
+    const pad = 16;
+    const max = Math.max(0, this.canvas.scrollHeight - this.canvas.clientHeight);
+    const rectY = (id) => { const br = this.blockEls[id].g.getBoundingClientRect(); return br.height ? [this.canvas.scrollTop + br.top - cr.top, this.canvas.scrollTop + br.bottom - cr.top] : null; };
+    const to = (r) => (r[1] + pad <= cr.height ? 0 : clamp(r[0] - pad, 0, max));
+    const first = topOf(ids);
+    const fr = rectY(first);
+    if (!fr) return 0;
+    const base = to(fr);
+    const was = prev && this.path(prev);
+    const shared = was ? new Set(was.steps.flatMap((s) => [s.from, s.to])) : null;
+    const fresh = shared && shared.has(first) ? ids.filter((id) => !shared.has(id)) : [];
+    const nr = fresh.length ? rectY(topOf(fresh)) : null;
+    return nr && nr[0] >= base + cr.height ? to(nr) : base;
+  }
+
+  animateTo(target, ms, focus, prev) {
     cancelAnimationFrame(this.anim);
+    if (target.scrollH) { this.setVB(target); this.canvas.scrollTop = focus ? this.storyScroll(prev) : 0; return; }
+    if (this.scrollY) this.freezeScroll();
     if (this.root.classList.contains("still") || matchMedia("(prefers-reduced-motion: reduce)").matches) { this.setVB(target); return; }
     const from = { ...this.st.vb };
     const t0 = performance.now();
@@ -3332,7 +3628,7 @@ class Board {
       if (!this.st.vb || this.o.compact) return;
       pts.set(e.pointerId, [e.clientX, e.clientY]);
       this.dragMoved = false;
-      start = { vb: { ...this.st.vb }, pts: new Map(pts) };
+      start = { vb: { ...this.st.vb }, pts: new Map(pts), scrollTop: this.canvas.scrollTop };
     });
     svg.addEventListener("pointermove", (e) => {
       if (!pts.has(e.pointerId) || !start) return;
@@ -3340,12 +3636,18 @@ class Board {
       const r = this.canvas.getBoundingClientRect();
       const k = start.vb.w / r.width;
       if (pts.size === 1) {
+        if (this.scrollY && e.pointerType === "touch") return;
         const [sx, sy] = start.pts.get(e.pointerId) || [e.clientX, e.clientY];
         const dx = e.clientX - sx;
         const dy = e.clientY - sy;
         if (Math.hypot(dx, dy) > 5) { this.dragMoved = true; svg.classList.add("dragging"); if (!svg.hasPointerCapture(e.pointerId)) svg.setPointerCapture(e.pointerId); }
-        if (this.dragMoved) { cancelAnimationFrame(this.anim); this.setVB({ ...start.vb, x: start.vb.x - dx * k, y: start.vb.y - dy * k }); }
+        if (this.dragMoved) {
+          cancelAnimationFrame(this.anim);
+          if (this.scrollY) this.canvas.scrollTop = start.scrollTop - dy;
+          else this.setVB({ ...start.vb, x: start.vb.x - dx * k, y: start.vb.y - dy * k });
+        }
       } else if (pts.size === 2 && start.pts.size === 2) {
+        if (this.scrollY) { this.freezeScroll(); start = { vb: { ...this.st.vb }, pts: new Map(pts), scrollTop: 0 }; return; }
         const [a, b] = [...pts.values()];
         const [a0, b0] = [...start.pts.values()];
         const f = Math.hypot(a0[0] - b0[0], a0[1] - b0[1]) / Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 1);
@@ -3360,14 +3662,16 @@ class Board {
     const end = (e) => {
       pts.delete(e.pointerId);
       svg.classList.remove("dragging");
-      start = pts.size ? { vb: { ...this.st.vb }, pts: new Map(pts) } : null;
+      start = pts.size ? { vb: { ...this.st.vb }, pts: new Map(pts), scrollTop: this.canvas.scrollTop } : null;
       setTimeout(() => { if (!pts.size) this.dragMoved = false; }, 0);
     };
     svg.addEventListener("pointerup", end);
     svg.addEventListener("pointercancel", end);
     svg.addEventListener("wheel", (e) => {
       if (!this.st.vb || this.o.compact || !(this.o.dialog || e.ctrlKey || e.metaKey)) return;
+      if (this.scrollY && !e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
+      if (this.scrollY) this.freezeScroll();
       cancelAnimationFrame(this.anim);
       const f = Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0016));
       const [ux, uy] = units(e.clientX, e.clientY);
@@ -3382,6 +3686,7 @@ class Board {
       else if (this.st.sel) { this.st.sel = null; this.applyFocus(); this.renderReadout(); this.emit(); }
     });
     const zoomBy = (f) => {
+      if (this.scrollY) this.freezeScroll();
       const vb = this.st.vb;
       const cx = vb.x + vb.w / 2;
       const cy = vb.y + vb.h / 2;
@@ -3468,15 +3773,15 @@ class Board {
     else if (this.G) this.setVB(this.st.vb);
   }
 
-  unfocus() {
+  unfocus(quiet) {
     const had = this.st.shape;
     this.st.shape = null;
     this.st.part = null;
     this.applyFocus();
     this.renderCrumbs();
     this.renderReadout();
-    if (this.G) { if (this.wideInline()) this.sizeCanvas(printing()); this.animateTo(this.home()); }
-    if (had) this.emit();
+    if (this.G) { if (this.fitInline()) this.sizeCanvas(printing()); this.animateTo(this.home()); }
+    if (had && !quiet) this.emit();
   }
 
   escape() {
@@ -3495,12 +3800,13 @@ class Board {
     const pid = q.part && this.items[q.part] && this.openable(this.blockOf[q.part]) ? q.part : null;
     const sid = pid ? this.blockOf[pid] : q.block && this.openable(q.block) ? q.block : null;
     if (sid && (sid !== this.st.shape || pid !== this.st.part)) this.focus(sid, pid);
-    else if (!sid && this.st.shape) this.unfocus();
+    else if (!sid && this.st.shape) this.unfocus(true);
     const sel = !sid && q.block && this.K[q.block] ? q.block : null;
     if (sel !== this.st.sel) { this.st.sel = sel; this.applyFocus(); this.renderReadout(); }
   }
 
   setStory(id, quiet) {
+    const prev = this.st.story;
     this.st.story = id;
     this.st.step = null;
     this.renderChips();
@@ -3510,7 +3816,7 @@ class Board {
     }
     this.applyFocus();
     this.renderReadout();
-    if (this.layers && !this.st.shape) { if (this.wideInline()) this.sizeCanvas(printing()); this.animateTo(this.home()); }
+    if (this.layers && !this.st.shape) { if (this.fitInline()) this.sizeCanvas(printing()); this.animateTo(this.home(), 0, !quiet, prev); }
     if (!quiet) this.emit();
   }
 
@@ -3813,8 +4119,8 @@ export function mount(host, map, opts) {
     }
     modal.setAttribute("aria-label", model.thesis);
     if (!modal.open) modal.showModal();
-    if (!dlg) dlg = new Board(modal, model, { rough: opts.rough, skin: opts.skin, nav: opts.nav, dialog: true, state: view, onState: (v) => { if (inline.mode) inline.want = v; onState(v); }, onOpen: () => {}, onClose: close });
-    else { dlg.refresh(); dlg.show(view); }
+    if (!dlg) dlg = new Board(modal, model, { rough: opts.rough, skin: opts.skin, nav: opts.nav, dialog: true, state: view, onState: (v) => { if (inline) { if (inline.mode) inline.want = v; else inline.show(v); } onState(v); }, onOpen: () => {}, onClose: close });
+    else { dlg.canvas.scrollTop = 0; dlg.refresh(); dlg.show(view); }
     await dlg.ready;
     return dlg;
   };
@@ -3878,7 +4184,7 @@ export function mount(host, map, opts) {
     update: set,
     show(view) {
       if (modal && modal.open) dlg.show(view);
-      else if (inline) inline.show(view);
+      if (inline) inline.show(view);
     },
     async reset() {
       close();
