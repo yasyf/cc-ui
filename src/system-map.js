@@ -3464,7 +3464,7 @@ class Board {
       this.setStory(b.dataset.s || null);
     }));
     row.querySelector(".smap-open").addEventListener("click", () => this.o.onOpen(this.want || {}));
-    row.querySelectorAll(".smap-chip").forEach((b) => b.addEventListener("click", () => this.o.onOpen({ story: b.dataset.s })));
+    row.querySelectorAll(".smap-chip").forEach((b) => b.addEventListener("click", () => { this.want = this.resolveView({ story: b.dataset.s }); this.o.onOpen(this.want); }));
   }
 
   renderCrumbs() {

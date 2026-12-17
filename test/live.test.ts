@@ -3189,4 +3189,88 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "summary chip selection remembers the latest story on generic reopen and widening",
+    async () => {
+      const doc: PageDoc = {
+        title: "Summary Chip Memory",
+        blocks: [{ kind: "diagram", id: "bookshop", title: "Bookshop map", arch: shop as ArchDoc }],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 375, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, doc);
+        await page.waitForFunction(() => {
+          const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+          return host?.dataset.archState === "ready";
+        });
+
+        const reopen = await page.evaluate(async () => {
+          const raf = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const smap = root.querySelector<HTMLElement>(".smap")!;
+          const glimpse = smap.querySelector<HTMLElement>(".smap-glimpse")!;
+          const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const readDlgStory = () =>
+            root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null;
+          const closeDlg = async () => {
+            root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] [data-z="close"]')!.click();
+            await raf();
+          };
+
+          const initialCompact = smap.classList.contains("compact");
+
+          glimpse.querySelector<HTMLButtonElement>(".smap-open")!.click();
+          await raf();
+          root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chips .smap-chip[data-s="declined"]')!.click();
+          await raf();
+          const selectedInDialog = readDlgStory();
+          await closeDlg();
+
+          glimpse.querySelector<HTMLButtonElement>('.smap-chip[data-s="search-catches-up"]')!.click();
+          await raf();
+          const openedFromChip = readDlgStory();
+          await closeDlg();
+
+          glimpse.querySelector<HTMLButtonElement>(".smap-open")!.click();
+          await raf();
+          const reopenedByButton = readDlgStory();
+          await closeDlg();
+
+          svg.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          await raf();
+          const reopenedByCanvas = readDlgStory();
+          await closeDlg();
+
+          return { initialCompact, selectedInDialog, openedFromChip, reopenedByButton, reopenedByCanvas };
+        });
+
+        expect(reopen.initialCompact).toBe(true);
+        expect(reopen.selectedInDialog).toBe("declined");
+        expect(reopen.openedFromChip).toBe("search-catches-up");
+        expect(reopen.reopenedByButton).toBe("search-catches-up");
+        expect(reopen.reopenedByCanvas).toBe("search-catches-up");
+
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.waitForFunction(() => {
+          const smap = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>(".smap");
+          return Boolean(smap && !smap.classList.contains("compact"));
+        });
+        const widenedStory = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          return root.querySelector<HTMLButtonElement>('.smap:not(.dialog) .smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null;
+        });
+        expect(widenedStory).toBe("search-catches-up");
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });
