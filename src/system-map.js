@@ -642,11 +642,11 @@ function placer(hard, band = null, tight = false, single = false) {
     }
     return false;
   };
-  const spiral = (size, mx, my, soft, strict, reach, lead, own) => {
+  const spiral = (size, mx, my, soft, strict, reach, lead, own, yCap = true) => {
     const yLo = own?.length ? Math.min(...own.map((p) => p[1])) : my;
     const yHi = own?.length ? Math.max(...own.map((p) => p[1])) : my;
     const scoreOf = (r, dist) => {
-      if (single && strict && own?.length && (r.y + r.h / 2 < yLo - 120 || r.y + r.h / 2 > yHi + 120)) return null;
+      if (yCap && single && strict && own?.length && (r.y + r.h / 2 < yLo - 120 || r.y + r.h / 2 > yHi + 120)) return null;
       if (!free(r)) return null;
       const cost = soft.filter((p) => crosses(p, r)).length;
       const l = lead ? lead(r) : null;
@@ -678,7 +678,7 @@ function placer(hard, band = null, tight = false, single = false) {
       const add = (x) => { const v = clamp(x, lo, hi); if (!xs.some((u) => Math.abs(u - v) < 4)) xs.push(v); };
       for (const x of [mx - size.w / 2, mx - size.w - 5, mx + 5, lo, hi]) add(x);
       for (let x = lo + 20; x < hi; x += 24) add(x);
-      const lim = single && own?.length ? 120 : reach || 520;
+      const lim = yCap && single && own?.length ? 120 : reach || 520;
       for (const o of taken) {
         for (const y of [o.y + o.h + 0.5, o.y - size.h - 0.5]) {
           const cy = y + size.h / 2;
@@ -739,11 +739,13 @@ function placer(hard, band = null, tight = false, single = false) {
     const lead = (r) => { const l = first(r); return cuts(l) ? along(r) : l; };
     const clear = spiral(size, mx, my, soft, "clear", band ? 360 : 140, lead, pts);
     if (best && !best.n && !(tight && best.ox) && (!clear || outX(clear) >= best.ox)) return keep(best.r);
-    const wide = (tight ? clear && !outX(clear) : clear) ? clear : spiral(size, mx, my, soft, "clear", 520, lead, pts);
+    const wide = (tight ? clear && !outX(clear) : clear) ? clear : spiral(size, mx, my, soft, "clear", 520, lead, pts, !(tight && single));
     if (tight && best && !best.ox && (!wide || outX(wide) > 0)) return keep(best.r);
-    if (best && !wide) return keep(best.r);
-    const r = (tight && wide && outX(wide) ? null : wide) || spiral(size, mx, my, soft, "tied", 520, lead, pts) || (tight ? wide : null) || spiral(size, mx, my, soft, null, 520, null, pts);
-    if (!r) return null;
+    if (best && !wide && !(tight && single && best.ox)) return keep(best.r);
+    const tied0 = (tight && wide && outX(wide) ? null : wide) || spiral(size, mx, my, soft, "tied", 520, lead, pts);
+    const tied = tight && single && (!tied0 || outX(tied0)) ? (spiral(size, mx, my, soft, "tied", 520, lead, pts, false) || tied0) : tied0;
+    const r = (tight && tied && outX(tied) && wide && outX(wide) <= outX(tied) ? wide : tied) || (tight ? wide : null) || spiral(size, mx, my, soft, null, 520, null, pts);
+    if (!r) return best ? keep(best.r) : null;
     return keep(r, lead(r));
   };
   near.around = (size, bx, soft, within) => {
@@ -2361,16 +2363,20 @@ class Board {
     const sw = this.stepLabelW(pts, soft);
     let size = this.rowsOf(rows, ty, sw || undefined, !!sw);
     let spot = place(size, pts, soft, strict, true, minY, active);
-    if (!spot || spot.leader) {
+    const oxOf = (s) => (!s ? Infinity : this.band ? Math.max(0, this.band.x0 - s.r.x) + Math.max(0, s.r.x + s.r.w - this.band.x1) : 0);
+    if (!spot || spot.leader || oxOf(spot) > 0) {
       const leadLen = (s) => (s?.leader ? Math.hypot(s.leader[1][0] - s.leader[0][0], s.leader[1][1] - s.leader[0][1]) : s ? 0 : Infinity);
       for (const nw of this.railCorridors(pts, soft)) {
         if (nw >= (sw || this.L.labelW)) continue;
         const altSize = this.rowsOf(rows, ty, nw, true);
         const altSpot = place(altSize, pts, soft, strict, true, minY, active);
-        if (altSpot && (!altSpot.leader || leadLen(altSpot) + 12 < leadLen(spot))) {
+        if (!altSpot) continue;
+        const aox = oxOf(altSpot);
+        const sox = oxOf(spot);
+        if (aox < sox || (aox === sox && (!altSpot.leader || leadLen(altSpot) + 12 < leadLen(spot)))) {
           size = altSize;
           spot = altSpot;
-          if (!spot.leader) break;
+          if (!spot.leader && !aox) break;
         }
       }
     }
