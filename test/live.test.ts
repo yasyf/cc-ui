@@ -1856,7 +1856,7 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
-    "inline arch maps with 5+ nodes preserve supplied badges, roles, notes, and labels with normal sizing and mobile readability",
+    "inline arch maps keep badges, roles, notes, and labels on wide pages and show the kit's glimpse on phones",
     async () => {
       const designMap: ArchDoc = {
         arch: 1,
@@ -2000,42 +2000,57 @@ describe("live updates, events, and sandboxed custom block", () => {
 
         expect(inspected.overflow).toBe(false);
 
-        expect(inspected.design.compact).toBe(false);
-        expect(inspected.design.barShown).toBe(true);
-        expect(inspected.design.glimpseHidden).toBe(true);
-        expect(inspected.design.roles).toEqual([
-          "Submits checkout requests",
-          "Validates tokens and routes traffic",
-          "Writes orders and schedules charge",
-          "Durable order records",
-          "Handles failed card charges",
-          "Authorizes and captures payments",
-        ]);
-        expect(inspected.design.badgesByBlock).toEqual({
-          client: [],
-          gateway: ["✓ Settled"],
-          orders: ["✓ Settled"],
-          ledger: ["v2 schema"],
-          retry: ["? Open"],
-          billing: ["! Rate limit"],
-        });
-        expect(inspected.design.notes).toEqual([
-          "Idempotency key required on every write",
-          "Backoff cap still undecided",
-          "Single ACID transaction",
-        ]);
-        expect(inspected.design.labels).toHaveLength(6);
-        expect(inspected.design.labels).toEqual(
-          expect.arrayContaining(["POST /checkout", "place order", "commit row", "charge card", "enqueue retry", "retry charge"]),
-        );
-        expect(inspected.design.audit).toEqual([]);
+        expect(inspected.small.compact).toBe(false);
+        const wide = viewport.width === 1280;
+        if (wide) {
+          expect(inspected.design.compact).toBe(false);
+          expect(inspected.bookshop.compact).toBe(false);
+        }
+        if (viewport.width === 390) {
+          expect(inspected.design.compact).toBe(true);
+          expect(inspected.bookshop.compact).toBe(true);
+        }
+        for (const map of [inspected.design, inspected.bookshop]) {
+          expect(map.barShown).toBe(!map.compact);
+          expect(map.glimpseHidden).toBe(!map.compact);
+        }
 
-        expect(inspected.bookshop.compact).toBe(false);
-        expect(inspected.bookshop.roles).toHaveLength(7);
-        expect(inspected.bookshop.notes).toEqual(["events kept for 7 days", "about 2 s behind"]);
-        expect(inspected.bookshop.labels.length + inspected.bookshop.steps.length).toBeGreaterThanOrEqual(6);
+        if (!inspected.design.compact) {
+          expect(inspected.design.roles).toEqual([
+            "Submits checkout requests",
+            "Validates tokens and routes traffic",
+            "Writes orders and schedules charge",
+            "Durable order records",
+            "Handles failed card charges",
+            "Authorizes and captures payments",
+          ]);
+          expect(inspected.design.badgesByBlock).toEqual({
+            client: [],
+            gateway: ["✓ Settled"],
+            orders: ["✓ Settled"],
+            ledger: ["v2 schema"],
+            retry: ["? Open"],
+            billing: ["! Rate limit"],
+          });
+          expect(inspected.design.notes).toEqual([
+            "Idempotency key required on every write",
+            "Backoff cap still undecided",
+            "Single ACID transaction",
+          ]);
+          expect(inspected.design.labels).toHaveLength(6);
+          expect(inspected.design.labels).toEqual(
+            expect.arrayContaining(["POST /checkout", "place order", "commit row", "charge card", "enqueue retry", "retry charge"]),
+          );
+          expect(inspected.design.audit).toEqual([]);
+        }
 
-        if (viewport.width === 1280) {
+        if (!inspected.bookshop.compact) {
+          expect(inspected.bookshop.roles).toHaveLength(7);
+          expect(inspected.bookshop.notes).toEqual(["events kept for 7 days", "about 2 s behind"]);
+          expect(inspected.bookshop.labels.length + inspected.bookshop.steps.length).toBeGreaterThanOrEqual(6);
+        }
+
+        if (wide) {
           expect(inspected.small.canvasHeight).toBeLessThan(480);
           expect(inspected.design.canvasHeight).toBeLessThan(520);
           expect(inspected.bookshop.canvasHeight).toBeLessThan(560);
@@ -2459,8 +2474,8 @@ describe("live updates, events, and sandboxed custom block", () => {
         });
         expect(interactive.overflow).toBe(false);
         expect(interactive.docHeight).toBeGreaterThan(1200);
-        expect(interactive.barsVisible).toBe(true);
-        expect(interactive.glimpsesHidden).toBe(true);
+        expect(interactive.barsVisible).toBe(viewport.width === 1280);
+        expect(interactive.glimpsesHidden).toBe(viewport.width === 1280);
         expect(interactive.maxHeights.every((h) => h !== "none")).toBe(true);
         expect(interactive.visibleStories).toBe(0);
 
