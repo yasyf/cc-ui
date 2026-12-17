@@ -3373,4 +3373,99 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "desktop 936px inline launch story with note keeps all boxes including faded ones, title and captions in bounds",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "moonlit-bis-alt-unreplaced",
+        title: "Crow rayful yomer baya rekill",
+        summary: "Steak'n Chandul blastid 44 poe-tib pud arrect: quoter russud, frory-poky monster lek skater mormaor nook. Twal sylvic shoo jazzy caval wry viol; e4 objectee youl er alop impala scend yaw wurmal whop aune e4 merger.",
+        nodes: [
+          { id: "q1", kind: "app", name: "Hosel Ferganite said", role: "tee asyla lark mad rushen", status: "live", about: "Sequa pride: ivy gal'm musie meat shaft zygopteron ago-kid ambrose; tain feeze fora non." },
+          { id: "q3", kind: "service", name: "Dogs amazia stayed", role: "appear gamomania, decimal maniac", status: "live", about: "Solen daiva: gib kneadable dicast, men ara-kail doxa, age cocky fetus yeast, naa severy pya rug mockful heifer. Chao quail mae gamp clochan." },
+          { id: "q4", kind: "service", name: "Ipseity pursual", role: "butch pollock besa kafir Subbing", status: "live", about: "Remit bogey: sla-zax timbo-pobs howlite wots iniome in bias Pygofer shanksman ah dee abir manta." },
+          { id: "q5", kind: "service", name: "Pedum emu-renumber temblor", role: "blesser nonsane, spean cronk, K4 woon", status: "live", about: "Waste matsu: rudas kan-tot morular cony perky imp zoa'c fly kernelly: dan ketipate nor jaman epitaphless carl Moorpan vividly wardage, six camelry bor proto suite, ado gladify ope lune-workgirl swith." },
+          { id: "q6", kind: "worker", name: "Kay unhigh spitten gaur", role: "erucic audion, virous, streamy vasa", status: "live", about: "Imber tolly: palinurid simious yean pic ungladly lunula sotted, a aquarian frike, l exam icefish, unmature bey glee-atropous poultryproof, ist restful hold iso ego capomo knuckled wae'y Mentary xylic." },
+          { id: "q10", kind: "artifact", name: "eta reredos", role: "chill gurge devilet neet", status: "live" },
+          { id: "q11", kind: "service", name: "r4 aecial", role: "asemasia reft oh amino dibase", status: "planned", about: "Ham hight: hei azotize helm think siol, onicolo zo krocket loma. Than stack miny vatter of blunks ad me endogeny overfagged." },
+          { id: "q12", kind: "service", name: "h4 belate za riddel", role: "paauw mag unmagic, fuff eu kapai", status: "planned", about: "Use gisla: jeep now fleecy owly ytterbic apa molary hi l4 caam io. Tha peba ce oki sorryish." },
+        ],
+        edges: [
+          { from: "q1", to: "q4", label: "gola bow trouty joe trull" },
+          { from: "q1", to: "q5", label: "taxi sun flimsy koi urubu" },
+          { from: "q6", to: "q4", label: "tri eel sill tequila" },
+          { from: "q10", to: "q3", label: "n finial filial q iodic tate", kind: "copy" },
+          { from: "q12", to: "q11", label: "brink odds ka dumple suz layover" },
+        ],
+        notes: [{ on: "q6", text: "Chic chattelism pretzel: lo pudiano ex vangeli suber uke" }],
+        stories: [
+          {
+            id: "q15",
+            label: "Trio; 4 spicing borrow lair",
+            tone: "pending",
+            steps: [
+              { from: "q6", to: "q6", say: "Axiom dag dullery call ranty ge spied" },
+              { from: "q3", to: "q10", say: "Due nonic se toll thong fang ge diet" },
+            ],
+          },
+        ],
+        start: { story: "q15" },
+      };
+      const doc: PageDoc = { title: "Invented desktop map", blocks: [{ kind: "diagram", arch }] };
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.padding = "0";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "982px";
+          el.doc = d;
+        }, doc);
+        await page.waitForFunction(() =>
+          document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+          const smap = host.querySelector<HTMLElement>(".smap")!;
+          const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+          const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = canvas.getBoundingClientRect();
+          const vb = svg.viewBox.baseVal;
+          const inside = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+          const boxes = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+          const steps = Array.from(svg.querySelectorAll(".overview .pathlayer > .step")).filter((g) => g.querySelector("text"));
+          return {
+            hostWidth: Math.round(host.getBoundingClientRect().width),
+            scale: cr.width / vb.width,
+            cut: smap.classList.contains("cut"),
+            titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+            boxCount: boxes.length,
+            fadedBoxCount: boxes.filter((g) => g.classList.contains("dim")).length,
+            clippedBoxes: boxes.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.dataset.block ?? ""),
+            stepCount: steps.length,
+            clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+          };
+        });
+
+        expect(res.hostWidth).toBe(936);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.cut).toBe(false);
+        expect(res.titleInside).toBe(true);
+        expect(res.boxCount).toBe(8);
+        expect(res.fadedBoxCount).toBe(5);
+        expect(res.clippedBoxes).toEqual([]);
+        expect(res.stepCount).toBe(2);
+        expect(res.clippedSteps).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });

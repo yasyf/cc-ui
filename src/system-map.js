@@ -2409,7 +2409,8 @@ class Board {
     if (!p) return;
     const hard = [...this.obstacles(), ...this.svg.querySelectorAll(".overview .note")].map((x) => (x instanceof Element ? this.boxOf(x) : x));
     for (const e of this.labEls || []) if (!e.g.classList.contains("gone")) hard.push(this.boxOf(e.g));
-    const place = placer(hard, this.band || this.stackBand(), this.st.stack);
+    const inBand = !!(this.band && (this.st.stack || this.wideInline()));
+    const place = placer(hard, this.band || this.stackBand(), this.st.stack || inBand);
     const linkDirs = {};
     p.steps.forEach((s) => {
       if (s.from !== s.to) {
@@ -2439,7 +2440,7 @@ class Board {
       return forward ? base : linkDirs[li].size > 1 ? offsetLine([...base].reverse(), -11) : [...base].reverse();
     });
     const loose = p.steps.map((s) => (s.from !== s.to && this.linkFor(s.from, s.to) < 0 ? this.loose(s.from, s.to, p.steps).pts : null));
-    const lines = this.st.stack && this.band
+    const lines = inBand
       ? [...this.routes.filter((r, i) => r && this.litLinks.has(i)).map((r) => r.pts), ...stepPts.filter(Boolean)]
       : this.routes.filter(Boolean).map((r) => r.pts);
     const tags = [];
