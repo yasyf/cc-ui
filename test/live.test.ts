@@ -1978,8 +1978,8 @@ describe("live updates, events, and sandboxed custom block", () => {
             const cr = canvas.getBoundingClientRect();
             const inBounds = (b: DOMRect) =>
               b.left >= cr.left - 1 && b.right <= cr.right + 1 && b.top >= cr.top - 1 && b.bottom <= cr.bottom + 1;
-            const clipped = Array.from(svg.querySelectorAll(".overview text"))
-              .filter((t) => t.textContent?.trim() && shown(t) && !inBounds(t.getBoundingClientRect()))
+            const clipped = Array.from(svg.querySelectorAll(".overview text, .overview .note"))
+              .filter((el) => el.textContent?.trim() && shown(el) && !inBounds(el.getBoundingClientRect()))
               .map(joinText);
             const smapHandle = (host.querySelector(".arch-map") as unknown as { smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> } })?.smap;
             const audit = smapHandle ? await smapHandle.audit() : [];
@@ -2051,8 +2051,10 @@ describe("live updates, events, and sandboxed custom block", () => {
         } else {
           expect(inspected.bookshop.audit).toEqual([]);
           if (viewport.width === 390) {
-            expect(inspected.bookshop.cut).toBe(false);
+            expect(inspected.design.clipped).toEqual([]);
+            expect(inspected.design.cut).toBe(false);
             expect(inspected.bookshop.clipped).toEqual([]);
+            expect(inspected.bookshop.cut).toBe(false);
           }
         }
 
