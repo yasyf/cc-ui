@@ -4605,4 +4605,242 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "phone 326px story routes avoid unnecessary left reroutes when straight labels clear the right gutter",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "tray-cases",
+        title: "The recommended tray, case by case",
+        nodes: [
+          { id: "caller", kind: "actor", name: "Tray caller", role: "Asks for a tray at a time or now", status: "live" },
+          { id: "planner", kind: "worker", name: "Tray planner", role: "Picks the batch; writes the list", status: "planned" },
+          { id: "owriter", kind: "worker", name: "Oven's writer", role: "Fixes the batch between two writes", status: "planned" },
+          { id: "upl", kind: "worker", name: "Oven's loader", role: "Loads rounds; cuts a loaf at the tray", status: "planned", shape: "uploader" },
+          { id: "expiry", kind: "worker", name: "Expiry", role: "Deletes loaves no list lists", status: "planned", shape: "recovery" },
+          { id: "reader", kind: "worker", name: "Tray's reader", role: "Fetches the tray's loaves on demand", status: "planned" },
+          { id: "twriter", kind: "worker", name: "Tray's own writer", role: "Drops oven names once detached", status: "planned" },
+          { id: "orec", kind: "store", name: "Oven's list", role: "Lists every oven loaf in its window", status: "planned", medium: "bucket" },
+          { id: "ochg", kind: "store", name: "Oven's change loaves", role: "Snapshot, merged loaves, cut loaf", status: "planned", medium: "bucket" },
+          { id: "trec", kind: "store", name: "Tray's list", role: "Oven loaves, origin, own newest", status: "planned", medium: "bucket" },
+          { id: "tchg", kind: "store", name: "Tray's change loaves", role: "Only what the tray writes after", status: "planned", medium: "bucket" },
+          { id: "mark", kind: "store", name: "Expiry mark", role: "Expiry's cutoff, one per shop storage", status: "planned", medium: "bucket" },
+          { id: "today", kind: "store", name: "Today's tray lists", role: "One list loaf per tray shop", status: "planned", medium: "bucket" },
+          { id: "cat", kind: "store", name: "Shelf catalog", role: "Lists a shop's split loaves", status: "planned", medium: "bucket" },
+        ],
+        edges: [
+          { from: "caller", to: "planner", label: "asks" },
+          { from: "planner", to: "owriter", label: "fixes" },
+          { from: "planner", to: "trec", label: "writes" },
+          { from: "planner", to: "upl", label: "ends round", kind: "control" },
+          { from: "planner", to: "mark", label: "reads" },
+          { from: "owriter", to: "upl", label: "hands", kind: "async" },
+          { from: "upl", to: "orec", label: "writes" },
+          { from: "upl", to: "ochg", label: "uploads" },
+          { from: "expiry", to: "orec", label: "reads", kind: "control" },
+          { from: "expiry", to: "ochg", label: "deletes" },
+          { from: "expiry", to: "trec", label: "checks", kind: "control" },
+          { from: "reader", to: "trec", label: "reads" },
+          { from: "reader", to: "orec", label: "reads" },
+          { from: "reader", to: "ochg", label: "reads" },
+          { from: "reader", to: "tchg", label: "reads" },
+          { from: "twriter", to: "trec", label: "drops", kind: "async" },
+          { from: "twriter", to: "tchg", label: "writes" },
+          { from: "today", to: "trec", label: "switches", kind: "copy" },
+          { from: "cat", to: "trec", label: "names", kind: "control" },
+          { from: "orec", to: "trec", label: "copies", kind: "copy" },
+          { from: "mark", to: "expiry", label: "sets", kind: "control" },
+          { from: "reader", to: "cat", label: "reads" },
+        ],
+        notes: [
+          { on: "reader", text: "Read of a small loaf file: about 25 ms" },
+          { on: "orec", text: "Up to 30,000 names per shop" },
+          { on: "ochg", text: "No tray copies a loaf" },
+          { on: "trec", text: "Same shop only" },
+        ],
+        stories: [
+          { id: "latest", label: "Tray at the latest batch", tone: "ok", steps: [{ from: "caller", to: "planner", say: "Tray at the latest batch" }, { from: "planner", to: "owriter", say: "Writer fixes the tray's batch" }, { from: "planner", to: "upl", say: "End the load round there" }, { from: "upl", to: "ochg", say: "Load a loaf ending at it" }, { from: "upl", to: "orec", say: "Oven's list lists that loaf" }, { from: "reader", to: "orec", say: "One read of the oven's list" }, { from: "planner", to: "trec", say: "Tray's list lists the loaves" }, { from: "planner", to: "mark", say: "Re-read expiry mark; retry if past" }] },
+          { id: "past", label: "Tray at a past time", tone: "ok", steps: [{ from: "caller", to: "planner", say: "Tray at a past time" }, { from: "reader", to: "orec", say: "One read of the oven's list" }, { from: "planner", to: "trec", say: "Tray's list lists the loaves" }, { from: "planner", to: "mark", say: "Re-read the expiry mark" }] },
+          { id: "detach", label: "Open, then detach", tone: "ok", steps: [{ from: "caller", to: "planner", say: "Open the tray" }, { from: "reader", to: "trec", say: "Read the tray's list" }, { from: "twriter", to: "tchg", say: "Write own loaves" }, { from: "twriter", to: "trec", say: "Drop oven names once detached" }] },
+          { id: "s-expiry", label: "Expiry keeps listed loaves", tone: "ok", steps: [{ from: "mark", to: "expiry", say: "Set the cutoff" }, { from: "expiry", to: "orec", say: "Read the oven's list" }, { from: "expiry", to: "trec", say: "Keep what any tray lists" }, { from: "expiry", to: "ochg", say: "Delete only unlisted loaves", mark: "risk" }] },
+          { id: "switch", label: "Today's trays switch over", tone: "ok", steps: [{ from: "today", to: "trec", say: "Copy each old list across" }, { from: "reader", to: "trec", say: "Reads the new list" }, { from: "orec", to: "trec", say: "Copy oven names once" }] },
+          { id: "split", label: "Shop with a split shelf", steps: [{ from: "cat", to: "trec", say: "Name the split loaves" }, { from: "reader", to: "cat", say: "Read the shelf catalog" }, { from: "reader", to: "tchg", say: "Read each split part", mark: "risk" }] },
+        ],
+        start: { story: "latest" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 16px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, { title: arch.title, blocks: [{ kind: "diagram", arch }] } as PageDoc);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const res = await page.evaluate(async () => {
+          const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+          smap.classList.add("still");
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+          const labels = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step"))
+            .filter((g) => g.querySelector("circle.disc"))
+            .map((g) => {
+              const t = g.querySelector<SVGTextElement>("text:not(.t-paper)")!;
+              return { step: Number(g.dataset.step) + 1, text: t.textContent?.trim() ?? "", bb: t.getBBox() };
+            });
+          const hits = (sel: string, targets: typeof labels) => {
+            const out: string[] = [];
+            for (const p of svg.querySelectorAll<SVGPathElement>(sel)) {
+              if (p.closest(".hl") || getComputedStyle(p).stroke === "none") continue;
+              const len = p.getTotalLength();
+              if (len < 15) continue;
+              for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
+                const pt = p.getPointAtLength((len * i) / n);
+                for (const l of targets) {
+                  if (pt.x >= l.bb.x && pt.x <= l.bb.x + l.bb.width && pt.y >= l.bb.y && pt.y <= l.bb.y + l.bb.height && !out.includes(l.text)) out.push(l.text);
+                }
+              }
+            }
+            return out;
+          };
+          const step3 = labels.filter((l) => l.step === 3);
+          const order = [...labels].sort((a, b) => a.bb.y - b.bb.y).map((l) => l.step);
+          const clippedX = labels
+            .filter((l) => {
+              const el = svg.querySelector<SVGTextElement>(`.overview .pathlayer > .step[data-step="${l.step - 1}"] text:not(.t-paper)`)!;
+              const r = el.getBoundingClientRect();
+              return r.left < cr.left - 1 || r.right > cr.right + 1;
+            })
+            .map((l) => l.text);
+          return {
+            canvasW: Math.round(cr.width),
+            scale: cr.width / svg.viewBox.baseVal.width,
+            activeHits: hits(".overview .pathlayer > .step path", labels),
+            step3DimHits: hits(".overview .link.dim path", step3),
+            order,
+            clippedX,
+          };
+        });
+
+        expect(res.canvasW).toBe(326);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.activeHits).toEqual([]);
+        expect(res.step3DimHits).toEqual([]);
+        expect(res.clippedX).toEqual([]);
+        expect(res.order.slice(-2)).toEqual([7, 8]);
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "expanded phone dialog chip change scrolls only its canvas to reveal the first highlighted box",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "burnt-tray-card",
+        title: "Where each option keeps the burnt-tray card, and what a shift change does to it",
+        nodes: [
+          { id: "taste", kind: "service", name: "Taste test", role: "Tries each new tray on a sample first", status: "planned" },
+          { id: "card", kind: "store", name: "Card box", role: "One card per burnt tray, in its bakery", status: "planned", medium: "pages" },
+          { id: "shift", kind: "service", name: "Shift change", role: "Swaps every bakery's crew", status: "live" },
+          { id: "head", kind: "store", name: "Baker's head", role: "Head option: forgotten at each shift", status: "planned", medium: "memory" },
+        ],
+        edges: [
+          { from: "taste", to: "card", label: "burns: 1 card" },
+          { from: "card", to: "taste", label: "skip: no rebake", kind: "control" },
+          { from: "shift", to: "card", label: "recheck: reads each card", kind: "control" },
+          { from: "shift", to: "head", label: "empties head", kind: "control" },
+          { from: "taste", to: "head", label: "head: noted" },
+        ],
+        stories: [
+          { id: "s-card", label: "Card per burnt tray; no log", tone: "ok", title: "The card outlasts every shift", steps: [{ from: "taste", to: "card", say: "rye tray burns: 1 card kept" }, { from: "card", to: "card", say: "A shift leaves the card as it is" }, { from: "card", to: "taste", say: "Not rebaked; if baked later, card goes" }] },
+          { id: "s-log", label: "Log cards + sweeper job", title: "Every good tray also keeps a card", steps: [{ from: "taste", to: "card", say: "wheat tray passes: card kept as done" }, { from: "card", to: "card", say: "Kept until a sweeper job bins it" }] },
+          { id: "s-head", label: "Head: relearned each shift", tone: "fail", title: "Each shift forgets the burn", steps: [{ from: "shift", to: "head", say: "Shift empties head: note gone" }, { from: "head", to: "shift", say: "Next shift relearns the burnt tray", mark: "risk" }] },
+          { id: "s-recheck", label: "Recheck each card per shift", title: "The pick's card, read at every shift", steps: [{ from: "taste", to: "card", say: "rye tray burns: 1 card kept" }, { from: "shift", to: "card", say: "Each shift: 1 read per card" }, { from: "card", to: "taste", say: "Still burnt: card kept, not rebaked" }] },
+        ],
+        start: { story: "s-card" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.body.style.paddingTop = "160px";
+          document.body.style.paddingBottom = "600px";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: "Expanded story focus", blocks: [{ kind: "diagram", arch: d }] };
+        }, arch);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        await page.evaluate(() => {
+          window.scrollTo(0, 120);
+          document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
+        });
+        await page.waitForFunction(() => {
+          const dlg = document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open]");
+          const svg = dlg?.querySelector<SVGSVGElement>("svg.smap-svg");
+          return Boolean(dlg?.querySelector('.smap-chip[data-s="s-card"][aria-pressed="true"]') && svg && svg.viewBox.baseVal.width > 0);
+        });
+
+        const measureDialog = () =>
+          page.evaluate(async () => {
+            const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
+            dlg.classList.add("still");
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const inFrame = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const lit = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block:not(.dim)")).sort(
+              (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
+            );
+            const first = lit[0]!;
+            return {
+              scrollable: canvas.scrollHeight > canvas.clientHeight + 1,
+              scrollTop: canvas.scrollTop,
+              windowY: window.scrollY,
+              titleInside: inFrame(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+              firstLitId: first.dataset.block,
+              firstLitInside: inFrame(first.getBoundingClientRect()),
+            };
+          });
+
+        const before = await measureDialog();
+        expect(before).toEqual({ scrollable: true, scrollTop: 0, windowY: 120, titleInside: true, firstLitId: "taste", firstLitInside: true });
+
+        await page.evaluate(() => {
+          document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-head"]')!.click();
+        });
+        const story3 = await measureDialog();
+        expect(story3.scrollable).toBe(true);
+        expect(story3.scrollTop).toBeGreaterThan(0);
+        expect(story3.windowY).toBe(120);
+        expect(story3.firstLitId).toBe("shift");
+        expect(story3.firstLitInside).toBe(true);
+
+        await page.evaluate(() => {
+          document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-card"]')!.click();
+        });
+        const story1 = await measureDialog();
+        expect(story1).toEqual({ scrollable: true, scrollTop: 0, windowY: 120, titleInside: true, firstLitId: "taste", firstLitInside: true });
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });
