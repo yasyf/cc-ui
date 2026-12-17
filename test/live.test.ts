@@ -3278,4 +3278,99 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "narrow 276px inline story selection keeps title, boxes and self-loop caption in bounds at readable scale",
+    async () => {
+      const doc: PageDoc = {
+        title: "Invented map",
+        blocks: [
+          {
+            kind: "diagram",
+            arch: {
+              arch: 1,
+              name: "Dian inhume unflat x waapa enarm",
+              title: "Imbibe use naam-unmet-bouk radon, owd scala anis isatin dibhole",
+              nodes: [
+                { id: "n1", kind: "service", name: "Nomogeny slimer", role: "Tame owd emphysema om x mica" },
+                { id: "n2", kind: "service", shape: "guard", name: "Naam-unmet-bouk radon", role: "Vamp inhume gwag koi goave crimpy" },
+                { id: "n3", kind: "worker", name: "Waapa military", role: "KAN radon idea dian isamine ma x waapa" },
+                { id: "n4", kind: "external", name: "Maux dian inhume", role: "x dian om safe saa dawut ge deadman" },
+              ],
+              edges: [{ from: "n1", to: "n3" }, { from: "n3", to: "n4", kind: "async" }],
+              notes: [{ on: "n3", text: "x waapa inbeing ulnad use military" }],
+              stories: [
+                {
+                  id: "n5",
+                  label: "Nael Mad 41 military",
+                  tone: "pending",
+                  title: "Ramroddy oxan alms waapa military",
+                  steps: [
+                    { from: "n1", to: "n3", say: "Willful crimpy x pew, x fa" },
+                    { from: "n3", to: "n4", say: "Ramroddy: mobby tach demiox wab" },
+                    { from: "n3", to: "n3", say: "Ulmin slime dal dian; faburden ulna fa", mark: "risk" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.padding = "0";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "308px";
+          el.doc = d;
+        }, doc);
+        await page.waitForFunction(() =>
+          document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        await page.evaluate(() => {
+          document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-chip[data-s="n5"]')!.click();
+        });
+        await page.waitForTimeout(650);
+
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+          const smap = host.querySelector<HTMLElement>(".smap")!;
+          const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+          const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = canvas.getBoundingClientRect();
+          const vb = svg.viewBox.baseVal;
+          const inside = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+          const boxes = Array.from(svg.querySelectorAll(".overview .block"));
+          const steps = Array.from(svg.querySelectorAll(".overview .pathlayer > .step")).filter((g) => g.querySelector("text"));
+          return {
+            canvasW: Math.round(cr.width),
+            scale: cr.width / vb.width,
+            cut: smap.classList.contains("cut"),
+            titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+            boxCount: boxes.length,
+            clippedBoxes: boxes.filter((g) => !inside(g.getBoundingClientRect())).length,
+            stepCount: steps.length,
+            clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+          };
+        });
+
+        expect(res.canvasW).toBe(276);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.cut).toBe(false);
+        expect(res.titleInside).toBe(true);
+        expect(res.boxCount).toBe(4);
+        expect(res.clippedBoxes).toBe(0);
+        expect(res.stepCount).toBe(3);
+        expect(res.clippedSteps).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });

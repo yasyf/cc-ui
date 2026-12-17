@@ -707,8 +707,9 @@ function placer(hard, band = null, tight = false) {
   };
   near.around = (size, bx, soft, within) => {
     const opts = [];
+    const ax = (x) => (tight && band ? clamp(x, band.x0, Math.max(band.x0, band.x1 - size.w)) : x);
     for (const d of [12, 26, 44]) {
-      opts.push([bx.x + bx.w + d, bx.y + bx.h - size.h + 8], [bx.x + bx.w + d, bx.y - 4], [bx.x + bx.w - size.w + 20, bx.y + bx.h + d], [bx.x, bx.y + bx.h + d], [bx.x + bx.w - size.w, bx.y - size.h - d], [bx.x - size.w - d, bx.y + bx.h - size.h], [bx.x - size.w - d, bx.y]);
+      opts.push([bx.x + bx.w + d, bx.y + bx.h - size.h + 8], [bx.x + bx.w + d, bx.y - 4], [ax(bx.x + bx.w - size.w + 20), bx.y + bx.h + d], [ax(bx.x), bx.y + bx.h + d], [ax(bx.x + bx.w - size.w), bx.y - size.h - d], ...(tight ? [[ax(bx.x), bx.y - size.h - d]] : []), [bx.x - size.w - d, bx.y + bx.h - size.h], [bx.x - size.w - d, bx.y]);
     }
     const outside = (r) => (within ? Math.max(0, within.x - r.x) + Math.max(0, r.x + r.w - within.x - within.w) + Math.max(0, within.y - r.y) + Math.max(0, r.y + r.h - within.y - within.h) : 0);
     const cut = (r) => soft.filter((s) => crosses(s, r)).length;
@@ -1282,6 +1283,7 @@ class Board {
       const tallLab = Math.max(0, ...B.links.map((_, i) => this.linkLabel(i)?.h || 0));
       if (tallLab) for (let j = 0; j < rgap.length; j++) rgap[j] = Math.max(rgap[j], tallLab + 24);
       const stepW = Math.min(this.L.labelW, Math.max(68, fw - colW[0] - 88));
+      const loopW = Math.max(68, Math.floor(Math.min(colW[0], fw - 8) - 36));
       for (const p of B.paths) {
         const dirs = {};
         const groups = {};
@@ -1291,7 +1293,20 @@ class Board {
           if (li >= 0) (dirs[li] = dirs[li] || new Set()).add(B.links[li].from === s.from ? "f" : "r");
         });
         p.steps.forEach((s, i) => {
-          if (s.from === s.to) return;
+          if (s.from === s.to) {
+            if (fw - colW[0] >= 150) return;
+            const j = gy[s.from];
+            if (j == null) return;
+            const sh = this.rowsOf([{ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" }], this.T.step, loopW, true).h;
+            const list = cells[`${gx[s.from]},${j}`];
+            const idx = list.indexOf(s.from);
+            const need = sh + 34 + (this.K[s.from].badges.length ? 14 : 0);
+            if (idx > 0) sgap[s.from] = Math.max(sgap[s.from] || 0, need);
+            else if (j > 0) rgap[j - 1] = Math.max(rgap[j - 1], need);
+            else if (list.length > 1) sgap[list[1]] = Math.max(sgap[list[1]] || 0, need);
+            else if (rgap.length) rgap[0] = Math.max(rgap[0], need);
+            return;
+          }
           const li = this.linkFor(s.from, s.to);
           const key = li >= 0 ? (dirs[li].size > 1 ? `${li}:${B.links[li].from === s.from ? "f" : "r"}` : String(li)) : `loose:${i}`;
           (groups[key] = groups[key] || { from: s.from, to: s.to, rows: [] }).rows.push({ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" });
@@ -2127,8 +2142,8 @@ class Board {
     const bx1 = bx0 + this.G.colW[0];
     const pad = 36;
     if (!pts || pts.length < 2) {
-      const side = x1 - (bx1 + 12) - pad;
-      return Math.min(this.L.labelW, side >= 68 ? Math.floor(side) : Math.max(68, Math.floor(x1 - x0 - pad - 8)));
+      const side = x1 - (bx1 + 20) - pad;
+      return side >= 68 ? Math.min(this.L.labelW, Math.floor(side)) : Math.max(68, Math.floor(Math.min(this.G.colW[0], x1 - x0 - 8) - pad));
     }
     let seg = [pts[0], pts[1], -1];
     for (let i = 0; i < pts.length - 1; i++) {
