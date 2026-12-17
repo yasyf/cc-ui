@@ -55,6 +55,7 @@ const CSS = String.raw`
 .smap-tools button:hover, .smap-open:hover { border-color: var(--wb-ink-3); }
 .smap-canvas { position: relative; min-width: 0; height: 360px; max-height: var(--smap-max-h, 80vh); overflow: hidden; touch-action: pan-y; }
 .smap.dialog > .smap-canvas { height: auto; max-height: none; touch-action: none; }
+.smap.inline-fit > .smap-canvas { max-height: none; }
 .smap.compact > .smap-canvas { touch-action: auto; }
 .smap-canvas svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; -webkit-user-select: none; }
 .smap-canvas svg.dragging { cursor: grabbing; }
@@ -321,10 +322,10 @@ const wrap = (text, maxW, ty) => {
   if (cur) out.push(cur);
   return out;
 };
-const balance = (text, maxW, ty) => {
+const balance = (text, maxW, ty, strict = false) => {
   let lines = wrap(text, maxW, ty);
   let w = maxW;
-  if (lines.length > 2) {
+  if (!strict && lines.length > 2) {
     const wider = wrap(text, maxW * 1.3, ty);
     if (wider.length < lines.length) { lines = wider; w = maxW * 1.3; }
   }
@@ -662,10 +663,15 @@ function placer(hard, band = null) {
     segs.forEach(([p, q, len], rank) => {
       if (len < 10) return;
       const horiz = Math.abs(p[1] - q[1]) < Math.abs(p[0] - q[0]);
-      for (const t of [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86]) {
+      const nStops = Math.min(90, Math.ceil(len / 12));
+      const stops = band && !horiz && len > 120
+        ? Array.from({ length: nStops }, (_, i) => (i + 0.5) / nStops)
+        : [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86];
+      const dists = band ? [5, 13, 24, 38, 52, 68] : [5, 13, 24, 38];
+      for (const t of stops) {
         const cx = p[0] + (q[0] - p[0]) * t;
         const cy = p[1] + (q[1] - p[1]) * t;
-        for (const d of [5, 13, 24, 38]) {
+        for (const d of dists) {
           const opts = horiz ? [[cx - size.w / 2, cy - size.h - d], [cx - size.w / 2, cy + d]] : [[cx + d, cy - size.h / 2], [cx - size.w - d, cy - size.h / 2]];
           for (const [x, y] of opts) {
             const r = { x, y, w: size.w, h: size.h };
@@ -685,7 +691,7 @@ function placer(hard, band = null) {
     const first = strict ? (r) => toward(r, p, q) : (r) => tie(r, mx, my);
     const along = (r) => segs.flatMap(([a, b]) => [0.5, 0.3, 0.7, 0.15, 0.85].map((t) => tie(r, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))).find((l) => !cuts(l)) || null;
     const lead = (r) => { const l = first(r); return cuts(l) ? along(r) : l; };
-    const clear = spiral(size, mx, my, soft, "clear", band ? 220 : 140, lead, pts);
+    const clear = spiral(size, mx, my, soft, "clear", band ? 360 : 140, lead, pts);
     if (best && !best.n && (!clear || outX(clear) >= best.ox)) { taken.push(best.r); return { r: best.r, leader: null }; }
     const wide = clear || spiral(size, mx, my, soft, "clear", 520, lead, pts);
     if (best && !wide) { taken.push(best.r); return { r: best.r, leader: null }; }
@@ -923,7 +929,7 @@ class Board {
     this.L = this.skin.ly;
     this.ty = this.T;
     this.id = ++boards;
-    this.st = { layout: null, stack: false, story: null, shape: null, part: null, sel: null, step: null, vb: null, hot: null };
+    this.st = { layout: null, stack: false, cols: 0, story: null, shape: null, part: null, sel: null, step: null, vb: null, hot: null };
     this.root = document.createElement("div");
     this.root.className = `smap${o.dialog ? " dialog" : ""}${this.skin.clean ? " clean" : ""}`;
     const end = o.dialog
@@ -1082,8 +1088,10 @@ class Board {
   }
 
   rowsOf(rows, ty, width) {
+    const tight = !width && this.st.stack && this.frameW() > 0 && this.frameW() < 340;
+    const maxW = tight ? Math.min(this.L.labelW, 92) : (width || this.L.labelW);
     const out = rows.map((r) => {
-      const lines = r.text ? balance(r.text, width || this.L.labelW, ty) : [];
+      const lines = r.text ? balance(r.text, maxW, ty, tight) : [];
       const w = (lines.length ? Math.max(...lines.map((ln) => measure(ln, ty))) : 0) + (r.n != null ? 28 : 0);
       return { ...r, lines, w, h: Math.max(r.n != null ? 22 : 0, lines.length * ty.lh) };
     });
@@ -1131,13 +1139,18 @@ class Board {
       u.list.push(b);
     }
     const touch = (list) => Math.min(99, ...list.map((b) => spineAt[b.id] ?? 99));
+    const maxCols = !tall && this.st.cols > 0 ? this.st.cols : 0;
     const col = {};
+    const bandOf = {};
     let next = 0;
+    let band = 0;
     for (const u of units) {
       const f = u.id && this.F[u.id];
       const subs = f && f.scope === "machine"
         ? [...B.frames.filter((p) => p.scope === "process" && p.parent === f.id).map((p, i) => ({ list: u.list.filter((b) => b.frame === p.id), i })).filter((p) => p.list.length).sort((a, z) => touch(a.list) - touch(z.list) || a.i - z.i).map((p) => p.list), u.list.filter((b) => b.frame === f.id)].filter((l) => l.length)
         : [u.list];
+      const parts = [];
+      let uw = 0;
       for (const list of subs) {
         const rel = {};
         const taken = new Set();
@@ -1157,12 +1170,31 @@ class Board {
           }
         }
         const width = Math.max(...Object.values(rel)) + 1;
-        for (const b of list) col[b.id] = next + rel[b.id];
-        next += width;
+        parts.push({ list, rel, off: uw, width });
+        uw += width;
+      }
+      if (maxCols && u.id && next > 0 && next + uw > maxCols) { band += 1; next = 0; }
+      for (const { list, rel, off } of parts) {
+        for (const b of list) {
+          const abs = next + off + rel[b.id];
+          if (maxCols && !u.id) {
+            bandOf[b.id] = band + Math.floor(abs / maxCols);
+            col[b.id] = abs % maxCols;
+          } else {
+            bandOf[b.id] = band;
+            col[b.id] = abs;
+          }
+        }
+      }
+      if (maxCols && !u.id) {
+        band += Math.floor((next + uw) / maxCols);
+        next = (next + uw) % maxCols;
+      } else {
+        next += uw;
       }
     }
     const raw = {};
-    for (const b of B.blocks) raw[b.id] = tall ? [lane[b.id] && !this.st.stack ? 1 : 0, col[b.id]] : [col[b.id], lane[b.id]];
+    for (const b of B.blocks) raw[b.id] = tall ? [lane[b.id] && !this.st.stack ? 1 : 0, col[b.id]] : [col[b.id], (bandOf[b.id] || 0) * 3 + lane[b.id]];
     const squash = (k) => { const vals = [...new Set(B.blocks.map((b) => raw[b.id][k]))].sort((a, b) => a - b); return Object.fromEntries(vals.map((v, i) => [v, i])); };
     const sx = squash(0);
     const sy = squash(1);
@@ -1239,6 +1271,30 @@ class Board {
         rgap[j] = Math.max(rgap[j], (tall ? this.L.phoneRowGap : this.L.rowGap) + 60);
       }
     }
+    const fw = this.frameW();
+    const belowNotes = !compact && this.st.stack && fw > 0 && fw < 460;
+    if (belowNotes) {
+      const tallLab = Math.max(0, ...B.links.map((_, i) => this.linkLabel(i)?.h || 0));
+      if (tallLab) for (let j = 0; j < rgap.length; j++) rgap[j] = Math.max(rgap[j], tallLab + 24);
+    }
+    const noteByBlock = {};
+    if (belowNotes) {
+      const noteW = Math.max(96, Math.min(colW[0], fw - 24) - 24);
+      (B.callouts || []).forEach((c, ci) => {
+        if (c.link || !c.block) return;
+        const lines = wrap(c.text, noteW, this.T.note);
+        const w = Math.max(...lines.map((ln) => measure(ln, this.T.note))) + 24;
+        const nh = lines.length * this.T.note.lh + 18;
+        (noteByBlock[c.block] = noteByBlock[c.block] || []).push({ ci, c, lines, w, h: nh });
+      });
+    }
+    const blockNoteH = (id) => (noteByBlock[id] ? noteByBlock[id].reduce((s, n) => s + n.h + 10, 0) : 0);
+    for (const list of Object.values(cells)) {
+      for (let n = 1; n < list.length; n++) {
+        const nh = blockNoteH(list[n - 1]);
+        if (nh) sgap[list[n]] = Math.max(sgap[list[n]] || 0, nh + 12);
+      }
+    }
     const stackGap = (id, i) => (i === 0 ? 0 : Math.max(this.L.stack, sgap[id] || 0));
     const stackH = (list) => list.reduce((s, id, i) => s + h[id] + stackGap(id, i), 0);
     const off = {};
@@ -1250,27 +1306,47 @@ class Board {
       h[id] = Math.max(h[id], ...reach);
     }
     const rowH = Array(ny).fill(0);
-    for (const [k, list] of Object.entries(cells)) { const j = Number(k.split(",")[1]); rowH[j] = Math.max(rowH[j], stackH(list)); }
-    const showLanes = hasPath && !compact && new Set(Object.values(tall ? colLane : rowLane)).size > 1;
+    const rowNoteH = Array(ny).fill(0);
+    for (const [k, list] of Object.entries(cells)) {
+      const j = Number(k.split(",")[1]);
+      rowH[j] = Math.max(rowH[j], stackH(list));
+      rowNoteH[j] = Math.max(rowNoteH[j], blockNoteH(list[list.length - 1]));
+    }
+    const showLanes = hasPath && !compact && new Set(Object.values(tall ? colLane : rowLane).map((v) => v % 3)).size > 1;
     const left = this.L.margin + (!tall && showLanes ? this.L.lane : 0);
     const colX = [];
     let x = left;
     for (let i = 0; i < nx; i++) { colX[i] = x; x += colW[i] + (i < nx - 1 ? gut[i] : 0); }
     const right = x;
     const width = right - left;
-    const thesis = compact ? [] : wrap(B.thesis, Math.max(width, 300), this.ty.thesis);
+    const thesisMaxW = fw ? Math.min(Math.max(width, 300), fw) : Math.max(width, 300);
+    const thesis = compact ? [] : wrap(B.thesis, thesisMaxW, this.ty.thesis);
     const thesisTop = this.L.margin;
     const thesisBottom = thesisTop + thesis.length * this.ty.thesis.lh;
     const topY = thesisBottom + (compact ? 14 : tall && showLanes ? 64 : 62);
     const rowY = [];
     let y = topY;
-    for (let j = 0; j < ny; j++) { rowY[j] = y; y += rowH[j] + (j < ny - 1 ? rgap[j] : 0); }
+    for (let j = 0; j < ny; j++) { rowY[j] = y; y += rowH[j] + rowNoteH[j] + (j < ny - 1 ? rgap[j] : 0); }
     const bottom = y;
     const box = {};
     for (const [k, list] of Object.entries(cells)) {
       const [i, j] = k.split(",").map(Number);
       let yy = rowY[j];
       list.forEach((id, n) => { yy += stackGap(id, n); box[id] = { x: colX[i], y: yy, w: colW[i], h: h[id] }; yy += h[id]; });
+    }
+    const noteSpots = new Map();
+    const noteObs = {};
+    for (const [bid, list] of Object.entries(noteByBlock)) {
+      const br = box[bid];
+      if (!br) continue;
+      let ny0 = br.y + br.h + 10;
+      for (const n of list) {
+        const inner = { x: br.x + Math.max(0, (br.w - n.w) / 2), y: ny0, w: n.w, h: n.h };
+        const padded = grow(inner, 4);
+        noteSpots.set(n.ci, { r: padded, inner, lines: n.lines, text: n.c.text });
+        noteObs[`__note_${n.ci}`] = padded;
+        ny0 += n.h + 10;
+      }
     }
     const bb = (ids, pad) => {
       const rs = ids.map((id) => box[id]);
@@ -1302,7 +1378,7 @@ class Board {
     }
     frames.sort((a, b) => (a.f.scope === "machine" ? 0 : 1) - (b.f.scope === "machine" ? 0 : 1));
     const thesisW = thesis.length ? Math.max(...thesis.map((ln) => measure(ln, this.ty.thesis))) + 6 : 0;
-    const fixed = [...B.blocks.map((b) => grow(box[b.id], b.critical && !compact ? 14 : 2)), ...B.blocks.map((b) => this.marksZone(b.id, box[b.id])).filter(Boolean), ...(thesisW ? [{ x: left, y: thesisTop, w: thesisW, h: thesisBottom - thesisTop + 8 }] : [])];
+    const fixed = [...B.blocks.map((b) => grow(box[b.id], b.critical && !compact ? 14 : 2)), ...Object.values(noteObs), ...B.blocks.map((b) => this.marksZone(b.id, box[b.id])).filter(Boolean), ...(thesisW ? [{ x: left, y: thesisTop, w: thesisW, h: thesisBottom - thesisTop + 8 }] : [])];
     const busy = [...fixed];
     for (const fr of frames) {
       const w = measure(fr.f.label, this.ty.frame) + 10;
@@ -1332,20 +1408,20 @@ class Board {
         lanes.push({ text: t, x: colX[i], y: topY - 40, w: colW[i], vertical: false });
       }
     } else if (showLanes) {
-      for (let j = 0; j < ny; j++) lanes.push({ text: B.lanes[rowLane[j]], x: this.L.margin - 6, y: rowY[j], h: rowH[j], vertical: true });
+      for (let j = 0; j < ny; j++) lanes.push({ text: B.lanes[rowLane[j] % 3], x: this.L.margin - 6, y: rowY[j], h: rowH[j], vertical: true });
     }
-    const all = [...Object.values(box), ...frames.flatMap((fr) => (fr.label ? [fr.rect, fr.label] : [fr.rect])), ...(thesis.length ? [{ x: left, y: thesisTop, w: Math.max(width, ...thesis.map((ln) => measure(ln, this.ty.thesis) + 6)), h: thesisBottom - thesisTop }] : [])];
+    const all = [...Object.values(box), ...Object.values(noteObs), ...frames.flatMap((fr) => (fr.label ? [fr.rect, fr.label] : [fr.rect])), ...(thesis.length ? [{ x: left, y: thesisTop, w: Math.max(width, thesisW), h: thesisBottom - thesisTop }] : [])];
     const ext = union(all);
     const sidePad = this.st.stack && nx === 1 ? 22 : 40;
     const vg = [colX[0] - sidePad, ...colX.slice(0, -1).map((cx, i) => cx + colW[i] + gut[i] / 2), right + sidePad];
-    const hg = [topY - 26, ...rowY.slice(0, -1).map((ry, j) => ry + rowH[j] + rgap[j] / 2), bottom + 40];
-    return { box, text, frames, lanes, thesis: { x: left, y: thesisTop, lines: thesis, w: width }, vg, hg, ext, colX, colW, rowY, rowH, gx, gy, col, fixed };
+    const hg = [topY - 26, ...rowY.slice(0, -1).map((ry, j) => ry + rowH[j] + rowNoteH[j] + rgap[j] / 2), bottom + 40];
+    return { box, text, frames, lanes, thesis: { x: left, y: thesisTop, lines: thesis, w: thesisW }, vg, hg, ext, colX, colW, rowY, rowH, gx, gy, col, fixed, noteSpots, noteObs };
   }
 
   route() {
     const G = this.G;
     const B = this.B;
-    const go = router(G.box, G.vg, G.hg, G.frames.map((fr) => fr.label).filter(Boolean));
+    const go = router({ ...G.box, ...G.noteObs }, G.vg, G.hg, G.frames.map((fr) => fr.label).filter(Boolean));
     const order = B.links.map((l, i) => i).sort((a, b) => (this.SM.on[b] ? 1 : 0) - (this.SM.on[a] ? 1 : 0) || (this.rec.has(a) ? 1 : 0) - (this.rec.has(b) ? 1 : 0) || (B.links[a].kind === "sync" ? 0 : 1) - (B.links[b].kind === "sync" ? 0 : 1) || a - b);
     const taken = [];
     const routes = [];
@@ -1431,6 +1507,7 @@ class Board {
   obstacles() {
     const G = this.G;
     const out = Object.values(G.box).map((r) => grow(r, 3));
+    for (const r of Object.values(G.noteObs || {})) out.push(grow(r, 3));
     for (const fr of G.frames) if (fr.label) out.push(fr.label);
     if (G.thesis.lines.length) out.push({ x: -1e5, y: -1e5, w: 2e5, h: 1e5 + G.thesis.y + G.thesis.lines.length * this.ty.thesis.lh + 8 });
     for (const ln of G.lanes) out.push(ln.vertical ? { x: ln.x - 10, y: ln.y, w: 18, h: ln.h } : { x: ln.x, y: ln.y - 12, w: ln.w, h: 16 });
@@ -1469,6 +1546,11 @@ class Board {
     this.G = this.arrange();
     this.route();
     const G = this.G;
+    this.band = this.frameBand();
+    if (this.band && G.thesis.lines.length) {
+      G.thesis.x = clamp(G.thesis.x, this.band.x0, Math.max(this.band.x0, this.band.x1 - G.thesis.w));
+      G.ext = this.union([...Object.values(G.box), ...Object.values(G.noteObs), ...G.frames.flatMap((fr) => (fr.label ? [fr.rect, fr.label] : [fr.rect])), { x: G.thesis.x, y: G.thesis.y, w: G.thesis.w, h: G.thesis.lines.length * this.ty.thesis.lh }]);
+    }
     this.svg.replaceChildren();
     this.svg.setAttribute("aria-label", this.B.thesis);
     const defs = this.el("defs", {}, this.svg);
@@ -1962,6 +2044,27 @@ class Board {
     this.placed.push(cap.r);
   }
 
+  fitInline() {
+    return !!(this.o.noCompact && !this.o.dialog && !this.o.fill);
+  }
+
+  frameW(stack = this.st.stack) {
+    if (!this.fitInline()) return 0;
+    const cw = this.canvas.getBoundingClientRect().width;
+    return cw ? Math.max(0, Math.floor(cw / READ - this.margin(false, stack) * 2) - 2) : 0;
+  }
+
+  frameBand() {
+    const fw = this.frameW();
+    if (!fw || !this.G?.colX?.length) return null;
+    const rs = [...Object.values(this.G.box), ...Object.values(this.G.noteObs || {}), ...this.G.frames.flatMap((fr) => (fr.label ? [fr.rect, fr.label] : [fr.rect]))];
+    this.routes.forEach((r, i) => { if (r && !this.rec.has(i)) for (const [x, y] of r.pts) rs.push({ x: x - 6, y: y - 6, w: 12, h: 12 }); });
+    const rx0 = Math.min(...rs.map((r) => r.x));
+    const rx1 = Math.max(...rs.map((r) => r.x + r.w));
+    const extra = Math.max(0, fw - (rx1 - rx0));
+    return { x0: rx0 - extra / 2, x1: rx1 + extra / 2 };
+  }
+
   stackBand() {
     if (!this.st.stack || !this.G?.colX?.length) return null;
     const x0 = this.G.colX[0] - 26;
@@ -1971,7 +2074,7 @@ class Board {
 
   drawLinks() {
     const B = this.B;
-    const place = placer(this.obstacles(), this.stackBand());
+    const place = placer(this.obstacles(), this.band || this.stackBand());
     this.place = place;
     this.placed = [];
     const edges = this.G.frames.map(({ rect: f }) => [[f.x, f.y], [f.x + f.w, f.y], [f.x + f.w, f.y + f.h], [f.x, f.y + f.h], [f.x, f.y]]);
@@ -2135,7 +2238,13 @@ class Board {
     if (this.o.compact) return;
     const loose = [...this.B.paths.map((p) => p.steps), this.B.spine.steps].flatMap((steps) => steps.filter((s) => s.from !== s.to && this.linkFor(s.from, s.to) < 0).map((s) => this.loose(s.from, s.to, steps).pts));
     const soft = [...this.routes.filter(Boolean).map((x) => x.pts), ...Object.values(this.railPts), ...loose];
-    (this.B.callouts || []).forEach((c) => {
+    (this.B.callouts || []).forEach((c, ci) => {
+      const pre = this.G.noteSpots && this.G.noteSpots.get(ci);
+      if (pre) {
+        this.placed.push(pre.r);
+        this.drawSticky(this.layers.notes, pre.inner, pre.lines, pre.text);
+        return;
+      }
       const lines = wrap(c.text, this.st.stack ? 130 : 176, this.T.note);
       const w = Math.max(...lines.map((ln) => measure(ln, this.T.note))) + 24;
       const h = lines.length * this.T.note.lh + 18;
@@ -2177,7 +2286,7 @@ class Board {
     if (!p) return;
     const hard = [...this.obstacles(), ...this.svg.querySelectorAll(".overview .note")].map((x) => (x instanceof Element ? this.boxOf(x) : x));
     for (const e of this.labEls || []) if (!e.g.classList.contains("gone")) hard.push(this.boxOf(e.g));
-    const place = placer(hard, this.stackBand());
+    const place = placer(hard, this.band || this.stackBand());
     const linkDirs = {};
     p.steps.forEach((s) => {
       if (s.from !== s.to) {
@@ -2877,20 +2986,35 @@ class Board {
     let lay = cw < TALL_AT ? "tall" : "wide";
     let compact = false;
     let stack = false;
+    let cols = 0;
     const print = !this.o.dialog && printing();
     this.root.classList.toggle("printing", print);
+    this.root.classList.toggle("inline-fit", this.fitInline() && !print);
     if (!this.o.dialog && !print && !this.o.fill && !this.o.noCompact) {
       const mh = this.maxH();
-      const f = this.sizeOf(lay, false, false);
+      const f = this.sizeOf(lay, false, false, 0);
       compact = Math.min(cw / f.w, mh / f.h) < READ;
       const least = GLIMPSE_NAME / this.skin.glimpse.name.size;
       if (compact && lay === "wide") {
-        const g = this.sizeOf("wide", true, false);
+        const g = this.sizeOf("wide", true, false, 0);
         if (Math.min(cw / g.w, mh / g.h) < least) lay = "tall";
       }
-      if (compact && lay === "tall") stack = cw / this.sizeOf("tall", true, false).w < least;
+      if (compact && lay === "tall") stack = cw / this.sizeOf("tall", true, false, 0).w < least;
     }
-    if (!compact && lay === "tall") stack = cw / this.sizeOf("tall", false, false).w < READ;
+    if (!compact && !print && this.fitInline() && lay === "wide") {
+      const f0 = this.sizeOf("wide", false, false, 0);
+      if (cw / f0.w < READ) {
+        for (let c = Math.max(1, f0.cols) - 1; c >= 1; c--) {
+          cols = c;
+          if (cw / this.sizeOf("wide", false, false, c).w >= READ) break;
+        }
+        if (cw / this.sizeOf("wide", false, false, cols).w < READ) {
+          lay = "tall";
+          cols = 0;
+        }
+      }
+    }
+    if (!compact && lay === "tall") stack = cw / this.sizeOf("tall", false, false, 0).w < READ;
     if (compact !== !!this.mode) {
       if (compact) { this.want = this.view(); this.clearView(); }
       else if (this.want) { this.clearView(); this.applyView(this.want); this.want = null; }
@@ -2898,7 +3022,7 @@ class Board {
       this.key = null;
     }
     this.root.classList.toggle("compact", compact);
-    if (this.layoutKey(lay, compact, stack) !== this.key) this.lay(lay, compact, stack);
+    if (this.layoutKey(lay, compact, stack, cols) !== this.key) this.lay(lay, compact, stack, cols);
     this.renderChips();
     this.renderCrumbs();
     this.renderReadout();
@@ -2913,14 +3037,16 @@ class Board {
     this.ty = c ? this.skin.glimpse : this.skin.ty;
   }
 
-  layoutKey(lay, compact, stack) {
-    return `${this.rev}|${lay}|${fontGen}|${compact}|${stack}`;
+  layoutKey(lay, compact, stack, cols = 0) {
+    const fw = this.fitInline() ? this.frameW(stack) : 0;
+    return `${this.rev}|${lay}|${fontGen}|${compact}|${stack}|${cols}|${fw}`;
   }
 
-  lay(lay, compact, stack) {
-    this.key = this.layoutKey(lay, compact, stack);
+  lay(lay, compact, stack, cols = 0) {
+    this.key = this.layoutKey(lay, compact, stack, cols);
     this.st.layout = lay;
     this.st.stack = stack;
+    this.st.cols = cols;
     this.setCompact(compact);
     this.render();
   }
@@ -2929,12 +3055,12 @@ class Board {
     return compact ? 40 : stack ? 16 : 32;
   }
 
-  sizeOf(lay, compact, stack) {
-    const k = this.layoutKey(lay, compact, stack);
+  sizeOf(lay, compact, stack, cols = 0) {
+    const k = this.layoutKey(lay, compact, stack, cols);
     if (!this.full[k]) {
-      if (k !== this.key) this.lay(lay, compact, stack);
+      if (k !== this.key) this.lay(lay, compact, stack, cols);
       const m = this.margin(compact, stack);
-      this.full[k] = { w: this.G.ext.w + m * 2, h: this.G.ext.h + m * 2 };
+      this.full[k] = { w: this.G.ext.w + m * 2, h: this.G.ext.h + m * 2, cols: this.G.colX.length };
     }
     return this.full[k];
   }
@@ -2970,7 +3096,8 @@ class Board {
     this.canvas.style.aspectRatio = "";
     const cw = this.canvas.getBoundingClientRect().width;
     const k = this.o.compact ? cw / w : Math.max(cw / w, READ);
-    this.canvas.style.height = `${Math.round(this.o.fill ? this.maxH() : Math.min(this.maxH(), h * k, h * 1.25))}px`;
+    const maxScale = this.fitInline() && (this.st.cols > 0 || this.st.layout === "tall") ? 1 : 1.25;
+    this.canvas.style.height = `${Math.ceil(this.o.fill ? this.maxH() : this.fitInline() ? Math.min(h * k, h * maxScale) : Math.min(this.maxH(), h * k, h * 1.25))}px`;
   }
 
   center(box, k) {
