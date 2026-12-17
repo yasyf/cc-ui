@@ -2106,6 +2106,10 @@ class Board {
     return !!(this.o.noCompact && !this.o.dialog && !this.o.fill);
   }
 
+  wideInline() {
+    return this.fitInline() && this.st.layout === "wide";
+  }
+
   frameW(stack = this.st.stack) {
     if (!this.fitInline()) return 0;
     const cw = this.canvas.getBoundingClientRect().width;
@@ -3159,7 +3163,7 @@ class Board {
       this.canvas.style.height = "auto";
       return;
     }
-    const e = this.G.ext;
+    const e = this.wideInline() ? this.extentBox() : this.G.ext;
     const w = e.w + m * 2;
     const h = e.h + m * 2;
     this.canvas.style.aspectRatio = "";
@@ -3188,17 +3192,19 @@ class Board {
     if (fit >= READ) return this.center(box, fit);
     const tall = this.st.layout === "tall";
     const t = this.G.thesis;
-    const core = grow(this.union([...Object.values(this.G.box), ...this.G.frames.map((f) => f.rect), ...(t.lines.length ? [{ x: t.x, y: t.y, w: Math.max(...t.lines.map((ln) => measure(ln, this.ty.thesis))), h: t.lines.length * this.ty.thesis.lh }] : [])]), m);
+    const title = t.lines.length ? { x: t.x, y: t.y, w: Math.max(...t.lines.map((ln) => measure(ln, this.ty.thesis))), h: t.lines.length * this.ty.thesis.lh } : null;
+    const core = grow(this.union([...Object.values(this.G.box), ...this.G.frames.map((f) => f.rect), ...(title ? [title] : [])]), m);
     const span = r.width / box.w >= READ ? box : core;
     const k = tall ? Math.min(r.width / span.w, Math.max(READ, r.height / box.h), 1.25) : READ;
     const w = r.width / k;
     const h = r.height / k;
-    if (sb && (sb.w + m * 2 > w || sb.h + m * 2 > h)) return this.fitAspect(grow(sb, m));
+    const focus = sb && this.wideInline() && title ? this.union([sb, title]) : sb;
+    if (focus && (focus.w + m * 2 > w || focus.h + m * 2 > h)) return this.fitAspect(grow(focus, m));
     const at = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : clamp(v, lo, hi));
     const tallX = box.w <= w ? box.x + box.w / 2 - w / 2 : at(box.x + box.w / 2 - w / 2, core.x + core.w - w, core.x);
     return {
-      x: tall && !sb ? tallX : at(sb ? sb.x + sb.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
-      y: at(sb ? sb.y + sb.h / 2 - h / 2 : box.y, box.y, box.y + box.h - h),
+      x: tall && !sb ? tallX : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w),
+      y: at(focus ? focus.y + focus.h / 2 - h / 2 : box.y, box.y, box.y + box.h - h),
       w,
       h,
     };
@@ -3445,7 +3451,7 @@ class Board {
     this.applyFocus();
     this.renderCrumbs();
     this.renderReadout();
-    if (this.G) this.animateTo(this.home());
+    if (this.G) { if (this.wideInline()) this.sizeCanvas(printing()); this.animateTo(this.home()); }
     if (had) this.emit();
   }
 
@@ -3480,7 +3486,7 @@ class Board {
     }
     this.applyFocus();
     this.renderReadout();
-    if (this.layers && !this.st.shape) this.animateTo(this.home());
+    if (this.layers && !this.st.shape) { if (this.wideInline()) this.sizeCanvas(printing()); this.animateTo(this.home()); }
     if (!quiet) this.emit();
   }
 
