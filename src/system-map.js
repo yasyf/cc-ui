@@ -605,7 +605,7 @@ function tracks(routes, obs = null) {
   }
 }
 
-function placer(hard, band = null, tight = false, single = false) {
+function placer(hard, band = null, tight = false, single = false, boxes = null) {
   const taken = hard.map((r) => ({ ...r }));
   const leads = [];
   const outX = (r) => (band ? Math.max(0, band.x0 - r.x) + Math.max(0, r.x + r.w - band.x1) : 0);
@@ -662,10 +662,11 @@ function placer(hard, band = null, tight = false, single = false) {
   };
   const cuts = ([[x1, y1], [x2, y2]], routes = null) => {
     const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 4);
-    for (let i = 1; i < n; i++) {
+    for (let i = 1; i <= n; i++) {
       const x = x1 + ((x2 - x1) * i) / n;
       const y = y1 + ((y2 - y1) * i) / n;
-      if (taken.some((o) => x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h)) return true;
+      if (i < n && taken.some((o) => x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h)) return true;
+      if (boxes && boxes.some((b) => x > b.x - 12 && x < b.x + b.w + 12 && y > b.y - 10 && y < b.y + b.h + 10)) return true;
     }
     return routes ? routes.some((p) => leadHits([[x1, y1], [x2, y2]], p)) : false;
   };
@@ -2497,7 +2498,8 @@ class Board {
 
   drawLinks() {
     const B = this.B;
-    const place = placer(this.obstacles(), this.band || this.stackBand(), this.st.stack, this.st.stack && this.G.colX.length === 1);
+    const single = this.st.stack && this.G.colX.length === 1;
+    const place = placer(this.obstacles(), this.band || this.stackBand(), this.st.stack, single, single ? Object.values(this.G.box) : null);
     this.place = place;
     this.placed = [];
     const edges = this.G.frames.map(({ rect: f }) => [[f.x, f.y], [f.x + f.w, f.y], [f.x + f.w, f.y + f.h], [f.x, f.y + f.h], [f.x, f.y]]);
@@ -2786,7 +2788,8 @@ class Board {
     const hard = [...this.obstacles(), ...this.svg.querySelectorAll(".overview .note")].map((x) => (x instanceof Element ? this.boxOf(x) : x));
     for (const e of this.labEls || []) if (!e.g.classList.contains("gone")) hard.push(this.boxOf(e.g));
     const inBand = !!(this.band && (this.st.stack || this.wideInline()));
-    const place = placer(hard, this.band || this.stackBand() || this.dialogBand(), this.st.stack || inBand, this.st.stack && this.G.colX.length === 1);
+    const single = this.st.stack && this.G.colX.length === 1;
+    const place = placer(hard, this.band || this.stackBand() || this.dialogBand(), this.st.stack || inBand, single, single ? Object.values(this.G.box) : null);
     const linkDirs = {};
     p.steps.forEach((s) => {
       if (s.from !== s.to) {

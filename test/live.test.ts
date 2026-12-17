@@ -5917,4 +5917,139 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "phone inline story 1 keeps lit dashed routes clear of parallel boxes at 390px",
+    async () => {
+      const loomYard: ArchDoc = {
+        arch: 1,
+        name: "LoomYard",
+        title: "How woven linen bolts travel from dye vat to wharf",
+        nodes: [
+          { id: "n0", kind: "artifact", name: "Linen Parcel", role: "Folded cloth sample bundle" },
+          { id: "n1", kind: "worker", name: "Spool Wind Feeder", role: "Twists combed flax onto reels" },
+          { id: "n2", kind: "store", medium: "disk", name: "Cool Yarn Cellar Bay", role: "Keeps damp bobbins supple" },
+          { id: "n3", kind: "worker", name: "Shuttle Loom", role: "Weaves warp threads across reeds" },
+          { id: "n4", kind: "store", medium: "disk", name: "Dry Cedar Bolt Rack Bin", role: "Stacks finished cloth rolls" },
+          { id: "n5", kind: "external", name: "Canal Freight Office", role: "Books skiffs for town wool" },
+          { id: "n6", kind: "actor", name: "Wharf Steward", role: "Checks woven bolts before loading cart" },
+        ],
+        edges: [
+          { from: "n0", to: "n6", label: "shows cloth sample" },
+          { from: "n6", to: "n5", label: "files weekly ferry loads sheet" },
+          { from: "n3", to: "n1", label: "asks fresh bobbins" },
+          { from: "n1", to: "n2", label: "packs wound spools" },
+          { from: "n3", to: "n2", label: "pulls damp yarn spools" },
+          { from: "n3", to: "n4", label: "sends rolled bolts out" },
+          { from: "n3", to: "n5", label: "sends ready crate count sheet" },
+          { from: "n5", to: "n3", label: "returns skiff dock receipt" },
+          { from: "n3", to: "n6", label: "sends finished cloth slip" },
+          { from: "n6", to: "n3", label: "marks loom batch done" },
+        ],
+        stories: [
+          {
+            id: "s1",
+            label: "Full seasonal weaving",
+            tone: "ok",
+            steps: [
+              { from: "n0", to: "n6", say: "Brings cloth swatches" },
+              { from: "n6", to: "n5", say: "Books river ferry loads spaces" },
+              { from: "n3", to: "n1", say: "Requests fresh combed flax bobbins" },
+              { from: "n1", to: "n2", say: "Loads full wound yarn reels" },
+              { from: "n3", to: "n2", say: "Draws damp warp spools" },
+              { from: "n3", to: "n4", say: "Stacks woven bolts onto racks" },
+              { from: "n3", to: "n5", say: "Sends packed cloth box tally" },
+              { from: "n5", to: "n3", say: "Returns stamped wharf slip" },
+            ],
+          },
+          {
+            id: "s2",
+            label: "Quick summer bolt rush",
+            steps: [
+              { from: "n0", to: "n6", say: "Brings cloth swatches" },
+              { from: "n6", to: "n5", say: "Books river ferry loads spaces" },
+              { from: "n3", to: "n2", say: "Draws ready damp warp spools" },
+              { from: "n3", to: "n5", say: "Sends packed linen crate tallies" },
+              { from: "n3", to: "n6", say: "Shows woven cloth bundle" },
+              { from: "n6", to: "n3", say: "Approves loom run for loading" },
+            ],
+          },
+          {
+            id: "s3",
+            label: "Dock log",
+            steps: [{ from: "n6", to: "n5", say: "Confirms evening skiff departure" }],
+          },
+        ],
+        start: { story: "s1" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        for (const padX of [41, 33]) {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ d, px }) => {
+              const main = document.querySelector("main")!;
+              main.style.padding = `12px ${px}px`;
+              main.style.maxWidth = "none";
+              (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = {
+                title: d.title,
+                blocks: [{ kind: "diagram", arch: d }],
+              };
+            },
+            { d: loomYard, px: padX },
+          );
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const scale = cr.width / svg.viewBox.baseVal.width;
+            const boxes = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((g) => {
+              const h = g.querySelector<SVGRectElement>("rect.hit")!.getBBox();
+              return { x: h.x + 8, y: h.y + 8, w: h.width - 16, h: h.height - 16 };
+            });
+            let minClearancePx = Infinity;
+            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path, .overview .link.lit path")) {
+              if (p.closest(".hl") || getComputedStyle(p).stroke === "none" || !p.getAttribute("stroke-dasharray")) continue;
+              const L = p.getTotalLength();
+              if (L < 15) continue;
+              const trim = p.closest(".lead") ? 0 : Math.min(14, L * 0.2);
+              const n = Math.max(40, Math.ceil(L / 4));
+              for (let i = 0; i <= n; i++) {
+                const s = (L * i) / n;
+                if (s < trim || s > L - trim) continue;
+                const pt = p.getPointAtLength(s);
+                for (const b of boxes) {
+                  if (pt.y < b.y || pt.y > b.y + b.h) continue;
+                  const dx = Math.max(b.x - pt.x, 0, pt.x - (b.x + b.w));
+                  if (dx > 0.1) minClearancePx = Math.min(minClearancePx, dx * scale);
+                }
+              }
+            }
+            const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".pathlayer text")).filter(
+              (t) => !t.classList.contains("t-paper"),
+            );
+            const clippedX = texts.filter((t) => {
+              const r = t.getBoundingClientRect();
+              return r.left < cr.left - 1 || r.right > cr.right + 1;
+            }).length;
+            return { scale, labelCount: texts.length, clippedX, minClearancePx };
+          });
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.labelCount).toBe(8);
+          expect(res.clippedX).toBe(0);
+          expect(res.minClearancePx).toBeGreaterThanOrEqual(9.7);
+          await page.close();
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });
