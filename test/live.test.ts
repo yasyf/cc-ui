@@ -2859,6 +2859,18 @@ describe("live updates, events, and sandboxed custom block", () => {
           return host?.dataset.archState === "ready";
         });
 
+        const settle = (inId: string, offId: string) =>
+          page.waitForFunction(
+            ({ inBlock, offBlock }) => {
+              const svg = document.querySelector("cc-page")?.shadowRoot?.querySelector<SVGSVGElement>("svg.smap-svg");
+              const on = svg?.querySelector(`.overview .block[data-block="${inBlock}"]`);
+              const off = svg?.querySelector(`.overview .block[data-block="${offBlock}"]`);
+              if (!svg || !on || !off || on.classList.contains("dim") || !off.classList.contains("dim")) return false;
+              return svg.getAnimations({ subtree: true }).every((a) => a.playState !== "running");
+            },
+            { inBlock: inId, offBlock: offId },
+          );
+
         const snap = async (inId: string, offId: string) =>
           page.evaluate(
             ({ inBlock, offBlock }) => {
@@ -2868,7 +2880,15 @@ describe("live updates, events, and sandboxed custom block", () => {
                 return el ? Number(getComputedStyle(el).opacity) : -1;
               };
               const steps = Array.from(svg.querySelectorAll(".overview .pathlayer > .step"));
+              const cls = (sel: string) => Array.from(svg.querySelector(sel)?.classList ?? []);
+              const thesisEl = svg.querySelector(".overview .thesis");
               return {
+                title: Array.from(thesisEl?.querySelectorAll("tspan") ?? [])
+                  .map((t) => t.textContent?.trim() ?? "")
+                  .filter(Boolean)
+                  .join(" ") || (thesisEl?.textContent?.trim() ?? ""),
+                inClass: cls(`.overview .block[data-block="${inBlock}"]`),
+                offClass: cls(`.overview .block[data-block="${offBlock}"]`),
                 thesis: op(".overview .thesis"),
                 inBlock: op(`.overview .block[data-block="${inBlock}"]`),
                 offBlock: op(`.overview .block[data-block="${offBlock}"]`),
@@ -2884,6 +2904,9 @@ describe("live updates, events, and sandboxed custom block", () => {
           );
 
         const check = (s: Awaited<ReturnType<typeof snap>>) => {
+          expect(s.title).toBe((shop as ArchDoc).title);
+          expect(s.inClass).not.toContain("dim");
+          expect(s.offClass).toContain("dim");
           expect(s.thesis).toBe(1);
           expect(s.inBlock).toBe(1);
           expect(s.offBlock).toBeCloseTo(0.25, 2);
@@ -2895,16 +2918,17 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(s.stepOpacity).toBe(1);
         };
 
+        await settle("relay", "payments");
         check(await snap("relay", "payments"));
 
-        await page.evaluate(async () => {
-          const root = document.querySelector("cc-page")!.shadowRoot!;
-          root.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[data-s="declined"]')!.click();
-          const svg = root.querySelector<SVGSVGElement>("svg.smap-svg")!;
-          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-          await Promise.all(svg.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})));
+        await page.evaluate(() => {
+          document
+            .querySelector("cc-page")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[data-s="declined"]')!
+            .click();
         });
 
+        await settle("payments", "relay");
         check(await snap("payments", "relay"));
         await context.close();
       }
