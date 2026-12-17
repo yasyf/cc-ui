@@ -5100,10 +5100,10 @@ describe("live updates, events, and sandboxed custom block", () => {
       const arch: ArchDoc = {
         arch: 1,
         name: "who-reads-card",
-        title: "Who reads the card, and who pays under each option",
+        title: "Who reads the card, and who pays",
         nodes: [
-          { id: "taste", kind: "service", name: "Taste test", role: "Tries each new tray on a sample first", status: "planned" },
-          { id: "slot", kind: "service", name: "Oven slot", role: "One big bake per oven; others queue", status: "planned" },
+          { id: "taste", kind: "service", name: "Taste test", role: "Tries each tray first", status: "planned" },
+          { id: "slot", kind: "service", name: "Oven slot", role: "One bake; others wait", status: "planned" },
           { id: "others", kind: "app", name: "Other bakeries", role: "Share the oven's bake slot", status: "live" },
           { id: "card", kind: "store", name: "Card box", role: "One card per burnt tray", status: "planned", medium: "pages" },
           { id: "sweep", kind: "worker", name: "Sweeper job", role: "Log option: bins done cards", status: "planned" },
@@ -5119,7 +5119,7 @@ describe("live updates, events, and sandboxed custom block", () => {
           { from: "admin", to: "list", label: "reads" },
         ],
         stories: [
-          { id: "s-card", label: "Card per burnt tray; no log", tone: "ok", steps: [{ from: "taste", to: "card", say: "burn: one card" }, { from: "admin", to: "card", say: "board reads one card" }] },
+          { id: "s-card", label: "Card per burnt tray", tone: "ok", steps: [{ from: "taste", to: "card", say: "burn: one card" }, { from: "admin", to: "card", say: "board reads one card" }] },
           { id: "s-log", label: "Log cards + sweeper job", steps: [{ from: "taste", to: "card", say: "every tray: a card" }, { from: "sweep", to: "card", say: "sweeper bins done cards" }, { from: "admin", to: "list", say: "board reads the list" }] },
           { id: "s-head", label: "Head: relearned each shift", tone: "fail", steps: [{ from: "taste", to: "slot", say: "Rebake after a shift: up to 150 s" }, { from: "slot", to: "others", say: "If loaves return: est. 1,550 s/day", mark: "risk" }] },
           { id: "s-recheck", label: "Recheck each card per shift", steps: [{ from: "taste", to: "card", say: "burn: one card" }, { from: "admin", to: "card", say: "each shift: one read per card" }] },
