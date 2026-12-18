@@ -3569,4 +3569,3086 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  const waitMapStable = (
+    page: Awaited<ReturnType<Browser["newPage"]>>,
+    opts: { rootSels: string[]; storyId?: string; minSteps?: number; closed?: boolean; still?: boolean; timeoutMs?: number },
+  ) =>
+    page.evaluate(
+      ({ rootSels, storyId, minSteps, closed, still, timeoutMs }) =>
+        new Promise<boolean>((resolve) => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const t0 = performance.now();
+          let last = "";
+          let stable = 0;
+          let stableSince = t0;
+          const step = (now: number) => {
+            const list = rootSels.map((sel) => root.querySelector<HTMLElement>(sel)).filter((el): el is HTMLElement => Boolean(el));
+            if (still) for (const el of list) el.classList.add("still");
+            const ready =
+              list.length === rootSels.length &&
+              (!closed || !root.querySelector("dialog.smap-dialog[open]")) &&
+              list.every((el) => {
+                const svg = el.querySelector<SVGSVGElement>("svg.smap-svg");
+                if (!svg || svg.viewBox.baseVal.width <= 0) return false;
+                if (storyId !== undefined) {
+                  const pressed = el.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null;
+                  if (pressed !== storyId) return false;
+                }
+                if (minSteps !== undefined) {
+                  const count = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text")).filter(
+                    (t) => !t.classList.contains("t-paper"),
+                  ).length;
+                  if (minSteps === 0 ? count !== 0 : count < minSteps) return false;
+                }
+                return true;
+              });
+            const snap = ready
+              ? `${list
+                  .map((el) => {
+                    const canvas = el.querySelector<HTMLElement>(".smap-canvas")!;
+                    const svg = el.querySelector<SVGSVGElement>("svg.smap-svg")!;
+                    const r = canvas.getBoundingClientRect();
+                    const pressed = el.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? "";
+                    return `${svg.getAttribute("viewBox") ?? ""}|${Math.round(r.width)}x${Math.round(r.height)}|${Math.round(canvas.scrollTop)}|${pressed}`;
+                  })
+                  .join(";")}|${Math.round(window.scrollY)}`
+              : "";
+            if (ready && snap === last) {
+              if (stable === 0) stableSince = now;
+              stable += 1;
+            } else {
+              stable = 0;
+              stableSince = now;
+              last = snap;
+            }
+            if (ready && stable >= 4 && now - stableSince >= 80) resolve(true);
+            else if (now - t0 >= (timeoutMs ?? 2500)) resolve(false);
+            else requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+      opts,
+    );
+
+  test(
+    "phone maps keep inline and expanded story labels readable without horizontal overflow",
+    async () => {
+      const studioMap: ArchDoc = {
+        arch: 1,
+        name: "Clay Wheel Studio",
+        title: "Compare how fresh bowls move from the throwing wheel into the kiln",
+        nodes: [
+          { id: "potter", kind: "actor", name: "Studio Potter", role: "Shapes bowls on the wheel" },
+          { id: "wedger", kind: "service", name: "Clay Wedger", role: "Kneads clay and checks moisture", badges: [{ tone: "ok", text: "Ready" }] },
+          { id: "glazer", kind: "service", name: "Glaze Dipper", role: "Coats dried bowls with glaze", status: "planned" },
+          { id: "kiln", kind: "store", name: "Brick Kiln", role: "Fires stacked bowls on stone shelves", medium: "disk", tag: "KILN" },
+          { id: "dryer", kind: "worker", name: "Drying Rack", role: "Holds damp pieces until leather dry", lane: "background", badges: [{ tone: "ask", text: "Hold" }] },
+          { id: "shelf", kind: "external", name: "Shop Shelf", role: "Displays finished stoneware bowls" },
+        ],
+        edges: [
+          { from: "potter", to: "wedger", label: "fresh clay" },
+          { from: "wedger", to: "glazer", label: "green bowl" },
+          { from: "glazer", to: "kiln", label: "load top shelf" },
+          { from: "glazer", to: "dryer", kind: "async", label: "set to dry" },
+          { from: "dryer", to: "kiln", kind: "async", label: "move to kiln" },
+          { from: "kiln", to: "shelf", label: "pack finished ware" },
+          { from: "potter", to: "kiln", kind: "control", label: "check cone heat" },
+        ],
+        stories: [
+          {
+            id: "bisque",
+            label: "Warm kiln",
+            tone: "ok",
+            steps: [
+              { from: "potter", to: "wedger", say: "Presses stoneware clay to clear air" },
+              { from: "wedger", to: "glazer", say: "Passes trimmed bowl to the glaze tub" },
+              { from: "glazer", to: "kiln", say: "Sets coated bowl onto a brick shelf" },
+              { from: "potter", to: "kiln", say: "Checks witness cone heat through spy" },
+            ],
+          },
+          {
+            id: "rework",
+            label: "Slow dry rack",
+            tone: "fail",
+            steps: [
+              { from: "wedger", to: "glazer", say: "Finds a damp rim on the bowl" },
+              { from: "glazer", to: "dryer", mark: "risk", say: "Moves soft piece back to drying rack" },
+              { from: "dryer", to: "kiln", say: "Carries dry bowl into the next firing" },
+            ],
+          },
+        ],
+        start: { story: "bisque" },
+      };
+
+      const doc: PageDoc = {
+        title: "Clay Kiln Notes",
+        blocks: [{ kind: "diagram", id: "studio-map", title: "Studio layout", arch: studioMap }],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, doc);
+        await page.waitForFunction(() => {
+          const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+          return host?.dataset.archState === "ready";
+        });
+
+        const measure = (sel: string) =>
+          page.evaluate((rootSel) => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const smap = root.querySelector<HTMLElement>(rootSel)!;
+            const canvas = smap.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const vb = svg.viewBox.baseVal;
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text")).filter((t) => t.textContent?.trim() && shown(t));
+            const steps = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)")).filter((t) => t.textContent?.trim() && shown(t));
+            const px = (t: SVGTextElement) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a;
+            return {
+              overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+              cut: smap.classList.contains("cut"),
+              scale: cr.width / vb.width,
+              minTextPx: Math.min(...texts.map(px)),
+              minStepPx: Math.min(...steps.map(px)),
+              stepCount: steps.length,
+              clippedX: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).map((t) => t.textContent?.trim() ?? ""),
+              clippedY: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.top < cr.top - 1 || r.bottom > cr.bottom + 1; }).map((t) => t.textContent?.trim() ?? ""),
+            };
+          }, sel);
+
+        const inline = await measure(".arch-map > .smap");
+        expect(inline.overflow).toBe(false);
+        expect(inline.cut).toBe(false);
+        expect(inline.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(inline.minTextPx).toBeGreaterThanOrEqual(10.8);
+        expect(inline.minStepPx).toBeGreaterThanOrEqual(12.4);
+        expect(inline.stepCount).toBeGreaterThanOrEqual(4);
+        expect(inline.clippedX).toEqual([]);
+        expect(inline.clippedY).toEqual([]);
+
+        await page.evaluate(() => {
+          document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
+        });
+        await page.waitForFunction(() => {
+          const svg = document.querySelector("cc-page")?.shadowRoot?.querySelector<SVGSVGElement>("dialog.smap-dialog[open] svg.smap-svg");
+          return Boolean(svg && svg.viewBox.baseVal.width > 0 && svg.querySelectorAll(".overview .pathlayer > .step text:not(.t-paper)").length >= 4);
+        });
+
+        const dialog = await measure("dialog.smap-dialog[open] > .smap");
+        expect(dialog.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(dialog.minTextPx).toBeGreaterThanOrEqual(10.8);
+        expect(dialog.minStepPx).toBeGreaterThanOrEqual(12.4);
+        expect(dialog.stepCount).toBeGreaterThanOrEqual(4);
+        expect(dialog.clippedX).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "tall expanded phone dialog scrolls vertically while keeping title, readability, and fixed readout",
+    async () => {
+      const bedMap: ArchDoc = {
+        arch: 1,
+        name: "Herb Bed Watering and Shade",
+        title: "Raised herb beds collect rainwater and mist leaves across hot days",
+        nodes: [
+          { id: "cistern", kind: "service", name: "Rainwater Tank", role: "Holds cool roof runoff in shade" },
+          { id: "valve", kind: "service", shape: "guard", name: "Moisture Check Valve", role: "Opens lines when topsoil feels dry" },
+          { id: "dripper", kind: "worker", name: "Drip Manifold", role: "Feeds thin tubes along each raised bed" },
+          { id: "garden", kind: "external", name: "Rosemary Border", role: "Soaks water through sandy herb beds" },
+        ],
+        edges: [{ from: "cistern", to: "dripper" }, { from: "dripper", to: "garden", kind: "async" }],
+        notes: [{ on: "dripper", text: "One sunny afternoon empties half a tank" }],
+        stories: [
+          {
+            id: "dry-bed",
+            label: "Dry afternoon mist",
+            tone: "pending",
+            title: "Watering the beds on dry evenings",
+            steps: [
+              { from: "cistern", to: "dripper", say: "Pumps rainwater into main tube" },
+              { from: "dripper", to: "garden", say: "Soaks rosemary and thyme roots" },
+              { from: "dripper", to: "dripper", say: "Checks line pressure before shutoff", mark: "risk" },
+            ],
+          },
+        ],
+      };
+      const pressMap: ArchDoc = {
+        arch: 1,
+        name: "Orchard Cider Pressing House",
+        title: "How ripe apples turn into pressed juice",
+        summary: "Washed apples enter the grinder, press into oak barrels, and settle overnight before bottling.",
+        nodes: [
+          { id: "grinder", kind: "service", name: "Grinder", role: "Chops washed apples into coarse pomace", status: "planned" },
+          { id: "press", kind: "service", name: "Press", role: "Squeezes sweet juice through cloth", status: "planned" },
+          { id: "cellar", kind: "log", medium: "disk", name: "Barrel Ledger", role: "Notes each pressing date and batch size", status: "planned" },
+          { id: "bottler", kind: "service", name: "Jug Filler", role: "Fills glass jugs from cool settled casks", status: "planned" },
+        ],
+        edges: [
+          { from: "grinder", to: "press", label: "pulp", kind: "control" },
+          { from: "press", to: "grinder", label: "return dry pomace", kind: "copy" },
+          { from: "press", to: "cellar", label: "pour juice" },
+          { from: "bottler", to: "cellar", label: "draw jug" },
+        ],
+        stories: [
+          { id: "cold-press", label: "Gentle cold apple pressing", title: "Pressing chilled harvest fruit slowly in oak racks", tone: "ok", steps: [{ from: "press", to: "cellar", say: "Drains clear juice into oak barrel" }, { from: "press", to: "grinder", say: "Clears mesh cloth frame" }, { from: "grinder", to: "grinder", say: "Rinses wooden chute with water" }] },
+          { id: "double-run", label: "Second press round", title: "Running damp pomace through the cloth press once more", tone: "pending", steps: [{ from: "press", to: "cellar", say: "Collects amber juice from second turn" }, { from: "press", to: "grinder", say: "Shakes pulp bin" }, { from: "grinder", to: "grinder", say: "Checks blade gap before refill" }] },
+          { id: "warm-day", label: "Warm run", title: "Pressing soft orchard drops before noon heat rises", tone: "fail", steps: [{ from: "bottler", to: "cellar", say: "Samples sweet cloudy barrel top" }, { from: "press", to: "grinder", say: "Halts fast mash hopper" }, { from: "grinder", to: "grinder", say: "Cools warm fruit crates outside", mark: "risk" }] },
+          { id: "jug-fill", label: "Fill winter cellar jugs", title: "Pouring clear settled cider into waxed cellar jugs", tone: "pending", steps: [{ from: "press", to: "cellar", say: "Racks clear top layer off" }, { from: "press", to: "grinder", say: "Wipes oak press slats dry clean" }, { from: "bottler", to: "cellar", say: "Seals twelve heavy glass jugs" }] },
+          { id: "late-crop", label: "Press late pear harvest", title: "Blending crisp late orchard pears into the autumn cask", tone: "pending", steps: [{ from: "bottler", to: "cellar", say: "Tastes pear blend for tart finish" }, { from: "press", to: "grinder", say: "Strains thick pulp through fine mesh", mark: "risk" }] },
+        ],
+        start: { story: "cold-press" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        const checkScrollDialog = async (arch: ArchDoc, story: string) => {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: "Garden Notes", blocks: [{ kind: "diagram", arch: d }] };
+          }, arch);
+          await page.waitForFunction(() =>
+            document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          await page.evaluate((s) => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            root.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${s}"]`)!.click();
+            root.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
+          }, story);
+          await page.waitForFunction((s) => {
+            const dlg = document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open]");
+            const svg = dlg?.querySelector<SVGSVGElement>("svg.smap-svg");
+            return Boolean(
+              dlg?.querySelector(`.smap-chip[data-s="${s}"][aria-pressed="true"]`) &&
+              svg && svg.viewBox.baseVal.width > 0 && svg.querySelectorAll(".overview .pathlayer > .step text:not(.t-paper)").length >= 3,
+            );
+          }, story);
+          const settled = await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: story, still: true });
+          const before = await page.evaluate((ok) => {
+            const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
+            const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+            const readout = dlg.querySelector<HTMLElement>(".smap-readout")!;
+            const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const rr = readout.getBoundingClientRect();
+            const inFrame = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text")).filter((t) => t.textContent?.trim() && shown(t));
+            const steps = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)")).filter((t) => t.textContent?.trim() && shown(t));
+            const px = (t: SVGTextElement) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a;
+            return {
+              settled: ok,
+              cx: cr.left + cr.width / 2,
+              cy: cr.top + cr.height / 2,
+              scrollable: canvas.scrollHeight > canvas.clientHeight + 1,
+              scrollTop: canvas.scrollTop,
+              titleInside: inFrame(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+              readoutTop: rr.top,
+              readoutVisible: rr.height > 0 && rr.top >= cr.bottom - 1 && rr.bottom <= window.innerHeight + 1,
+              scale: cr.width / svg.viewBox.baseVal.width,
+              minTextPx: Math.min(...texts.map(px)),
+              minStepPx: Math.min(...steps.map(px)),
+              clippedX: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).map((t) => t.textContent?.trim() ?? ""),
+            };
+          }, settled);
+          await page.mouse.move(before.cx, before.cy);
+          await page.mouse.wheel(0, 400);
+          await page.waitForFunction(() => {
+            const canvas = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("dialog.smap-dialog[open] .smap-canvas");
+            return Boolean(canvas && canvas.scrollTop > 0);
+          });
+          const after = await page.evaluate(async (beforeReadoutTop) => {
+            const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
+            const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+            const readout = dlg.querySelector<HTMLElement>(".smap-readout")!;
+            const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const inFrame = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const wheelScrolled = canvas.scrollTop > 0;
+            const stepEls = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).filter((g) => g.querySelector("text:not(.t-paper)"));
+            const lastStep = stepEls[stepEls.length - 1]!;
+            const sr = lastStep.getBoundingClientRect();
+            canvas.scrollTop = Math.max(0, Math.min(canvas.scrollHeight - canvas.clientHeight, canvas.scrollTop + sr.top - cr.top - (cr.height - sr.height) / 2));
+            await new Promise<void>((r) => requestAnimationFrame(() => r()));
+            const finalStepInside = inFrame(lastStep.getBoundingClientRect());
+            canvas.scrollTop = canvas.scrollHeight - canvas.clientHeight;
+            await new Promise<void>((r) => requestAnimationFrame(() => r()));
+            const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+            const lowest = blocks.reduce((a, b) => (b.getBoundingClientRect().bottom > a.getBoundingClientRect().bottom ? b : a));
+            const rr = readout.getBoundingClientRect();
+            const stepTexts = Array.from(lastStep.querySelectorAll<SVGTextElement>("text:not(.t-paper)")).filter((t) => t.textContent?.trim());
+            const px = (t: SVGTextElement) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a;
+            return {
+              wheelScrolled,
+              finalStepInside,
+              lowestBoxInside: inFrame(lowest.getBoundingClientRect()),
+              readoutFixed: Math.abs(rr.top - beforeReadoutTop) <= 1 && rr.bottom <= window.innerHeight + 1,
+              finalStepPx: Math.min(...stepTexts.map(px)),
+            };
+          }, before.readoutTop);
+          return { before, after };
+        };
+
+        for (const [arch, story] of [[bedMap, "dry-bed"], [pressMap, "jug-fill"]] as const) {
+          const { before, after } = await checkScrollDialog(arch, story);
+          expect(before.settled).toBe(true);
+          expect(before.scrollable).toBe(true);
+          expect(before.scrollTop).toBe(0);
+          expect(before.titleInside).toBe(true);
+          expect(before.readoutVisible).toBe(true);
+          expect(before.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(before.minTextPx).toBeGreaterThanOrEqual(10.8);
+          expect(before.minStepPx).toBeGreaterThanOrEqual(12.4);
+          expect(before.clippedX).toEqual([]);
+          expect(after).toEqual({ wheelScrolled: true, finalStepInside: true, lowestBoxInside: true, readoutFixed: true, finalStepPx: expect.any(Number) });
+          expect(after.finalStepPx).toBeGreaterThanOrEqual(12.4);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "narrow phone inline maps keep title, boxes, spine, and note loop labels inside bounds",
+    async () => {
+      const doc: PageDoc = {
+        title: "Greenhouse Plan",
+        blocks: [
+          {
+            kind: "diagram",
+            arch: {
+              arch: 1,
+              name: "Herb Bed Watering and Shade",
+              title: "Raised herb beds collect rainwater and mist leaves across hot days",
+              nodes: [
+                { id: "cistern", kind: "service", name: "Rainwater Tank", role: "Holds cool roof runoff in shade" },
+                { id: "valve", kind: "service", shape: "guard", name: "Moisture Check Valve", role: "Opens lines when topsoil feels dry" },
+                { id: "dripper", kind: "worker", name: "Drip Manifold", role: "Feeds thin tubes along each raised bed" },
+                { id: "garden", kind: "external", name: "Rosemary Border", role: "Soaks water through sandy herb beds" },
+              ],
+              edges: [{ from: "cistern", to: "dripper" }, { from: "dripper", to: "garden", kind: "async" }],
+              notes: [{ on: "dripper", text: "One sunny afternoon empties half a tank" }],
+              stories: [
+                {
+                  id: "dry-bed",
+                  label: "Dry afternoon mist",
+                  tone: "pending",
+                  title: "Watering the beds on dry evenings",
+                  steps: [
+                    { from: "cistern", to: "dripper", say: "Pumps rainwater into main tube" },
+                    { from: "dripper", to: "garden", say: "Soaks rosemary and thyme roots" },
+                    { from: "dripper", to: "dripper", say: "Checks line pressure before shutoff", mark: "risk" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      };
+
+      const spineDoc: PageDoc = {
+        title: "Nursery Path Plan",
+        blocks: [
+          {
+            kind: "diagram",
+            arch: {
+              arch: 1,
+              name: "Herb Bed Watering and Shade",
+              title: "Raised herb beds collect rainwater and mist leaves across hot days",
+              nodes: [
+                { id: "cistern", kind: "service", name: "Rainwater Tank", role: "Holds cool roof runoff in shade" },
+                { id: "filter", kind: "worker", name: "Gravel Screen Sifter", role: "Clears fallen leaves before lines fill" },
+                { id: "valve", kind: "service", shape: "guard", status: "planned", name: "Moisture Check Valve", role: "Opens lines when topsoil feels dry" },
+                { id: "dripper", kind: "worker", name: "Drip Manifold", role: "Feeds thin tubes along each raised bed" },
+                { id: "garden", kind: "external", name: "Rosemary Border", role: "Soaks water through sandy herb beds" },
+              ],
+              edges: [
+                { from: "cistern", to: "filter", label: "drain roof flow" },
+                { from: "filter", to: "valve", label: "send clean water" },
+                { from: "valve", to: "garden", label: "open bed valve" },
+                { from: "cistern", to: "dripper" },
+                { from: "dripper", to: "garden", kind: "async" },
+              ],
+              path: {
+                title: "Gravity flow keeps beds cool across summer",
+                steps: [{ from: "garden", to: "garden", say: "A stone mulch holds soil damp" }],
+              },
+            },
+          },
+        ],
+      };
+
+      const noteLoopDoc: PageDoc = {
+        title: "Botanical Seed Map",
+        blocks: [
+          {
+            kind: "diagram",
+            arch: {
+              arch: 1,
+              name: "Botanical-Seed-House-Map",
+              title: "How glasshouse beds share trays",
+              nodes: [
+                { id: "potting", kind: "app", name: "South Potting Bench", role: "Sows warm trays in spring", status: "live" },
+                { id: "coldframe", kind: "service", name: "West Cold Frame", role: "Hardens tender seedlings outside", status: "live" },
+                { id: "misting", kind: "service", name: "Misting Table", role: "Sprays fine water on cuttings", status: "live" },
+                { id: "heating", kind: "service", name: "Bench Underfloor Heater", role: "Keeps root trays warm at dawn", status: "live" },
+                { id: "compost", kind: "worker", name: "Leaf Mold Compost Bin", role: "Sifts dark soil for fresh pots", status: "live" },
+                { id: "packets", kind: "artifact", name: "Seed Drawer", role: "Stores dry labeled seed", status: "live" },
+                { id: "shade", kind: "service", name: "Lath Roof", role: "Cuts glare on hot noon beds", status: "planned" },
+                { id: "vent", kind: "service", name: "Top Ridge Sash Vent", role: "Lifts warm air out above benches", status: "planned" },
+              ],
+              edges: [
+                { from: "potting", to: "misting", label: "move wet trays to mist" },
+                { from: "potting", to: "heating", label: "move new trays to heat" },
+                { from: "compost", to: "misting", label: "top up loam mix soil" },
+                { from: "packets", to: "coldframe", label: "a packet moves to cold bed", kind: "copy" },
+                { from: "vent", to: "shade", label: "check heat by ridge sash bar" },
+              ],
+              notes: [{ on: "compost", text: "Warm compost heaps turn by morning if garden soil is wet" }],
+              stories: [
+                {
+                  id: "spring-sow",
+                  label: "Sow trays on warm benches",
+                  tone: "pending",
+                  steps: [
+                    { from: "coldframe", to: "packets", say: "Return dried seed pods to drawer" },
+                    { from: "misting", to: "packets", say: "Collect ripe herbs for seed" },
+                    { from: "heating", to: "heating", say: "A warming mat holds steady root heat" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        const measure = async (d: PageDoc, width: number, story?: string) => {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ d, width }) => {
+              document.querySelector("main")!.style.padding = "0";
+              const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+              el.style.width = `${width}px`;
+              el.doc = d;
+            },
+            { d, width },
+          );
+          await page.waitForFunction(() =>
+            document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          if (story) {
+            await page.evaluate((s) => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${s}"]`)!.click();
+            }, story);
+          }
+          const settled = await waitMapStable(page, {
+            rootSels: ["[data-cc-arch-key] .smap"],
+            ...(story ? { storyId: story, minSteps: 1 } : {}),
+          });
+          return page.evaluate(({ sel, ok }) => {
+            const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+            const smap = host.querySelector<HTMLElement>(".smap")!;
+            const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const vb = svg.viewBox.baseVal;
+            const inside = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const boxes = Array.from(svg.querySelectorAll(".overview .block"));
+            const selected = boxes.filter((g) => !g.classList.contains("dim"));
+            const steps = Array.from(svg.querySelectorAll(sel)).filter((g) => g.querySelector("text"));
+            return {
+              settled: ok,
+              canvasW: Math.round(cr.width),
+              scale: cr.width / vb.width,
+              cut: smap.classList.contains("cut"),
+              fl: parseFloat(svg.style.getPropertyValue("--fl")) || 0,
+              titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+              boxCount: boxes.length,
+              clippedBoxes: boxes.filter((g) => !inside(g.getBoundingClientRect())).length,
+              selectedBoxes: selected.length,
+              clippedSelectedBoxes: selected.filter((g) => !inside(g.getBoundingClientRect())).length,
+              stepCount: steps.length,
+              clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+            };
+          }, { sel: story ? ".overview .pathlayer > .step" : ".overview .spine > .step", ok: settled });
+        };
+
+        const res = await measure(doc, 308, "dry-bed");
+        expect(res.settled).toBe(true);
+        expect(res.canvasW).toBe(276);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.cut).toBe(false);
+        expect(res.titleInside).toBe(true);
+        expect(res.boxCount).toBe(4);
+        expect(res.clippedBoxes).toBe(0);
+        expect(res.stepCount).toBe(3);
+        expect(res.clippedSteps).toEqual([]);
+
+        const spine = await measure(spineDoc, 358);
+        expect(spine.settled).toBe(true);
+        expect(spine.canvasW).toBe(326);
+        expect(spine.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(spine.cut).toBe(false);
+        expect(spine.fl).toBe(0);
+        expect(spine.titleInside).toBe(true);
+        expect(spine.boxCount).toBe(5);
+        expect(spine.clippedBoxes).toBe(0);
+        expect(spine.stepCount).toBe(1);
+        expect(spine.clippedSteps).toEqual([]);
+
+        const noteLoop = await measure(noteLoopDoc, 308, "spring-sow");
+        expect(noteLoop.settled).toBe(true);
+        expect(noteLoop.canvasW).toBe(276);
+        expect(noteLoop.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(noteLoop.cut).toBe(false);
+        expect(noteLoop.fl).toBe(0);
+        expect(noteLoop.titleInside).toBe(true);
+        expect(noteLoop.selectedBoxes).toBe(4);
+        expect(noteLoop.clippedSelectedBoxes).toBe(0);
+        expect(noteLoop.clippedBoxes).toBe(0);
+        expect(noteLoop.stepCount).toBe(3);
+        expect(noteLoop.clippedSteps).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "desktop 936px inline note beside blocks keeps faded boxes inside bounds and preserves desktop typography",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "Botanical-Seed-House-Map",
+        title: "How glasshouse beds share trays",
+        summary: "Seed trays move from the south potting bench onto misted and warmed tables, while dried pods return to the seed drawer and planned vents balance summer heat.",
+        nodes: [
+          { id: "potting", kind: "app", name: "South Potting Bench", role: "Sows warm trays in spring", status: "live", about: "Gardeners fill cedar flats with sifted loam and press fresh seeds in rows." },
+          { id: "coldframe", kind: "service", name: "West Cold Frame", role: "Hardens tender seedlings outside", status: "live", about: "Hinged glass lids let young stems meet cool breeze before garden planting." },
+          { id: "misting", kind: "service", name: "Misting Table", role: "Sprays fine water on cuttings", status: "live", about: "Brass nozzles mist softwood cuttings every quarter hour during sunny days." },
+          { id: "heating", kind: "service", name: "Bench Underfloor Heater", role: "Keeps root trays warm at dawn", status: "live", about: "Warm copper loops under gravel mats hold steady root warmth while cold night air settles." },
+          { id: "compost", kind: "worker", name: "Leaf Mold Compost Bin", role: "Sifts dark soil for fresh pots", status: "live", about: "Turned oak leaves break down into loose dark leaf mold ready for fine seed flats." },
+          { id: "packets", kind: "artifact", name: "Seed Drawer", role: "Stores dry labeled seed", status: "live" },
+          { id: "shade", kind: "service", name: "Lath Roof", role: "Cuts glare on hot noon beds", status: "planned", about: "Cedar slats roll across the glass ridge whenever afternoon light turns harsh." },
+          { id: "vent", kind: "service", name: "Top Ridge Sash Vent", role: "Lifts warm air out above benches", status: "planned", about: "Wax pistons nudge the upper window open as midday glasshouse air warms." },
+        ],
+        edges: [
+          { from: "potting", to: "misting", label: "move wet trays to mist" },
+          { from: "potting", to: "heating", label: "move new trays to heat" },
+          { from: "compost", to: "misting", label: "top up loam mix soil" },
+          { from: "packets", to: "coldframe", label: "a packet moves to cold bed", kind: "copy" },
+          { from: "vent", to: "shade", label: "check heat by ridge sash bar" },
+        ],
+        notes: [{ on: "compost", text: "Warm compost heaps turn by morning if garden soil is wet" }],
+        stories: [
+          {
+            id: "sift-batch",
+            label: "Sift soil for fresh seed",
+            tone: "pending",
+            steps: [
+              { from: "compost", to: "compost", say: "Turns leaf mold heap with garden fork" },
+              { from: "coldframe", to: "packets", say: "Saves dry bean pods inside seed box" },
+            ],
+          },
+        ],
+        start: { story: "sift-batch" },
+      };
+      const doc: PageDoc = { title: "Botanical House Map", blocks: [{ kind: "diagram", arch }] };
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.padding = "0";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "982px";
+          el.doc = d;
+        }, doc);
+        await page.waitForFunction(() =>
+          document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+          const smap = host.querySelector<HTMLElement>(".smap")!;
+          const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+          const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = canvas.getBoundingClientRect();
+          const vb = svg.viewBox.baseVal;
+          const inside = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+          const boxes = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+          const steps = Array.from(svg.querySelectorAll(".overview .pathlayer > .step")).filter((g) => g.querySelector("text"));
+          const pillRect = svg.querySelector<SVGRectElement>(".overview .pill rect");
+          const pillText = svg.querySelector<SVGTextElement>(".overview .pill text");
+          const discText = svg.querySelector<SVGTextElement>(".overview .pathlayer > .step text.t-paper");
+          return {
+            hostWidth: Math.round(host.getBoundingClientRect().width),
+            scale: cr.width / vb.width,
+            cut: smap.classList.contains("cut"),
+            titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+            boxCount: boxes.length,
+            fadedBoxCount: boxes.filter((g) => g.classList.contains("dim")).length,
+            clippedBoxes: boxes.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.dataset.block ?? ""),
+            stepCount: steps.length,
+            clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+            pillHeight: pillRect ? Number(pillRect.getAttribute("height")) : null,
+            pillFont: pillText ? Number(pillText.getAttribute("font-size")) : null,
+            discFont: discText ? Number(discText.getAttribute("font-size")) : null,
+          };
+        });
+
+        expect(res.hostWidth).toBe(936);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.cut).toBe(false);
+        expect(res.titleInside).toBe(true);
+        expect(res.boxCount).toBe(8);
+        expect(res.fadedBoxCount).toBe(5);
+        expect(res.clippedBoxes).toEqual([]);
+        expect(res.stepCount).toBe(2);
+        expect(res.clippedSteps).toEqual([]);
+        expect(res.pillHeight).toBe(17);
+        expect(res.pillFont).toBe(11);
+        expect(res.discFont).toBe(12);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "narrow phone maps keep all eight boxes and six story labels inside 326px and 276px with or without notes",
+    async () => {
+      const baseArch: ArchDoc = {
+        arch: 1,
+        name: "Botanical-Seed-House-Map",
+        title: "How glasshouse beds share trays",
+        summary: "Seed trays move from the south potting bench onto misted and warmed tables, while dried pods return to the seed drawer and planned vents balance summer heat.",
+        nodes: [
+          { id: "potting", kind: "app", name: "South Potting Bench", role: "Sows warm trays in spring", status: "live", about: "Gardeners fill cedar flats with sifted loam and press fresh seeds in rows." },
+          { id: "coldframe", kind: "service", name: "West Cold Frame", role: "Hardens tender seedlings outside", status: "live", about: "Hinged glass lids let young stems meet cool breeze before garden planting." },
+          { id: "misting", kind: "service", name: "Misting Table", role: "Sprays fine water on cuttings", status: "live", about: "Brass nozzles mist softwood cuttings every quarter hour during sunny days." },
+          { id: "heating", kind: "service", name: "Bench Underfloor Heater", role: "Keeps root trays warm at dawn", status: "live", about: "Warm copper loops under gravel mats hold steady root warmth while cold night air settles." },
+          { id: "compost", kind: "worker", name: "Leaf Mold Compost Bin", role: "Sifts dark soil for fresh pots", status: "live", about: "Turned oak leaves break down into loose dark leaf mold ready for fine seed flats." },
+          { id: "packets", kind: "artifact", name: "Seed Drawer", role: "Stores dry labeled seed", status: "live" },
+          { id: "shade", kind: "service", name: "Lath Roof", role: "Cuts glare on hot noon beds", status: "planned", about: "Cedar slats roll across the glass ridge whenever afternoon light turns harsh." },
+          { id: "vent", kind: "service", name: "Top Ridge Sash Vent", role: "Lifts warm air out above benches", status: "planned", about: "Wax pistons nudge the upper window open as midday glasshouse air warms." },
+        ],
+        edges: [
+          { from: "potting", to: "misting", label: "move wet trays to mist" },
+          { from: "potting", to: "heating", label: "move new trays to heat" },
+          { from: "compost", to: "misting", label: "top up loam mix soil" },
+          { from: "packets", to: "coldframe", label: "a packet moves to cold bed", kind: "copy" },
+          { from: "vent", to: "shade", label: "check heat by ridge sash bar" },
+        ],
+        notes: [{ on: "compost", text: "Warm compost heaps turn by morning if garden soil is wet" }],
+        stories: [
+          {
+            id: "full-round",
+            label: "Full seasonal tray round",
+            tone: "ok",
+            steps: [
+              { from: "compost", to: "compost", say: "Sifts damp compost through wire" },
+              { from: "compost", to: "packets", say: "Tags mix used for seed flats" },
+              { from: "coldframe", to: "packets", say: "Stores dry pods from cold beds" },
+              { from: "misting", to: "packets", say: "Saves dried herbs to seed box" },
+              { from: "heating", to: "packets", say: "Logs warm bench germination date" },
+              { from: "shade", to: "shade", say: "Rolls cedar lath over beds" },
+            ],
+          },
+          { id: "spring-sow", label: "Sow trays on warm benches", tone: "pending", steps: [{ from: "coldframe", to: "packets", say: "Return dried seed pods to drawer" }, { from: "misting", to: "packets", say: "Collect ripe herbs for seed" }, { from: "heating", to: "heating", say: "A warming mat holds steady root heat" }] },
+          { id: "sift-batch", label: "Sift soil for fresh seed", tone: "pending", steps: [{ from: "compost", to: "compost", say: "Turns leaf mold heap with garden fork" }, { from: "coldframe", to: "packets", say: "Saves dry bean pods inside seed box" }] },
+          { id: "warm-flats", label: "Warm flats in early March", tone: "pending", steps: [{ from: "potting", to: "misting", say: "Sets newly sown trays under mist" }, { from: "potting", to: "heating", say: "Places flats on warm mat" }, { from: "coldframe", to: "packets", say: "Return dried seed pods to drawer" }] },
+          { id: "cool-air", label: "Cool glasshouse at dusk", tone: "pending", steps: [{ from: "coldframe", to: "coldframe", say: "Props glass lid ajar" }, { from: "misting", to: "misting", say: "Stops evening spray before sunset" }] },
+          { id: "summer-vent", label: "Open upper sash in July", tone: "pending", steps: [{ from: "coldframe", to: "packets", say: "Saves dry bean pods inside seed box" }, { from: "vent", to: "shade", say: "Lifts ridge sash as heat rises" }] },
+        ],
+        start: { story: "full-round" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        for (const { outerPad, wantWidth } of [
+          { outerPad: 16, wantWidth: 326 },
+          { outerPad: 41, wantWidth: 276 },
+        ]) {
+          for (const arch of [baseArch, { ...baseArch, notes: [] }]) {
+            await page.goto(server.url, { waitUntil: "load" });
+            await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+            await page.evaluate(
+              ({ d, pad }) => {
+                const main = document.querySelector("main")!;
+                main.style.padding = `12px ${pad}px`;
+                main.style.maxWidth = "none";
+                (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+              },
+              { d: { title: "Botanical House Map", blocks: [{ kind: "diagram", arch }] } as PageDoc, pad: outerPad },
+            );
+            await page.waitForFunction(
+              () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+            );
+            const res = await page.evaluate(async () => {
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+              const smap = host.querySelector<HTMLElement>(".smap")!;
+              const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+              const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = canvas.getBoundingClientRect();
+              const vb = svg.viewBox.baseVal;
+              const inside = (r: DOMRect) =>
+                r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+              const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+              const steps = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).filter((g) => g.querySelector("text"));
+              return {
+                canvasW: Math.round(cr.width),
+                scale: cr.width / vb.width,
+                cut: smap.classList.contains("cut"),
+                titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+                boxCount: blocks.length,
+                clippedBoxes: blocks.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.dataset.block ?? ""),
+                stepCount: steps.length,
+                clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+              };
+            });
+            expect(res.canvasW).toBe(wantWidth);
+            expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+            expect(res.cut).toBe(false);
+            expect(res.titleInside).toBe(true);
+            expect(res.boxCount).toBe(8);
+            expect(res.clippedBoxes).toEqual([]);
+            expect(res.stepCount).toBe(6);
+            expect(res.clippedSteps).toEqual([]);
+          }
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "two-node phone copy and self-loop map keeps step badges inside 276px on launch and reselect",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "Sourdough Bakery",
+        title: "How proofed dough bakes into warm loaves",
+        summary: "Mixed dough rests in baskets before scoring and baking on hot stone hearth decks.",
+        nodes: [
+          { id: "hearth", kind: "service", name: "Hearth", role: "Bakes scored loaves on hot stone decks", status: "planned" },
+          { id: "bench", kind: "service", name: "Bench", role: "Shapes risen dough in linen", status: "planned" },
+        ],
+        edges: [{ from: "bench", to: "hearth", label: "slide proofed dough", kind: "copy" }],
+        stories: [
+          {
+            id: "bake-one",
+            label: "Bake morning hearth loaf",
+            title: "Steaming and baking the first morning boule",
+            tone: "ok",
+            steps: [
+              { from: "bench", to: "hearth", say: "Slides boule onto stone" },
+              { from: "hearth", to: "hearth", say: "Steams crust for crisp brown ear" },
+            ],
+          },
+        ],
+        start: { story: "bake-one" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate(
+          (d) => {
+            const main = document.querySelector("main")!;
+            main.style.padding = "12px 41px";
+            main.style.maxWidth = "none";
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          },
+          { title: "Sourdough Bakery", blocks: [{ kind: "diagram", arch }] } as PageDoc,
+        );
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const waitStory = (storyId: string, minSteps: number) =>
+          waitMapStable(page, { rootSels: ["[data-cc-arch-key] .smap"], storyId, minSteps });
+
+        const measure = () =>
+          page.evaluate(() => {
+            const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+            const smap = host.querySelector<HTMLElement>(".smap")!;
+            const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const vb = svg.viewBox.baseVal;
+            const inside = (r: DOMRect) =>
+              r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const steps = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).filter((g) => g.querySelector("text"));
+            const parts = steps.flatMap((g) => Array.from(g.querySelectorAll<SVGElement>("rect, circle, text")));
+            const discs = steps.map((g) => g.querySelector("circle")!.getBoundingClientRect().left - cr.left);
+            const backs = steps.map((g) => g.querySelector("rect")!.getBoundingClientRect().left - cr.left);
+            return {
+              canvasW: Math.round(cr.width),
+              scale: cr.width / vb.width,
+              cut: smap.classList.contains("cut"),
+              titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+              clippedBoxes: Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).filter((g) => !inside(g.getBoundingClientRect())).length,
+              stepCount: steps.length,
+              clippedParts: parts.filter((el) => !inside(el.getBoundingClientRect())).length,
+              minDiscLeft: Math.min(...discs),
+              minBackLeft: Math.min(...backs),
+            };
+          });
+
+        for (const step of ["launch", "reselect"] as const) {
+          if (step === "reselect") {
+            await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-chip[data-s=""]')!.click());
+            expect(await waitStory("", 0)).toBe(true);
+            await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-chip[data-s="bake-one"]')!.click());
+          }
+          expect(await waitStory("bake-one", 2)).toBe(true);
+          const res = await measure();
+          expect(res.canvasW).toBe(276);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.cut).toBe(false);
+          expect(res.titleInside).toBe(true);
+          expect(res.clippedBoxes).toBe(0);
+          expect(res.stepCount).toBe(2);
+          expect(res.clippedParts).toBe(0);
+          expect(res.minDiscLeft).toBeGreaterThanOrEqual(12);
+          expect(res.minBackLeft).toBeGreaterThanOrEqual(12);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "tall phone story routing keeps arrows clear of unrelated boxes and step labels clear of active and faded links at 326px",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "Orchard",
+        title: "How autumn fruit crates sort by bin",
+        nodes: [
+          { id: "picker", kind: "actor", name: "Orchard Crew", role: "Picks ripe fruit into canvas bags", status: "live" },
+          { id: "washer", kind: "worker", name: "Wash Trough", role: "Rinses leaf dust off fresh apples", status: "planned" },
+          { id: "grader", kind: "worker", name: "Size Grader", role: "Sorts crisp fruit by weight class", status: "planned" },
+          { id: "waxer", kind: "worker", name: "Polish Belt", role: "Buffs firm skin on packing rollers", status: "planned", shape: "uploader" },
+          { id: "culler", kind: "worker", name: "Culler", role: "Pulls bruised fruit out for cider", status: "planned", shape: "uploader" },
+          { id: "packer", kind: "worker", name: "Crate Packer", role: "Layers crisp apples in wood boxes", status: "planned" },
+          { id: "labeler", kind: "worker", name: "Tag and Stencil", role: "Stamps harvest date on each crate", status: "planned" },
+          { id: "bin-a", kind: "store", name: "North Shed", role: "Chills prime table fruit for market", status: "planned", medium: "bucket" },
+          { id: "bin-b", kind: "store", name: "Middle Cooler Bay", role: "Holds crisp baking crates for shops", status: "planned", medium: "bucket" },
+          { id: "bin-c", kind: "store", name: "South Shed", role: "Stores cider apples near the press", status: "planned", medium: "bucket" },
+          { id: "bin-d", kind: "store", name: "West Cellar Vault", role: "Keeps winter storage pears in dark", status: "planned", medium: "bucket" },
+          { id: "bin-e", kind: "store", name: "East Shed", role: "Holds windfall fruit for jam kettles", status: "planned", medium: "bucket" },
+          { id: "bin-f", kind: "store", name: "Orchard Cart Rack", role: "Stages empty crates by the barn", status: "planned", medium: "bucket" },
+          { id: "bin-g", kind: "store", name: "Dryer Loft", role: "Holds sliced rings on mesh screens", status: "planned", medium: "bucket" },
+        ],
+        edges: [
+          { from: "picker", to: "washer", label: "pour" },
+          { from: "washer", to: "grader", label: "rinse" },
+          { from: "washer", to: "bin-c", label: "divert" },
+          { from: "washer", to: "waxer", label: "buff clean", kind: "control" },
+          { from: "washer", to: "bin-e", label: "drops" },
+          { from: "grader", to: "waxer", label: "prime", kind: "async" },
+          { from: "waxer", to: "bin-a", label: "market" },
+          { from: "waxer", to: "bin-b", label: "bakers" },
+          { from: "culler", to: "bin-a", label: "check", kind: "control" },
+          { from: "culler", to: "bin-b", label: "seconds" },
+          { from: "culler", to: "bin-c", label: "cider", kind: "control" },
+          { from: "packer", to: "bin-c", label: "press" },
+          { from: "packer", to: "bin-a", label: "boxes" },
+          { from: "packer", to: "bin-b", label: "trays" },
+          { from: "packer", to: "bin-d", label: "pears" },
+          { from: "labeler", to: "bin-c", label: "batch", kind: "async" },
+          { from: "labeler", to: "bin-d", label: "winter" },
+          { from: "bin-f", to: "bin-c", label: "refill", kind: "copy" },
+          { from: "bin-g", to: "bin-c", label: "cores", kind: "control" },
+          { from: "bin-a", to: "bin-c", label: "surplus", kind: "copy" },
+          { from: "bin-e", to: "culler", label: "sort", kind: "control" },
+          { from: "packer", to: "bin-g", label: "slice" },
+        ],
+        notes: [
+          { on: "packer", text: "Each wood crate holds forty apples flat" },
+          { on: "bin-a", text: "Kept cool at four degrees" },
+          { on: "bin-b", text: "Ships to town bakers" },
+          { on: "bin-c", text: "Pressed Friday" },
+        ],
+        stories: [
+          { id: "harvest-day", label: "Sort a full autumn load", tone: "ok", steps: [{ from: "picker", to: "washer", say: "Tips full harvest bags in" }, { from: "washer", to: "grader", say: "Floats clean apples to grader" }, { from: "washer", to: "waxer", say: "Sends firm fruit to wax" }, { from: "waxer", to: "bin-b", say: "Stacks trays in cooler bay" }, { from: "waxer", to: "bin-a", say: "Chills prime table crates" }, { from: "packer", to: "bin-a", say: "Loads wood boxes in shed" }, { from: "washer", to: "bin-c", say: "Sends soft fruit to cider" }, { from: "washer", to: "bin-e", say: "Diverts windfall to jam bin" }] },
+          { id: "quick-pack", label: "Pack a calm morning", tone: "ok", steps: [{ from: "picker", to: "washer", say: "Brings crisp early fruit" }, { from: "packer", to: "bin-a", say: "Loads wood boxes in shed" }, { from: "washer", to: "bin-c", say: "Sends soft fruit to cider" }, { from: "washer", to: "bin-e", say: "Sets aside tart drops" }] },
+          { id: "winter-pears", label: "Store late pears", tone: "ok", steps: [{ from: "picker", to: "washer", say: "Wipes pear dust" }, { from: "packer", to: "bin-c", say: "Routes trim to press" }, { from: "labeler", to: "bin-d", say: "Tags cellar vault" }, { from: "labeler", to: "bin-c", say: "Marks pressing date tag" }] },
+          { id: "cull-pass", label: "Regrade bruised windfalls", tone: "ok", steps: [{ from: "bin-e", to: "culler", say: "Sorts jam bin" }, { from: "culler", to: "bin-a", say: "Saves firm apples" }, { from: "culler", to: "bin-c", say: "Sends soft ones to press" }, { from: "culler", to: "bin-b", say: "Packs bruised pies early", mark: "risk" }] },
+          { id: "crate-refill", label: "Restock empty barn rack", tone: "ok", steps: [{ from: "bin-f", to: "bin-c", say: "Rolls empty bins to shed" }, { from: "packer", to: "bin-c", say: "Fills cider crate" }, { from: "bin-a", to: "bin-c", say: "Moves surplus apples" }] },
+          { id: "dryer-run", label: "Slice fruit for loft", steps: [{ from: "bin-g", to: "bin-c", say: "Drops cores for press" }, { from: "packer", to: "bin-g", say: "Spreads apple rings" }, { from: "packer", to: "bin-d", say: "Holds extra pears", mark: "risk" }] },
+        ],
+        start: { story: "harvest-day" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 16px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, { title: "Orchard Plan", blocks: [{ kind: "diagram", arch }] } as PageDoc);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const initialLabels = await page.evaluate(async () => {
+          const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+          smap.classList.add("still");
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+          const labels = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step"))
+            .filter((g) => g.querySelector("circle.disc"))
+            .map((g) => {
+              const t = g.querySelector<SVGTextElement>("text:not(.t-paper)")!;
+              return { step: Number(g.dataset.step) + 1, text: t.textContent?.trim() ?? "", bb: t.getBBox() };
+            });
+          const hits = (sel: string, targets: typeof labels) => {
+            const out: string[] = [];
+            for (const p of svg.querySelectorAll<SVGPathElement>(sel)) {
+              if (p.closest(".hl") || getComputedStyle(p).stroke === "none") continue;
+              const len = p.getTotalLength();
+              if (len < 15) continue;
+              for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
+                const pt = p.getPointAtLength((len * i) / n);
+                for (const l of targets) {
+                  if (pt.x >= l.bb.x && pt.x <= l.bb.x + l.bb.width && pt.y >= l.bb.y && pt.y <= l.bb.y + l.bb.height && !out.includes(l.text)) out.push(l.text);
+                }
+              }
+            }
+            return out;
+          };
+          const step3 = labels.filter((l) => l.step === 3);
+          const order = [...labels].sort((a, b) => a.bb.y - b.bb.y).map((l) => l.step);
+          const clippedX = labels
+            .filter((l) => {
+              const el = svg.querySelector<SVGTextElement>(`.overview .pathlayer > .step[data-step="${l.step - 1}"] text:not(.t-paper)`)!;
+              const r = el.getBoundingClientRect();
+              return r.left < cr.left - 1 || r.right > cr.right + 1;
+            })
+            .map((l) => l.text);
+          return {
+            canvasW: Math.round(cr.width),
+            scale: cr.width / svg.viewBox.baseVal.width,
+            activeHits: hits(".overview .pathlayer > .step path", labels),
+            step3DimHits: hits(".overview .link.dim path", step3),
+            order,
+            clippedX,
+          };
+        });
+
+        expect(initialLabels.canvasW).toBe(326);
+        expect(initialLabels.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(initialLabels.activeHits).toEqual([]);
+        expect(initialLabels.step3DimHits).toEqual([]);
+        expect(initialLabels.clippedX).toEqual([]);
+        expect(initialLabels.order.slice(-2)).toEqual([7, 8]);
+
+        for (const st of arch.stories!) {
+          await page.evaluate((sid) => {
+            const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+            smap.classList.add("still");
+            smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${sid}"]`)!.click();
+          }, st.id);
+          const res = await page.evaluate(async (steps) => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const targets = [
+              ...Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((b) => {
+                const bb = b.querySelector<SVGGraphicsElement>("rect.paper, .paper")!.getBBox();
+                return { id: b.dataset.block || "", x: bb.x, y: bb.y, w: bb.width, h: bb.height };
+              }),
+              ...Array.from(svg.querySelectorAll<SVGGElement>(".overview .note")).map((n, i) => {
+                const bb = n.getBBox();
+                return { id: `note-${i}`, x: bb.x, y: bb.y, w: bb.width, h: bb.height };
+              }),
+            ];
+            const hits = new Set<string>();
+            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path, .overview .link.lit path")) {
+              if (p.closest(".hl") || !shown(p) || getComputedStyle(p).stroke === "none") continue;
+              const s = p.closest<SVGGElement>(".step") ? steps[Number(p.closest<SVGGElement>(".step")!.dataset.step)] : null;
+              const len = p.getTotalLength();
+              if (len < 15) continue;
+              for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
+                const pt = p.getPointAtLength((len * i) / n);
+                for (const t of targets) {
+                  if (s && (t.id === s.from || t.id === s.to)) continue;
+                  if (pt.x >= t.x + 5 && pt.x <= t.x + t.w - 5 && pt.y >= t.y + 5 && pt.y <= t.y + t.h - 5) hits.add(t.id);
+                }
+              }
+            }
+            const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; })
+              .map((t) => t.textContent?.trim() ?? "");
+            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, hits: [...hits], clippedX };
+          }, st.steps);
+          expect(res.canvasW).toBe(326);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.hits).toEqual([]);
+          expect(res.clippedX).toEqual([]);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "narrow 276px fan-out map keeps every story step label clear of active arrows and inside column",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "SeedVault",
+        title: "Sorting dry seed jars",
+        nodes: [
+          { id: "sorter", kind: "worker", name: "Seed Sorter", role: "Splits dried seeds into labeled jars", status: "planned" },
+          { id: "jar-a", kind: "store", name: "Bean Jar", role: "Holds heirloom pole beans dry", status: "planned", medium: "bucket" },
+          { id: "jar-b", kind: "store", name: "Herb Seed Tin One", role: "Keeps basil and dill seeds", status: "planned", medium: "bucket" },
+          { id: "jar-c", kind: "store", name: "Pea Jar", role: "Stores sweet snap pea seeds", status: "planned", medium: "bucket" },
+          { id: "jar-d", kind: "store", name: "Root Crop Seed Box Two", role: "Stores radish and carrot seed", status: "planned", medium: "bucket" },
+          { id: "jar-e", kind: "store", name: "Melon Seed Tin Two", role: "Keeps squash seed cool", status: "planned", medium: "bucket" },
+        ],
+        edges: [
+          { from: "sorter", to: "jar-a", label: "beans" },
+          { from: "sorter", to: "jar-b", label: "herbs" },
+          { from: "sorter", to: "jar-c", label: "peas" },
+          { from: "sorter", to: "jar-d", label: "roots" },
+          { from: "sorter", to: "jar-e", label: "melon" },
+        ],
+        stories: [
+          { id: "pack-beans", label: "Fill dry pole bean jar", tone: "ok", steps: [{ from: "sorter", to: "jar-a", say: "Pours dry beans into jar" }] },
+          { id: "split-herbs", label: "Sort beans and herbs", steps: [{ from: "sorter", to: "jar-a", say: "Packs dry pole bean seed" }, { from: "sorter", to: "jar-b", say: "Seals basil tin before dusk", mark: "risk" }] },
+          { id: "split-peas", label: "Sort beans and peas", steps: [{ from: "sorter", to: "jar-a", say: "Packs dry pole bean seed" }, { from: "sorter", to: "jar-c", say: "Tucks snap peas in jar", mark: "risk" }] },
+          { id: "pack-roots", label: "Store winter root seed box", steps: [{ from: "sorter", to: "jar-d", say: "Labels carrot box for spring" }] },
+          { id: "pack-melon", label: "Store late melon seed tin", steps: [{ from: "sorter", to: "jar-e", say: "Dries squash seed flat", mark: "risk" }] },
+        ],
+        start: { story: "pack-beans" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, { title: "Sorting dry seed jars", blocks: [{ kind: "diagram", arch }] } as PageDoc);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        for (const st of arch.stories!) {
+          await page.evaluate((sid) => {
+            const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+            smap.classList.add("still");
+            smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${sid}"]`)!.click();
+          }, st.id);
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const labels = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .map((t) => ({ text: t.textContent?.trim() ?? "", bb: t.getBBox() }));
+            const hits: string[] = [];
+            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path")) {
+              if (p.closest(".hl") || !shown(p) || getComputedStyle(p).stroke === "none") continue;
+              const len = p.getTotalLength();
+              if (len < 15) continue;
+              for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
+                const pt = p.getPointAtLength((len * i) / n);
+                for (const l of labels) {
+                  if (pt.x >= l.bb.x && pt.x <= l.bb.x + l.bb.width && pt.y >= l.bb.y && pt.y <= l.bb.y + l.bb.height && !hits.includes(l.text)) {
+                    hits.push(l.text);
+                  }
+                }
+              }
+            }
+            const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; })
+              .map((t) => t.textContent?.trim() ?? "");
+            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, labelCount: labels.length, hits, clippedX };
+          });
+          expect(res.canvasW).toBe(276);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.labelCount).toBe(st.steps.length);
+          expect(res.hits).toEqual([]);
+          expect(res.clippedX).toEqual([]);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "narrow 276px nested glaze mixer map keeps labels unclipped across five stories",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "GlazeKitchen",
+        title: "Mix a new celadon glaze batch on stone mills while logging test tiles for kiln firing",
+        nodes: [
+          {
+            id: "mill", kind: "worker", shape: "router", name: "Ball Mill Drum", role: "Grinds raw mineral powder into fine slip", status: "planned",
+            nodes: [
+              { id: "jar-ash", kind: "store", medium: "memory", name: "Wood Ash Bowl on Top Shelf", role: "Dry ash scoop", status: "planned" },
+              { id: "jar-spar", kind: "store", medium: "memory", name: "Feldspar Cup on Mid Shelf", role: "Dry spar cup", status: "planned" },
+              { id: "jar-iron", kind: "store", medium: "memory", name: "Red Iron Dish on Low Shelf", role: "Dry iron tin", status: "planned" },
+            ],
+          },
+          { id: "sieve", kind: "worker", shape: "uploader", name: "Mesh Sifter", role: "Screens wet glaze twice into clean gallon tubs", status: "planned" },
+          { id: "ledger", kind: "log", medium: "disk", name: "Glaze Recipe Book", role: "Logs each test tile mix", status: "planned" },
+          { id: "scales", kind: "service", name: "Old Brass Scale", role: "Weighed dry mineral batches before upgrade", status: "retired" },
+          { id: "board", kind: "app", shape: "ui", name: "Tile Board", role: "Shows fired glaze swatches by cone", status: "planned" },
+        ],
+        edges: [
+          { from: "mill", to: "sieve", label: "pour slip", kind: "async" },
+          { from: "sieve", to: "ledger", label: "record" },
+          { from: "ledger", to: "mill", label: "tweak mix", kind: "control" },
+          { from: "mill", to: "scales", label: "weigh", kind: "control" },
+          { from: "scales", to: "board", label: "notes", kind: "copy" },
+          { from: "sieve", to: "board", label: "swatch", kind: "control" },
+        ],
+        stories: [
+          {
+            id: "clear-batch", label: "Grind clear celadon glaze", title: "Weighing and screening a pale green stoneware batch", tone: "ok",
+            steps: [
+              { from: "mill", to: "mill", say: "A mill drum tumbles dry minerals" },
+              { from: "mill", to: "sieve", say: "Pours wet slip into fine mesh" },
+              { from: "sieve", to: "sieve", say: "Brushes thick grit through screen" },
+              { from: "sieve", to: "mill", say: "Returns coarse lumps back to mill" },
+              { from: "sieve", to: "ledger", say: "Logs batch weight" },
+              { from: "ledger", to: "mill", say: "Sets next water ratio" },
+            ],
+          },
+          { id: "thick-slip", label: "Fix overly thick glaze tub", title: "Thinning a heavy slip batch after first screen test", tone: "fail", steps: [{ from: "mill", to: "sieve", say: "Clogs fine brass mesh fast" }, { from: "sieve", to: "ledger", say: "Notes high gravity reading" }, { from: "ledger", to: "mill", say: "Adds warm water slow", mark: "risk" }] },
+          { id: "check-scale", label: "Compare old brass weights", title: "Checking old brass scale notes against board", tone: "pending", steps: [{ from: "mill", to: "sieve", say: "Runs small test cup" }, { from: "ledger", to: "mill", say: "Checks last note" }, { from: "mill", to: "scales", say: "Weighs dry ash scoop" }, { from: "scales", to: "board", say: "Pins swatch on board" }] },
+          { id: "tile-dip", label: "Dip cone ten test tiles", title: "Dipping ribbed clay tiles for kiln shelf test", tone: "pending", steps: [{ from: "mill", to: "sieve", say: "Screens test cup" }, { from: "sieve", to: "board", say: "Hangs wet swatch" }, { from: "ledger", to: "mill", say: "Logs dip" }, { from: "mill", to: "mill", say: "Rinses mill jar" }] },
+          { id: "retire-mix", label: "Archive old matte recipe", title: "Marking a retired glaze swatch on the board", tone: "pending", steps: [{ from: "sieve", to: "board", say: "Hangs wet swatch" }, { from: "scales", to: "board", say: "Notes old weight" }, { from: "ledger", to: "mill", say: "Stops old matte mix batch", mark: "stop" }] },
+        ],
+        start: { story: "clear-batch" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, { title: "Glaze Studio", blocks: [{ kind: "diagram", arch }] } as PageDoc);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const checks: Array<[string | null, number]> = [[null, arch.stories![0]!.steps.length], ...arch.stories!.map((st): [string | null, number] => [st.id, st.steps.length])];
+        for (const [sid, stepCount] of checks) {
+          if (sid) {
+            await page.evaluate((id) => {
+              const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+              smap.classList.add("still");
+              smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${id}"]`)!.click();
+            }, sid);
+          }
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const labels = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .map((t) => ({ text: t.textContent?.trim() ?? "", bb: t.getBBox() }));
+            const hits: string[] = [];
+            let pathCount = 0;
+            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path")) {
+              if (p.closest(".hl") || !shown(p) || getComputedStyle(p).stroke === "none") continue;
+              const len = p.getTotalLength();
+              if (len < 15) continue;
+              pathCount += 1;
+              for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
+                const pt = p.getPointAtLength((len * i) / n);
+                for (const l of labels) {
+                  if (pt.x >= l.bb.x && pt.x <= l.bb.x + l.bb.width && pt.y >= l.bb.y && pt.y <= l.bb.y + l.bb.height && !hits.includes(l.text)) hits.push(l.text);
+                }
+              }
+            }
+            const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text"))
+              .filter((t) => t.textContent?.trim() && shown(t))
+              .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; })
+              .map((t) => t.textContent?.trim() ?? "");
+            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, labelCount: labels.length, pathCount, hits, clippedX };
+          });
+          expect(res.canvasW).toBe(276);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.labelCount).toBe(stepCount);
+          expect(res.pathCount).toBeGreaterThan(0);
+          expect(res.hits).toEqual([]);
+          expect(res.clippedX).toEqual([]);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "expanded phone dialog scrolls to offscreen story boxes without scrolling host page and resets on start story",
+    async () => {
+      const makeArch = (branchSteps: Array<{ from: string; to: string; say: string; mark?: "risk" | "stop" }>): ArchDoc => ({
+        arch: 1,
+        name: "RoseConservatory",
+        title: "Compare how glasshouse misting beds keep roses cool through hot summer noon",
+        nodes: [
+          { id: "planter", kind: "service", name: "Rose Bench", role: "Holds terracotta rose pots on cedar slats", status: "planned" },
+          { id: "tray", kind: "store", name: "Drip Tray", role: "Catches cool runoff under each clay pot", status: "planned", medium: "pages" },
+          { id: "trellis", kind: "service", name: "South Arch", role: "Trains climbing roses overhead", status: "live" },
+          { id: "mister", kind: "store", name: "Mist Tank", role: "Stores rainwater for brass mist heads", status: "planned", medium: "memory" },
+        ],
+        edges: [
+          { from: "planter", to: "tray", label: "drain excess" },
+          { from: "tray", to: "planter", label: "wick up damp", kind: "control" },
+          { from: "trellis", to: "tray", label: "drip from arch leaves", kind: "control" },
+          { from: "trellis", to: "mister", label: "call misting", kind: "control" },
+          { from: "planter", to: "mister", label: "share line" },
+        ],
+        stories: [
+          { id: "s-tray", label: "Keep bench pots cool", tone: "ok", title: "Gentle morning watering cycle", steps: [{ from: "planter", to: "tray", say: "Wets cedar bench slats" }, { from: "tray", to: "tray", say: "A shallow gravel bed stays cool" }, { from: "tray", to: "planter", say: "Draws damp air under terracotta rims" }] },
+          { id: "s-soak", label: "Deep root tray soak", title: "Soaking dry root balls in gravel", steps: [{ from: "planter", to: "tray", say: "Fills gravel liner to rim mark" }, { from: "tray", to: "tray", say: "Lets clay pots sip cool water" }] },
+          { id: "s-arch", label: "Cool climbing arch roses", tone: "fail", title: "High misting on hot noon", steps: branchSteps },
+          { id: "s-shade", label: "Evening bench misting", title: "Dusk cooldown across upper slats", steps: [{ from: "planter", to: "tray", say: "Wets cedar bench slats" }, { from: "trellis", to: "tray", say: "Sheds cool dew onto gravel" }, { from: "tray", to: "planter", say: "Keeps evening air lightly humid" }] },
+        ],
+        start: { story: "s-tray" },
+      });
+
+      const lowerBranch = makeArch([
+        { from: "trellis", to: "mister", say: "Opens overhead mist valve" },
+        { from: "mister", to: "trellis", say: "Sprays cool fog onto rose buds", mark: "risk" },
+      ]);
+      const fullSpan = makeArch([
+        { from: "planter", to: "mister", say: "Checks rainwater tank head" },
+        { from: "trellis", to: "mister", say: "Opens overhead mist valve" },
+        { from: "mister", to: "planter", say: "Drains pressure across warm cedar", mark: "risk" },
+      ]);
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        for (const [arch, checkSpan] of [[lowerBranch, false], [fullSpan, true]] as const) {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            document.body.style.paddingTop = "160px";
+            document.body.style.paddingBottom = "600px";
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: "Conservatory Mist Plan", blocks: [{ kind: "diagram", arch: d }] };
+          }, arch);
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          await page.evaluate(() => {
+            window.scrollTo(0, 120);
+            document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
+          });
+          await page.waitForFunction(() => {
+            const dlg = document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open]");
+            const svg = dlg?.querySelector<SVGSVGElement>("svg.smap-svg");
+            return Boolean(dlg?.querySelector('.smap-chip[data-s="s-tray"][aria-pressed="true"]') && svg && svg.viewBox.baseVal.width > 0);
+          });
+
+          const measure = async (wantStory: string) => {
+            const settled = await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: wantStory, still: true });
+            return page.evaluate((ok) => {
+              const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
+              const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+              const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = canvas.getBoundingClientRect();
+              const inFrame = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+              const box = (id: string) => svg.querySelector<SVGGElement>(`.overview .block[data-block="${id}"]`)!.getBoundingClientRect();
+              const lit = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block:not(.dim)")).sort(
+                (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
+              );
+              return {
+                settled: ok,
+                scrollable: canvas.scrollHeight > canvas.clientHeight + 1,
+                scrollTop: canvas.scrollTop,
+                windowY: window.scrollY,
+                titleInside: inFrame(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+                firstLitId: lit[0]!.dataset.block,
+                firstLitInside: inFrame(lit[0]!.getBoundingClientRect()),
+                planterInside: inFrame(box("planter")),
+                trellisInside: inFrame(box("trellis")),
+                misterInside: inFrame(box("mister")),
+              };
+            }, settled);
+          };
+
+          const before = await measure("s-tray");
+          expect(before.settled).toBe(true);
+          expect(before.scrollable).toBe(true);
+          expect(before.scrollTop).toBe(0);
+          expect(before.windowY).toBe(120);
+          expect(before.titleInside).toBe(true);
+          expect(before.firstLitId).toBe("planter");
+          expect(before.firstLitInside).toBe(true);
+          if (checkSpan) {
+            expect(before.trellisInside).toBe(false);
+            expect(before.misterInside).toBe(false);
+          }
+
+          await page.evaluate(() => {
+            document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-arch"]')!.click();
+          });
+          const story3 = await measure("s-arch");
+          expect(story3.settled).toBe(true);
+          expect(story3.scrollable).toBe(true);
+          expect(story3.scrollTop).toBeGreaterThan(0);
+          expect(story3.windowY).toBe(120);
+          if (checkSpan) {
+            expect(story3.trellisInside).toBe(true);
+            expect(story3.misterInside).toBe(true);
+          } else {
+            expect(story3.firstLitId).toBe("trellis");
+            expect(story3.firstLitInside).toBe(true);
+          }
+
+          await page.evaluate(() => {
+            document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-tray"]')!.click();
+          });
+          const story1 = await measure("s-tray");
+          expect(story1.settled).toBe(true);
+          expect(story1.scrollTop).toBe(0);
+          expect(story1.windowY).toBe(120);
+          expect(story1.titleInside).toBe(true);
+          expect(story1.firstLitId).toBe("planter");
+          expect(story1.firstLitInside).toBe(true);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "expanded phone dialog keeps touch overscroll inside the canvas without moving host scroll",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+      try {
+        const page = await context.newPage();
+        const cdp = await context.newCDPSession(page);
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.body.style.paddingTop = "400px";
+          document.body.style.paddingBottom = "2000px";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: "Scroll Containment Map", blocks: [{ kind: "diagram", arch: d }] };
+        }, shop as ArchDoc);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        await page.evaluate(() => {
+          window.scrollTo(0, 300);
+          document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
+        });
+        await page.waitForFunction(() => {
+          const dlg = document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open]");
+          const svg = dlg?.querySelector<SVGSVGElement>("svg.smap-svg");
+          return Boolean(dlg && svg && svg.viewBox.baseVal.width > 0);
+        });
+
+        const waitSettled = (startTop: number, expectMove: boolean) =>
+          page.evaluate(
+            ({ prevTop, wantMove }) =>
+              new Promise<{ moved: boolean; settled: boolean; top: number; windowY: number }>((resolve) => {
+                const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open]")!;
+                const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+                const t0 = performance.now();
+                let lastTop = canvas.scrollTop;
+                let lastWin = window.scrollY;
+                let sawMove = Math.abs(lastTop - prevTop) > 0.5;
+                let stable = 0;
+                let stableSince = t0;
+                const step = (now: number) => {
+                  const top = canvas.scrollTop;
+                  const win = window.scrollY;
+                  if (Math.abs(top - prevTop) > 0.5) sawMove = true;
+                  if (Math.abs(top - lastTop) < 0.5 && Math.abs(win - lastWin) < 0.5) {
+                    if (stable === 0) stableSince = now;
+                    stable += 1;
+                  } else {
+                    stable = 0;
+                    stableSince = now;
+                    lastTop = top;
+                    lastWin = win;
+                  }
+                  const moved = !wantMove || sawMove;
+                  if (moved && stable >= 4 && now - stableSince >= 80) {
+                    resolve({ moved: sawMove, settled: true, top, windowY: win });
+                  } else if (now - t0 >= 2000) {
+                    resolve({ moved: sawMove, settled: false, top, windowY: win });
+                  } else {
+                    requestAnimationFrame(step);
+                  }
+                };
+                requestAnimationFrame(step);
+              }),
+            { prevTop: startTop, wantMove: expectMove },
+          );
+
+        const swipe = async (x: number, y0: number, y1: number, startTop: number, expectMove: boolean) => {
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y0, id: 1 }] });
+          for (let i = 1; i <= 12; i++) {
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y0 + ((y1 - y0) * i) / 12, id: 1 }] });
+          }
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          return waitSettled(startTop, expectMove);
+        };
+
+        const measure = () =>
+          page.evaluate(() => {
+            const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open]")!;
+            const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+            const cr = canvas.getBoundingClientRect();
+            const br = dlg.querySelector<HTMLElement>(".smap-bar")!.getBoundingClientRect();
+            return {
+              cx: Math.round(cr.left + cr.width / 2),
+              cy: Math.round(cr.top + cr.height / 2),
+              barY: Math.round(br.top + br.height / 2),
+              rawTop: canvas.scrollTop,
+              top: Math.round(canvas.scrollTop),
+              max: Math.round(canvas.scrollHeight - canvas.clientHeight),
+              windowY: Math.round(window.scrollY),
+            };
+          });
+
+        const initial = await measure();
+        expect(initial.max).toBeGreaterThan(0);
+        expect(initial.windowY).toBe(300);
+
+        let cur = initial;
+        for (let i = 0; i < 6 && cur.top < cur.max - 1; i++) {
+          const settled = await swipe(cur.cx, cur.cy + 180, cur.cy - 220, cur.rawTop, true);
+          expect(settled.moved).toBe(true);
+          expect(settled.settled).toBe(true);
+          cur = await measure();
+        }
+        expect(cur.top).toBeGreaterThanOrEqual(cur.max - 1);
+        expect(cur.windowY).toBe(300);
+
+        const atBottom = await swipe(cur.cx, cur.cy + 180, cur.cy - 220, cur.rawTop, false);
+        expect(atBottom.settled).toBe(true);
+        const onBar = await swipe(cur.cx, cur.barY + 20, cur.barY - 20, cur.rawTop, false);
+        expect(onBar.settled).toBe(true);
+        const after = await measure();
+        expect(after.top).toBeGreaterThanOrEqual(after.max - 1);
+        expect(after.windowY).toBe(300);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "picking a story in expanded phone dialog syncs back to inline view and persists on reopen",
+    async () => {
+      const arch: ArchDoc = {
+        ...(shop as ArchDoc),
+        stories: [
+          ...((shop as ArchDoc).stories ?? []),
+          { id: "gift-wrap", label: "Gift wrap", title: "Wrap the order at checkout", steps: [{ from: "shopper", to: "web", say: "adds ribbon" }] },
+        ],
+        start: { story: "search-catches-up" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: "Map Selection Sync", blocks: [{ kind: "diagram", arch: d }] };
+        }, arch);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const readPanel = (sel: string) =>
+          page.evaluate((s) => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const el = root.querySelector<HTMLElement>(s)!;
+            return {
+              open: Boolean(root.querySelector("dialog.smap-dialog[open]")),
+              compact: el.classList.contains("compact"),
+              story: el.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null,
+              readout: el.querySelector<HTMLElement>(".smap-readout")!.innerText,
+              lit: Array.from(el.querySelectorAll<SVGGElement>(".overview .block:not(.dim)")).map((g) => g.dataset.block).sort(),
+            };
+          }, sel);
+
+        const before = await readPanel(".smap:not(.dialog)");
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap:not(.dialog) .smap-tools button[data-z="open"]')!.click());
+        expect(await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: "search-catches-up" })).toBe(true);
+        const opened = (await readPanel("dialog.smap-dialog[open] > .smap")).story;
+
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="gift-wrap"]')!.click());
+        expect(await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap", ".smap:not(.dialog)"], storyId: "gift-wrap" })).toBe(true);
+
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] [data-z="close"]')!.click());
+        expect(await waitMapStable(page, { rootSels: [".smap:not(.dialog)"], storyId: "gift-wrap", closed: true })).toBe(true);
+        const closed = await readPanel(".smap:not(.dialog)");
+
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap:not(.dialog) .smap-tools button[data-z="open"]')!.click());
+        expect(await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: "gift-wrap" })).toBe(true);
+        const reopened = await readPanel("dialog.smap-dialog[open] > .smap");
+
+        expect({ compact: before.compact, story: before.story }).toEqual({ compact: false, story: "search-catches-up" });
+        expect(opened).toBe("search-catches-up");
+        expect(closed.open).toBe(false);
+        expect(closed.story).toBe("gift-wrap");
+        expect(closed.readout).toContain("Wrap the order at checkout");
+        expect(closed.lit).toEqual(["shopper", "web"]);
+        expect(reopened.story).toBe("gift-wrap");
+        expect(reopened.readout).toContain("Wrap the order at checkout");
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "expanded phone dialog reveals offscreen destination and restores on reopen with or without start.story",
+    async () => {
+      const baseArch: ArchDoc = {
+        arch: 1,
+        name: "CeramicKilnHouse",
+        title: "How thrown bowls move to racks",
+        nodes: [
+          { id: "wheel", kind: "service", name: "Clay Wheel", role: "Throws wet stoneware", status: "planned" },
+          { id: "trimmer", kind: "service", name: "Trim Bench", role: "Carves foot rings cleanly", status: "planned" },
+          { id: "glaze", kind: "app", name: "Glaze Station", role: "Dips bisque ware in baths", status: "live" },
+          { id: "shelf", kind: "store", name: "Dry Shelf", role: "Holds green bowls overnight", status: "planned", medium: "pages" },
+          { id: "packer", kind: "worker", name: "Crate Crew", role: "Wraps finished bowls in straw", status: "planned" },
+          { id: "shopfront", kind: "app", name: "Studio Table", role: "Shows new bowls to visitors", status: "planned" },
+          { id: "storage", kind: "store", name: "Back Crate Rack", role: "Stores extra boxed stoneware", status: "live", medium: "pages" },
+        ],
+        edges: [
+          { from: "wheel", to: "trimmer", label: "set dry" },
+          { from: "trimmer", to: "glaze", label: "bisque" },
+          { from: "wheel", to: "shelf", label: "dry overnight" },
+          { from: "packer", to: "shelf", label: "pull", kind: "control" },
+          { from: "shopfront", to: "shelf", label: "check" },
+          { from: "shopfront", to: "storage", label: "stock" },
+        ],
+        stories: [
+          { id: "s-dry", label: "Dry on open shelf", tone: "ok", steps: [{ from: "wheel", to: "shelf", say: "Sets bowl flat" }, { from: "shopfront", to: "shelf", say: "Checks dry count" }] },
+          { id: "s-pack", label: "Pack crates for shop", steps: [{ from: "wheel", to: "shelf", say: "Sets greenware out" }, { from: "packer", to: "shelf", say: "Wraps dry bisque cups" }, { from: "shopfront", to: "storage", say: "Moves boxed sets" }] },
+          { id: "s-glaze", label: "Trim and dip in glaze", tone: "fail", steps: [{ from: "wheel", to: "trimmer", say: "Trims leather hard clay foot cleanly" }, { from: "trimmer", to: "glaze", say: "Dips warm bowl into cobalt glaze tub", mark: "risk" }] },
+          { id: "s-stock", label: "Check studio shelf stock", steps: [{ from: "wheel", to: "shelf", say: "Sets bowl flat" }, { from: "shopfront", to: "shelf", say: "Counts bowls on wooden rack" }] },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+      try {
+        const page = await context.newPage();
+        for (const withStart of [true, false]) {
+          const arch: ArchDoc = withStart ? { ...baseArch, start: { story: "s-dry" } } : baseArch;
+          const homeChip = withStart ? "s-dry" : "";
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => { (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: "Kiln House Workflow", blocks: [{ kind: "diagram", arch: d }] }; }, arch);
+          await page.waitForFunction(() => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready");
+          await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click());
+          await page.waitForFunction((chip) => {
+            const dlg = document.querySelector("cc-page")?.shadowRoot?.querySelector("dialog.smap-dialog[open]");
+            const svg = dlg?.querySelector<SVGSVGElement>("svg.smap-svg");
+            return Boolean(dlg?.querySelector(`.smap-chip[data-s="${chip}"][aria-pressed="true"]`) && svg && svg.viewBox.baseVal.width > 0);
+          }, homeChip);
+
+          const measure = async (wantStory: string) => {
+            const settled = await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: wantStory, still: true });
+            return page.evaluate((ok) => {
+              const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
+              const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+              const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = canvas.getBoundingClientRect();
+              const inFrame = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+              const box = (id: string) => svg.querySelector<SVGGElement>(`.overview .block[data-block="${id}"]`)!.getBoundingClientRect();
+              return {
+                settled: ok,
+                story: dlg.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null,
+                scrollTop: canvas.scrollTop,
+                titleInside: inFrame(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+                wheelInside: inFrame(box("wheel")),
+                trimmerInside: inFrame(box("trimmer")),
+                glazeInside: inFrame(box("glaze")),
+              };
+            }, settled);
+          };
+
+          const start = await measure(homeChip);
+          expect(start).toEqual({ settled: true, story: homeChip, scrollTop: 0, titleInside: true, wheelInside: true, trimmerInside: true, glazeInside: false });
+
+          await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-glaze"]')!.click());
+          const onGlaze = await measure("s-glaze");
+          expect(onGlaze.settled).toBe(true);
+          expect(onGlaze.story).toBe("s-glaze");
+          expect(onGlaze.scrollTop).toBeGreaterThan(0);
+          expect(onGlaze.trimmerInside).toBe(true);
+          expect(onGlaze.glazeInside).toBe(true);
+
+          await page.evaluate((chip) => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>(`dialog.smap-dialog[open] .smap-chip[data-s="${chip}"]`)!.click(), homeChip);
+          expect(await measure(homeChip)).toEqual(start);
+
+          await page.evaluate(() => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-glaze"]')!.click();
+            root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] [data-z="close"]')!.click();
+            root.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
+          });
+          const reopened = await measure("s-glaze");
+          expect(reopened.settled).toBe(true);
+          expect(reopened.story).toBe("s-glaze");
+          expect(reopened.scrollTop).toBeGreaterThan(0);
+          expect(reopened.trimmerInside).toBe(true);
+          expect(reopened.glazeInside).toBe(true);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "phone fan-out map keeps each story step label closer to its own arrow than sibling arrows",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "LoomMill",
+        title: "Three weft threads feed one loom",
+        nodes: [
+          { id: "loom", kind: "service", name: "Lm", role: "Draws dyed yarn from spools" },
+          { id: "shuttle", kind: "worker", name: "Shuttle", role: "Carries wool across" },
+          { id: "spool", kind: "worker", name: "Spool", role: "Holds bleached linen yarn" },
+          { id: "twine", kind: "worker", name: "Twine", role: "Spins thick border cord", status: "planned" },
+        ],
+        edges: [{ from: "loom", to: "twine" }, { from: "loom", to: "spool" }, { from: "loom", to: "shuttle" }],
+        stories: [{
+          id: "weave-a",
+          label: "Weave wide rug on oak frame",
+          title: "Passing wool, linen, and twine across the oak loom",
+          tone: "pending",
+          steps: [
+            { from: "loom", to: "twine", say: "Threads border twine into reed" },
+            { from: "loom", to: "shuttle", say: "Flies wool shuttle right" },
+            { from: "loom", to: "spool", say: "Feeds linen thread evenly" },
+          ],
+        }],
+        start: { story: "weave-a" },
+      };
+
+      for (const { vw, pad, wantW } of [{ vw: 390, pad: 41, wantW: 276 }, { vw: 326, pad: 16, wantW: 262 }]) {
+        const context = await browser.newContext({ viewport: { width: vw, height: 844 }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(({ d, pad }) => {
+            const main = document.querySelector("main")!;
+            main.style.padding = `12px ${pad}px`;
+            main.style.maxWidth = "none";
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+          }, { d: arch, pad });
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const scale = cr.width / svg.viewBox.baseVal.width;
+            const lines = new Map<number, Array<{ x: number; y: number }>>();
+            const labels = new Map<number, { x: number; y: number; w: number; h: number }>();
+            for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
+              const s = Number(g.dataset.step);
+              const texts = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)"));
+              if (texts.length) {
+                const bbs = texts.map((t) => t.getBBox());
+                const x = Math.min(...bbs.map((b) => b.x)), y = Math.min(...bbs.map((b) => b.y));
+                labels.set(s, { x, y, w: Math.max(...bbs.map((b) => b.x + b.width)) - x, h: Math.max(...bbs.map((b) => b.y + b.height)) - y });
+              } else {
+                const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
+                if (p) { const L = p.getTotalLength(); lines.set(s, Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100))); }
+              }
+            }
+            const dist = (b: { x: number; y: number; w: number; h: number }, pts: Array<{ x: number; y: number }>) =>
+              Math.min(...pts.map((pt) => Math.hypot(Math.max(b.x - pt.x, 0, pt.x - (b.x + b.w)), Math.max(b.y - pt.y, 0, pt.y - (b.y + b.h))))) * scale;
+            const proximity = [0, 1, 2].map((s) => ({
+              step: s + 1,
+              own: dist(labels.get(s)!, lines.get(s)!),
+              other: Math.min(...[0, 1, 2].filter((k) => k !== s).map((k) => dist(labels.get(s)!, lines.get(k)!))),
+            }));
+            const hits = [...lines.values()].flatMap((pts) =>
+              [...labels.entries()].filter(([, b]) => pts.some((pt) => pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h)).map(([s]) => s + 1),
+            );
+            const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)"))
+              .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).length;
+            return { canvasW: Math.round(cr.width), scale, proximity, hits, clippedX };
+          });
+          expect(res.canvasW).toBe(wantW);
+          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.hits).toEqual([]);
+          expect(res.clippedX).toBe(0);
+          for (const p of res.proximity) expect(p.own).toBeLessThan(p.other);
+        } finally {
+          await context.close();
+        }
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "desktop and phone story labels keep faded links as label obstacles",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "ApiaryHouse",
+        title: "Honey flow",
+        nodes: [
+          { id: "k", kind: "actor", name: "Alan", role: "Keeper" },
+          { id: "y", kind: "app", name: "Yd", role: "Hives" },
+          { id: "h", kind: "service", name: "Uncapper", role: "Slices" },
+          { id: "s", kind: "service", name: "Spinner", role: "Spins" },
+          { id: "p1", kind: "worker", name: "Filter", role: "Sifts" },
+          { id: "p2", kind: "worker", name: "Warmer", role: "Warms" },
+          { id: "v1", kind: "store", name: "Jar", role: "Glass", medium: "memory" },
+          { id: "v2", kind: "store", name: "Cask", role: "Barrel", medium: "bucket" },
+        ],
+        edges: [
+          { from: "k", to: "y" }, { from: "y", to: "h" }, { from: "h", to: "s" }, { from: "s", to: "p1" },
+          { from: "p1", to: "v1" }, { from: "p1", to: "v2" }, { from: "p2", to: "v1" }, { from: "p2", to: "v2" },
+          { from: "h", to: "v1" }, { from: "s", to: "v2" }, { from: "y", to: "s" }, { from: "h", to: "p1" },
+          { from: "h", to: "p2" }, { from: "s", to: "p2" },
+        ],
+        stories: [{
+          id: "harvest",
+          label: "Pour warm honey",
+          steps: [
+            { from: "p1", to: "v1", say: "Pours clear jar batch" },
+            { from: "p1", to: "v2", say: "Fills amber oak cask" },
+          ],
+        }],
+        start: { story: "harvest" },
+      };
+
+      const viewports = [
+        { width: 1280, height: 900, elWidth: "966px", padX: null as number | null, singleCol: false },
+        { width: 390, height: 844, elWidth: "", padX: 16 as number | null, singleCol: true },
+      ];
+      for (const vp of viewports) {
+        const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(({ d, elWidth, padX }) => {
+            const main = document.querySelector("main")!;
+            main.style.maxWidth = "none";
+            if (padX != null) main.style.padding = `12px ${padX}px`;
+            const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+            if (elWidth) el.style.width = elWidth;
+            el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+          }, { d: arch, elWidth: vp.elWidth, padX: vp.padX });
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+            const canvas = smap.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const blockCols = new Set(
+              Array.from(svg.querySelectorAll<SVGRectElement>(".overview .block rect.hit")).map((r) => Math.round(r.getBBox().x)),
+            ).size;
+            const faded = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link.dim"))
+              .map((g) => {
+                const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
+                if (!p) return [];
+                const L = p.getTotalLength();
+                return Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100));
+              })
+              .filter((pts) => pts.length > 0);
+            const hits: number[] = [];
+            let labelCount = 0;
+            for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
+              const texts = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)"));
+              if (!texts.length) continue;
+              labelCount += 1;
+              const bbs = texts.map((t) => t.getBBox());
+              const x0 = Math.min(...bbs.map((b) => b.x)), y0 = Math.min(...bbs.map((b) => b.y));
+              const x1 = Math.max(...bbs.map((b) => b.x + b.width)), y1 = Math.max(...bbs.map((b) => b.y + b.height));
+              if (faded.some((pts) => pts.some((pt) => pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1))) hits.push(Number(g.dataset.step) + 1);
+            }
+            return {
+              compact: smap.classList.contains("compact"),
+              canvasW: Math.round(canvas.getBoundingClientRect().width),
+              blockCols,
+              fadedCount: faded.length,
+              labelCount,
+              hits,
+            };
+          });
+          expect(res.compact).toBe(false);
+          if (vp.singleCol) {
+            expect(res.canvasW).toBe(326);
+            expect(res.blockCols).toBe(1);
+          } else {
+            expect(res.canvasW).toBeGreaterThanOrEqual(900);
+            expect(res.blockCols).toBeGreaterThan(1);
+          }
+          expect(res.fadedCount).toBe(arch.edges!.length - arch.stories![0]!.steps.length);
+          expect(res.labelCount).toBe(arch.stories![0]!.steps.length);
+          expect(res.hits).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "narrow 276px phone map does not cut a long unbroken node name or leave a blank band",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "KilnGauge",
+        title: "Long unbroken kiln thermostat label stays inside the 276px column",
+        nodes: [
+          { id: "gauge", kind: "service", name: "StonewareKilnThermometerUnit", role: "Reads upper chamber pyrometer every minute" },
+          { id: "vent", kind: "worker", name: "Damper", role: "Adjusts flue draw as heat climbs" },
+          { id: "shelf", kind: "store", medium: "disk", name: "Logbook", role: "Records hourly firing cone notes" },
+        ],
+        edges: [
+          { from: "gauge", to: "vent", label: "set draw" },
+          { from: "vent", to: "shelf", label: "log heat" },
+        ],
+        stories: [
+          {
+            id: "soak",
+            label: "Cone six soak",
+            tone: "ok",
+            steps: [
+              { from: "gauge", to: "vent", say: "Signals damper to close slightly" },
+              { from: "vent", to: "shelf", say: "Records steady cone six hold" },
+            ],
+          },
+        ],
+        start: { story: "soak" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: "Kiln Thermostat", blocks: [{ kind: "diagram", arch: d }] };
+        }, arch);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+          const smap = host.querySelector<HTMLElement>(".smap")!;
+          const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+          const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = canvas.getBoundingClientRect();
+          const inside = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+          const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+          const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text")).filter((t) => t.textContent?.trim());
+          const gaugeText = svg.querySelector<SVGTextElement>('.overview .block[data-block="gauge"] > text')!;
+          const contentRects = [svg.querySelector(".overview .thesis")!, ...blocks, ...texts].map((el) => el.getBoundingClientRect());
+          const maxBottom = Math.max(...contentRects.map((r) => r.bottom));
+          const smapHandle = (host.querySelector(".arch-map") as unknown as { smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> } })?.smap;
+          return {
+            canvasW: Math.round(cr.width),
+            cut: smap.classList.contains("cut"),
+            titleInside: inside(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
+            gaugeTextInside: inside(gaugeText.getBoundingClientRect()),
+            clippedBoxes: blocks.filter((g) => !inside(g.getBoundingClientRect())).length,
+            clippedX: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).map((t) => t.textContent?.trim() ?? ""),
+            bottomGap: Math.round(cr.bottom - maxBottom),
+            nameIssues: ((smapHandle ? await smapHandle.audit() : []) as Array<{ rule: string }>).filter((a) => a.rule === "name"),
+          };
+        });
+
+        expect(res.canvasW).toBe(276);
+        expect(res.cut).toBe(false);
+        expect(res.titleInside).toBe(true);
+        expect(res.gaugeTextInside).toBe(true);
+        expect(res.clippedBoxes).toBe(0);
+        expect(res.clippedX).toEqual([]);
+        expect(res.bottomGap).toBeLessThanOrEqual(48);
+        expect(res.nameIssues).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "first paint keeps title, bounds, and vertical spacing clean on 276px four-option and seven-option plus Whole maps",
+    async () => {
+      const fourOptionKiln: ArchDoc = {
+        arch: 1,
+        name: "KilnSchedule",
+        title: "Four stoneware firing schedules share one clay wheel and brick kiln",
+        nodes: [
+          { id: "wheel", kind: "actor", name: "Potter Wheel", role: "Throws bowls and mugs from wet stoneware" },
+          { id: "bench", kind: "service", name: "Drying Bench", role: "Rests damp ware until rims firm up" },
+          { id: "bisque", kind: "worker", name: "Bisque Rack", role: "Stacks dry ware for low first firing" },
+          { id: "glaze", kind: "service", name: "Glaze Bath", role: "Dips porous cups into ash or celadon glaze" },
+          { id: "kiln", kind: "store", medium: "disk", name: "Wood Kiln", role: "Fires stacked shelves up to cone ten", tag: "KILN" },
+          { id: "crate", kind: "store", medium: "bucket", name: "Show Crate", role: "Packs cooled bowls for weekend market" },
+        ],
+        edges: [
+          { from: "wheel", to: "bench", label: "set damp ware" },
+          { from: "bench", to: "bisque", label: "stack dry" },
+          { from: "bisque", to: "glaze", label: "dip cups" },
+          { from: "glaze", to: "kiln", label: "load shelves" },
+          { from: "kiln", to: "crate", label: "pack cooled" },
+        ],
+        stories: [
+          { id: "slow-bisque", label: "Slow bisque warm", tone: "ok", steps: [{ from: "wheel", to: "bench", say: "Sets thick platters to dry" }, { from: "bench", to: "bisque", say: "Stacks dry bowls on top" }, { from: "bisque", to: "kiln", say: "Warms kiln gently overnight" }] },
+          { id: "celadon-dip", label: "Celadon glaze run", tone: "pending", steps: [{ from: "bisque", to: "glaze", say: "Dips stoneware cups in pale green" }, { from: "glaze", to: "kiln", say: "Loads reduction shelves tightly" }, { from: "kiln", to: "crate", say: "Unpacks glossy bowls at dawn" }] },
+          { id: "ash-finish", label: "Wood ash firing", tone: "pending", steps: [{ from: "glaze", to: "kiln", say: "Dusts shoulders with pine ash" }, { from: "kiln", to: "crate", say: "Sorts toasted pieces by tone" }] },
+          { id: "rush-mug", label: "Fast market mugs", tone: "fail", steps: [{ from: "wheel", to: "bench", say: "Trims thin mugs early" }, { from: "glaze", to: "kiln", say: "Fires tall mugs on lower deck", mark: "risk" }] },
+        ],
+        start: { story: "slow-bisque" },
+      };
+
+      const sevenOptionGarden: ArchDoc = {
+        arch: 1,
+        name: "GardenPlots",
+        title: "Seven seasonal plot rotations share one compost shed and rainwater line",
+        nodes: [
+          { id: "shed", kind: "actor", name: "Tool Shed", role: "Stages trowels, seed packets, and twine" },
+          { id: "nursery", kind: "service", name: "Cold Frame", role: "Starts spring brassicas and sweet peas" },
+          { id: "compost", kind: "worker", name: "Compost Bay", role: "Sifts dark leaf mold onto empty beds" },
+          { id: "rain", kind: "store", medium: "bucket", name: "Rain Barrel", role: "Feeds gravity drip lines across beds" },
+          { id: "beds", kind: "store", medium: "pages", name: "Raised Beds", role: "Grows herbs, greens, roots, and beans" },
+        ],
+        edges: [
+          { from: "shed", to: "nursery", label: "sow trays" },
+          { from: "nursery", to: "beds", label: "plant out" },
+          { from: "compost", to: "beds", label: "top dress" },
+          { from: "rain", to: "beds", label: "drip feed" },
+        ],
+        stories: [
+          { id: "opt-peas", label: "Early snap peas", tone: "ok", steps: [{ from: "shed", to: "nursery", say: "Soaks pea seed before dawn" }, { from: "nursery", to: "beds", say: "Sets trellis rows in south bed" }] },
+          { id: "opt-greens", label: "Spring leaf greens", steps: [{ from: "compost", to: "beds", say: "Spreads fine compost over loam" }, { from: "rain", to: "beds", say: "Mists young lettuce daily" }] },
+          { id: "opt-herbs", label: "Perennial herb edge", steps: [{ from: "nursery", to: "beds", say: "Plants thyme along warm stone" }] },
+          { id: "opt-roots", label: "Deep root carrots", steps: [{ from: "compost", to: "beds", say: "Loosens sandy soil for roots" }, { from: "rain", to: "beds", say: "Keeps seedbed evenly damp" }] },
+          { id: "opt-beans", label: "Summer pole beans", steps: [{ from: "shed", to: "nursery", say: "Ties cedar poles into arches" }, { from: "nursery", to: "beds", say: "Trains green vines upward" }] },
+          { id: "opt-squash", label: "Autumn squash bed", steps: [{ from: "compost", to: "beds", say: "Mounds rich mulch in sunny plot" }, { from: "rain", to: "beds", say: "Waters deep under broad leaves" }] },
+          { id: "opt-cover", label: "Winter clover cover", steps: [{ from: "shed", to: "beds", say: "Broadcasts crimson clover seed" }, { from: "compost", to: "beds", say: "Tucks beds under dry straw" }] },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        const measureFirstPaint = async (arch: ArchDoc) => {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            const main = document.querySelector("main")!;
+            main.style.padding = "12px 41px";
+            main.style.maxWidth = "none";
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+          }, arch);
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          return page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+            const smap = host.querySelector<HTMLElement>(".smap")!;
+            const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
+            const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = canvas.getBoundingClientRect();
+            const vb = svg.viewBox.baseVal;
+            const inside = (r: DOMRect) =>
+              r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
+            const shown = (el: Element) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+              }
+              return true;
+            };
+            const thesis = svg.querySelector(".overview .thesis")!;
+            const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+            const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text")).filter((t) => t.textContent?.trim() && shown(t));
+            const bands = [thesis.getBoundingClientRect(), ...blocks.map((g) => g.getBoundingClientRect()), ...texts.map((t) => t.getBoundingClientRect())]
+              .filter((r) => r.height > 0)
+              .sort((a, b) => a.top - b.top);
+            let maxBandGap = 0;
+            let reach = bands[0]?.bottom ?? cr.top;
+            for (const b of bands.slice(1)) {
+              if (b.top > reach) maxBandGap = Math.max(maxBandGap, b.top - reach);
+              if (b.bottom > reach) reach = b.bottom;
+            }
+            const topGap = (bands[0]?.top ?? cr.top) - cr.top;
+            const bottomGap = cr.bottom - reach;
+            const chips = Array.from(smap.querySelectorAll<HTMLButtonElement>(".smap-chips .smap-chip"));
+            return {
+              canvasW: Math.round(cr.width),
+              canvasH: Math.round(cr.height),
+              scale: cr.width / vb.width,
+              cut: smap.classList.contains("cut"),
+              chipCount: chips.length,
+              activeChip: chips.find((c) => c.getAttribute("aria-pressed") === "true")?.dataset.s ?? null,
+              titleInside: inside(thesis.getBoundingClientRect()),
+              clippedBoxes: blocks.filter((g) => !inside(g.getBoundingClientRect())).length,
+              clippedX: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).map((t) => t.textContent?.trim() ?? ""),
+              clippedY: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.top < cr.top - 1 || r.bottom > cr.bottom + 1; }).map((t) => t.textContent?.trim() ?? ""),
+              topGap: Math.round(topGap),
+              bottomGap: Math.round(bottomGap),
+              maxBandGap: Math.round(maxBandGap),
+            };
+          });
+        };
+
+        const four = await measureFirstPaint(fourOptionKiln);
+        expect(four.canvasW).toBe(276);
+        expect(four.canvasH).toBeGreaterThanOrEqual(600);
+        expect(four.chipCount).toBe(5);
+        expect(four.activeChip).toBe("slow-bisque");
+        expect(four.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(four.cut).toBe(false);
+        expect(four.titleInside).toBe(true);
+        expect(four.clippedBoxes).toBe(0);
+        expect(four.clippedX).toEqual([]);
+        expect(four.clippedY).toEqual([]);
+        expect(four.topGap).toBeLessThanOrEqual(48);
+        expect(four.bottomGap).toBeLessThanOrEqual(48);
+        expect(four.maxBandGap).toBeLessThanOrEqual(260);
+
+        const sevenWhole = await measureFirstPaint(sevenOptionGarden);
+        expect(sevenWhole.canvasW).toBe(276);
+        expect(sevenWhole.canvasH).toBeGreaterThanOrEqual(600);
+        expect(sevenWhole.chipCount).toBe(8);
+        expect(sevenWhole.activeChip).toBe("");
+        expect(sevenWhole.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(sevenWhole.cut).toBe(false);
+        expect(sevenWhole.titleInside).toBe(true);
+        expect(sevenWhole.clippedBoxes).toBe(0);
+        expect(sevenWhole.clippedX).toEqual([]);
+        expect(sevenWhole.clippedY).toEqual([]);
+        expect(sevenWhole.topGap).toBeLessThanOrEqual(48);
+        expect(sevenWhole.bottomGap).toBeLessThanOrEqual(48);
+        expect(sevenWhole.maxBandGap).toBeLessThanOrEqual(260);
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "desktop multi-story first arrows and 276px phone return rails keep step labels attached",
+    async () => {
+      const desktopSeven: ArchDoc = {
+        arch: 1,
+        name: "CiderPress",
+        title: "Seven orchard press runs share one wash hopper",
+        nodes: [
+          { id: "hop", kind: "actor", name: "Wash Hopper", role: "Rinses orchard apples" },
+          { id: "mill", kind: "service", name: "Scratter Mill", role: "Grinds fruit to pomace" },
+          { id: "press", kind: "worker", name: "Rack Press", role: "Squeezes sweet juice" },
+          { id: "v1", kind: "store", medium: "bucket", name: "Vat One", role: "Dry heritage blend" },
+          { id: "v2", kind: "store", medium: "bucket", name: "Vat Two", role: "Crisp russet batch" },
+          { id: "v3", kind: "store", medium: "bucket", name: "Vat Three", role: "Oak barrel reserve" },
+          { id: "v4", kind: "store", medium: "bucket", name: "Vat Four", role: "Spiced autumn cask" },
+          { id: "v5", kind: "store", medium: "bucket", name: "Vat Five", role: "Late frost blend" },
+          { id: "v6", kind: "store", medium: "bucket", name: "Vat Six", role: "Cellar trial jug" },
+          { id: "v7", kind: "store", medium: "bucket", name: "Vat Seven", role: "Vinegar mother cask" },
+        ],
+        edges: [
+          { from: "hop", to: "mill", label: "rinse" },
+          { from: "mill", to: "press", label: "grind" },
+          { from: "press", to: "v1", label: "vat 1" },
+          { from: "press", to: "v2", label: "vat 2" },
+          { from: "press", to: "v3", label: "vat 3" },
+          { from: "press", to: "v4", label: "vat 4" },
+          { from: "press", to: "v5", label: "vat 5" },
+          { from: "press", to: "v6", label: "vat 6" },
+          { from: "press", to: "v7", label: "vat 7" },
+          { from: "hop", to: "v1", label: "run 1" },
+          { from: "hop", to: "v2", label: "run 2" },
+          { from: "hop", to: "v3", label: "run 3" },
+          { from: "hop", to: "v4", label: "run 4" },
+          { from: "hop", to: "v5", label: "run 5" },
+          { from: "hop", to: "v6", label: "run 6" },
+          { from: "hop", to: "v7", label: "run 7" },
+        ],
+        stories: [
+          { id: "r1", label: "Run 1", steps: [{ from: "hop", to: "v1", say: "Routes run one to vat one" }, { from: "press", to: "v1", say: "Presses vat one" }] },
+          { id: "r2", label: "Run 2", steps: [{ from: "hop", to: "v2", say: "Routes run two to vat two" }, { from: "press", to: "v2", say: "Presses vat two" }] },
+          { id: "r3", label: "Run 3", steps: [{ from: "hop", to: "v3", say: "Routes run three to vat three" }, { from: "press", to: "v3", say: "Presses vat three" }] },
+          { id: "r4", label: "Run 4", steps: [{ from: "hop", to: "v4", say: "Routes run four to vat four" }, { from: "press", to: "v4", say: "Presses vat four" }] },
+          { id: "r5", label: "Run 5", steps: [{ from: "hop", to: "v5", say: "Routes run five to vat five" }, { from: "press", to: "v5", say: "Presses vat five" }] },
+          { id: "r6", label: "Run 6", steps: [{ from: "hop", to: "v6", say: "Routes run six to vat six" }, { from: "press", to: "v6", say: "Presses vat six" }] },
+          { id: "r7", label: "Run 7", steps: [{ from: "hop", to: "v7", say: "Routes run seven to vat seven" }, { from: "press", to: "v7", say: "Presses vat seven" }] },
+        ],
+        start: { story: "r1" },
+      };
+
+      const phoneReturn: ArchDoc = {
+        arch: 1,
+        name: "ParcelRoom",
+        title: "Parcel station return rail above lower storage tiers",
+        nodes: [
+          { id: "b1", kind: "actor", name: "Intake Desk", role: "Logs incoming parcels" },
+          { id: "b2", kind: "service", name: "Weigh Belt", role: "Checks box weight" },
+          { id: "b3", kind: "worker", name: "Stamp Press", role: "Prints route tag" },
+          { id: "b4", kind: "service", name: "Sort Gate", role: "Routes to dock bay" },
+          { id: "b5", kind: "store", medium: "disk", name: "North Bay", role: "Holds local vans" },
+          { id: "b6", kind: "store", medium: "disk", name: "South Bay", role: "Holds night freight" },
+          { id: "b7", kind: "store", medium: "bucket", name: "Archive Bin", role: "Stores manifest slips" },
+        ],
+        edges: [
+          { from: "b1", to: "b2", label: "log" },
+          { from: "b2", to: "b3", label: "weigh" },
+          { from: "b3", to: "b4", label: "stamp" },
+          { from: "b4", to: "b5", label: "north" },
+          { from: "b5", to: "b6", label: "south" },
+          { from: "b6", to: "b7", label: "archive" },
+          { from: "b4", to: "b1", label: "return slip" },
+          { from: "b5", to: "b1", label: "north slip" },
+        ],
+        stories: [{
+          id: "ret",
+          label: "Return slip to desk",
+          tone: "ok",
+          steps: [
+            { from: "b1", to: "b2", say: "Logs intake ticket at counter" },
+            { from: "b2", to: "b3", say: "Weighs parcel on roller belt" },
+            { from: "b3", to: "b4", say: "Stamps route tag onto crate" },
+            { from: "b4", to: "b1", say: "Sends receipt slip back to intake desk" },
+          ],
+        }],
+        start: { story: "ret" },
+      };
+
+      const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await desktopCtx.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.maxWidth = "none";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "860px";
+          el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, desktopSeven);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        for (const sid of ["r4", "r6", "r7"]) {
+          await page.evaluate((s) => {
+            const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+            smap.classList.add("still");
+            smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${s}"]`)!.click();
+          }, sid);
+          const distPx = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const scale = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+            const g0a = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="0"]')).find((g) => !g.querySelector("text"))!;
+            const g0l = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="0"]')).find((g) => g.querySelector("text"))!;
+            const p = Array.from(g0a.querySelectorAll<SVGPathElement>("path")).find((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15)!;
+            const L = p.getTotalLength();
+            const pts = Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100));
+            const b = g0l.getBBox();
+            return Math.min(...pts.map((pt) => Math.hypot(Math.max(b.x - pt.x, 0, pt.x - (b.x + b.width)), Math.max(b.y - pt.y, 0, pt.y - (b.y + b.height))))) * scale;
+          });
+          expect(distPx).toBeLessThanOrEqual(16);
+        }
+      } finally {
+        await desktopCtx.close();
+      }
+
+      const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await phoneCtx.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, phoneReturn);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+          const scale = cr.width / svg.viewBox.baseVal.width;
+          const b1 = svg.querySelector<SVGGElement>('.overview .block[data-block="b1"] rect.paper, .overview .block[data-block="b1"] .paper')!.getBBox();
+          const g4a = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="3"]')).find((g) => !g.querySelector("text"))!;
+          const g4l = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="3"]')).find((g) => g.querySelector("text"))!;
+          const p = Array.from(g4a.querySelectorAll<SVGPathElement>("path")).find((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15)!;
+          const L = p.getTotalLength();
+          const pts = Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100));
+          const b = g4l.getBBox();
+          const distPx = Math.min(...pts.map((pt) => Math.hypot(Math.max(b.x - pt.x, 0, pt.x - (b.x + b.width)), Math.max(b.y - pt.y, 0, pt.y - (b.y + b.height))))) * scale;
+          const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text"))
+            .filter((t) => !t.classList.contains("t-paper"))
+            .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).length;
+          return { canvasW: Math.round(cr.width), scale, distPx, hasLead: Boolean(g4l.querySelector(".lead")), belowFirstTop: b.y >= b1.y, clippedX };
+        });
+        expect(res.canvasW).toBe(276);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.distPx).toBeLessThanOrEqual(16);
+        expect(res.hasLead).toBe(false);
+        expect(res.belowFirstTop).toBe(true);
+        expect(res.clippedX).toBe(0);
+      } finally {
+        await phoneCtx.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "desktop six-node story 2 keeps option step labels near their routes without crossing other routes",
+    async () => {
+      const tideMill: ArchDoc = {
+        arch: 1,
+        name: "TideMill",
+        title: "Six tide-mill stations turn coastal sluices into dry salt",
+        nodes: [
+          { id: "a", kind: "worker", name: "Sluice Valve", role: "Opens tidal timber gates on rising water" },
+          { id: "b", kind: "worker", name: "Intake Channel", role: "Routes incoming seawater to boiling basins" },
+          { id: "c", kind: "worker", name: "Brine Evaporator", role: "Warms shallow brine pans over cedar fires" },
+          { id: "d", kind: "worker", name: "Salt Rake Grinder", role: "Scrapes coarse flakes off warm iron" },
+          { id: "e", kind: "worker", name: "Drying Spinner", role: "Tumbles damp sea crystals in willow baskets" },
+          { id: "f", kind: "doc", status: "planned", name: "Coastal Yield Ledger", role: "Logs daily barrel yield and clarity" },
+        ],
+        edges: [
+          { from: "b", to: "a" },
+          { from: "b", to: "c" },
+          { from: "b", to: "d" },
+          { from: "a", to: "e" },
+          { from: "c", to: "e" },
+          { from: "d", to: "e", kind: "copy" },
+          { from: "e", to: "f" },
+        ],
+        stories: [
+          {
+            id: "s1",
+            label: "Spring",
+            steps: [
+              { from: "b", to: "a", say: "Opens outer pine sluice boards" },
+              { from: "b", to: "c", say: "Fills shallow boiler trays slow" },
+              { from: "b", to: "d", say: "Holds rake bench clear of wet", mark: "stop" },
+              { from: "a", to: "e", say: "Drains clear brine to spin" },
+              { from: "c", to: "e", say: "Scoops warm dry crystals" },
+              { from: "e", to: "f", say: "Marks dry weight in book" },
+            ],
+          },
+          {
+            id: "s2",
+            label: "Flood tide",
+            steps: [
+              { from: "b", to: "a", say: "Wide bay" },
+              { from: "b", to: "c", say: "Fills twin cedar boils" },
+              { from: "b", to: "d", say: "Warms iron hearth before raking" },
+              { from: "c", to: "e", say: "Pours dense salt baskets" },
+              { from: "d", to: "e", say: "Copies flakes" },
+              { from: "e", to: "f", say: "Writes evening tallies" },
+            ],
+          },
+          {
+            id: "s3",
+            label: "Winter storm bypass",
+            steps: [
+              { from: "b", to: "a", say: "Shuts tidal gate fast", mark: "stop" },
+              { from: "e", to: "f", say: "Logs storm halt note", mark: "stop" },
+            ],
+          },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.maxWidth = "none";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "966px";
+          el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, tideMill);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        await page.evaluate(() => {
+          const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+          smap.classList.add("still");
+          smap.querySelector<HTMLButtonElement>('.smap-chip[data-s="s2"]')!.click();
+        });
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+          const scale = cr.width / svg.viewBox.baseVal.width;
+          const sample = (p: SVGPathElement) => {
+            const L = p.getTotalLength();
+            return Array.from({ length: 101 }, (_, i) => {
+              const q = p.getPointAtLength((L * i) / 100);
+              return [q.x, q.y] as [number, number];
+            });
+          };
+          const ccw = (a: [number, number], b: [number, number], c: [number, number]) =>
+            (c[1] - a[1]) * (b[0] - a[0]) - (b[1] - a[1]) * (c[0] - a[0]);
+          const crosses = (a: [number, number], b: [number, number], poly: [number, number][]) => {
+            for (let i = 0; i < poly.length - 1; i++) {
+              const c = poly[i]!;
+              const d = poly[i + 1]!;
+              const d1 = ccw(a, b, c), d2 = ccw(a, b, d), d3 = ccw(c, d, a), d4 = ccw(c, d, b);
+              if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+            }
+            return false;
+          };
+          const stepGroups = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step"));
+          const arrows = new Map<number, [number, number][]>();
+          for (const g of stepGroups) {
+            if (g.querySelector("text")) continue;
+            const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find(
+              (q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15,
+            );
+            if (p) arrows.set(Number(g.dataset.step), sample(p));
+          }
+          const links = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link"))
+            .map((g) => Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15))
+            .filter((p): p is SVGPathElement => Boolean(p))
+            .map(sample);
+          let maxSep = 0;
+          let leaderCrossings = 0;
+          let labelCount = 0;
+          let clipped = 0;
+          for (const g of stepGroups) {
+            const texts = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)"));
+            if (!texts.length) continue;
+            labelCount += 1;
+            const idx = Number(g.dataset.step);
+            const bbs = texts.map((t) => t.getBBox());
+            const x0 = Math.min(...bbs.map((q) => q.x)), y0 = Math.min(...bbs.map((q) => q.y));
+            const x1 = Math.max(...bbs.map((q) => q.x + q.width)), y1 = Math.max(...bbs.map((q) => q.y + q.height));
+            const own = arrows.get(idx) || [];
+            const distPx = Math.min(...own.map(([x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)))) * scale;
+            maxSep = Math.max(maxSep, distPx);
+            if (texts.some((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1 || r.top < cr.top - 1 || r.bottom > cr.bottom + 1; })) clipped += 1;
+            const lead = g.querySelector<SVGPathElement>(".lead path");
+            if (lead) {
+              const L = lead.getTotalLength();
+              const p0 = lead.getPointAtLength(0);
+              const p1 = lead.getPointAtLength(L);
+              const a: [number, number] = [p0.x, p0.y];
+              const b: [number, number] = [p1.x, p1.y];
+              for (const [k, pts] of arrows) if (k !== idx && crosses(a, b, pts)) leaderCrossings += 1;
+              for (const pts of links) if (crosses(a, b, pts)) leaderCrossings += 1;
+            }
+          }
+          return { scale, labelCount, maxSep, leaderCrossings, clipped };
+        });
+
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.labelCount).toBe(6);
+        expect(res.clipped).toBe(0);
+        expect(res.leaderCrossings).toBe(0);
+        expect(res.maxSep).toBeLessThanOrEqual(80);
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "narrow 212px phone copy rail keeps ordinary step words intact beside their line",
+    async () => {
+      const bakery: ArchDoc = {
+        arch: 1,
+        name: "BakeryLine",
+        title: "Seven bakery stations move dough from bench to bin",
+        groups: [{ id: "prep", kind: "machine", label: "Prep room" }],
+        nodes: [
+          { id: "n1", kind: "actor", name: "Head Baker", role: "Starts the morning dough run" },
+          { id: "n2", kind: "worker", group: "prep", name: "Flour Mixer", role: "Blends water and grain" },
+          { id: "n3", kind: "worker", group: "prep", name: "Dough Bench", role: "Shapes each risen batch" },
+          { id: "n4", kind: "store", medium: "disk", group: "prep", name: "Proofing Rack", role: "Holds shaped loaves warm" },
+          { id: "n5", kind: "worker", name: "Deck Oven", role: "Bakes crust to golden" },
+          { id: "n6", kind: "doc", name: "Bake Sheet", role: "Records oven batch logs" },
+          { id: "n7", kind: "store", medium: "bucket", name: "Bread Bin", role: "Holds cooled loaves" },
+        ],
+        edges: [
+          { from: "n1", to: "n2" },
+          { from: "n2", to: "n3" },
+          { from: "n3", to: "n4" },
+          { from: "n1", to: "n4", kind: "copy" },
+          { from: "n4", to: "n5" },
+          { from: "n5", to: "n6" },
+          { from: "n6", to: "n7" },
+        ],
+        notes: [
+          { on: "n1", text: "Starts early before dawn" },
+          { on: "n5", text: "Holds steady deck heat" },
+        ],
+        stories: [{
+          id: "bake",
+          label: "Morning bake",
+          tone: "ok",
+          steps: [
+            { from: "n1", to: "n2", say: "Weighs flour for morning batch" },
+            { from: "n2", to: "n3", say: "Kneads dough on bench" },
+            { from: "n3", to: "n4", say: "Loads trays into rack" },
+            { from: "n1", to: "n4", say: "Collects, checks every loaf" },
+          ],
+        }],
+        start: { story: "bake" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 326, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const main = document.querySelector("main")!;
+          main.style.padding = "12px 41px";
+          main.style.maxWidth = "none";
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, bakery);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+          const scale = cr.width / svg.viewBox.baseVal.width;
+          const g4a = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="3"]')).find((g) => !g.querySelector("text"))!;
+          const g4l = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="3"]')).find((g) => g.querySelector("text"))!;
+          const textEl = g4l.querySelector<SVGTextElement>("text:not(.t-paper)")!;
+          const tb = textEl.getBBox();
+          const db = g4l.querySelector<SVGCircleElement>("circle.disc")!.getBBox();
+          const own = Array.from(g4a.querySelectorAll<SVGPathElement>("path")).find((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15)!;
+          const L = own.getTotalLength();
+          const pts = Array.from({ length: 101 }, (_, i) => own.getPointAtLength((L * i) / 100));
+          const distPx = Math.min(...pts.map((pt) => Math.hypot(Math.max(tb.x - pt.x, 0, pt.x - (tb.x + tb.width)), Math.max(tb.y - pt.y, 0, pt.y - (tb.y + tb.height))))) * scale;
+          const allPaths = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path")).filter((q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
+          const crossesLine = allPaths.some((q) => {
+            const len = q.getTotalLength();
+            for (let i = 0; i <= 100; i++) {
+              const pt = q.getPointAtLength((len * i) / 100);
+              if (pt.x > tb.x && pt.x < tb.x + tb.width && pt.y > tb.y && pt.y < tb.y + tb.height) return true;
+            }
+            return false;
+          });
+          const clippedX = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text"))
+            .filter((t) => !t.classList.contains("t-paper"))
+            .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).length;
+          return {
+            canvasW: Math.round(cr.width),
+            scale,
+            distPx,
+            hasLead: Boolean(g4l.querySelector(".lead")),
+            clippedX,
+            crossesLine,
+            discClear: db.y + db.height < tb.y,
+            lines: Array.from(textEl.querySelectorAll("tspan")).map((t) => t.textContent ?? ""),
+          };
+        });
+        expect(res.canvasW).toBe(212);
+        expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+        expect(res.distPx).toBeGreaterThanOrEqual(4);
+        expect(res.distPx).toBeLessThanOrEqual(16);
+        expect(res.hasLead).toBe(false);
+        expect(res.clippedX).toBe(0);
+        expect(res.crossesLine).toBe(false);
+        expect(res.discClear).toBe(true);
+        expect(res.lines.join(" ")).toBe("Collects, checks every loaf");
+        expect(res.lines.some((ln) => ln.includes("Collects,"))).toBe(true);
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "phone inline story 1 keeps solid and dashed routes clear of parallel boxes at 390px",
+    async () => {
+      const loomYard: ArchDoc = {
+        arch: 1,
+        name: "LoomYard",
+        title: "How woven linen bolts travel from dye vat to wharf",
+        nodes: [
+          { id: "n0", kind: "artifact", name: "Linen Parcel", role: "Folded cloth sample bundle" },
+          { id: "n1", kind: "worker", name: "Spool Wind Feeder", role: "Twists combed flax onto reels" },
+          { id: "n2", kind: "store", medium: "disk", name: "Cool Yarn Cellar Bay", role: "Keeps damp bobbins supple" },
+          { id: "n3", kind: "worker", name: "Shuttle Loom", role: "Weaves warp threads across reeds" },
+          { id: "n4", kind: "store", medium: "disk", name: "Dry Cedar Bolt Rack Bin", role: "Stacks finished cloth rolls" },
+          { id: "n5", kind: "external", name: "Canal Freight Office", role: "Books skiffs for town wool" },
+          { id: "n6", kind: "actor", name: "Wharf Steward", role: "Checks woven bolts before loading cart" },
+        ],
+        edges: [
+          { from: "n0", to: "n6", label: "shows cloth sample" },
+          { from: "n6", to: "n5", label: "files weekly ferry loads sheet" },
+          { from: "n3", to: "n1", label: "asks fresh bobbins" },
+          { from: "n1", to: "n2", label: "packs wound spools" },
+          { from: "n3", to: "n2", label: "pulls damp yarn spools" },
+          { from: "n3", to: "n4", label: "sends rolled bolts out" },
+          { from: "n3", to: "n5", label: "sends ready crate count sheet" },
+          { from: "n5", to: "n3", label: "returns skiff dock receipt" },
+          { from: "n3", to: "n6", label: "sends finished cloth slip" },
+          { from: "n6", to: "n3", label: "marks loom batch done" },
+        ],
+        stories: [
+          {
+            id: "s1",
+            label: "Full seasonal weaving",
+            tone: "ok",
+            steps: [
+              { from: "n0", to: "n6", say: "Brings cloth swatches" },
+              { from: "n6", to: "n5", say: "Books river ferry loads spaces" },
+              { from: "n3", to: "n1", say: "Requests fresh combed flax bobbins" },
+              { from: "n1", to: "n2", say: "Loads full wound yarn reels" },
+              { from: "n3", to: "n2", say: "Draws damp warp spools" },
+              { from: "n3", to: "n4", say: "Stacks woven bolts onto racks" },
+              { from: "n3", to: "n5", say: "Sends packed cloth box tally" },
+              { from: "n5", to: "n3", say: "Returns stamped wharf slip" },
+            ],
+          },
+          {
+            id: "s2",
+            label: "Quick summer bolt rush",
+            steps: [
+              { from: "n0", to: "n6", say: "Brings cloth swatches" },
+              { from: "n6", to: "n5", say: "Books river ferry loads spaces" },
+              { from: "n3", to: "n2", say: "Draws ready damp warp spools" },
+              { from: "n3", to: "n5", say: "Sends packed linen crate tallies" },
+              { from: "n3", to: "n6", say: "Shows woven cloth bundle" },
+              { from: "n6", to: "n3", say: "Approves loom run for loading" },
+            ],
+          },
+          {
+            id: "s3",
+            label: "Dock log",
+            steps: [{ from: "n6", to: "n5", say: "Confirms evening skiff departure" }],
+          },
+        ],
+        start: { story: "s1" },
+      };
+
+      const variants: Array<{ arch: ArchDoc; expectDashed: boolean }> = [
+        { arch: loomYard, expectDashed: false },
+        {
+          arch: {
+            ...loomYard,
+            edges: loomYard.edges!.map((e, i) => (i === 0 ? { ...e, kind: "async" } : e)),
+          },
+          expectDashed: true,
+        },
+      ];
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        for (const variant of variants) {
+          for (const padX of [41, 33]) {
+            const page = await context.newPage();
+            await page.goto(server.url, { waitUntil: "load" });
+            await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+            await page.evaluate(
+              ({ d, px }) => {
+                const main = document.querySelector("main")!;
+                main.style.padding = `12px ${px}px`;
+                main.style.maxWidth = "none";
+                (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = {
+                  title: d.title,
+                  blocks: [{ kind: "diagram", arch: d }],
+                };
+              },
+              { d: variant.arch, px: padX },
+            );
+            await page.waitForFunction(
+              () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+            );
+            const res = await page.evaluate(async () => {
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+              const scale = cr.width / svg.viewBox.baseVal.width;
+              const boxes = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((g) => {
+                const h = g.querySelector<SVGRectElement>("rect.hit")!.getBBox();
+                return { x: h.x + 8, y: h.y + 8, w: h.width - 16, h: h.height - 16 };
+              });
+              const candidates: Array<{ path: SVGPathElement; isLead: boolean }> = [];
+              for (const g of svg.querySelectorAll<SVGGElement>(".overview .link.lit")) {
+                const shaft = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none");
+                if (shaft) candidates.push({ path: shaft, isLead: false });
+              }
+              for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
+                if (g.querySelector("text")) continue;
+                const shaft = Array.from(g.querySelectorAll<SVGPathElement>("path")).find(
+                  (q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none",
+                );
+                if (shaft) candidates.push({ path: shaft, isLead: false });
+              }
+              for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step .lead path")) {
+                if (getComputedStyle(p).stroke !== "none") candidates.push({ path: p, isLead: true });
+              }
+              let solidMinClearancePx = Infinity;
+              let solidClearanceSamples = 0;
+              let solidParallelSamples = 0;
+              let dashedMinClearancePx = Infinity;
+              let dashedClearanceSamples = 0;
+              let dashedParallelSamples = 0;
+              for (const { path: p, isLead } of candidates) {
+                const dash = p.getAttribute("stroke-dasharray") ?? getComputedStyle(p).strokeDasharray;
+                const isDashed = Boolean(dash && dash !== "none");
+                const L = p.getTotalLength();
+                if (L < (isLead ? 1 : 15)) continue;
+                const trim = isLead ? 0 : Math.min(14, L * 0.2);
+                const n = Math.max(40, Math.ceil(L / 4));
+                for (let i = 0; i <= n; i++) {
+                  const s = (L * i) / n;
+                  if (s < trim || s > L - trim) continue;
+                  const pt = p.getPointAtLength(s);
+                  let matchedSpan = false;
+                  let nearestPx = Infinity;
+                  for (const b of boxes) {
+                    const dx = Math.max(b.x - pt.x, 0, pt.x - (b.x + b.w));
+                    const dy = Math.max(b.y - pt.y, 0, pt.y - (b.y + b.h));
+                    const distPx = Math.hypot(dx, dy) * scale;
+                    if (distPx < nearestPx) nearestPx = distPx;
+                    const inY = pt.y >= b.y && pt.y <= b.y + b.h;
+                    const inX = pt.x >= b.x && pt.x <= b.x + b.w;
+                    if (inY || inX) {
+                      matchedSpan = true;
+                      if (isDashed) {
+                        dashedClearanceSamples += 1;
+                        if (inY) dashedParallelSamples += 1;
+                        dashedMinClearancePx = Math.min(dashedMinClearancePx, distPx);
+                      } else {
+                        solidClearanceSamples += 1;
+                        if (inY) solidParallelSamples += 1;
+                        solidMinClearancePx = Math.min(solidMinClearancePx, distPx);
+                      }
+                    }
+                  }
+                  if (isLead && !matchedSpan && nearestPx < Infinity) {
+                    dashedClearanceSamples += 1;
+                    dashedMinClearancePx = Math.min(dashedMinClearancePx, nearestPx);
+                  }
+                }
+              }
+              const solidRoutes = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path"))
+                .filter(
+                  (p) =>
+                    !p.closest(".hl") &&
+                    !p.closest(".lead") &&
+                    !p.getAttribute("stroke-dasharray") &&
+                    getComputedStyle(p).stroke !== "none" &&
+                    p.getTotalLength() >= 15,
+                )
+                .map((p) => {
+                  const len = p.getTotalLength();
+                  const m = Math.max(40, Math.ceil(len / 4));
+                  return {
+                    step: p.closest<SVGGElement>(".step")!.dataset.step,
+                    pts: Array.from({ length: m + 1 }, (_, i) => p.getPointAtLength((len * i) / m)),
+                  };
+                });
+              const ptToSeg = (x: number, y: number, a: DOMPoint, b: DOMPoint) => {
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                const l2 = dx * dx + dy * dy;
+                const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
+                return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
+              };
+              let maxParallelPx = 0;
+              for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step .lead path")) {
+                if (getComputedStyle(p).stroke === "none" || !p.getAttribute("stroke-dasharray")) continue;
+                const L = p.getTotalLength();
+                if (L < 15) continue;
+                const ownStep = p.closest<SVGGElement>(".step")!.dataset.step;
+                const n = Math.max(40, Math.ceil(L / 2));
+                const dsPx = (L / n) * scale;
+                const samples = Array.from({ length: n }, (_, i) => p.getPointAtLength((L * (i + 0.5)) / n));
+                for (const rt of solidRoutes) {
+                  if (rt.step === ownStep) continue;
+                  let nearPx = 0;
+                  for (const pt of samples) {
+                    let minD = Infinity;
+                    for (let j = 0; j < rt.pts.length - 1; j++) {
+                      const d = ptToSeg(pt.x, pt.y, rt.pts[j]!, rt.pts[j + 1]!);
+                      if (d < minD) minD = d;
+                    }
+                    if (minD * scale <= 8) nearPx += dsPx;
+                  }
+                  if (nearPx > maxParallelPx) maxParallelPx = nearPx;
+                }
+              }
+              const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".pathlayer text")).filter(
+                (t) => !t.classList.contains("t-paper"),
+              );
+              const clippedX = texts.filter((t) => {
+                const r = t.getBoundingClientRect();
+                return r.left < cr.left - 1 || r.right > cr.right + 1;
+              }).length;
+              return {
+                scale,
+                labelCount: texts.length,
+                clippedX,
+                solidClearanceSamples,
+                solidParallelSamples,
+                solidMinClearancePx,
+                dashedClearanceSamples,
+                dashedParallelSamples,
+                dashedMinClearancePx,
+                maxParallelPx,
+              };
+            });
+            expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+            expect(res.labelCount).toBe(8);
+            expect(res.clippedX).toBe(0);
+            expect(res.solidClearanceSamples).toBeGreaterThan(0);
+            expect(res.solidParallelSamples).toBeGreaterThan(0);
+            expect(res.solidMinClearancePx).toBeGreaterThanOrEqual(9.7);
+            if (variant.expectDashed) {
+              expect(res.dashedClearanceSamples).toBeGreaterThan(0);
+              expect(res.dashedParallelSamples).toBeGreaterThan(0);
+              expect(res.dashedMinClearancePx).toBeGreaterThanOrEqual(9.7);
+            } else if (res.dashedClearanceSamples > 0) {
+              expect(res.dashedMinClearancePx).toBeGreaterThanOrEqual(9.7);
+            }
+            expect(res.maxParallelPx).toBeLessThanOrEqual(32);
+            await page.close();
+          }
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "desktop seven-story six-node map keeps step labels beside their own route without crossing another route",
+    async () => {
+      const seedShed: ArchDoc = {
+        arch: 1,
+        name: "SeedShed",
+        title: "Six botanical stations dry harvested pods into sealed glass jars",
+        nodes: [
+          { id: "a", kind: "actor", name: "Growers", role: "Harvests ripe seed pods" },
+          { id: "b", kind: "service", name: "H3", role: "Guides daily drying runs" },
+          { id: "c", kind: "actor", name: "Seed Curator", role: "Inspects sealed seed jars" },
+          { id: "d", kind: "worker", name: "Sievers", role: "Separates chaff from pods" },
+          { id: "e", kind: "worker", name: "Dryer", role: "Warms trays with mild air" },
+          { id: "f", kind: "worker", name: "Vault", role: "Stores labeled glass jars" },
+        ],
+        edges: [
+          { from: "a", to: "e" },
+          { from: "a", to: "f" },
+          { from: "c", to: "e" },
+          { from: "c", to: "f" },
+          { from: "b", to: "f" },
+          { from: "b", to: "e" },
+          { from: "b", to: "d" },
+        ],
+        stories: [
+          {
+            id: "s1",
+            label: "Autumn lot",
+            steps: [
+              { from: "b", to: "f", say: "Checks cool glass jars on shelf 4" },
+              { from: "b", to: "d", say: "Starts brass mesh shaker 2" },
+              { from: "b", to: "e", say: "Sets warm airflow across bay" },
+            ],
+          },
+          {
+            id: "s2",
+            label: "Vault check",
+            steps: [
+              { from: "b", to: "f", say: "Logs sealed flower jars on top tier" },
+              { from: "c", to: "f", say: "Inspects stacked glass tubes" },
+              { from: "a", to: "e", say: "Loads fresh pod trays" },
+            ],
+          },
+          {
+            id: "s3",
+            label: "Fine sift",
+            steps: [
+              { from: "b", to: "f", say: "Verifies labeled packet weights" },
+              { from: "b", to: "d", say: "Feeds tiny clover pods cleanly" },
+            ],
+          },
+          {
+            id: "s4",
+            label: "Warm dry",
+            steps: [
+              { from: "a", to: "f", say: "Hangs damp herb clusters" },
+              { from: "a", to: "e", say: "Slides washed trays into warmer" },
+              { from: "b", to: "e", say: "Locks damper" },
+            ],
+          },
+          {
+            id: "s5",
+            label: "Cool pack",
+            steps: [
+              { from: "b", to: "f", say: "Checks winter jar labels early" },
+              { from: "b", to: "e", say: "Shifts dried pods onto screens" },
+            ],
+          },
+          {
+            id: "s6",
+            label: "Tray rinse",
+            steps: [
+              { from: "a", to: "f", say: "Drains rinsed seed jars onto shelves" },
+              { from: "b", to: "f", say: "Clears vault counts" },
+              { from: "b", to: "e", say: "Starts gentle cedar air sweeps" },
+            ],
+          },
+          {
+            id: "s7",
+            label: "Final jar",
+            steps: [
+              { from: "a", to: "f", say: "Drops dry flower stems" },
+              { from: "b", to: "f", say: "Records plain harvest mass" },
+              { from: "b", to: "e", say: "Runs brisk vent cycle" },
+            ],
+          },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        const failures: string[] = [];
+        for (const hostWidth of [966, 1080, 1240]) {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ d, w }) => {
+              document.querySelector("main")!.style.maxWidth = "none";
+              const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+              el.style.width = `${w}px`;
+              el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+            },
+            { d: seedShed, w: hostWidth },
+          );
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          let labelCount = 0;
+          let clipped = 0;
+          for (const story of seedShed.stories!) {
+            await page.evaluate((id) => {
+              const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+              smap.classList.add("still");
+              smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${id}"]`)!.click();
+            }, story.id);
+            const res = await page.evaluate(async () => {
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+              const scale = cr.width / svg.viewBox.baseVal.width;
+              const sample = (p: SVGPathElement) => {
+                const L = p.getTotalLength();
+                return Array.from({ length: 101 }, (_, i) => {
+                  const q = p.getPointAtLength((L * i) / 100);
+                  return [q.x, q.y] as [number, number];
+                });
+              };
+              const distBox = (x0: number, y0: number, x1: number, y1: number, poly: [number, number][]) =>
+                Math.min(...poly.map(([x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1))));
+              const ccw = (a: [number, number], b: [number, number], c: [number, number]) =>
+                (c[1] - a[1]) * (b[0] - a[0]) - (b[1] - a[1]) * (c[0] - a[0]);
+              const crosses = (a: [number, number], b: [number, number], poly: [number, number][]) => {
+                for (let i = 0; i < poly.length - 1; i++) {
+                  const c = poly[i]!;
+                  const d = poly[i + 1]!;
+                  const d1 = ccw(a, b, c), d2 = ccw(a, b, d), d3 = ccw(c, d, a), d4 = ccw(c, d, b);
+                  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+                }
+                return false;
+              };
+              const stepGroups = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step"));
+              const arrows = new Map<number, [number, number][]>();
+              for (const g of stepGroups) {
+                if (g.querySelector("text")) continue;
+                const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find(
+                  (q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15,
+                );
+                if (p) arrows.set(Number(g.dataset.step), sample(p));
+              }
+              const out = [];
+              for (const g of stepGroups) {
+                const els = Array.from(g.querySelectorAll<SVGGraphicsElement>("circle.disc, text:not(.t-paper)"));
+                if (!els.length) continue;
+                const idx = Number(g.dataset.step);
+                const bbs = els.map((e) => e.getBBox());
+                const x0 = Math.min(...bbs.map((q) => q.x)), y0 = Math.min(...bbs.map((q) => q.y));
+                const x1 = Math.max(...bbs.map((q) => q.x + q.width)), y1 = Math.max(...bbs.map((q) => q.y + q.height));
+                const own = arrows.get(idx) || [];
+                const ownD = distBox(x0, y0, x1, y1, own) * scale;
+                let otherAct = Infinity;
+                for (const [k, pts] of arrows) if (k !== idx) otherAct = Math.min(otherAct, distBox(x0, y0, x1, y1, pts) * scale);
+                const clip = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)")).some((t) => {
+                  const r = t.getBoundingClientRect();
+                  return r.left < cr.left - 1 || r.right > cr.right + 1 || r.top < cr.top - 1 || r.bottom > cr.bottom + 1;
+                });
+                const lead = g.querySelector<SVGPathElement>(".lead path");
+                let leadPts: { x0: number; y0: number; x1: number; y1: number } | null = null;
+                const crossed: number[] = [];
+                if (lead) {
+                  const L = lead.getTotalLength();
+                  const p0 = lead.getPointAtLength(0);
+                  const p1 = lead.getPointAtLength(L);
+                  leadPts = { x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y };
+                  for (const [k, pts] of arrows) if (k !== idx && crosses([p0.x, p0.y], [p1.x, p1.y], pts)) crossed.push(k);
+                }
+                out.push({ step: idx + 1, ownD, otherAct, clip, crossed, lead: leadPts });
+              }
+              return out;
+            });
+            for (const l of res) {
+              labelCount += 1;
+              const lead = l.lead
+                ? `(${l.lead.x0.toFixed(2)},${l.lead.y0.toFixed(2)})->(${l.lead.x1.toFixed(2)},${l.lead.y1.toFixed(2)})`
+                : "none";
+              if (l.otherAct + 0.5 < l.ownD) {
+                failures.push(
+                  `proximity width=${hostWidth} story=${story.id} step=${l.step} ownD=${l.ownD.toFixed(2)} otherAct=${l.otherAct.toFixed(2)} lead=${lead}`,
+                );
+              }
+              for (const k of l.crossed) {
+                failures.push(
+                  `crossing width=${hostWidth} story=${story.id} step=${l.step} crossedRoute=${k} ownD=${l.ownD.toFixed(2)} otherAct=${l.otherAct.toFixed(2)} lead=${lead}`,
+                );
+              }
+              if (l.clip) clipped += 1;
+            }
+          }
+          expect(labelCount).toBe(19);
+          expect(clipped).toBe(0);
+        }
+        expect(failures).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });

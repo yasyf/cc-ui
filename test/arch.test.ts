@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { project, toMarkdown, validate } from '../src/arch-map.js';
 import type { ArchDoc } from '../src/arch-map.js';
 import { validate as validateMap } from '../src/system-map.js';
+import { leadHits, segHit } from '../src/lib/route-geom.js';
 import shop from './fixtures/arch-shop.json';
 
 const doc = shop as ArchDoc;
@@ -128,5 +129,28 @@ describe('toMarkdown', () => {
     expect(md).toContain('- Publisher to Indexer: order event (hands off without waiting)');
     expect(md).toContain('7. 201 Created (HTTP handler to Checkout), waits for step 6');
     expect(md).toContain('- Publisher to Indexer: about 2 s behind');
+  });
+});
+
+describe('leader intersection geometry', () => {
+  test('detects diagonal leader crossing another route elbow and on-segment endpoints while excluding intended anchor', () => {
+    const diag = [[0, 0], [10, 10]] as const;
+    expect(leadHits(diag, [[10, 5], [5, 5], [5, 10]])).toBe(true);
+    expect(leadHits(diag, [[10, 5], [5, 5]])).toBe(true);
+    expect(leadHits(diag, [[5, 5], [5, 10]])).toBe(true);
+    expect(leadHits(diag, [[-4, 0], [4, 0]])).toBe(true);
+    expect(leadHits(diag, [[2, 2], [7, 7]])).toBe(true);
+    expect(segHit([0, 0], [10, 10], [10, 5], [5, 5])).toBe(true);
+
+    expect(leadHits(diag, [[0, 10], [20, 10]])).toBe(false);
+    expect(leadHits(diag, [[10, 0], [10, 20]])).toBe(false);
+    expect(leadHits(diag, [[5, 10], [10, 10], [10, 5]])).toBe(false);
+    expect(leadHits(diag, [[10, 10], [15, 15]])).toBe(false);
+    expect(leadHits([[10, 9.6], [10, 10]], [[0, 10], [20, 10]])).toBe(false);
+    expect(leadHits([[9.6, 10], [10, 10]], [[10, 0], [10, 20]])).toBe(false);
+    expect(leadHits([[9.6, 9.8], [10, 10]], [[0, 10], [20, 10]])).toBe(false);
+    expect(leadHits([[10, 9.6], [10, 10]], [[0, 9.7], [20, 9.7]])).toBe(true);
+    expect(leadHits([[10, 9.6], [10, 10]], [[10.5, 0], [10.5, 20]])).toBe(true);
+    expect(leadHits([[10, 10], [10, 10]], [[0, 10], [20, 10]])).toBe(false);
   });
 });
