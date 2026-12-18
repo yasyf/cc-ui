@@ -3283,8 +3283,10 @@ describe("live updates, events, and sandboxed custom block", () => {
               const stopGap = pathArrow && capLeft != null ? capLeft - (pathArrow.x + pathArrow.width) : null;
               const stopFont = capText ? parseFloat(getComputedStyle(capText).fontSize) : null;
               const smapHandle = (host.querySelector(".arch-map") as unknown as {
-                smap?: { audit: () => Promise<Array<{ rule: string; text: string }>> };
+                smap?: { audit?: () => Promise<Array<{ rule: string; text: string }>> };
               })?.smap;
+              const hasAuditHandle = typeof smapHandle?.audit === "function";
+              const audit = smapHandle && typeof smapHandle.audit === "function" ? await smapHandle.audit() : null;
               return {
                 canvasWidth: Math.round(cr.width),
                 scale: cr.width / vb.width,
@@ -3294,7 +3296,8 @@ describe("live updates, events, and sandboxed custom block", () => {
                 labs,
                 stopGap,
                 stopFont,
-                audit: smapHandle ? await smapHandle.audit() : [],
+                hasAuditHandle,
+                audit,
               };
             });
           };
@@ -3304,6 +3307,7 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(whole.cut).toBe(false);
           expect(whole.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
           expect(whole.clipped).toEqual([]);
+          expect(whole.hasAuditHandle).toBe(true);
           expect(whole.audit).toEqual([]);
           expect(whole.labs.length).toBe(4);
           for (const lab of whole.labs) {
@@ -3316,6 +3320,7 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(story.cut).toBe(false);
           expect(story.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
           expect(story.clipped).toEqual([]);
+          expect(story.hasAuditHandle).toBe(true);
           expect(story.audit).toEqual([]);
           expect(story.stopGap).not.toBeNull();
           expect(story.stopGap!).toBeGreaterThanOrEqual(0);
@@ -3348,24 +3353,25 @@ describe("live updates, events, and sandboxed custom block", () => {
                   dimCount: dimBlocks.length,
                   dimInside: dimBlocks.every((g) => inBounds(g.getBoundingClientRect())),
                   blocksInside: blocks.length === 3 && blocks.every((g) => inBounds(g.getBoundingClientRect())),
-                  capInside: !cap || inBounds(cap.getBoundingClientRect()),
+                  capPresent: Boolean(cap),
+                  capInside: Boolean(cap && inBounds(cap.getBoundingClientRect())),
                 };
               });
 
             const dlgStory = await inspectDialog();
-            expect(dlgStory).toEqual({ cut: false, titleInside: true, dimCount: 1, dimInside: true, blocksInside: true, capInside: true });
+            expect(dlgStory).toEqual({ cut: false, titleInside: true, dimCount: 1, dimInside: true, blocksInside: true, capPresent: true, capInside: true });
 
             await page.evaluate(() => {
               document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s=""]')!.click();
             });
             const dlgWhole = await inspectDialog();
-            expect(dlgWhole).toEqual({ cut: false, titleInside: true, dimCount: 0, dimInside: true, blocksInside: true, capInside: true });
+            expect(dlgWhole).toEqual({ cut: false, titleInside: true, dimCount: 0, dimInside: true, blocksInside: true, capPresent: false, capInside: false });
 
             await page.evaluate(() => {
               document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="n15"]')!.click();
             });
             const dlgReselected = await inspectDialog();
-            expect(dlgReselected).toEqual({ cut: false, titleInside: true, dimCount: 1, dimInside: true, blocksInside: true, capInside: true });
+            expect(dlgReselected).toEqual({ cut: false, titleInside: true, dimCount: 1, dimInside: true, blocksInside: true, capPresent: true, capInside: true });
           }
         } finally {
           await context.close();
