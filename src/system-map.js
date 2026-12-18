@@ -1587,7 +1587,33 @@ class Board {
     const thesis = compact ? [] : wrap(B.thesis, thesisMaxW, this.ty.thesis);
     const thesisTop = this.L.margin;
     const thesisBottom = thesisTop + thesis.length * this.ty.thesis.lh;
-    const topY = thesisBottom + (compact ? 14 : tall && showLanes ? 64 : 62);
+    let topPad = compact ? 14 : tall && showLanes ? 64 : 62;
+    if (!compact && !tall && B.paths.length) {
+      const hasTopSkip = B.links.some((l) => gy[l.from] === 0 && gy[l.to] === 0 && Math.abs(gx[l.from] - gx[l.to]) > 1);
+      let topStepH = 0;
+      for (const p of B.paths) {
+        const byLink = {};
+        p.steps.forEach((s, i) => {
+          if (s.from === s.to) return;
+          const li = this.linkFor(s.from, s.to);
+          const k = li >= 0 ? `${li}:${B.links[li].from === s.from ? "f" : "r"}` : `l:${i}`;
+          (byLink[k] = byLink[k] || { a: s.from, b: s.to, rows: [] }).rows.push({ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" });
+        });
+        for (const g of Object.values(byLink)) {
+          const ga = gy[g.a];
+          const gb = gy[g.b];
+          if (ga == null || gb == null) continue;
+          const sh = this.rowsOf(g.rows, this.T.step).h;
+          if (hasTopSkip && ga === 0 && gb === 0 && Math.abs(gx[g.a] - gx[g.b]) > 1) topStepH = Math.max(topStepH, sh);
+          if (ny > 1 && (ga !== gb || (hasTopSkip && ga < ny - 1))) {
+            const j = Math.min(ga, gb);
+            if (j < ny - 1) rgap[j] = Math.max(rgap[j], Math.min(116, sh * 2 + 24));
+          }
+        }
+      }
+      if (topStepH > 0) topPad = Math.max(topPad, 34 + Math.min(82, Math.ceil(topStepH) + 12));
+    }
+    const topY = thesisBottom + topPad;
     const rowY = [];
     let y = topY;
     for (let j = 0; j < ny; j++) { rowY[j] = y; y += rowSpan[j] + (j < ny - 1 ? rgap[j] : 0); }
