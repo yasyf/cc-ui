@@ -3753,8 +3753,6 @@ class Board {
       this.key = null;
     }
     this.root.classList.toggle("compact", compact);
-    this.root.dataset.layout = lay;
-    this.root.classList.toggle("stack", stack);
     if (this.layoutKey(lay, compact, stack, cols) !== this.key) this.lay(lay, compact, stack, cols);
     this.renderChips();
     this.renderCrumbs();

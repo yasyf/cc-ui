@@ -3570,6 +3570,67 @@ describe("live updates, events, and sandboxed custom block", () => {
     30_000,
   );
 
+  const waitMapStable = (
+    page: Awaited<ReturnType<Browser["newPage"]>>,
+    opts: { rootSels: string[]; storyId?: string; minSteps?: number; closed?: boolean; still?: boolean; timeoutMs?: number },
+  ) =>
+    page.evaluate(
+      ({ rootSels, storyId, minSteps, closed, still, timeoutMs }) =>
+        new Promise<boolean>((resolve) => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const t0 = performance.now();
+          let last = "";
+          let stable = 0;
+          let stableSince = t0;
+          const step = (now: number) => {
+            const list = rootSels.map((sel) => root.querySelector<HTMLElement>(sel)).filter((el): el is HTMLElement => Boolean(el));
+            if (still) for (const el of list) el.classList.add("still");
+            const ready =
+              list.length === rootSels.length &&
+              (!closed || !root.querySelector("dialog.smap-dialog[open]")) &&
+              list.every((el) => {
+                const svg = el.querySelector<SVGSVGElement>("svg.smap-svg");
+                if (!svg || svg.viewBox.baseVal.width <= 0) return false;
+                if (storyId !== undefined) {
+                  const pressed = el.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null;
+                  if (pressed !== storyId) return false;
+                }
+                if (minSteps !== undefined) {
+                  const count = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text")).filter(
+                    (t) => !t.classList.contains("t-paper"),
+                  ).length;
+                  if (minSteps === 0 ? count !== 0 : count < minSteps) return false;
+                }
+                return true;
+              });
+            const snap = ready
+              ? `${list
+                  .map((el) => {
+                    const canvas = el.querySelector<HTMLElement>(".smap-canvas")!;
+                    const svg = el.querySelector<SVGSVGElement>("svg.smap-svg")!;
+                    const r = canvas.getBoundingClientRect();
+                    const pressed = el.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? "";
+                    return `${svg.getAttribute("viewBox") ?? ""}|${Math.round(r.width)}x${Math.round(r.height)}|${Math.round(canvas.scrollTop)}|${pressed}`;
+                  })
+                  .join(";")}|${Math.round(window.scrollY)}`
+              : "";
+            if (ready && snap === last) {
+              if (stable === 0) stableSince = now;
+              stable += 1;
+            } else {
+              stable = 0;
+              stableSince = now;
+              last = snap;
+            }
+            if (ready && stable >= 4 && now - stableSince >= 80) resolve(true);
+            else if (now - t0 >= (timeoutMs ?? 2500)) resolve(false);
+            else requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        }),
+      opts,
+    );
+
   test(
     "phone maps keep inline and expanded story labels readable without horizontal overflow",
     async () => {
@@ -3780,10 +3841,9 @@ describe("live updates, events, and sandboxed custom block", () => {
               svg && svg.viewBox.baseVal.width > 0 && svg.querySelectorAll(".overview .pathlayer > .step text:not(.t-paper)").length >= 3,
             );
           }, story);
-          const before = await page.evaluate(async () => {
+          const settled = await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: story, still: true });
+          const before = await page.evaluate((ok) => {
             const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
-            dlg.classList.add("still");
-            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
             const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
             const readout = dlg.querySelector<HTMLElement>(".smap-readout")!;
             const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
@@ -3801,6 +3861,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             const steps = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)")).filter((t) => t.textContent?.trim() && shown(t));
             const px = (t: SVGTextElement) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a;
             return {
+              settled: ok,
               cx: cr.left + cr.width / 2,
               cy: cr.top + cr.height / 2,
               scrollable: canvas.scrollHeight > canvas.clientHeight + 1,
@@ -3813,7 +3874,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               minStepPx: Math.min(...steps.map(px)),
               clippedX: texts.filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; }).map((t) => t.textContent?.trim() ?? ""),
             };
-          });
+          }, settled);
           await page.mouse.move(before.cx, before.cy);
           await page.mouse.wheel(0, 400);
           await page.waitForFunction(() => {
@@ -3854,6 +3915,7 @@ describe("live updates, events, and sandboxed custom block", () => {
 
         for (const [arch, story] of [[bedMap, "dry-bed"], [pressMap, "jug-fill"]] as const) {
           const { before, after } = await checkScrollDialog(arch, story);
+          expect(before.settled).toBe(true);
           expect(before.scrollable).toBe(true);
           expect(before.scrollTop).toBe(0);
           expect(before.titleInside).toBe(true);
@@ -4008,10 +4070,12 @@ describe("live updates, events, and sandboxed custom block", () => {
             await page.evaluate((s) => {
               document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${s}"]`)!.click();
             }, story);
-            await page.waitForTimeout(650);
           }
-          return page.evaluate(async (sel) => {
-            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const settled = await waitMapStable(page, {
+            rootSels: ["[data-cc-arch-key] .smap"],
+            ...(story ? { storyId: story, minSteps: 1 } : {}),
+          });
+          return page.evaluate(({ sel, ok }) => {
             const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
             const smap = host.querySelector<HTMLElement>(".smap")!;
             const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
@@ -4023,6 +4087,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             const selected = boxes.filter((g) => !g.classList.contains("dim"));
             const steps = Array.from(svg.querySelectorAll(sel)).filter((g) => g.querySelector("text"));
             return {
+              settled: ok,
               canvasW: Math.round(cr.width),
               scale: cr.width / vb.width,
               cut: smap.classList.contains("cut"),
@@ -4035,10 +4100,11 @@ describe("live updates, events, and sandboxed custom block", () => {
               stepCount: steps.length,
               clippedSteps: steps.filter((g) => !inside(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
             };
-          }, story ? ".overview .pathlayer > .step" : ".overview .spine > .step");
+          }, { sel: story ? ".overview .pathlayer > .step" : ".overview .spine > .step", ok: settled });
         };
 
         const res = await measure(doc, 308, "dry-bed");
+        expect(res.settled).toBe(true);
         expect(res.canvasW).toBe(276);
         expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
         expect(res.cut).toBe(false);
@@ -4049,6 +4115,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         expect(res.clippedSteps).toEqual([]);
 
         const spine = await measure(spineDoc, 358);
+        expect(spine.settled).toBe(true);
         expect(spine.canvasW).toBe(326);
         expect(spine.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
         expect(spine.cut).toBe(false);
@@ -4060,6 +4127,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         expect(spine.clippedSteps).toEqual([]);
 
         const noteLoop = await measure(noteLoopDoc, 308, "spring-sow");
+        expect(noteLoop.settled).toBe(true);
         expect(noteLoop.canvasW).toBe(276);
         expect(noteLoop.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
         expect(noteLoop.cut).toBe(false);
@@ -4338,9 +4406,11 @@ describe("live updates, events, and sandboxed custom block", () => {
           () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
         );
 
+        const waitStory = (storyId: string, minSteps: number) =>
+          waitMapStable(page, { rootSels: ["[data-cc-arch-key] .smap"], storyId, minSteps });
+
         const measure = () =>
-          page.evaluate(async () => {
-            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          page.evaluate(() => {
             const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
             const smap = host.querySelector<HTMLElement>(".smap")!;
             const canvas = host.querySelector<HTMLElement>(".smap-canvas")!;
@@ -4369,10 +4439,10 @@ describe("live updates, events, and sandboxed custom block", () => {
         for (const step of ["launch", "reselect"] as const) {
           if (step === "reselect") {
             await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-chip[data-s=""]')!.click());
-            await page.waitForTimeout(600);
+            expect(await waitStory("", 0)).toBe(true);
             await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap-chip[data-s="bake-one"]')!.click());
-            await page.waitForTimeout(650);
           }
+          expect(await waitStory("bake-one", 2)).toBe(true);
           const res = await measure();
           expect(res.canvasW).toBe(276);
           expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
@@ -4866,11 +4936,10 @@ describe("live updates, events, and sandboxed custom block", () => {
             return Boolean(dlg?.querySelector('.smap-chip[data-s="s-tray"][aria-pressed="true"]') && svg && svg.viewBox.baseVal.width > 0);
           });
 
-          const measure = () =>
-            page.evaluate(async () => {
+          const measure = async (wantStory: string) => {
+            const settled = await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: wantStory, still: true });
+            return page.evaluate((ok) => {
               const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
-              dlg.classList.add("still");
-              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
               const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
               const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
               const cr = canvas.getBoundingClientRect();
@@ -4880,6 +4949,7 @@ describe("live updates, events, and sandboxed custom block", () => {
                 (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top,
               );
               return {
+                settled: ok,
                 scrollable: canvas.scrollHeight > canvas.clientHeight + 1,
                 scrollTop: canvas.scrollTop,
                 windowY: window.scrollY,
@@ -4890,9 +4960,11 @@ describe("live updates, events, and sandboxed custom block", () => {
                 trellisInside: inFrame(box("trellis")),
                 misterInside: inFrame(box("mister")),
               };
-            });
+            }, settled);
+          };
 
-          const before = await measure();
+          const before = await measure("s-tray");
+          expect(before.settled).toBe(true);
           expect(before.scrollable).toBe(true);
           expect(before.scrollTop).toBe(0);
           expect(before.windowY).toBe(120);
@@ -4907,7 +4979,8 @@ describe("live updates, events, and sandboxed custom block", () => {
           await page.evaluate(() => {
             document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-arch"]')!.click();
           });
-          const story3 = await measure();
+          const story3 = await measure("s-arch");
+          expect(story3.settled).toBe(true);
           expect(story3.scrollable).toBe(true);
           expect(story3.scrollTop).toBeGreaterThan(0);
           expect(story3.windowY).toBe(120);
@@ -4922,7 +4995,8 @@ describe("live updates, events, and sandboxed custom block", () => {
           await page.evaluate(() => {
             document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-tray"]')!.click();
           });
-          const story1 = await measure();
+          const story1 = await measure("s-tray");
+          expect(story1.settled).toBe(true);
           expect(story1.scrollTop).toBe(0);
           expect(story1.windowY).toBe(120);
           expect(story1.titleInside).toBe(true);
@@ -4966,28 +5040,36 @@ describe("live updates, events, and sandboxed custom block", () => {
         const waitSettled = (startTop: number, expectMove: boolean) =>
           page.evaluate(
             ({ prevTop, wantMove }) =>
-              new Promise<void>((resolve) => {
+              new Promise<{ moved: boolean; settled: boolean; top: number; windowY: number }>((resolve) => {
                 const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open]")!;
                 const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+                const t0 = performance.now();
                 let lastTop = canvas.scrollTop;
                 let lastWin = window.scrollY;
-                let moved = !wantMove || Math.abs(lastTop - prevTop) > 0.5;
+                let sawMove = Math.abs(lastTop - prevTop) > 0.5;
                 let stable = 0;
-                let frames = 0;
-                const step = () => {
-                  frames += 1;
+                let stableSince = t0;
+                const step = (now: number) => {
                   const top = canvas.scrollTop;
                   const win = window.scrollY;
-                  if (Math.abs(top - prevTop) > 0.5) moved = true;
+                  if (Math.abs(top - prevTop) > 0.5) sawMove = true;
                   if (Math.abs(top - lastTop) < 0.5 && Math.abs(win - lastWin) < 0.5) {
+                    if (stable === 0) stableSince = now;
                     stable += 1;
                   } else {
                     stable = 0;
+                    stableSince = now;
                     lastTop = top;
                     lastWin = win;
                   }
-                  if ((moved && stable >= 3) || frames >= 25) resolve();
-                  else requestAnimationFrame(step);
+                  const moved = !wantMove || sawMove;
+                  if (moved && stable >= 4 && now - stableSince >= 80) {
+                    resolve({ moved: sawMove, settled: true, top, windowY: win });
+                  } else if (now - t0 >= 2000) {
+                    resolve({ moved: sawMove, settled: false, top, windowY: win });
+                  } else {
+                    requestAnimationFrame(step);
+                  }
                 };
                 requestAnimationFrame(step);
               }),
@@ -5000,7 +5082,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y0 + ((y1 - y0) * i) / 12, id: 1 }] });
           }
           await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-          await waitSettled(startTop, expectMove);
+          return waitSettled(startTop, expectMove);
         };
 
         const measure = () =>
@@ -5013,6 +5095,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               cx: Math.round(cr.left + cr.width / 2),
               cy: Math.round(cr.top + cr.height / 2),
               barY: Math.round(br.top + br.height / 2),
+              rawTop: canvas.scrollTop,
               top: Math.round(canvas.scrollTop),
               max: Math.round(canvas.scrollHeight - canvas.clientHeight),
               windowY: Math.round(window.scrollY),
@@ -5025,14 +5108,18 @@ describe("live updates, events, and sandboxed custom block", () => {
 
         let cur = initial;
         for (let i = 0; i < 6 && cur.top < cur.max - 1; i++) {
-          await swipe(cur.cx, cur.cy + 180, cur.cy - 220, cur.top, true);
+          const settled = await swipe(cur.cx, cur.cy + 180, cur.cy - 220, cur.rawTop, true);
+          expect(settled.moved).toBe(true);
+          expect(settled.settled).toBe(true);
           cur = await measure();
         }
         expect(cur.top).toBeGreaterThanOrEqual(cur.max - 1);
         expect(cur.windowY).toBe(300);
 
-        await swipe(cur.cx, cur.cy + 180, cur.cy - 220, cur.top, false);
-        await swipe(cur.cx, cur.barY + 20, cur.barY - 20, cur.top, false);
+        const atBottom = await swipe(cur.cx, cur.cy + 180, cur.cy - 220, cur.rawTop, false);
+        expect(atBottom.settled).toBe(true);
+        const onBar = await swipe(cur.cx, cur.barY + 20, cur.barY - 20, cur.rawTop, false);
+        expect(onBar.settled).toBe(true);
         const after = await measure();
         expect(after.top).toBeGreaterThanOrEqual(after.max - 1);
         expect(after.windowY).toBe(300);
@@ -5067,38 +5154,43 @@ describe("live updates, events, and sandboxed custom block", () => {
           () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
         );
 
-        const state = await page.evaluate(async () => {
-          const raf = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-          const root = document.querySelector("cc-page")!.shadowRoot!;
-          const inline = root.querySelector<HTMLElement>(".smap:not(.dialog)")!;
-          const pressed = (el: Element) => el.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null;
-          const lit = (el: Element) => Array.from(el.querySelectorAll<SVGGElement>(".overview .block:not(.dim)")).map((g) => g.dataset.block).sort();
+        const readPanel = (sel: string) =>
+          page.evaluate((s) => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const el = root.querySelector<HTMLElement>(s)!;
+            return {
+              open: Boolean(root.querySelector("dialog.smap-dialog[open]")),
+              compact: el.classList.contains("compact"),
+              story: el.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null,
+              readout: el.querySelector<HTMLElement>(".smap-readout")!.innerText,
+              lit: Array.from(el.querySelectorAll<SVGGElement>(".overview .block:not(.dim)")).map((g) => g.dataset.block).sort(),
+            };
+          }, sel);
 
-          const before = { compact: inline.classList.contains("compact"), story: pressed(inline) };
-          inline.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
-          await raf();
-          const dlg = root.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
-          const opened = pressed(dlg);
-          dlg.querySelector<HTMLButtonElement>('.smap-chip[data-s="gift-wrap"]')!.click();
-          await raf();
-          dlg.querySelector<HTMLButtonElement>('[data-z="close"]')!.click();
-          await raf();
-          const closed = { open: Boolean(root.querySelector("dialog.smap-dialog[open]")), story: pressed(inline), readout: inline.querySelector<HTMLElement>(".smap-readout")!.innerText, lit: lit(inline) };
+        const before = await readPanel(".smap:not(.dialog)");
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap:not(.dialog) .smap-tools button[data-z="open"]')!.click());
+        expect(await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: "search-catches-up" })).toBe(true);
+        const opened = (await readPanel("dialog.smap-dialog[open] > .smap")).story;
 
-          inline.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
-          await raf();
-          const reopened = root.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
-          return { before, opened, closed, reopened: { story: pressed(reopened), readout: reopened.querySelector<HTMLElement>(".smap-readout")!.innerText } };
-        });
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="gift-wrap"]')!.click());
+        expect(await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap", ".smap:not(.dialog)"], storyId: "gift-wrap" })).toBe(true);
 
-        expect(state.before).toEqual({ compact: false, story: "search-catches-up" });
-        expect(state.opened).toBe("search-catches-up");
-        expect(state.closed.open).toBe(false);
-        expect(state.closed.story).toBe("gift-wrap");
-        expect(state.closed.readout).toContain("Wrap the order at checkout");
-        expect(state.closed.lit).toEqual(["shopper", "web"]);
-        expect(state.reopened.story).toBe("gift-wrap");
-        expect(state.reopened.readout).toContain("Wrap the order at checkout");
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] [data-z="close"]')!.click());
+        expect(await waitMapStable(page, { rootSels: [".smap:not(.dialog)"], storyId: "gift-wrap", closed: true })).toBe(true);
+        const closed = await readPanel(".smap:not(.dialog)");
+
+        await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap:not(.dialog) .smap-tools button[data-z="open"]')!.click());
+        expect(await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: "gift-wrap" })).toBe(true);
+        const reopened = await readPanel("dialog.smap-dialog[open] > .smap");
+
+        expect({ compact: before.compact, story: before.story }).toEqual({ compact: false, story: "search-catches-up" });
+        expect(opened).toBe("search-catches-up");
+        expect(closed.open).toBe(false);
+        expect(closed.story).toBe("gift-wrap");
+        expect(closed.readout).toContain("Wrap the order at checkout");
+        expect(closed.lit).toEqual(["shopper", "web"]);
+        expect(reopened.story).toBe("gift-wrap");
+        expect(reopened.readout).toContain("Wrap the order at checkout");
       } finally {
         await context.close();
       }
@@ -5155,17 +5247,17 @@ describe("live updates, events, and sandboxed custom block", () => {
             return Boolean(dlg?.querySelector(`.smap-chip[data-s="${chip}"][aria-pressed="true"]`) && svg && svg.viewBox.baseVal.width > 0);
           }, homeChip);
 
-          const measure = () =>
-            page.evaluate(async () => {
+          const measure = async (wantStory: string) => {
+            const settled = await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: wantStory, still: true });
+            return page.evaluate((ok) => {
               const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
-              dlg.classList.add("still");
-              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
               const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
               const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
               const cr = canvas.getBoundingClientRect();
               const inFrame = (r: DOMRect) => r.left >= cr.left - 1 && r.right <= cr.right + 1 && r.top >= cr.top - 1 && r.bottom <= cr.bottom + 1;
               const box = (id: string) => svg.querySelector<SVGGElement>(`.overview .block[data-block="${id}"]`)!.getBoundingClientRect();
               return {
+                settled: ok,
                 story: dlg.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? null,
                 scrollTop: canvas.scrollTop,
                 titleInside: inFrame(svg.querySelector(".overview .thesis")!.getBoundingClientRect()),
@@ -5173,20 +5265,22 @@ describe("live updates, events, and sandboxed custom block", () => {
                 trimmerInside: inFrame(box("trimmer")),
                 glazeInside: inFrame(box("glaze")),
               };
-            });
+            }, settled);
+          };
 
-          const start = await measure();
-          expect(start).toEqual({ story: homeChip, scrollTop: 0, titleInside: true, wheelInside: true, trimmerInside: true, glazeInside: false });
+          const start = await measure(homeChip);
+          expect(start).toEqual({ settled: true, story: homeChip, scrollTop: 0, titleInside: true, wheelInside: true, trimmerInside: true, glazeInside: false });
 
           await page.evaluate(() => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="s-glaze"]')!.click());
-          const onGlaze = await measure();
+          const onGlaze = await measure("s-glaze");
+          expect(onGlaze.settled).toBe(true);
           expect(onGlaze.story).toBe("s-glaze");
           expect(onGlaze.scrollTop).toBeGreaterThan(0);
           expect(onGlaze.trimmerInside).toBe(true);
           expect(onGlaze.glazeInside).toBe(true);
 
           await page.evaluate((chip) => document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>(`dialog.smap-dialog[open] .smap-chip[data-s="${chip}"]`)!.click(), homeChip);
-          expect(await measure()).toEqual(start);
+          expect(await measure(homeChip)).toEqual(start);
 
           await page.evaluate(() => {
             const root = document.querySelector("cc-page")!.shadowRoot!;
@@ -5194,7 +5288,8 @@ describe("live updates, events, and sandboxed custom block", () => {
             root.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] [data-z="close"]')!.click();
             root.querySelector<HTMLButtonElement>('.smap-tools button[data-z="open"]')!.click();
           });
-          const reopened = await measure();
+          const reopened = await measure("s-glaze");
+          expect(reopened.settled).toBe(true);
           expect(reopened.story).toBe("s-glaze");
           expect(reopened.scrollTop).toBeGreaterThan(0);
           expect(reopened.trimmerInside).toBe(true);
@@ -5331,8 +5426,8 @@ describe("live updates, events, and sandboxed custom block", () => {
       };
 
       const viewports = [
-        { width: 1280, height: 900, elWidth: "966px", padX: null as number | null, layout: "wide", stack: false },
-        { width: 390, height: 844, elWidth: "", padX: 16 as number | null, layout: "tall", stack: true },
+        { width: 1280, height: 900, elWidth: "966px", padX: null as number | null, singleCol: false },
+        { width: 390, height: 844, elWidth: "", padX: 16 as number | null, singleCol: true },
       ];
       for (const vp of viewports) {
         const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 2 });
@@ -5380,8 +5475,6 @@ describe("live updates, events, and sandboxed custom block", () => {
             }
             return {
               compact: smap.classList.contains("compact"),
-              layout: smap.dataset.layout ?? "",
-              stack: smap.classList.contains("stack"),
               canvasW: Math.round(canvas.getBoundingClientRect().width),
               blockCols,
               fadedCount: faded.length,
@@ -5390,9 +5483,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             };
           });
           expect(res.compact).toBe(false);
-          expect(res.layout).toBe(vp.layout);
-          expect(res.stack).toBe(vp.stack);
-          if (vp.stack) {
+          if (vp.singleCol) {
             expect(res.canvasW).toBe(326);
             expect(res.blockCols).toBe(1);
           } else {
@@ -6095,7 +6186,7 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
-    "phone inline story 1 keeps lit dashed routes clear of parallel boxes at 390px",
+    "phone inline story 1 keeps solid and dashed routes clear of parallel boxes at 390px",
     async () => {
       const loomYard: ArchDoc = {
         arch: 1,
@@ -6111,7 +6202,7 @@ describe("live updates, events, and sandboxed custom block", () => {
           { id: "n6", kind: "actor", name: "Wharf Steward", role: "Checks woven bolts before loading cart" },
         ],
         edges: [
-          { from: "n0", to: "n6", kind: "async", label: "shows cloth sample" },
+          { from: "n0", to: "n6", label: "shows cloth sample" },
           { from: "n6", to: "n5", label: "files weekly ferry loads sheet" },
           { from: "n3", to: "n1", label: "asks fresh bobbins" },
           { from: "n1", to: "n2", label: "packs wound spools" },
@@ -6159,132 +6250,191 @@ describe("live updates, events, and sandboxed custom block", () => {
         start: { story: "s1" },
       };
 
+      const variants: Array<{ arch: ArchDoc; expectDashed: boolean }> = [
+        { arch: loomYard, expectDashed: false },
+        {
+          arch: {
+            ...loomYard,
+            edges: loomYard.edges!.map((e, i) => (i === 0 ? { ...e, kind: "async" } : e)),
+          },
+          expectDashed: true,
+        },
+      ];
+
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
       try {
-        for (const padX of [41, 33]) {
-          const page = await context.newPage();
-          await page.goto(server.url, { waitUntil: "load" });
-          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
-          await page.evaluate(
-            ({ d, px }) => {
-              const main = document.querySelector("main")!;
-              main.style.padding = `12px ${px}px`;
-              main.style.maxWidth = "none";
-              (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = {
-                title: d.title,
-                blocks: [{ kind: "diagram", arch: d }],
-              };
-            },
-            { d: loomYard, px: padX },
-          );
-          await page.waitForFunction(
-            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
-          );
-          const res = await page.evaluate(async () => {
-            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-            const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
-            const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
-            const scale = cr.width / svg.viewBox.baseVal.width;
-            const boxes = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((g) => {
-              const h = g.querySelector<SVGRectElement>("rect.hit")!.getBBox();
-              return { x: h.x + 8, y: h.y + 8, w: h.width - 16, h: h.height - 16 };
-            });
-            let minClearancePx = Infinity;
-            let clearanceSamples = 0;
-            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path, .overview .link.lit path")) {
-              const dash = p.getAttribute("stroke-dasharray") ?? getComputedStyle(p).strokeDasharray;
-              if (p.closest(".hl") || getComputedStyle(p).stroke === "none" || !dash || dash === "none") continue;
-              const isLead = Boolean(p.closest(".lead"));
-              const L = p.getTotalLength();
-              if (L < (isLead ? 1 : 15)) continue;
-              const trim = isLead ? 0 : Math.min(14, L * 0.2);
-              const n = Math.max(40, Math.ceil(L / 4));
-              for (let i = 0; i <= n; i++) {
-                const s = (L * i) / n;
-                if (s < trim || s > L - trim) continue;
-                const pt = p.getPointAtLength(s);
-                let matchedSpan = false;
-                let nearestPx = Infinity;
-                for (const b of boxes) {
-                  const dx = Math.max(b.x - pt.x, 0, pt.x - (b.x + b.w));
-                  const dy = Math.max(b.y - pt.y, 0, pt.y - (b.y + b.h));
-                  const distPx = Math.hypot(dx, dy) * scale;
-                  if (distPx < nearestPx) nearestPx = distPx;
-                  if ((pt.y >= b.y && pt.y <= b.y + b.h) || (pt.x >= b.x && pt.x <= b.x + b.w)) {
-                    matchedSpan = true;
-                    clearanceSamples += 1;
-                    minClearancePx = Math.min(minClearancePx, distPx);
-                  }
-                }
-                if (isLead && !matchedSpan && nearestPx < Infinity) {
-                  clearanceSamples += 1;
-                  minClearancePx = Math.min(minClearancePx, nearestPx);
-                }
-              }
-            }
-            const solidRoutes = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path"))
-              .filter(
-                (p) =>
-                  !p.closest(".hl") &&
-                  !p.closest(".lead") &&
-                  !p.getAttribute("stroke-dasharray") &&
-                  getComputedStyle(p).stroke !== "none" &&
-                  p.getTotalLength() >= 15,
-              )
-              .map((p) => {
-                const len = p.getTotalLength();
-                const m = Math.max(40, Math.ceil(len / 4));
-                return {
-                  step: p.closest<SVGGElement>(".step")!.dataset.step,
-                  pts: Array.from({ length: m + 1 }, (_, i) => p.getPointAtLength((len * i) / m)),
+        for (const variant of variants) {
+          for (const padX of [41, 33]) {
+            const page = await context.newPage();
+            await page.goto(server.url, { waitUntil: "load" });
+            await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+            await page.evaluate(
+              ({ d, px }) => {
+                const main = document.querySelector("main")!;
+                main.style.padding = `12px ${px}px`;
+                main.style.maxWidth = "none";
+                (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = {
+                  title: d.title,
+                  blocks: [{ kind: "diagram", arch: d }],
                 };
-              });
-            const ptToSeg = (x: number, y: number, a: DOMPoint, b: DOMPoint) => {
-              const dx = b.x - a.x;
-              const dy = b.y - a.y;
-              const l2 = dx * dx + dy * dy;
-              const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
-              return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
-            };
-            let maxParallelPx = 0;
-            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step .lead path")) {
-              if (getComputedStyle(p).stroke === "none" || !p.getAttribute("stroke-dasharray")) continue;
-              const L = p.getTotalLength();
-              if (L < 15) continue;
-              const ownStep = p.closest<SVGGElement>(".step")!.dataset.step;
-              const n = Math.max(40, Math.ceil(L / 2));
-              const dsPx = (L / n) * scale;
-              const samples = Array.from({ length: n }, (_, i) => p.getPointAtLength((L * (i + 0.5)) / n));
-              for (const rt of solidRoutes) {
-                if (rt.step === ownStep) continue;
-                let nearPx = 0;
-                for (const pt of samples) {
-                  let minD = Infinity;
-                  for (let j = 0; j < rt.pts.length - 1; j++) {
-                    const d = ptToSeg(pt.x, pt.y, rt.pts[j]!, rt.pts[j + 1]!);
-                    if (d < minD) minD = d;
-                  }
-                  if (minD * scale <= 8) nearPx += dsPx;
-                }
-                if (nearPx > maxParallelPx) maxParallelPx = nearPx;
-              }
-            }
-            const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".pathlayer text")).filter(
-              (t) => !t.classList.contains("t-paper"),
+              },
+              { d: variant.arch, px: padX },
             );
-            const clippedX = texts.filter((t) => {
-              const r = t.getBoundingClientRect();
-              return r.left < cr.left - 1 || r.right > cr.right + 1;
-            }).length;
-            return { scale, labelCount: texts.length, clippedX, clearanceSamples, minClearancePx, maxParallelPx };
-          });
-          expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
-          expect(res.labelCount).toBe(8);
-          expect(res.clippedX).toBe(0);
-          expect(res.clearanceSamples).toBeGreaterThan(0);
-          expect(res.minClearancePx).toBeGreaterThanOrEqual(9.7);
-          expect(res.maxParallelPx).toBeLessThanOrEqual(32);
-          await page.close();
+            await page.waitForFunction(
+              () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+            );
+            const res = await page.evaluate(async () => {
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+              const scale = cr.width / svg.viewBox.baseVal.width;
+              const boxes = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block")).map((g) => {
+                const h = g.querySelector<SVGRectElement>("rect.hit")!.getBBox();
+                return { x: h.x + 8, y: h.y + 8, w: h.width - 16, h: h.height - 16 };
+              });
+              const candidates: Array<{ path: SVGPathElement; isLead: boolean }> = [];
+              for (const g of svg.querySelectorAll<SVGGElement>(".overview .link.lit")) {
+                const shaft = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none");
+                if (shaft) candidates.push({ path: shaft, isLead: false });
+              }
+              for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
+                if (g.querySelector("text")) continue;
+                const shaft = Array.from(g.querySelectorAll<SVGPathElement>("path")).find(
+                  (q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none",
+                );
+                if (shaft) candidates.push({ path: shaft, isLead: false });
+              }
+              for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step .lead path")) {
+                if (getComputedStyle(p).stroke !== "none") candidates.push({ path: p, isLead: true });
+              }
+              let solidMinClearancePx = Infinity;
+              let solidClearanceSamples = 0;
+              let solidParallelSamples = 0;
+              let dashedMinClearancePx = Infinity;
+              let dashedClearanceSamples = 0;
+              let dashedParallelSamples = 0;
+              for (const { path: p, isLead } of candidates) {
+                const dash = p.getAttribute("stroke-dasharray") ?? getComputedStyle(p).strokeDasharray;
+                const isDashed = Boolean(dash && dash !== "none");
+                const L = p.getTotalLength();
+                if (L < (isLead ? 1 : 15)) continue;
+                const trim = isLead ? 0 : Math.min(14, L * 0.2);
+                const n = Math.max(40, Math.ceil(L / 4));
+                for (let i = 0; i <= n; i++) {
+                  const s = (L * i) / n;
+                  if (s < trim || s > L - trim) continue;
+                  const pt = p.getPointAtLength(s);
+                  let matchedSpan = false;
+                  let nearestPx = Infinity;
+                  for (const b of boxes) {
+                    const dx = Math.max(b.x - pt.x, 0, pt.x - (b.x + b.w));
+                    const dy = Math.max(b.y - pt.y, 0, pt.y - (b.y + b.h));
+                    const distPx = Math.hypot(dx, dy) * scale;
+                    if (distPx < nearestPx) nearestPx = distPx;
+                    const inY = pt.y >= b.y && pt.y <= b.y + b.h;
+                    const inX = pt.x >= b.x && pt.x <= b.x + b.w;
+                    if (inY || inX) {
+                      matchedSpan = true;
+                      if (isDashed) {
+                        dashedClearanceSamples += 1;
+                        if (inY) dashedParallelSamples += 1;
+                        dashedMinClearancePx = Math.min(dashedMinClearancePx, distPx);
+                      } else {
+                        solidClearanceSamples += 1;
+                        if (inY) solidParallelSamples += 1;
+                        solidMinClearancePx = Math.min(solidMinClearancePx, distPx);
+                      }
+                    }
+                  }
+                  if (isLead && !matchedSpan && nearestPx < Infinity) {
+                    dashedClearanceSamples += 1;
+                    dashedMinClearancePx = Math.min(dashedMinClearancePx, nearestPx);
+                  }
+                }
+              }
+              const solidRoutes = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path"))
+                .filter(
+                  (p) =>
+                    !p.closest(".hl") &&
+                    !p.closest(".lead") &&
+                    !p.getAttribute("stroke-dasharray") &&
+                    getComputedStyle(p).stroke !== "none" &&
+                    p.getTotalLength() >= 15,
+                )
+                .map((p) => {
+                  const len = p.getTotalLength();
+                  const m = Math.max(40, Math.ceil(len / 4));
+                  return {
+                    step: p.closest<SVGGElement>(".step")!.dataset.step,
+                    pts: Array.from({ length: m + 1 }, (_, i) => p.getPointAtLength((len * i) / m)),
+                  };
+                });
+              const ptToSeg = (x: number, y: number, a: DOMPoint, b: DOMPoint) => {
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                const l2 = dx * dx + dy * dy;
+                const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
+                return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
+              };
+              let maxParallelPx = 0;
+              for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step .lead path")) {
+                if (getComputedStyle(p).stroke === "none" || !p.getAttribute("stroke-dasharray")) continue;
+                const L = p.getTotalLength();
+                if (L < 15) continue;
+                const ownStep = p.closest<SVGGElement>(".step")!.dataset.step;
+                const n = Math.max(40, Math.ceil(L / 2));
+                const dsPx = (L / n) * scale;
+                const samples = Array.from({ length: n }, (_, i) => p.getPointAtLength((L * (i + 0.5)) / n));
+                for (const rt of solidRoutes) {
+                  if (rt.step === ownStep) continue;
+                  let nearPx = 0;
+                  for (const pt of samples) {
+                    let minD = Infinity;
+                    for (let j = 0; j < rt.pts.length - 1; j++) {
+                      const d = ptToSeg(pt.x, pt.y, rt.pts[j]!, rt.pts[j + 1]!);
+                      if (d < minD) minD = d;
+                    }
+                    if (minD * scale <= 8) nearPx += dsPx;
+                  }
+                  if (nearPx > maxParallelPx) maxParallelPx = nearPx;
+                }
+              }
+              const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".pathlayer text")).filter(
+                (t) => !t.classList.contains("t-paper"),
+              );
+              const clippedX = texts.filter((t) => {
+                const r = t.getBoundingClientRect();
+                return r.left < cr.left - 1 || r.right > cr.right + 1;
+              }).length;
+              return {
+                scale,
+                labelCount: texts.length,
+                clippedX,
+                solidClearanceSamples,
+                solidParallelSamples,
+                solidMinClearancePx,
+                dashedClearanceSamples,
+                dashedParallelSamples,
+                dashedMinClearancePx,
+                maxParallelPx,
+              };
+            });
+            expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
+            expect(res.labelCount).toBe(8);
+            expect(res.clippedX).toBe(0);
+            expect(res.solidClearanceSamples).toBeGreaterThan(0);
+            expect(res.solidParallelSamples).toBeGreaterThan(0);
+            expect(res.solidMinClearancePx).toBeGreaterThanOrEqual(9.7);
+            if (variant.expectDashed) {
+              expect(res.dashedClearanceSamples).toBeGreaterThan(0);
+              expect(res.dashedParallelSamples).toBeGreaterThan(0);
+              expect(res.dashedMinClearancePx).toBeGreaterThanOrEqual(9.7);
+            } else if (res.dashedClearanceSamples > 0) {
+              expect(res.dashedMinClearancePx).toBeGreaterThanOrEqual(9.7);
+            }
+            expect(res.maxParallelPx).toBeLessThanOrEqual(32);
+            await page.close();
+          }
         }
       } finally {
         await context.close();
