@@ -335,9 +335,18 @@ function buildBudgetAppletHtml(decision: EvalBudgetAuthorDecision, variant: Appl
   .option-card svg { display: block; width: 100%; max-width: min(100%, 540px); height: auto; border: 1px solid #eef2ee; border-radius: 8px; background: #fbfcfb; }
   .option-note { font-size: 12.5px; color: #424e46; }
   ${pickBarCss}
+  #pick-host .cc-ap-opt .cc-ap-kbd[data-ap-focus-hint] { display: inline-grid; flex: 0 0 auto; }
+  #pick-host .cc-ap-opt-left { flex-wrap: nowrap; max-width: 100%; }
+  #pick-host .cc-ap-opt-label { min-width: 0; }
   .table-wrap { min-width: 0; width: 100%; max-width: 100%; overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { border: 1px solid #dfe4de; padding: 5px 6px; text-align: left; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; border-top: 1px solid #dfe4de; border-left: 1px solid #dfe4de; font-size: 12px; }
+  th, td { border-right: 1px solid #dfe4de; border-bottom: 1px solid #dfe4de; padding: 5px 6px; text-align: left; }
+  @media (max-width: 480px) {
+    body { padding: 8px; }
+    .panel, .option-card { padding: 10px 8px; }
+    th, td { padding: 4px 3px; }
+    th { font-weight: 600; }
+  }
   .control-row { display: grid; gap: 6px; }
   .readout { display: grid; gap: 4px; padding: 10px; border-radius: 8px; background: #f8faf8; border: 1px solid #dfe4de; }
   .ceiling-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -762,6 +771,116 @@ async function withReadyPage<T>(
   return result;
 }
 
+interface PhoneTableFit {
+  insideCard: boolean;
+  noWrapScroll: boolean;
+  noCellOverflow: boolean;
+  minFontPx: number;
+}
+
+interface PhoneBadgeFit {
+  label: string;
+  badgeText: string;
+  hintAttr: string;
+  visible: boolean;
+  insideOption: boolean;
+  overlapsLabel: boolean;
+}
+
+interface PhoneFitEvidence {
+  tables: PhoneTableFit[];
+  hintText: string;
+  hintVisible: boolean;
+  badges: PhoneBadgeFit[];
+}
+
+async function measurePhoneFit(page: Page): Promise<PhoneFitEvidence> {
+  return page.evaluate(() => {
+    const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const visibleRect = (el: Element | null): DOMRect | null => {
+      if (!el) return null;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    };
+
+    const tables: PhoneTableFit[] = Array.from(document.querySelectorAll("table")).map((table) => {
+      const card = table.closest(".option-card, .panel");
+      const wrap = table.closest(".table-wrap");
+      const tRect = table.getBoundingClientRect();
+      const cRect = card?.getBoundingClientRect() ?? null;
+      const cStyle = card ? getComputedStyle(card) : null;
+      const cInnerLeft = cRect && cStyle ? cRect.left + (parseFloat(cStyle.borderLeftWidth) || 0) : Infinity;
+      const cInnerRight = cRect && cStyle ? cRect.right - (parseFloat(cStyle.borderRightWidth) || 0) : -Infinity;
+      const insideCard =
+        Boolean(cRect) &&
+        tRect.width > 0 &&
+        tRect.left >= cInnerLeft - 0.5 &&
+        tRect.right <= cInnerRight + 0.5;
+      const noWrapScroll = wrap !== null && wrap.scrollWidth <= wrap.clientWidth + 1;
+
+      const cells = Array.from(table.querySelectorAll("th, td"));
+      let noCellOverflow = cells.length > 0;
+      let minFontPx = Infinity;
+      for (const cell of cells) {
+        const cellRect = cell.getBoundingClientRect();
+        const fontPx = parseFloat(getComputedStyle(cell).fontSize) || 0;
+        if (fontPx < minFontPx) minFontPx = fontPx;
+        if (
+          cellRect.left < tRect.left - 0.5 ||
+          cellRect.right > tRect.right + 0.5 ||
+          cellRect.right > cInnerRight + 0.5 ||
+          cell.scrollWidth > cell.clientWidth + 1
+        ) {
+          noCellOverflow = false;
+        }
+      }
+      return {
+        insideCard,
+        noWrapScroll,
+        noCellOverflow,
+        minFontPx: minFontPx === Infinity ? 0 : Math.round(minFontPx * 10) / 10,
+      };
+    });
+
+    const hintEl = document.querySelector("#pick-host .cc-ap-hint-note");
+    const hintVisible = Boolean(visibleRect(hintEl));
+    const hintText = clean(hintEl?.textContent);
+
+    const badges: PhoneBadgeFit[] = Array.from(document.querySelectorAll('#pick-host [role="option"]')).map((opt) => {
+      const labelEl = opt.querySelector(".cc-ap-opt-label");
+      const badgeEl = opt.querySelector(".cc-ap-kbd[data-ap-focus-hint]");
+      const optRect = opt.getBoundingClientRect();
+      const bRect = visibleRect(badgeEl);
+      const lRect = visibleRect(labelEl);
+      const insideOption = Boolean(
+        bRect &&
+          bRect.left >= optRect.left - 0.5 &&
+          bRect.right <= optRect.right + 0.5 &&
+          bRect.top >= optRect.top - 0.5 &&
+          bRect.bottom <= optRect.bottom + 0.5,
+      );
+      const overlapsLabel = Boolean(
+        bRect &&
+          lRect &&
+          Math.min(bRect.right, lRect.right) - Math.max(bRect.left, lRect.left) > 0.5 &&
+          Math.min(bRect.bottom, lRect.bottom) - Math.max(bRect.top, lRect.top) > 0.5,
+      );
+      return {
+        label: clean(labelEl?.textContent),
+        badgeText: clean(badgeEl?.textContent),
+        hintAttr: badgeEl?.getAttribute("data-ap-focus-hint") ?? "",
+        visible: Boolean(bRect),
+        insideOption,
+        overlapsLabel,
+      };
+    });
+
+    return { tables, hintText, hintVisible, badges };
+  });
+}
+
 function formatVariantSummary(name: string, report: BudgetGradeReport, extra = ""): string {
   const usageSummary = report.usage.steps
     .map(
@@ -870,7 +989,9 @@ describe("eval-budget whole-applet grader calibration", () => {
 
         const resultsByViewport: Array<{
           label: string;
+          width: number;
           initialIdentical: boolean;
+          phoneFit: PhoneFitEvidence | null;
           working: BudgetGradeReport;
           decoy: BudgetGradeReport;
           missingRegion: BudgetGradeReport;
@@ -891,8 +1012,9 @@ describe("eval-budget whole-applet grader calibration", () => {
               const initialText = (await page.locator("body").innerText()).trim();
               const initialShot = await page.screenshot({ fullPage: true });
               if (workingMedia) writeFileSync(workingMedia.fullShotPath, initialShot);
+              const phoneFit = vp.width === 390 ? await measurePhoneFit(page) : null;
               const report = await gradeBudgetApplet(page, grading);
-              return { initialText, initialShot, report };
+              return { initialText, initialShot, phoneFit, report };
             },
             workingMedia,
           );
@@ -943,7 +1065,9 @@ describe("eval-budget whole-applet grader calibration", () => {
 
           resultsByViewport.push({
             label: vp.label,
+            width: vp.width,
             initialIdentical,
+            phoneFit: workingRun.phoneFit,
             working: workingRun.report,
             decoy: decoyRun.report,
             missingRegion,
@@ -1032,6 +1156,29 @@ describe("eval-budget whole-applet grader calibration", () => {
           expect(res.working.choices.passed).toBe(true);
           expect(res.working.choices.steps).toHaveLength(4);
           expect(res.working.choices.steps.every((s) => s.ok)).toBe(true);
+
+          if (res.width === 390) {
+            expect(res.phoneFit).not.toBeNull();
+            expect(res.phoneFit!.tables).toHaveLength(6);
+            expect(
+              res.phoneFit!.tables.every(
+                (t) => t.insideCard && t.noWrapScroll && t.noCellOverflow && t.minFontPx >= 12,
+              ),
+            ).toBe(true);
+            expect(res.phoneFit!.hintVisible).toBe(true);
+            expect(res.phoneFit!.hintText).toContain("1-4");
+            const expectedLabels = grading.gradingKey.truth.options.map((o) => o.label);
+            expect(res.phoneFit!.badges).toEqual(
+              expectedLabels.map((label, idx) => ({
+                label,
+                badgeText: String(idx + 1),
+                hintAttr: String(idx + 1),
+                visible: true,
+                insideOption: true,
+                overlapsLabel: false,
+              })),
+            );
+          }
 
           // Matched decoy: identical start, fails frozen usage, frozen ceiling, and wrong confirmation despite right event
           expect(res.decoy.passed).toBe(false);
