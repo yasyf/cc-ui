@@ -6294,6 +6294,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
       try {
         const page = await context.newPage();
+        const nearerOther: string[] = [];
         for (const hostWidth of [966, 1080, 1240]) {
           await page.goto(server.url, { waitUntil: "load" });
           await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
@@ -6310,7 +6311,6 @@ describe("live updates, events, and sandboxed custom block", () => {
             () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
           );
           let labelCount = 0;
-          let nearerOther = 0;
           let clipped = 0;
           let leaderCrossings = 0;
           for (const story of seedShed.stories!) {
@@ -6377,22 +6377,26 @@ describe("live updates, events, and sandboxed custom block", () => {
                   const p1 = lead.getPointAtLength(L);
                   for (const [k, pts] of arrows) if (k !== idx && crosses([p0.x, p0.y], [p1.x, p1.y], pts)) lc += 1;
                 }
-                out.push({ ownD, otherAct, clip, lc });
+                out.push({ step: idx + 1, ownD, otherAct, clip, lc });
               }
               return out;
             });
             for (const l of res) {
               labelCount += 1;
-              if (l.otherAct + 0.5 < l.ownD) nearerOther += 1;
+              if (l.otherAct + 0.5 < l.ownD) {
+                nearerOther.push(
+                  `width=${hostWidth} story=${story.id} step=${l.step} ownD=${l.ownD.toFixed(2)} otherAct=${l.otherAct.toFixed(2)}`,
+                );
+              }
               if (l.clip) clipped += 1;
               leaderCrossings += l.lc;
             }
           }
           expect(labelCount).toBe(19);
-          expect(nearerOther).toBe(0);
           expect(clipped).toBe(0);
           expect(leaderCrossings).toBe(0);
         }
+        expect(nearerOther).toEqual([]);
       } finally {
         await context.close();
       }
