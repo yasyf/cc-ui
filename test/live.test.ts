@@ -6408,6 +6408,7 @@ describe("live updates, events, and sandboxed custom block", () => {
 
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
       try {
+        const parallelFailures: string[] = [];
         for (const variant of variants) {
           for (const padX of [41, 33]) {
             const page = await context.newPage();
@@ -6521,17 +6522,23 @@ describe("live updates, events, and sandboxed custom block", () => {
                 const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
                 return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
               };
+              let leaderPaths = 0;
+              let eligibleLeaders = 0;
+              let parallelComparisons = 0;
               let maxParallelPx = 0;
               for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step .lead path")) {
+                leaderPaths += 1;
                 if (getComputedStyle(p).stroke === "none" || !p.getAttribute("stroke-dasharray")) continue;
                 const L = p.getTotalLength();
                 if (L < 15) continue;
+                eligibleLeaders += 1;
                 const ownStep = p.closest<SVGGElement>(".step")!.dataset.step;
                 const n = Math.max(40, Math.ceil(L / 2));
                 const dsPx = (L / n) * scale;
                 const samples = Array.from({ length: n }, (_, i) => p.getPointAtLength((L * (i + 0.5)) / n));
                 for (const rt of solidRoutes) {
                   if (rt.step === ownStep) continue;
+                  parallelComparisons += 1;
                   let nearPx = 0;
                   for (const pt of samples) {
                     let minD = Infinity;
@@ -6561,6 +6568,10 @@ describe("live updates, events, and sandboxed custom block", () => {
                 dashedClearanceSamples,
                 dashedParallelSamples,
                 dashedMinClearancePx,
+                solidRouteCount: solidRoutes.length,
+                leaderPaths,
+                eligibleLeaders,
+                parallelComparisons,
                 maxParallelPx,
               };
             });
@@ -6577,10 +6588,16 @@ describe("live updates, events, and sandboxed custom block", () => {
             } else if (res.dashedClearanceSamples > 0) {
               expect(res.dashedMinClearancePx).toBeGreaterThanOrEqual(9.7);
             }
+            if (res.parallelComparisons <= 0) {
+              parallelFailures.push(
+                `expectDashed=${variant.expectDashed} padX=${padX} solidRoutes=${res.solidRouteCount} leaderPaths=${res.leaderPaths} eligibleLeaders=${res.eligibleLeaders} parallelComparisons=${res.parallelComparisons}`,
+              );
+            }
             expect(res.maxParallelPx).toBeLessThanOrEqual(32);
             await page.close();
           }
         }
+        expect(parallelFailures).toEqual([]);
       } finally {
         await context.close();
       }
