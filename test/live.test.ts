@@ -6031,6 +6031,53 @@ describe("live updates, events, and sandboxed custom block", () => {
                 }
               }
             }
+            const solidRoutes = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path"))
+              .filter(
+                (p) =>
+                  !p.closest(".hl") &&
+                  !p.closest(".lead") &&
+                  !p.getAttribute("stroke-dasharray") &&
+                  getComputedStyle(p).stroke !== "none" &&
+                  p.getTotalLength() >= 15,
+              )
+              .map((p) => {
+                const len = p.getTotalLength();
+                const m = Math.max(40, Math.ceil(len / 4));
+                return {
+                  step: p.closest<SVGGElement>(".step")!.dataset.step,
+                  pts: Array.from({ length: m + 1 }, (_, i) => p.getPointAtLength((len * i) / m)),
+                };
+              });
+            const ptToSeg = (x: number, y: number, a: DOMPoint, b: DOMPoint) => {
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const l2 = dx * dx + dy * dy;
+              const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
+              return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
+            };
+            let maxParallelPx = 0;
+            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step .lead path")) {
+              if (getComputedStyle(p).stroke === "none" || !p.getAttribute("stroke-dasharray")) continue;
+              const L = p.getTotalLength();
+              if (L < 15) continue;
+              const ownStep = p.closest<SVGGElement>(".step")!.dataset.step;
+              const n = Math.max(40, Math.ceil(L / 2));
+              const dsPx = (L / n) * scale;
+              const samples = Array.from({ length: n }, (_, i) => p.getPointAtLength((L * (i + 0.5)) / n));
+              for (const rt of solidRoutes) {
+                if (rt.step === ownStep) continue;
+                let nearPx = 0;
+                for (const pt of samples) {
+                  let minD = Infinity;
+                  for (let j = 0; j < rt.pts.length - 1; j++) {
+                    const d = ptToSeg(pt.x, pt.y, rt.pts[j]!, rt.pts[j + 1]!);
+                    if (d < minD) minD = d;
+                  }
+                  if (minD * scale <= 8) nearPx += dsPx;
+                }
+                if (nearPx > maxParallelPx) maxParallelPx = nearPx;
+              }
+            }
             const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".pathlayer text")).filter(
               (t) => !t.classList.contains("t-paper"),
             );
@@ -6038,12 +6085,13 @@ describe("live updates, events, and sandboxed custom block", () => {
               const r = t.getBoundingClientRect();
               return r.left < cr.left - 1 || r.right > cr.right + 1;
             }).length;
-            return { scale, labelCount: texts.length, clippedX, minClearancePx };
+            return { scale, labelCount: texts.length, clippedX, minClearancePx, maxParallelPx };
           });
           expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
           expect(res.labelCount).toBe(8);
           expect(res.clippedX).toBe(0);
           expect(res.minClearancePx).toBeGreaterThanOrEqual(9.7);
+          expect(res.maxParallelPx).toBeLessThanOrEqual(32);
           await page.close();
         }
       } finally {

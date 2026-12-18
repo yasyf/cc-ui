@@ -631,7 +631,8 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
   const tie = (r, mx, my) => [[clamp(mx, r.x, r.x + r.w), clamp(my, r.y, r.y + r.h)], [mx, my]];
   const toward = (r, [x1, y1], [x2, y2]) => {
     const L = (x2 - x1) ** 2 + (y2 - y1) ** 2;
-    const t = L ? clamp(((r.x + r.w / 2 - x1) * (x2 - x1) + (r.y + r.h / 2 - y1) * (y2 - y1)) / L, 0.15, 0.85) : 0.5;
+    const m = single ? 0.06 : 0.15;
+    const t = L ? clamp(((r.x + r.w / 2 - x1) * (x2 - x1) + (r.y + r.h / 2 - y1) * (y2 - y1)) / L, m, 1 - m) : 0.5;
     return tie(r, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
   };
   const samePoly = (a, b) => a === b || (a?.length === b?.length && (a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1]) || a.every((p, i) => p[0] === b[b.length - 1 - i][0] && p[1] === b[b.length - 1 - i][1])));
@@ -660,6 +661,46 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
     for (let i = 0; i < poly.length - 1; i++) if (segHit(a, b, poly[i], poly[i + 1])) return true;
     return false;
   };
+  const leadCrowds = ([[x1, y1], [x2, y2]], poly) => {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const L = Math.hypot(dx, dy);
+    if (L <= 32) return false;
+    const R = 12;
+    const xlo = Math.min(x1, x2) - R;
+    const xhi = Math.max(x1, x2) + R;
+    const ylo = Math.min(y1, y2) - R;
+    const yhi = Math.max(y1, y2) + R;
+    let near = 0;
+    for (let i = 0; i < poly.length - 1; i++) {
+      const [ax, ay] = poly[i];
+      const [bx, by] = poly[i + 1];
+      if (Math.max(ax, bx) < xlo || Math.min(ax, bx) > xhi || Math.max(ay, by) < ylo || Math.min(ay, by) > yhi) continue;
+      const sx = bx - ax;
+      const sy = by - ay;
+      const sL = Math.hypot(sx, sy);
+      if (sL < 1) continue;
+      const ux = sx / sL;
+      const uy = sy / sL;
+      const rx = x1 - ax;
+      const ry = y1 - ay;
+      let lo = 0;
+      let hi = 1;
+      const clip = (a, d, mn, mx) => {
+        if (Math.abs(d) < 1e-6) return a >= mn && a <= mx;
+        const t1 = (mn - a) / d;
+        const t2 = (mx - a) / d;
+        lo = Math.max(lo, Math.min(t1, t2));
+        hi = Math.min(hi, Math.max(t1, t2));
+        return lo <= hi;
+      };
+      if (clip(rx * ux + ry * uy, dx * ux + dy * uy, 0, sL) && clip(-rx * uy + ry * ux, -dx * uy + dy * ux, -R, R)) {
+        near += (hi - lo) * L;
+        if (near > 32) return true;
+      }
+    }
+    return false;
+  };
   const cuts = ([[x1, y1], [x2, y2]], routes = null) => {
     const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 4);
     for (let i = 1; i <= n; i++) {
@@ -668,7 +709,7 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
       if (i < n && taken.some((o) => x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h)) return true;
       if (boxes && boxes.some((b) => x > b.x - 12 && x < b.x + b.w + 12 && y > b.y - 10 && y < b.y + b.h + 10)) return true;
     }
-    return routes ? routes.some((p) => leadHits([[x1, y1], [x2, y2]], p)) : false;
+    return routes ? routes.some((p) => leadHits([[x1, y1], [x2, y2]], p) || (single && leadCrowds([[x1, y1], [x2, y2]], p))) : false;
   };
   const spiral = (size, mx, my, soft, strict, reach, lead, own, others = null, activeOther = null, yCap = true) => {
     const yLo = own?.length ? Math.min(...own.map((p) => p[1])) : my;
@@ -683,9 +724,11 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
       if (strict && ((strict === "clear" && cost) || !l)) return null;
       const alc = l ? act.filter((p) => leadHits(l, p)).length : 0;
       const lc = l ? other.filter((p) => leadHits(l, p)).length : 0;
+      const ahug = single && l ? act.filter((p) => leadCrowds(l, p)).length : 0;
+      const hug = single && l ? other.filter((p) => leadCrowds(l, p)).length : 0;
       const ox = outX(r);
       const d = l ? Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]) : dist;
-      return { r, cost, ox, lc, score: cost * 4000 + oxCost(ox) + alc * 1600 + (lc - alc) * 1000 + d * 0.4 };
+      return { r, cost, ox, lc: lc + hug, score: cost * 4000 + oxCost(ox) + ahug * 5000 + (hug - ahug) * 2000 + alc * 1600 + (lc - alc) * 1000 + d * 0.4 };
     };
     let best = null;
     for (let rad = 30; rad <= (reach || 520); rad += 14) {
@@ -722,7 +765,7 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
     return best ? best.r : null;
   };
   const near = (size, pts, soft, strict, dry = false, minY = null, active = null) => {
-    const keep = (r, leader = null) => { if (!dry) { taken.push(r); if (leader) leads.push(leader); } return { r, leader }; };
+    const keep = (r, leader = null) => { if (!dry) { taken.push(r); if (leader) leads.push(leader); } return { r, leader, hug: single && leader ? actOther.filter((s) => leadCrowds(leader, s)).length : 0 }; };
     const other = uniqOther(soft, pts);
     const actOther = active ? uniqOther(active, pts) : other;
     const segs = [];
@@ -775,7 +818,9 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
         if (cuts(l)) return;
         const alc = actOther.filter((s) => leadHits(l, s)).length;
         const lc = other.filter((s) => leadHits(l, s)).length;
-        const sc = alc * 1600 + (lc - alc) * 1000 + Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]);
+        const ahug = single ? actOther.filter((s) => leadCrowds(l, s)).length : 0;
+        const hug = single ? other.filter((s) => leadCrowds(l, s)).length : 0;
+        const sc = ahug * 5000 + (hug - ahug) * 2000 + alc * 1600 + (lc - alc) * 1000 + Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]);
         if (!pick || sc < pick.sc) pick = { l, sc };
       };
       tryL(f);
@@ -787,7 +832,7 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
     };
     const clear = spiral(size, mx, my, soft, "clear", band ? 360 : 140, lead, pts, other, actOther);
     const clearLead = clear ? lead(clear) : null;
-    const clearLc = clearLead ? other.filter((s) => leadHits(clearLead, s)).length : Infinity;
+    const clearLc = clearLead ? other.filter((s) => leadHits(clearLead, s) || (single && leadCrowds(clearLead, s))).length : Infinity;
     if (bestClear && !(tight && best.ox) && (!clear || outX(clear) >= best.ox)) return keep(best.r);
     const wide = (tight ? clear && !outX(clear) : clear) && !clearLc ? clear : spiral(size, mx, my, soft, "clear", 520, lead, pts, other, actOther, !(tight && single));
     if (tight && bestClear && !best.ox && (!wide || outX(wide) > 0)) return keep(best.r);
@@ -2422,17 +2467,20 @@ class Board {
     } else {
       let edge = p[0];
       let mid = Infinity;
+      let rightEdge = bx1;
       for (const s of softLines) {
         for (let i = 0; i < s.length - 1; i++) {
           if (Math.abs(s[i][0] - s[i + 1][0]) >= 1 || Math.min(s[i][1], s[i + 1][1]) >= y1 || Math.max(s[i][1], s[i + 1][1]) <= y0) continue;
           if (s[i][0] > edge && s[i][0] < bx0) edge = s[i][0];
           if (s[i][0] >= bx0 && s[i][0] <= bx1 && s[i][0] < mid) mid = s[i][0];
+          if (s[i][0] > rightEdge) rightEdge = s[i][0];
         }
       }
       if (mid < Infinity) {
         add(mid - 3 - (p[0] + 5) - pad);
         if (edge > p[0]) add(mid - 3 - (edge + 5) - pad);
       }
+      if (rightEdge > bx1) add(x1 - (rightEdge + 3) - pad);
     }
     return out.sort((a, b) => b - a);
   }
@@ -2451,7 +2499,10 @@ class Board {
         if (!altSpot) continue;
         const aox = oxOf(altSpot);
         const sox = oxOf(spot);
-        if (aox < sox || (aox === sox && (!altSpot.leader || leadLen(altSpot) + 12 < leadLen(spot)))) {
+        const ah = altSpot.hug || 0;
+        const sh = spot?.hug || 0;
+        const chops = rows.some((r) => r.text && maxWord(r.text, ty) > nw + (r.n != null ? 28 : 0));
+        if (aox < sox || (aox === sox && (ah < sh || (!chops && ah === sh && (!altSpot.leader || leadLen(altSpot) + 12 < leadLen(spot)))))) {
           size = altSize;
           spot = altSpot;
           if (!spot.leader && !aox) break;
