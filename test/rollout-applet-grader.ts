@@ -12,8 +12,10 @@ export interface ScheduleOptionExpectation {
 }
 
 export interface RolloutScheduleCheck {
+  stepId?: string;
   failures: number;
   speed: FixSpeed;
+  recommended: string;
   rows: readonly ScheduleOptionExpectation[];
 }
 
@@ -65,8 +67,13 @@ export interface ScheduleRowResult {
 }
 
 export interface ScheduleStepResult {
+  stepId: string;
   failures: number;
   speed: FixSpeed;
+  observedRecommendation: string | null;
+  recommendationOk: boolean;
+  badgeConflict: boolean;
+  choiceUnchanged: boolean;
   rows: ScheduleRowResult[];
   ok: boolean;
 }
@@ -423,6 +430,85 @@ async function locateDecoratedChoice(page: Page, label: string): Promise<Locator
   return (await control.isVisible()) ? control : null;
 }
 
+async function readScenarioRecommendation(
+  scheduleRegion: Locator,
+  optionLabels: readonly string[],
+): Promise<string | null> {
+  return scheduleRegion.evaluate((region, labels: string[]) => {
+    const clean = (value: string | null | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+    const isVisible = (el: Element): boolean => {
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const recHeader =
+      /(?:current\s+scenario\s+recommendation|scenario\s+recommendation|recommended\s+(?:here|for\s+this\s+scenario|now))\s*:\s*(.+)/i;
+    const candidates = Array.from(region.querySelectorAll("p, div, li, span, h3, h4")).filter(
+      (el) => !el.closest("table, select, input, label") && !el.querySelector("table") && isVisible(el),
+    );
+    const matched = new Set<string>();
+    for (const el of candidates) {
+      const hasMatchingChild = Array.from(el.children).some((child) => recHeader.test(clean(child.textContent)));
+      if (hasMatchingChild) continue;
+      const text = clean(el.textContent);
+      const m = text.match(recHeader);
+      if (!m || !m[1]) continue;
+      const afterColon = clean(m[1]);
+      const found = labels.filter((label) => {
+        const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
+        return new RegExp(`^${escaped}(?:\\s|[.,;:—–-]|$)`, "i").test(afterColon);
+      });
+      if (found.length === 1 && found[0] !== undefined) matched.add(found[0]);
+      else return null;
+    }
+    if (matched.size !== 1) return null;
+    return Array.from(matched)[0] ?? null;
+  }, [...optionLabels]);
+}
+
+async function readChoiceBadgeAndFocusState(
+  page: Page,
+  optionLabels: readonly string[],
+): Promise<{
+  focusedLabel: string | null;
+  recommendedBadgeLabels: string[];
+}> {
+  return page.evaluate((labels: string[]) => {
+    const clean = (value: string | null | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+    const isVisible = (el: Element): boolean => {
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const controls = Array.from(document.querySelectorAll('[role="option"], [role="radio"]')).filter(isVisible);
+    let focusedLabel: string | null = null;
+    const recommendedBadgeLabels: string[] = [];
+
+    for (const ctrl of controls) {
+      const text = clean(ctrl.textContent);
+      const labelEl = ctrl.querySelector(".cc-ap-opt-label");
+      const labelText = labelEl ? clean(labelEl.textContent) : text;
+      const matchedLabel =
+        labels.find((label) => {
+          const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
+          return new RegExp(`^${escaped}(?:\\s|$)`, "i").test(labelText);
+        }) ?? null;
+      if (!matchedLabel) continue;
+      if (ctrl.getAttribute("aria-selected") === "true" || ctrl.getAttribute("aria-checked") === "true") {
+        focusedLabel = matchedLabel;
+      }
+      const badges = Array.from(ctrl.querySelectorAll(".cc-ap-badge")).filter(isVisible);
+      const badgeText = badges.length > 0 ? badges.map((b) => clean(b.textContent)).join(" ") : text;
+      if (/\brecommend(?:ed|ation)?\b/i.test(badgeText)) {
+        recommendedBadgeLabels.push(matchedLabel);
+      }
+    }
+    return { focusedLabel, recommendedBadgeLabels };
+  }, [...optionLabels]);
+}
+
 export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec): Promise<RolloutGradeReport> {
   const reasons: string[] = [];
   const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
@@ -582,9 +668,13 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
     if (!scheduleReady) {
       reasons.push("missing:scheduleControls");
     } else {
+      const optionLabels = grading.gradingKey.truth.options.map((o) => o.label);
+      const initialChoiceState = await readChoiceBadgeAndFocusState(page, optionLabels);
+      const initialPickCount = (await readEventLog(page)).picks.length;
+
       for (let idx = 0; idx < grading.scheduleChecks.length; idx++) {
         const check = grading.scheduleChecks[idx]!;
-        const stepKey = `${check.failures}-${check.speed}`;
+        const stepKey = check.stepId ?? `${check.failures}-${check.speed}`;
         if (idx > 0 || (await failuresInput.inputValue()) !== String(check.failures)) {
           await failuresInput.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
           await failuresInput.fill(String(check.failures));
@@ -592,7 +682,17 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
         const speedSet = await setFixSpeed(page, check.speed, useTouch);
         if (!speedSet) {
           reasons.push(`missing:fixSpeed:${check.speed}`);
-          scheduleSteps.push({ failures: check.failures, speed: check.speed, rows: [], ok: false });
+          scheduleSteps.push({
+            stepId: stepKey,
+            failures: check.failures,
+            speed: check.speed,
+            observedRecommendation: null,
+            recommendationOk: false,
+            badgeConflict: false,
+            choiceUnchanged: true,
+            rows: [],
+            ok: false,
+          });
           continue;
         }
 
@@ -635,11 +735,37 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
             ok: dateOk && marginOk && verdictOk,
           });
         }
+
+        const observedRecommendation = await readScenarioRecommendation(scheduleRegion, optionLabels);
+        const recommendationOk = observedRecommendation === check.recommended;
+        if (!recommendationOk) reasons.push(`schedule-recommendation-mismatch:${stepKey}`);
+
+        const choiceState = await readChoiceBadgeAndFocusState(page, optionLabels);
+        const currentPickCount = (await readEventLog(page)).picks.length;
+        const conflictingBadges = choiceState.recommendedBadgeLabels.filter((label) => label !== check.recommended);
+        const badgeConflict = conflictingBadges.length > 0;
+        for (const conflictLabel of conflictingBadges) {
+          reasons.push(`schedule-conflicting-badge:${stepKey}:${conflictLabel}`);
+        }
+        const choiceUnchanged =
+          choiceState.focusedLabel === initialChoiceState.focusedLabel && currentPickCount === initialPickCount;
+        if (!choiceUnchanged) reasons.push(`schedule-changed-user-choice:${stepKey}`);
+
         scheduleSteps.push({
+          stepId: stepKey,
           failures: check.failures,
           speed: check.speed,
+          observedRecommendation,
+          recommendationOk,
+          badgeConflict,
+          choiceUnchanged,
           rows: rowResults,
-          ok: rowResults.length === check.rows.length && rowResults.every((r) => r.ok),
+          ok:
+            rowResults.length === check.rows.length &&
+            rowResults.every((r) => r.ok) &&
+            recommendationOk &&
+            !badgeConflict &&
+            choiceUnchanged,
         });
       }
     }
