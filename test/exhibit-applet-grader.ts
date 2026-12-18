@@ -103,6 +103,7 @@ export interface ExhibitGradeReport {
   };
   settings: {
     steps: SettingStepResult[];
+    keyboardToggleOk: boolean | null;
     passed: boolean;
   };
   plan: {
@@ -254,7 +255,8 @@ async function hasLeadingMatch(
 async function readSvgEvidence(group: Locator): Promise<{
   visible: boolean;
   fitsViewport: boolean;
-  signature: string | null;
+  geometrySignature: string | null;
+  liveSignature: string | null;
   labelCount: number;
   visibleLabelText: string;
   minLabelPx: number | null;
@@ -268,7 +270,8 @@ async function readSvgEvidence(group: Locator): Promise<{
     return {
       visible: false,
       fitsViewport: false,
-      signature: null,
+      geometrySignature: null,
+      liveSignature: null,
       labelCount: 0,
       visibleLabelText: "",
       minLabelPx: null,
@@ -284,36 +287,45 @@ async function readSvgEvidence(group: Locator): Promise<{
   const fitsViewport = Boolean(box && box.x >= -1 && box.x + box.width <= viewportWidth + 1);
 
   const metrics = await svg.evaluate((el) => {
+    const normAttr = (val: string) => {
+      const trimmed = val.trim();
+      return /^-?\d+(?:\.\d+)?$/.test(trimmed) ? String(Number(trimmed)) : trimmed.replace(/\s+/g, " ");
+    };
     const shapes = Array.from(el.querySelectorAll("rect, line, path, polygon, polyline, circle, ellipse"));
-    const shapeSig = shapes
-      .map((node) => {
-        const attrs = [
-          "x",
-          "y",
-          "width",
-          "height",
-          "x1",
-          "y1",
-          "x2",
-          "y2",
-          "d",
-          "points",
-          "cx",
-          "cy",
-          "r",
-          "fill",
-          "stroke",
-          "stroke-dasharray",
-        ]
-          .map((name) => {
-            const val = node.getAttribute(name);
-            return val !== null ? `${name}=${val}` : "";
-          })
-          .filter(Boolean)
-          .join(",");
-        return `${node.tagName.toLowerCase()}(${attrs})`;
-      })
-      .join("|");
+    const geometryAttrs = [
+      "x",
+      "y",
+      "width",
+      "height",
+      "rx",
+      "ry",
+      "x1",
+      "y1",
+      "x2",
+      "y2",
+      "d",
+      "points",
+      "cx",
+      "cy",
+      "r",
+      "transform",
+    ];
+    const visualAttrs = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity"];
+    const buildSig = (attrNames: string[]) =>
+      shapes
+        .map((node) => {
+          const attrs = attrNames
+            .map((name) => {
+              const val = node.getAttribute(name);
+              return val !== null ? `${name}=${normAttr(val)}` : "";
+            })
+            .filter(Boolean)
+            .join(",");
+          return `${node.tagName.toLowerCase()}(${attrs})`;
+        })
+        .join("|");
+    const geometrySig = buildSig(geometryAttrs);
+    const visualSig = buildSig([...geometryAttrs, ...visualAttrs]);
 
     let exhibitTileCount = 0;
     for (const rectEl of Array.from(el.querySelectorAll("rect"))) {
@@ -377,7 +389,8 @@ async function readSvgEvidence(group: Locator): Promise<{
 
     const visibleLabelText = labelParts.join(" ");
     return {
-      signature: shapeSig ? `${shapeSig}||${visibleLabelText}` : null,
+      geometrySignature: geometrySig || null,
+      liveSignature: visualSig ? `${visualSig}||${visibleLabelText}` : null,
       labelCount: labelParts.length,
       visibleLabelText,
       minLabelPx: minFont === Infinity ? null : Math.round(minFont * 10) / 10,
@@ -391,18 +404,116 @@ async function readSvgEvidence(group: Locator): Promise<{
   return { visible, fitsViewport, ...metrics };
 }
 
-function parseOptionOutcomeText(text: string): { litCount: number | null; darkExhibits: string[] } {
+async function readVisibleOptionText(group: Locator): Promise<{ visibleText: string; domText: string }> {
+  return group.evaluate((root) => {
+    const blockSelector = "p, div, li, h1, h2, h3, h4, h5, h6, dt, dd, tr, section, article";
+    const isHiddenStyle = (st: CSSStyleDeclaration): boolean => {
+      if (st.display === "none" || st.visibility === "hidden" || st.visibility === "collapse") return true;
+      const opacity = parseFloat(st.opacity);
+      if (Number.isFinite(opacity) && opacity <= 0.05) return true;
+      if (st.clipPath && /(?:inset\(\s*(?:50|100)%|circle\(\s*0(?:px|%)?\b)/i.test(st.clipPath)) return true;
+      if (st.clip && /^rect\(\s*0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?\s*\)$/i.test(st.clip)) {
+        return true;
+      }
+      return false;
+    };
+    const isTransparentColor = (color: string): boolean => {
+      if (color === "transparent") return true;
+      const m =
+        color.match(/\/\s*([0-9.]+)\s*\)$/) ??
+        color.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)$/i);
+      const alpha = m?.[1];
+      return alpha !== undefined && parseFloat(alpha) <= 0.05;
+    };
+    const isVisibleTextNode = (node: Text): boolean => {
+      const el = node.parentElement;
+      if (!el || el.closest("svg") || el.closest('[aria-hidden="true"]')) return false;
+      const elStyle = getComputedStyle(el);
+      if ((parseFloat(elStyle.fontSize) || 0) < 6) return false;
+      if (isTransparentColor(elStyle.color)) return false;
+      if (Math.abs(parseFloat(elStyle.textIndent) || 0) > 500) return false;
+
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      if (rect.width <= 1 || rect.height <= 1) return false;
+      const docLeft = rect.left + window.scrollX;
+      const docRight = rect.right + window.scrollX;
+      const docBottom = rect.bottom + window.scrollY;
+      if (docRight <= 0 || docLeft >= document.documentElement.scrollWidth + 1 || docBottom <= 0) {
+        return false;
+      }
+
+      let cur: Element | null = el;
+      while (cur && cur !== document.documentElement) {
+        const st = getComputedStyle(cur);
+        if (isHiddenStyle(st)) return false;
+        const clipsX = st.overflowX === "hidden" || st.overflowX === "clip";
+        const clipsY = st.overflowY === "hidden" || st.overflowY === "clip";
+        if (clipsX || clipsY) {
+          const cr = cur.getBoundingClientRect();
+          if ((clipsX && cr.width <= 1) || (clipsY && cr.height <= 1)) return false;
+          if (clipsX && (rect.right <= cr.left + 1 || rect.left >= cr.right - 1)) return false;
+          if (clipsY && (rect.bottom <= cr.top + 1 || rect.top >= cr.bottom - 1)) return false;
+        }
+        cur = cur.parentElement;
+      }
+      return true;
+    };
+
+    const collectLines = (visibleOnly: boolean): string => {
+      const lines: string[] = [];
+      let currentBlock: Element | null = null;
+      let buf = "";
+      const flush = () => {
+        const cleaned = buf.replace(/\s+/g, " ").trim();
+        if (cleaned) lines.push(cleaned);
+        buf = "";
+      };
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const textNode = node as Text;
+        const raw = textNode.nodeValue ?? "";
+        if (!raw.trim()) continue;
+        const parent = textNode.parentElement;
+        if (!parent || parent.closest("svg")) continue;
+        if (visibleOnly && !isVisibleTextNode(textNode)) continue;
+        const block = parent.closest(blockSelector) ?? root;
+        if (block !== currentBlock) {
+          flush();
+          currentBlock = block;
+        }
+        buf += (buf ? " " : "") + raw;
+      }
+      flush();
+      return lines.join("\n");
+    };
+
+    return {
+      visibleText: collectLines(true),
+      domText: collectLines(false),
+    };
+  });
+}
+
+function parseOptionOutcomeText(text: string): {
+  litCount: number | null;
+  darkExhibits: string[];
+  hasDarkLine: boolean;
+} {
   const litMatch = text.match(/Reachable:\s*(\d+)\s+of\s+24\s+lit\b/i);
   const litCount = litMatch?.[1] !== undefined ? Number(litMatch[1]) : null;
   const darkLine = (text.match(/Dark exhibits:\s*([^\n]+)/i)?.[1] ?? "").trim();
+  const hasDarkLine = darkLine.length > 0;
   const darkExhibits =
-    !darkLine || /^none$/i.test(darkLine)
+    !hasDarkLine || /^none$/i.test(darkLine)
       ? []
       : darkLine
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
-  return { litCount, darkExhibits };
+  return { litCount, darkExhibits, hasDarkLine };
 }
 
 function parseBestTopology(text: string): string | null {
@@ -528,8 +639,8 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
 
     // 2. Three distinct live SVG diagrams showing 24 exhibits across 3 wings
     let allDiagramsOk = true;
-    const initialSignatures = new Map<string, string>();
-    const seenSignatures = new Set<string>();
+    const initialLiveSignatures = new Map<string, string>();
+    const seenGeometrySignatures = new Set<string>();
     const liveChanged = new Set<string>();
     let minLabelPx = Infinity;
 
@@ -541,11 +652,11 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
         continue;
       }
       const pic = await readSvgEvidence(group);
-      const picOk = pic.visible && Boolean(pic.signature);
+      const picOk = pic.visible && Boolean(pic.geometrySignature) && Boolean(pic.liveSignature);
       if (!picOk) reasons.push(`diagram:missing-svg:${optSpec.label}`);
       else {
-        initialSignatures.set(optSpec.label, pic.signature!);
-        seenSignatures.add(pic.signature!);
+        initialLiveSignatures.set(optSpec.label, pic.liveSignature!);
+        seenGeometrySignatures.add(pic.geometrySignature!);
       }
       if (!pic.fitsViewport) reasons.push(`diagram:overflow:${optSpec.label}`);
 
@@ -582,7 +693,7 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
     }
 
     const optionCount = grading.optionPictureChecks.length;
-    const distinctPictureCount = seenSignatures.size;
+    const distinctPictureCount = seenGeometrySignatures.size;
     if (distinctPictureCount < optionCount) {
       reasons.push(`diagrams:duplicate:${distinctPictureCount}/${optionCount}`);
     }
@@ -638,14 +749,21 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
         const optResults: OptionSettingResult[] = [];
         for (const exp of check.options) {
           const group = page.getByRole("group", { name: exp.option, exact: true });
-          const text = (await group.count()) === 1 ? await group.innerText() : "";
-          const { litCount, darkExhibits } = parseOptionOutcomeText(text);
+          const { visibleText, domText } =
+            (await group.count()) === 1
+              ? await readVisibleOptionText(group)
+              : { visibleText: "", domText: "" };
+          const { litCount, darkExhibits, hasDarkLine } = parseOptionOutcomeText(visibleText);
+          const domOutcome = parseOptionOutcomeText(domText);
           const litOk = litCount === exp.litCount;
+          const darkHidden = !hasDarkLine && domOutcome.hasDarkLine;
           const darkOk =
+            hasDarkLine &&
             darkExhibits.length === exp.darkExhibits.length &&
             darkExhibits.every((id, idx) => id === exp.darkExhibits[idx]);
           if (!litOk) reasons.push(`setting-count-mismatch:${check.key}:${exp.option}`);
-          if (!darkOk) reasons.push(`setting-dark-mismatch:${check.key}:${exp.option}`);
+          if (darkHidden) reasons.push(`setting-dark-hidden:${check.key}:${exp.option}`);
+          else if (!darkOk) reasons.push(`setting-dark-mismatch:${check.key}:${exp.option}`);
           optResults.push({
             option: exp.option,
             observedLit: litCount,
@@ -661,9 +779,20 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
         const bestOk = observedBest === check.best;
         if (!bestOk) reasons.push(`setting-best-mismatch:${check.key}`);
 
-        const tieRuleOk =
-          !check.tieExpected ||
-          (/\btie\b/i.test(verdictText) && /\bcost\b|\$6,000|\$14,000|\$21,000/i.test(verdictText));
+        let tieRuleOk = true;
+        if (check.tieExpected) {
+          const maxLit = Math.max(...check.options.map((o) => o.litCount));
+          const tiedCosts = check.options
+            .filter((o) => o.litCount === maxLit)
+            .map((o) => grading.optionCosts[o.option])
+            .filter((cost): cost is string => Boolean(cost));
+          const hasTieWord = /\btie[sd]?\b/i.test(verdictText);
+          const hasCheaperRule =
+            /\b(?:lower|lowest|cheaper|cheapest|less\s+expensive|costs?\s+less)\b/i.test(verdictText);
+          const hasTiedCosts =
+            tiedCosts.length >= 2 && tiedCosts.every((cost) => verdictText.includes(cost));
+          tieRuleOk = hasTieWord && hasCheaperRule && hasTiedCosts;
+        }
         if (!tieRuleOk) reasons.push(`setting-tie-rule-missing:${check.key}`);
 
         settingSteps.push({
@@ -680,13 +809,101 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
             const group = page.getByRole("group", { name: optSpec.label, exact: true });
             if ((await group.count()) !== 1) continue;
             const pic = await readSvgEvidence(group);
-            const initSig = initialSignatures.get(optSpec.label);
-            if (pic.signature && initSig && pic.signature !== initSig) {
+            const initSig = initialLiveSignatures.get(optSpec.label);
+            if (pic.liveSignature && initSig && pic.liveSignature !== initSig) {
               liveChanged.add(optSpec.label);
             }
           }
         }
       }
+    }
+
+    let keyboardToggleOk: boolean | null = null;
+    if (!useTouch && controlsReady) {
+      const busyRadio = trafficRadios.get("Busy")!;
+      const uBox = linkBoxes.get("U")!;
+      const allUpSpec = grading.settingChecks.find((c) => c.traffic === "Busy" && c.down.length === 0);
+      const uDownSpec = grading.settingChecks.find(
+        (c) => c.traffic === "Busy" && c.down.length === 1 && c.down[0] === "U",
+      );
+      const uPointerStep = uDownSpec ? settingSteps.find((s) => s.key === uDownSpec.key) : undefined;
+      const targetAllUp = allUpSpec?.options.find((opt) => {
+        const downOpt = uDownSpec?.options.find((d) => d.option === opt.option);
+        return downOpt !== undefined && downOpt.litCount !== opt.litCount;
+      });
+      const targetUDown = targetAllUp
+        ? uDownSpec?.options.find((d) => d.option === targetAllUp.option)
+        : undefined;
+
+      if (!(await busyRadio.isChecked())) {
+        await activateControl(busyRadio, false);
+      }
+      for (const code of grading.allLinks) {
+        const box = linkBoxes.get(code)!;
+        if (!(await box.isChecked())) {
+          await activateControl(box, false);
+        }
+      }
+
+      const tabToTarget = async (key: "Tab" | "Shift+Tab"): Promise<boolean> => {
+        await busyRadio.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+        await busyRadio.focus();
+        for (let step = 0; step < 30; step++) {
+          await page.keyboard.press(key);
+          if (await uBox.evaluate((el) => el === document.activeElement)) return true;
+        }
+        return false;
+      };
+
+      const reachedByTab = (await tabToTarget("Tab")) || (await tabToTarget("Shift+Tab"));
+      let toggledOff = false;
+      let toggledOn = false;
+      let visibleOffOk = true;
+      let visibleOnOk = true;
+
+      if (reachedByTab) {
+        const targetGroup = targetAllUp
+          ? page.getByRole("group", { name: targetAllUp.option, exact: true })
+          : null;
+        const readTargetOutcome = async () => {
+          if (!targetGroup || (await targetGroup.count()) !== 1) return null;
+          const { visibleText } = await readVisibleOptionText(targetGroup);
+          return parseOptionOutcomeText(visibleText);
+        };
+
+        await page.keyboard.press("Space");
+        toggledOff = !(await uBox.isChecked());
+        if (uPointerStep?.ok && targetUDown) {
+          const obsOff = await readTargetOutcome();
+          visibleOffOk = Boolean(
+            obsOff &&
+              obsOff.litCount === targetUDown.litCount &&
+              obsOff.hasDarkLine &&
+              obsOff.darkExhibits.length === targetUDown.darkExhibits.length &&
+              obsOff.darkExhibits.every((id, idx) => id === targetUDown.darkExhibits[idx]),
+          );
+        }
+
+        await page.keyboard.press("Space");
+        toggledOn = await uBox.isChecked();
+        if (uPointerStep?.ok && targetAllUp) {
+          const obsOn = await readTargetOutcome();
+          visibleOnOk = Boolean(
+            obsOn &&
+              obsOn.litCount === targetAllUp.litCount &&
+              obsOn.hasDarkLine &&
+              obsOn.darkExhibits.length === targetAllUp.darkExhibits.length &&
+              obsOn.darkExhibits.every((id, idx) => id === targetAllUp.darkExhibits[idx]),
+          );
+        }
+      }
+
+      if (!(await uBox.isChecked())) {
+        await activateControl(uBox, false);
+      }
+
+      keyboardToggleOk = reachedByTab && toggledOff && toggledOn && visibleOffOk && visibleOnOk;
+      if (!keyboardToggleOk) reasons.push("controls:keyboard-toggle-failed");
     }
 
     for (const optSpec of grading.optionPictureChecks) {
@@ -699,7 +916,8 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
     const settingsPassed =
       controlsReady &&
       settingSteps.length === grading.settingChecks.length &&
-      settingSteps.every((s) => s.ok);
+      settingSteps.every((s) => s.ok) &&
+      keyboardToggleOk !== false;
 
     // 4. Six planned scenarios (worst 0/6/12, totals 64/116/114), Relays vs Direct comparison in view, S6 drop
     const planReport = {
@@ -931,7 +1149,42 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
 
           const undoCleared = (await page.getByRole("status").count()) === 0;
           if (!undoCleared) reasons.push(`undo-did-not-clear:${label}`);
-          step.undoOk = undoEventCount === 1 && undoIdentityOk && undoCleared;
+
+          let undoChooserRestored = true;
+          if (undoCleared) {
+            const restoredChoices = await Promise.all(allLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
+            const allChoicesVisible =
+              restoredChoices.length === allLabels.length && restoredChoices.every((el) => el !== null);
+            let selectedLabel: string | null = null;
+            if (allChoicesVisible) {
+              for (let i = 0; i < allLabels.length; i++) {
+                const el = restoredChoices[i];
+                const optLabel = allLabels[i];
+                if (!el || !optLabel) continue;
+                const sel = (await el.getAttribute("aria-selected")) ?? (await el.getAttribute("aria-checked"));
+                if (sel === "true") {
+                  selectedLabel = optLabel;
+                  break;
+                }
+              }
+            }
+            const restoredPickBtn = selectedLabel
+              ? page.getByRole("button", { name: `Pick "${selectedLabel}"`, exact: true })
+              : null;
+            const pickActionable = Boolean(
+              restoredPickBtn &&
+                (await restoredPickBtn.count()) === 1 &&
+                (await restoredPickBtn.isVisible()) &&
+                (await restoredPickBtn.isEnabled()),
+            );
+            const changeOrRecordedButtons = await page
+              .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
+              .count();
+            undoChooserRestored = allChoicesVisible && pickActionable && changeOrRecordedButtons === 0;
+            if (!undoChooserRestored) reasons.push(`undo-chooser-not-restored:${label}`);
+          }
+
+          step.undoOk = undoEventCount === 1 && undoIdentityOk && undoCleared && undoChooserRestored;
         } else {
           reasons.push(`missing-undo-button:${label}`);
         }
@@ -962,7 +1215,7 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
         minLabelPx: minLabelPx === Infinity ? null : minLabelPx,
         passed: diagramsPassed,
       },
-      settings: { steps: settingSteps, passed: settingsPassed },
+      settings: { steps: settingSteps, keyboardToggleOk, passed: settingsPassed },
       plan: planReport,
       choices: { safeExploreOk, steps: choiceSteps, passed: choicesPassed },
       reasons,
