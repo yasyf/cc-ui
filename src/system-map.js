@@ -1182,7 +1182,7 @@ class Board {
     const k = this.inset(b);
     const tw = w - k.l - k.r;
     const name = wrap(b.name, tw - k.g, this.ty.name);
-    const role = this.o.compact ? [] : wrap(b.role, this.sil(b) === "actor" ? tw - k.g : tw, this.T.role);
+    const role = this.o.compact ? [] : wrap(b.role, this.sil(b) === "actor" || this.sil(b) === "external" ? tw - k.g : tw, this.T.role);
     const foot = this.blockFooter(b, tw);
     const strip = this.o.compact ? [] : this.stripOf(b);
     const heaps = this.o.compact ? [] : this.heapOf(b).map((m) => { const p = this.shapeOf(m); return { m, lines: wrap(p && p.role ? p.role : this.labelOf(m), w - 76, this.T.heap) }; });

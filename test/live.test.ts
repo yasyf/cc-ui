@@ -3464,6 +3464,107 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
+    "external Metering block keeps plug and 24-character role text separated at 390px and 1280px",
+    async () => {
+      const cases = [
+        { width: 390, height: 844, role: "sends the lamp-hour bill" },
+        { width: 1280, height: 900, role: "billing for each lamp-hr" },
+      ] as const;
+      for (const { width, height, role } of cases) {
+        const lampMap: ArchDoc = {
+          arch: 1,
+          name: "Street lamp billing",
+          title: "Street lamp transformer logs burn hours and bills via Metering",
+          nodes: [
+            { id: "transformer", kind: "service", name: "Transformer", role: "feeds the street lamps" },
+            { id: "ledger", kind: "store", medium: "disk", name: "Usage ledger", role: "stores lamp burn totals" },
+            { id: "metering", kind: "external", name: "Metering", role },
+          ],
+          edges: [
+            { from: "transformer", to: "ledger", label: "log burn" },
+            { from: "ledger", to: "metering", label: "send hours" },
+          ],
+          stories: [
+            {
+              id: "nightly",
+              label: "Nightly bill",
+              tone: "ok",
+              steps: [
+                { from: "transformer", to: "ledger", say: "records lamp burn hours" },
+                { from: "ledger", to: "metering", say: "sends nightly lamp usage" },
+              ],
+            },
+          ],
+          start: { story: "nightly" },
+        };
+        const doc: PageDoc = {
+          title: "Lamp Billing Map",
+          blocks: [{ kind: "diagram", id: "lamp-billing", title: "Lamp billing map", arch: lampMap }],
+        };
+        const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          }, doc);
+          await page.waitForFunction(() => {
+            const host = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]");
+            return host?.dataset.archState === "ready";
+          });
+          const res = await page.evaluate(() => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const host = root.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+            const block = host.querySelector<SVGGElement>('.overview .block[data-block="metering"]')!;
+            const paper = block.querySelector<SVGRectElement>("rect.paper")!.getBoundingClientRect();
+            const plugParts = Array.from(block.querySelectorAll<SVGGElement>(":scope > g.k-ink2")).map((el) =>
+              el.getBoundingClientRect(),
+            );
+            const plug = {
+              left: Math.min(...plugParts.map((r) => r.left)),
+              right: Math.max(...plugParts.map((r) => r.right)),
+              top: Math.min(...plugParts.map((r) => r.top)),
+              bottom: Math.max(...plugParts.map((r) => r.bottom)),
+            };
+            const roleEl = block.querySelector<SVGTextElement>("text.t-ink2")!;
+            const roleSpans = Array.from(roleEl.querySelectorAll<SVGTSpanElement>("tspan"));
+            const roleLines = roleSpans.map((el) => el.getBoundingClientRect());
+            const textLines = Array.from(block.querySelectorAll<SVGTSpanElement>("text tspan")).map((el) =>
+              el.getBoundingClientRect(),
+            );
+            const inside = (r: { left: number; right: number; top: number; bottom: number }) =>
+              r.left >= paper.left && r.right <= paper.right && r.top >= paper.top && r.bottom <= paper.bottom;
+            const hits = (a: DOMRect, b: { left: number; right: number; top: number; bottom: number }) =>
+              a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top;
+            return {
+              plugParts: plugParts.length,
+              roleText: roleSpans.map((el) => el.textContent ?? "").join(" "),
+              roleLineCount: roleLines.length,
+              plugInside: inside(plug),
+              roleInside: roleLines.every(inside),
+              roleHitsPlug: roleLines.filter((r) => hits(r, plug)).length,
+              textHitsPlug: textLines.filter((r) => hits(r, plug)).length,
+              partHits: textLines.reduce((sum, t) => sum + plugParts.filter((p) => hits(t, p)).length, 0),
+            };
+          });
+          expect(res.plugParts).toBe(4);
+          expect(res.roleText).toBe(role);
+          expect(res.roleLineCount).toBeGreaterThanOrEqual(2);
+          expect(res.plugInside).toBe(true);
+          expect(res.roleInside).toBe(true);
+          expect(res.roleHitsPlug).toBe(0);
+          expect(res.textHitsPlug).toBe(0);
+          expect(res.partHits).toBe(0);
+        } finally {
+          await context.close();
+        }
+      }
+    },
+    30_000,
+  );
+
+  test(
     "phone maps keep inline and expanded story labels readable without horizontal overflow",
     async () => {
       const studioMap: ArchDoc = {
@@ -6093,6 +6194,204 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(res.minClearancePx).toBeGreaterThanOrEqual(9.7);
           expect(res.maxParallelPx).toBeLessThanOrEqual(32);
           await page.close();
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "desktop seven-story six-node map keeps step labels beside their own route without crossing another route",
+    async () => {
+      const seedShed: ArchDoc = {
+        arch: 1,
+        name: "SeedShed",
+        title: "Six botanical stations dry harvested pods into sealed glass jars",
+        nodes: [
+          { id: "a", kind: "actor", name: "Growers", role: "Harvests ripe seed pods" },
+          { id: "b", kind: "service", name: "H3", role: "Guides daily drying runs" },
+          { id: "c", kind: "actor", name: "Seed Curator", role: "Inspects sealed seed jars" },
+          { id: "d", kind: "worker", name: "Sievers", role: "Separates chaff from pods" },
+          { id: "e", kind: "worker", name: "Dryer", role: "Warms trays with mild air" },
+          { id: "f", kind: "worker", name: "Vault", role: "Stores labeled glass jars" },
+        ],
+        edges: [
+          { from: "a", to: "e" },
+          { from: "a", to: "f" },
+          { from: "c", to: "e" },
+          { from: "c", to: "f" },
+          { from: "b", to: "f" },
+          { from: "b", to: "e" },
+          { from: "b", to: "d" },
+        ],
+        stories: [
+          {
+            id: "s1",
+            label: "Autumn lot",
+            steps: [
+              { from: "b", to: "f", say: "Checks cool glass jars on shelf 4" },
+              { from: "b", to: "d", say: "Starts brass mesh shaker 2" },
+              { from: "b", to: "e", say: "Sets warm airflow across bay" },
+            ],
+          },
+          {
+            id: "s2",
+            label: "Vault check",
+            steps: [
+              { from: "b", to: "f", say: "Logs sealed flower jars on top tier" },
+              { from: "c", to: "f", say: "Inspects stacked glass tubes" },
+              { from: "a", to: "e", say: "Loads fresh pod trays" },
+            ],
+          },
+          {
+            id: "s3",
+            label: "Fine sift",
+            steps: [
+              { from: "b", to: "f", say: "Verifies labeled packet weights" },
+              { from: "b", to: "d", say: "Feeds tiny clover pods cleanly" },
+            ],
+          },
+          {
+            id: "s4",
+            label: "Warm dry",
+            steps: [
+              { from: "a", to: "f", say: "Hangs damp herb clusters" },
+              { from: "a", to: "e", say: "Slides washed trays into warmer" },
+              { from: "b", to: "e", say: "Locks damper" },
+            ],
+          },
+          {
+            id: "s5",
+            label: "Cool pack",
+            steps: [
+              { from: "b", to: "f", say: "Checks winter jar labels early" },
+              { from: "b", to: "e", say: "Shifts dried pods onto screens" },
+            ],
+          },
+          {
+            id: "s6",
+            label: "Tray rinse",
+            steps: [
+              { from: "a", to: "f", say: "Drains rinsed seed jars onto shelves" },
+              { from: "b", to: "f", say: "Clears vault counts" },
+              { from: "b", to: "e", say: "Starts gentle cedar air sweeps" },
+            ],
+          },
+          {
+            id: "s7",
+            label: "Final jar",
+            steps: [
+              { from: "a", to: "f", say: "Drops dry flower stems" },
+              { from: "b", to: "f", say: "Records plain harvest mass" },
+              { from: "b", to: "e", say: "Runs brisk vent cycle" },
+            ],
+          },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        for (const hostWidth of [966, 1080, 1240]) {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ d, w }) => {
+              document.querySelector("main")!.style.maxWidth = "none";
+              const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+              el.style.width = `${w}px`;
+              el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+            },
+            { d: seedShed, w: hostWidth },
+          );
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          let labelCount = 0;
+          let nearerOther = 0;
+          let clipped = 0;
+          let leaderCrossings = 0;
+          for (const story of seedShed.stories!) {
+            await page.evaluate((id) => {
+              const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+              smap.classList.add("still");
+              smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${id}"]`)!.click();
+            }, story.id);
+            const res = await page.evaluate(async () => {
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+              const scale = cr.width / svg.viewBox.baseVal.width;
+              const sample = (p: SVGPathElement) => {
+                const L = p.getTotalLength();
+                return Array.from({ length: 101 }, (_, i) => {
+                  const q = p.getPointAtLength((L * i) / 100);
+                  return [q.x, q.y] as [number, number];
+                });
+              };
+              const distBox = (x0: number, y0: number, x1: number, y1: number, poly: [number, number][]) =>
+                Math.min(...poly.map(([x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1))));
+              const ccw = (a: [number, number], b: [number, number], c: [number, number]) =>
+                (c[1] - a[1]) * (b[0] - a[0]) - (b[1] - a[1]) * (c[0] - a[0]);
+              const crosses = (a: [number, number], b: [number, number], poly: [number, number][]) => {
+                for (let i = 0; i < poly.length - 1; i++) {
+                  const c = poly[i]!;
+                  const d = poly[i + 1]!;
+                  const d1 = ccw(a, b, c), d2 = ccw(a, b, d), d3 = ccw(c, d, a), d4 = ccw(c, d, b);
+                  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+                }
+                return false;
+              };
+              const stepGroups = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step"));
+              const arrows = new Map<number, [number, number][]>();
+              for (const g of stepGroups) {
+                if (g.querySelector("text")) continue;
+                const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find(
+                  (q) => !q.closest(".hl") && getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15,
+                );
+                if (p) arrows.set(Number(g.dataset.step), sample(p));
+              }
+              const out = [];
+              for (const g of stepGroups) {
+                const els = Array.from(g.querySelectorAll<SVGGraphicsElement>("circle.disc, text:not(.t-paper)"));
+                if (!els.length) continue;
+                const idx = Number(g.dataset.step);
+                const bbs = els.map((e) => e.getBBox());
+                const x0 = Math.min(...bbs.map((q) => q.x)), y0 = Math.min(...bbs.map((q) => q.y));
+                const x1 = Math.max(...bbs.map((q) => q.x + q.width)), y1 = Math.max(...bbs.map((q) => q.y + q.height));
+                const own = arrows.get(idx) || [];
+                const ownD = distBox(x0, y0, x1, y1, own) * scale;
+                let otherAct = Infinity;
+                for (const [k, pts] of arrows) if (k !== idx) otherAct = Math.min(otherAct, distBox(x0, y0, x1, y1, pts) * scale);
+                const clip = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)")).some((t) => {
+                  const r = t.getBoundingClientRect();
+                  return r.left < cr.left - 1 || r.right > cr.right + 1 || r.top < cr.top - 1 || r.bottom > cr.bottom + 1;
+                });
+                const lead = g.querySelector<SVGPathElement>(".lead path");
+                let lc = 0;
+                if (lead) {
+                  const L = lead.getTotalLength();
+                  const p0 = lead.getPointAtLength(0);
+                  const p1 = lead.getPointAtLength(L);
+                  for (const [k, pts] of arrows) if (k !== idx && crosses([p0.x, p0.y], [p1.x, p1.y], pts)) lc += 1;
+                }
+                out.push({ ownD, otherAct, clip, lc });
+              }
+              return out;
+            });
+            for (const l of res) {
+              labelCount += 1;
+              if (l.otherAct + 0.5 < l.ownD) nearerOther += 1;
+              if (l.clip) clipped += 1;
+              leaderCrossings += l.lc;
+            }
+          }
+          expect(labelCount).toBe(19);
+          expect(nearerOther).toBe(0);
+          expect(clipped).toBe(0);
+          expect(leaderCrossings).toBe(0);
         }
       } finally {
         await context.close();
