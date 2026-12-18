@@ -6409,6 +6409,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
       try {
         const parallelFailures: string[] = [];
+        const labelClearanceFailures: string[] = [];
         for (const variant of variants) {
           for (const padX of [41, 33]) {
             const page = await context.newPage();
@@ -6499,29 +6500,135 @@ describe("live updates, events, and sandboxed custom block", () => {
                 }
               }
               const solidRoutes = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path"))
-                .filter(
-                  (p) =>
+                .filter((p) => {
+                  const dash = p.getAttribute("stroke-dasharray") ?? getComputedStyle(p).strokeDasharray;
+                  return (
                     !p.closest(".hl") &&
                     !p.closest(".lead") &&
-                    !p.getAttribute("stroke-dasharray") &&
+                    !(dash && dash !== "none") &&
                     getComputedStyle(p).stroke !== "none" &&
-                    p.getTotalLength() >= 15,
-                )
+                    p.getTotalLength() >= 15
+                  );
+                })
                 .map((p) => {
                   const len = p.getTotalLength();
                   const m = Math.max(40, Math.ceil(len / 4));
+                  const ctm = p.getScreenCTM();
+                  const pts = Array.from({ length: m + 1 }, (_, i) => p.getPointAtLength((len * i) / m));
+                  const screenPts = ctm
+                    ? pts.map((pt) => ({
+                        x: ctm.a * pt.x + ctm.c * pt.y + ctm.e,
+                        y: ctm.b * pt.x + ctm.d * pt.y + ctm.f,
+                      }))
+                    : [];
                   return {
                     step: p.closest<SVGGElement>(".step")!.dataset.step,
-                    pts: Array.from({ length: m + 1 }, (_, i) => p.getPointAtLength((len * i) / m)),
+                    pts,
+                    screenPts,
                   };
                 });
-              const ptToSeg = (x: number, y: number, a: DOMPoint, b: DOMPoint) => {
+              const ptToSeg = (x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }) => {
                 const dx = b.x - a.x;
                 const dy = b.y - a.y;
                 const l2 = dx * dx + dy * dy;
                 const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
                 return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
               };
+              const ptToRect = (pt: { x: number; y: number }, r: { left: number; top: number; right: number; bottom: number }) =>
+                Math.hypot(Math.max(r.left - pt.x, 0, pt.x - r.right), Math.max(r.top - pt.y, 0, pt.y - r.bottom));
+              const segToRect = (
+                a: { x: number; y: number },
+                b: { x: number; y: number },
+                r: { left: number; top: number; right: number; bottom: number },
+              ) => {
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                let t0 = 0;
+                let t1 = 1;
+                let hit = true;
+                for (const [p, q] of [
+                  [-dx, a.x - r.left],
+                  [dx, r.right - a.x],
+                  [-dy, a.y - r.top],
+                  [dy, r.bottom - a.y],
+                ] as const) {
+                  if (p === 0) {
+                    if (q < 0) {
+                      hit = false;
+                      break;
+                    }
+                  } else {
+                    const t = q / p;
+                    if (p < 0) {
+                      if (t > t1) {
+                        hit = false;
+                        break;
+                      }
+                      if (t > t0) t0 = t;
+                    } else {
+                      if (t < t0) {
+                        hit = false;
+                        break;
+                      }
+                      if (t < t1) t1 = t;
+                    }
+                  }
+                }
+                if (hit && t0 <= t1) return 0;
+                return Math.min(
+                  ptToRect(a, r),
+                  ptToRect(b, r),
+                  ptToSeg(r.left, r.top, a, b),
+                  ptToSeg(r.right, r.top, a, b),
+                  ptToSeg(r.left, r.bottom, a, b),
+                  ptToSeg(r.right, r.bottom, a, b),
+                );
+              };
+              const storyLabels: Array<{
+                step: string;
+                steps: Set<string>;
+                rect: { left: number; top: number; right: number; bottom: number };
+              }> = [];
+              for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
+                const els = Array.from(g.querySelectorAll<SVGGraphicsElement>("circle.disc, text:not(.t-paper)"));
+                if (!els.length) continue;
+                const rects = els.map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+                if (rects.length !== els.length) continue;
+                const steps = new Set<string>(
+                  [g.dataset.step, ...Array.from(g.querySelectorAll<SVGGElement>(".step")).map((r) => r.dataset.step)].filter(
+                    (s): s is string => Boolean(s),
+                  ),
+                );
+                if (!steps.size) continue;
+                storyLabels.push({
+                  step: g.dataset.step ?? "",
+                  steps,
+                  rect: {
+                    left: Math.min(...rects.map((r) => r.left)),
+                    top: Math.min(...rects.map((r) => r.top)),
+                    right: Math.max(...rects.map((r) => r.right)),
+                    bottom: Math.max(...rects.map((r) => r.bottom)),
+                  },
+                });
+              }
+              let solidLabelComparisons = 0;
+              let solidLabelSegmentComparisons = 0;
+              let solidLabelMinClearancePx = Infinity;
+              let closestSolidLabelPair = "";
+              for (const label of storyLabels) {
+                for (const rt of solidRoutes) {
+                  if (!rt.step || label.steps.has(rt.step) || rt.screenPts.length < 2) continue;
+                  solidLabelComparisons += 1;
+                  for (let j = 0; j < rt.screenPts.length - 1; j++) {
+                    solidLabelSegmentComparisons += 1;
+                    const d = segToRect(rt.screenPts[j]!, rt.screenPts[j + 1]!, label.rect);
+                    if (d < solidLabelMinClearancePx) {
+                      solidLabelMinClearancePx = d;
+                      closestSolidLabelPair = `step=${label.step}->route=${rt.step}`;
+                    }
+                  }
+                }
+              }
               let leaderPaths = 0;
               let eligibleLeaders = 0;
               let parallelComparisons = 0;
@@ -6569,6 +6676,11 @@ describe("live updates, events, and sandboxed custom block", () => {
                 dashedParallelSamples,
                 dashedMinClearancePx,
                 solidRouteCount: solidRoutes.length,
+                storyLabelCount: storyLabels.length,
+                solidLabelComparisons,
+                solidLabelSegmentComparisons,
+                solidLabelMinClearancePx,
+                closestSolidLabelPair,
                 leaderPaths,
                 eligibleLeaders,
                 parallelComparisons,
@@ -6577,10 +6689,24 @@ describe("live updates, events, and sandboxed custom block", () => {
             });
             expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
             expect(res.labelCount).toBe(8);
+            expect(res.storyLabelCount).toBe(8);
             expect(res.clippedX).toBe(0);
             expect(res.solidClearanceSamples).toBeGreaterThan(0);
             expect(res.solidParallelSamples).toBeGreaterThan(0);
             expect(res.solidMinClearancePx).toBeGreaterThanOrEqual(9.7);
+            if (
+              res.solidLabelComparisons <= 0 ||
+              res.solidLabelSegmentComparisons <= 0 ||
+              !Number.isFinite(res.solidLabelMinClearancePx) ||
+              res.solidLabelMinClearancePx < 9.7
+            ) {
+              const minPx = Number.isFinite(res.solidLabelMinClearancePx)
+                ? res.solidLabelMinClearancePx.toFixed(2)
+                : String(res.solidLabelMinClearancePx);
+              labelClearanceFailures.push(
+                `expectDashed=${variant.expectDashed} padX=${padX} storyLabels=${res.storyLabelCount} solidRoutes=${res.solidRouteCount} comparisons=${res.solidLabelComparisons} segments=${res.solidLabelSegmentComparisons} minPx=${minPx} pair=${res.closestSolidLabelPair}`,
+              );
+            }
             if (variant.expectDashed) {
               expect(res.dashedClearanceSamples).toBeGreaterThan(0);
               expect(res.dashedParallelSamples).toBeGreaterThan(0);
@@ -6597,6 +6723,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             await page.close();
           }
         }
+        expect(labelClearanceFailures).toEqual([]);
         expect(parallelFailures).toEqual([]);
       } finally {
         await context.close();
