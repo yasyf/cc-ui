@@ -1714,7 +1714,25 @@ class Board {
     const thesis = compact ? [] : wrap(B.thesis, thesisMaxW, this.ty.thesis);
     const thesisTop = this.L.margin;
     const thesisBottom = thesisTop + thesis.length * this.ty.thesis.lh;
-    const topY = thesisBottom + (compact ? 14 : tall && showLanes ? 64 : 62);
+    const topSkip = !compact && !tall && B.paths.length
+      ? B.links.filter((l) => gy[l.from] === 0 && gy[l.to] === 0 && Math.abs(gx[l.from] - gx[l.to]) > 1).length
+      : 0;
+    const topStepH = topSkip > 1
+      ? Math.max(
+        0,
+        ...B.paths.flatMap((p) =>
+          p.steps
+            .filter((s) => s.from !== s.to && gy[s.from] === 0 && gy[s.to] === 0 && Math.abs(gx[s.from] - gx[s.to]) > 1)
+            .map((s, i) => this.rowsOf([{ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" }], this.T.step, Math.round(this.L.labelW * 1.6), true).h),
+        ),
+      )
+      : 0;
+    const topPad = compact
+      ? 14
+      : tall && showLanes
+        ? 64
+        : Math.max(62, topStepH ? 32 + (this.skin.clean ? 10 : 16) + Math.min(4, Math.ceil(topSkip / 2)) * 10 + Math.min(72, Math.ceil(topStepH)) : 62);
+    const topY = thesisBottom + topPad;
     const rowY = [];
     let y = topY;
     for (let j = 0; j < ny; j++) { rowY[j] = y; y += rowSpan[j] + (j < ny - 1 ? rgap[j] : 0); }
