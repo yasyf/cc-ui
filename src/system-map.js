@@ -1,3 +1,5 @@
+import { leadHits } from "./lib/route-geom.js";
+
 const NS = "http://www.w3.org/2000/svg";
 const FONT_HREF = "https://fonts.googleapis.com/css2?family=Shantell+Sans:wght@400;500;600;700&display=swap";
 
@@ -644,26 +646,6 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
     const out = [];
     for (const p of list || []) if ((!own || !samePoly(p, own)) && !out.some((q) => samePoly(q, p))) out.push(p);
     return out;
-  };
-  const segHit = ([x1, y1], [x2, y2], [x3, y3], [x4, y4]) => {
-    const d1 = (x4 - x3) * (y1 - y3) - (y4 - y3) * (x1 - x3);
-    const d2 = (x4 - x3) * (y2 - y3) - (y4 - y3) * (x2 - x3);
-    const d3 = (x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1);
-    const d4 = (x2 - x1) * (y4 - y1) - (y2 - y1) * (x4 - x1);
-    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
-    if (Math.abs(x1 - x2) < 1 && Math.abs(x3 - x4) < 1 && Math.abs(x1 - x3) < 2) return Math.min(y1, y2) < Math.max(y3, y4) && Math.max(y1, y2) > Math.min(y3, y4);
-    if (Math.abs(y1 - y2) < 1 && Math.abs(y3 - y4) < 1 && Math.abs(y1 - y3) < 2) return Math.min(x1, x2) < Math.max(x3, x4) && Math.max(x1, x2) > Math.min(x3, x4);
-    return false;
-  };
-  const leadHits = ([[x1, y1], [x2, y2]], poly) => {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const L = Math.hypot(dx, dy);
-    const k = L > 1 ? 0.5 / L : 0;
-    const a = [x1, y1];
-    const b = [x2 - dx * k, y2 - dy * k];
-    for (let i = 0; i < poly.length - 1; i++) if (segHit(a, b, poly[i], poly[i + 1])) return true;
-    return false;
   };
   const roundPts = (pts) => {
     if (pts.length < 3) return pts;

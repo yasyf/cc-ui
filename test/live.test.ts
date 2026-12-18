@@ -4755,7 +4755,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               smap.querySelector<HTMLButtonElement>(`.smap-chip[data-s="${id}"]`)!.click();
             }, sid);
           }
-          const res = await page.evaluate(async (checkHits) => {
+          const res = await page.evaluate(async () => {
             await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
             const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
             const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
@@ -4770,16 +4770,16 @@ describe("live updates, events, and sandboxed custom block", () => {
               .filter((t) => t.textContent?.trim() && shown(t))
               .map((t) => ({ text: t.textContent?.trim() ?? "", bb: t.getBBox() }));
             const hits: string[] = [];
-            if (checkHits) {
-              for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path")) {
-                if (p.closest(".hl") || !shown(p) || getComputedStyle(p).stroke === "none") continue;
-                const len = p.getTotalLength();
-                if (len < 15) continue;
-                for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
-                  const pt = p.getPointAtLength((len * i) / n);
-                  for (const l of labels) {
-                    if (pt.x >= l.bb.x && pt.x <= l.bb.x + l.bb.width && pt.y >= l.bb.y && pt.y <= l.bb.y + l.bb.height && !hits.includes(l.text)) hits.push(l.text);
-                  }
+            let pathCount = 0;
+            for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path")) {
+              if (p.closest(".hl") || !shown(p) || getComputedStyle(p).stroke === "none") continue;
+              const len = p.getTotalLength();
+              if (len < 15) continue;
+              pathCount += 1;
+              for (let i = 0, n = Math.max(40, Math.ceil(len / 3)); i <= n; i++) {
+                const pt = p.getPointAtLength((len * i) / n);
+                for (const l of labels) {
+                  if (pt.x >= l.bb.x && pt.x <= l.bb.x + l.bb.width && pt.y >= l.bb.y && pt.y <= l.bb.y + l.bb.height && !hits.includes(l.text)) hits.push(l.text);
                 }
               }
             }
@@ -4787,11 +4787,12 @@ describe("live updates, events, and sandboxed custom block", () => {
               .filter((t) => t.textContent?.trim() && shown(t))
               .filter((t) => { const r = t.getBoundingClientRect(); return r.left < cr.left - 1 || r.right > cr.right + 1; })
               .map((t) => t.textContent?.trim() ?? "");
-            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, labelCount: labels.length, hits, clippedX };
-          }, sid === "check-scale");
+            return { canvasW: Math.round(cr.width), scale: cr.width / svg.viewBox.baseVal.width, labelCount: labels.length, pathCount, hits, clippedX };
+          });
           expect(res.canvasW).toBe(276);
           expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
           expect(res.labelCount).toBe(stepCount);
+          expect(res.pathCount).toBeGreaterThan(0);
           expect(res.hits).toEqual([]);
           expect(res.clippedX).toEqual([]);
         }
@@ -4962,14 +4963,44 @@ describe("live updates, events, and sandboxed custom block", () => {
           return Boolean(dlg && svg && svg.viewBox.baseVal.width > 0);
         });
 
-        const swipe = async (x: number, y0: number, y1: number) => {
+        const waitSettled = (startTop: number, expectMove: boolean) =>
+          page.evaluate(
+            ({ prevTop, wantMove }) =>
+              new Promise<void>((resolve) => {
+                const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open]")!;
+                const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+                let lastTop = canvas.scrollTop;
+                let lastWin = window.scrollY;
+                let moved = !wantMove || Math.abs(lastTop - prevTop) > 0.5;
+                let stable = 0;
+                let frames = 0;
+                const step = () => {
+                  frames += 1;
+                  const top = canvas.scrollTop;
+                  const win = window.scrollY;
+                  if (Math.abs(top - prevTop) > 0.5) moved = true;
+                  if (Math.abs(top - lastTop) < 0.5 && Math.abs(win - lastWin) < 0.5) {
+                    stable += 1;
+                  } else {
+                    stable = 0;
+                    lastTop = top;
+                    lastWin = win;
+                  }
+                  if ((moved && stable >= 3) || frames >= 25) resolve();
+                  else requestAnimationFrame(step);
+                };
+                requestAnimationFrame(step);
+              }),
+            { prevTop: startTop, wantMove: expectMove },
+          );
+
+        const swipe = async (x: number, y0: number, y1: number, startTop: number, expectMove: boolean) => {
           await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y0, id: 1 }] });
           for (let i = 1; i <= 12; i++) {
             await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y0 + ((y1 - y0) * i) / 12, id: 1 }] });
-            await new Promise((r) => setTimeout(r, 12));
           }
           await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-          await new Promise((r) => setTimeout(r, 250));
+          await waitSettled(startTop, expectMove);
         };
 
         const measure = () =>
@@ -4994,14 +5025,14 @@ describe("live updates, events, and sandboxed custom block", () => {
 
         let cur = initial;
         for (let i = 0; i < 6 && cur.top < cur.max - 1; i++) {
-          await swipe(cur.cx, cur.cy + 180, cur.cy - 220);
+          await swipe(cur.cx, cur.cy + 180, cur.cy - 220, cur.top, true);
           cur = await measure();
         }
         expect(cur.top).toBeGreaterThanOrEqual(cur.max - 1);
         expect(cur.windowY).toBe(300);
 
-        await swipe(cur.cx, cur.cy + 180, cur.cy - 220);
-        await swipe(cur.cx, cur.barY + 20, cur.barY - 20);
+        await swipe(cur.cx, cur.cy + 180, cur.cy - 220, cur.top, false);
+        await swipe(cur.cx, cur.barY + 20, cur.barY - 20, cur.top, false);
         const after = await measure();
         expect(after.top).toBeGreaterThanOrEqual(after.max - 1);
         expect(after.windowY).toBe(300);
@@ -5299,43 +5330,57 @@ describe("live updates, events, and sandboxed custom block", () => {
         start: { story: "harvest" },
       };
 
-      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
-      try {
-        const page = await context.newPage();
-        await page.goto(server.url, { waitUntil: "load" });
-        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
-        await page.evaluate((d) => {
-          document.querySelector("main")!.style.maxWidth = "none";
-          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
-          el.style.width = "966px";
-          el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
-        }, arch);
-        await page.waitForFunction(
-          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
-        );
-        const fadedHits = await page.evaluate(async () => {
-          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-          const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
-          const faded = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link.dim")).map((g) => {
-            const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
-            if (!p) return [];
-            const L = p.getTotalLength();
-            return Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100));
+      const viewports = [
+        { width: 1280, height: 900, elWidth: "966px", compact: false },
+        { width: 390, height: 844, elWidth: "", compact: true },
+      ];
+      for (const vp of viewports) {
+        const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(({ d, elWidth }) => {
+            document.querySelector("main")!.style.maxWidth = "none";
+            const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+            if (elWidth) el.style.width = elWidth;
+            el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+          }, { d: arch, elWidth: vp.elWidth });
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+            const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const faded = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link.dim"))
+              .map((g) => {
+                const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
+                if (!p) return [];
+                const L = p.getTotalLength();
+                return Array.from({ length: 101 }, (_, i) => p.getPointAtLength((L * i) / 100));
+              })
+              .filter((pts) => pts.length > 0);
+            const hits: number[] = [];
+            let labelCount = 0;
+            for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
+              const texts = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)"));
+              if (!texts.length) continue;
+              labelCount += 1;
+              const bbs = texts.map((t) => t.getBBox());
+              const x0 = Math.min(...bbs.map((b) => b.x)), y0 = Math.min(...bbs.map((b) => b.y));
+              const x1 = Math.max(...bbs.map((b) => b.x + b.width)), y1 = Math.max(...bbs.map((b) => b.y + b.height));
+              if (faded.some((pts) => pts.some((pt) => pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1))) hits.push(Number(g.dataset.step) + 1);
+            }
+            return { compact: smap.classList.contains("compact"), fadedCount: faded.length, labelCount, hits };
           });
-          const hits: number[] = [];
-          for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
-            const texts = Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)"));
-            if (!texts.length) continue;
-            const bbs = texts.map((t) => t.getBBox());
-            const x0 = Math.min(...bbs.map((b) => b.x)), y0 = Math.min(...bbs.map((b) => b.y));
-            const x1 = Math.max(...bbs.map((b) => b.x + b.width)), y1 = Math.max(...bbs.map((b) => b.y + b.height));
-            if (faded.some((pts) => pts.some((pt) => pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1))) hits.push(Number(g.dataset.step) + 1);
-          }
-          return hits;
-        });
-        expect(fadedHits).toEqual([]);
-      } finally {
-        await context.close();
+          expect(res.compact).toBe(vp.compact);
+          expect(res.fadedCount).toBe(arch.edges!.length - arch.stories![0]!.steps.length);
+          expect(res.labelCount).toBe(arch.stories![0]!.steps.length);
+          expect(res.hits).toEqual([]);
+        } finally {
+          await context.close();
+        }
       }
     },
     30_000,
@@ -6121,6 +6166,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               return { x: h.x + 8, y: h.y + 8, w: h.width - 16, h: h.height - 16 };
             });
             let minClearancePx = Infinity;
+            let clearanceSamples = 0;
             for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path, .overview .link.lit path")) {
               if (p.closest(".hl") || getComputedStyle(p).stroke === "none" || !p.getAttribute("stroke-dasharray")) continue;
               const L = p.getTotalLength();
@@ -6133,8 +6179,9 @@ describe("live updates, events, and sandboxed custom block", () => {
                 const pt = p.getPointAtLength(s);
                 for (const b of boxes) {
                   if (pt.y < b.y || pt.y > b.y + b.h) continue;
+                  clearanceSamples += 1;
                   const dx = Math.max(b.x - pt.x, 0, pt.x - (b.x + b.w));
-                  if (dx > 0.1) minClearancePx = Math.min(minClearancePx, dx * scale);
+                  minClearancePx = Math.min(minClearancePx, dx * scale);
                 }
               }
             }
@@ -6192,11 +6239,12 @@ describe("live updates, events, and sandboxed custom block", () => {
               const r = t.getBoundingClientRect();
               return r.left < cr.left - 1 || r.right > cr.right + 1;
             }).length;
-            return { scale, labelCount: texts.length, clippedX, minClearancePx, maxParallelPx };
+            return { scale, labelCount: texts.length, clippedX, clearanceSamples, minClearancePx, maxParallelPx };
           });
           expect(res.scale).toBeGreaterThanOrEqual(0.84 - 0.005);
           expect(res.labelCount).toBe(8);
           expect(res.clippedX).toBe(0);
+          expect(res.clearanceSamples).toBeGreaterThan(0);
           expect(res.minClearancePx).toBeGreaterThanOrEqual(9.7);
           expect(res.maxParallelPx).toBeLessThanOrEqual(32);
           await page.close();
