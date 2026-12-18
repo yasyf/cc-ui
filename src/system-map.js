@@ -707,11 +707,11 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
   };
   const cuts = ([[x1, y1], [x2, y2]], routes = null) => {
     const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 4);
-    for (let i = 1; i <= n; i++) {
+    for (let i = 0; i <= n; i++) {
       const x = x1 + ((x2 - x1) * i) / n;
       const y = y1 + ((y2 - y1) * i) / n;
-      if (i < n && taken.some((o) => x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h)) return true;
-      if (boxes && boxes.some((b) => x > b.x - 12 && x < b.x + b.w + 12 && y > b.y - 10 && y < b.y + b.h + 10)) return true;
+      if (i > 0 && i < n && taken.some((o) => x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h)) return true;
+      if (boxes && boxes.some((b) => x > b.x - 12 && x < b.x + b.w + 12 && y > b.y - 12 && y < b.y + b.h + 12)) return true;
     }
     return routes ? routes.some((p) => leadHits([[x1, y1], [x2, y2]], p)) : false;
   };
@@ -3753,6 +3753,8 @@ class Board {
       this.key = null;
     }
     this.root.classList.toggle("compact", compact);
+    this.root.dataset.layout = lay;
+    this.root.classList.toggle("stack", stack);
     if (this.layoutKey(lay, compact, stack, cols) !== this.key) this.lay(lay, compact, stack, cols);
     this.renderChips();
     this.renderCrumbs();

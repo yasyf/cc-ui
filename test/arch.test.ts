@@ -147,7 +147,10 @@ describe('leader intersection geometry', () => {
     expect(leadHits(diag, [[5, 10], [10, 10], [10, 5]])).toBe(false);
     expect(leadHits(diag, [[10, 10], [15, 15]])).toBe(false);
     expect(leadHits([[10, 9.6], [10, 10]], [[0, 10], [20, 10]])).toBe(false);
+    expect(leadHits([[9.6, 10], [10, 10]], [[10, 0], [10, 20]])).toBe(false);
+    expect(leadHits([[9.6, 9.8], [10, 10]], [[0, 10], [20, 10]])).toBe(false);
     expect(leadHits([[10, 9.6], [10, 10]], [[0, 9.7], [20, 9.7]])).toBe(true);
+    expect(leadHits([[10, 9.6], [10, 10]], [[10.5, 0], [10.5, 20]])).toBe(true);
     expect(leadHits([[10, 10], [10, 10]], [[0, 10], [20, 10]])).toBe(false);
   });
 });

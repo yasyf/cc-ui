@@ -5331,8 +5331,8 @@ describe("live updates, events, and sandboxed custom block", () => {
       };
 
       const viewports = [
-        { width: 1280, height: 900, elWidth: "966px", compact: false },
-        { width: 390, height: 844, elWidth: "", compact: true },
+        { width: 1280, height: 900, elWidth: "966px", padX: null as number | null, layout: "wide", stack: false },
+        { width: 390, height: 844, elWidth: "", padX: 16 as number | null, layout: "tall", stack: true },
       ];
       for (const vp of viewports) {
         const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 2 });
@@ -5340,19 +5340,25 @@ describe("live updates, events, and sandboxed custom block", () => {
           const page = await context.newPage();
           await page.goto(server.url, { waitUntil: "load" });
           await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
-          await page.evaluate(({ d, elWidth }) => {
-            document.querySelector("main")!.style.maxWidth = "none";
+          await page.evaluate(({ d, elWidth, padX }) => {
+            const main = document.querySelector("main")!;
+            main.style.maxWidth = "none";
+            if (padX != null) main.style.padding = `12px ${padX}px`;
             const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
             if (elWidth) el.style.width = elWidth;
             el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
-          }, { d: arch, elWidth: vp.elWidth });
+          }, { d: arch, elWidth: vp.elWidth, padX: vp.padX });
           await page.waitForFunction(
             () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
           );
           const res = await page.evaluate(async () => {
             await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
             const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+            const canvas = smap.querySelector<HTMLElement>(".smap-canvas")!;
             const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const blockCols = new Set(
+              Array.from(svg.querySelectorAll<SVGRectElement>(".overview .block rect.hit")).map((r) => Math.round(r.getBBox().x)),
+            ).size;
             const faded = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link.dim"))
               .map((g) => {
                 const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
@@ -5372,9 +5378,27 @@ describe("live updates, events, and sandboxed custom block", () => {
               const x1 = Math.max(...bbs.map((b) => b.x + b.width)), y1 = Math.max(...bbs.map((b) => b.y + b.height));
               if (faded.some((pts) => pts.some((pt) => pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1))) hits.push(Number(g.dataset.step) + 1);
             }
-            return { compact: smap.classList.contains("compact"), fadedCount: faded.length, labelCount, hits };
+            return {
+              compact: smap.classList.contains("compact"),
+              layout: smap.dataset.layout ?? "",
+              stack: smap.classList.contains("stack"),
+              canvasW: Math.round(canvas.getBoundingClientRect().width),
+              blockCols,
+              fadedCount: faded.length,
+              labelCount,
+              hits,
+            };
           });
-          expect(res.compact).toBe(vp.compact);
+          expect(res.compact).toBe(false);
+          expect(res.layout).toBe(vp.layout);
+          expect(res.stack).toBe(vp.stack);
+          if (vp.stack) {
+            expect(res.canvasW).toBe(326);
+            expect(res.blockCols).toBe(1);
+          } else {
+            expect(res.canvasW).toBeGreaterThanOrEqual(900);
+            expect(res.blockCols).toBeGreaterThan(1);
+          }
           expect(res.fadedCount).toBe(arch.edges!.length - arch.stories![0]!.steps.length);
           expect(res.labelCount).toBe(arch.stories![0]!.steps.length);
           expect(res.hits).toEqual([]);
@@ -6087,7 +6111,7 @@ describe("live updates, events, and sandboxed custom block", () => {
           { id: "n6", kind: "actor", name: "Wharf Steward", role: "Checks woven bolts before loading cart" },
         ],
         edges: [
-          { from: "n0", to: "n6", label: "shows cloth sample" },
+          { from: "n0", to: "n6", kind: "async", label: "shows cloth sample" },
           { from: "n6", to: "n5", label: "files weekly ferry loads sheet" },
           { from: "n3", to: "n1", label: "asks fresh bobbins" },
           { from: "n1", to: "n2", label: "packs wound spools" },
@@ -6168,20 +6192,33 @@ describe("live updates, events, and sandboxed custom block", () => {
             let minClearancePx = Infinity;
             let clearanceSamples = 0;
             for (const p of svg.querySelectorAll<SVGPathElement>(".overview .pathlayer > .step path, .overview .link.lit path")) {
-              if (p.closest(".hl") || getComputedStyle(p).stroke === "none" || !p.getAttribute("stroke-dasharray")) continue;
+              const dash = p.getAttribute("stroke-dasharray") ?? getComputedStyle(p).strokeDasharray;
+              if (p.closest(".hl") || getComputedStyle(p).stroke === "none" || !dash || dash === "none") continue;
+              const isLead = Boolean(p.closest(".lead"));
               const L = p.getTotalLength();
-              if (L < 15) continue;
-              const trim = p.closest(".lead") ? 0 : Math.min(14, L * 0.2);
+              if (L < (isLead ? 1 : 15)) continue;
+              const trim = isLead ? 0 : Math.min(14, L * 0.2);
               const n = Math.max(40, Math.ceil(L / 4));
               for (let i = 0; i <= n; i++) {
                 const s = (L * i) / n;
                 if (s < trim || s > L - trim) continue;
                 const pt = p.getPointAtLength(s);
+                let matchedSpan = false;
+                let nearestPx = Infinity;
                 for (const b of boxes) {
-                  if (pt.y < b.y || pt.y > b.y + b.h) continue;
-                  clearanceSamples += 1;
                   const dx = Math.max(b.x - pt.x, 0, pt.x - (b.x + b.w));
-                  minClearancePx = Math.min(minClearancePx, dx * scale);
+                  const dy = Math.max(b.y - pt.y, 0, pt.y - (b.y + b.h));
+                  const distPx = Math.hypot(dx, dy) * scale;
+                  if (distPx < nearestPx) nearestPx = distPx;
+                  if ((pt.y >= b.y && pt.y <= b.y + b.h) || (pt.x >= b.x && pt.x <= b.x + b.w)) {
+                    matchedSpan = true;
+                    clearanceSamples += 1;
+                    minClearancePx = Math.min(minClearancePx, distPx);
+                  }
+                }
+                if (isLead && !matchedSpan && nearestPx < Infinity) {
+                  clearanceSamples += 1;
+                  minClearancePx = Math.min(minClearancePx, nearestPx);
                 }
               }
             }

@@ -22,8 +22,12 @@ export function segHit([x1, y1], [x2, y2], [x3, y3], [x4, y4]) {
     onSeg(x3, y3, x1, y1, x2, y2, d3) ||
     onSeg(x4, y4, x1, y1, x2, y2, d4)
   ) return true;
-  if (Math.abs(x1 - x2) < 1 && Math.abs(x3 - x4) < 1 && Math.abs(x1 - x3) < 2) return Math.min(y1, y2) < Math.max(y3, y4) && Math.max(y1, y2) > Math.min(y3, y4);
-  if (Math.abs(y1 - y2) < 1 && Math.abs(y3 - y4) < 1 && Math.abs(y1 - y3) < 2) return Math.min(x1, x2) < Math.max(x3, x4) && Math.max(x1, x2) > Math.min(x3, x4);
+  const dx1 = Math.abs(x1 - x2);
+  const dy1 = Math.abs(y1 - y2);
+  const dx2 = Math.abs(x3 - x4);
+  const dy2 = Math.abs(y3 - y4);
+  if (dx1 < Math.min(1, dy1 * 0.25) && dx2 < Math.min(1, dy2 * 0.25) && Math.abs(x1 - x3) < 2) return Math.min(y1, y2) < Math.max(y3, y4) && Math.max(y1, y2) > Math.min(y3, y4);
+  if (dy1 < Math.min(1, dx1 * 0.25) && dy2 < Math.min(1, dx2 * 0.25) && Math.abs(y1 - y3) < 2) return Math.min(x1, x2) < Math.max(x3, x4) && Math.max(x1, x2) > Math.min(x3, x4);
   return false;
 }
 
