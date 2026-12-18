@@ -1,0 +1,84 @@
+{
+  "id": "eval-exhibit-links",
+  "truth": {
+    "question": "Wire Lantern Hall's 24 exhibits through one central dispatcher, direct connections, or regional relays, when the best layout depends on the crowd and on which links are up?",
+    "options": [
+      {
+        "label": "Central dispatcher",
+        "costs": "$6,000 a year; one hub room and one fibre line that every exhibit depends on",
+        "follows": "Lights 24 of 24 only on a Quiet day with the fibre and all three hub links up; Busy all-up lights 12 (N1-N6, E1-E6 lit; N7-N10, E7-E8 and all West dark), Gala all-up lights 8, a fibre cut lights 0. Wins a scenario only by tying on count and being cheapest (for example, S1 Quiet all-up, or Quiet with all three cell coverages down and hub links plus fibre up). Worst planned scenario 0 (S4), total 64."
+      },
+      {
+        "label": "Direct connections",
+        "costs": "$21,000 a year; 24 SIM plans",
+        "follows": "Each exhibit's 6 Mbps SIM covers up to Gala demand without sharing CX's 12 Mbps relay uplink, so it lights every exhibit in a wing with cell coverage at any traffic level and survives a fibre cut (24 of 24 in S1, S2, S3, S4), but a wing without coverage goes fully dark: 14 of 24 in S5, 6 of 24 in S6. Worst planned scenario 6 (S6), total 116."
+      },
+      {
+        "label": "Regional relays",
+        "costs": "$14,000 a year; three relay boxes",
+        "follows": "Halved demand and a hub-path fallback keep it between the other two: 24, 18, 12, 18, 22, 20 across the six planned scenarios. Worst planned scenario 12 (S3), total 114. It beats direct on count in S5 (22 to 14) and S6 (20 to 6), and loses to direct at Busy or Gala with all cell up (S2, S3, S4) or at Gala with only West cell down (14 to 18); at Busy with only West cell down, both light 18 and relays win on cost."
+      }
+    ],
+    "recommended": "Regional relays",
+    "reason": "Its worst planned scenario still lights 12 of 24 exhibits (S3); direct connections' worst lights 6 (S6), and the central dispatcher's lights 0 (S4).",
+    "turns_on": "The worst case, not the average: direct connections has the highest total (116 against 114) and wins three planned scenarios (S2, S3, S4), but a Gala night with North and East cell down (S6) lights only 6 exhibits, where relays light 20. The pick rule scores each option by its worst planned scenario (relays 12 in S3, direct 6 in S6, central 0 in S4), so that bad night decides it. The per-scenario best is not the same question: it changes with the inputs (for example, Central on a Quiet tie by cost in S1, Direct at Busy or Gala with all cell up in S2-S4, and Relays in S5 and S6 when North or North and East cell drop while their hub paths stay up).",
+    "would_flip": "To Direct connections: if S6 (Gala with North and East cell both down) were dropped from the plan, so the worst cases become 14 for direct, 12 for relays, 0 for central; or if both cell-outage scenarios S5 and S6 were dropped, making worst cases 24, 12, 0. To Central dispatcher: it never beats both other layouts on count in any setting (relays always light at least as many as central), so it can win only via a cost tie-break. Setting all six planned scenarios to Quiet while keeping S4's fibre cut does not flip the pick (worst cases 0, 6, 24, so relays still win). As sufficient examples that do flip it to Central: dropping S4 and setting the remaining five planned scenarios (S1, S2, S3, S5, S6) to Quiet leaves Central and Relays tied at worst 24 and total 120 (Direct worst 6, total 92), where Central wins on cost; across six Quiet fibre-up scenarios with all hub links up, Central and Relays tie at worst 24 and total 144 (Direct worst 6, total 116) and Central again wins on cost."
+  },
+  "must_let_him": [
+    "See first, before any control, what is being decided and what it is for in the brief's words (as many of the 24 exhibits as possible live; dark is worse than slow), what rides on it (24 exhibits in three wings, $6,000, $14,000 or $21,000 a year) and that Regional relays is recommended with its one-line reason.",
+    "Set the crowd to Quiet, Busy or Gala and switch any of the seven links (U, HN, HE, HW, CN, CE, CW) up or down, and see each option's reachable count of 24 recomputed on every change.",
+    "See which exhibits (by wing and number) go dark under each option for the current setting, not only a count.",
+    "See, for the current setting, which topology is best and the rule that chose it, including a visible tie and the cost that breaks it (Central dispatcher at $6,000 when all three light the same number).",
+    "See each option as its own picture that changes with the setting: the central hub with its single fibre, 24 separate SIM lines, and three relay boxes with their cell and fallback paths, each showing the broken link and what it darkens, not one shared diagram.",
+    "Run the six planned scenarios and see each option's worst case (0, 6, 12) and total (64, 116, 114), see how the pick follows from them, and see what changes if S6 is dropped.",
+    "Compare Regional relays with Direct connections (cost $14,000 against $21,000, total 114 against 116, worst case 12 against 6) without either leaving view.",
+    "Do all of this at 390 px wide with no sideways scroll, every toggle and control reachable by touch and by keyboard, and read the inputs and results without losing either.",
+    "Explore safely without committing—typing 1, 2 or 3 only moves focus, and pressing Enter on an option records nothing—then pick any of the three options in one deliberate step through its labelled Pick button (reading 'Pick \"<label>\"'), see that exact option recorded as his answer ('Recorded: \"<label>\"'), and take it back with a labelled Undo wired by the host to restore the unanswered state."
+  ],
+  "tasks": [
+    {
+      "ask": "What is the decision for, and what is the pick rule in plain words?",
+      "answer": "As many of the 24 exhibits as possible play live during open hours; dark is worse than slow. For one setting the best option is the one that lights the most, a tie going to the cheaper. The recommendation is the option whose worst planned scenario lights the most, breaking ties by higher total across the six, then lower yearly cost."
+    },
+    {
+      "ask": "At Gala traffic with every link up, how many exhibits does each option light, and which is best?",
+      "answer": "Central dispatcher 8 (N1-N4, E1-E4), Direct connections 24, Regional relays 12. Best: Direct connections."
+    },
+    {
+      "ask": "At Quiet traffic with every link up, which is best and why?",
+      "answer": "All three light 24 of 24, a tie, so the cheapest wins: Central dispatcher at $6,000 against $14,000 and $21,000."
+    },
+    {
+      "ask": "At Busy traffic with the fibre line U cut, what does each option light?",
+      "answer": "Central dispatcher 0, Direct connections 24, Regional relays 18 (cell is up in every wing). Best: Direct connections."
+    },
+    {
+      "ask": "At Busy traffic with only North cell (CN) down, what does each option light, and which is best?",
+      "answer": "Central dispatcher 12, Direct connections 14 (East 8 and West 6), Regional relays 22 (North 10 over the hub path, East 6, West 6). Best: Regional relays."
+    },
+    {
+      "ask": "At Busy traffic with North cell (CN) and the North hub link (HN) both down, which is best?",
+      "answer": "Central dispatcher 12 (East 6, West 6), Direct connections 14 (East 8, West 6), Regional relays 12 (East 6, West 6; North has no path). Best: Direct connections."
+    },
+    {
+      "ask": "At Quiet traffic with all three cell coverages down and everything else up, which is best?",
+      "answer": "Central dispatcher 24, Direct connections 0, Regional relays 24 (all fall back to the hub path). A tie at 24, so the cheaper Central dispatcher wins."
+    },
+    {
+      "ask": "At Gala traffic with fibre U and West cell (CW) down, which is best?",
+      "answer": "Central dispatcher 0, Direct connections 18 (North 10, East 8), Regional relays 8 (North 4, East 4; West needs the fibre). Best: Direct connections."
+    },
+    {
+      "ask": "At Busy traffic with all links up, which exhibits does the Central dispatcher leave dark?",
+      "answer": "Twelve: N7-N10, E7-E8 and all six West exhibits W1-W6. The fibre admits only the first 12 in museum order (N1-N6, E1-E6)."
+    },
+    {
+      "ask": "Across the six planned scenarios, what are each option's worst case and total, and which is recommended?",
+      "answer": "Central dispatcher worst 0, total 64; Direct connections worst 6, total 116; Regional relays worst 12, total 114. Regional relays is recommended on worst case; Direct has the higher total but its worst case is 6."
+    },
+    {
+      "ask": "If S6 were dropped from the plan, what would be recommended?",
+      "answer": "Direct connections: with S1-S5 the worst cases are 14 for direct, 12 for relays and 0 for central."
+    }
+  ]
+}

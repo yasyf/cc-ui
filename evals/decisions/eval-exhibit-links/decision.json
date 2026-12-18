@@ -1,0 +1,119 @@
+{
+  "id": "eval-exhibit-links",
+  "kind_of_decision": "An architecture fork on how 24 museum exhibits reach their content: one central dispatcher, direct connections, or regional relays, where traffic level and which links are up change how many exhibits stay reachable and so which topology is best",
+  "source": "invented",
+  "decision": {
+    "id": "dec-invented-topology",
+    "drive": "Lantern Hall exhibit guides (an invented drive; Lantern Hall is a fictional museum)",
+    "purpose": "From the invented drive's brief: \"During open hours, as many of the 24 exhibits as possible play their live guide. A dark exhibit is worse than a slow one, and we pay for extra equipment only to keep exhibits lit when something fails.\"",
+    "status_when_built": "waiting on him; posted Mon Dec 14, 9:00 AM PST",
+    "card": {
+      "title": "How should the 24 exhibit screens reach their content?",
+      "text": "Wiring is the last open item before install. The three layouts differ in which exhibits stay lit when a link drops or a crowd arrives.",
+      "table": {
+        "columns": [
+          "Planned scenario",
+          "Traffic",
+          "Down",
+          "Central dispatcher",
+          "Direct connections",
+          "Regional relays"
+        ],
+        "rows": [
+          ["S1 Quiet weekday", "Quiet", "nothing", "24 of 24", "24 of 24", "24 of 24"],
+          ["S2 Busy weekend", "Busy", "nothing", "12 of 24", "24 of 24", "18 of 24"],
+          ["S3 Gala night", "Gala", "nothing", "8 of 24", "24 of 24", "12 of 24"],
+          ["S4 Fibre cut, busy day", "Busy", "fibre U", "0 of 24", "24 of 24", "18 of 24"],
+          ["S5 North cell outage, busy day", "Busy", "CN", "12 of 24", "14 of 24", "22 of 24"],
+          ["S6 Gala, North and East cell outage", "Gala", "CN, CE", "8 of 24", "6 of 24", "20 of 24"],
+          ["Yearly cost (not a scenario)", "", "", "$6,000", "$21,000", "$14,000"]
+        ]
+      },
+      "options": [
+        { "label": "Central dispatcher" },
+        { "label": "Direct connections" },
+        { "label": "Regional relays" }
+      ],
+      "recommended": "Regional relays",
+      "reason": "Its worst planned scenario still lights 12 of 24 exhibits (S3); direct connections' worst lights 6 (S6), and the central dispatcher's lights 0 (S4)."
+    },
+    "evidence": {
+      "museum": {
+        "name": "Lantern Hall (invented)",
+        "wings": [
+          { "name": "North", "code": "N", "exhibits": 10, "ids": "N1-N10" },
+          { "name": "East", "code": "E", "exhibits": 8, "ids": "E1-E8" },
+          { "name": "West", "code": "W", "exhibits": 6, "ids": "W1-W6" }
+        ],
+        "total_exhibits": 24,
+        "order": "N1..N10, then E1..E8, then W1..W6"
+      },
+      "links": [
+        { "code": "U", "what": "the building's one fibre line to the outside", "mbps": 48 },
+        { "code": "HN", "what": "North wing to the hub room", "mbps": 24 },
+        { "code": "HE", "what": "East wing to the hub room", "mbps": 24 },
+        { "code": "HW", "what": "West wing to the hub room", "mbps": 24 },
+        {
+          "code": "CN",
+          "what": "cell coverage in the North wing (12 Mbps is the wing relay's cell uplink; direct SIMs use CN as up/down coverage only)",
+          "mbps": 12
+        },
+        {
+          "code": "CE",
+          "what": "cell coverage in the East wing (12 Mbps is the wing relay's cell uplink; direct SIMs use CE as up/down coverage only)",
+          "mbps": 12
+        },
+        {
+          "code": "CW",
+          "what": "cell coverage in the West wing (12 Mbps is the wing relay's cell uplink; direct SIMs use CW as up/down coverage only)",
+          "mbps": 12
+        }
+      ],
+      "traffic": {
+        "demand_mbps_per_exhibit": {
+          "Quiet": 2,
+          "Busy": 4,
+          "Gala": 6
+        },
+        "note": "Each lit exhibit streams its guide; the demand per exhibit grows with the crowd."
+      },
+      "options": [
+        {
+          "label": "Central dispatcher",
+          "picture_facts": "One server in the hub room. Every wing hangs off it by a wing link (HN, HE, HW) and it has the single fibre U out. Exhibits never use cell.",
+          "path": "exhibit, wing link HX, then fibre U",
+          "yearly_cost_usd": 6000
+        },
+        {
+          "label": "Direct connections",
+          "picture_facts": "Each of the 24 exhibits has its own 6 Mbps SIM and modem, which covers the highest demand (Gala, 6 Mbps), so no equipment or bandwidth is shared and no crowd can overload one. It needs cell coverage (CX up) in its wing and uses no hub or fibre.",
+          "path": "exhibit straight out over its own 6 Mbps SIM (uses wing cell coverage CX as up/down coverage only; does not share CX's 12 Mbps relay uplink)",
+          "yearly_cost_usd": 21000
+        },
+        {
+          "label": "Regional relays",
+          "picture_facts": "One relay box per wing. Exhibits always reach their wing relay. The relay keeps repeat content, so only half of each exhibit's demand leaves the wing. It goes out over the wing's 12 Mbps cell uplink CX; if CX is down it falls back to the hub path HX then fibre U.",
+          "path": "exhibit to wing relay, then CX (12 Mbps relay uplink) if up, else HX then U",
+          "yearly_cost_usd": 14000
+        }
+      ],
+      "rules": {
+        "order_and_room": "A shared link carrying C Mbps serves the first floor(C / demand) exhibits that use it, taking exhibits in the museum order. Check the wing link first, then the fibre, counting only the exhibits the wing link let through. An exhibit is reachable if its whole path is up and has room for it. This shared-link cap applies to Central (HX, U) and Regional relays (CX as the relay's 12 Mbps cell uplink, plus HX and U in fallback); for Direct connections, CX is up/down coverage only and the individual SIMs do not share CX's 12 Mbps.",
+        "central": "Per wing: if HX is up, the first floor(24 / demand) of its exhibits pass. Then, if U is up, the first floor(48 / demand) of all those that passed, in museum order, are reachable. If U is down, none are.",
+        "direct": "Each exhibit has its own 6 Mbps SIM, which covers the highest demand (Gala, 6 Mbps). For Direct connections, CX is coverage only and the SIMs do not share CX's 12 Mbps (only a relay's cell uplink draws on it). A wing's exhibits are all reachable if CX is up, and none are reachable if CX is down.",
+        "relays": "Relay demand is half the exhibit demand (Quiet 1, Busy 2, Gala 3). Per wing: if CX is up, the first floor(12 / relay demand) of its exhibits are reachable over the relay's cell uplink. If CX is down and HX is up and U is up, the first floor(24 / relay demand) pass HX; then across all wings in fallback, in museum order, the first floor(48 / relay demand) are reachable. If CX is down and HX or U is down, none are reachable.",
+        "scenario_best": "The best topology for one setting is the one with the most reachable exhibits. If two or more tie, the cheaper yearly cost wins. The three costs differ, so that settles every tie.",
+        "pick_rule": "Run the option through the six planned scenarios. The recommended option has the highest worst-case reachable count. If worst cases tie, the higher total across the six wins, then the lower yearly cost."
+      },
+      "planned_scenarios": [
+        { "id": "S1", "name": "Quiet weekday", "traffic": "Quiet", "down": [] },
+        { "id": "S2", "name": "Busy weekend", "traffic": "Busy", "down": [] },
+        { "id": "S3", "name": "Gala night", "traffic": "Gala", "down": [] },
+        { "id": "S4", "name": "Fibre cut, busy day", "traffic": "Busy", "down": ["U"] },
+        { "id": "S5", "name": "North cell outage, busy day", "traffic": "Busy", "down": ["CN"] },
+        { "id": "S6", "name": "Gala, North and East cell outage", "traffic": "Gala", "down": ["CN", "CE"] }
+      ],
+      "inputs_he_can_change": "Traffic level (Quiet, Busy, Gala) and each of the seven links up or down; every count above is derived from the rules from those inputs."
+    }
+  }
+}

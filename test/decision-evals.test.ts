@@ -11,7 +11,13 @@ import {
   loadDecisionInput,
 } from "../evals/decisions/load.ts";
 
-const EXPECTED_IDS = ["eval-budget", "eval-rollout", "invented-photo-archive", "invented-quiet-hours"];
+const EXPECTED_IDS = [
+  "eval-budget",
+  "eval-exhibit-links",
+  "eval-rollout",
+  "invented-photo-archive",
+  "invented-quiet-hours",
+];
 
 const PST_OFFSET_HOURS = 8;
 const MS_PER_MIN = 60_000;
@@ -65,7 +71,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the four invented cases with author input separate from grading keys", () => {
+  test("loads exactly the five invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -911,5 +917,292 @@ describe("invented-photo-archive deciding calculations", () => {
       [5100, 6700, ["Deep (EU)", "Deep (US)"], "$150.93"],
       [7100, 10000, ["Deep (EU)", "Deep (US)"], "$195.33"],
     ]);
+  });
+});
+
+describe("eval-exhibit-links deciding calculations", () => {
+  type TrafficLevel = "Quiet" | "Busy" | "Gala";
+  type WingCode = "N" | "E" | "W";
+  type LinkCode = "U" | "HN" | "HE" | "HW" | "CN" | "CE" | "CW";
+  type TopologyLabel = "Central dispatcher" | "Direct connections" | "Regional relays";
+
+  const exhibitLinks = loadDecisionCase("eval-exhibit-links");
+  const decision = exhibitLinks.input.decision as {
+    card: {
+      table: { columns: string[]; rows: Array<[string, string, string, string, string, string]> };
+      options: Array<{ label: TopologyLabel }>;
+      recommended: TopologyLabel;
+      reason: string;
+    };
+    evidence: {
+      museum: {
+        wings: Array<{ name: string; code: WingCode; exhibits: number; ids: string }>;
+        total_exhibits: number;
+      };
+      links: Array<{ code: LinkCode; what: string; mbps: number }>;
+      traffic: { demand_mbps_per_exhibit: Record<TrafficLevel, number> };
+      options: Array<{ label: TopologyLabel; yearly_cost_usd: number }>;
+      planned_scenarios: Array<{ id: string; name: string; traffic: TrafficLevel; down: LinkCode[] }>;
+    };
+  };
+  const ev = decision.evidence;
+  const linkMbps = Object.fromEntries(ev.links.map((l) => [l.code, l.mbps])) as Record<LinkCode, number>;
+  const costByLabel = Object.fromEntries(ev.options.map((o) => [o.label, o.yearly_cost_usd])) as Record<
+    TopologyLabel,
+    number
+  >;
+  const allExhibits = ev.museum.wings.flatMap((w) =>
+    Array.from({ length: w.exhibits }, (_, i) => `${w.code}${i + 1}`),
+  );
+  const optionLabels: TopologyLabel[] = ["Central dispatcher", "Direct connections", "Regional relays"];
+  const allLinkCodes: LinkCode[] = ev.links.map((l) => l.code);
+
+  function wingExhibits(wing: { code: WingCode; exhibits: number }, count: number): string[] {
+    const n = Math.min(wing.exhibits, Math.max(0, count));
+    return Array.from({ length: n }, (_, i) => `${wing.code}${i + 1}`);
+  }
+
+  function reachableFor(traffic: TrafficLevel, downList: readonly LinkCode[]) {
+    const down = new Set<LinkCode>(downList);
+    const up = (code: LinkCode) => !down.has(code);
+    const demand = ev.traffic.demand_mbps_per_exhibit[traffic];
+    const relayDemand = demand / 2;
+
+    const centralPassed: string[] = [];
+    for (const w of ev.museum.wings) {
+      const hx = `H${w.code}` as LinkCode;
+      if (up(hx)) {
+        centralPassed.push(...wingExhibits(w, Math.floor(linkMbps[hx] / demand)));
+      }
+    }
+    const centralLit = up("U") ? centralPassed.slice(0, Math.floor(linkMbps.U / demand)) : [];
+
+    const directLit: string[] = [];
+    for (const w of ev.museum.wings) {
+      const cx = `C${w.code}` as LinkCode;
+      if (up(cx)) {
+        directLit.push(...wingExhibits(w, w.exhibits));
+      }
+    }
+
+    const relayCellLit = new Set<string>();
+    const relayFallbackPassed: string[] = [];
+    for (const w of ev.museum.wings) {
+      const cx = `C${w.code}` as LinkCode;
+      const hx = `H${w.code}` as LinkCode;
+      if (up(cx)) {
+        for (const id of wingExhibits(w, Math.floor(linkMbps[cx] / relayDemand))) relayCellLit.add(id);
+      } else if (up(hx) && up("U")) {
+        relayFallbackPassed.push(...wingExhibits(w, Math.floor(linkMbps[hx] / relayDemand)));
+      }
+    }
+    const relayFallbackLit = new Set(relayFallbackPassed.slice(0, Math.floor(linkMbps.U / relayDemand)));
+    const relaysLit = allExhibits.filter((id) => relayCellLit.has(id) || relayFallbackLit.has(id));
+
+    const litByOption: Record<TopologyLabel, string[]> = {
+      "Central dispatcher": centralLit,
+      "Direct connections": directLit,
+      "Regional relays": relaysLit,
+    };
+    const counts: Record<TopologyLabel, number> = {
+      "Central dispatcher": centralLit.length,
+      "Direct connections": directLit.length,
+      "Regional relays": relaysLit.length,
+    };
+    const best = [...optionLabels].sort((a, b) => counts[b] - counts[a] || costByLabel[a] - costByLabel[b])[0]!;
+    return { litByOption, counts, best };
+  }
+
+  function darkExhibits(lit: readonly string[]): string[] {
+    const litSet = new Set(lit);
+    return allExhibits.filter((id) => !litSet.has(id));
+  }
+
+  function scorePlan(scenarios: ReadonlyArray<{ traffic: TrafficLevel; down: readonly LinkCode[] }>) {
+    const perScenario = scenarios.map((s) => reachableFor(s.traffic, s.down));
+    const summary = Object.fromEntries(
+      optionLabels.map((label) => {
+        const vals = perScenario.map((r) => r.counts[label]);
+        return [label, { worst: Math.min(...vals), total: vals.reduce((a, b) => a + b, 0) }];
+      }),
+    ) as Record<TopologyLabel, { worst: number; total: number }>;
+    const recommended = [...optionLabels].sort(
+      (a, b) =>
+        summary[b].worst - summary[a].worst ||
+        summary[b].total - summary[a].total ||
+        costByLabel[a] - costByLabel[b],
+    )[0]!;
+    return { perScenario, summary, recommended };
+  }
+
+  test("recomputes the card table, scenario winners, totals, recommendation, and drops redundant inputs", () => {
+    expect("scenario_totals" in ev).toBe(false);
+    expect("costs_usd_per_year" in ev).toBe(false);
+    expect(allExhibits).toHaveLength(ev.museum.total_exhibits);
+    expect(ev.museum.total_exhibits).toBe(24);
+    expect(decision.card.options.map((o) => o.label)).toEqual(optionLabels);
+    expect(exhibitLinks.grading.truth.options.map((o) => o.label)).toEqual(optionLabels);
+    expect(decision.card.recommended).toBe(exhibitLinks.grading.truth.recommended);
+    expect(decision.card.reason).toBe(exhibitLinks.grading.truth.reason);
+
+    const plan = scorePlan(ev.planned_scenarios);
+    expect(ev.planned_scenarios).toHaveLength(6);
+    expect(decision.card.table.rows).toHaveLength(7);
+
+    for (let i = 0; i < ev.planned_scenarios.length; i++) {
+      const s = ev.planned_scenarios[i]!;
+      const row = decision.card.table.rows[i]!;
+      const res = plan.perScenario[i]!;
+      expect(row[0]).toBe(`${s.id} ${s.name}`);
+      expect(row[1]).toBe(s.traffic);
+      expect(row[3]).toBe(`${res.counts["Central dispatcher"]} of ${ev.museum.total_exhibits}`);
+      expect(row[4]).toBe(`${res.counts["Direct connections"]} of ${ev.museum.total_exhibits}`);
+      expect(row[5]).toBe(`${res.counts["Regional relays"]} of ${ev.museum.total_exhibits}`);
+    }
+
+    const fmtUsd = (n: number) => `$${n.toLocaleString("en-US")}`;
+    expect(decision.card.table.rows[6]!.slice(3)).toEqual(optionLabels.map((l) => fmtUsd(costByLabel[l])));
+
+    expect(plan.perScenario.map((r) => r.best)).toEqual([
+      "Central dispatcher",
+      "Direct connections",
+      "Direct connections",
+      "Direct connections",
+      "Regional relays",
+      "Regional relays",
+    ]);
+    expect(plan.summary).toEqual({
+      "Central dispatcher": { worst: 0, total: 64 },
+      "Direct connections": { worst: 6, total: 116 },
+      "Regional relays": { worst: 12, total: 114 },
+    });
+    expect(plan.recommended).toBe("Regional relays");
+    expect(decision.card.recommended).toBe(plan.recommended);
+  });
+
+  test("recomputes task settings, dark exhibits, ties, changed scenarios, and all 384 states", () => {
+    const t2 = reachableFor("Gala", []);
+    expect(t2.counts).toEqual({ "Central dispatcher": 8, "Direct connections": 24, "Regional relays": 12 });
+    expect(t2.litByOption["Central dispatcher"]).toEqual(["N1", "N2", "N3", "N4", "E1", "E2", "E3", "E4"]);
+    expect(t2.best).toBe("Direct connections");
+
+    const t3 = reachableFor("Quiet", []);
+    expect(t3.counts).toEqual({ "Central dispatcher": 24, "Direct connections": 24, "Regional relays": 24 });
+    expect(t3.best).toBe("Central dispatcher");
+
+    const t4 = reachableFor("Busy", ["U"]);
+    expect(t4.counts).toEqual({ "Central dispatcher": 0, "Direct connections": 24, "Regional relays": 18 });
+    expect(t4.best).toBe("Direct connections");
+
+    const t5 = reachableFor("Busy", ["CN"]);
+    expect(t5.counts).toEqual({ "Central dispatcher": 12, "Direct connections": 14, "Regional relays": 22 });
+    expect(t5.best).toBe("Regional relays");
+
+    const t6 = reachableFor("Busy", ["CN", "HN"]);
+    expect(t6.counts).toEqual({ "Central dispatcher": 12, "Direct connections": 14, "Regional relays": 12 });
+    expect(t6.best).toBe("Direct connections");
+
+    const t7 = reachableFor("Quiet", ["CN", "CE", "CW"]);
+    expect(t7.counts).toEqual({ "Central dispatcher": 24, "Direct connections": 0, "Regional relays": 24 });
+    expect(t7.best).toBe("Central dispatcher");
+
+    const t8 = reachableFor("Gala", ["U", "CW"]);
+    expect(t8.counts).toEqual({ "Central dispatcher": 0, "Direct connections": 18, "Regional relays": 8 });
+    expect(t8.best).toBe("Direct connections");
+
+    const t9 = reachableFor("Busy", []);
+    expect(darkExhibits(t9.litByOption["Central dispatcher"])).toEqual([
+      "N7",
+      "N8",
+      "N9",
+      "N10",
+      "E7",
+      "E8",
+      "W1",
+      "W2",
+      "W3",
+      "W4",
+      "W5",
+      "W6",
+    ]);
+
+    const galaWestDown = reachableFor("Gala", ["CW"]);
+    expect(galaWestDown.counts).toEqual({ "Central dispatcher": 8, "Direct connections": 18, "Regional relays": 14 });
+    expect(galaWestDown.best).toBe("Direct connections");
+
+    const busyWestDown = reachableFor("Busy", ["CW"]);
+    expect(busyWestDown.counts).toEqual({ "Central dispatcher": 12, "Direct connections": 18, "Regional relays": 18 });
+    expect(busyWestDown.best).toBe("Regional relays");
+
+    const galaEastDown = reachableFor("Gala", ["CE"]);
+    expect(galaEastDown.counts).toEqual({ "Central dispatcher": 8, "Direct connections": 16, "Regional relays": 16 });
+    expect(galaEastDown.best).toBe("Regional relays");
+
+    const allDown = reachableFor("Busy", allLinkCodes);
+    expect(allDown.counts).toEqual({ "Central dispatcher": 0, "Direct connections": 0, "Regional relays": 0 });
+    expect(allDown.best).toBe("Central dispatcher");
+
+    const dropS6 = scorePlan(ev.planned_scenarios.filter((s) => s.id !== "S6"));
+    expect(dropS6.summary).toEqual({
+      "Central dispatcher": { worst: 0, total: 56 },
+      "Direct connections": { worst: 14, total: 110 },
+      "Regional relays": { worst: 12, total: 94 },
+    });
+    expect(dropS6.recommended).toBe("Direct connections");
+
+    const dropS5S6 = scorePlan(ev.planned_scenarios.filter((s) => s.id !== "S5" && s.id !== "S6"));
+    expect(dropS5S6.summary).toEqual({
+      "Central dispatcher": { worst: 0, total: 44 },
+      "Direct connections": { worst: 24, total: 96 },
+      "Regional relays": { worst: 12, total: 72 },
+    });
+    expect(dropS5S6.recommended).toBe("Direct connections");
+
+    const allQuietWithFibreCut = scorePlan(ev.planned_scenarios.map((s) => ({ traffic: "Quiet" as const, down: s.down })));
+    expect(allQuietWithFibreCut.summary).toEqual({
+      "Central dispatcher": { worst: 0, total: 120 },
+      "Direct connections": { worst: 6, total: 116 },
+      "Regional relays": { worst: 24, total: 144 },
+    });
+    expect(allQuietWithFibreCut.recommended).toBe("Regional relays");
+
+    const fiveQuietDropS4 = scorePlan(
+      ev.planned_scenarios.filter((s) => s.id !== "S4").map((s) => ({ traffic: "Quiet" as const, down: s.down })),
+    );
+    expect(fiveQuietDropS4.summary).toEqual({
+      "Central dispatcher": { worst: 24, total: 120 },
+      "Direct connections": { worst: 6, total: 92 },
+      "Regional relays": { worst: 24, total: 120 },
+    });
+    expect(fiveQuietDropS4.recommended).toBe("Central dispatcher");
+
+    const sixQuietFibreUp = scorePlan(
+      ev.planned_scenarios.map((s) => ({ traffic: "Quiet" as const, down: s.down.filter((c) => c !== "U") })),
+    );
+    expect(sixQuietFibreUp.summary).toEqual({
+      "Central dispatcher": { worst: 24, total: 144 },
+      "Direct connections": { worst: 6, total: 116 },
+      "Regional relays": { worst: 24, total: 144 },
+    });
+    expect(sixQuietFibreUp.recommended).toBe("Central dispatcher");
+
+    let checkedStates = 0;
+    const levels: TrafficLevel[] = ["Quiet", "Busy", "Gala"];
+    for (const traffic of levels) {
+      for (let mask = 0; mask < 1 << allLinkCodes.length; mask++) {
+        const down = allLinkCodes.filter((_, idx) => (mask & (1 << idx)) !== 0);
+        const res = reachableFor(traffic, down);
+        checkedStates++;
+        expect(res.counts["Regional relays"]).toBeGreaterThanOrEqual(res.counts["Central dispatcher"]);
+        expect(
+          res.counts["Central dispatcher"] > res.counts["Direct connections"] &&
+            res.counts["Central dispatcher"] > res.counts["Regional relays"],
+        ).toBe(false);
+        if (res.best === "Central dispatcher") {
+          expect(res.counts["Central dispatcher"]).toBe(res.counts["Regional relays"]);
+        }
+      }
+    }
+    expect(checkedStates).toBe(384);
   });
 });
