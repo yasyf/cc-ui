@@ -1,0 +1,181 @@
+{
+  "id": "invented-garden-opening",
+  "kind_of_decision": "Product scope: choose which features to build for an opening day under a fixed volunteer-hour budget, with dependencies, mutually exclusive resources and sign-ups that can still change",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the garden, the committee, the features, every number and the quoted words are made up for this case. No real person, place, project or decision is named.",
+    "drive": "Linden Row Garden: a neighbourhood committee turning a vacant lot into a community garden, with a build crew of volunteers.",
+    "asked_on": "Fri Dec 18, 10:40 AM",
+    "why_now": "The garden opens on Sat Jan 23. Sign-ups close Fri Jan 8, and the crew can only start buying materials once the committee names the opening scope, which cannot change after Jan 8.",
+    "what_it_is_for": {
+      "quote": "On opening Saturday a neighbour who walks in should be able to grow something or meet someone, and the crew should not burn out getting there.",
+      "who_and_when": "The committee chair, in the opening plan, Nov 30 (invented)."
+    },
+    "rules": {
+      "goal": "Build the set of features that earns the most welcome points without using more volunteer hours than the crew has. Welcome points are the committee's own Dec 1 vote on how much each feature serves a neighbour on opening day.",
+      "budget": "Total volunteer hours is fixed by whole volunteer sign-ups (6 to 18, step 1): every signed-up volunteer gives 15 hours (90 to 270 hours in 15-hour steps). There is no direct hours control. A feature costs its hours once; nothing is partly built.",
+      "needs": "A feature whose needs are not met cannot be built: Raised beds need either Rain barrels or Spigot hookup; Compost bins and Seed library each need Tool shed; Kids' plot and Opening-day market each need Raised beds.",
+      "exclusive": "Two resources can each serve only one feature: the water source (Rain barrels or Spigot hookup, never both) and the south lawn (Kids' plot or Opening-day market, never both).",
+      "ties": "Among legal bundles that fit the signed-up hours, highest welcome points wins. If points tie, fewer hours wins. If hours also tie, compare the two bundles feature by feature in the order of the features table: the bundle that holds the first feature on which they differ wins.",
+      "no_reserve": "The committee asked for no reserve: a bundle may use every signed-up hour.",
+      "feasibility_policy": "At the active sign-up count, any named option whose hours exceed 15 x sign-ups (such as Full opening at 10 sign-ups, 85 hours short) is marked infeasible (struck) with its exact shortfall and required sign-ups. Because struck is visual only, picking an infeasible option remains allowed if the committee chooses to recruit more volunteers before Jan 8, provided the shortfall warning stays visible beside Pick and in the confirmation."
+    },
+    "volunteers": {
+      "signed_up_today": 10,
+      "hours_each": 15,
+      "sign_ups_can_change_until": "Fri Jan 8",
+      "range_the_crew_considers": "6 to 18 whole sign-ups (90 to 270 hours in 15-hour steps)"
+    },
+    "features": [
+      {
+        "label": "Rain barrels",
+        "hours": 20,
+        "welcome_points": 3,
+        "needs": [],
+        "exclusive_with": "water source",
+        "site_spot": "West fence: four barrels on a stand, filled by watering can",
+        "opening_day_scene": "Neighbours fill watering cans at the barrels along the west fence for watering plants and seed trays; the barrels run dry by mid-afternoon in warm weather"
+      },
+      {
+        "label": "Spigot hookup",
+        "hours": 50,
+        "welcome_points": 6,
+        "needs": [],
+        "exclusive_with": "water source",
+        "site_spot": "Centre path: a trench from the street meter to a tap with a short hose reel",
+        "opening_day_scene": "Anyone can fill a can or run the short hose from the tap; a queue never forms at the tap"
+      },
+      {
+        "label": "Raised beds",
+        "hours": 60,
+        "welcome_points": 8,
+        "needs": [{ "any_of": ["Rain barrels", "Spigot hookup"] }],
+        "exclusive_with": null,
+        "site_spot": "North side: twelve 4 x 8 ft beds in two rows",
+        "opening_day_scene": "Each household is handed a bed and a starter tray to plant before noon"
+      },
+      {
+        "label": "Tool shed",
+        "hours": 40,
+        "welcome_points": 4,
+        "needs": [],
+        "exclusive_with": null,
+        "site_spot": "Gate corner: one lockable 8 x 10 ft shed",
+        "opening_day_scene": "A volunteer hands out gloves and trowels from the shed door"
+      },
+      {
+        "label": "Compost bins",
+        "hours": 25,
+        "welcome_points": 3,
+        "needs": ["Tool shed"],
+        "exclusive_with": null,
+        "site_spot": "Behind the shed: three bays",
+        "opening_day_scene": "Households tip kitchen scraps into the first bay on their way in"
+      },
+      {
+        "label": "Seed library",
+        "hours": 15,
+        "welcome_points": 3,
+        "needs": ["Tool shed"],
+        "exclusive_with": null,
+        "site_spot": "Shed doorway: a wooden cabinet of labelled seed packets",
+        "opening_day_scene": "Neighbours swap packets from the cabinet and write the swap in a ledger"
+      },
+      {
+        "label": "Kids' plot",
+        "hours": 30,
+        "welcome_points": 6,
+        "needs": ["Raised beds"],
+        "exclusive_with": "south lawn",
+        "site_spot": "South lawn: a fenced sunny patch with low beds and a scarecrow",
+        "opening_day_scene": "Children plant sunflowers and bean teepees while adults work the beds"
+      },
+      {
+        "label": "Opening-day market",
+        "hours": 45,
+        "welcome_points": 9,
+        "needs": ["Raised beds"],
+        "exclusive_with": "south lawn",
+        "site_spot": "South lawn: ten folding tables under awnings",
+        "opening_day_scene": "Neighbours sell produce, baked goods and seedlings from their own tables"
+      }
+    ],
+    "site": {
+      "zones": ["West fence", "Centre path", "North side", "Gate corner", "Behind the shed", "South lawn"],
+      "note": "The lot is one rectangle: gate in the south-east corner, street meter on the east edge, sun strongest on the south lawn."
+    },
+    "changeable_inputs": [
+      {
+        "id": "signed_up_volunteers",
+        "label": "Signed-up volunteers",
+        "base": 10,
+        "range": [6, 18],
+        "step": 1,
+        "meaning": "Whole sign-ups only (6 to 18, step 1). Total volunteer hours is 15 x signed_up_volunteers (90 to 270 hours). There is no direct hours control."
+      },
+      {
+        "id": "bundle_features",
+        "label": "Explore feature combinations",
+        "choices": [
+          "Rain barrels",
+          "Spigot hookup",
+          "Raised beds",
+          "Tool shed",
+          "Compost bins",
+          "Seed library",
+          "Kids' plot",
+          "Opening-day market"
+        ],
+        "meaning": "Toggle features in or out to test hours, welcome points and rule refusals without recording an answer."
+      }
+    ],
+    "card": {
+      "title": "Which features should the crew build for opening Saturday?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "10 volunteers have signed up (150 hours, at 15 hours each). Sign-ups can still change in whole volunteers (6 to 18) until Fri Jan 8. Kids' day uses all 150 hours with 0 spare and wins only at exactly 10 sign-ups: one fewer volunteer (9 sign-ups, 135 hours) flips the winner to Market day, and one more (11 sign-ups, 165 hours) flips it to an unnamed 24-point bundle."
+        },
+        {
+          "kind": "table",
+          "columns": ["Option", "Builds", "Hours", "Welcome points", "Fits 150 h?"],
+          "rows": [
+            ["Kids' day", "Rain barrels, Raised beds, Tool shed, Kids' plot", "150", "21", "yes, none spare"],
+            ["Market day", "Rain barrels, Raised beds, Opening-day market", "125", "20", "yes, 25 spare"],
+            ["Sharing shed", "Rain barrels, Tool shed, Compost bins, Seed library", "100", "13", "yes, 50 spare"],
+            ["Beds only", "Rain barrels, Raised beds", "80", "11", "yes, 70 spare"],
+            [
+              "Full opening",
+              "Spigot hookup, Raised beds, Tool shed, Compost bins, Seed library, Opening-day market",
+              "235",
+              "33",
+              "no, 85 hours short"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Kids' day" },
+            { "label": "Market day" },
+            { "label": "Sharing shed" },
+            { "label": "Beds only" },
+            { "label": "Full opening" }
+          ],
+          "recommended": "Kids' day",
+          "reason": "It earns the most welcome points (21) of any legal bundle that fits the 150 hours signed up today, using every signed-up hour (0 spare).",
+          "own_answer": "A different set of features"
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, on both 390 px phone and desktop widths, show the committee chair's quoted purpose, the question, what rides on it (what neighbours can do on opening Saturday and the Fri Jan 8 deadline), the baseline recommendation (Kids' day at 10 sign-ups), and the two-sided fragility caveat: Kids' day has 0 spare hours and wins only at exactly 10 sign-ups, so one fewer volunteer (9 sign-ups, 135 h) flips the winner to Market day and one more (11 sign-ups, 165 h) flips it to an unnamed 24-point bundle.",
+      "must_fit": "390 px wide first with no sideways scrolling; every control reachable by keyboard and touch, with labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each of the five named options as its own site picture showing where its features land on the lot and what a neighbour does on opening day, paired with its hours, welcome points and current spare or shortfall so options differ visually rather than only in a shared table. State the purpose, tie rule, no-reserve rule and feasibility policy in plain words on the page.",
+      "constraints": "Changing whole signed-up volunteers (6 to 18, step 1; no direct hours control) updates immediately without a reload: which named options fit, each option's spare or short hours, and the current computed winning legal bundle. When two bundles tie on points and hours (at 11 sign-ups / 165 hours), show both tied bundles and the deciding table-order feature (Seed library) rather than picking silently. Toggling features in or out of an exploratory bundle reports the exact refusal reason for every illegal combination: no Raised beds without Rain barrels or Spigot hookup; no Kids' plot or Opening-day market without Raised beds; no Compost bins or Seed library without Tool shed; never both Rain barrels and Spigot hookup (exclusive water source); never both Kids' plot and Opening-day market (exclusive south lawn).",
+      "winner_and_labels": "Keep three things visibly distinct: (1) the unchanged baseline recommendation (Kids' day at 10 sign-ups), (2) the current computed winning bundle for the active sign-up count, and (3) the recordable card labels (the five named options plus 'A different set of features'). Whenever the current computed winner is not one of the five named options (at 8, 11, 12-13, or 14-15 sign-ups), label it explicitly as an unnamed bundle not on the card. Do not invent automatic bundle submission: exploring sign-ups or viewing an unnamed winning bundle never silently submits that set. Recording a non-card bundle requires selecting 'A different set of features', entering explicit own-answer text naming the desired features, and activating the labelled Pick control.",
+      "feasibility_policy": "Mark any named option over the active budget as infeasible (struck) with its exact hour shortfall and required sign-ups (for example, Full opening is 85 hours short at 10 sign-ups and needs 16 sign-ups). Picking an infeasible option remains allowed because struck is visual only, provided the shortfall warning stays visible beside Pick and in the confirmation.",
+      "keyboard_and_pick": "Grade exploration separately from deliberate Pick and Undo. With six choices (five named options plus 'A different set of features', under the 9-choice limit), digits 1 to 6 move focus among choices without recording anything; Enter on an option records nothing unless commitOnOptionEnter is explicitly turned on (off by default). Recording an answer requires activating the labelled Pick control (naming the exact chosen option, or submitting explicit own-answer text), which records once and shows one clear confirmation plus a labelled Undo control. Pressing labelled Undo returns the card to unanswered with no recorded answer while keeping the active sign-up count in place."
+    }
+  }
+}
