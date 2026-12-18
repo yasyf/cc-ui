@@ -6964,4 +6964,109 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "stacked single-column label placer falls back without a leader when normal and strict leader candidates are exhausted",
+    async () => {
+      const kilnStack: ArchDoc = {
+        arch: 1,
+        name: "KilnStack",
+        title: "Two kiln stations sit close along one stack",
+        nodes: [
+          { id: "a", kind: "worker", lane: "main", name: "Clay Press", role: "Shapes damp bricks" },
+          { id: "b", kind: "worker", lane: "background", name: "Kiln Rack", role: "Holds stacked trays" },
+        ],
+        edges: [{ from: "a", to: "b" }],
+        stories: [
+          {
+            id: "s1",
+            label: "Tight stack",
+            steps: [{ from: "a", to: "b", say: "Loads brick tray" }],
+          },
+        ],
+        start: { story: "s1" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          document.querySelector("main")!.style.maxWidth = "none";
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.style.width = "488px";
+          el.doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+        }, kilnStack);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+        const res = await page.evaluate(async () => {
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const svg = document.querySelector("cc-page")!.shadowRoot!.querySelector<SVGSVGElement>("svg.smap-svg")!;
+          const cr = svg.closest<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+          const boxOf = (id: string) => {
+            const p = svg.querySelector<SVGRectElement>(`.overview .block[data-block="${id}"] rect.paper`)!.getBBox();
+            return { x: p.x - 2, y: p.y - 2, w: p.width + 4, h: p.height + 4 };
+          };
+          const boxA = boxOf("a");
+          const boxB = boxOf("b");
+          const stepGroups = Array.from(svg.querySelectorAll<SVGGElement>('.overview .pathlayer > .step[data-step="0"]'));
+          const arrowGroup = stepGroups.find((g) => !g.querySelector("text"))!;
+          const labelGroups = stepGroups.filter((g) => Boolean(g.querySelector("text")));
+          const labelGroup = labelGroups[0]!;
+          const routePath = Array.from(arrowGroup.querySelectorAll<SVGPathElement>("path")).find(
+            (p) => !p.closest(".hl") && getComputedStyle(p).stroke !== "none" && p.getTotalLength() > 10,
+          )!;
+          const routeLen = routePath.getTotalLength();
+          const routePts = Array.from({ length: 41 }, (_, i) => routePath.getPointAtLength((routeLen * i) / 40));
+          const labelEls = Array.from(labelGroup.querySelectorAll<SVGGraphicsElement>("circle.disc, text:not(.t-paper)"));
+          const bbs = labelEls.map((e) => e.getBBox());
+          const lx0 = Math.min(...bbs.map((b) => b.x));
+          const ly0 = Math.min(...bbs.map((b) => b.y));
+          const lx1 = Math.max(...bbs.map((b) => b.x + b.width));
+          const ly1 = Math.max(...bbs.map((b) => b.y + b.height));
+          const routeDistSvg = Math.min(
+            ...routePts.map((pt) => Math.hypot(Math.max(lx0 - pt.x, 0, pt.x - lx1), Math.max(ly0 - pt.y, 0, pt.y - ly1))),
+          );
+          const overlaps = (b: { x: number; y: number; w: number; h: number }) =>
+            lx0 < b.x + b.w && b.x < lx1 && ly0 < b.y + b.h && b.y < ly1;
+          const textEl = labelGroup.querySelector<SVGTextElement>("text:not(.t-paper)")!;
+          const labelText = Array.from(textEl.querySelectorAll("tspan"))
+            .map((t) => t.textContent ?? "")
+            .join(" ");
+          const clippedX = Array.from(labelGroup.querySelectorAll<SVGTextElement>("text:not(.t-paper)")).filter((t) => {
+            const r = t.getBoundingClientRect();
+            return r.left < cr.left - 1 || r.right > cr.right + 1;
+          }).length;
+          return {
+            canvasW: Math.round(cr.width),
+            sameColumn: Math.abs(boxA.x - boxB.x) < 1,
+            blockGap: Math.round(boxB.y - (boxA.y + boxA.h)),
+            routeLen,
+            labelCount: labelGroups.length,
+            labelText,
+            hasLead: Boolean(labelGroup.querySelector(".lead")),
+            routeDistSvg,
+            overlapsBlock: overlaps(boxA) || overlaps(boxB),
+            clippedX,
+          };
+        });
+
+        expect(res.canvasW).toBe(440);
+        expect(res.sameColumn).toBe(true);
+        expect(res.blockGap).toBe(22);
+        expect(res.routeLen).toBeCloseTo(22, 0);
+        expect(res.labelCount).toBe(1);
+        expect(res.labelText).toBe("Loads brick tray");
+        expect(res.hasLead).toBe(false);
+        expect(res.routeDistSvg).toBeGreaterThan(62);
+        expect(res.overlapsBlock).toBe(false);
+        expect(res.clippedX).toBe(0);
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });
