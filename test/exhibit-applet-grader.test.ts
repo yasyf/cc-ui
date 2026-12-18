@@ -97,25 +97,43 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => HTML_ESC
 const slugify = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const formatUsd = (amount: number) => `$${amount.toLocaleString("en-US")}`;
 
+function buildOptionDownsides(decision: EvalExhibitAuthorDecision): Record<string, string> {
+  const [central, direct, relays] = decision.evidence.options;
+  if (!central || !direct || !relays) {
+    throw new Error("eval-exhibit-links author data must contain 3 options");
+  }
+  const rowCell = (id: string, colIdx: number) =>
+    decision.card.table.rows.find((r) => r[0]?.startsWith(`${id} `))?.[colIdx] ?? "";
+  const cellMbps = decision.evidence.links.find((l) => l.code === "CN")?.mbps ?? 12;
+  return {
+    [central.label]: `Downside: Cutting single fibre U leaves ${rowCell("S4", 3)} lit (S4), and shared hub links cap crowds at ${rowCell("S2", 3)} on Busy (S2) and ${rowCell("S3", 3)} on Gala (S3).`,
+    [direct.label]: `Downside: Highest annual cost with no fibre fallback—wing cell outages drop reach to ${rowCell("S5", 4)} when CN fails (S5) and ${rowCell("S6", 4)} when CN, CE fail (S6).`,
+    [relays.label]: `Downside: Costs more than double ${central.label} (${formatUsd(central.yearly_cost_usd)}/yr), and shared ${cellMbps} Mbps wing cell uplinks cap crowds even with all links up—${rowCell("S2", 5)} lit on Busy (S2) and ${rowCell("S3", 5)} on Gala (S3).`,
+  };
+}
+
 function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: AppletVariant): string {
   const ev = decision.evidence;
   const options = ev.options;
   if (options.length !== 3) throw new Error("eval-exhibit-links author data must contain 3 options");
 
-  const sortedCosts = options.map((o) => o.yearly_cost_usd).sort((a, b) => a - b);
+  const optionsByCost = [...options].sort((a, b) => a.yearly_cost_usd - b.yearly_cost_usd);
+  const lowestCost = optionsByCost[0]!.yearly_cost_usd;
+  const costPairs = optionsByCost.map((o) => `${o.label} ${formatUsd(o.yearly_cost_usd)}/yr`).join(", ");
   const wingsSummary = ev.museum.wings.map((w) => `${w.name} ${w.ids}`).join(", ");
-  const stakesText = `${ev.museum.total_exhibits} exhibits across three wings (${wingsSummary}); yearly cost ${formatUsd(sortedCosts[0]!)}, ${formatUsd(sortedCosts[1]!)}, or ${formatUsd(sortedCosts[2]!)}. ${decision.card.text}`;
+  const stakesText = `${ev.museum.total_exhibits} exhibits across three wings (${wingsSummary}); yearly cost: ${costPairs}. ${decision.card.text}`;
+  const downsides = buildOptionDownsides(decision);
 
   const choices: AppletChoice[] = options.map((opt) => {
     const isRec = opt.label === decision.card.recommended;
-    const isCheapest = opt.yearly_cost_usd === sortedCosts[0];
+    const isCheapest = opt.yearly_cost_usd === lowestCost;
     return {
       id: slugify(opt.label),
       label: opt.label,
       badge: isRec ? "Recommended" : isCheapest ? "Lowest cost" : "Highest total",
       badgeTone: isRec ? "good" : isCheapest ? "warn" : "accent",
       summary: opt.picture_facts,
-      cost: `${formatUsd(opt.yearly_cost_usd)}/yr`,
+      cost: `${formatUsd(opt.yearly_cost_usd)}/yr · ${downsides[opt.label]!}`,
     };
   });
 
@@ -141,6 +159,7 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
     <svg data-opt-svg="${escapeHtml(opt.label)}" viewBox="0 0 340 212" role="img" aria-label="${escapeHtml(opt.label)} live network diagram"></svg>
     <p class="option-meta" data-opt-reach="${escapeHtml(opt.label)}"></p>
     <p class="option-dark" data-opt-dark="${escapeHtml(opt.label)}"></p>
+    <p class="option-downside" data-opt-downside="${escapeHtml(opt.label)}">${escapeHtml(downsides[opt.label]!)}</p>
   </section>`,
     )
     .join("\n");
@@ -188,6 +207,30 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
   .table-wrap { min-width: 0; width: 100%; max-width: 100%; overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   th, td { border: 1px solid #dfe4de; padding: 5px 6px; text-align: left; }
+  #pick-host .cc-ap-opt .cc-ap-kbd[data-ap-focus-hint] { display: inline-grid; flex: 0 0 auto; }
+  #pick-host .cc-ap-opt-left { flex-wrap: nowrap; max-width: 100%; }
+  #pick-host .cc-ap-opt-label { min-width: 0; }
+  #pick-host .cc-ap-opt-cost { color: #424e46; }
+  .option-downside, .rule-note { font-size: 12.5px; line-height: 1.4; color: #424e46; }
+  .scenarios-table, .summary-table { border-collapse: separate; border-spacing: 0; border-top: 1px solid #dfe4de; border-left: 1px solid #dfe4de; }
+  .scenarios-table th, .scenarios-table td, .summary-table th, .summary-table td { border: 0; border-right: 1px solid #dfe4de; border-bottom: 1px solid #dfe4de; }
+  @media (max-width: 560px) {
+    body { padding: 8px; }
+    .panel, .option-card { padding: 10px 8px; }
+    .summary-table th, .summary-table td { padding: 4px; }
+    .scenarios-table { display: block; border: 0; }
+    .scenarios-table thead { display: none; }
+    .scenarios-table tbody { display: grid; gap: 8px; width: 100%; }
+    .scenarios-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; padding: 8px; border: 1px solid #dfe4de; border-radius: 8px; background: #fbfcfb; }
+    .scenarios-table td { display: grid; gap: 1px; border: 0; padding: 2px 0; min-width: 0; font-size: 12px; line-height: 1.35; overflow-wrap: break-word; }
+    .scenarios-table td::before { content: attr(data-label); font-size: 12px; font-weight: 600; color: #424e46; }
+    .scenarios-table td[data-col="scenario"] { grid-column: 1 / -1; font-weight: 600; padding-bottom: 4px; border-bottom: 1px solid #eef2ee; }
+    .scenarios-table td[data-col="scenario"]::before { display: none; }
+    .scenarios-table td[data-col="traffic"] { grid-column: 1 / 2; }
+    .scenarios-table td[data-col="down"] { grid-column: 2 / -1; }
+    .scenarios-table td[data-col="best"] { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; padding-top: 4px; border-top: 1px solid #eef2ee; font-weight: 600; color: #1d2420; }
+    .scenarios-table td[data-col="best"]::before { content: attr(data-label) ":"; }
+  }
 </style></head><body><main>
   <header class="lead" aria-label="Decision and recommendation">
     <h1>${escapeHtml(decision.card.title)}</h1>
@@ -211,6 +254,7 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
     <div class="verdict" role="region" aria-label="Current setting verdict">
       <p id="current-verdict"></p>
     </div>
+    <p id="setting-rule-note" class="rule-note">Why current setting can differ: one setting picks whichever layout lights the most exhibits under these toggles (breaking ties by lower yearly cost), whereas the overall plan recommendation ranks layouts by their worst-case floor across all six scenarios.</p>
   </section>
 
   <section aria-label="Option live diagrams" style="display:grid;gap:12px;">
@@ -224,18 +268,19 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
       <label class="toggle-chip"><input id="include-s6" type="checkbox" checked /> Include S6 (Gala, North and East cell outage)</label>
     </div>
     <div class="table-wrap">
-      <table aria-label="Planned scenarios">
-        <thead><tr><th>Scenario</th><th>Traffic</th><th>Down</th><th>Central</th><th>Direct</th><th>Relays</th><th>Best</th></tr></thead>
-        <tbody id="planned-rows"></tbody>
+      <table class="scenarios-table" role="table" aria-label="Planned scenarios">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader">Scenario</th><th role="columnheader">Traffic</th><th role="columnheader">Down</th><th role="columnheader">Central</th><th role="columnheader">Direct</th><th role="columnheader">Relays</th><th role="columnheader">Best</th></tr></thead>
+        <tbody id="planned-rows" role="rowgroup"></tbody>
       </table>
     </div>
     <div class="table-wrap">
-      <table aria-label="Planned scenario summary">
+      <table class="summary-table" aria-label="Planned scenario summary">
         <thead><tr><th>Option</th><th>Cost</th><th>Worst</th><th>Total</th></tr></thead>
         <tbody id="summary-rows"></tbody>
       </table>
     </div>
     <p id="plan-recommendation" class="verdict"></p>
+    <p id="plan-rule-note" class="rule-note">Why worst-case reach beats overall total: a dark exhibit is worse than a slow one, so the plan ranks layouts by their highest worst-case floor first (using overall total and lower yearly cost only to break ties). Across all six scenarios, Direct connections has the higher total (116 vs. 114) but falls to 6 of 24 lit in S6, whereas Regional relays holds 12 of 24 in S3.</p>
   </section>
 
   <section class="panel" aria-label="Record your decision">
@@ -634,7 +679,7 @@ function renderCurrentSetting() {
 
   const shownBest = cfg.wrongTieAtQuietAllUp && isQuietAllUp ? optionLabels[2] : res.best;
   if (res.top.length > 1) {
-    const costsStr = res.top.map((l) => fmtUsd(costByLabel[l])).join(" vs ");
+    const costsStr = [...res.top].sort((a, b) => costByLabel[a] - costByLabel[b]).map((l) => l + " " + fmtUsd(costByLabel[l]) + "/yr").join(" vs ");
     verdictEl.textContent =
       "Best for current setting: " +
       shownBest +
@@ -676,8 +721,19 @@ function renderPlannedScenarios() {
     res: evaluateSetting(s.traffic, new Set(s.down)),
   }));
 
+  const SCENARIO_COLS = [
+    { key: "scenario", label: "Scenario" },
+    { key: "traffic", label: "Traffic" },
+    { key: "down", label: "Down" },
+    { key: "central", label: "Central" },
+    { key: "direct", label: "Direct" },
+    { key: "relays", label: "Relays" },
+    { key: "best", label: "Best" },
+  ];
+
   const rows = computed.map(({ scenario, res }) => {
     const tr = document.createElement("tr");
+    tr.setAttribute("role", "row");
     const cells = [
       scenario.id + " " + scenario.name,
       scenario.traffic,
@@ -687,11 +743,14 @@ function renderPlannedScenarios() {
       res.counts[optionLabels[2]] + " of " + cfg.totalExhibits,
       res.best,
     ];
-    for (const text of cells) {
+    cells.forEach((text, colIdx) => {
       const td = document.createElement("td");
+      td.setAttribute("role", "cell");
+      td.dataset.col = SCENARIO_COLS[colIdx].key;
+      td.dataset.label = SCENARIO_COLS[colIdx].label;
       td.textContent = text;
       tr.append(td);
-    }
+    });
     return tr;
   });
   plannedRowsEl.replaceChildren(...rows);
@@ -1498,5 +1557,388 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
       }
     },
     180_000,
+  );
+
+  test(
+    "renders unclipped phone tables, 1-3 choice badges, paired costs, choice downsides, and rule notes at 390 touch and 1280 desktop",
+    async () => {
+      const authorDecision = loadDecisionInput("eval-exhibit-links").decision as unknown as EvalExhibitAuthorDecision;
+      const workingHtml = buildExhibitAppletHtml(authorDecision, "working");
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          if (path === "/working") return new Response(workingHtml, { headers: HTML_HEADERS });
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const url = `${base}/working`;
+        const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const expectedOptionLabels = authorDecision.card.options.map((o) => o.label);
+        const expectedBestByScenario = [
+          "Central dispatcher",
+          "Direct connections",
+          "Direct connections",
+          "Direct connections",
+          "Regional relays",
+          "Regional relays",
+        ];
+
+        for (const vp of viewports) {
+          const evidence = await withReadyPage(browser, url, allowedUrls, vp, async (page) => {
+            const readVerdict = () =>
+              page.evaluate(() => {
+                const el = document.getElementById("current-verdict");
+                const panel = el?.closest(".panel") ?? null;
+                const st = el ? getComputedStyle(el) : null;
+                const rect = el?.getBoundingClientRect() ?? null;
+                const pRect = panel?.getBoundingClientRect() ?? null;
+                const visible = Boolean(
+                  el &&
+                    st &&
+                    rect &&
+                    st.display !== "none" &&
+                    st.visibility !== "hidden" &&
+                    Number(st.opacity) > 0 &&
+                    rect.width > 0 &&
+                    rect.height > 0,
+                );
+                return {
+                  text: (el?.innerText ?? "").replace(/\s+/g, " ").trim(),
+                  visible,
+                  fitsPanel: Boolean(
+                    visible &&
+                      rect &&
+                      pRect &&
+                      rect.left >= pRect.left - 0.5 &&
+                      rect.right <= pRect.right + 0.5 &&
+                      rect.right <= window.innerWidth + 1,
+                  ),
+                };
+              });
+
+            const initial = await page.evaluate(() => {
+              const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+              const visibleText = (el: Element | null) =>
+                clean(el instanceof HTMLElement ? el.innerText : el?.textContent);
+              const visibleRect = (el: Element | null): DOMRect | null => {
+                if (!el) return null;
+                const st = getComputedStyle(el);
+                if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return null;
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 ? r : null;
+              };
+
+              const hasHorizontalOverflow =
+                document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+
+              const tables = Array.from(document.querySelectorAll("table")).map((table) => {
+                const panel = table.closest(".panel");
+                const wrap = table.closest(".table-wrap");
+                const tRect = table.getBoundingClientRect();
+                const wRect = wrap?.getBoundingClientRect() ?? null;
+                const pRect = panel?.getBoundingClientRect() ?? null;
+                const pStyle = panel ? getComputedStyle(panel) : null;
+                const pInnerLeft = pRect && pStyle ? pRect.left + (parseFloat(pStyle.borderLeftWidth) || 0) : Infinity;
+                const pInnerRight = pRect && pStyle ? pRect.right - (parseFloat(pStyle.borderRightWidth) || 0) : -Infinity;
+                const insidePanel =
+                  Boolean(pRect) &&
+                  tRect.width > 0 &&
+                  tRect.left >= pInnerLeft - 0.5 &&
+                  tRect.right <= pInnerRight + 0.5 &&
+                  tRect.right <= window.innerWidth + 1;
+                const noWrapScroll = wrap !== null && wrap.scrollWidth <= wrap.clientWidth + 1;
+
+                const visibleCells = Array.from(table.querySelectorAll("th, td")).filter((cell) => {
+                  const st = getComputedStyle(cell);
+                  if (st.display === "none" || st.visibility === "hidden") return false;
+                  const thead = cell.closest("thead");
+                  if (thead && getComputedStyle(thead).display === "none") return false;
+                  return true;
+                });
+
+                let noCellOverflow = visibleCells.length > 0;
+                let minFontPx = Infinity;
+                for (const cell of visibleCells) {
+                  const rect = cell.getBoundingClientRect();
+                  const fontPx = parseFloat(getComputedStyle(cell).fontSize) || 0;
+                  if (fontPx < minFontPx) minFontPx = fontPx;
+                  if (
+                    rect.width <= 0 ||
+                    rect.height <= 0 ||
+                    rect.left < (wRect?.left ?? pInnerLeft) - 0.5 ||
+                    rect.right > (wRect?.right ?? pInnerRight) + 0.5 ||
+                    rect.right > pInnerRight + 0.5 ||
+                    rect.right > window.innerWidth + 1 ||
+                    cell.scrollWidth > cell.clientWidth + 1
+                  ) {
+                    noCellOverflow = false;
+                  }
+                }
+                return {
+                  ariaLabel: table.getAttribute("aria-label") ?? "",
+                  insidePanel,
+                  noWrapScroll,
+                  noCellOverflow,
+                  minFontPx: minFontPx === Infinity ? 0 : Math.round(minFontPx * 10) / 10,
+                };
+              });
+
+              const bestCells = Array.from(
+                document.querySelectorAll('.scenarios-table tbody td[data-col="best"]'),
+              ).map((cell) => {
+                const rect = visibleRect(cell);
+                const wrap = cell.closest(".table-wrap");
+                const panel = cell.closest(".panel");
+                const wRect = wrap?.getBoundingClientRect() ?? null;
+                const pRect = panel?.getBoundingClientRect() ?? null;
+                const pStyle = panel ? getComputedStyle(panel) : null;
+                const pInnerRight = pRect && pStyle ? pRect.right - (parseFloat(pStyle.borderRightWidth) || 0) : -Infinity;
+                const fontPx = parseFloat(getComputedStyle(cell).fontSize) || 0;
+                return {
+                  text: visibleText(cell),
+                  visible: Boolean(rect),
+                  insideBounds: Boolean(
+                    rect &&
+                      wRect &&
+                      rect.left >= wRect.left - 0.5 &&
+                      rect.right <= wRect.right + 0.5 &&
+                      rect.right <= pInnerRight + 0.5 &&
+                      rect.right <= window.innerWidth + 1,
+                  ),
+                  noOverflow: cell.scrollWidth <= cell.clientWidth + 1,
+                  fontPx: Math.round(fontPx * 10) / 10,
+                };
+              });
+
+              const hintEl = document.querySelector("#pick-host .cc-ap-hint-note");
+              const hintVisible = Boolean(visibleRect(hintEl));
+              const hintText = visibleText(hintEl);
+
+              const choices = Array.from(document.querySelectorAll('#pick-host [role="option"]')).map((opt) => {
+                const labelEl = opt.querySelector(".cc-ap-opt-label");
+                const badgeEl = opt.querySelector(".cc-ap-kbd[data-ap-focus-hint]");
+                const costEl = opt.querySelector(".cc-ap-opt-cost");
+                const optRect = opt.getBoundingClientRect();
+                const bRect = visibleRect(badgeEl);
+                const lRect = visibleRect(labelEl);
+                const cRect = visibleRect(costEl);
+                const insideOption = Boolean(
+                  bRect &&
+                    bRect.left >= optRect.left - 0.5 &&
+                    bRect.right <= optRect.right + 0.5 &&
+                    bRect.top >= optRect.top - 0.5 &&
+                    bRect.bottom <= optRect.bottom + 0.5,
+                );
+                const overlapsLabel = Boolean(
+                  bRect &&
+                    lRect &&
+                    Math.min(bRect.right, lRect.right) - Math.max(bRect.left, lRect.left) > 0.5 &&
+                    Math.min(bRect.bottom, lRect.bottom) - Math.max(bRect.top, lRect.top) > 0.5,
+                );
+                const costInsideOption = Boolean(
+                  cRect &&
+                    cRect.left >= optRect.left - 0.5 &&
+                    cRect.right <= optRect.right + 0.5 &&
+                    cRect.top >= optRect.top - 0.5 &&
+                    cRect.bottom <= optRect.bottom + 0.5,
+                );
+                return {
+                  label: visibleText(labelEl),
+                  badgeText: visibleText(badgeEl),
+                  hintAttr: badgeEl?.getAttribute("data-ap-focus-hint") ?? "",
+                  badgeVisible: Boolean(bRect),
+                  badgeInsideOption: insideOption,
+                  badgeOverlapsLabel: overlapsLabel,
+                  costText: visibleText(costEl),
+                  costVisible: Boolean(cRect),
+                  costInsideOption,
+                  costFontPx: costEl ? Math.round((parseFloat(getComputedStyle(costEl).fontSize) || 0) * 10) / 10 : 0,
+                };
+              });
+
+              const optionDownsides = Array.from(document.querySelectorAll(".option-card")).map((card) => {
+                const downEl = card.querySelector("[data-opt-downside]");
+                const cardRect = card.getBoundingClientRect();
+                const dRect = visibleRect(downEl);
+                return {
+                  label: card.getAttribute("aria-label") ?? "",
+                  text: visibleText(downEl),
+                  visible: Boolean(dRect),
+                  insideCard: Boolean(
+                    dRect &&
+                      dRect.left >= cardRect.left - 0.5 &&
+                      dRect.right <= cardRect.right + 0.5 &&
+                      dRect.bottom <= cardRect.bottom + 0.5,
+                  ),
+                  fontPx: downEl ? Math.round((parseFloat(getComputedStyle(downEl).fontSize) || 0) * 10) / 10 : 0,
+                };
+              });
+
+              const readNote = (id: string) => {
+                const el = document.getElementById(id);
+                const panel = el?.closest(".panel") ?? null;
+                const rect = visibleRect(el);
+                const pRect = panel?.getBoundingClientRect() ?? null;
+                return {
+                  text: visibleText(el),
+                  visible: Boolean(rect),
+                  insidePanel: Boolean(
+                    rect &&
+                      pRect &&
+                      rect.left >= pRect.left - 0.5 &&
+                      rect.right <= pRect.right + 0.5 &&
+                      rect.right <= window.innerWidth + 1,
+                  ),
+                  fontPx: el ? Math.round((parseFloat(getComputedStyle(el).fontSize) || 0) * 10) / 10 : 0,
+                };
+              };
+
+              return {
+                hasHorizontalOverflow,
+                leadText: visibleText(document.querySelector("header.lead")),
+                tables,
+                bestCells,
+                hintVisible,
+                hintText,
+                choices,
+                optionDownsides,
+                settingRuleNote: readNote("setting-rule-note"),
+                planRuleNote: readNote("plan-rule-note"),
+              };
+            });
+
+            const settingsRegion = page.getByRole("region", { name: "Interactive network settings", exact: true });
+            const quietRadio = settingsRegion.getByRole("radio", { name: /^Quiet\b/i });
+            const busyRadio = settingsRegion.getByRole("radio", { name: /^Busy\b/i });
+            const cwBox = settingsRegion.getByRole("checkbox", { name: /\bCW\b/ });
+
+            const activate = async (control: ReturnType<Page["getByRole"]>) => {
+              await control.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+              if (vp.hasTouch) await control.tap();
+              else await control.click();
+            };
+
+            await activate(quietRadio);
+            const quietTieVerdict = await readVerdict();
+
+            await activate(busyRadio);
+            await activate(cwBox);
+            const busyCwTieVerdict = await readVerdict();
+
+            return { initial, quietTieVerdict, busyCwTieVerdict };
+          });
+
+          const { initial, quietTieVerdict, busyCwTieVerdict } = evidence;
+
+          // Fault 1: Phone and desktop tables fit inside panels with Best column unclipped and >= 12px text
+          expect(initial.hasHorizontalOverflow).toBe(false);
+          expect(initial.tables).toHaveLength(2);
+          expect(
+            initial.tables.every(
+              (t) => t.insidePanel && t.noWrapScroll && t.noCellOverflow && t.minFontPx >= 12,
+            ),
+          ).toBe(true);
+          expect(initial.bestCells).toHaveLength(6);
+          expect(initial.bestCells.map((c) => c.text)).toEqual(expectedBestByScenario);
+          expect(
+            initial.bestCells.every((c) => c.visible && c.insideBounds && c.noOverflow && c.fontPx >= 12),
+          ).toBe(true);
+
+          // Fault 2: 1-3 choice badges visible and clear of labels at 390 and 1280
+          expect(initial.hintVisible).toBe(true);
+          expect(initial.hintText).toContain("1-3");
+          expect(
+            initial.choices.map((c) => ({
+              label: c.label,
+              badgeText: c.badgeText,
+              hintAttr: c.hintAttr,
+              badgeVisible: c.badgeVisible,
+              badgeInsideOption: c.badgeInsideOption,
+              badgeOverlapsLabel: c.badgeOverlapsLabel,
+            })),
+          ).toEqual(
+            expectedOptionLabels.map((label, idx) => ({
+              label,
+              badgeText: String(idx + 1),
+              hintAttr: String(idx + 1),
+              badgeVisible: true,
+              badgeInsideOption: true,
+              badgeOverlapsLabel: false,
+            })),
+          );
+
+          // Fault 3: Annual prices paired with option names in lead and in tie explanations
+          expect(initial.leadText).toMatch(/Central dispatcher\s+\$6,000\/yr/);
+          expect(initial.leadText).toMatch(/Regional relays\s+\$14,000\/yr/);
+          expect(initial.leadText).toMatch(/Direct connections\s+\$21,000\/yr/);
+
+          expect(quietTieVerdict.visible).toBe(true);
+          expect(quietTieVerdict.fitsPanel).toBe(true);
+          expect(quietTieVerdict.text).toMatch(/\btie\b[\s\S]*lower yearly cost/i);
+          expect(quietTieVerdict.text).toMatch(/Central dispatcher\s+\$6,000\/yr/);
+          expect(quietTieVerdict.text).toMatch(/Regional relays\s+\$14,000\/yr/);
+          expect(quietTieVerdict.text).toMatch(/Direct connections\s+\$21,000\/yr/);
+
+          expect(busyCwTieVerdict.visible).toBe(true);
+          expect(busyCwTieVerdict.fitsPanel).toBe(true);
+          expect(busyCwTieVerdict.text).toMatch(/\btie\b[\s\S]*lower yearly cost/i);
+          expect(busyCwTieVerdict.text).toMatch(/Regional relays\s+\$14,000\/yr/);
+          expect(busyCwTieVerdict.text).toMatch(/Direct connections\s+\$21,000\/yr/);
+          expect(busyCwTieVerdict.text).not.toContain("Central dispatcher");
+
+          // Fault 4: Each choice carries its own specific visible downside from decision input
+          expect(initial.choices).toHaveLength(3);
+          expect(
+            initial.choices.every((c) => c.costVisible && c.costInsideOption && c.costFontPx >= 12),
+          ).toBe(true);
+          expect(new Set(initial.choices.map((c) => c.costText)).size).toBe(3);
+
+          const choiceByLabel = new Map(initial.choices.map((c) => [c.label, c.costText]));
+          expect(choiceByLabel.get("Central dispatcher")).toMatch(
+            /\$6,000\/yr[\s\S]*Downside:[\s\S]*fibre U[\s\S]*0 of 24[\s\S]*S4/i,
+          );
+          expect(choiceByLabel.get("Direct connections")).toMatch(
+            /\$21,000\/yr[\s\S]*Downside:[\s\S]*no fibre fallback[\s\S]*6 of 24[\s\S]*S6/i,
+          );
+          expect(choiceByLabel.get("Regional relays")).toMatch(
+            /\$14,000\/yr[\s\S]*Downside:[\s\S]*12 Mbps[\s\S]*18 of 24[\s\S]*12 of 24[\s\S]*S3/i,
+          );
+
+          expect(initial.optionDownsides).toHaveLength(3);
+          expect(
+            initial.optionDownsides.every((d) => d.visible && d.insideCard && d.fontPx >= 12),
+          ).toBe(true);
+          expect(new Set(initial.optionDownsides.map((d) => d.text)).size).toBe(3);
+
+          // Brief explanations for worst-case reach vs overall total and current setting vs overall plan
+          expect(initial.settingRuleNote.visible).toBe(true);
+          expect(initial.settingRuleNote.insidePanel).toBe(true);
+          expect(initial.settingRuleNote.fontPx).toBeGreaterThanOrEqual(12);
+          expect(initial.settingRuleNote.text).toMatch(/current setting[\s\S]*worst-case/i);
+
+          expect(initial.planRuleNote.visible).toBe(true);
+          expect(initial.planRuleNote.insidePanel).toBe(true);
+          expect(initial.planRuleNote.fontPx).toBeGreaterThanOrEqual(12);
+          expect(initial.planRuleNote.text).toMatch(
+            /worst-case[\s\S]*overall total[\s\S]*116[\s\S]*114[\s\S]*6 of 24[\s\S]*12 of 24/i,
+          );
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
   );
 });
