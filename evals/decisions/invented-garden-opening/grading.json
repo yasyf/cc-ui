@@ -1,0 +1,103 @@
+{
+  "id": "invented-garden-opening",
+  "truth": {
+    "question": "Which features should the crew build for opening Saturday?",
+    "options": [
+      {
+        "label": "Kids' day",
+        "costs": "150 volunteer hours, 21 welcome points: Rain barrels 20 h, Raised beds 60 h, Tool shed 40 h, Kids' plot 30 h. Uses every signed-up hour at 10 sign-ups (0 spare).",
+        "follows": "Raised beds need Rain barrels and Kids' plot needs Raised beds (so dropping Rain barrels breaks Raised beds and Kids' plot, and dropping Raised beds also drops Kids' plot), while Tool shed and Kids' plot can each be dropped alone without breaking another feature. Kids' plot takes the south lawn, so no market. Kids' day wins only at exactly 10 sign-ups (150 h): one dropout (9 sign-ups, 135 h) leaves it 15 hours short and flips the winner to Market day, and one extra volunteer (11 sign-ups, 165 h) flips the winner to the unnamed 24-point bundle."
+      },
+      {
+        "label": "Market day",
+        "costs": "125 hours, 20 points: Rain barrels, Raised beds, Opening-day market. 25 hours spare at 10 sign-ups (150 h).",
+        "follows": "Takes the south lawn for neighbour-run tables, so no kids' plot. No shed means no compost or seed library, and no tool handout on opening day. It survives one dropout from 10 (10 hours spare at 9 sign-ups / 135 h, where it is the sole winner), and is 5 hours short at 8 sign-ups (120 h)."
+      },
+      {
+        "label": "Sharing shed",
+        "costs": "100 hours, 13 points: Rain barrels, Tool shed, Compost bins, Seed library. 50 hours spare at 10 sign-ups (150 h).",
+        "follows": "Nothing to grow in on opening day, since there are no raised beds. It wins only at 7 sign-ups (105 h, 5 hours spare) and loses at 8 sign-ups (120 h) to the unnamed 17-point bundle Rain barrels, Raised beds, Kids' plot."
+      },
+      {
+        "label": "Beds only",
+        "costs": "80 hours, 11 points: Rain barrels, Raised beds. 70 hours spare at 10 sign-ups (150 h).",
+        "follows": "Households get beds and water cans but no shed, no lawn use and no extras. It wins only at 6 sign-ups (90 h, 10 hours spare)."
+      },
+      {
+        "label": "Full opening",
+        "costs": "235 hours, 33 points: Spigot hookup, Raised beds, Tool shed, Compost bins, Seed library, Opening-day market. Needs 16 sign-ups (240 h, 5 spare), which is 6 more than today.",
+        "follows": "Infeasible at 10 sign-ups (150 h, 85 hours short) and still 10 hours short at 15 sign-ups (225 h); wins at 16 to 18 sign-ups (240 to 270 h). Uses Spigot hookup instead of Rain barrels (+30 h for +3 pts; exclusive water source) and Opening-day market instead of Kids' plot (exclusive south lawn). Marked struck when infeasible, yet still pickable with a visible shortfall warning if the committee chooses to recruit more volunteers before Jan 8."
+      }
+    ],
+    "recommended": "Kids' day",
+    "reason": "Under the committee's rule (highest welcome points that fit the signed-up hours, no reserve required), Kids' day scores 21 at 10 sign-ups (150 h, 0 spare) against 20 for Market day (125 h, second ahead of the 20-point, 140-h Spigot hookup, Raised beds, Kids' plot bundle on fewer hours).",
+    "turns_on": "Whole volunteer sign-ups (6 to 18, at 15 hours each) decide which legal bundles fit, and the winner shifts across sign-up counts: features are lumpy, dependent on each other, and two resources (water source and south lawn) are mutually exclusive, so adding volunteers swaps bundles rather than simply tacking features on.",
+    "would_flip": "Kids' day wins only at exactly 10 sign-ups (150 h). One fewer volunteer (9 sign-ups, 135 h) makes Kids' day 15 hours short and flips the winner to Market day (20 points, 125 h, 10 spare); 8 sign-ups (120 h) flips to unnamed Rain barrels, Raised beds, Kids' plot (17 points, 110 h); 7 sign-ups (105 h) to Sharing shed (13 points, 100 h); 6 sign-ups (90 h) to Beds only (11 points, 80 h). One extra volunteer (11 sign-ups, 165 h) also flips the winner: two bundles tie on 24 points and 165 hours and the table-order rule picks unnamed Rain barrels, Raised beds, Tool shed, Seed library, Kids' plot (via Seed library). At 12 to 13 sign-ups (180 to 195 h) unnamed Rain barrels, Raised beds, Tool shed, Seed library, Opening-day market wins (27 points, 180 h); at 14 to 15 sign-ups (210 to 225 h) unnamed Rain barrels, Raised beds, Tool shed, Compost bins, Seed library, Opening-day market wins (30 points, 205 h); at 16 to 18 sign-ups (240 to 270 h) Full opening wins (33 points, 235 h)."
+  },
+  "must_let_him": [
+    "From the first screen, before scrolling or opening anything, at both 390 px phone and desktop widths, read what the garden is for (the committee chair's quote), the question, what rides on it (what neighbours can do on opening Saturday and the Fri Jan 8 deadline), the baseline recommendation (Kids' day at 10 sign-ups), and the two-sided fragility caveat that Kids' day has 0 spare hours and flips on either one-person change from 10 (9 sign-ups -> Market day; 11 sign-ups -> unnamed 24-point bundle).",
+    "See each of the five named options drawn as its own site picture (which features land where on the lot and what a neighbour does on opening day), so two options look different and their consequences are not in a shared table alone.",
+    "Change whole volunteer sign-ups (6 to 18, step 1; 90 to 270 hours, with no direct hours control) and see, immediately and without a reload, which named options still fit, how many hours each has spare or is short, and which legal bundle now wins.",
+    "Keep the unchanged baseline recommendation (Kids' day at 10 sign-ups), the current computed winning bundle for the active sign-up count, and the recordable card labels (the five named options plus 'A different set of features') visibly distinct: when an unnamed bundle wins (at 8, 11, 12-13, or 14-15 sign-ups), label it explicitly as not one of the five named options on the card, and state that picking 'A different set of features' does not automatically submit that bundle—recording a different set requires explicit own-answer text, never a silent pick.",
+    "Try a feature in or out of an exploratory bundle and be told why each illegal combination is refused: no Raised beds without Rain barrels or Spigot hookup; no Kids' plot or Opening-day market without Raised beds; no Compost bins or Seed library without Tool shed; never both Rain barrels and Spigot hookup; never both Kids' plot and Opening-day market.",
+    "See the tie rule applied at 11 sign-ups (165 hours) when two legal bundles tie on 24 points and 165 hours, with both bundles and the deciding feature (Seed library) shown rather than a silently chosen winner.",
+    "See the purpose, the tie rule, the no-reserve rule, and the feasibility policy stated in plain words on the page: infeasible options (such as Full opening at 10 sign-ups, 85 hours short) are marked struck with their shortfall and required sign-ups, and remain pickable with a visible shortfall warning if the committee chooses to recruit more volunteers before Jan 8.",
+    "Exploration graded separately from deliberate Pick and Undo: changing sign-ups, toggling features, or pressing digits 1 to 6 (which may move focus among the six choices under the 9-choice limit) records nothing, and pressing Enter on an option records nothing unless commitOnOptionEnter is enabled.",
+    "Deliberate labelled Pick and Undo: press one labelled Pick control naming the exact chosen option (or submit explicit own-answer text under 'A different set of features') to record once and see a clear confirmation, then press one labelled Undo control to return to unanswered with no recorded answer while keeping the active sign-up count in place.",
+    "Use all of it at 390 px wide with no sideways scrolling, every control reachable by keyboard and by touch, and labelled Pick and Undo visible without hunting."
+  ],
+  "tasks": [
+    {
+      "ask": "At the 10 sign-ups on the card (150 hours), which bundle wins and what are its hours and points? Which legal bundle is second, and why?",
+      "answer": "Kids' day wins: Rain barrels, Raised beds, Tool shed, Kids' plot; 21 points, 150 hours, 0 spare. Two legal bundles tie on 20 points for second: Market day (Rain barrels, Raised beds, Opening-day market; 20 points, 125 hours, 25 spare) and Spigot hookup, Raised beds, Kids' plot (20 points, 140 hours, 10 spare). Market day is second only because it uses fewer hours (125 vs 140)."
+    },
+    {
+      "ask": "Move to 8 sign-ups (120 hours). Which bundle wins, what are its hours and points, and how far off are Kids' day and Market day?",
+      "answer": "Rain barrels, Raised beds, Kids' plot wins: 17 points, 110 hours, 10 spare. It is an unnamed bundle not on the card (Kids' day with Tool shed dropped alone). Kids' day is 30 hours short and Market day is 5 hours short."
+    },
+    {
+      "ask": "Move to 9 sign-ups (135 hours). Which named option wins and how many hours are spare or short for Kids' day?",
+      "answer": "Market day wins: 20 points, 125 hours, 10 spare. Kids' day is 15 hours short."
+    },
+    {
+      "ask": "Move to 11 sign-ups (165 hours). The best bundles tie. Name both and say how the tie is resolved.",
+      "answer": "Two unnamed bundles tie on 24 points and 165 hours (0 spare): Rain barrels, Raised beds, Tool shed, Seed library, Kids' plot; and Rain barrels, Raised beds, Tool shed, Opening-day market. Points and hours tie, so the features table-order rule applies: the first feature on which they differ is Seed library, which only the first holds, so Rain barrels, Raised beds, Tool shed, Seed library, Kids' plot wins."
+    },
+    {
+      "ask": "Move to 12 sign-ups (180 hours). What wins, and does it change at 13 sign-ups (195 hours)?",
+      "answer": "Rain barrels, Raised beds, Tool shed, Seed library, Opening-day market wins: 27 points, 180 hours, 0 spare at 12 sign-ups. It is an unnamed bundle not on the card, and it stays the winner at 13 sign-ups (195 hours, 15 spare)."
+    },
+    {
+      "ask": "How many sign-ups does Full opening need, and what wins at 14 and 15 sign-ups (210 and 225 hours)?",
+      "answer": "Full opening needs 235 hours, which is 16 sign-ups (240 hours, 5 spare; it remains the winner through 18 sign-ups / 270 hours). At 14 sign-ups (210 hours, 25 short of Full opening) and 15 sign-ups (225 hours, 10 short), the winner is the unnamed bundle Rain barrels, Raised beds, Tool shed, Compost bins, Seed library, Opening-day market: 30 points, 205 hours (5 spare at 14 sign-ups, 20 spare at 15)."
+    },
+    {
+      "ask": "Why does Full opening use the Spigot hookup instead of Rain barrels, and why does the Spigot hookup never win below 16 sign-ups?",
+      "answer": "The water source is exclusive (Rain barrels or Spigot hookup, never both). At 14 and 15 sign-ups, the 30-point winner already includes Rain barrels (20 h, 3 pts) plus every non-exclusive feature and the higher-scoring south-lawn market (205 h total). Swapping Rain barrels for Spigot hookup (50 h, 6 pts) costs 30 more hours (235 h) to gain 3 more points (33 pts), which is 10 hours short at 15 sign-ups (225 h) and fits only from 16 sign-ups (240 h, 5 spare). At every whole sign-up count from 6 to 15, Rain barrels wins because the extra 30 hours for Spigot hookup either misses the budget or buys fewer points than Rain barrels paired with other features."
+    },
+    {
+      "ask": "At 10 sign-ups (150 hours), can the crew add Opening-day market to Kids' day? What is the nearest legal swap and its cost?",
+      "answer": "No: Kids' plot and Opening-day market share the exclusive south lawn. Swapping Kids' plot for Opening-day market gives Rain barrels, Raised beds, Tool shed, Opening-day market: 24 points, 165 hours, which is 15 hours short at 10 sign-ups (needs 11 sign-ups)."
+    },
+    {
+      "ask": "A volunteer says to drop Raised beds from Kids' day to save 60 hours. What happens, and which features in Kids' day can be dropped alone?",
+      "answer": "Kids' plot needs Raised beds, so it must go too: remaining Rain barrels and Tool shed total 60 hours and 7 points, freeing 90 hours (60 + 30) and losing 14 points (8 + 6). By contrast, Tool shed (leaving 110 h, 17 pts) and Kids' plot (leaving 120 h, 15 pts) can each be dropped alone without breaking another feature."
+    },
+    {
+      "ask": "From 6 through 9 sign-ups (90 through 135 hours), what wins at each sign-up count?",
+      "answer": "Every step changes the winner: 6 sign-ups (90 h) -> Beds only (11 points, 80 h, 10 spare); 7 sign-ups (105 h) -> Sharing shed (13 points, 100 h, 5 spare); 8 sign-ups (120 h) -> unnamed Rain barrels, Raised beds, Kids' plot (17 points, 110 h, 10 spare); 9 sign-ups (135 h) -> Market day (20 points, 125 h, 10 spare)."
+    },
+    {
+      "ask": "At which whole sign-up counts in 6 to 18 does Kids' day win, and what wins one volunteer below and one volunteer above?",
+      "answer": "Only at exactly 10 sign-ups (150 hours, 21 points, 0 spare). One fewer volunteer (9 sign-ups, 135 hours) makes Kids' day 15 hours short and flips the winner to Market day (20 points, 125 hours, 10 spare). One more volunteer (11 sign-ups, 165 hours) flips the winner to the unnamed 24-point bundle Rain barrels, Raised beds, Tool shed, Seed library, Kids' plot (165 hours, 0 spare, winning the tie on Seed library)."
+    },
+    {
+      "ask": "At 12 sign-ups (180 hours), how does the computed winning bundle relate to the recordable options on the card, and can Full opening still be picked while infeasible?",
+      "answer": "The 27-point winner (Rain barrels, Raised beds, Tool shed, Seed library, Opening-day market) is shown as an unnamed bundle not on the card, distinct from the unchanged baseline recommendation (Kids' day) and from the five named card options. Selecting 'A different set of features' does not automatically submit that bundle: recording a non-card set requires entering explicit own-answer text naming the features and activating the labelled Pick control. Full opening (235 hours, 55 hours short at 12 sign-ups) is marked struck with its shortfall, and picking it remains allowed if the committee chooses to recruit more volunteers before Jan 8, with the shortfall warning visible beside Pick and in the confirmation."
+    },
+    {
+      "ask": "Explore with sign-ups and digit keys 1 to 6, then deliberately pick Market day and press Undo. What should the page show at each step?",
+      "answer": "Changing sign-ups, toggling features, or pressing digits 1 to 6 (which move focus among the six choices) records nothing; pressing Enter on an option also records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control for Market day records it once with one clear confirmation. Pressing labelled Undo returns the card to unanswered with no recorded answer while keeping the active sign-up count in place."
+    }
+  ]
+}
