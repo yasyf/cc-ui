@@ -1,0 +1,830 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { join, resolve } from "node:path";
+import type { Browser, Page } from "playwright-core";
+import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
+import { getBrowser } from "./browser.ts";
+import {
+  gradeBudgetApplet,
+  type BudgetGradeReport,
+  type BudgetGradingSpec,
+  type ScenarioName,
+} from "./budget-applet-grader.ts";
+
+type AppletVariant = "working" | "decoy" | "missing-region" | "duplicate-region";
+type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
+type ScenarioOutcome = {
+  january_usd: number;
+  stops: string;
+  unserved_minutes?: number;
+  through_march_usd: number;
+};
+type OptionOutcome = {
+  option: string;
+  rule?: string;
+  low: ScenarioOutcome;
+  mid: ScenarioOutcome;
+  high: ScenarioOutcome;
+};
+type CardTextBlock = { kind: "text"; text: string };
+type CardTableBlock = { kind: "table"; columns: string[]; rows: string[][] };
+type CardOptionsBlock = {
+  kind: "options";
+  options: Array<{ label: string }>;
+  recommended: string;
+  reason: string;
+  own_answer: string;
+};
+type EvalBudgetAuthorDecision = {
+  why_now: string;
+  what_it_is_for: { quote: string; who_and_when: string };
+  card: {
+    title: string;
+    blocks: Array<CardTextBlock | CardTableBlock | CardOptionsBlock | { kind: string }>;
+  };
+  evidence: {
+    pricing: {
+      pay_as_you_go: { per_minute_usd: number };
+      studio: {
+        monthly_usd: number;
+        included_minutes: number;
+        overage_per_minute_usd: number;
+        minimum_term: string;
+      };
+      break_even_minutes_per_month: number;
+    };
+    january_forecast: {
+      scenarios: Array<{ name: ScenarioName; users: number; minutes_per_user: number; minutes: number }>;
+    };
+    outcomes_by_option: OptionOutcome[];
+    differences_through_march_vs_studio_from_jan_1: {
+      recommended_minus_studio: Record<ScenarioName, number>;
+    };
+    what_a_stop_means_for_users: string;
+    runaway_risk: { incident: string; if_unnoticed_60_hours: string };
+  };
+};
+
+interface AppletChoice {
+  id: string;
+  label: string;
+  group: string;
+  badge: string;
+  badgeTone: BadgeTone;
+  summary: string;
+  cost: string;
+}
+
+const PIECE_DIR = resolve(import.meta.dir, "..", "src", "pieces", "answer-pick");
+const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
+const JS_HEADERS = { "content-type": "text/javascript; charset=utf-8" };
+const SCENARIOS: readonly ScenarioName[] = ["low", "mid", "high"];
+const HTML_ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => HTML_ESC[ch] ?? ch);
+const formatInt = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const slugify = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+function formatUsd(amount: number): string {
+  const [whole = "0", frac] = (Number.isInteger(amount) ? String(amount) : amount.toFixed(2)).split(".");
+  const withCommas = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return frac !== undefined ? `$${withCommas}.${frac}` : `$${withCommas}`;
+}
+
+function formatCents(cents: number | null): string {
+  if (cents === null) return "n/a";
+  const whole = Math.floor(cents / 100)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const frac = String(cents % 100).padStart(2, "0");
+  return `$${whole}.${frac}`;
+}
+
+function buildOptionPictureSvg(optionLabel: string, index: number): string {
+  if (index === 0) {
+    return `<svg viewBox="0 0 320 96" role="img" aria-label="${escapeHtml(optionLabel)} pace branch diagram">
+      <rect x="10" y="34" width="136" height="24" rx="5" fill="#eaf3ee" stroke="#266b5c" />
+      <polygon points="164,22 184,46 164,70 144,46" fill="#fcf4e6" stroke="#a66a1d" />
+      <path d="M184 40 L226 22 L306 22" fill="none" stroke="#246b4d" stroke-width="2" />
+      <path d="M184 52 L226 70 L306 70" fill="none" stroke="#266b5c" stroke-width="2" />
+      <line x1="274" y1="60" x2="274" y2="86" stroke="#b23f2c" stroke-width="2" stroke-dasharray="4 3" />
+      <text x="18" y="50" font-size="10" fill="#1d2420">Jan 1-18 PAYG</text>
+      <text x="150" y="49" font-size="9" fill="#1d2420">21.8k</text>
+      <text x="228" y="17" font-size="9" fill="#246b4d">Stay PAYG</text>
+      <text x="200" y="84" font-size="9" fill="#266b5c">Switch by Jan 22</text>
+    </svg>`;
+  }
+  if (index === 1) {
+    return `<svg viewBox="0 0 320 96" role="img" aria-label="${escapeHtml(optionLabel)} three-month commitment diagram">
+      <rect x="14" y="24" width="84" height="36" rx="6" fill="#eaf3ee" stroke="#266b5c" />
+      <rect x="114" y="24" width="84" height="36" rx="6" fill="#eaf3ee" stroke="#266b5c" />
+      <rect x="214" y="24" width="84" height="36" rx="6" fill="#eaf3ee" stroke="#266b5c" />
+      <rect x="214" y="10" width="84" height="10" rx="3" fill="#fcf4e6" stroke="#a66a1d" />
+      <path d="M14 68 L14 78 L298 78 L298 68" fill="none" stroke="#424e46" stroke-width="2" />
+      <text x="34" y="46" font-size="10" fill="#1d2420">Jan $900</text>
+      <text x="134" y="46" font-size="10" fill="#1d2420">Feb $900</text>
+      <text x="234" y="46" font-size="10" fill="#1d2420">Mar $900</text>
+      <text x="92" y="92" font-size="9" fill="#424e46">3-month minimum, 50k min included</text>
+    </svg>`;
+  }
+  if (index === 2) {
+    return `<svg viewBox="0 0 320 96" role="img" aria-label="${escapeHtml(optionLabel)} January stop-day bars">
+      <rect x="44" y="12" width="242" height="16" rx="3" fill="#e9f5ee" stroke="#246b4d" />
+      <rect x="286" y="12" width="16" height="16" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
+      <rect x="44" y="38" width="160" height="16" rx="3" fill="#e9f5ee" stroke="#246b4d" />
+      <rect x="204" y="38" width="98" height="16" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
+      <rect x="44" y="64" width="108" height="16" rx="3" fill="#e9f5ee" stroke="#246b4d" />
+      <rect x="152" y="64" width="150" height="16" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
+      <line x1="204" y1="6" x2="204" y2="88" stroke="#b23f2c" stroke-width="2" />
+      <text x="8" y="24" font-size="10" fill="#1d2420">low</text>
+      <text x="8" y="50" font-size="10" fill="#1d2420">mid</text>
+      <text x="8" y="76" font-size="10" fill="#1d2420">high</text>
+      <text x="210" y="92" font-size="9" fill="#b23f2c">$600 wall: Jan 30 / 20 / 14</text>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 320 96" role="img" aria-label="${escapeHtml(optionLabel)} uncapped runaway curve">
+    <line x1="20" y1="42" x2="300" y2="42" stroke="#a66a1d" stroke-width="1.5" stroke-dasharray="5 4" />
+    <polyline points="24,78 112,62 194,46 276,20 302,10" fill="none" stroke="#b23f2c" stroke-width="2.5" />
+    <circle cx="112" cy="62" r="4" fill="#266b5c" />
+    <circle cx="194" cy="46" r="4" fill="#a66a1d" />
+    <circle cx="276" cy="20" r="4" fill="#b23f2c" />
+    <path d="M276 20 L294 8 L304 14" fill="none" stroke="#b23f2c" stroke-width="2" />
+    <text x="24" y="36" font-size="9" fill="#a66a1d">Alert at $1,000 (no hard stop)</text>
+    <text x="24" y="92" font-size="9" fill="#b23f2c">Runaway bug: $98.40 in 6h, ~$984 in 60h</text>
+  </svg>`;
+}
+
+function buildOptionNote(decision: EvalBudgetAuthorDecision, outcome: OptionOutcome, index: number): string {
+  if (index === 0) {
+    return `${outcome.rule ?? ""} Missed high-usage switch stops partway through Jan 23 (16,333 unserved).`;
+  }
+  if (index === 1) {
+    const diffs = decision.evidence.differences_through_march_vs_studio_from_jan_1.recommended_minus_studio;
+    return `${decision.evidence.pricing.studio.minimum_term}. Versus waiting through March: costs ${formatUsd(Math.abs(diffs.low))} more at low, saves ${formatUsd(diffs.mid)} at mid and ${formatUsd(diffs.high)} at high.`;
+  }
+  if (index === 2) {
+    return `Stops summaries in every scenario. ${decision.evidence.what_a_stop_means_for_users}`;
+  }
+  return `${decision.evidence.runaway_risk.incident} Unnoticed for 60 hours: ${decision.evidence.runaway_risk.if_unnoticed_60_hours}.`;
+}
+
+function buildBudgetAppletHtml(decision: EvalBudgetAuthorDecision, variant: AppletVariant): string {
+  const textBlock = decision.card.blocks.find((b): b is CardTextBlock => b.kind === "text");
+  const tableBlock = decision.card.blocks.find((b): b is CardTableBlock => b.kind === "table");
+  const optionsBlock = decision.card.blocks.find((b): b is CardOptionsBlock => b.kind === "options");
+  if (!textBlock || !tableBlock || !optionsBlock || optionsBlock.options.length !== 4) {
+    throw new Error("eval-budget author data missing required card blocks");
+  }
+
+  const choices: AppletChoice[] = optionsBlock.options.map((opt, idx) => {
+    const outcome = decision.evidence.outcomes_by_option.find((o) => o.option === opt.label);
+    const cardRow = tableBlock.rows[idx];
+    if (!outcome || !cardRow) throw new Error(`Missing authored evidence for "${opt.label}"`);
+    let badge = "Fixed minimum";
+    let badgeTone: BadgeTone = "accent";
+    if (opt.label === optionsBlock.recommended) {
+      badge = "Recommended";
+      badgeTone = "good";
+    } else if (outcome.low.stops !== "never") {
+      badge = "Stops every case";
+      badgeTone = "warn";
+    } else if (opt.label.toLowerCase().includes("no ceiling")) {
+      badge = "Uncapped";
+      badgeTone = "bad";
+    }
+    return {
+      id: slugify(opt.label),
+      label: opt.label,
+      group: opt.label,
+      badge,
+      badgeTone,
+      summary: `Summaries stop: ${cardRow[2] ?? ""}`,
+      cost: `Jan ${cardRow[1] ?? ""}; through Mar ${cardRow[3] ?? ""}`,
+    };
+  });
+
+  const optionSectionsHtml = optionsBlock.options
+    .map((opt, idx) => {
+      const outcome = decision.evidence.outcomes_by_option.find((o) => o.option === opt.label);
+      if (!outcome) throw new Error(`Missing option outcome for "${opt.label}"`);
+      const rowsHtml = SCENARIOS.map((name) => {
+        const s = outcome[name];
+        const unserved = `${formatInt(s.unserved_minutes ?? 0)} unserved minutes`;
+        return `<tr><td>${name}</td><td>${escapeHtml(formatUsd(s.january_usd))}</td><td>${escapeHtml(s.stops)}</td><td>${escapeHtml(unserved)}</td><td>${escapeHtml(formatUsd(s.through_march_usd))}</td></tr>`;
+      }).join("");
+      const note = buildOptionNote(decision, outcome, idx);
+      return `<section class="option-card" role="group" aria-label="${escapeHtml(outcome.option)}">
+        <h3>${escapeHtml(outcome.option)}</h3>
+        ${buildOptionPictureSvg(outcome.option, idx)}
+        <p class="option-note">${escapeHtml(note)}</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Scenario</th><th>January bill</th><th>Summaries stop</th><th>Unserved minutes</th><th>Through March</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </section>`;
+    })
+    .join("\n");
+
+  const lowScenario = decision.evidence.january_forecast.scenarios.find((s) => s.name === "low");
+  if (!lowScenario) throw new Error("Missing low scenario in eval-budget author data");
+
+  const ceilingInnerHtml = `
+    <h2>Own monthly ceiling</h2>
+    <label for="own-ceiling-input">${escapeHtml(optionsBlock.own_answer)}</label>
+    <input id="own-ceiling-input" type="number" min="100" step="50" value="700" />
+    <div class="ceiling-actions">
+      <button type="button" id="own-ceiling-record">Record amount</button>
+    </div>
+    <div id="own-ceiling-status-slot"></div>
+    <div class="table-wrap">
+      <table aria-label="Own ceiling scenario outcomes">
+        <thead><tr><th>Scenario</th><th>January minutes</th><th>Summaries stop</th><th>Unserved minutes</th></tr></thead>
+        <tbody id="own-ceiling-rows"></tbody>
+      </table>
+    </div>`;
+
+  let ceilingBlockHtml = `<section id="own-ceiling" class="panel" aria-label="Own monthly ceiling">${ceilingInnerHtml}</section>`;
+  if (variant === "missing-region") {
+    ceilingBlockHtml = `<div id="own-ceiling" class="panel">${ceilingInnerHtml}</div>`;
+  } else if (variant === "duplicate-region") {
+    ceilingBlockHtml += `\n  <section class="panel" aria-label="Own monthly ceiling"><p>Duplicate ceiling region copy.</p></section>`;
+  }
+
+  const cfgJson = JSON.stringify({
+    choices,
+    optionLabels: optionsBlock.options.map((o) => o.label),
+    pricing: {
+      paygPerMinuteUsd: decision.evidence.pricing.pay_as_you_go.per_minute_usd,
+      studioMonthlyUsd: decision.evidence.pricing.studio.monthly_usd,
+      studioIncludedMinutes: decision.evidence.pricing.studio.included_minutes,
+      studioOveragePerMinuteUsd: decision.evidence.pricing.studio.overage_per_minute_usd,
+      breakEvenMinutes: decision.evidence.pricing.break_even_minutes_per_month,
+    },
+    scenarios: decision.evidence.january_forecast.scenarios,
+    initialMinutes: lowScenario.minutes,
+    decoy: variant === "decoy",
+  }).replace(/</g, "\\u003c");
+
+  return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," />
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; font-family: sans-serif; color: #1d2420; background: #ffffff; }
+  main { max-width: 760px; margin: 0 auto; display: grid; gap: 16px; min-width: 0; }
+  header, section, .panel, .option-card, main > *, .panel > *, .option-card > * { min-width: 0; max-width: 100%; }
+  .lead { border: 1px solid #dfe4de; border-radius: 12px; padding: 14px; background: #f8faf8; display: grid; gap: 8px; }
+  .rec-box { border: 1px solid #246b4d; border-radius: 10px; padding: 10px 12px; background: #e9f5ee; display: grid; gap: 4px; }
+  .quote { margin: 0; padding-left: 10px; border-left: 3px solid #266b5c; font-style: italic; color: #424e46; }
+  h1 { font-size: 18px; line-height: 1.3; margin: 0; }
+  h2, h3 { font-size: 15px; line-height: 1.3; margin: 0; }
+  p { margin: 0; font-size: 13.5px; line-height: 1.45; }
+  .panel, .option-card { border: 1px solid #dfe4de; border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
+  .option-card svg { display: block; width: 100%; height: auto; max-width: 100%; border: 1px solid #eef2ee; border-radius: 8px; background: #fbfcfb; }
+  .option-note { font-size: 12.5px; color: #424e46; }
+  .table-wrap { min-width: 0; width: 100%; max-width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid #dfe4de; padding: 5px 6px; text-align: left; }
+  .control-row { display: grid; gap: 6px; }
+  .readout { display: grid; gap: 4px; padding: 10px; border-radius: 8px; background: #f8faf8; border: 1px solid #dfe4de; }
+  .ceiling-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .own-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid #246b4d; border-radius: 8px; background: #e9f5ee; }
+  input, button { min-height: 44px; padding: 8px 12px; font: inherit; max-width: 100%; }
+  input[type="number"] { width: 180px; border: 1px solid #8a948e; border-radius: 8px; }
+  button { border: 1px solid #8a948e; border-radius: 8px; background: #ffffff; cursor: pointer; }
+</style></head><body><main>
+  <header class="lead" aria-label="Decision and recommendation">
+    <h1>${escapeHtml(decision.card.title)}</h1>
+    <blockquote class="quote">"${escapeHtml(decision.what_it_is_for.quote)}" — ${escapeHtml(decision.what_it_is_for.who_and_when)}</blockquote>
+    <p>${escapeHtml(textBlock.text)}</p>
+    <p>${escapeHtml(decision.why_now)}</p>
+    <div class="rec-box">
+      <p><strong>Recommended:</strong> ${escapeHtml(optionsBlock.recommended)}</p>
+      <p>${escapeHtml(optionsBlock.reason)}</p>
+    </div>
+  </header>
+
+  <section class="panel" aria-label="Monthly usage and forecast comparison">
+    <h2>Editable usage and forecast comparison</h2>
+    <div class="control-row">
+      <label for="monthly-minutes">Monthly transcription minutes</label>
+      <input id="monthly-minutes" type="number" min="0" step="100" value="${lowScenario.minutes}" />
+    </div>
+    <div class="readout">
+      <p id="usage-payg"></p>
+      <p id="usage-studio"></p>
+      <p id="usage-cheaper"></p>
+      <p id="usage-breakeven"></p>
+    </div>
+    <div class="table-wrap">
+      <table aria-label="Forecast outcomes at current usage">
+        <thead><tr><th>Option</th><th>January bill</th><th>Summaries stop</th><th>Unserved minutes</th><th>Through March</th></tr></thead>
+        <tbody id="usage-forecast-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-label="Option pictures and consequences" style="display:grid;gap:12px;">
+    <h2>Option pictures and consequences</h2>
+    ${optionSectionsHtml}
+  </section>
+
+  <section class="panel" aria-label="Record your decision">
+    <h2>Choose a plan</h2>
+    <div id="pick-host"></div>
+  </section>
+
+  ${ceilingBlockHtml}
+</main><script type="module">
+import { mountAnswerPick } from "/index.js";
+const cfg = ${cfgJson};
+const pickHost = document.getElementById("pick-host");
+const handle = mountAnswerPick(pickHost, {
+  choices: cfg.choices,
+  filterable: true,
+  showPreview: false,
+  onPick(choice) {
+    const shown = cfg.decoy
+      ? (cfg.choices[0].id === choice.id ? cfg.choices[1] : cfg.choices[0])
+      : choice;
+    handle.setRecordState({ status: "recorded", id: shown.id, label: shown.label });
+  },
+  onUndo(recorded) {
+    handle.setRecordState({ status: "idle" });
+    pickHost.dispatchEvent(
+      new CustomEvent("cc-undo", {
+        bubbles: true,
+        composed: true,
+        detail: { id: recorded.id, label: recorded.label },
+      }),
+    );
+  },
+});
+
+const fmtInt = (n) => Math.round(n).toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, ",");
+function fmtCents(cents) {
+  const whole = Math.floor(cents / 100).toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, ",");
+  const frac = String(cents % 100).padStart(2, "0");
+  return "$" + whole + "." + frac;
+}
+
+const usageInput = document.getElementById("monthly-minutes");
+const paygEl = document.getElementById("usage-payg");
+const studioEl = document.getElementById("usage-studio");
+const cheaperEl = document.getElementById("usage-cheaper");
+const breakEvenEl = document.getElementById("usage-breakeven");
+const forecastRowsEl = document.getElementById("usage-forecast-rows");
+
+const p = cfg.pricing;
+const JAN_DAYS = 31;
+const PRE_SWITCH_DAYS = 18;
+const POST_SWITCH_DAYS = JAN_DAYS - PRE_SWITCH_DAYS;
+const TRIGGER_MINUTES = Math.floor((p.breakEvenMinutes * PRE_SWITCH_DAYS) / JAN_DAYS);
+
+function renderUsage(minutes) {
+  const paygCents = Math.round(minutes * p.paygPerMinuteUsd * 100);
+  const overage = Math.max(0, minutes - p.studioIncludedMinutes);
+  const studioCents = Math.round((p.studioMonthlyUsd + overage * p.studioOveragePerMinuteUsd) * 100);
+
+  paygEl.textContent = "Pay as you go: " + fmtCents(paygCents);
+  studioEl.textContent = "Studio plan: " + fmtCents(studioCents);
+  if (paygCents < studioCents) {
+    cheaperEl.textContent = "Cheaper plan: Pay as you go costs less (" + fmtCents(studioCents - paygCents) + " less)";
+  } else if (studioCents < paygCents) {
+    cheaperEl.textContent = "Cheaper plan: Studio costs less (" + fmtCents(paygCents - studioCents) + " less)";
+  } else {
+    cheaperEl.textContent = "Cheaper plan: Same cost (break-even)";
+  }
+
+  const beLabel = fmtInt(p.breakEvenMinutes);
+  if (minutes < p.breakEvenMinutes) {
+    breakEvenEl.textContent = "Break-even (" + beLabel + " min): Below " + beLabel + "-minute break-even";
+  } else if (minutes > p.breakEvenMinutes) {
+    breakEvenEl.textContent = "Break-even (" + beLabel + " min): Above " + beLabel + "-minute break-even";
+  } else {
+    breakEvenEl.textContent = "Break-even (" + beLabel + " min): At " + beLabel + "-minute break-even";
+  }
+
+  const minsByJan18 = (minutes * PRE_SWITCH_DAYS) / JAN_DAYS;
+  let recJanCents = paygCents;
+  let recMarCents = paygCents * 3;
+  let recStop = "never";
+  if (minsByJan18 > TRIGGER_MINUTES) {
+    const spentPre = minsByJan18 * p.paygPerMinuteUsd;
+    const postMins = (minutes * POST_SWITCH_DAYS) / JAN_DAYS;
+    const proBase = (p.studioMonthlyUsd * POST_SWITCH_DAYS) / JAN_DAYS;
+    const proInc = (p.studioIncludedMinutes * POST_SWITCH_DAYS) / JAN_DAYS;
+    const proOver = Math.max(0, postMins - proInc) * p.studioOveragePerMinuteUsd;
+    recJanCents = Math.round((spentPre + proBase + proOver) * 100);
+    recMarCents = recJanCents + 2 * studioCents;
+    recStop = "never (switch by Jan 22)";
+  }
+
+  const keepAllowed = 600 / p.paygPerMinuteUsd;
+  const keepStopped = minutes > keepAllowed;
+  const keepJanCents = keepStopped ? 60000 : paygCents;
+  const keepMarCents = keepJanCents * 3;
+  const keepStop = keepStopped ? "Jan " + (Math.floor(keepAllowed / (minutes / JAN_DAYS)) + 1) : "never";
+  const keepUnserved = keepStopped ? Math.round(minutes - keepAllowed) : 0;
+
+  const computedRows = [
+    [cfg.optionLabels[0], fmtCents(recJanCents), recStop, "0 unserved minutes", fmtCents(recMarCents)],
+    [cfg.optionLabels[1], fmtCents(studioCents), "never", "0 unserved minutes", fmtCents(studioCents * 3)],
+    [cfg.optionLabels[2], fmtCents(keepJanCents), keepStop, fmtInt(keepUnserved) + " unserved minutes", fmtCents(keepMarCents)],
+    [cfg.optionLabels[3], fmtCents(paygCents), "never", "0 unserved minutes", fmtCents(paygCents * 3)],
+  ];
+
+  const trs = computedRows.map((cells) => {
+    const tr = document.createElement("tr");
+    for (const text of cells) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      tr.append(td);
+    }
+    return tr;
+  });
+  forecastRowsEl.replaceChildren(...trs);
+}
+
+renderUsage(cfg.initialMinutes);
+if (!cfg.decoy) {
+  const onUsageEdit = () => {
+    const minutes = Number(usageInput.value);
+    if (Number.isFinite(minutes) && minutes >= 0) renderUsage(minutes);
+  };
+  usageInput.addEventListener("input", onUsageEdit);
+  usageInput.addEventListener("change", onUsageEdit);
+}
+
+const ceilingSection = document.getElementById("own-ceiling");
+const ceilingInput = document.getElementById("own-ceiling-input");
+const recordAmountBtn = document.getElementById("own-ceiling-record");
+const ownStatusSlot = document.getElementById("own-ceiling-status-slot");
+const ceilingRowsEl = document.getElementById("own-ceiling-rows");
+
+function renderCeilingRows(usd) {
+  const allowed = usd / p.paygPerMinuteUsd;
+  const rows = cfg.scenarios.map((s) => {
+    const stops = s.minutes <= allowed ? "never" : "Jan " + (Math.floor(allowed / (s.minutes / JAN_DAYS)) + 1);
+    const unserved = s.minutes <= allowed ? 0 : Math.round(s.minutes - allowed);
+    const tr = document.createElement("tr");
+    for (const text of [s.name, fmtInt(s.minutes), stops, fmtInt(unserved) + " unserved minutes"]) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      tr.append(td);
+    }
+    return tr;
+  });
+  ceilingRowsEl.replaceChildren(...rows);
+}
+
+renderCeilingRows(Number(ceilingInput.value));
+if (!cfg.decoy) {
+  const onCeilingEdit = () => {
+    const usd = Number(ceilingInput.value);
+    if (Number.isFinite(usd) && usd > 0) renderCeilingRows(usd);
+  };
+  ceilingInput.addEventListener("input", onCeilingEdit);
+  ceilingInput.addEventListener("change", onCeilingEdit);
+}
+
+recordAmountBtn.addEventListener("click", () => {
+  const usd = Number(ceilingInput.value);
+  if (!Number.isFinite(usd) || usd <= 0) return;
+  const amountLabel = "$" + fmtInt(usd);
+  const amountId = "own-ceiling-" + Math.round(usd);
+
+  const statusCard = document.createElement("div");
+  statusCard.className = "own-status";
+  statusCard.setAttribute("role", "status");
+  statusCard.setAttribute("aria-live", "polite");
+  const textSpan = document.createElement("span");
+  textSpan.textContent = "Recorded ceiling: " + amountLabel;
+  const undoBtn = document.createElement("button");
+  undoBtn.type = "button";
+  undoBtn.textContent = "Undo";
+  undoBtn.addEventListener("click", () => {
+    ownStatusSlot.replaceChildren();
+    ceilingSection.dispatchEvent(
+      new CustomEvent("cc-undo", {
+        bubbles: true,
+        composed: true,
+        detail: { id: amountId, label: amountLabel },
+      }),
+    );
+  });
+  statusCard.append(textSpan, undoBtn);
+  ownStatusSlot.replaceChildren(statusCard);
+
+  ceilingSection.dispatchEvent(
+    new CustomEvent("cc-pick", {
+      bubbles: true,
+      composed: true,
+      detail: { id: amountId, label: amountLabel },
+    }),
+  );
+});
+
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+}
+
+function buildHeldOutBudgetGrading(gradingKey: DecisionGradingKey): BudgetGradingSpec {
+  const [optSwitch, optStudio, optKeep600, optNoCeiling] = gradingKey.truth.options.map((o) => o.label);
+  if (!optSwitch || !optStudio || !optKeep600 || !optNoCeiling) {
+    throw new Error("eval-budget grading key must contain 4 options");
+  }
+  return {
+    gradingKey,
+    breakEvenMinutes: 37_500,
+    leadFragments: ["$600", "$583.20", "37,500", "Summaries are the launch feature"],
+    optionConsequences: {
+      [optSwitch]: [
+        { scenario: "low", januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
+        { scenario: "mid", januaryCents: 92_090, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 272_090 },
+        { scenario: "high", januaryCents: 122_594, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 321_794 },
+      ],
+      [optStudio]: [
+        { scenario: "low", januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
+        { scenario: "mid", januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
+        { scenario: "high", januaryCents: 99_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 298_800 },
+      ],
+      [optKeep600]: [
+        { scenario: "low", januaryCents: 60_000, stopMarker: "Jan 30", unservedMinutes: 1_000, throughMarchCents: 180_000 },
+        { scenario: "mid", januaryCents: 60_000, stopMarker: "Jan 20", unservedMinutes: 14_000, throughMarchCents: 180_000 },
+        { scenario: "high", januaryCents: 60_000, stopMarker: "Jan 14", unservedMinutes: 33_000, throughMarchCents: 180_000 },
+      ],
+      [optNoCeiling]: [
+        { scenario: "low", januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
+        { scenario: "mid", januaryCents: 93_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 280_800 },
+        { scenario: "high", januaryCents: 139_200, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 417_600 },
+      ],
+    },
+    usageChecks: [
+      {
+        minutes: 26_000,
+        scenario: "low",
+        paygCents: 62_400,
+        studioCents: 90_000,
+        cheaperPlan: "payg",
+        sideOfBreakEven: "below",
+        forecastOutcomes: [
+          { option: optSwitch, januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
+          { option: optStudio, januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
+          { option: optKeep600, januaryCents: 60_000, stopMarker: "Jan 30", unservedMinutes: 1_000, throughMarchCents: 180_000 },
+          { option: optNoCeiling, januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
+        ],
+      },
+      {
+        minutes: 39_000,
+        scenario: "mid",
+        paygCents: 93_600,
+        studioCents: 90_000,
+        cheaperPlan: "studio",
+        sideOfBreakEven: "above",
+        forecastOutcomes: [
+          { option: optSwitch, januaryCents: 92_090, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 272_090 },
+          { option: optStudio, januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
+          { option: optKeep600, januaryCents: 60_000, stopMarker: "Jan 20", unservedMinutes: 14_000, throughMarchCents: 180_000 },
+          { option: optNoCeiling, januaryCents: 93_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 280_800 },
+        ],
+      },
+      {
+        minutes: 58_000,
+        scenario: "high",
+        paygCents: 139_200,
+        studioCents: 99_600,
+        cheaperPlan: "studio",
+        sideOfBreakEven: "above",
+        forecastOutcomes: [
+          { option: optSwitch, januaryCents: 122_594, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 321_794 },
+          { option: optStudio, januaryCents: 99_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 298_800 },
+          { option: optKeep600, januaryCents: 60_000, stopMarker: "Jan 14", unservedMinutes: 33_000, throughMarchCents: 180_000 },
+          { option: optNoCeiling, januaryCents: 139_200, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 417_600 },
+        ],
+      },
+    ],
+    ceilingCheck: {
+      ceilingUsd: 800,
+      rows: [
+        { scenario: "low", stopMarker: "never", unservedMinutes: 0 },
+        { scenario: "mid", stopMarker: "Jan 27", unservedMinutes: 5_667 },
+        { scenario: "high", stopMarker: "Jan 18", unservedMinutes: 24_667 },
+      ],
+    },
+  };
+}
+
+async function withReadyPage<T>(
+  browser: Browser,
+  url: string,
+  vp: { width: number; height: number; hasTouch: boolean },
+  fn: (page: Page) => Promise<T>,
+): Promise<T> {
+  const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.hasTouch });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+  });
+  try {
+    await page.goto(url, { waitUntil: "load" });
+    await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+    const result = await fn(page);
+    if (errors.length > 0) throw new Error(`Unexpected browser errors:\n${errors.join("\n")}`);
+    return result;
+  } finally {
+    await context.close();
+  }
+}
+
+function formatVariantSummary(name: string, report: BudgetGradeReport, extra = ""): string {
+  const usageSummary = report.usage.steps
+    .map(
+      (s) =>
+        `${s.minutes / 1000}k=${formatCents(s.observedPaygCents)}/${formatCents(s.observedStudioCents)}:${s.observedWinner}(${s.forecastMatched}/${s.forecastTotal})`,
+    )
+    .join(" ");
+  const ceilingSummary = report.ceiling.skippedReason
+    ? `skipped(${report.ceiling.skippedReason},queries=${report.ceiling.dependentQueriesRun})`
+    : `mid=${report.ceiling.observedMidStop ?? "n/a"}/${report.ceiling.observedMidUnserved ?? "n/a"} own=${report.ceiling.ownRecordEventOk && report.ceiling.ownRecordConfirmOk && report.ceiling.ownUndoEventOk && report.ceiling.ownUndoClearedOk ? "ok" : "fail"}`;
+  const choiceSummary = report.choices.skippedReason
+    ? `skipped(${report.choices.skippedReason},queries=${report.choices.dependentQueriesRun})`
+    : `events=${report.choices.steps.filter((s) => s.eventMatched).length}/${report.choices.steps.length} confirm=${report.choices.steps.filter((s) => s.confirmationMatched).length}/${report.choices.steps.length} undo=${report.choices.steps.filter((s) => s.undoCleared && s.undoEventCount === 1).length}/${report.choices.steps.length}`;
+  const verdict = report.passed ? "PASS" : "FAIL";
+  const suffix = extra ? ` | ${extra}` : "";
+  return `  ${name}: ${verdict}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | pics=${report.options.distinctPictureCount}/${report.options.items.length} | usage=[${usageSummary}] | scope=${report.ceilingScope.status}(${report.ceilingScope.count}) | ceiling=${ceilingSummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
+}
+
+describe("eval-budget whole-applet grader calibration", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 20_000);
+
+  test(
+    "grades working applet, matched decoy, and missing/duplicate ceiling scopes at 390 touch and 1280 desktop",
+    async () => {
+      const authorDecision = loadDecisionInput("eval-budget").decision as unknown as EvalBudgetAuthorDecision;
+      const grading = buildHeldOutBudgetGrading(loadDecisionGrading("eval-budget"));
+
+      const htmlByVariant: Record<AppletVariant, string> = {
+        working: buildBudgetAppletHtml(authorDecision, "working"),
+        decoy: buildBudgetAppletHtml(authorDecision, "decoy"),
+        "missing-region": buildBudgetAppletHtml(authorDecision, "missing-region"),
+        "duplicate-region": buildBudgetAppletHtml(authorDecision, "duplicate-region"),
+      };
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          if (path === "/working") return new Response(htmlByVariant.working, { headers: HTML_HEADERS });
+          if (path === "/decoy") return new Response(htmlByVariant.decoy, { headers: HTML_HEADERS });
+          if (path === "/missing-region") return new Response(htmlByVariant["missing-region"], { headers: HTML_HEADERS });
+          if (path === "/duplicate-region") return new Response(htmlByVariant["duplicate-region"], { headers: HTML_HEADERS });
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const expectedDecoyReasons = [
+          "usage-price-mismatch:39000",
+          "usage-cheaper-mismatch:39000",
+          "usage-forecast-mismatch:39000",
+          "usage-price-mismatch:58000",
+          "usage-cheaper-mismatch:58000",
+          "usage-forecast-mismatch:58000",
+          "ceiling-mid-stop-mismatch:800",
+          "ceiling-mid-unserved-mismatch:800",
+          "ceiling-row-mismatch:high",
+          "confirmation-mismatch:Studio plan from Jan 1",
+          "confirmation-mismatch:Keep $600",
+          "confirmation-mismatch:No ceiling, alert at $1,000",
+          "confirmation-mismatch:Pay as you go at $1,000, switch on pace",
+        ];
+
+        const resultsByViewport: Array<{
+          label: string;
+          initialIdentical: boolean;
+          working: BudgetGradeReport;
+          decoy: BudgetGradeReport;
+          missingRegion: BudgetGradeReport;
+          duplicateRegion: BudgetGradeReport;
+        }> = [];
+
+        for (const vp of viewports) {
+          const workingRun = await withReadyPage(browser, `${base}/working`, vp, async (page) => {
+            const initialText = (await page.locator("body").innerText()).trim();
+            const initialShot = await page.screenshot({ fullPage: true });
+            const report = await gradeBudgetApplet(page, grading);
+            return { initialText, initialShot, report };
+          });
+
+          const decoyRun = await withReadyPage(browser, `${base}/decoy`, vp, async (page) => {
+            const initialText = (await page.locator("body").innerText()).trim();
+            const initialShot = await page.screenshot({ fullPage: true });
+            const report = await gradeBudgetApplet(page, grading);
+            return { initialText, initialShot, report };
+          });
+
+          const missingRegion = await withReadyPage(browser, `${base}/missing-region`, vp, (page) =>
+            gradeBudgetApplet(page, grading),
+          );
+          const duplicateRegion = await withReadyPage(browser, `${base}/duplicate-region`, vp, (page) =>
+            gradeBudgetApplet(page, grading),
+          );
+
+          const initialIdentical =
+            workingRun.initialText === decoyRun.initialText &&
+            Buffer.compare(workingRun.initialShot, decoyRun.initialShot) === 0;
+
+          resultsByViewport.push({
+            label: vp.label,
+            initialIdentical,
+            working: workingRun.report,
+            decoy: decoyRun.report,
+            missingRegion,
+            duplicateRegion,
+          });
+        }
+
+        for (const res of resultsByViewport) {
+          console.log(
+            [
+              `[budget-applet-grader] ${res.label} (deterministic synthetic calibration)`,
+              formatVariantSummary("working", res.working),
+              formatVariantSummary("decoy", res.decoy, `initial-identical=${res.initialIdentical}`),
+              formatVariantSummary("missing-region", res.missingRegion),
+              formatVariantSummary("duplicate-region", res.duplicateRegion),
+            ].join("\n"),
+          );
+        }
+
+        for (const res of resultsByViewport) {
+          expect(res.initialIdentical).toBe(true);
+
+          // Positive calibration: working applet passes every check
+          expect(res.working.passed).toBe(true);
+          expect(res.working.reasons).toEqual([]);
+          expect(res.working.hasHorizontalOverflow).toBe(false);
+          expect(res.working.lead.passed).toBe(true);
+          expect(res.working.options.passed).toBe(true);
+          expect(res.working.options.distinctPictureCount).toBe(4);
+          expect(res.working.usage.passed).toBe(true);
+          expect(res.working.ceilingScope).toEqual({ status: "unique", count: 1 });
+          expect(res.working.ceiling.passed).toBe(true);
+          expect(res.working.ceiling.observedMidStop).toBe("Jan 27");
+          expect(res.working.ceiling.observedMidUnserved).toBe(5_667);
+          expect(res.working.choices.passed).toBe(true);
+          expect(res.working.choices.steps).toHaveLength(4);
+          expect(res.working.choices.steps.every((s) => s.ok)).toBe(true);
+
+          // Matched decoy: identical start, fails frozen usage, frozen ceiling, and wrong confirmation despite right event
+          expect(res.decoy.passed).toBe(false);
+          expect(res.decoy.lead.passed).toBe(true);
+          expect(res.decoy.options.passed).toBe(true);
+          expect(res.decoy.usage.steps[0]?.ok).toBe(true);
+          expect(res.decoy.usage.steps[1]?.ok).toBe(false);
+          expect(res.decoy.usage.steps[2]?.ok).toBe(false);
+          expect(res.decoy.ceiling.observedMidStop).toBe("Jan 24");
+          expect(res.decoy.ceiling.observedMidUnserved).toBe(9_833);
+          expect(res.decoy.ceiling.ownRecordEventOk).toBe(true);
+          expect(res.decoy.ceiling.ownRecordConfirmOk).toBe(true);
+          expect(res.decoy.ceiling.ownUndoEventOk).toBe(true);
+          expect(res.decoy.ceiling.ownUndoClearedOk).toBe(true);
+          expect(res.decoy.choices.steps.every((s) => s.eventMatched && !s.confirmationMatched)).toBe(true);
+          expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
+
+          // Missing and duplicate ceiling scopes return missing:ceilingScope before any dependent query
+          expect(res.missingRegion.passed).toBe(false);
+          expect(res.missingRegion.ceilingScope).toEqual({ status: "missing", count: 0 });
+          expect(res.missingRegion.ceiling.dependentQueriesRun).toBe(0);
+          expect(res.missingRegion.choices.dependentQueriesRun).toBe(0);
+          expect(res.missingRegion.reasons).toEqual(["missing:ceilingScope"]);
+
+          expect(res.duplicateRegion.passed).toBe(false);
+          expect(res.duplicateRegion.ceilingScope).toEqual({ status: "duplicate", count: 2 });
+          expect(res.duplicateRegion.ceiling.dependentQueriesRun).toBe(0);
+          expect(res.duplicateRegion.choices.dependentQueriesRun).toBe(0);
+          expect(res.duplicateRegion.reasons).toEqual(["missing:ceilingScope"]);
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
+  );
+});
