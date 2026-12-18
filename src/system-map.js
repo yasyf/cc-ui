@@ -705,12 +705,17 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
       const lo = band.x0;
       const hi = band.x1 - size.w;
       const xs = [];
-      const add = (x) => { const v = clamp(x, lo, hi); if (!xs.some((u) => Math.abs(u - v) < 4)) xs.push(v); };
+      const add = (x, tol = 4) => { const v = clamp(x, lo, hi); if (!xs.some((u) => Math.abs(u - v) < tol)) xs.push(v); };
       for (const x of [mx - size.w / 2, mx - size.w - 5, mx + 5, lo, hi]) add(x);
+      if (!single) {
+        for (const o of taken) { add(o.x - size.w - 0.5, 0.5); add(o.x + o.w + 0.5, 0.5); }
+        for (const [px] of own || []) { add(px - size.w - 1, 0.5); add(px + 1, 0.5); }
+      }
       for (let x = lo + 20; x < hi; x += 24) add(x);
       const lim = yCap && single && own?.length ? 120 : reach || 520;
       for (const o of taken) {
-        for (const y of [o.y + o.h + 0.5, o.y - size.h - 0.5]) {
+        const ys = single ? [o.y + o.h + 0.5, o.y - size.h - 0.5] : [o.y + o.h + 0.5, o.y - size.h - 0.5, o.y + o.h, o.y - size.h];
+        for (const y of ys) {
           const cy = y + size.h / 2;
           if (cy < yLo - lim || cy > yHi + lim) continue;
           for (const x of xs) {
@@ -723,7 +728,10 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
     return best ? best.r : null;
   };
   const near = (size, pts, soft, strict, dry = false, minY = null, active = null) => {
-    const keep = (r, leader = null) => { if (!dry) { taken.push(r); if (leader) leads.push(leader); } return { r, leader }; };
+    const keep = (r, leader = null) => {
+      if (!dry) { taken.push(r); if (leader) leads.push(leader); }
+      return { r, leader, lc: leader ? other.filter((s) => leadHits(leader, s)).length : 0, cost: soft.filter((s) => crosses(s, r)).length };
+    };
     const other = uniqOther(soft, pts);
     const actOther = active ? uniqOther(active, pts) : other;
     const segs = [];
@@ -737,12 +745,15 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
       const stops = band && !horiz && len > (tight ? 40 : 120)
         ? Array.from({ length: nStops }, (_, i) => (i + 0.5) / nStops)
         : [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86];
-      const dists = band ? (tight && single ? [5, 11, 18, 26, 36, 48, 62] : [5, 13, 24, 38, 52, 68]) : [5, 13, 24, 38];
+      const dists = band
+        ? (tight && single ? [5, 11, 18, 26, 36, 48, 62] : !single && strict ? [5, 13, 24, 38, 52, 68, 0] : [5, 13, 24, 38, 52, 68])
+        : (!single && strict ? [5, 13, 24, 38, 0] : [5, 13, 24, 38]);
       for (const t of stops) {
         const cx = p[0] + (q[0] - p[0]) * t;
         const cy = p[1] + (q[1] - p[1]) * t;
         const hx = tight && band ? clamp(cx - size.w / 2, band.x0, Math.max(band.x0, band.x1 - size.w)) : cx - size.w / 2;
         for (const d of dists) {
+          if (d === 0 && !horiz) continue;
           const opts = horiz
             ? [[cx - size.w / 2, cy - size.h - d], [cx - size.w / 2, cy + d], ...(hx !== cx - size.w / 2 ? [[hx, cy - size.h - d], [hx, cy + d]] : [])]
             : [[cx + d, cy - size.h / 2], [cx - size.w - d, cy - size.h / 2]];
@@ -756,7 +767,7 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
             const between = gap && gap.w > 0 && gap.h > 0 ? actOther.filter((s) => crosses(s, gap)).length : 0;
             const ox = outX(r);
             const orderCost = single && minY != null && r.y < minY ? 120 : 0;
-            const cost = Math.abs(t - 0.5) * 30 + d * 1.1 + rank * 8 + n * 4000 + between * 400 + oxCost(ox) + orderCost;
+            const cost = Math.abs(t - 0.5) * 30 + (d === 0 ? 120 : d * 1.1) + rank * 8 + n * 4000 + between * 400 + oxCost(ox) + orderCost;
             if (!best || cost < best.cost) best = { r, cost, n, ox, between };
           }
         }
@@ -2444,6 +2455,21 @@ class Board {
         }
       }
     }
+    if (!this.st.stack && spot?.lc > 0) {
+      const baseW = sw || this.L.labelW;
+      const fullW = Math.ceil(Math.max(0, ...rows.map((r) => (r.text ? measure(r.text, ty) : 0)))) + 2;
+      for (const nw of [Math.round(baseW * 1.6), Math.round(baseW * 2.4), fullW].filter((w, i, a) => w > baseW && a.indexOf(w) === i).sort((a, b) => a - b)) {
+        const altSize = this.rowsOf(rows, ty, nw, true);
+        if (altSize.h >= size.h) continue;
+        const altSpot = place(altSize, pts, soft, strict, true, minY, active);
+        if (!altSpot || oxOf(altSpot) > oxOf(spot) || altSpot.cost > spot.cost) continue;
+        if (altSpot.lc < spot.lc) {
+          size = altSize;
+          spot = altSpot;
+          if (!spot.lc) break;
+        }
+      }
+    }
     place.commit(spot);
     return { size, spot };
   }
@@ -2500,7 +2526,7 @@ class Board {
     };
     this.leads = [];
     const leader = (g, spot, cls) => {
-      if (!spot || !spot.leader) return;
+      if (!spot || !spot.leader || Math.hypot(spot.leader[1][0] - spot.leader[0][0], spot.leader[1][1] - spot.leader[0][1]) < 2) return;
       this.leads.push(spot.leader);
       this.R(`${cls || "k-ink3"} lead`, this.rc.line(spot.leader[0][0], spot.leader[0][1], spot.leader[1][0], spot.leader[1][1], this.O({ strokeWidth: 1.1, roughness: 0.4, strokeLineDash: [3, 4] })), g);
     };
