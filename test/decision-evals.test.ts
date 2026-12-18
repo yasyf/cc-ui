@@ -1042,7 +1042,7 @@ describe("eval-exhibit-links deciding calculations", () => {
     expect(ev.museum.total_exhibits).toBe(24);
     expect(decision.card.options.map((o) => o.label)).toEqual(optionLabels);
     expect(exhibitLinks.grading.truth.options.map((o) => o.label)).toEqual(optionLabels);
-    expect(decision.card.recommended).toBe(exhibitLinks.grading.truth.recommended);
+    expect(exhibitLinks.grading.truth.recommended).toBe(decision.card.recommended);
     expect(decision.card.reason).toBe(exhibitLinks.grading.truth.reason);
 
     const plan = scorePlan(ev.planned_scenarios);
