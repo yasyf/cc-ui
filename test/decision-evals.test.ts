@@ -11,7 +11,7 @@ import {
   loadDecisionInput,
 } from "../evals/decisions/load.ts";
 
-const EXPECTED_IDS = ["eval-budget", "eval-rollout", "invented-quiet-hours"];
+const EXPECTED_IDS = ["eval-budget", "eval-rollout", "invented-photo-archive", "invented-quiet-hours"];
 
 const PST_OFFSET_HOURS = 8;
 const MS_PER_MIN = 60_000;
@@ -65,7 +65,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the three invented cases with author input separate from grading keys", () => {
+  test("loads exactly the four invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -659,5 +659,257 @@ describe("invented-quiet-hours deciding calculations", () => {
     expect(vendorAlerts.map((a) => a.id)).toEqual(["a06", "a14", "a19", "a27"]);
     expect(vendorAlerts.every((a) => !matchesYourRules(a))).toBe(true);
     expect(vendorAlerts.every((a) => !a.needed_you_that_night)).toBe(true);
+  });
+});
+
+describe("invented-photo-archive deciding calculations", () => {
+  const archive = loadDecisionCase("invented-photo-archive");
+  interface StorageTier {
+    n: number;
+    id: string;
+    label: string;
+    region: "EU" | "US";
+    restore_starts_within_s: number;
+    durability_nines: number;
+    storage_usd_per_gb_month: number;
+    restore_usd_per_gb: number;
+    minimum_days: number;
+  }
+  const decision = archive.input.decision as {
+    usage_base: {
+      stored_gb: number;
+      restored_gb_per_month: number;
+      purged_gb_per_month: number;
+    };
+    tiers: StorageTier[];
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+  };
+  const tiers = decision.tiers;
+  const baseUsage = decision.usage_base;
+
+  function usdToHundredThousandths(usd: number): bigint {
+    const [whole = "0", frac = "00000"] = usd.toFixed(5).split(".");
+    const units = BigInt(whole) * 100_000n + BigInt(frac);
+    if (Number(units) / 100_000 !== usd) {
+      throw new Error(`Rate ${usd} exceeds hundred-thousandths precision`);
+    }
+    return units;
+  }
+
+  function monthlyTotalCents(tier: StorageTier, restoredGb: number, purgedGb: number): bigint {
+    const storageUnits = usdToHundredThousandths(tier.storage_usd_per_gb_month);
+    const restoreUnits = usdToHundredThousandths(tier.restore_usd_per_gb);
+    const shortfallDays = BigInt(Math.max(tier.minimum_days - 30, 0));
+    const num =
+      (BigInt(baseUsage.stored_gb) * storageUnits + BigInt(restoredGb) * restoreUnits) * 30n +
+      BigInt(purgedGb) * storageUnits * shortfallDays;
+    const den = 30_000n;
+    return (num * 2n + den) / (den * 2n);
+  }
+
+  function formatUsd(cents: bigint): string {
+    return `$${(cents / 100n).toString()}.${(cents % 100n).toString().padStart(2, "0")}`;
+  }
+
+  interface Limits {
+    allowUs: boolean;
+    maxRestoreWaitS: number;
+    minNines: number;
+  }
+
+  const BASE_LIMITS: Limits = { allowUs: false, maxRestoreWaitS: 60, minNines: 11 };
+
+  function fitsLimits(tier: StorageTier, limits: Limits): boolean {
+    if (!limits.allowUs && tier.region !== "EU") return false;
+    if (tier.restore_starts_within_s > limits.maxRestoreWaitS) return false;
+    if (tier.durability_nines < limits.minNines) return false;
+    return true;
+  }
+
+  function cheapestFitting(restoredGb: number, purgedGb: number, limits: Limits = BASE_LIMITS) {
+    const fitting = tiers
+      .filter((t) => fitsLimits(t, limits))
+      .map((t) => ({ tier: t, cents: monthlyTotalCents(t, restoredGb, purgedGb) }));
+    if (fitting.length === 0) return { cents: null as bigint | null, winners: [] as string[], fitting };
+    let minCents = fitting[0]!.cents;
+    for (const item of fitting) {
+      if (item.cents < minCents) minCents = item.cents;
+    }
+    const winners = fitting.filter((item) => item.cents === minCents).map((item) => item.tier.label);
+    return { cents: minCents, winners, fitting };
+  }
+
+  test("recomputes all 11 base totals, fitting order, baseline gaps, and unnumbered labels", () => {
+    expect(tiers).toHaveLength(11);
+    const expectedBaseTotals: Array<[string, bigint]> = [
+      ["Standard (EU)", 92_000n],
+      ["Standard (US)", 84_000n],
+      ["Cool (EU)", 51_500n],
+      ["Cool (US)", 49_500n],
+      ["Cold (EU)", 25_200n],
+      ["Cold, one zone (EU)", 21_060n],
+      ["Frozen (EU)", 12_200n],
+      ["Deep (EU)", 8_445n],
+      ["Deep (US)", 7_400n],
+      ["Cold, one-year hold (EU)", 26_550n],
+      ["Flat-rate (EU)", 30_000n],
+    ];
+
+    const byLabel = new Map<string, bigint>();
+    for (let i = 0; i < tiers.length; i++) {
+      const tier = tiers[i]!;
+      const [label, expectedCents] = expectedBaseTotals[i]!;
+      expect(tier.n).toBe(i + 1);
+      expect(tier.label).toBe(label);
+      expect(/^\s*\d+[\s.):-]/.test(tier.label)).toBe(false);
+      const cents = monthlyTotalCents(tier, baseUsage.restored_gb_per_month, baseUsage.purged_gb_per_month);
+      expect(cents).toBe(expectedCents);
+      byLabel.set(label, cents);
+    }
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(11);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, totalText] = tableBlock.rows[i]!;
+        const [expectedLabel, expectedCents] = expectedBaseTotals[i]!;
+        expect(optLabel).toBe(expectedLabel);
+        expect(/^\s*\d+[\s.):-]/.test(optLabel)).toBe(false);
+        expect(totalText).toBe(formatUsd(expectedCents));
+      }
+    }
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(tiers.map((t) => t.label));
+      expect(optionsBlock.recommended).toBe(archive.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe("Cold (EU)");
+    }
+
+    const base = cheapestFitting(baseUsage.restored_gb_per_month, baseUsage.purged_gb_per_month, BASE_LIMITS);
+    expect(base.winners).toEqual(["Cold (EU)"]);
+    expect(base.cents).toBe(25_200n);
+    const orderedFitting = [...base.fitting].sort((a, b) => Number(a.cents - b.cents));
+    expect(orderedFitting.map((x) => [x.tier.label, formatUsd(x.cents)])).toEqual([
+      ["Cold (EU)", "$252.00"],
+      ["Cold, one-year hold (EU)", "$265.50"],
+      ["Flat-rate (EU)", "$300.00"],
+      ["Cool (EU)", "$515.00"],
+      ["Standard (EU)", "$920.00"],
+    ]);
+
+    const coldCents = byLabel.get("Cold (EU)")!;
+    expect(byLabel.get("Standard (EU)")! - coldCents).toBe(66_800n);
+    expect(byLabel.get("Cool (EU)")! - coldCents).toBe(26_300n);
+    expect(byLabel.get("Cool (US)")! - coldCents).toBe(24_300n);
+    expect(byLabel.get("Cold, one-year hold (EU)")! - coldCents).toBe(1_350n);
+    expect(byLabel.get("Flat-rate (EU)")! - coldCents).toBe(4_800n);
+    expect(orderedFitting.filter((x) => x.cents < byLabel.get("Standard (US)")!).length).toBe(4);
+  });
+
+  test("recomputes limit flips, restore break-even, purge flips, and exact rational ties", () => {
+    const baseR = baseUsage.restored_gb_per_month;
+    const baseP = baseUsage.purged_gb_per_month;
+    const coldTier = tiers.find((t) => t.id === "cold-eu")!;
+    const oneYearTier = tiers.find((t) => t.id === "cold-one-year-eu")!;
+
+    const at3100 = cheapestFitting(3100, baseP, BASE_LIMITS);
+    expect(at3100.winners).toEqual(["Cold (EU)", "Flat-rate (EU)"]);
+    expect(at3100.cents).toBe(30_000n);
+
+    const at3200 = cheapestFitting(3200, baseP, BASE_LIMITS);
+    expect(at3200.winners).toEqual(["Flat-rate (EU)"]);
+    expect(at3200.cents).toBe(30_000n);
+
+    const at6000 = cheapestFitting(6000, baseP, BASE_LIMITS);
+    expect(at6000.winners).toEqual(["Flat-rate (EU)"]);
+    expect(at6000.cents).toBe(30_000n);
+    expect(monthlyTotalCents(coldTier, 6000, baseP)).toBe(38_700n);
+
+    const wait10m = cheapestFitting(baseR, baseP, { ...BASE_LIMITS, maxRestoreWaitS: 600 });
+    expect(wait10m.winners).toEqual(["Frozen (EU)"]);
+    expect(wait10m.cents).toBe(12_200n);
+
+    const wait12h = cheapestFitting(baseR, baseP, { ...BASE_LIMITS, maxRestoreWaitS: 43200 });
+    expect(wait12h.winners).toEqual(["Deep (EU)"]);
+    expect(wait12h.cents).toBe(8_445n);
+
+    const nineNines = cheapestFitting(baseR, baseP, { ...BASE_LIMITS, minNines: 9 });
+    expect(nineNines.winners).toEqual(["Cold, one zone (EU)"]);
+    expect(nineNines.cents).toBe(21_060n);
+
+    const usAllowed = cheapestFitting(baseR, baseP, { ...BASE_LIMITS, allowUs: true });
+    expect(usAllowed.winners).toEqual(["Cold (EU)"]);
+    expect(usAllowed.cents).toBe(25_200n);
+
+    expect(cheapestFitting(baseR, 2500, BASE_LIMITS).winners).toEqual(["Cold (EU)"]);
+    expect(monthlyTotalCents(coldTier, baseR, 2500)).toBe(24_750n);
+    expect(monthlyTotalCents(oneYearTier, baseR, 2500)).toBe(24_875n);
+
+    const purge2400 = cheapestFitting(baseR, 2400, BASE_LIMITS);
+    expect(purge2400.winners).toEqual(["Cold, one-year hold (EU)"]);
+    expect(purge2400.cents).toBe(24_540n);
+    expect(monthlyTotalCents(coldTier, baseR, 2400)).toBe(24_660n);
+
+    const purge2000 = cheapestFitting(baseR, 2000, BASE_LIMITS);
+    expect(purge2000.winners).toEqual(["Cold, one-year hold (EU)"]);
+    expect(purge2000.cents).toBe(23_200n);
+    expect(monthlyTotalCents(coldTier, baseR, 2000)).toBe(24_300n);
+
+    const purge0 = cheapestFitting(baseR, 0, BASE_LIMITS);
+    expect(purge0.winners).toEqual(["Cold, one-year hold (EU)"]);
+    expect(purge0.cents).toBe(16_500n);
+
+    const purge8300 = cheapestFitting(baseR, 8300, BASE_LIMITS);
+    expect(purge8300.winners).toEqual(["Cold (EU)"]);
+    expect(purge8300.cents).toBe(29_970n);
+
+    const purge8400 = cheapestFitting(baseR, 8400, BASE_LIMITS);
+    expect(purge8400.winners).toEqual(["Flat-rate (EU)"]);
+    expect(purge8400.cents).toBe(30_000n);
+    expect(monthlyTotalCents(coldTier, baseR, 8400)).toBe(30_060n);
+
+    const baseTies: Array<[number, number, string[], string]> = [];
+    const deepTies: Array<[number, number, string[], string]> = [];
+    const us12h: Limits = { allowUs: true, maxRestoreWaitS: 43200, minNines: 11 };
+
+    for (let r = 0; r <= 10000; r += 100) {
+      for (let p = 0; p <= 10000; p += 100) {
+        const resBase = cheapestFitting(r, p, BASE_LIMITS);
+        if (resBase.winners.length > 1) {
+          baseTies.push([r, p, resBase.winners, formatUsd(resBase.cents!)]);
+        }
+        const resDeep = cheapestFitting(r, p, us12h);
+        if (resDeep.winners.length > 1) {
+          deepTies.push([r, p, resDeep.winners, formatUsd(resDeep.cents!)]);
+        }
+      }
+    }
+
+    expect(baseTies).toEqual([
+      [1000, 10000, ["Cold (EU)", "Flat-rate (EU)"], "$300.00"],
+      [1300, 9000, ["Cold (EU)", "Flat-rate (EU)"], "$300.00"],
+      [1600, 8000, ["Cold (EU)", "Flat-rate (EU)"], "$300.00"],
+      [1900, 7000, ["Cold (EU)", "Flat-rate (EU)"], "$300.00"],
+      [2200, 6000, ["Cold (EU)", "Flat-rate (EU)"], "$300.00"],
+      [2500, 5000, ["Cold (EU)", "Flat-rate (EU)"], "$300.00"],
+      [2800, 4000, ["Cold (EU)", "Flat-rate (EU)"], "$300.00"],
+      [3100, 3000, ["Cold (EU)", "Flat-rate (EU)"], "$300.00"],
+      [6000, 0, ["Cold, one-year hold (EU)", "Flat-rate (EU)"], "$300.00"],
+    ]);
+
+    expect(deepTies).toEqual([
+      [1100, 100, ["Deep (EU)", "Deep (US)"], "$62.13"],
+      [3100, 3400, ["Deep (EU)", "Deep (US)"], "$106.53"],
+      [5100, 6700, ["Deep (EU)", "Deep (US)"], "$150.93"],
+      [7100, 10000, ["Deep (EU)", "Deep (US)"], "$195.33"],
+    ]);
   });
 });

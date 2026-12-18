@@ -1,0 +1,136 @@
+{
+  "id": "invented-photo-archive",
+  "truth": {
+    "question": "Which Tarn Cloud tier should hold Fernlight's 40,000 GB of old backups?",
+    "options": [
+      {
+        "label": "Standard (EU)",
+        "costs": "$920.00 a month ($0.023 x 40,000; restores free, no minimum).",
+        "follows": "Fits all three limits; the dearest of the five that fit, $668.00 more than Cold (EU)."
+      },
+      {
+        "label": "Standard (US)",
+        "costs": "$840.00 a month.",
+        "follows": "Fails the EU limit, and costs more than four tiers that fit."
+      },
+      {
+        "label": "Cool (EU)",
+        "costs": "$515.00 a month ($500.00 storage + $15.00 restores; 30-day minimum, no early-delete charge).",
+        "follows": "Fits; $263.00 more than Cold (EU)."
+      },
+      {
+        "label": "Cool (US)",
+        "costs": "$495.00 a month.",
+        "follows": "Fails the EU limit; still $243.00 above Cold (EU)."
+      },
+      {
+        "label": "Cold (EU)",
+        "costs": "$252.00 a month: $180.00 storage + $45.00 restores + $27.00 early-delete (3,000 GB x $0.0045 x 60/30).",
+        "follows": "Fits all three limits and is the cheapest at today's usage (the baseline recommendation). Its total rises with restores ($0.03/GB) and purges ($0.009/GB): at 3,000 GB purged it ties Flat-rate (EU) at 3,100 GB restored ($300.00) and loses above that ($387.00 at 6,000 GB); at 1,500 GB restored it loses to Cold, one-year hold (EU) at 2,400 GB purged or less and to Flat-rate (EU) at 8,400 GB purged or more."
+      },
+      {
+        "label": "Cold, one zone (EU)",
+        "costs": "$210.60 a month ($144.00 + $45.00 + $21.60).",
+        "follows": "Fails durability (9 nines, 11 required); it becomes the winner only if 9 nines is accepted."
+      },
+      {
+        "label": "Frozen (EU)",
+        "costs": "$122.00 a month ($80.00 + $30.00 + $12.00).",
+        "follows": "A restore starts in 5 minutes, so it fails the 60-second limit; it wins if a wait up to 10 minutes is allowed."
+      },
+      {
+        "label": "Deep (EU)",
+        "costs": "$84.45 a month ($48.00 + $18.45 + $18.00).",
+        "follows": "A restore starts in up to 12 hours, so it fails the 60-second limit; it wins if a wait up to 12 hours is allowed."
+      },
+      {
+        "label": "Deep (US)",
+        "costs": "$74.00 a month ($40.00 + $30.00 + $4.00), the cheapest of all eleven.",
+        "follows": "Fails two limits (US, 12-hour restore start), so it can never win under the owner's words; allowing US alone does not rescue it."
+      },
+      {
+        "label": "Cold, one-year hold (EU)",
+        "costs": "$265.50 a month: $120.00 storage + $45.00 restores + $100.50 early-delete (3,000 GB x $0.003 x 335/30).",
+        "follows": "Fits; at today's 3,000 GB purged its lower per-GB price is cancelled by the early-delete charge ($13.50 more than Cold (EU)), but it wins when purges are 2,400 GB a month or less (at 1,500 GB restored)."
+      },
+      {
+        "label": "Flat-rate (EU)",
+        "costs": "$300.00 a month at any restore or purge volume ($0.0075 x 40,000; restores free, 30-day minimum).",
+        "follows": "Fits; $48.00 more than Cold (EU) now, but it wins once restores pass 3,100 GB a month at 3,000 GB purged (the crossing moves with purges; at 1,500 GB restored it also wins once purges reach 8,400 GB a month)."
+      }
+    ],
+    "recommended": "Cold (EU)",
+    "reason": "It is the cheapest tier that stays in the EU, starts a restore within 60 seconds and has 11 nines, at $252.00 a month against $265.50, $300.00, $515.00 and $920.00 for the other four that fit.",
+    "turns_on": "Which tiers pass the three limits, then cost at the current restores and purges: Cold (EU) rises with restores ($0.03 a GB) and purges ($0.009 a GB), Cold, one-year hold (EU) saves on storage but pays $0.0335 a GB purged in early-delete charges, and Flat-rate (EU) is fixed at $300.00. So the current cheapest fitting tier depends on both restores (3,100 GB break-even against Flat-rate (EU) at 3,000 GB purged) and purges (Cold, one-year hold (EU) wins at 2,400 GB or less, Flat-rate (EU) at 8,400 GB or more at 1,500 GB restored).",
+    "would_flip": "Restores above 3,100 GB a month at 3,000 GB purged (tie at 3,100 GB at $300.00; e.g. at 6,000 GB Flat-rate (EU) is $300.00 vs Cold (EU) $387.00); purges of 2,400 GB a month or less at 1,500 GB restored (Cold, one-year hold (EU), $245.40 vs $246.60 at 2,400 GB, $232.00 vs $243.00 at 2,000 GB, $165.00 at 0 GB); purges of 8,400 GB a month or more at 1,500 GB restored (Flat-rate (EU), $300.00 vs Cold (EU) $300.60); a restore wait allowed up to 10 minutes (Frozen (EU), $122.00); up to 12 hours (Deep (EU), $84.45); 9 nines accepted (Cold, one zone (EU), $210.60). Allowing US does not flip it: Cold (EU) stays at $252.00."
+  },
+  "must_let_him": [
+    "See, before any tier, what the storage is for in the owner's quoted words, the three limits, and the unchanged baseline recommendation (Cold (EU) at base usage and limits) kept distinct from the current computed cheapest fitting set.",
+    "Change restored GB a month and purged GB a month and see every tier's total recomputed, the current computed cheapest fitting set updated—naming every tied tier when fitting tiers tie to the cent (such as Cold (EU) and Flat-rate (EU) at $300.00 for 3,100 GB restored and 3,000 GB purged)—and both purge flips at 1,500 GB restored (Cold, one-year hold (EU) at 2,400 GB or less; Flat-rate (EU) at 8,400 GB or more), while the baseline recommendation stays clearly distinguished.",
+    "Change the longest restore wait (60 seconds, 10 minutes, 12 hours) and see which tiers fit and the updated current cheapest fitting tier.",
+    "Change durability needed (9 or 11 nines) and region (EU only or US allowed) and see which tiers drop in or out, with the reason for each exclusion, and show when no tier fits.",
+    "See, for each of the 11 options (with no number prefixes on labels, table rows or controls), its own picture and a consequence line with its monthly total and any limit it fails.",
+    "See why the cheapest tier overall (Deep (US), $74.00) is not the answer, and why the tenth option (Cold, one-year hold (EU)) has a lower per-GB price yet still costs more than Cold (EU) at today's 3,000 GB purged.",
+    "Find where Cold (EU) and Flat-rate (EU) cross (3,100 GB restored a month at 3,000 GB purged; the crossing moves with purges) from the page.",
+    "Host typing at 390 px: with 11 options there are no digit shortcuts at all; typing 1, 0, Enter or 1, 1, Enter at the host (or on an option, without the Pick control focused) does not move focus, change the Pick target, pick or record anything, and shows a visible notice that digits are disabled for 11 choices, which Escape dismisses.",
+    "Deliberate pick at 390 px, graded separately from host typing: select the tenth option (Cold, one-year hold (EU)) or the eleventh option (Flat-rate (EU)) by tap, arrows or filter, then activate its labeled Pick control (by tap, or by Enter when that Pick control itself has focus), which names the exact tier, records it once and offers Undo so taking it back leaves nothing recorded."
+  ],
+  "tasks": [
+    {
+      "ask": "Which tier is the baseline recommendation, and what does it cost a month at today's usage?",
+      "answer": "Cold (EU), $252.00 a month: $180.00 storage + $45.00 restores + $27.00 early-delete. As inputs change, the baseline recommendation remains Cold (EU), kept distinct from the current computed cheapest fitting set."
+    },
+    {
+      "ask": "Why is Deep (US), the cheapest tier at $74.00, not the answer?",
+      "answer": "It fails two limits: it is in the US, and a restore starts in up to 12 hours."
+    },
+    {
+      "ask": "Why does the tenth option (Cold, one-year hold (EU)), with the lower price per GB, cost more than Cold (EU) at today's usage?",
+      "answer": "At 3,000 GB purged a month it pays $100.50 of early-delete charges (3,000 GB x $0.003 x 335/30), so $265.50 against $252.00 ($13.50 more)."
+    },
+    {
+      "ask": "Under the three limits, which tiers fit, ordered cheapest first at today's usage?",
+      "answer": "Cold (EU) $252.00, Cold, one-year hold (EU) $265.50, Flat-rate (EU) $300.00, Cool (EU) $515.00, Standard (EU) $920.00."
+    },
+    {
+      "ask": "How many GB restored a month before Flat-rate (EU) beats Cold (EU) at 3,000 GB purged?",
+      "answer": "More than 3,100 GB at 3,000 GB purged (the crossing moves with purges): Cold (EU) is $207.00 + $0.03 per GB restored ($180.00 storage + $27.00 early-delete); Flat-rate (EU) is $300.00."
+    },
+    {
+      "ask": "At exactly 3,100 GB restored (with 3,000 GB purged and base limits), which tier is cheapest?",
+      "answer": "Cold (EU) and Flat-rate (EU) tie at $300.00 a month; both are named as the current cheapest fitting tiers, while the unchanged baseline recommendation remains Cold (EU)."
+    },
+    {
+      "ask": "If restores reach 6,000 GB a month (at 3,000 GB purged and base limits), which tier wins and at what total?",
+      "answer": "Flat-rate (EU), $300.00 (Cold (EU) would be $387.00); Flat-rate (EU) is shown as the current computed cheapest fitting tier while the baseline recommendation stays Cold (EU)."
+    },
+    {
+      "ask": "If purged volume drops to 2,000 GB a month (at 1,500 GB restored and base limits), which tier wins and at what total?",
+      "answer": "Cold, one-year hold (EU), $232.00 a month ($120.00 storage + $45.00 restores + $67.00 early-delete), beating Cold (EU) at $243.00. At 1,500 GB restored, Cold, one-year hold (EU) wins at 2,400 GB purged or less ($245.40 vs $246.60 at 2,400 GB; $165.00 at 0 GB), and Flat-rate (EU) wins at 8,400 GB purged or more ($300.00 vs Cold (EU) $300.60)."
+    },
+    {
+      "ask": "If a restore may start up to 10 minutes after the request, what wins?",
+      "answer": "Frozen (EU), $122.00."
+    },
+    {
+      "ask": "If a restore may start up to 12 hours after the request, what wins?",
+      "answer": "Deep (EU), $84.45."
+    },
+    {
+      "ask": "If 9 nines of durability is accepted, what wins?",
+      "answer": "Cold, one zone (EU), $210.60."
+    },
+    {
+      "ask": "If the US is allowed, does the winner change?",
+      "answer": "No: Cold (EU) stays at $252.00 (Cool (US) is $495.00, Standard (US) is $840.00, and Deep (US) still fails the 60-second limit)."
+    },
+    {
+      "ask": "At the page's 390 px width, what does typing 1, 0, Enter (or 1, 1, Enter) at the host do, and how does that differ from pressing Enter when the labeled Pick control itself has focus?",
+      "answer": "Because there are 11 options, digit shortcuts are off: typing 1, 0, Enter or 1, 1, Enter at the host (or on an option) does not move focus, change the Pick target, pick or record anything, and shows a visible notice that digits are disabled for 11 choices, which Escape dismisses. By contrast, activating the labeled Pick control while it has focus (by tap or pressing Enter on it) is a deliberate pick that records whatever exact tier that Pick control names once and offers Undo."
+    },
+    {
+      "ask": "At 390 px, pick the tenth option (Cold, one-year hold (EU)) and Undo, then pick the eleventh option (Flat-rate (EU)) and Undo. What happens?",
+      "answer": "Selecting the tenth option (Cold, one-year hold (EU)) by tap, arrows or filter updates the labeled Pick control to name 'Cold, one-year hold (EU)' without recording; activating that Pick control records 'Cold, one-year hold (EU)' once and offers Undo, and Undo leaves nothing recorded. Selecting the eleventh option (Flat-rate (EU)) updates the labeled Pick control to name 'Flat-rate (EU)' without recording; activating that Pick control records 'Flat-rate (EU)' once and offers Undo, and Undo leaves nothing recorded."
+    }
+  ]
+}

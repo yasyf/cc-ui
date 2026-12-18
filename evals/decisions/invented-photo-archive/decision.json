@@ -1,0 +1,244 @@
+{
+  "id": "invented-photo-archive",
+  "kind_of_decision": "Where to keep old data: choosing one of eleven storage tiers at an outside vendor under hard limits (region, restore wait, durability), where prices, minimum-stay charges and usage decide which tier is cheapest",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the app, the vendor, its tiers, every price, number and the quoted words are made up for this case. No real person, company, product or decision is named.",
+    "drive": "Fernlight backups: a drive moving a photo app's 40,000 GB of old backups to an invented vendor, Tarn Cloud.",
+    "asked_on": "Fri Dec 18, 9:30 AM",
+    "why_now": "The old backup host closes at the end of the month, so the backups must be moved to one Tarn Cloud tier before then.",
+    "what_it_is_for": {
+      "quote": "Old photos must come back fast … never leave the EU. Past that, spend as little as we can.",
+      "who_and_when": "The app's owner, in the drive's brief (invented)."
+    },
+    "limits": {
+      "region": "Stay in the EU.",
+      "restore_wait": "A restore starts within 60 seconds.",
+      "durability": "At least 11 nines of durability (99.999999999%)."
+    },
+    "usage_base": {
+      "stored_gb": 40000,
+      "restored_gb_per_month": 1500,
+      "purged_gb_per_month": 3000,
+      "purge_assumption": "Purged data is deleted when it is 30 days old."
+    },
+    "cost_rule": {
+      "monthly_total_usd": "stored_gb x storage_usd_per_gb_month + restored_gb x restore_usd_per_gb + purged_gb x storage_usd_per_gb_month x shortfall_days / 30",
+      "shortfall_days": "max(minimum_days - 30, 0); a tier's minimum stay is charged only for the days a purged object is short of it.",
+      "rounding": "Compute with exact decimals, add the three parts, then round the tier's monthly total once to the cent (half up). Show two decimals. Never round a part."
+    },
+    "tiers": [
+      {
+        "n": 1,
+        "id": "standard-eu",
+        "label": "Standard (EU)",
+        "region": "EU",
+        "restore_starts_within_s": 1,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.023,
+        "restore_usd_per_gb": 0,
+        "minimum_days": 0
+      },
+      {
+        "n": 2,
+        "id": "standard-us",
+        "label": "Standard (US)",
+        "region": "US",
+        "restore_starts_within_s": 1,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.021,
+        "restore_usd_per_gb": 0,
+        "minimum_days": 0
+      },
+      {
+        "n": 3,
+        "id": "cool-eu",
+        "label": "Cool (EU)",
+        "region": "EU",
+        "restore_starts_within_s": 1,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.0125,
+        "restore_usd_per_gb": 0.01,
+        "minimum_days": 30
+      },
+      {
+        "n": 4,
+        "id": "cool-us",
+        "label": "Cool (US)",
+        "region": "US",
+        "restore_starts_within_s": 1,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.012,
+        "restore_usd_per_gb": 0.01,
+        "minimum_days": 30
+      },
+      {
+        "n": 5,
+        "id": "cold-eu",
+        "label": "Cold (EU)",
+        "region": "EU",
+        "restore_starts_within_s": 20,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.0045,
+        "restore_usd_per_gb": 0.03,
+        "minimum_days": 90
+      },
+      {
+        "n": 6,
+        "id": "cold-one-zone-eu",
+        "label": "Cold, one zone (EU)",
+        "region": "EU",
+        "restore_starts_within_s": 20,
+        "durability_nines": 9,
+        "storage_usd_per_gb_month": 0.0036,
+        "restore_usd_per_gb": 0.03,
+        "minimum_days": 90
+      },
+      {
+        "n": 7,
+        "id": "frozen-eu",
+        "label": "Frozen (EU)",
+        "region": "EU",
+        "restore_starts_within_s": 300,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.002,
+        "restore_usd_per_gb": 0.02,
+        "minimum_days": 90
+      },
+      {
+        "n": 8,
+        "id": "deep-eu",
+        "label": "Deep (EU)",
+        "region": "EU",
+        "restore_starts_within_s": 43200,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.0012,
+        "restore_usd_per_gb": 0.0123,
+        "minimum_days": 180
+      },
+      {
+        "n": 9,
+        "id": "deep-us",
+        "label": "Deep (US)",
+        "region": "US",
+        "restore_starts_within_s": 43200,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.001,
+        "restore_usd_per_gb": 0.02,
+        "minimum_days": 70
+      },
+      {
+        "n": 10,
+        "id": "cold-one-year-eu",
+        "label": "Cold, one-year hold (EU)",
+        "region": "EU",
+        "restore_starts_within_s": 20,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.003,
+        "restore_usd_per_gb": 0.03,
+        "minimum_days": 365
+      },
+      {
+        "n": 11,
+        "id": "flat-rate-eu",
+        "label": "Flat-rate (EU)",
+        "region": "EU",
+        "restore_starts_within_s": 20,
+        "durability_nines": 11,
+        "storage_usd_per_gb_month": 0.0075,
+        "restore_usd_per_gb": 0,
+        "minimum_days": 30
+      }
+    ],
+    "tier_order_note": "Tiers keep this order (n: 1 to 11 is data only). Do not prefix option labels, table rows or controls with numbers.",
+    "changeable_inputs": [
+      {
+        "id": "restored_gb_per_month",
+        "label": "Restored GB a month",
+        "base": 1500,
+        "range": [0, 10000],
+        "step": 100
+      },
+      {
+        "id": "purged_gb_per_month",
+        "label": "Purged GB a month",
+        "base": 3000,
+        "range": [0, 10000],
+        "step": 100
+      },
+      {
+        "id": "max_restore_wait",
+        "label": "Longest restore wait allowed",
+        "base": "60 seconds",
+        "choices": ["60 seconds", "10 minutes", "12 hours"],
+        "meaning": "A tier fits when its restore_starts_within_s is at most this wait (60, 600 or 43200 seconds)."
+      },
+      {
+        "id": "min_nines",
+        "label": "Durability needed",
+        "base": 11,
+        "choices": [9, 11],
+        "meaning": "A tier fits when its durability_nines is at least this."
+      },
+      {
+        "id": "region_rule",
+        "label": "Where data may live",
+        "base": "EU only",
+        "choices": ["EU only", "US allowed"],
+        "meaning": "With US allowed, US tiers are not excluded for region."
+      }
+    ],
+    "card": {
+      "title": "Which Tarn Cloud tier should hold Fernlight's 40,000 GB of old backups?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Eleven tiers, three limits. Under the three limits, five tiers fit. Today's usage is 1,500 GB restored and 3,000 GB purged a month."
+        },
+        {
+          "kind": "table",
+          "columns": ["Option", "Monthly total", "Fails a limit?"],
+          "rows": [
+            ["Standard (EU)", "$920.00", "no"],
+            ["Standard (US)", "$840.00", "yes: region"],
+            ["Cool (EU)", "$515.00", "no"],
+            ["Cool (US)", "$495.00", "yes: region"],
+            ["Cold (EU)", "$252.00", "no"],
+            ["Cold, one zone (EU)", "$210.60", "yes: durability (9 nines)"],
+            ["Frozen (EU)", "$122.00", "yes: restore starts in 5 min"],
+            ["Deep (EU)", "$84.45", "yes: restore starts in 12 h"],
+            ["Deep (US)", "$74.00", "yes: region, restore wait"],
+            ["Cold, one-year hold (EU)", "$265.50", "no"],
+            ["Flat-rate (EU)", "$300.00", "no"]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Standard (EU)" },
+            { "label": "Standard (US)" },
+            { "label": "Cool (EU)" },
+            { "label": "Cool (US)" },
+            { "label": "Cold (EU)" },
+            { "label": "Cold, one zone (EU)" },
+            { "label": "Frozen (EU)" },
+            { "label": "Deep (EU)" },
+            { "label": "Deep (US)" },
+            { "label": "Cold, one-year hold (EU)" },
+            { "label": "Flat-rate (EU)" }
+          ],
+          "recommended": "Cold (EU)",
+          "reason": "Cheapest tier that meets all three limits at today's usage.",
+          "own_answer": "A different tier or limit, in his own words"
+        }
+      ]
+    },
+    "exploration": {
+      "must_fit": "390 px wide first, no sideways scroll; works with keyboard and touch.",
+      "per_option": "Every one of the 11 options has its own picture (a small drawing of where its data sits and what a restore does) and a consequence line naming what picking it costs a month at the current inputs and which limits it fails. Pictures and lines are recomputed when inputs change.",
+      "constraints": "The five changeable inputs above are controls on the page; changing one re-evaluates every tier, shows which tiers still fit and which tier or tied tiers are currently cheapest, and names why each excluded tier drops out.",
+      "winner": "Keep the unchanged baseline recommendation (Cold (EU) at base usage and limits) visibly distinct from the current computed cheapest fitting set for the active inputs. When fitting tiers tie to the cent, name every tied tier as cheapest with the shared monthly total; also show when no tier fits.",
+      "keyboard": "Eleven options, so no number shortcuts and no number prefixes on labels, table rows or controls: no digit focuses, moves focus, changes the Pick target, picks or records anything. Typing digits (such as 1, 0, Enter or 1, 1, Enter) at the host or on an option leaves focus and the Pick target where they were, records nothing, and shows a visible notice that digits are disabled for 11 choices; Escape dismisses it. Select any tier—including the tenth option (Cold, one-year hold (EU)) or the eleventh option (Flat-rate (EU))—by tap, arrows or filter, then activate its labeled Pick control, which names the exact tier. Activating a focused Pick control (by tap or pressing Enter while that Pick control itself has focus) is a deliberate pick that records that exact tier once and offers Undo."
+    }
+  }
+}
