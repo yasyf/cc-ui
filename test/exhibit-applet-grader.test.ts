@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -973,16 +975,179 @@ function buildHeldOutExhibitGrading(gradingKey: DecisionGradingKey): ExhibitGrad
   };
 }
 
+type ReviewSlot = "a" | "b";
+type ReviewVariant = "working" | "decoy";
+
+interface ReviewMediaCapture {
+  allowedUrls: ReadonlySet<string>;
+  rawVideoDir: string;
+  firstShotPath: string;
+  fullShotPath: string;
+  busyHnDownShotPath: string;
+  videoPath: string;
+}
+
+const REVIEW_MEDIA_SLOTS: Readonly<Record<ReviewVariant, ReviewSlot>> = {
+  working: "a",
+  decoy: "b",
+};
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function getReviewMediaDir(): string | null {
+  if (process.env.GITHUB_ACTIONS !== "true") return null;
+  const raw = process.env.EXHIBIT_REVIEW_MEDIA_DIR?.trim();
+  return raw ? resolve(raw) : null;
+}
+
+function reviewMediaFileNames(slot: ReviewSlot, width: number): {
+  first: string;
+  full: string;
+  busyHnDown: string;
+  video: string;
+} {
+  const stem = `exhibit-${slot}-${width}`;
+  return {
+    first: `${stem}-first.png`,
+    full: `${stem}-full.png`,
+    busyHnDown: `${stem}-busy-hn-down.png`,
+    video: `${stem}-interactions.webm`,
+  };
+}
+
+function createReviewMediaCapture(
+  reviewMediaDir: string | null,
+  rawVideoDir: string | null,
+  base: string,
+  variant: ReviewVariant,
+  width: number,
+): ReviewMediaCapture | undefined {
+  if (!reviewMediaDir || !rawVideoDir) return undefined;
+  const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], width);
+  return {
+    allowedUrls: new Set([`${base}/${variant}`, `${base}/index.js`, `${base}/core.js`]),
+    rawVideoDir,
+    firstShotPath: join(reviewMediaDir, names.first),
+    fullShotPath: join(reviewMediaDir, names.full),
+    busyHnDownShotPath: join(reviewMediaDir, names.busyHnDown),
+    videoPath: join(reviewMediaDir, names.video),
+  };
+}
+
+async function activateReviewControl(control: Locator, useTouch: boolean): Promise<void> {
+  await control.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  if (useTouch) await control.tap();
+  else await control.click();
+}
+
+async function verifyDiagramsAndDarkNamesRendered(
+  page: Page,
+  optionLabels: readonly string[],
+): Promise<void> {
+  for (const label of optionLabels) {
+    const group = page.getByRole("group", { name: label, exact: true });
+    const svg = group.locator("svg").first();
+    const darkEl = group.locator("[data-opt-dark]").first();
+    const svgBox = await svg.boundingBox();
+    const darkBox = await darkEl.boundingBox();
+    const darkText = ((await darkEl.textContent()) ?? "").trim();
+    if (!svgBox || svgBox.width <= 0 || svgBox.height <= 0) {
+      throw new Error(`Expected visible diagram for "${label}" at Busy HN outage`);
+    }
+    if (!darkBox || darkBox.height <= 0 || !darkText.includes("Dark exhibits:")) {
+      throw new Error(`Expected visible dark exhibit names for "${label}" at Busy HN outage`);
+    }
+  }
+}
+
+async function walkExhibitForReviewMedia(
+  page: Page,
+  vp: { width: number; height: number; hasTouch: boolean },
+  optionLabels: readonly string[],
+  media: ReviewMediaCapture,
+): Promise<void> {
+  const centralLabel = optionLabels[0];
+  if (!centralLabel) throw new Error("Expected first option label for exhibit review walk");
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(900);
+
+  for (const label of optionLabels) {
+    const group = page.getByRole("group", { name: label, exact: true });
+    await group.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(1100);
+  }
+
+  const settingsRegion = page.getByRole("region", { name: "Interactive network settings", exact: true });
+  const verdictRegion = settingsRegion.getByRole("region", { name: "Current setting verdict", exact: true });
+  const hnBox = settingsRegion.getByRole("checkbox", { name: /\bHN\b/ });
+  const quietRadio = settingsRegion.getByRole("radio", { name: /^Quiet\b/i });
+  const centralGroup = page.getByRole("group", { name: centralLabel, exact: true });
+
+  await settingsRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(800);
+
+  await activateReviewControl(hnBox, vp.hasTouch);
+  if (await hnBox.isChecked()) {
+    throw new Error("Expected HN link unchecked for Busy HN outage capture");
+  }
+  await verifyDiagramsAndDarkNamesRendered(page, optionLabels);
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: media.busyHnDownShotPath, fullPage: true });
+
+  await centralGroup.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1400);
+
+  await activateReviewControl(hnBox, vp.hasTouch);
+  await page.waitForTimeout(400);
+  await centralGroup.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1100);
+
+  await activateReviewControl(quietRadio, vp.hasTouch);
+  await verdictRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1400);
+
+  const pickRegion = page.getByRole("region", { name: "Record your decision", exact: true });
+  await pickRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(600);
+
+  const pickSequence = [optionLabels[1], optionLabels[2]].filter((label): label is string => Boolean(label));
+  for (const label of pickSequence) {
+    const choicePattern = new RegExp(`^${escapeRegExp(label)}(?:\\s|$)`);
+    const choiceEl = pickRegion.getByRole("option", { name: choicePattern }).first();
+    await activateReviewControl(choiceEl, vp.hasTouch);
+    await page.waitForTimeout(850);
+
+    const pickBtn = pickRegion.getByRole("button", { name: `Pick "${label}"`, exact: true });
+    await activateReviewControl(pickBtn, vp.hasTouch);
+    const statusEl = pickRegion.getByRole("status").first();
+    await statusEl.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(1400);
+
+    const undoBtn = statusEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
+    await activateReviewControl(undoBtn, vp.hasTouch);
+    await pickRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(1000);
+  }
+}
+
 async function withReadyPage<T>(
   browser: Browser,
   url: string,
   allowedUrls: ReadonlySet<string>,
   vp: { width: number; height: number; hasTouch: boolean },
   fn: (page: Page) => Promise<T>,
+  media?: ReviewMediaCapture,
 ): Promise<T> {
   const context = await browser.newContext({
     viewport: { width: vp.width, height: vp.height },
     hasTouch: vp.hasTouch,
+    ...(media
+      ? {
+          deviceScaleFactor: vp.width <= 480 ? 2 : 1,
+          recordVideo: { dir: media.rawVideoDir, size: { width: vp.width, height: vp.height } },
+        }
+      : {}),
   });
   await context.route("**/*", async (route) => {
     if (allowedUrls.has(route.request().url())) {
@@ -992,20 +1157,30 @@ async function withReadyPage<T>(
     await route.abort("blockedbyclient");
   });
   const page = await context.newPage();
+  const video = media ? page.video() : null;
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
   });
+  let result: T;
   try {
     await page.goto(url, { waitUntil: "load" });
     await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
-    const result = await fn(page);
+    if (media) {
+      await page.screenshot({ path: media.firstShotPath, fullPage: false });
+      await page.screenshot({ path: media.fullShotPath, fullPage: true });
+    }
+    result = await fn(page);
     if (errors.length > 0) throw new Error(`Unexpected browser errors:\n${errors.join("\n")}`);
-    return result;
   } finally {
     await context.close();
   }
+  if (media) {
+    if (!video) throw new Error(`Expected video handle for ${media.videoPath}`);
+    await video.saveAs(media.videoPath);
+  }
+  return result;
 }
 
 function formatVariantSummary(name: string, report: ExhibitGradeReport, extra = ""): string {
@@ -1049,7 +1224,15 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
         },
       });
 
+      const reviewMediaDir = getReviewMediaDir();
+      let rawVideoDir: string | null = null;
+
       try {
+        if (reviewMediaDir) {
+          mkdirSync(reviewMediaDir, { recursive: true });
+          rawVideoDir = mkdtempSync(join(tmpdir(), "exhibit-review-raw-video-"));
+        }
+
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -1281,10 +1464,39 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           expect(res.wrongTieWinner.choices.passed).toBe(true);
           expect(res.wrongTieWinner.reasons).toEqual(["setting-best-mismatch:quiet-all-up"]);
         }
+
+        if (reviewMediaDir) {
+          const optionLabels = authorDecision.card.options.map((o) => o.label);
+          const expectedFiles: string[] = [];
+          for (const vp of viewports) {
+            for (const variant of ["working", "decoy"] as const) {
+              const media = createReviewMediaCapture(reviewMediaDir, rawVideoDir, base, variant, vp.width);
+              if (!media) throw new Error(`Missing media capture plan for ${variant} at ${vp.width}`);
+              await withReadyPage(
+                browser,
+                `${base}/${variant}`,
+                media.allowedUrls,
+                vp,
+                (page) => walkExhibitForReviewMedia(page, vp, optionLabels, media),
+                media,
+              );
+              const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], vp.width);
+              expectedFiles.push(names.first, names.full, names.busyHnDown, names.video);
+            }
+          }
+          for (const name of expectedFiles) {
+            const size = statSync(join(reviewMediaDir, name)).size;
+            if (size <= 0) throw new Error(`Review media file is empty: ${name}`);
+          }
+          console.log(
+            `[exhibit-review-media] mapping: a=working b=decoy | files=${expectedFiles.join(",")}`,
+          );
+        }
       } finally {
         server.stop(true);
+        if (rawVideoDir) rmSync(rawVideoDir, { recursive: true, force: true });
       }
     },
-    90_000,
+    180_000,
   );
 });
