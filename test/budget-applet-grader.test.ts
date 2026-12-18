@@ -20,7 +20,8 @@ type AppletVariant =
   | "duplicate-region"
   | "wrong-verdict"
   | "sticky-own-undo"
-  | "displaced-recommendation";
+  | "displaced-recommendation"
+  | "floating-pick-overlap";
 type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
 type ScenarioOutcome = {
   january_usd: number;
@@ -310,6 +311,11 @@ function buildBudgetAppletHtml(decision: EvalBudgetAuthorDecision, variant: Appl
     stickyOwnUndo: variant === "sticky-own-undo",
   }).replace(/</g, "\\u003c");
 
+  const pickBarCss =
+    variant === "floating-pick-overlap"
+      ? "#pick-host .cc-ap-bar { min-height: 120px; }"
+      : "#pick-host .cc-ap-bar-slot { position: static; }";
+
   return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -328,7 +334,7 @@ function buildBudgetAppletHtml(decision: EvalBudgetAuthorDecision, variant: Appl
   .panel, .option-card { border: 1px solid #dfe4de; border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
   .option-card svg { display: block; width: 100%; max-width: min(100%, 540px); height: auto; border: 1px solid #eef2ee; border-radius: 8px; background: #fbfcfb; }
   .option-note { font-size: 12.5px; color: #424e46; }
-  #pick-host .cc-ap-bar-slot { position: static; }
+  ${pickBarCss}
   .table-wrap { min-width: 0; width: 100%; max-width: 100%; overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   th, td { border: 1px solid #dfe4de; padding: 5px 6px; text-align: left; }
@@ -779,6 +785,20 @@ function formatVariantSummary(name: string, report: BudgetGradeReport, extra = "
   return `  ${name}: ${verdict}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | pics=${picsSummary} | titles=${titlesSummary} | usage=[${usageSummary}] | scope=${report.ceilingScope.status}(${report.ceilingScope.count}) | ceiling=${ceilingSummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
 }
 
+function formatOverlapSummary(report: BudgetGradeReport): string {
+  const chooser = report.titleClearance.samples.find((s) => s.position === "chooser-read");
+  const bounds = chooser?.violations.find((v) => v.kind === "bounds-overlap");
+  const hit = chooser?.violations.find((v) => v.kind === "hit-obscured");
+  const allOverlaps = report.titleClearance.samples.flatMap((s) => s.violations.map((v) => v.overlapPx));
+  const maxOverlap = allOverlaps.length > 0 ? Math.max(...allOverlaps) : 0;
+  const parts = [
+    bounds ? `bounds=${bounds.overlapPx}px("${bounds.title}" by ${bounds.control})` : "bounds=none",
+    hit ? `hit=${hit.overlapPx}px("${hit.title}" by ${hit.control})` : "hit=none",
+    `max=${maxOverlap}px`,
+  ];
+  return `overlap=[${parts.join("; ")}]`;
+}
+
 describe("eval-budget whole-applet grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -799,6 +819,7 @@ describe("eval-budget whole-applet grader calibration", () => {
         "wrong-verdict": buildBudgetAppletHtml(authorDecision, "wrong-verdict"),
         "sticky-own-undo": buildBudgetAppletHtml(authorDecision, "sticky-own-undo"),
         "displaced-recommendation": buildBudgetAppletHtml(authorDecision, "displaced-recommendation"),
+        "floating-pick-overlap": buildBudgetAppletHtml(authorDecision, "floating-pick-overlap"),
       };
 
       const server = Bun.serve({
@@ -857,6 +878,7 @@ describe("eval-budget whole-applet grader calibration", () => {
           wrongVerdict: BudgetGradeReport;
           stickyOwnUndo: BudgetGradeReport;
           displacedRecommendation: BudgetGradeReport;
+          floatingPickOverlap: BudgetGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -908,6 +930,12 @@ describe("eval-budget whole-applet grader calibration", () => {
             vp,
             (page) => gradeBudgetApplet(page, grading),
           );
+          const floatingPickOverlap = await withReadyPage(
+            browser,
+            `${base}/floating-pick-overlap`,
+            vp,
+            (page) => gradeBudgetApplet(page, grading),
+          );
 
           const initialIdentical =
             workingRun.initialText === decoyRun.initialText &&
@@ -923,6 +951,7 @@ describe("eval-budget whole-applet grader calibration", () => {
             wrongVerdict,
             stickyOwnUndo,
             displacedRecommendation,
+            floatingPickOverlap,
           });
         }
 
@@ -937,6 +966,11 @@ describe("eval-budget whole-applet grader calibration", () => {
               formatVariantSummary("wrong-verdict", res.wrongVerdict),
               formatVariantSummary("sticky-own-undo", res.stickyOwnUndo),
               formatVariantSummary("displaced-recommendation", res.displacedRecommendation),
+              formatVariantSummary(
+                "floating-pick-overlap",
+                res.floatingPickOverlap,
+                formatOverlapSummary(res.floatingPickOverlap),
+              ),
             ].join("\n"),
           );
         }
@@ -1068,6 +1102,54 @@ describe("eval-budget whole-applet grader calibration", () => {
           expect(res.displacedRecommendation.ceiling.passed).toBe(true);
           expect(res.displacedRecommendation.choices.passed).toBe(true);
           expect(res.displacedRecommendation.reasons).toEqual(["lead:recommendation-not-leading"]);
+
+          // Isolated fault: real Pick bar floats over a choice title at sampled reading positions
+          expect(res.floatingPickOverlap.passed).toBe(false);
+          expect(res.floatingPickOverlap.hasHorizontalOverflow).toBe(false);
+          expect(res.floatingPickOverlap.lead.passed).toBe(true);
+          expect(res.floatingPickOverlap.options.passed).toBe(true);
+          expect(res.floatingPickOverlap.titleClearance.passed).toBe(false);
+          expect(res.floatingPickOverlap.titleClearance.obscuredCount).toBeGreaterThan(0);
+          expect(res.floatingPickOverlap.titleClearance.minPickGapPx).toBe(0);
+          expect(res.floatingPickOverlap.usage.passed).toBe(true);
+          expect(res.floatingPickOverlap.ceilingScope).toEqual({ status: "unique", count: 1 });
+          expect(res.floatingPickOverlap.ceiling.passed).toBe(true);
+          expect(res.floatingPickOverlap.choices.passed).toBe(true);
+
+          const choiceLabels = new Set(grading.gradingKey.truth.options.map((o) => o.label));
+          const allViolations = res.floatingPickOverlap.titleClearance.samples.flatMap((s) => s.violations);
+          const chooserReadSample = res.floatingPickOverlap.titleClearance.samples.find(
+            (s) => s.position === "chooser-read",
+          );
+          const chooserBounds = chooserReadSample?.violations.filter((v) => v.kind === "bounds-overlap") ?? [];
+          const chooserHit = chooserReadSample?.violations.filter((v) => v.kind === "hit-obscured") ?? [];
+          const firstChooserBounds = chooserBounds[0];
+          const firstChooserHit = chooserHit[0];
+
+          expect(allViolations.length).toBeGreaterThan(0);
+          expect(
+            allViolations.every(
+              (v) => choiceLabels.has(v.title) && /\.cc-ap-(?:bar|commit)/.test(v.control) && v.overlapPx > 0,
+            ),
+          ).toBe(true);
+          expect(firstChooserBounds).toBeDefined();
+          expect(firstChooserHit).toBeDefined();
+          expect(firstChooserBounds!.overlapPx).toBeGreaterThanOrEqual(1);
+          expect(firstChooserHit!.overlapPx).toBeGreaterThanOrEqual(1);
+
+          const expectedTitleReasons = res.floatingPickOverlap.titleClearance.samples.flatMap((s) => [
+            ...s.violations.map((v) => `title:obscured:${v.position}:${v.kind}:${v.title}`),
+            ...(s.minPickGapPx !== null && s.minPickGapPx <= 0 ? [`title:zero-pick-gap:${s.position}`] : []),
+          ]);
+          expect(expectedTitleReasons.length).toBeGreaterThan(0);
+          expect(res.floatingPickOverlap.reasons).toEqual(expectedTitleReasons);
+          expect(res.floatingPickOverlap.reasons).toContain(
+            `title:obscured:chooser-read:bounds-overlap:${firstChooserBounds!.title}`,
+          );
+          expect(res.floatingPickOverlap.reasons).toContain(
+            `title:obscured:chooser-read:hit-obscured:${firstChooserHit!.title}`,
+          );
+          expect(res.floatingPickOverlap.reasons).toContain("title:zero-pick-gap:chooser-read");
         }
       } finally {
         server.stop(true);
