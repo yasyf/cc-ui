@@ -2438,8 +2438,8 @@ class Board {
     let size = this.rowsOf(rows, ty, sw || undefined, !!sw);
     let spot = place(size, pts, soft, strict, true, minY, active);
     const oxOf = (s) => (!s ? Infinity : this.band ? Math.max(0, this.band.x0 - s.r.x) + Math.max(0, s.r.x + s.r.w - this.band.x1) : 0);
+    const leadLen = (s) => (s?.leader ? Math.hypot(s.leader[1][0] - s.leader[0][0], s.leader[1][1] - s.leader[0][1]) : s ? 0 : Infinity);
     if (!spot || spot.leader || oxOf(spot) > 0) {
-      const leadLen = (s) => (s?.leader ? Math.hypot(s.leader[1][0] - s.leader[0][0], s.leader[1][1] - s.leader[0][1]) : s ? 0 : Infinity);
       for (const nw of this.railCorridors(pts, soft)) {
         if (nw >= (sw || this.L.labelW)) continue;
         const altSize = this.rowsOf(rows, ty, nw, true);
@@ -2455,7 +2455,7 @@ class Board {
         }
       }
     }
-    if (!this.st.stack && spot?.lc > 0) {
+    if (!this.st.stack && spot && (spot.lc > 0 || spot.leader)) {
       const baseW = sw || this.L.labelW;
       const fullW = Math.ceil(Math.max(0, ...rows.map((r) => (r.text ? measure(r.text, ty) : 0)))) + 2;
       for (const nw of [Math.round(baseW * 1.6), Math.round(baseW * 2.4), fullW].filter((w, i, a) => w > baseW && a.indexOf(w) === i).sort((a, b) => a - b)) {
@@ -2463,10 +2463,10 @@ class Board {
         if (altSize.h >= size.h) continue;
         const altSpot = place(altSize, pts, soft, strict, true, minY, active);
         if (!altSpot || oxOf(altSpot) > oxOf(spot) || altSpot.cost > spot.cost) continue;
-        if (altSpot.lc < spot.lc) {
+        if (altSpot.lc < spot.lc || (!altSpot.lc && !spot.lc && (!altSpot.leader || leadLen(altSpot) + 12 < leadLen(spot)))) {
           size = altSize;
           spot = altSpot;
-          if (!spot.lc) break;
+          if (!spot.lc && !spot.leader) break;
         }
       }
     }
@@ -2526,7 +2526,7 @@ class Board {
     };
     this.leads = [];
     const leader = (g, spot, cls) => {
-      if (!spot || !spot.leader || Math.hypot(spot.leader[1][0] - spot.leader[0][0], spot.leader[1][1] - spot.leader[0][1]) < 2) return;
+      if (!spot || !spot.leader) return;
       this.leads.push(spot.leader);
       this.R(`${cls || "k-ink3"} lead`, this.rc.line(spot.leader[0][0], spot.leader[0][1], spot.leader[1][0], spot.leader[1][1], this.O({ strokeWidth: 1.1, roughness: 0.4, strokeLineDash: [3, 4] })), g);
     };
