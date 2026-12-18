@@ -5221,12 +5221,22 @@ describe("live updates, events, and sandboxed custom block", () => {
             { prevTop: startTop, wantMove: expectMove },
           );
 
+        let lastTouchTimestamp = 0;
         const swipe = async (x: number, y0: number, y1: number, startTop: number, expectMove: boolean) => {
-          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y0, id: 1 }] });
-          for (let i = 1; i <= 12; i++) {
-            await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y0 + ((y1 - y0) * i) / 12, id: 1 }] });
+          const steps = 12;
+          const stepSeconds = 0.01;
+          const endTimestamp = Math.max(Date.now() / 1000, lastTouchTimestamp + (steps + 2) * stepSeconds);
+          const startTimestamp = endTimestamp - (steps + 1) * stepSeconds;
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y0, id: 1 }], timestamp: startTimestamp });
+          for (let i = 1; i <= steps; i++) {
+            await cdp.send("Input.dispatchTouchEvent", {
+              type: "touchMove",
+              touchPoints: [{ x, y: y0 + ((y1 - y0) * i) / steps, id: 1 }],
+              timestamp: startTimestamp + i * stepSeconds,
+            });
           }
-          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          lastTouchTimestamp = endTimestamp;
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], timestamp: endTimestamp });
           return waitSettled(startTop, expectMove);
         };
 
