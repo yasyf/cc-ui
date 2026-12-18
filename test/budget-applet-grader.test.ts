@@ -13,7 +13,14 @@ import {
   type ScenarioName,
 } from "./budget-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "missing-region" | "duplicate-region";
+type AppletVariant =
+  | "working"
+  | "decoy"
+  | "missing-region"
+  | "duplicate-region"
+  | "wrong-verdict"
+  | "sticky-own-undo"
+  | "displaced-recommendation";
 type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
 type ScenarioOutcome = {
   january_usd: number;
@@ -254,6 +261,14 @@ function buildBudgetAppletHtml(decision: EvalBudgetAuthorDecision, variant: Appl
     ceilingBlockHtml += `\n  <section class="panel" aria-label="Own monthly ceiling"><p>Duplicate ceiling region copy.</p></section>`;
   }
 
+  const recommendationBoxHtml = `<div class="rec-box">
+      <p><strong>Recommended:</strong> ${escapeHtml(optionsBlock.recommended)}</p>
+      <p>${escapeHtml(optionsBlock.reason)}</p>
+    </div>`;
+  const leadRecommendationHtml = variant === "displaced-recommendation" ? "" : `\n    ${recommendationBoxHtml}`;
+  const displacedRecommendationHtml =
+    variant === "displaced-recommendation" ? `\n\n  ${recommendationBoxHtml}` : "";
+
   const cfgJson = JSON.stringify({
     choices,
     optionLabels: optionsBlock.options.map((o) => o.label),
@@ -267,6 +282,8 @@ function buildBudgetAppletHtml(decision: EvalBudgetAuthorDecision, variant: Appl
     scenarios: decision.evidence.january_forecast.scenarios,
     initialMinutes: lowScenario.minutes,
     decoy: variant === "decoy",
+    wrongVerdictMinutes: variant === "wrong-verdict" ? 39_000 : null,
+    stickyOwnUndo: variant === "sticky-own-undo",
   }).replace(/</g, "\\u003c");
 
   return `<!doctype html>
@@ -302,11 +319,7 @@ function buildBudgetAppletHtml(decision: EvalBudgetAuthorDecision, variant: Appl
     <h1>${escapeHtml(decision.card.title)}</h1>
     <blockquote class="quote">"${escapeHtml(decision.what_it_is_for.quote)}" — ${escapeHtml(decision.what_it_is_for.who_and_when)}</blockquote>
     <p>${escapeHtml(textBlock.text)}</p>
-    <p>${escapeHtml(decision.why_now)}</p>
-    <div class="rec-box">
-      <p><strong>Recommended:</strong> ${escapeHtml(optionsBlock.recommended)}</p>
-      <p>${escapeHtml(optionsBlock.reason)}</p>
-    </div>
+    <p>${escapeHtml(decision.why_now)}</p>${leadRecommendationHtml}
   </header>
 
   <section class="panel" aria-label="Monthly usage and forecast comparison">
@@ -337,7 +350,7 @@ function buildBudgetAppletHtml(decision: EvalBudgetAuthorDecision, variant: Appl
   <section class="panel" aria-label="Record your decision">
     <h2>Choose a plan</h2>
     <div id="pick-host"></div>
-  </section>
+  </section>${displacedRecommendationHtml}
 
   ${ceilingBlockHtml}
 </main><script type="module">
@@ -393,7 +406,10 @@ function renderUsage(minutes) {
 
   paygEl.textContent = "Pay as you go: " + fmtCents(paygCents);
   studioEl.textContent = "Studio plan: " + fmtCents(studioCents);
-  if (paygCents < studioCents) {
+  if (cfg.wrongVerdictMinutes !== null && minutes === cfg.wrongVerdictMinutes) {
+    cheaperEl.textContent =
+      "Cheaper plan: Pay as you go costs less (" + fmtCents(Math.abs(paygCents - studioCents)) + " less)";
+  } else if (paygCents < studioCents) {
     cheaperEl.textContent = "Cheaper plan: Pay as you go costs less (" + fmtCents(studioCents - paygCents) + " less)";
   } else if (studioCents < paygCents) {
     cheaperEl.textContent = "Cheaper plan: Studio costs less (" + fmtCents(paygCents - studioCents) + " less)";
@@ -509,7 +525,9 @@ recordAmountBtn.addEventListener("click", () => {
   undoBtn.type = "button";
   undoBtn.textContent = "Undo";
   undoBtn.addEventListener("click", () => {
-    ownStatusSlot.replaceChildren();
+    if (!cfg.stickyOwnUndo) {
+      ownStatusSlot.replaceChildren();
+    }
     ceilingSection.dispatchEvent(
       new CustomEvent("cc-undo", {
         bubbles: true,
@@ -733,6 +751,9 @@ describe("eval-budget whole-applet grader calibration", () => {
         decoy: buildBudgetAppletHtml(authorDecision, "decoy"),
         "missing-region": buildBudgetAppletHtml(authorDecision, "missing-region"),
         "duplicate-region": buildBudgetAppletHtml(authorDecision, "duplicate-region"),
+        "wrong-verdict": buildBudgetAppletHtml(authorDecision, "wrong-verdict"),
+        "sticky-own-undo": buildBudgetAppletHtml(authorDecision, "sticky-own-undo"),
+        "displaced-recommendation": buildBudgetAppletHtml(authorDecision, "displaced-recommendation"),
       };
 
       const server = Bun.serve({
@@ -742,10 +763,10 @@ describe("eval-budget whole-applet grader calibration", () => {
           const path = new URL(req.url).pathname;
           if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
           if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
-          if (path === "/working") return new Response(htmlByVariant.working, { headers: HTML_HEADERS });
-          if (path === "/decoy") return new Response(htmlByVariant.decoy, { headers: HTML_HEADERS });
-          if (path === "/missing-region") return new Response(htmlByVariant["missing-region"], { headers: HTML_HEADERS });
-          if (path === "/duplicate-region") return new Response(htmlByVariant["duplicate-region"], { headers: HTML_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as AppletVariant], { headers: HTML_HEADERS });
+          }
           return new Response("Not Found", { status: 404 });
         },
       });
@@ -788,6 +809,9 @@ describe("eval-budget whole-applet grader calibration", () => {
           decoy: BudgetGradeReport;
           missingRegion: BudgetGradeReport;
           duplicateRegion: BudgetGradeReport;
+          wrongVerdict: BudgetGradeReport;
+          stickyOwnUndo: BudgetGradeReport;
+          displacedRecommendation: BudgetGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -827,6 +851,18 @@ describe("eval-budget whole-applet grader calibration", () => {
           const duplicateRegion = await withReadyPage(browser, `${base}/duplicate-region`, vp, (page) =>
             gradeBudgetApplet(page, grading),
           );
+          const wrongVerdict = await withReadyPage(browser, `${base}/wrong-verdict`, vp, (page) =>
+            gradeBudgetApplet(page, grading),
+          );
+          const stickyOwnUndo = await withReadyPage(browser, `${base}/sticky-own-undo`, vp, (page) =>
+            gradeBudgetApplet(page, grading),
+          );
+          const displacedRecommendation = await withReadyPage(
+            browser,
+            `${base}/displaced-recommendation`,
+            vp,
+            (page) => gradeBudgetApplet(page, grading),
+          );
 
           const initialIdentical =
             workingRun.initialText === decoyRun.initialText &&
@@ -839,6 +875,9 @@ describe("eval-budget whole-applet grader calibration", () => {
             decoy: decoyRun.report,
             missingRegion,
             duplicateRegion,
+            wrongVerdict,
+            stickyOwnUndo,
+            displacedRecommendation,
           });
         }
 
@@ -850,6 +889,9 @@ describe("eval-budget whole-applet grader calibration", () => {
               formatVariantSummary("decoy", res.decoy, `initial-identical=${res.initialIdentical}`),
               formatVariantSummary("missing-region", res.missingRegion),
               formatVariantSummary("duplicate-region", res.duplicateRegion),
+              formatVariantSummary("wrong-verdict", res.wrongVerdict),
+              formatVariantSummary("sticky-own-undo", res.stickyOwnUndo),
+              formatVariantSummary("displaced-recommendation", res.displacedRecommendation),
             ].join("\n"),
           );
         }
@@ -914,12 +956,54 @@ describe("eval-budget whole-applet grader calibration", () => {
           expect(res.duplicateRegion.passed).toBe(false);
           expect(res.duplicateRegion.ceilingScope).toEqual({ status: "duplicate", count: 2 });
           expect(res.duplicateRegion.reasons).toEqual(["missing:ceilingScope"]);
+
+          // Isolated fault: correct prices and forecast rows, wrong cheaper-plan verdict only at 39,000
+          expect(res.wrongVerdict.passed).toBe(false);
+          expect(res.wrongVerdict.lead.passed).toBe(true);
+          expect(res.wrongVerdict.options.passed).toBe(true);
+          expect(res.wrongVerdict.usage.passed).toBe(false);
+          expect(res.wrongVerdict.usage.steps[0]?.ok).toBe(true);
+          expect(res.wrongVerdict.usage.steps[1]).toEqual({
+            minutes: 39_000,
+            observedPaygCents: 93_600,
+            observedStudioCents: 90_000,
+            observedWinner: "payg",
+            forecastMatched: 4,
+            forecastTotal: 4,
+            ok: false,
+          });
+          expect(res.wrongVerdict.usage.steps[2]?.ok).toBe(true);
+          expect(res.wrongVerdict.ceiling.passed).toBe(true);
+          expect(res.wrongVerdict.choices.passed).toBe(true);
+          expect(res.wrongVerdict.reasons).toEqual(["usage-cheaper-mismatch:39000"]);
+
+          // Isolated fault: custom ceiling Undo emits cc-undo but leaves recorded confirmation visible
+          expect(res.stickyOwnUndo.passed).toBe(false);
+          expect(res.stickyOwnUndo.lead.passed).toBe(true);
+          expect(res.stickyOwnUndo.options.passed).toBe(true);
+          expect(res.stickyOwnUndo.usage.passed).toBe(true);
+          expect(res.stickyOwnUndo.ceiling.passed).toBe(false);
+          expect(res.stickyOwnUndo.ceiling.ownRecordEventOk).toBe(true);
+          expect(res.stickyOwnUndo.ceiling.ownRecordConfirmOk).toBe(true);
+          expect(res.stickyOwnUndo.ceiling.ownUndoEventOk).toBe(true);
+          expect(res.stickyOwnUndo.ceiling.ownUndoClearedOk).toBe(false);
+          expect(res.stickyOwnUndo.choices.passed).toBe(true);
+          expect(res.stickyOwnUndo.reasons).toEqual(["own-ceiling:undo-did-not-clear"]);
+
+          // Isolated fault: recommendation statement moved below choices despite earlier matching label in table/heading
+          expect(res.displacedRecommendation.passed).toBe(false);
+          expect(res.displacedRecommendation.lead.passed).toBe(false);
+          expect(res.displacedRecommendation.options.passed).toBe(true);
+          expect(res.displacedRecommendation.usage.passed).toBe(true);
+          expect(res.displacedRecommendation.ceiling.passed).toBe(true);
+          expect(res.displacedRecommendation.choices.passed).toBe(true);
+          expect(res.displacedRecommendation.reasons).toEqual(["lead:recommendation-not-leading"]);
         }
       } finally {
         server.stop(true);
         if (rawVideoDir) rmSync(rawVideoDir, { recursive: true, force: true });
       }
     },
-    90_000,
+    120_000,
   );
 });
