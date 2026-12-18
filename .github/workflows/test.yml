@@ -39,6 +39,14 @@ jobs:
           mkdir -p "$media_dir"
           ./node_modules/.bin/playwright-core install ffmpeg
           echo "BUDGET_REVIEW_MEDIA_DIR=${media_dir}" >> "$GITHUB_ENV"
+      - name: Prepare rollout review media
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          media_dir="${RUNNER_TEMP}/rollout-review-media"
+          rm -rf "$media_dir"
+          mkdir -p "$media_dir"
+          ./node_modules/.bin/playwright-core install ffmpeg
+          echo "ROLLOUT_REVIEW_MEDIA_DIR=${media_dir}" >> "$GITHUB_ENV"
       - name: Test
         run: bun test
       - name: Verify budget review media
@@ -90,3 +98,60 @@ jobs:
             ${{ runner.temp }}/budget-review-media/budget-b-1280-first.png
             ${{ runner.temp }}/budget-review-media/budget-b-1280-full.png
             ${{ runner.temp }}/budget-review-media/budget-b-1280-interactions.webm
+      - name: Verify rollout review media
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          media_dir="${RUNNER_TEMP}/rollout-review-media"
+          expected=(
+            rollout-a-390-first.png
+            rollout-a-390-full.png
+            rollout-a-390-one-failure.png
+            rollout-a-390-interactions.webm
+            rollout-a-1280-first.png
+            rollout-a-1280-full.png
+            rollout-a-1280-one-failure.png
+            rollout-a-1280-interactions.webm
+            rollout-b-390-first.png
+            rollout-b-390-full.png
+            rollout-b-390-one-failure.png
+            rollout-b-390-interactions.webm
+            rollout-b-1280-first.png
+            rollout-b-1280-full.png
+            rollout-b-1280-one-failure.png
+            rollout-b-1280-interactions.webm
+          )
+          for f in "${expected[@]}"; do
+            test -f "${media_dir}/${f}" && test -s "${media_dir}/${f}" || {
+              echo "Missing or empty review media: ${f}" >&2
+              exit 1
+            }
+          done
+          actual_count=$(find "$media_dir" -maxdepth 1 -mindepth 1 | wc -l)
+          if [ "$actual_count" -ne "${#expected[@]}" ]; then
+            echo "Unexpected entries in ${media_dir}: found ${actual_count}, expected ${#expected[@]}" >&2
+            exit 1
+          fi
+      - name: Upload rollout review media
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollout-review-media
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/rollout-review-media/rollout-a-390-first.png
+            ${{ runner.temp }}/rollout-review-media/rollout-a-390-full.png
+            ${{ runner.temp }}/rollout-review-media/rollout-a-390-one-failure.png
+            ${{ runner.temp }}/rollout-review-media/rollout-a-390-interactions.webm
+            ${{ runner.temp }}/rollout-review-media/rollout-a-1280-first.png
+            ${{ runner.temp }}/rollout-review-media/rollout-a-1280-full.png
+            ${{ runner.temp }}/rollout-review-media/rollout-a-1280-one-failure.png
+            ${{ runner.temp }}/rollout-review-media/rollout-a-1280-interactions.webm
+            ${{ runner.temp }}/rollout-review-media/rollout-b-390-first.png
+            ${{ runner.temp }}/rollout-review-media/rollout-b-390-full.png
+            ${{ runner.temp }}/rollout-review-media/rollout-b-390-one-failure.png
+            ${{ runner.temp }}/rollout-review-media/rollout-b-390-interactions.webm
+            ${{ runner.temp }}/rollout-review-media/rollout-b-1280-first.png
+            ${{ runner.temp }}/rollout-review-media/rollout-b-1280-full.png
+            ${{ runner.temp }}/rollout-review-media/rollout-b-1280-one-failure.png
+            ${{ runner.temp }}/rollout-review-media/rollout-b-1280-interactions.webm

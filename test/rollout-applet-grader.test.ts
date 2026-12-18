@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -655,31 +657,222 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
   };
 }
 
+type ReviewSlot = "a" | "b";
+type ReviewVariant = "working" | "decoy";
+
+interface ReviewMediaCapture {
+  allowedUrls: ReadonlySet<string>;
+  rawVideoDir: string;
+  firstShotPath: string;
+  fullShotPath: string;
+  oneFailureShotPath: string;
+  videoPath: string;
+}
+
+const REVIEW_MEDIA_SLOTS: Readonly<Record<ReviewVariant, ReviewSlot>> = {
+  working: "a",
+  decoy: "b",
+};
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function getReviewMediaDir(): string | null {
+  if (process.env.GITHUB_ACTIONS !== "true") return null;
+  const raw = process.env.ROLLOUT_REVIEW_MEDIA_DIR?.trim();
+  return raw ? resolve(raw) : null;
+}
+
+function reviewMediaFileNames(slot: ReviewSlot, width: number): {
+  first: string;
+  full: string;
+  oneFailure: string;
+  video: string;
+} {
+  const stem = `rollout-${slot}-${width}`;
+  return {
+    first: `${stem}-first.png`,
+    full: `${stem}-full.png`,
+    oneFailure: `${stem}-one-failure.png`,
+    video: `${stem}-interactions.webm`,
+  };
+}
+
+function createReviewMediaCapture(
+  reviewMediaDir: string | null,
+  rawVideoDir: string | null,
+  base: string,
+  variant: ReviewVariant,
+  width: number,
+): ReviewMediaCapture | undefined {
+  if (!reviewMediaDir || !rawVideoDir) return undefined;
+  const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], width);
+  return {
+    allowedUrls: new Set([`${base}/${variant}`, `${base}/index.js`, `${base}/core.js`]),
+    rawVideoDir,
+    firstShotPath: join(reviewMediaDir, names.first),
+    fullShotPath: join(reviewMediaDir, names.full),
+    oneFailureShotPath: join(reviewMediaDir, names.oneFailure),
+    videoPath: join(reviewMediaDir, names.video),
+  };
+}
+
+async function activateReviewControl(control: Locator, useTouch: boolean): Promise<void> {
+  await control.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  if (useTouch) await control.tap();
+  else await control.click();
+}
+
+async function areStagedRowsInViewport(scheduleRegion: Locator, stagedLabels: string[]): Promise<boolean> {
+  return scheduleRegion.evaluate((region, labels) => {
+    if (labels.length === 0) return false;
+    const rows = Array.from(region.querySelectorAll("tbody tr"));
+    const matched = labels
+      .map((label) => rows.find((tr) => tr.querySelector("td")?.textContent?.trim() === label))
+      .filter((tr): tr is Element => Boolean(tr));
+    if (matched.length !== labels.length) return false;
+    return matched.every((tr) => {
+      const rect = tr.getBoundingClientRect();
+      return rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight;
+    });
+  }, stagedLabels);
+}
+
+async function walkRolloutForReviewMedia(
+  page: Page,
+  vp: { width: number; height: number; hasTouch: boolean },
+  optionLabels: readonly string[],
+  media: ReviewMediaCapture,
+): Promise<void> {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(1000);
+
+  for (const label of optionLabels) {
+    const group = page.getByRole("group", { name: label, exact: true });
+    await group.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(1200);
+  }
+
+  const scheduleRegion = page.getByRole("region", { name: "Failure and fix speed schedule", exact: true });
+  const failuresInput = scheduleRegion.getByRole("spinbutton", { name: "Expected stage failures", exact: true });
+  const speedSelect = scheduleRegion.getByRole("combobox", { name: "Fix speed", exact: true });
+
+  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1000);
+
+  await failuresInput.fill("1");
+  await speedSelect.selectOption("median");
+  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  const stagedLabels = [optionLabels[0], optionLabels[1]].filter((label): label is string => Boolean(label));
+  if (!(await areStagedRowsInViewport(scheduleRegion, stagedLabels))) {
+    await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "end", inline: "nearest" }));
+  }
+  if (!(await areStagedRowsInViewport(scheduleRegion, stagedLabels))) {
+    throw new Error("Expected both staged alternatives visible together at one median failure");
+  }
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: media.oneFailureShotPath, fullPage: false });
+  await page.waitForTimeout(1300);
+
+  await failuresInput.fill("2");
+  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1300);
+
+  await failuresInput.fill("3");
+  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1500);
+
+  await speedSelect.selectOption("slowest");
+  await failuresInput.fill("1");
+  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1100);
+
+  await failuresInput.fill("2");
+  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1400);
+
+  const replayRegion = page.getByRole("region", { name: "Replay nine past rollouts", exact: true });
+  const replayBtn = replayRegion.getByRole("button", { name: "Replay 9 past rollouts", exact: true });
+  await replayRegion.evaluate((el) => el.scrollIntoView({ block: "start", inline: "nearest" }));
+  await page.waitForTimeout(500);
+  await activateReviewControl(replayBtn, vp.hasTouch);
+  await replayRegion.evaluate((el) => el.scrollIntoView({ block: "start", inline: "nearest" }));
+  await page.waitForTimeout(1400);
+
+  const pickRegion = page.getByRole("region", { name: "Record your decision", exact: true });
+  await pickRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(600);
+
+  const pickSequence = [optionLabels[1], optionLabels[0]].filter((label): label is string => Boolean(label));
+  for (const label of pickSequence) {
+    const choicePattern = new RegExp(`^${escapeRegExp(label)}(?:\\s|$)`);
+    const choiceEl = pickRegion.getByRole("option", { name: choicePattern }).first();
+    await activateReviewControl(choiceEl, vp.hasTouch);
+    await page.waitForTimeout(900);
+
+    const pickBtn = pickRegion.getByRole("button", { name: `Pick "${label}"`, exact: true });
+    await activateReviewControl(pickBtn, vp.hasTouch);
+    const statusEl = pickRegion.getByRole("status").first();
+    await statusEl.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(1500);
+
+    const undoBtn = statusEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
+    await activateReviewControl(undoBtn, vp.hasTouch);
+    await pickRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(1100);
+  }
+}
+
 async function withReadyPage<T>(
   browser: Browser,
   url: string,
   vp: { width: number; height: number; hasTouch: boolean },
   fn: (page: Page) => Promise<T>,
+  media?: ReviewMediaCapture,
 ): Promise<T> {
   const context = await browser.newContext({
     viewport: { width: vp.width, height: vp.height },
     hasTouch: vp.hasTouch,
+    ...(media
+      ? {
+          deviceScaleFactor: vp.width <= 480 ? 2 : 1,
+          recordVideo: { dir: media.rawVideoDir, size: { width: vp.width, height: vp.height } },
+        }
+      : {}),
   });
+  if (media) {
+    await context.route("**/*", async (route) => {
+      if (media.allowedUrls.has(route.request().url())) {
+        await route.continue();
+        return;
+      }
+      await route.abort("blockedbyclient");
+    });
+  }
   const page = await context.newPage();
+  const video = media ? page.video() : null;
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
   });
+  let result: T;
   try {
     await page.goto(url, { waitUntil: "load" });
     await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
-    const result = await fn(page);
+    if (media) {
+      await page.screenshot({ path: media.firstShotPath, fullPage: false });
+      await page.screenshot({ path: media.fullShotPath, fullPage: true });
+    }
+    result = await fn(page);
     if (errors.length > 0) throw new Error(`Unexpected browser errors:\n${errors.join("\n")}`);
-    return result;
   } finally {
     await context.close();
   }
+  if (media) {
+    if (!video) throw new Error(`Expected video handle for ${media.videoPath}`);
+    await video.saveAs(media.videoPath);
+  }
+  return result;
 }
 
 function formatVariantSummary(name: string, report: RolloutGradeReport, extra = ""): string {
@@ -729,7 +922,15 @@ describe("eval-rollout whole-applet grader calibration", () => {
         },
       });
 
+      const reviewMediaDir = getReviewMediaDir();
+      let rawVideoDir: string | null = null;
+
       try {
+        if (reviewMediaDir) {
+          mkdirSync(reviewMediaDir, { recursive: true });
+          rawVideoDir = mkdtempSync(join(tmpdir(), "rollout-review-raw-video-"));
+        }
+
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -895,10 +1096,38 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.wrongReplayOutcome.choices.passed).toBe(true);
           expect(res.wrongReplayOutcome.reasons).toEqual(["replay-outcome-mismatch:after-freeze"]);
         }
+
+        if (reviewMediaDir) {
+          const optionLabels = authorDecision.card.options.map((o) => o.label);
+          const expectedFiles: string[] = [];
+          for (const vp of viewports) {
+            for (const variant of ["working", "decoy"] as const) {
+              const media = createReviewMediaCapture(reviewMediaDir, rawVideoDir, base, variant, vp.width);
+              if (!media) throw new Error(`Missing media capture plan for ${variant} at ${vp.width}`);
+              await withReadyPage(
+                browser,
+                `${base}/${variant}`,
+                vp,
+                (page) => walkRolloutForReviewMedia(page, vp, optionLabels, media),
+                media,
+              );
+              const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], vp.width);
+              expectedFiles.push(names.first, names.full, names.oneFailure, names.video);
+            }
+          }
+          for (const name of expectedFiles) {
+            const size = statSync(join(reviewMediaDir, name)).size;
+            if (size <= 0) throw new Error(`Review media file is empty: ${name}`);
+          }
+          console.log(
+            `[rollout-review-media] mapping: a=working b=decoy | files=${expectedFiles.join(",")}`,
+          );
+        }
       } finally {
         server.stop(true);
+        if (rawVideoDir) rmSync(rawVideoDir, { recursive: true, force: true });
       }
     },
-    90_000,
+    180_000,
   );
 });
