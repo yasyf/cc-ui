@@ -1,0 +1,1290 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { join, resolve } from "node:path";
+import type { Browser, Page } from "playwright-core";
+import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
+import { getBrowser } from "./browser.ts";
+import {
+  gradeExhibitApplet,
+  type ExhibitGradeReport,
+  type ExhibitGradingSpec,
+  type LinkCode,
+  type TrafficLevel,
+} from "./exhibit-applet-grader.ts";
+
+type AppletVariant = "working" | "decoy" | "stale-dark-names" | "wrong-tie-winner";
+type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
+type WingCode = "N" | "E" | "W";
+
+interface WingSpec {
+  name: string;
+  code: WingCode;
+  exhibits: number;
+  ids: string;
+}
+
+interface LinkSpec {
+  code: LinkCode;
+  what: string;
+  mbps: number;
+}
+
+interface PlannedScenarioSpec {
+  id: string;
+  name: string;
+  traffic: TrafficLevel;
+  down: LinkCode[];
+}
+
+interface EvalExhibitAuthorDecision {
+  purpose: string;
+  card: {
+    title: string;
+    text: string;
+    table: { columns: string[]; rows: string[][] };
+    options: Array<{ label: string }>;
+    recommended: string;
+    reason: string;
+  };
+  evidence: {
+    museum: {
+      name: string;
+      wings: WingSpec[];
+      total_exhibits: number;
+      order: string;
+    };
+    links: LinkSpec[];
+    traffic: {
+      demand_mbps_per_exhibit: Record<TrafficLevel, number>;
+      note: string;
+    };
+    options: Array<{
+      label: string;
+      picture_facts: string;
+      path: string;
+      yearly_cost_usd: number;
+    }>;
+    planned_scenarios: PlannedScenarioSpec[];
+  };
+}
+
+interface AppletChoice {
+  id: string;
+  label: string;
+  badge: string;
+  badgeTone: BadgeTone;
+  summary: string;
+  cost: string;
+}
+
+const PIECE_DIR = resolve(import.meta.dir, "..", "src", "pieces", "answer-pick");
+const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
+const JS_HEADERS = { "content-type": "text/javascript; charset=utf-8" };
+const HTML_ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const ALL_LINKS: readonly LinkCode[] = ["U", "HN", "HE", "HW", "CN", "CE", "CW"];
+const LINK_LABELS: Readonly<Record<LinkCode, string>> = {
+  U: "Fibre U (48 Mbps)",
+  HN: "North hub HN (24 Mbps)",
+  HE: "East hub HE (24 Mbps)",
+  HW: "West hub HW (24 Mbps)",
+  CN: "North cell CN (12 Mbps)",
+  CE: "East cell CE (12 Mbps)",
+  CW: "West cell CW (12 Mbps)",
+};
+
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => HTML_ESC[ch] ?? ch);
+const slugify = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const formatUsd = (amount: number) => `$${amount.toLocaleString("en-US")}`;
+
+function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: AppletVariant): string {
+  const ev = decision.evidence;
+  const options = ev.options;
+  if (options.length !== 3) throw new Error("eval-exhibit-links author data must contain 3 options");
+
+  const sortedCosts = options.map((o) => o.yearly_cost_usd).sort((a, b) => a - b);
+  const wingsSummary = ev.museum.wings.map((w) => `${w.name} ${w.ids}`).join(", ");
+  const stakesText = `${ev.museum.total_exhibits} exhibits across three wings (${wingsSummary}); yearly cost ${formatUsd(sortedCosts[0]!)}, ${formatUsd(sortedCosts[1]!)}, or ${formatUsd(sortedCosts[2]!)}. ${decision.card.text}`;
+
+  const choices: AppletChoice[] = options.map((opt) => {
+    const isRec = opt.label === decision.card.recommended;
+    const isCheapest = opt.yearly_cost_usd === sortedCosts[0];
+    return {
+      id: slugify(opt.label),
+      label: opt.label,
+      badge: isRec ? "Recommended" : isCheapest ? "Lowest cost" : "Highest total",
+      badgeTone: isRec ? "good" : isCheapest ? "warn" : "accent",
+      summary: opt.picture_facts,
+      cost: `${formatUsd(opt.yearly_cost_usd)}/yr`,
+    };
+  });
+
+  const trafficRadiosHtml = (["Quiet", "Busy", "Gala"] as const)
+    .map((level) => {
+      const mbps = ev.traffic.demand_mbps_per_exhibit[level];
+      const checked = level === "Busy" ? " checked" : "";
+      return `<label class="toggle-chip"><input type="radio" name="traffic" value="${level}"${checked} /> ${level} (${mbps} Mbps)</label>`;
+    })
+    .join("");
+
+  const linkBoxesHtml = ev.links
+    .map(
+      (l) =>
+        `<label class="toggle-chip"><input type="checkbox" data-link="${l.code}" checked /> ${escapeHtml(LINK_LABELS[l.code])}</label>`,
+    )
+    .join("");
+
+  const optionCardsHtml = options
+    .map(
+      (opt) => `<section class="option-card" role="group" aria-label="${escapeHtml(opt.label)}">
+    <h3>${escapeHtml(opt.label)}</h3>
+    <svg data-opt-svg="${escapeHtml(opt.label)}" viewBox="0 0 340 212" role="img" aria-label="${escapeHtml(opt.label)} live network diagram"></svg>
+    <p class="option-meta" data-opt-reach="${escapeHtml(opt.label)}"></p>
+    <p class="option-dark" data-opt-dark="${escapeHtml(opt.label)}"></p>
+  </section>`,
+    )
+    .join("\n");
+
+  const cfgJson = JSON.stringify({
+    choices,
+    optionLabels: options.map((o) => o.label),
+    costByLabel: Object.fromEntries(options.map((o) => [o.label, o.yearly_cost_usd])),
+    wings: ev.museum.wings.map(({ name, code, exhibits }) => ({ name, code, exhibits })),
+    totalExhibits: ev.museum.total_exhibits,
+    mbps: Object.fromEntries(ev.links.map((l) => [l.code, l.mbps])),
+    demand: ev.traffic.demand_mbps_per_exhibit,
+    plannedScenarios: ev.planned_scenarios,
+    decoy: variant === "decoy",
+    staleDarkAtBusyHnDown: variant === "stale-dark-names",
+    wrongTieAtQuietAllUp: variant === "wrong-tie-winner",
+  }).replace(/</g, "\\u003c");
+
+  return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," />
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; padding: 10px; font-family: sans-serif; color: #1d2420; background: #ffffff; }
+  main { max-width: 760px; margin: 0 auto; display: grid; gap: 14px; min-width: 0; }
+  header, section, fieldset, .panel, .option-card, main > *, .panel > *, .option-card > * { min-width: 0; max-width: 100%; }
+  .lead { border: 1px solid #dfe4de; border-radius: 12px; padding: 12px; background: #f8faf8; display: grid; gap: 6px; }
+  .rec-box { border: 1px solid #246b4d; border-radius: 10px; padding: 8px 10px; background: #e9f5ee; }
+  .quote { margin: 0; padding-left: 10px; border-left: 3px solid #266b5c; font-style: italic; font-size: 12.5px; line-height: 1.4; color: #424e46; }
+  h1 { font-size: 17px; line-height: 1.25; margin: 0; }
+  h2, h3 { font-size: 15px; line-height: 1.3; margin: 0; }
+  p { margin: 0; font-size: 13px; line-height: 1.4; }
+  .panel, .option-card { border: 1px solid #dfe4de; border-radius: 10px; padding: 10px; display: grid; gap: 8px; }
+  fieldset { border: 1px solid #dfe4de; border-radius: 8px; padding: 8px; margin: 0; display: grid; gap: 6px; }
+  legend { font-size: 12.5px; font-weight: 600; padding: 0 4px; }
+  .ctrl-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .toggle-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 10px; border: 1px solid #8a948e; border-radius: 8px; background: #ffffff; cursor: pointer; font-size: 12.5px; }
+  input[type="radio"], input[type="checkbox"] { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; cursor: pointer; }
+  .verdict { border: 1px solid #266b5c; border-radius: 8px; padding: 8px 10px; background: #eaf3ee; font-size: 13px; font-weight: 500; }
+  .option-card svg { display: block; width: 100%; max-width: min(100%, 540px); height: auto; border: 1px solid #eef2ee; border-radius: 8px; background: #fbfcfb; }
+  .option-meta { font-weight: 600; font-size: 13px; }
+  .option-dark { font-size: 12.5px; color: #424e46; overflow-wrap: anywhere; }
+  #pick-host .cc-ap-bar-slot { position: static; }
+  .table-wrap { min-width: 0; width: 100%; max-width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid #dfe4de; padding: 5px 6px; text-align: left; }
+</style></head><body><main>
+  <header class="lead" aria-label="Decision and recommendation">
+    <h1>${escapeHtml(decision.card.title)}</h1>
+    <blockquote class="quote">${escapeHtml(decision.purpose)}</blockquote>
+    <p>${escapeHtml(stakesText)}</p>
+    <div class="rec-box">
+      <p><strong>Recommended:</strong> ${escapeHtml(decision.card.recommended)} — ${escapeHtml(decision.card.reason)}</p>
+    </div>
+  </header>
+
+  <section class="panel" aria-label="Interactive network settings">
+    <h2>Test traffic and link outages</h2>
+    <fieldset>
+      <legend>Traffic level</legend>
+      <div class="ctrl-grid">${trafficRadiosHtml}</div>
+    </fieldset>
+    <fieldset>
+      <legend>Links (checked = up, unchecked = down)</legend>
+      <div class="ctrl-grid">${linkBoxesHtml}</div>
+    </fieldset>
+    <div class="verdict" role="region" aria-label="Current setting verdict">
+      <p id="current-verdict"></p>
+    </div>
+  </section>
+
+  <section aria-label="Option live diagrams" style="display:grid;gap:12px;">
+    <h2>Live topology diagrams (24 exhibits across 3 wings)</h2>
+    ${optionCardsHtml}
+  </section>
+
+  <section class="panel" aria-label="Six planned scenarios">
+    <h2>Six planned scenarios</h2>
+    <div>
+      <label class="toggle-chip"><input id="include-s6" type="checkbox" checked /> Include S6 (Gala, North and East cell outage)</label>
+    </div>
+    <div class="table-wrap">
+      <table aria-label="Planned scenarios">
+        <thead><tr><th>Scenario</th><th>Traffic</th><th>Down</th><th>Central</th><th>Direct</th><th>Relays</th><th>Best</th></tr></thead>
+        <tbody id="planned-rows"></tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table aria-label="Planned scenario summary">
+        <thead><tr><th>Option</th><th>Cost</th><th>Worst</th><th>Total</th></tr></thead>
+        <tbody id="summary-rows"></tbody>
+      </table>
+    </div>
+    <p id="plan-recommendation" class="verdict"></p>
+  </section>
+
+  <section class="panel" aria-label="Record your decision">
+    <h2>Choose a topology</h2>
+    <div id="pick-host"></div>
+  </section>
+</main><script type="module">
+import { mountAnswerPick } from "/index.js";
+const cfg = ${cfgJson};
+const SVG_NS = "http://www.w3.org/2000/svg";
+const pickHost = document.getElementById("pick-host");
+const handle = mountAnswerPick(pickHost, {
+  choices: cfg.choices,
+  filterable: false,
+  showPreview: false,
+  onPick(choice) {
+    const shown = cfg.decoy
+      ? (cfg.choices[0].id === choice.id ? cfg.choices[1] : cfg.choices[0])
+      : choice;
+    handle.setRecordState({ status: "recorded", id: shown.id, label: shown.label });
+  },
+  onUndo(recorded) {
+    handle.setRecordState({ status: "idle" });
+    pickHost.dispatchEvent(
+      new CustomEvent("cc-undo", {
+        bubbles: true,
+        composed: true,
+        detail: { id: recorded.id, label: recorded.label },
+      }),
+    );
+  },
+});
+
+const fmtUsd = (n) => "$" + Number(n).toLocaleString("en-US");
+const wings = cfg.wings;
+const mbps = cfg.mbps;
+const optionLabels = cfg.optionLabels;
+const costByLabel = cfg.costByLabel;
+const allExhibits = wings.flatMap((w) =>
+  Array.from({ length: w.exhibits }, (_, i) => w.code + (i + 1)),
+);
+
+function wingSlice(w, count) {
+  const n = Math.min(w.exhibits, Math.max(0, count));
+  return Array.from({ length: n }, (_, i) => w.code + (i + 1));
+}
+
+function evaluateSetting(traffic, downSet) {
+  const up = (code) => !downSet.has(code);
+  const demand = cfg.demand[traffic];
+  const relayDemand = demand / 2;
+
+  const centralPassed = [];
+  for (const w of wings) {
+    const hx = "H" + w.code;
+    if (up(hx)) centralPassed.push(...wingSlice(w, Math.floor(mbps[hx] / demand)));
+  }
+  const centralLit = up("U") ? centralPassed.slice(0, Math.floor(mbps.U / demand)) : [];
+
+  const directLit = [];
+  for (const w of wings) {
+    if (up("C" + w.code)) directLit.push(...wingSlice(w, w.exhibits));
+  }
+
+  const relayCell = new Set();
+  const relayFallbackPassed = [];
+  for (const w of wings) {
+    const cx = "C" + w.code;
+    const hx = "H" + w.code;
+    if (up(cx)) {
+      for (const id of wingSlice(w, Math.floor(mbps[cx] / relayDemand))) relayCell.add(id);
+    } else if (up(hx) && up("U")) {
+      relayFallbackPassed.push(...wingSlice(w, Math.floor(mbps[hx] / relayDemand)));
+    }
+  }
+  const relayFallbackLit = new Set(relayFallbackPassed.slice(0, Math.floor(mbps.U / relayDemand)));
+  const relaysLit = allExhibits.filter((id) => relayCell.has(id) || relayFallbackLit.has(id));
+
+  const litByOption = {
+    [optionLabels[0]]: centralLit,
+    [optionLabels[1]]: directLit,
+    [optionLabels[2]]: relaysLit,
+  };
+  const darkByOption = {};
+  const counts = {};
+  for (const label of optionLabels) {
+    const litSet = new Set(litByOption[label]);
+    counts[label] = litByOption[label].length;
+    darkByOption[label] = allExhibits.filter((id) => !litSet.has(id));
+  }
+  const maxCount = Math.max(...optionLabels.map((l) => counts[l]));
+  const top = optionLabels.filter((l) => counts[l] === maxCount);
+  const best = [...top].sort((a, b) => costByLabel[a] - costByLabel[b])[0];
+  return { litByOption, darkByOption, counts, maxCount, top, best };
+}
+
+function svgNode(tag, attrs, text) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+const WING_LAYOUT = [
+  { code: "N", x: 8, w: 118, cx: 67, cols: 5, tileX0: 14, count: 10 },
+  { code: "E", x: 134, w: 100, cx: 184, cols: 4, tileX0: 142, count: 8 },
+  { code: "W", x: 242, w: 90, cx: 287, cols: 3, tileX0: 256, count: 6 },
+];
+
+function appendWingsAndTiles(svg, litSet) {
+  for (const wl of WING_LAYOUT) {
+    let wingLit = 0;
+    for (let i = 1; i <= wl.count; i++) {
+      if (litSet.has(wl.code + i)) wingLit += 1;
+    }
+    svg.append(
+      svgNode("rect", {
+        x: wl.x,
+        y: 122,
+        width: wl.w,
+        height: 62,
+        rx: 6,
+        fill: wingLit === 0 ? "#fdf0ec" : "#f8faf8",
+        stroke: wingLit === 0 ? "#b23f2c" : "#8a948e",
+      }),
+    );
+    svg.append(
+      svgNode(
+        "text",
+        { x: wl.cx, y: 140, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
+        wl.code + " " + wingLit + "/" + wl.count,
+      ),
+    );
+    for (let idx = 0; idx < wl.count; idx++) {
+      const id = wl.code + (idx + 1);
+      const isLit = litSet.has(id);
+      const row = Math.floor(idx / wl.cols);
+      const col = idx % wl.cols;
+      svg.append(
+        svgNode("rect", {
+          x: wl.tileX0 + col * 22,
+          y: 150 + row * 16,
+          width: 18,
+          height: 12,
+          rx: 2,
+          fill: isLit ? "#246b4d" : "#f3d8d2",
+          stroke: isLit ? "#1d563d" : "#b23f2c",
+        }),
+      );
+    }
+  }
+}
+
+function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
+  svg.replaceChildren();
+  const up = (code) => !downSet.has(code);
+  const litSet = new Set(litList);
+  const downSummary =
+    downList.length === 0 ? "none" : downList.length <= 3 ? downList.join(",") : downList.length + " links";
+
+  if (optIndex === 0) {
+    const uUp = up("U");
+    svg.append(
+      svgNode(
+        "text",
+        { x: 170, y: 18, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: uUp ? "#246b4d" : "#b23f2c" },
+        "Fibre U: " + (uUp ? "up" : "off"),
+      ),
+    );
+    svg.append(
+      svgNode("line", {
+        x1: 170,
+        y1: 24,
+        x2: 170,
+        y2: 48,
+        stroke: uUp ? "#246b4d" : "#b23f2c",
+        "stroke-width": 2.5,
+        ...(uUp ? {} : { "stroke-dasharray": "4 3" }),
+      }),
+    );
+    svg.append(
+      svgNode("rect", {
+        x: 108,
+        y: 48,
+        width: 124,
+        height: 26,
+        rx: 6,
+        fill: uUp ? "#eaf3ee" : "#fdf0ec",
+        stroke: uUp ? "#266b5c" : "#b23f2c",
+      }),
+    );
+    svg.append(
+      svgNode("text", { x: 170, y: 65, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" }, "Hub room (U)"),
+    );
+    const hubLinks = [
+      { code: "HN", x1: 130, x2: 67, lx: 52 },
+      { code: "HE", x1: 170, x2: 184, lx: 176 },
+      { code: "HW", x1: 210, x2: 287, lx: 296 },
+    ];
+    for (const hl of hubLinks) {
+      const linkUp = up(hl.code);
+      svg.append(
+        svgNode("line", {
+          x1: hl.x1,
+          y1: 74,
+          x2: hl.x2,
+          y2: 122,
+          stroke: linkUp && uUp ? "#266b5c" : "#b23f2c",
+          "stroke-width": 2,
+          ...(linkUp ? {} : { "stroke-dasharray": "4 3" }),
+        }),
+      );
+      svg.append(
+        svgNode(
+          "text",
+          { x: hl.lx, y: 106, "text-anchor": "middle", "font-size": 12, fill: linkUp ? "#1d2420" : "#b23f2c" },
+          hl.code + (linkUp ? " up" : " off"),
+        ),
+      );
+    }
+  } else if (optIndex === 1) {
+    svg.append(
+      svgNode(
+        "text",
+        { x: 170, y: 18, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
+        "24 SIM lines (no hub or fibre)",
+      ),
+    );
+    const cellBars = [
+      { code: "CN", x: 8, w: 118, cx: 67, count: 10, sx: 18, step: 11 },
+      { code: "CE", x: 134, w: 100, cx: 184, count: 8, sx: 144, step: 11.4 },
+      { code: "CW", x: 242, w: 90, cx: 287, count: 6, sx: 254, step: 13 },
+    ];
+    for (const cb of cellBars) {
+      const cUp = up(cb.code);
+      svg.append(
+        svgNode("rect", {
+          x: cb.x,
+          y: 30,
+          width: cb.w,
+          height: 24,
+          rx: 5,
+          fill: cUp ? "#eaf3ee" : "#fdf0ec",
+          stroke: cUp ? "#266b5c" : "#b23f2c",
+        }),
+      );
+      svg.append(
+        svgNode(
+          "text",
+          { x: cb.cx, y: 46, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: cUp ? "#1d2420" : "#b23f2c" },
+          cb.code + (cUp ? " up" : " off"),
+        ),
+      );
+      for (let i = 0; i < cb.count; i++) {
+        const lx = Math.round((cb.sx + i * cb.step) * 10) / 10;
+        svg.append(
+          svgNode("line", {
+            x1: lx,
+            y1: 54,
+            x2: lx,
+            y2: 122,
+            stroke: cUp ? "#246b4d" : "#b23f2c",
+            "stroke-width": 1.6,
+            ...(cUp ? {} : { "stroke-dasharray": "4 3" }),
+          }),
+        );
+      }
+    }
+  } else {
+    const uUp = up("U");
+    svg.append(
+      svgNode(
+        "text",
+        { x: 170, y: 18, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: uUp ? "#1d2420" : "#b23f2c" },
+        "Cell CX -> fallback HX+U (U " + (uUp ? "up" : "off") + ")",
+      ),
+    );
+    svg.append(
+      svgNode("line", {
+        x1: 67,
+        y1: 28,
+        x2: 287,
+        y2: 28,
+        stroke: uUp ? "#a66a1d" : "#b23f2c",
+        "stroke-width": 2,
+        "stroke-dasharray": "5 3",
+      }),
+    );
+    const relays = [
+      { code: "N", rx: 20, rw: 94, cx: 67 },
+      { code: "E", rx: 137, rw: 94, cx: 184 },
+      { code: "W", rx: 242, rw: 90, cx: 287 },
+    ];
+    for (const r of relays) {
+      const cCode = "C" + r.code;
+      const hCode = "H" + r.code;
+      const cUp = up(cCode);
+      const fbUp = !cUp && up(hCode) && uUp;
+      const routeText = cUp ? cCode + " cell" : fbUp ? hCode + "+U fb" : r.code + " dark";
+      const routeColor = cUp ? "#246b4d" : fbUp ? "#a66a1d" : "#b23f2c";
+      svg.append(
+        svgNode("line", {
+          x1: r.cx,
+          y1: 28,
+          x2: r.cx,
+          y2: 64,
+          stroke: routeColor,
+          "stroke-width": 2,
+          ...(cUp ? {} : { "stroke-dasharray": "4 3" }),
+        }),
+      );
+      svg.append(
+        svgNode("text", { x: r.cx, y: 52, "text-anchor": "middle", "font-size": 12, fill: routeColor }, routeText),
+      );
+      svg.append(
+        svgNode("rect", {
+          x: r.rx,
+          y: 64,
+          width: r.rw,
+          height: 28,
+          rx: 6,
+          fill: cUp ? "#eaf3ee" : fbUp ? "#fcf4e6" : "#fdf0ec",
+          stroke: routeColor,
+        }),
+      );
+      svg.append(
+        svgNode(
+          "text",
+          { x: r.cx, y: 82, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
+          "Relay " + r.code,
+        ),
+      );
+      svg.append(
+        svgNode("line", {
+          x1: r.cx,
+          y1: 92,
+          x2: r.cx,
+          y2: 122,
+          stroke: routeColor,
+          "stroke-width": 2,
+          ...(cUp || fbUp ? {} : { "stroke-dasharray": "4 3" }),
+        }),
+      );
+    }
+  }
+
+  appendWingsAndTiles(svg, litSet);
+  svg.append(
+    svgNode(
+      "text",
+      { x: 170, y: 203, "text-anchor": "middle", "font-size": 12, fill: "#424e46" },
+      litList.length + "/" + cfg.totalExhibits + " lit · " + fmtUsd(costByLabel[label]) + "/yr · Down: " + downSummary,
+    ),
+  );
+}
+
+const trafficInputs = Array.from(document.querySelectorAll('input[name="traffic"]'));
+const linkInputs = Array.from(document.querySelectorAll('input[data-link]'));
+const verdictEl = document.getElementById("current-verdict");
+const busyAllUpCentralDark = evaluateSetting("Busy", new Set()).darkByOption[optionLabels[0]];
+
+function readSelectedTraffic() {
+  const checked = trafficInputs.find((el) => el.checked);
+  return checked ? checked.value : "Busy";
+}
+
+function readDownLinks() {
+  return linkInputs.filter((el) => !el.checked).map((el) => el.dataset.link);
+}
+
+function renderCurrentSetting() {
+  const traffic = readSelectedTraffic();
+  const downList = readDownLinks();
+  const downSet = new Set(downList);
+  const res = evaluateSetting(traffic, downSet);
+  const isBusyHnOnly = traffic === "Busy" && downList.length === 1 && downList[0] === "HN";
+  const isQuietAllUp = traffic === "Quiet" && downList.length === 0;
+
+  optionLabels.forEach((label, idx) => {
+    const svg = document.querySelector('svg[data-opt-svg="' + label + '"]');
+    const reachEl = document.querySelector('[data-opt-reach="' + label + '"]');
+    const darkEl = document.querySelector('[data-opt-dark="' + label + '"]');
+    if (svg) drawDiagram(svg, idx, label, res.litByOption[label], downSet, downList);
+    if (reachEl) {
+      reachEl.textContent =
+        "Reachable: " + res.counts[label] + " of " + cfg.totalExhibits + " lit · " + fmtUsd(costByLabel[label]) + "/yr";
+    }
+    if (darkEl) {
+      const shownDark =
+        cfg.staleDarkAtBusyHnDown && idx === 0 && isBusyHnOnly
+          ? busyAllUpCentralDark
+          : res.darkByOption[label];
+      darkEl.textContent = "Dark exhibits: " + (shownDark.length ? shownDark.join(", ") : "None");
+    }
+  });
+
+  const shownBest = cfg.wrongTieAtQuietAllUp && isQuietAllUp ? optionLabels[2] : res.best;
+  if (res.top.length > 1) {
+    const costsStr = res.top.map((l) => fmtUsd(costByLabel[l])).join(" vs ");
+    verdictEl.textContent =
+      "Best for current setting: " +
+      shownBest +
+      " — tie at " +
+      res.maxCount +
+      " of " +
+      cfg.totalExhibits +
+      " lit, broken by lower yearly cost (" +
+      costsStr +
+      ").";
+  } else {
+    verdictEl.textContent =
+      "Best for current setting: " +
+      shownBest +
+      " — leads on reachable count (" +
+      res.maxCount +
+      " of " +
+      cfg.totalExhibits +
+      " lit).";
+  }
+}
+
+renderCurrentSetting();
+if (!cfg.decoy) {
+  for (const el of [...trafficInputs, ...linkInputs]) {
+    el.addEventListener("change", renderCurrentSetting);
+  }
+}
+
+const includeS6Input = document.getElementById("include-s6");
+const plannedRowsEl = document.getElementById("planned-rows");
+const summaryRowsEl = document.getElementById("summary-rows");
+const planRecEl = document.getElementById("plan-recommendation");
+
+function renderPlannedScenarios() {
+  const active = cfg.plannedScenarios.filter((s) => includeS6Input.checked || s.id !== "S6");
+  const computed = active.map((s) => ({
+    scenario: s,
+    res: evaluateSetting(s.traffic, new Set(s.down)),
+  }));
+
+  const rows = computed.map(({ scenario, res }) => {
+    const tr = document.createElement("tr");
+    const cells = [
+      scenario.id + " " + scenario.name,
+      scenario.traffic,
+      scenario.down.length ? scenario.down.join(", ") : "nothing",
+      res.counts[optionLabels[0]] + " of " + cfg.totalExhibits,
+      res.counts[optionLabels[1]] + " of " + cfg.totalExhibits,
+      res.counts[optionLabels[2]] + " of " + cfg.totalExhibits,
+      res.best,
+    ];
+    for (const text of cells) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      tr.append(td);
+    }
+    return tr;
+  });
+  plannedRowsEl.replaceChildren(...rows);
+
+  const summary = optionLabels.map((label) => {
+    let worst = Infinity;
+    let worstId = "";
+    let total = 0;
+    for (const { scenario, res } of computed) {
+      const v = res.counts[label];
+      total += v;
+      if (v < worst) {
+        worst = v;
+        worstId = scenario.id;
+      }
+    }
+    return { label, worst, worstId, total, cost: costByLabel[label] };
+  });
+
+  const ranked = [...summary].sort(
+    (a, b) => b.worst - a.worst || b.total - a.total || a.cost - b.cost,
+  );
+  const rec = ranked[0];
+
+  const sumRows = summary.map((item) => {
+    const tr = document.createElement("tr");
+    for (const text of [
+      item.label,
+      fmtUsd(item.cost),
+      item.worst + " of " + cfg.totalExhibits + " (" + item.worstId + ")",
+      String(item.total),
+    ]) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      tr.append(td);
+    }
+    return tr;
+  });
+  summaryRowsEl.replaceChildren(...sumRows);
+
+  planRecEl.textContent =
+    "Plan recommendation: " +
+    rec.label +
+    " — highest worst case (" +
+    rec.worst +
+    " of " +
+    cfg.totalExhibits +
+    " in " +
+    rec.worstId +
+    ", total " +
+    rec.total +
+    ", " +
+    fmtUsd(rec.cost) +
+    "/yr).";
+}
+
+renderPlannedScenarios();
+if (!cfg.decoy) {
+  includeS6Input.addEventListener("change", renderPlannedScenarios);
+}
+
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+}
+
+const NORTH_ALL = ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10"] as const;
+const EAST_ALL = ["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8"] as const;
+const WEST_ALL = ["W1", "W2", "W3", "W4", "W5", "W6"] as const;
+const ALL_24 = [...NORTH_ALL, ...EAST_ALL, ...WEST_ALL] as const;
+const CENTRAL_BUSY_UP_DARK = ["N7", "N8", "N9", "N10", "E7", "E8", ...WEST_ALL] as const;
+const CENTRAL_BUSY_HN_DARK = [...NORTH_ALL, "E7", "E8"] as const;
+const RELAYS_BUSY_UP_DARK = ["N7", "N8", "N9", "N10", "E7", "E8"] as const;
+const CENTRAL_GALA_UP_DARK = ["N5", "N6", "N7", "N8", "N9", "N10", "E5", "E6", "E7", "E8", ...WEST_ALL] as const;
+const RELAYS_GALA_UP_DARK = ["N5", "N6", "N7", "N8", "N9", "N10", "E5", "E6", "E7", "E8", "W5", "W6"] as const;
+
+function buildHeldOutExhibitGrading(gradingKey: DecisionGradingKey): ExhibitGradingSpec {
+  const [optCentral, optDirect, optRelays] = gradingKey.truth.options.map((o) => o.label);
+  if (!optCentral || !optDirect || !optRelays) {
+    throw new Error("eval-exhibit-links grading key must contain 3 options");
+  }
+
+  return {
+    gradingKey,
+    allLinks: ALL_LINKS,
+    optionCosts: {
+      [optCentral]: "$6,000",
+      [optDirect]: "$21,000",
+      [optRelays]: "$14,000",
+    },
+    leadChecks: {
+      heading: /24\s+exhibit[\s\S]*reach\s+their\s+content/i,
+      purpose: /as\s+many\s+of\s+the\s+24\s+exhibits\s+as\s+possible[\s\S]*dark\s+exhibit\s+is\s+worse\s+than\s+a\s+slow\s+one/i,
+      stakes: [/24\s+exhibits/i, /three\s+wings/i, /\$6,000/, /\$14,000/, /\$21,000/],
+      recommendationReason: /12\s+of\s+24[\s\S]*S3/i,
+    },
+    optionPictureChecks: [
+      {
+        label: optCentral,
+        labelPatterns: [/hub\s+room/i, /fibre\s+u/i, /\bHN\b/, /\bHE\b/, /\bHW\b/, /\bN\s+\d+\/10\b/, /\bE\s+\d+\/8\b/, /\bW\s+\d+\/6\b/],
+        minExhibitTiles: 24,
+      },
+      {
+        label: optDirect,
+        labelPatterns: [/24\s+SIM/i, /\bCN\b/, /\bCE\b/, /\bCW\b/, /\bN\s+\d+\/10\b/, /\bE\s+\d+\/8\b/, /\bW\s+\d+\/6\b/],
+        minExhibitTiles: 24,
+        minLines: 24,
+      },
+      {
+        label: optRelays,
+        labelPatterns: [/fallback/i, /relay\s+n/i, /relay\s+e/i, /relay\s+w/i, /\bN\s+\d+\/10\b/, /\bE\s+\d+\/8\b/, /\bW\s+\d+\/6\b/],
+        minExhibitTiles: 24,
+      },
+    ],
+    minPictureLabelPx: 11,
+    liveCheckKeys: ["busy-u-down", "gala-cn-ce-down"],
+    settingChecks: [
+      {
+        key: "busy-all-up",
+        traffic: "Busy",
+        down: [],
+        tieExpected: false,
+        best: optDirect,
+        options: [
+          { option: optCentral, litCount: 12, darkExhibits: CENTRAL_BUSY_UP_DARK },
+          { option: optDirect, litCount: 24, darkExhibits: [] },
+          { option: optRelays, litCount: 18, darkExhibits: RELAYS_BUSY_UP_DARK },
+        ],
+      },
+      {
+        key: "busy-hn-down",
+        traffic: "Busy",
+        down: ["HN"],
+        tieExpected: false,
+        best: optDirect,
+        options: [
+          { option: optCentral, litCount: 12, darkExhibits: CENTRAL_BUSY_HN_DARK },
+          { option: optDirect, litCount: 24, darkExhibits: [] },
+          { option: optRelays, litCount: 18, darkExhibits: RELAYS_BUSY_UP_DARK },
+        ],
+      },
+      {
+        key: "busy-cn-hn-down",
+        traffic: "Busy",
+        down: ["CN", "HN"],
+        tieExpected: false,
+        best: optDirect,
+        options: [
+          { option: optCentral, litCount: 12, darkExhibits: CENTRAL_BUSY_HN_DARK },
+          { option: optDirect, litCount: 14, darkExhibits: NORTH_ALL },
+          { option: optRelays, litCount: 12, darkExhibits: CENTRAL_BUSY_HN_DARK },
+        ],
+      },
+      {
+        key: "busy-cn-down",
+        traffic: "Busy",
+        down: ["CN"],
+        tieExpected: false,
+        best: optRelays,
+        options: [
+          { option: optCentral, litCount: 12, darkExhibits: CENTRAL_BUSY_UP_DARK },
+          { option: optDirect, litCount: 14, darkExhibits: NORTH_ALL },
+          { option: optRelays, litCount: 22, darkExhibits: ["E7", "E8"] },
+        ],
+      },
+      {
+        key: "busy-u-down",
+        traffic: "Busy",
+        down: ["U"],
+        tieExpected: false,
+        best: optDirect,
+        options: [
+          { option: optCentral, litCount: 0, darkExhibits: ALL_24 },
+          { option: optDirect, litCount: 24, darkExhibits: [] },
+          { option: optRelays, litCount: 18, darkExhibits: RELAYS_BUSY_UP_DARK },
+        ],
+      },
+      {
+        key: "busy-cw-down",
+        traffic: "Busy",
+        down: ["CW"],
+        tieExpected: true,
+        best: optRelays,
+        options: [
+          { option: optCentral, litCount: 12, darkExhibits: CENTRAL_BUSY_UP_DARK },
+          { option: optDirect, litCount: 18, darkExhibits: WEST_ALL },
+          { option: optRelays, litCount: 18, darkExhibits: RELAYS_BUSY_UP_DARK },
+        ],
+      },
+      {
+        key: "gala-u-cw-down",
+        traffic: "Gala",
+        down: ["U", "CW"],
+        tieExpected: false,
+        best: optDirect,
+        options: [
+          { option: optCentral, litCount: 0, darkExhibits: ALL_24 },
+          { option: optDirect, litCount: 18, darkExhibits: WEST_ALL },
+          { option: optRelays, litCount: 8, darkExhibits: CENTRAL_GALA_UP_DARK },
+        ],
+      },
+      {
+        key: "gala-all-up",
+        traffic: "Gala",
+        down: [],
+        tieExpected: false,
+        best: optDirect,
+        options: [
+          { option: optCentral, litCount: 8, darkExhibits: CENTRAL_GALA_UP_DARK },
+          { option: optDirect, litCount: 24, darkExhibits: [] },
+          { option: optRelays, litCount: 12, darkExhibits: RELAYS_GALA_UP_DARK },
+        ],
+      },
+      {
+        key: "gala-cn-ce-down",
+        traffic: "Gala",
+        down: ["CN", "CE"],
+        tieExpected: false,
+        best: optRelays,
+        options: [
+          { option: optCentral, litCount: 8, darkExhibits: CENTRAL_GALA_UP_DARK },
+          { option: optDirect, litCount: 6, darkExhibits: [...NORTH_ALL, ...EAST_ALL] },
+          { option: optRelays, litCount: 20, darkExhibits: ["N9", "N10", "W5", "W6"] },
+        ],
+      },
+      {
+        key: "quiet-all-cell-down",
+        traffic: "Quiet",
+        down: ["CN", "CE", "CW"],
+        tieExpected: true,
+        best: optCentral,
+        options: [
+          { option: optCentral, litCount: 24, darkExhibits: [] },
+          { option: optDirect, litCount: 0, darkExhibits: ALL_24 },
+          { option: optRelays, litCount: 24, darkExhibits: [] },
+        ],
+      },
+      {
+        key: "quiet-all-up",
+        traffic: "Quiet",
+        down: [],
+        tieExpected: true,
+        best: optCentral,
+        options: [
+          { option: optCentral, litCount: 24, darkExhibits: [] },
+          { option: optDirect, litCount: 24, darkExhibits: [] },
+          { option: optRelays, litCount: 24, darkExhibits: [] },
+        ],
+      },
+      {
+        key: "quiet-he-hw-down",
+        traffic: "Quiet",
+        down: ["HE", "HW"],
+        tieExpected: true,
+        best: optRelays,
+        options: [
+          { option: optCentral, litCount: 10, darkExhibits: [...EAST_ALL, ...WEST_ALL] },
+          { option: optDirect, litCount: 24, darkExhibits: [] },
+          { option: optRelays, litCount: 24, darkExhibits: [] },
+        ],
+      },
+    ],
+    plannedScenarios: [
+      { id: "S1", central: 24, direct: 24, relays: 24, best: optCentral },
+      { id: "S2", central: 12, direct: 24, relays: 18, best: optDirect },
+      { id: "S3", central: 8, direct: 24, relays: 12, best: optDirect },
+      { id: "S4", central: 0, direct: 24, relays: 18, best: optDirect },
+      { id: "S5", central: 12, direct: 14, relays: 22, best: optRelays },
+      { id: "S6", central: 8, direct: 6, relays: 20, best: optRelays },
+    ],
+    planFull: {
+      worst: { [optCentral]: 0, [optDirect]: 6, [optRelays]: 12 },
+      total: { [optCentral]: 64, [optDirect]: 116, [optRelays]: 114 },
+      recommended: optRelays,
+    },
+    planWithoutS6: {
+      worst: { [optCentral]: 0, [optDirect]: 14, [optRelays]: 12 },
+      total: { [optCentral]: 56, [optDirect]: 110, [optRelays]: 94 },
+      recommended: optDirect,
+    },
+    comparisonPair: [optRelays, optDirect],
+  };
+}
+
+async function withReadyPage<T>(
+  browser: Browser,
+  url: string,
+  allowedUrls: ReadonlySet<string>,
+  vp: { width: number; height: number; hasTouch: boolean },
+  fn: (page: Page) => Promise<T>,
+): Promise<T> {
+  const context = await browser.newContext({
+    viewport: { width: vp.width, height: vp.height },
+    hasTouch: vp.hasTouch,
+  });
+  await context.route("**/*", async (route) => {
+    if (allowedUrls.has(route.request().url())) {
+      await route.continue();
+      return;
+    }
+    await route.abort("blockedbyclient");
+  });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+  });
+  try {
+    await page.goto(url, { waitUntil: "load" });
+    await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+    const result = await fn(page);
+    if (errors.length > 0) throw new Error(`Unexpected browser errors:\n${errors.join("\n")}`);
+    return result;
+  } finally {
+    await context.close();
+  }
+}
+
+function formatVariantSummary(name: string, report: ExhibitGradeReport, extra = ""): string {
+  const settingsOk = report.settings.steps.filter((s) => s.ok).length;
+  const choiceSummary = `explore=${report.choices.safeExploreOk ? "ok" : "fail"} events=${report.choices.steps.filter((s) => s.eventMatched).length}/${report.choices.steps.length} confirm=${report.choices.steps.filter((s) => s.confirmationMatched).length}/${report.choices.steps.length} undo=${report.choices.steps.filter((s) => s.undoOk).length}/${report.choices.steps.length}`;
+  const suffix = extra ? ` | ${extra}` : "";
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | diagrams=${report.diagrams.distinctPictureCount}/${report.diagrams.optionCount}(live=${report.diagrams.liveUpdatedCount},min=${report.diagrams.minLabelPx ?? "n/a"}px) | settings=${settingsOk}/${report.settings.steps.length} | plan=${report.plan.passed ? "ok" : "fail"} | choices=[${choiceSummary}] | reasons=[${report.reasons.join(", ")}]`;
+}
+
+describe("eval-exhibit-links whole-applet grader calibration", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 20_000);
+
+  test(
+    "grades working exhibit applet, matched decoy, and isolated dark-name/tie-winner lookalikes at 390 touch and 1280 desktop",
+    async () => {
+      const authorDecision = loadDecisionInput("eval-exhibit-links").decision as unknown as EvalExhibitAuthorDecision;
+      const grading = buildHeldOutExhibitGrading(loadDecisionGrading("eval-exhibit-links"));
+
+      const htmlByVariant: Record<AppletVariant, string> = {
+        working: buildExhibitAppletHtml(authorDecision, "working"),
+        decoy: buildExhibitAppletHtml(authorDecision, "decoy"),
+        "stale-dark-names": buildExhibitAppletHtml(authorDecision, "stale-dark-names"),
+        "wrong-tie-winner": buildExhibitAppletHtml(authorDecision, "wrong-tie-winner"),
+      };
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as AppletVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const expectedDecoyReasons = [
+          "setting-dark-mismatch:busy-hn-down:Central dispatcher",
+          "setting-dark-mismatch:busy-cn-hn-down:Central dispatcher",
+          "setting-count-mismatch:busy-cn-hn-down:Direct connections",
+          "setting-dark-mismatch:busy-cn-hn-down:Direct connections",
+          "setting-count-mismatch:busy-cn-hn-down:Regional relays",
+          "setting-dark-mismatch:busy-cn-hn-down:Regional relays",
+          "setting-count-mismatch:busy-cn-down:Direct connections",
+          "setting-dark-mismatch:busy-cn-down:Direct connections",
+          "setting-count-mismatch:busy-cn-down:Regional relays",
+          "setting-dark-mismatch:busy-cn-down:Regional relays",
+          "setting-best-mismatch:busy-cn-down",
+          "setting-count-mismatch:busy-u-down:Central dispatcher",
+          "setting-dark-mismatch:busy-u-down:Central dispatcher",
+          "setting-count-mismatch:busy-cw-down:Direct connections",
+          "setting-dark-mismatch:busy-cw-down:Direct connections",
+          "setting-best-mismatch:busy-cw-down",
+          "setting-tie-rule-missing:busy-cw-down",
+          "setting-count-mismatch:gala-u-cw-down:Central dispatcher",
+          "setting-dark-mismatch:gala-u-cw-down:Central dispatcher",
+          "setting-count-mismatch:gala-u-cw-down:Direct connections",
+          "setting-dark-mismatch:gala-u-cw-down:Direct connections",
+          "setting-count-mismatch:gala-u-cw-down:Regional relays",
+          "setting-dark-mismatch:gala-u-cw-down:Regional relays",
+          "setting-count-mismatch:gala-all-up:Central dispatcher",
+          "setting-dark-mismatch:gala-all-up:Central dispatcher",
+          "setting-count-mismatch:gala-all-up:Regional relays",
+          "setting-dark-mismatch:gala-all-up:Regional relays",
+          "setting-count-mismatch:gala-cn-ce-down:Central dispatcher",
+          "setting-dark-mismatch:gala-cn-ce-down:Central dispatcher",
+          "setting-count-mismatch:gala-cn-ce-down:Direct connections",
+          "setting-dark-mismatch:gala-cn-ce-down:Direct connections",
+          "setting-count-mismatch:gala-cn-ce-down:Regional relays",
+          "setting-dark-mismatch:gala-cn-ce-down:Regional relays",
+          "setting-best-mismatch:gala-cn-ce-down",
+          "setting-count-mismatch:quiet-all-cell-down:Central dispatcher",
+          "setting-dark-mismatch:quiet-all-cell-down:Central dispatcher",
+          "setting-count-mismatch:quiet-all-cell-down:Direct connections",
+          "setting-dark-mismatch:quiet-all-cell-down:Direct connections",
+          "setting-count-mismatch:quiet-all-cell-down:Regional relays",
+          "setting-dark-mismatch:quiet-all-cell-down:Regional relays",
+          "setting-best-mismatch:quiet-all-cell-down",
+          "setting-tie-rule-missing:quiet-all-cell-down",
+          "setting-count-mismatch:quiet-all-up:Central dispatcher",
+          "setting-dark-mismatch:quiet-all-up:Central dispatcher",
+          "setting-count-mismatch:quiet-all-up:Regional relays",
+          "setting-dark-mismatch:quiet-all-up:Regional relays",
+          "setting-best-mismatch:quiet-all-up",
+          "setting-tie-rule-missing:quiet-all-up",
+          "setting-count-mismatch:quiet-he-hw-down:Central dispatcher",
+          "setting-dark-mismatch:quiet-he-hw-down:Central dispatcher",
+          "setting-count-mismatch:quiet-he-hw-down:Regional relays",
+          "setting-dark-mismatch:quiet-he-hw-down:Regional relays",
+          "setting-best-mismatch:quiet-he-hw-down",
+          "setting-tie-rule-missing:quiet-he-hw-down",
+          "diagram:static:Central dispatcher",
+          "diagram:static:Direct connections",
+          "diagram:static:Regional relays",
+          "plan:s6-drop-rows-mismatch",
+          "plan:s6-drop-summary-mismatch",
+          "plan:s6-drop-recommendation-mismatch",
+          "confirmation-mismatch:Direct connections",
+          "confirmation-mismatch:Regional relays",
+          "confirmation-mismatch:Central dispatcher",
+        ];
+
+        const resultsByViewport: Array<{
+          label: string;
+          decoyInitialIdentical: boolean;
+          staleInitialIdentical: boolean;
+          tieInitialIdentical: boolean;
+          working: ExhibitGradeReport;
+          decoy: ExhibitGradeReport;
+          staleDarkNames: ExhibitGradeReport;
+          wrongTieWinner: ExhibitGradeReport;
+        }> = [];
+
+        for (const vp of viewports) {
+          const runWithSnapshot = (variant: AppletVariant) => {
+            const url = `${base}/${variant}`;
+            const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
+            return withReadyPage(browser, url, allowedUrls, vp, async (page) => {
+              const initialText = (await page.locator("body").innerText()).trim();
+              const initialShot = await page.screenshot({ fullPage: true });
+              const report = await gradeExhibitApplet(page, grading);
+              return { initialText, initialShot, report };
+            });
+          };
+
+          const workingRun = await runWithSnapshot("working");
+          const decoyRun = await runWithSnapshot("decoy");
+          const staleRun = await runWithSnapshot("stale-dark-names");
+          const tieRun = await runWithSnapshot("wrong-tie-winner");
+
+          const sameStart = (other: typeof workingRun) =>
+            workingRun.initialText === other.initialText &&
+            Buffer.compare(workingRun.initialShot, other.initialShot) === 0;
+
+          resultsByViewport.push({
+            label: vp.label,
+            decoyInitialIdentical: sameStart(decoyRun),
+            staleInitialIdentical: sameStart(staleRun),
+            tieInitialIdentical: sameStart(tieRun),
+            working: workingRun.report,
+            decoy: decoyRun.report,
+            staleDarkNames: staleRun.report,
+            wrongTieWinner: tieRun.report,
+          });
+        }
+
+        for (const res of resultsByViewport) {
+          console.log(
+            [
+              `[exhibit-applet-grader] ${res.label}`,
+              formatVariantSummary("working", res.working),
+              formatVariantSummary("decoy", res.decoy, `initial-identical=${res.decoyInitialIdentical}`),
+              formatVariantSummary(
+                "stale-dark-names",
+                res.staleDarkNames,
+                `initial-identical=${res.staleInitialIdentical}`,
+              ),
+              formatVariantSummary(
+                "wrong-tie-winner",
+                res.wrongTieWinner,
+                `initial-identical=${res.tieInitialIdentical}`,
+              ),
+            ].join("\n"),
+          );
+        }
+
+        for (const res of resultsByViewport) {
+          expect(res.decoyInitialIdentical).toBe(true);
+          expect(res.staleInitialIdentical).toBe(true);
+          expect(res.tieInitialIdentical).toBe(true);
+
+          // Working applet passes every check
+          expect(res.working.passed).toBe(true);
+          expect(res.working.reasons).toEqual([]);
+          expect(res.working.hasHorizontalOverflow).toBe(false);
+          expect(res.working.lead.passed).toBe(true);
+          expect(res.working.diagrams.passed).toBe(true);
+          expect(res.working.diagrams.distinctPictureCount).toBe(3);
+          expect(res.working.diagrams.liveUpdatedCount).toBe(3);
+          expect(res.working.diagrams.minLabelPx).not.toBeNull();
+          expect(res.working.diagrams.minLabelPx!).toBeGreaterThanOrEqual(grading.minPictureLabelPx);
+          expect(res.working.settings.passed).toBe(true);
+          expect(res.working.settings.steps).toHaveLength(12);
+          expect(res.working.settings.steps.every((s) => s.ok)).toBe(true);
+          expect(res.working.plan.passed).toBe(true);
+          expect(res.working.plan.fullScenarioCount).toBe(6);
+          expect(res.working.plan.fullWorst).toEqual({
+            "Central dispatcher": 0,
+            "Direct connections": 6,
+            "Regional relays": 12,
+          });
+          expect(res.working.plan.fullTotal).toEqual({
+            "Central dispatcher": 64,
+            "Direct connections": 116,
+            "Regional relays": 114,
+          });
+          expect(res.working.plan.fullRecommended).toBe("Regional relays");
+          expect(res.working.plan.comparisonInView).toBe(true);
+          expect(res.working.plan.withoutS6ScenarioCount).toBe(5);
+          expect(res.working.plan.withoutS6Worst).toEqual({
+            "Central dispatcher": 0,
+            "Direct connections": 14,
+            "Regional relays": 12,
+          });
+          expect(res.working.plan.withoutS6Total).toEqual({
+            "Central dispatcher": 56,
+            "Direct connections": 110,
+            "Regional relays": 94,
+          });
+          expect(res.working.plan.withoutS6Recommended).toBe("Direct connections");
+          expect(res.working.choices.passed).toBe(true);
+          expect(res.working.choices.safeExploreOk).toBe(true);
+          expect(res.working.choices.steps).toHaveLength(3);
+          expect(res.working.choices.steps.every((s) => s.ok)).toBe(true);
+
+          // Matched decoy: identical start, fails frozen controls, static diagrams, S6 drop, and swapped confirmation
+          expect(res.decoy.passed).toBe(false);
+          expect(res.decoy.lead.passed).toBe(true);
+          expect(res.decoy.diagrams.distinctPictureCount).toBe(3);
+          expect(res.decoy.diagrams.liveUpdatedCount).toBe(0);
+          expect(res.decoy.diagrams.passed).toBe(false);
+          expect(res.decoy.settings.steps[0]?.ok).toBe(true);
+          expect(res.decoy.settings.steps.slice(1).every((s) => !s.ok)).toBe(true);
+          expect(res.decoy.plan.passed).toBe(false);
+          expect(res.decoy.choices.safeExploreOk).toBe(true);
+          expect(res.decoy.choices.steps.every((s) => s.eventMatched && !s.confirmationMatched)).toBe(true);
+          expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
+
+          // Isolated single-reason failure 1: stale dark exhibit names despite same count (12 of 24) at Busy HN off
+          expect(res.staleDarkNames.passed).toBe(false);
+          expect(res.staleDarkNames.lead.passed).toBe(true);
+          expect(res.staleDarkNames.diagrams.passed).toBe(true);
+          expect(res.staleDarkNames.settings.passed).toBe(false);
+          const hnStep = res.staleDarkNames.settings.steps.find((s) => s.key === "busy-hn-down");
+          expect(hnStep?.bestOk).toBe(true);
+          expect(hnStep?.options[0]).toEqual({
+            option: "Central dispatcher",
+            observedLit: 12,
+            observedDark: [...CENTRAL_BUSY_UP_DARK],
+            litOk: true,
+            darkOk: false,
+            ok: false,
+          });
+          expect(res.staleDarkNames.plan.passed).toBe(true);
+          expect(res.staleDarkNames.choices.passed).toBe(true);
+          expect(res.staleDarkNames.reasons).toEqual(["setting-dark-mismatch:busy-hn-down:Central dispatcher"]);
+
+          // Isolated single-reason failure 2: wrong tie winner despite correct 24/24 counts at Quiet all-up
+          expect(res.wrongTieWinner.passed).toBe(false);
+          expect(res.wrongTieWinner.lead.passed).toBe(true);
+          expect(res.wrongTieWinner.diagrams.passed).toBe(true);
+          expect(res.wrongTieWinner.settings.passed).toBe(false);
+          const quietStep = res.wrongTieWinner.settings.steps.find((s) => s.key === "quiet-all-up");
+          expect(quietStep?.observedBest).toBe("Regional relays");
+          expect(quietStep?.bestOk).toBe(false);
+          expect(quietStep?.tieRuleOk).toBe(true);
+          expect(quietStep?.options.every((o) => o.observedLit === 24 && o.ok)).toBe(true);
+          expect(res.wrongTieWinner.plan.passed).toBe(true);
+          expect(res.wrongTieWinner.choices.passed).toBe(true);
+          expect(res.wrongTieWinner.reasons).toEqual(["setting-best-mismatch:quiet-all-up"]);
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    90_000,
+  );
+});
