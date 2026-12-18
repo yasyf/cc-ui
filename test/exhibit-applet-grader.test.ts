@@ -13,7 +13,16 @@ import {
   type TrafficLevel,
 } from "./exhibit-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "stale-dark-names" | "wrong-tie-winner";
+type AppletVariant =
+  | "working"
+  | "decoy"
+  | "stale-dark-names"
+  | "wrong-tie-winner"
+  | "duplicate-geometry"
+  | "hidden-dark-names"
+  | "generic-tie-cost"
+  | "pointer-only-toggles"
+  | "undo-no-chooser-return";
 type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
 type WingCode = "N" | "E" | "W";
 
@@ -157,6 +166,11 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
     decoy: variant === "decoy",
     staleDarkAtBusyHnDown: variant === "stale-dark-names",
     wrongTieAtQuietAllUp: variant === "wrong-tie-winner",
+    duplicateCentralRelayGeometry: variant === "duplicate-geometry",
+    hideDarkAtBusyCnDown: variant === "hidden-dark-names",
+    genericTieCostAtQuietAllUp: variant === "generic-tie-cost",
+    pointerOnlyLinkToggles: variant === "pointer-only-toggles",
+    brokenUndoChooserOnCentral: variant === "undo-no-chooser-return",
   }).replace(/</g, "\\u003c");
 
   return `<!doctype html>
@@ -184,6 +198,7 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
   .option-card svg { display: block; width: 100%; max-width: min(100%, 540px); height: auto; border: 1px solid #eef2ee; border-radius: 8px; background: #fbfcfb; }
   .option-meta { font-weight: 600; font-size: 13px; }
   .option-dark { font-size: 12.5px; color: #424e46; overflow-wrap: anywhere; }
+  .option-dark.hidden-dark { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; pointer-events: none; }
   #pick-host .cc-ap-bar-slot { position: static; }
   .table-wrap { min-width: 0; width: 100%; max-width: 100%; overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -258,7 +273,11 @@ const handle = mountAnswerPick(pickHost, {
     handle.setRecordState({ status: "recorded", id: shown.id, label: shown.label });
   },
   onUndo(recorded) {
-    handle.setRecordState({ status: "idle" });
+    if (cfg.brokenUndoChooserOnCentral && recorded.label === cfg.optionLabels[0]) {
+      pickHost.querySelector('[role="status"]')?.remove();
+    } else {
+      handle.setRecordState({ status: "idle" });
+    }
     pickHost.dispatchEvent(
       new CustomEvent("cc-undo", {
         bubbles: true,
@@ -345,7 +364,7 @@ const WING_LAYOUT = [
   { code: "W", x: 242, w: 90, cx: 287, cols: 3, tileX0: 256, count: 6 },
 ];
 
-function appendWingsAndTiles(svg, litSet, wingY) {
+function appendWingsAndTiles(svg, litSet, wingY, optIndex) {
   for (const wl of WING_LAYOUT) {
     let wingLit = 0;
     for (let i = 1; i <= wl.count; i++) {
@@ -353,6 +372,7 @@ function appendWingsAndTiles(svg, litSet, wingY) {
     }
     svg.append(
       svgNode("rect", {
+        ...(cfg.duplicateCentralRelayGeometry ? { id: "diag-" + optIndex + "-wing-" + wl.code } : {}),
         x: wl.x,
         y: wingY,
         width: wl.w,
@@ -376,6 +396,7 @@ function appendWingsAndTiles(svg, litSet, wingY) {
       const col = idx % wl.cols;
       svg.append(
         svgNode("rect", {
+          ...(cfg.duplicateCentralRelayGeometry ? { id: "diag-" + optIndex + "-tile-" + id } : {}),
           x: wl.tileX0 + col * 22,
           y: wingY + 28 + row * 16,
           width: 18,
@@ -398,7 +419,7 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
   let wingY = 126;
   let footerY = 207;
 
-  if (optIndex === 0) {
+  if (optIndex === 0 && !cfg.duplicateCentralRelayGeometry) {
     svg.setAttribute("viewBox", "0 0 340 216");
     const uUp = up("U");
     svg.append(
@@ -513,6 +534,9 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
     wingY = 202;
     footerY = 304;
     const uUp = up("U");
+    const isCentralShared = optIndex === 0 && cfg.duplicateCentralRelayGeometry;
+    const idAttr = (suffix) =>
+      cfg.duplicateCentralRelayGeometry ? { id: "diag-" + optIndex + "-" + suffix } : {};
     const relays = [
       {
         code: "N",
@@ -553,13 +577,35 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       const cUp = up(cCode);
       const hUp = up(hCode);
       const fbActive = !cUp && hUp && uUp;
-      const cellState = cUp ? "active" : "unavailable";
-      const hubState = fbActive ? "active" : hUp && uUp ? "standby" : "unavailable";
+      const cellState = isCentralShared
+        ? hUp && uUp
+          ? "active"
+          : "unavailable"
+        : cUp
+          ? "active"
+          : "unavailable";
+      const hubState = isCentralShared
+        ? hUp && uUp
+          ? "active"
+          : "unavailable"
+        : fbActive
+          ? "active"
+          : hUp && uUp
+            ? "standby"
+            : "unavailable";
       return { ...r, cCode, hCode, cUp, hUp, fbActive, cellState, hubState };
     });
 
     const anyFbActive = relays.some((r) => r.fbActive);
-    const uState = !uUp ? "unavailable" : anyFbActive ? "active" : "standby";
+    const uState = isCentralShared
+      ? uUp
+        ? "active"
+        : "unavailable"
+      : !uUp
+        ? "unavailable"
+        : anyFbActive
+          ? "active"
+          : "standby";
     const routeStyle = (state, kind) => {
       if (state === "active") {
         return {
@@ -581,17 +627,28 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       };
     };
 
-    const uStyle = routeStyle(uState, "fallback");
-    const uTextFill = uState === "active" ? "#8f5610" : uState === "standby" ? "#424e46" : "#b23f2c";
+    const uStyle = routeStyle(uState, isCentralShared ? "cell" : "fallback");
+    const uTextFill = isCentralShared
+      ? uUp
+        ? "#246b4d"
+        : "#b23f2c"
+      : uState === "active"
+        ? "#8f5610"
+        : uState === "standby"
+          ? "#424e46"
+          : "#b23f2c";
     svg.append(
       svgNode(
         "text",
         { x: 170, y: 15, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: uTextFill },
-        "Fallback Fibre U: " + (uState === "active" ? "active" : uState === "standby" ? "standby" : "off"),
+        isCentralShared
+          ? "Fibre U: " + (uUp ? "up" : "off")
+          : "Fallback Fibre U: " + (uState === "active" ? "active" : uState === "standby" ? "standby" : "off"),
       ),
     );
     svg.append(
       svgNode("line", {
+        ...idAttr("u"),
         x1: 170,
         y1: 24,
         x2: 170,
@@ -603,6 +660,7 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
     );
     svg.append(
       svgNode("rect", {
+        ...idAttr("hub"),
         x: 114,
         y: 46,
         width: 112,
@@ -610,7 +668,15 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
         rx: 6,
         "data-node": "hub",
         "data-state": uState,
-        fill: uState === "active" ? "#fcf4e6" : uState === "standby" ? "#f2f5f3" : "#fdf0ec",
+        fill: isCentralShared
+          ? uUp
+            ? "#eaf3ee"
+            : "#fdf0ec"
+          : uState === "active"
+            ? "#fcf4e6"
+            : uState === "standby"
+              ? "#f2f5f3"
+              : "#fdf0ec",
         stroke: uStyle.stroke,
       }),
     );
@@ -618,20 +684,53 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       svgNode(
         "text",
         { x: 170, y: 63, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
-        "Hub room",
+        isCentralShared ? "Hub room (U)" : "Hub room",
       ),
     );
 
     for (const r of relays) {
       const cellStyle = routeStyle(r.cellState, "cell");
-      const hubStyle = routeStyle(r.hubState, "fallback");
-      const relayColor = r.cUp ? "#246b4d" : r.fbActive ? "#a66a1d" : "#b23f2c";
-      const hLabelText = !r.hUp ? r.hCode + " off" : r.fbActive ? r.hCode + " fb" : r.hCode;
-      const hLabelFill =
-        r.hubState === "active" ? "#8f5610" : r.hubState === "standby" ? "#424e46" : "#b23f2c";
+      const hubStyle = routeStyle(r.hubState, isCentralShared ? "cell" : "fallback");
+      const relayColor = isCentralShared
+        ? r.hUp && uUp
+          ? "#266b5c"
+          : "#b23f2c"
+        : r.cUp
+          ? "#246b4d"
+          : r.fbActive
+            ? "#a66a1d"
+            : "#b23f2c";
+      const hLabelText = isCentralShared
+        ? r.hCode + (r.hUp ? " up" : " off")
+        : !r.hUp
+          ? r.hCode + " off"
+          : r.fbActive
+            ? r.hCode + " fb"
+            : r.hCode;
+      const hLabelFill = isCentralShared
+        ? r.hUp
+          ? "#1d2420"
+          : "#b23f2c"
+        : r.hubState === "active"
+          ? "#8f5610"
+          : r.hubState === "standby"
+            ? "#424e46"
+            : "#b23f2c";
+      const pillActive = isCentralShared ? r.hUp && uUp : r.cUp;
+      const boxFill = isCentralShared
+        ? r.hUp && uUp
+          ? "#eaf3ee"
+          : "#fdf0ec"
+        : r.cUp
+          ? "#eaf3ee"
+          : r.fbActive
+            ? "#fcf4e6"
+            : "#fdf0ec";
+      const botDashed = isCentralShared ? !(r.hUp && uUp) : !(r.cUp || r.fbActive);
 
       svg.append(
         svgNode("path", {
+          ...idAttr("hub-" + r.code),
           d: r.hubPath,
           fill: "none",
           "stroke-linejoin": "round",
@@ -648,7 +747,7 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
             y: 94,
             "text-anchor": "end",
             "font-size": 12,
-            ...(r.hubState === "active" ? { "font-weight": 600 } : {}),
+            ...(!isCentralShared && r.hubState === "active" ? { "font-weight": 600 } : {}),
             fill: hLabelFill,
           },
           hLabelText,
@@ -656,12 +755,13 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       );
       svg.append(
         svgNode("rect", {
+          ...idAttr("pill-" + r.code),
           x: r.pillX,
           y: 108,
           width: r.pillW,
           height: 24,
           rx: 5,
-          fill: r.cUp ? "#eaf3ee" : "#fdf0ec",
+          fill: pillActive ? "#eaf3ee" : "#fdf0ec",
           stroke: cellStyle.stroke,
         }),
       );
@@ -674,13 +774,14 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
             "text-anchor": "middle",
             "font-size": 12,
             "font-weight": 600,
-            fill: r.cUp ? "#1d2420" : "#b23f2c",
+            fill: pillActive ? "#1d2420" : "#b23f2c",
           },
-          r.cCode + (r.cUp ? " up" : " off"),
+          isCentralShared ? "Line " + r.code : r.cCode + (r.cUp ? " up" : " off"),
         ),
       );
       svg.append(
         svgNode("line", {
+          ...idAttr("cell-" + r.code),
           x1: r.cellX,
           y1: 132,
           x2: r.cellX,
@@ -692,12 +793,13 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       );
       svg.append(
         svgNode("rect", {
+          ...idAttr("box-" + r.code),
           x: r.rx,
           y: 156,
           width: r.rw,
           height: 26,
           rx: 6,
-          fill: r.cUp ? "#eaf3ee" : r.fbActive ? "#fcf4e6" : "#fdf0ec",
+          fill: boxFill,
           stroke: relayColor,
         }),
       );
@@ -705,31 +807,33 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
         svgNode(
           "text",
           { x: r.cx, y: 173, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
-          "Relay " + r.code,
+          (isCentralShared ? "Hub " : "Relay ") + r.code,
         ),
       );
       svg.append(
         svgNode("line", {
+          ...idAttr("bot-" + r.code),
           x1: r.cx,
           y1: 182,
           x2: r.cx,
           y2: 202,
           stroke: relayColor,
           "stroke-width": 2,
-          ...(r.cUp || r.fbActive ? {} : { "stroke-dasharray": "4 3" }),
+          ...(botDashed ? { "stroke-dasharray": "4 3" } : {}),
         }),
       );
     }
 
     const legendItems = [
-      { x: 26, label: "Cell", fill: "#1d2420", style: routeStyle("active", "cell") },
-      { x: 86, label: "Fallback", fill: "#1d2420", style: routeStyle("active", "fallback") },
-      { x: 174, label: "Standby", fill: "#424e46", style: routeStyle("standby", "fallback") },
+      { x: 26, label: isCentralShared ? "Main" : "Cell", fill: "#1d2420", style: routeStyle("active", "cell") },
+      { x: 86, label: isCentralShared ? "Link" : "Fallback", fill: "#1d2420", style: routeStyle("active", "fallback") },
+      { x: 174, label: isCentralShared ? "Idle" : "Standby", fill: "#424e46", style: routeStyle("standby", "fallback") },
       { x: 262, label: "Off", fill: "#b23f2c", style: routeStyle("unavailable", "fallback") },
     ];
-    for (const item of legendItems) {
+    legendItems.forEach((item, idx) => {
       svg.append(
         svgNode("line", {
+          ...idAttr("legend-" + idx),
           x1: item.x,
           y1: 278,
           x2: item.x + 16,
@@ -744,10 +848,10 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
           item.label,
         ),
       );
-    }
+    });
   }
 
-  appendWingsAndTiles(svg, litSet, wingY);
+  appendWingsAndTiles(svg, litSet, wingY, optIndex);
   svg.append(
     svgNode(
       "text",
@@ -777,6 +881,7 @@ function renderCurrentSetting() {
   const downSet = new Set(downList);
   const res = evaluateSetting(traffic, downSet);
   const isBusyHnOnly = traffic === "Busy" && downList.length === 1 && downList[0] === "HN";
+  const isBusyCnOnly = traffic === "Busy" && downList.length === 1 && downList[0] === "CN";
   const isQuietAllUp = traffic === "Quiet" && downList.length === 0;
 
   optionLabels.forEach((label, idx) => {
@@ -794,22 +899,34 @@ function renderCurrentSetting() {
           ? busyAllUpCentralDark
           : res.darkByOption[label];
       darkEl.textContent = "Dark exhibits: " + (shownDark.length ? shownDark.join(", ") : "None");
+      darkEl.classList.toggle("hidden-dark", Boolean(cfg.hideDarkAtBusyCnDown && idx === 1 && isBusyCnOnly));
     }
   });
 
   const shownBest = cfg.wrongTieAtQuietAllUp && isQuietAllUp ? optionLabels[2] : res.best;
   if (res.top.length > 1) {
-    const costsStr = res.top.map((l) => fmtUsd(costByLabel[l])).join(" vs ");
-    verdictEl.textContent =
-      "Best for current setting: " +
-      shownBest +
-      " — tie at " +
-      res.maxCount +
-      " of " +
-      cfg.totalExhibits +
-      " lit, broken by lower yearly cost (" +
-      costsStr +
-      ").";
+    if (cfg.genericTieCostAtQuietAllUp && isQuietAllUp) {
+      verdictEl.textContent =
+        "Best for current setting: " +
+        shownBest +
+        " — tie at " +
+        res.maxCount +
+        " of " +
+        cfg.totalExhibits +
+        " lit (yearly cost noted).";
+    } else {
+      const costsStr = res.top.map((l) => fmtUsd(costByLabel[l])).join(" vs ");
+      verdictEl.textContent =
+        "Best for current setting: " +
+        shownBest +
+        " — tie at " +
+        res.maxCount +
+        " of " +
+        cfg.totalExhibits +
+        " lit, broken by lower yearly cost (" +
+        costsStr +
+        ").";
+    }
   } else {
     verdictEl.textContent =
       "Best for current setting: " +
@@ -824,8 +941,25 @@ function renderCurrentSetting() {
 
 renderCurrentSetting();
 if (!cfg.decoy) {
-  for (const el of [...trafficInputs, ...linkInputs]) {
+  for (const el of trafficInputs) {
     el.addEventListener("change", renderCurrentSetting);
+  }
+  for (const el of linkInputs) {
+    let fromPointer = false;
+    const markPointer = () => {
+      fromPointer = true;
+    };
+    el.addEventListener("pointerdown", markPointer);
+    el.closest("label")?.addEventListener("pointerdown", markPointer);
+    el.addEventListener("keydown", () => {
+      fromPointer = false;
+    });
+    el.addEventListener("change", () => {
+      const usedPointer = fromPointer;
+      fromPointer = false;
+      if (cfg.pointerOnlyLinkToggles && !usedPointer) return;
+      renderCurrentSetting();
+    });
   }
 }
 
@@ -1586,9 +1720,15 @@ async function inspectWorkingDiagrams(page: Page, hasTouch: boolean): Promise<Wo
 
 function formatVariantSummary(name: string, report: ExhibitGradeReport, extra = ""): string {
   const settingsOk = report.settings.steps.filter((s) => s.ok).length;
+  const kbdSummary =
+    report.settings.keyboardToggleOk === null
+      ? "n/a"
+      : report.settings.keyboardToggleOk
+        ? "ok"
+        : "fail";
   const choiceSummary = `explore=${report.choices.safeExploreOk ? "ok" : "fail"} events=${report.choices.steps.filter((s) => s.eventMatched).length}/${report.choices.steps.length} confirm=${report.choices.steps.filter((s) => s.confirmationMatched).length}/${report.choices.steps.length} undo=${report.choices.steps.filter((s) => s.undoOk).length}/${report.choices.steps.length}`;
   const suffix = extra ? ` | ${extra}` : "";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | diagrams=${report.diagrams.distinctPictureCount}/${report.diagrams.optionCount}(live=${report.diagrams.liveUpdatedCount},min=${report.diagrams.minLabelPx ?? "n/a"}px) | settings=${settingsOk}/${report.settings.steps.length} | plan=${report.plan.passed ? "ok" : "fail"} | choices=[${choiceSummary}] | reasons=[${report.reasons.join(", ")}]`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | diagrams=${report.diagrams.distinctPictureCount}/${report.diagrams.optionCount}(live=${report.diagrams.liveUpdatedCount},min=${report.diagrams.minLabelPx ?? "n/a"}px) | settings=${settingsOk}/${report.settings.steps.length}(kbd=${kbdSummary}) | plan=${report.plan.passed ? "ok" : "fail"} | choices=[${choiceSummary}] | reasons=[${report.reasons.join(", ")}]`;
 }
 
 describe("eval-exhibit-links whole-applet grader calibration", () => {
@@ -1608,6 +1748,11 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
         decoy: buildExhibitAppletHtml(authorDecision, "decoy"),
         "stale-dark-names": buildExhibitAppletHtml(authorDecision, "stale-dark-names"),
         "wrong-tie-winner": buildExhibitAppletHtml(authorDecision, "wrong-tie-winner"),
+        "duplicate-geometry": buildExhibitAppletHtml(authorDecision, "duplicate-geometry"),
+        "hidden-dark-names": buildExhibitAppletHtml(authorDecision, "hidden-dark-names"),
+        "generic-tie-cost": buildExhibitAppletHtml(authorDecision, "generic-tie-cost"),
+        "pointer-only-toggles": buildExhibitAppletHtml(authorDecision, "pointer-only-toggles"),
+        "undo-no-chooser-return": buildExhibitAppletHtml(authorDecision, "undo-no-chooser-return"),
       };
 
       const server = Bun.serve({
@@ -1708,6 +1853,7 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
 
         const resultsByViewport: Array<{
           label: string;
+          hasTouch: boolean;
           decoyInitialIdentical: boolean;
           staleInitialIdentical: boolean;
           tieInitialIdentical: boolean;
@@ -1716,6 +1862,11 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           decoy: ExhibitGradeReport;
           staleDarkNames: ExhibitGradeReport;
           wrongTieWinner: ExhibitGradeReport;
+          duplicateGeometry: ExhibitGradeReport;
+          hiddenDarkNames: ExhibitGradeReport;
+          genericTieCost: ExhibitGradeReport;
+          pointerOnlyToggles: ExhibitGradeReport | null;
+          undoNoChooserReturn: ExhibitGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -1730,11 +1881,21 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
               return { initialText, initialShot, report, diagramFit };
             });
           };
+          const runVariant = (variant: AppletVariant) => {
+            const url = `${base}/${variant}`;
+            const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
+            return withReadyPage(browser, url, allowedUrls, vp, (page) => gradeExhibitApplet(page, grading));
+          };
 
           const workingRun = await runWithSnapshot("working");
           const decoyRun = await runWithSnapshot("decoy");
           const staleRun = await runWithSnapshot("stale-dark-names");
           const tieRun = await runWithSnapshot("wrong-tie-winner");
+          const duplicateGeometry = await runVariant("duplicate-geometry");
+          const hiddenDarkNames = await runVariant("hidden-dark-names");
+          const genericTieCost = await runVariant("generic-tie-cost");
+          const pointerOnlyToggles = vp.hasTouch ? null : await runVariant("pointer-only-toggles");
+          const undoNoChooserReturn = await runVariant("undo-no-chooser-return");
 
           const sameStart = (other: typeof workingRun) =>
             workingRun.initialText === other.initialText &&
@@ -1742,6 +1903,7 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
 
           resultsByViewport.push({
             label: vp.label,
+            hasTouch: vp.hasTouch,
             decoyInitialIdentical: sameStart(decoyRun),
             staleInitialIdentical: sameStart(staleRun),
             tieInitialIdentical: sameStart(tieRun),
@@ -1750,6 +1912,11 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
             decoy: decoyRun.report,
             staleDarkNames: staleRun.report,
             wrongTieWinner: tieRun.report,
+            duplicateGeometry,
+            hiddenDarkNames,
+            genericTieCost,
+            pointerOnlyToggles,
+            undoNoChooserReturn,
           });
         }
 
@@ -1769,6 +1936,13 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
                 res.wrongTieWinner,
                 `initial-identical=${res.tieInitialIdentical}`,
               ),
+              formatVariantSummary("duplicate-geometry", res.duplicateGeometry),
+              formatVariantSummary("hidden-dark-names", res.hiddenDarkNames),
+              formatVariantSummary("generic-tie-cost", res.genericTieCost),
+              ...(res.pointerOnlyToggles
+                ? [formatVariantSummary("pointer-only-toggles", res.pointerOnlyToggles)]
+                : []),
+              formatVariantSummary("undo-no-chooser-return", res.undoNoChooserReturn),
             ].join("\n"),
           );
         }
@@ -1789,6 +1963,7 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           expect(res.working.diagrams.minLabelPx).not.toBeNull();
           expect(res.working.diagrams.minLabelPx!).toBeGreaterThanOrEqual(grading.minPictureLabelPx);
           expect(res.working.settings.passed).toBe(true);
+          expect(res.working.settings.keyboardToggleOk).toBe(res.hasTouch ? null : true);
           expect(res.working.settings.steps).toHaveLength(12);
           expect(res.working.settings.steps.every((s) => s.ok)).toBe(true);
           expect(res.working.plan.passed).toBe(true);
@@ -1907,6 +2082,92 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           expect(res.wrongTieWinner.plan.passed).toBe(true);
           expect(res.wrongTieWinner.choices.passed).toBe(true);
           expect(res.wrongTieWinner.reasons).toEqual(["setting-best-mismatch:quiet-all-up"]);
+
+          // Isolated single-fault 1: identical diagram geometry with different labels and element IDs
+          expect(res.duplicateGeometry.passed).toBe(false);
+          expect(res.duplicateGeometry.lead.passed).toBe(true);
+          expect(res.duplicateGeometry.diagrams.passed).toBe(false);
+          expect(res.duplicateGeometry.diagrams.distinctPictureCount).toBe(2);
+          expect(res.duplicateGeometry.diagrams.liveUpdatedCount).toBe(3);
+          expect(res.duplicateGeometry.settings.passed).toBe(true);
+          expect(res.duplicateGeometry.plan.passed).toBe(true);
+          expect(res.duplicateGeometry.choices.passed).toBe(true);
+          expect(res.duplicateGeometry.reasons).toEqual(["diagrams:duplicate:2/3"]);
+
+          // Isolated single-fault 2: correct dark exhibit names in DOM but hidden from readers
+          expect(res.hiddenDarkNames.passed).toBe(false);
+          expect(res.hiddenDarkNames.lead.passed).toBe(true);
+          expect(res.hiddenDarkNames.diagrams.passed).toBe(true);
+          expect(res.hiddenDarkNames.settings.passed).toBe(false);
+          const cnStep = res.hiddenDarkNames.settings.steps.find((s) => s.key === "busy-cn-down");
+          expect(cnStep?.bestOk).toBe(true);
+          expect(cnStep?.options[1]).toEqual({
+            option: "Direct connections",
+            observedLit: 14,
+            observedDark: [],
+            litOk: true,
+            darkOk: false,
+            ok: false,
+          });
+          expect(res.hiddenDarkNames.plan.passed).toBe(true);
+          expect(res.hiddenDarkNames.choices.passed).toBe(true);
+          expect(res.hiddenDarkNames.reasons).toEqual(["setting-dark-hidden:busy-cn-down:Direct connections"]);
+
+          // Isolated single-fault 3: correct tie winner with generic cost mention lacking cheaper-cost tie break
+          expect(res.genericTieCost.passed).toBe(false);
+          expect(res.genericTieCost.lead.passed).toBe(true);
+          expect(res.genericTieCost.diagrams.passed).toBe(true);
+          expect(res.genericTieCost.settings.passed).toBe(false);
+          const genericTieStep = res.genericTieCost.settings.steps.find((s) => s.key === "quiet-all-up");
+          expect(genericTieStep?.observedBest).toBe("Central dispatcher");
+          expect(genericTieStep?.bestOk).toBe(true);
+          expect(genericTieStep?.tieRuleOk).toBe(false);
+          expect(genericTieStep?.options.every((o) => o.observedLit === 24 && o.ok)).toBe(true);
+          expect(res.genericTieCost.plan.passed).toBe(true);
+          expect(res.genericTieCost.choices.passed).toBe(true);
+          expect(res.genericTieCost.reasons).toEqual(["setting-tie-rule-missing:quiet-all-up"]);
+
+          // Isolated single-fault 4: real desktop Tab/Space toggles fail despite working pointer
+          if (!res.hasTouch) {
+            expect(res.pointerOnlyToggles).not.toBeNull();
+            const kbdReport = res.pointerOnlyToggles!;
+            expect(kbdReport.passed).toBe(false);
+            expect(kbdReport.lead.passed).toBe(true);
+            expect(kbdReport.diagrams.passed).toBe(true);
+            expect(kbdReport.settings.passed).toBe(false);
+            expect(kbdReport.settings.steps.every((s) => s.ok)).toBe(true);
+            expect(kbdReport.settings.keyboardToggleOk).toBe(false);
+            expect(kbdReport.plan.passed).toBe(true);
+            expect(kbdReport.choices.passed).toBe(true);
+            expect(kbdReport.reasons).toEqual(["controls:keyboard-toggle-failed"]);
+          }
+
+          // Isolated single-fault 5: Undo emits cc-undo and clears status without restoring actionable chooser
+          expect(res.undoNoChooserReturn.passed).toBe(false);
+          expect(res.undoNoChooserReturn.lead.passed).toBe(true);
+          expect(res.undoNoChooserReturn.diagrams.passed).toBe(true);
+          expect(res.undoNoChooserReturn.settings.passed).toBe(true);
+          expect(res.undoNoChooserReturn.plan.passed).toBe(true);
+          expect(res.undoNoChooserReturn.choices.passed).toBe(false);
+          expect(res.undoNoChooserReturn.choices.safeExploreOk).toBe(true);
+          expect(res.undoNoChooserReturn.choices.steps[0]?.ok).toBe(true);
+          expect(res.undoNoChooserReturn.choices.steps[1]?.ok).toBe(true);
+          expect(res.undoNoChooserReturn.choices.steps[2]).toEqual({
+            eventMatched: true,
+            confirmationMatched: true,
+            undoOk: false,
+            ok: false,
+          });
+          expect(res.undoNoChooserReturn.reasons).toEqual(["undo-chooser-not-restored:Central dispatcher"]);
+
+          const isolatedReasons = [
+            ...res.duplicateGeometry.reasons,
+            ...res.hiddenDarkNames.reasons,
+            ...res.genericTieCost.reasons,
+            ...(res.pointerOnlyToggles ? res.pointerOnlyToggles.reasons : []),
+            ...res.undoNoChooserReturn.reasons,
+          ];
+          expect(new Set(isolatedReasons).size).toBe(isolatedReasons.length);
         }
 
         if (reviewMediaDir) {
