@@ -1558,6 +1558,13 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
     },
     180_000,
   );
+});
+
+describe("eval-exhibit-links choice fit and phone layout", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 20_000);
 
   test(
     "renders unclipped phone tables, 1-3 choice badges, paired costs, choice downsides, and rule notes at 390 touch and 1280 desktop",
