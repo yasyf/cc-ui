@@ -6300,7 +6300,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
       try {
         const page = await context.newPage();
-        const nearerOther: string[] = [];
+        const failures: string[] = [];
         for (const hostWidth of [966, 1080, 1240]) {
           await page.goto(server.url, { waitUntil: "load" });
           await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
@@ -6318,7 +6318,6 @@ describe("live updates, events, and sandboxed custom block", () => {
           );
           let labelCount = 0;
           let clipped = 0;
-          let leaderCrossings = 0;
           for (const story of seedShed.stories!) {
             await page.evaluate((id) => {
               const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
@@ -6376,33 +6375,41 @@ describe("live updates, events, and sandboxed custom block", () => {
                   return r.left < cr.left - 1 || r.right > cr.right + 1 || r.top < cr.top - 1 || r.bottom > cr.bottom + 1;
                 });
                 const lead = g.querySelector<SVGPathElement>(".lead path");
-                let lc = 0;
+                let leadPts: { x0: number; y0: number; x1: number; y1: number } | null = null;
+                const crossed: number[] = [];
                 if (lead) {
                   const L = lead.getTotalLength();
                   const p0 = lead.getPointAtLength(0);
                   const p1 = lead.getPointAtLength(L);
-                  for (const [k, pts] of arrows) if (k !== idx && crosses([p0.x, p0.y], [p1.x, p1.y], pts)) lc += 1;
+                  leadPts = { x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y };
+                  for (const [k, pts] of arrows) if (k !== idx && crosses([p0.x, p0.y], [p1.x, p1.y], pts)) crossed.push(k);
                 }
-                out.push({ step: idx + 1, ownD, otherAct, clip, lc });
+                out.push({ step: idx + 1, ownD, otherAct, clip, crossed, lead: leadPts });
               }
               return out;
             });
             for (const l of res) {
               labelCount += 1;
+              const lead = l.lead
+                ? `(${l.lead.x0.toFixed(2)},${l.lead.y0.toFixed(2)})->(${l.lead.x1.toFixed(2)},${l.lead.y1.toFixed(2)})`
+                : "none";
               if (l.otherAct + 0.5 < l.ownD) {
-                nearerOther.push(
-                  `width=${hostWidth} story=${story.id} step=${l.step} ownD=${l.ownD.toFixed(2)} otherAct=${l.otherAct.toFixed(2)}`,
+                failures.push(
+                  `proximity width=${hostWidth} story=${story.id} step=${l.step} ownD=${l.ownD.toFixed(2)} otherAct=${l.otherAct.toFixed(2)} lead=${lead}`,
+                );
+              }
+              for (const k of l.crossed) {
+                failures.push(
+                  `crossing width=${hostWidth} story=${story.id} step=${l.step} crossedRoute=${k} ownD=${l.ownD.toFixed(2)} otherAct=${l.otherAct.toFixed(2)} lead=${lead}`,
                 );
               }
               if (l.clip) clipped += 1;
-              leaderCrossings += l.lc;
             }
           }
           expect(labelCount).toBe(19);
           expect(clipped).toBe(0);
-          expect(leaderCrossings).toBe(0);
         }
-        expect(nearerOther).toEqual([]);
+        expect(failures).toEqual([]);
       } finally {
         await context.close();
       }
