@@ -597,6 +597,11 @@ function tracks(routes, obs = null) {
       for (const k of offs) {
         if (clear(s, k) && !used.some((u) => u.off === k && u.lo < s.hi + 14 && s.lo < u.hi + 14)) { off = k; break; }
       }
+      if (obs && off === 0 && used.some((u) => u.off === 0 && u.lo < s.hi + 14 && s.lo < u.hi + 14)) {
+        for (const k of offs) {
+          if (!used.some((u) => u.off === k && u.lo < s.hi + 14 && s.lo < u.hi + 14)) { off = k; break; }
+        }
+      }
       used.push({ off, lo: s.lo, hi: s.hi });
       const ax = s.kind === "v" ? 0 : 1;
       s.r.pts[1][ax] += off;
@@ -854,8 +859,8 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
           ? [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86, 0.06, 0.94]
           : [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86];
       const dists = band
-        ? (tight && single ? [5, 11, 18, 26, 36, 48, 62] : !single && strict ? [5, 13, 24, 38, 52, 68, 0] : [5, 13, 24, 38, 52, 68])
-        : (!single && strict ? [5, 13, 24, 38, 0] : [5, 13, 24, 38]);
+        ? (tight && single ? [5, 11, 18, 26, 36, 48, 62] : !single && strict ? [5, 1, 13, 24, 38, 52, 68, 0] : [5, 13, 24, 38, 52, 68])
+        : (!single && strict ? [5, 1, 13, 24, 38, 0] : [5, 13, 24, 38]);
       for (const t of stops) {
         const cx = p[0] + (q[0] - p[0]) * t;
         const cy = p[1] + (q[1] - p[1]) * t;
@@ -877,7 +882,7 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
             const orderCost = single && minY != null && r.y < minY ? 120 : 0;
             const nearB = nearOf(r);
             const marginB = marginOf(r);
-            const cost = Math.abs(t - 0.5) * 30 + (d === 0 ? 120 : d * 1.1) + rank * 8 + n * 4000 + (nearB > 0 ? 1200 + nearB * 4 : marginB * 20) + between * 400 + oxCost(ox) + orderCost;
+            const cost = Math.abs(t - 0.5) * 30 + (d === 0 ? 120 : d === 1 ? 8 : d * 1.1) + rank * 8 + n * 4000 + (nearB > 0 ? 1200 + nearB * 4 : marginB * 20) + between * 400 + oxCost(ox) + orderCost;
             if (!best || cost < best.cost) best = { r, cost, n, ox, between, near: nearB };
           }
         }
@@ -1529,6 +1534,30 @@ class Board {
         rgap[j] = Math.max(rgap[j], (tall ? this.L.phoneRowGap : this.L.rowGap) + 60);
       }
     }
+    if (!compact && !tall && ny > 1 && B.paths.length) {
+      const crossRow = (j) => B.links.some((l) => {
+        const ga = gy[l.from];
+        const gb = gy[l.to];
+        return ga != null && gb != null && gx[l.from] !== gx[l.to] && ((ga <= j && gb > j) || (gb <= j && ga > j));
+      });
+      for (const p of B.paths) {
+        const groups = {};
+        p.steps.forEach((s, i) => {
+          if (s.from === s.to) return;
+          const ga = gy[s.from];
+          const gb = gy[s.to];
+          if (ga == null || gb == null || gx[s.from] !== gx[s.to] || Math.abs(ga - gb) !== 1) return;
+          const li = this.linkFor(s.from, s.to);
+          const k = li >= 0 ? String(li) : `l:${i}`;
+          (groups[k] = groups[k] || { j: Math.min(ga, gb), rows: [] }).rows.push({ n: i, text: s.say, tone: s.risk ? "red" : s.stop ? "ink2" : "marker" });
+        });
+        for (const g of Object.values(groups)) {
+          if (!crossRow(g.j)) continue;
+          const sh = this.rowsOf(g.rows, this.T.step, this.L.labelW, true).h;
+          rgap[g.j] = Math.max(rgap[g.j], Math.min(144, Math.ceil(sh * 2 + 12)));
+        }
+      }
+    }
     const fw = this.frameW();
     const stackNotes = !compact && this.st.stack && fw > 0 && fw < 460;
     const belowNotes = stackNotes || (!compact && this.st.cols > 0);
@@ -1808,7 +1837,10 @@ class Board {
       routes[i] = r;
       taken.push(r.pts);
     }
-    tracks(routes);
+    const trackObs = !this.st.stack
+      ? [...Object.values(G.box), ...Object.values(G.noteObs || {}), ...(G.thesis.lines.length ? [{ x: G.thesis.x, y: G.thesis.y, w: G.thesis.w, h: G.thesis.lines.length * this.ty.thesis.lh }] : [])]
+      : null;
+    tracks(routes, trackObs);
     this.spread(routes);
     const lines = [...routes.filter(Boolean).map((r) => r.pts), ...this.SM.rails.map((rl) => offsetLine([...routes[rl.link].pts].reverse(), -13))];
     const cut = (q) => lines.some((pts) => this.crossesRect(pts, grow(q, 3)));
@@ -1878,7 +1910,15 @@ class Board {
     const out = Object.values(G.box).map((r) => grow(r, 3));
     for (const r of Object.values(G.noteObs || {})) out.push(grow(r, 3));
     for (const fr of G.frames) if (fr.label) out.push(fr.label);
-    if (G.thesis.lines.length) out.push({ x: -1e5, y: -1e5, w: 2e5, h: 1e5 + G.thesis.y + G.thesis.lines.length * this.ty.thesis.lh + 8 });
+    if (G.thesis.lines.length) {
+      const th = G.thesis.lines.length * this.ty.thesis.lh;
+      if (!this.st.stack && this.st.layout === "wide") {
+        out.push({ x: -1e5, y: -1e5, w: 2e5, h: 1e5 + G.thesis.y });
+        out.push({ x: G.thesis.x - 6, y: G.thesis.y, w: G.thesis.w + 14, h: th + (this.skin.clean ? 10 : 16) });
+      } else {
+        out.push({ x: -1e5, y: -1e5, w: 2e5, h: 1e5 + G.thesis.y + th + 8 });
+      }
+    }
     for (const ln of G.lanes) out.push(ln.vertical ? { x: ln.x - 10, y: ln.y, w: 18, h: ln.h } : { x: ln.x, y: ln.y - 12, w: ln.w, h: 16 });
     for (const b of Object.values(this.marks || {})) out.push(b);
     for (const b of Object.values(this.checks || {})) out.push(b);
@@ -2604,14 +2644,15 @@ class Board {
       }
       if (spot.cost > 0 || spot.near > 0 || spot.alc > 0) {
         const minW = Math.max(64, Math.ceil(Math.max(0, ...rows.map((r) => (r.text ? maxWord(r.text, ty) : 0)))) + 2);
-        if (minW < baseW) {
-          const altSize = this.rowsOf(rows, ty, minW, true);
-          if (altSize.w < size.w) {
-            const altSpot = place(altSize, pts, soft, strict, true, minY, active);
-            if (better(altSpot, spot)) {
-              size = altSize;
-              spot = altSpot;
-            }
+        const narrow = [baseW, ...(minW < baseW ? [Math.round((baseW + minW) / 2), minW] : [])].filter((w, i, a) => a.indexOf(w) === i);
+        for (const nw of narrow) {
+          const altSize = this.rowsOf(rows, ty, nw, true);
+          if (altSize.w >= size.w) continue;
+          const altSpot = place(altSize, pts, soft, strict, true, minY, active);
+          if (better(altSpot, spot)) {
+            size = altSize;
+            spot = altSpot;
+            if (!spot.cost && !spot.near && !spot.margin && !spot.lc && !spot.leader) break;
           }
         }
       }
@@ -2992,9 +3033,12 @@ class Board {
       for (let k = 0; k < i; k++) if (stepY[k] != null && stepY[k] > m) m = stepY[k];
       return m > -Infinity ? m : null;
     };
+    const pathLen = (pts) => (pts ? pts.slice(1).reduce((s, q, k) => s + Math.abs(q[0] - pts[k][0]) + Math.abs(q[1] - pts[k][1]), 0) : 0);
     const order = this.st.stack && this.band
       ? p.steps.map((_, i) => i).sort((a, b) => (p.steps[b].from === p.steps[b].to ? 1 : 0) - (p.steps[a].from === p.steps[a].to ? 1 : 0) || a - b)
-      : p.steps.map((_, i) => i);
+      : !this.st.stack
+        ? p.steps.map((_, i) => i).sort((a, b) => pathLen(stepPts[a] || loose[a]) - pathLen(stepPts[b] || loose[b]) || a - b)
+        : p.steps.map((_, i) => i);
     for (const i of order) {
       const s = p.steps[i];
       const tone = s.risk ? "red" : s.stop ? "ink2" : "marker";
