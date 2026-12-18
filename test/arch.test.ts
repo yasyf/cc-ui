@@ -153,4 +153,92 @@ describe('leader intersection geometry', () => {
     expect(leadHits([[10, 9.6], [10, 10]], [[10.5, 0], [10.5, 20]])).toBe(true);
     expect(leadHits([[10, 10], [10, 10]], [[0, 10], [20, 10]])).toBe(false);
   });
+
+  test('distinguishes EPS hits from near misses in segment and leader checks', () => {
+    expect(segHit([5, 10], [5, 5e-7], [0, 0], [10, 0])).toBe(true);
+    expect(segHit([5, 10], [5, 2e-6], [0, 0], [10, 0])).toBe(false);
+    expect(segHit([10 + 5e-7, 0], [15, 0], [0, 0], [10, 0])).toBe(true);
+    expect(segHit([10 + 2e-6, 0], [15, 0], [0, 0], [10, 0])).toBe(false);
+
+    expect(leadHits([[0, 0], [10, 10]], [[5 + 5e-7, 5], [10, 5]])).toBe(true);
+    expect(leadHits([[0, 0], [10, 10]], [[5 + 2e-6, 5], [10, 5]])).toBe(false);
+    expect(leadHits([[5, 0], [5, 10]], [[0, 9.5 + 5e-7], [10, 9.5 + 5e-7]])).toBe(true);
+    expect(leadHits([[5, 0], [5, 10]], [[0, 9.5 + 2e-6], [10, 9.5 + 2e-6]])).toBe(false);
+    expect(leadHits([[5, 5], [5 + 5e-7, 5]], [[5, 0], [5, 10]])).toBe(false);
+    expect(leadHits([[5, 5], [5 + 2e-6, 5]], [[5, 0], [5, 10]])).toBe(true);
+  });
+
+  test('excludes clean own-route anchors while still flagging self-crossings, collinear runs and unrelated routes', () => {
+    const own = [[0, 0], [0, 10], [20, 10]] as const;
+    const ownRev = [[20, 10], [0, 10], [0, 0]] as const;
+    const other = [[0, 6], [20, 6]] as const;
+
+    expect(leadHits([[10, 0], [10, 10]], [[0, 10], [20, 10]])).toBe(false);
+    expect(leadHits([[0, 10], [10, 10]], [[10, 0], [10, 20]])).toBe(false);
+    expect(leadHits([[10, 0], [10, 10]], [[0, 9.6], [20, 9.6]])).toBe(false);
+    expect(leadHits([[10, 0], [10, 10]], [[0, 9.4], [20, 9.4]])).toBe(true);
+
+    expect(leadHits([[10, 2], [10, 10]], own)).toBe(false);
+    expect(leadHits([[10, 2], [10, 10]], ownRev)).toBe(false);
+    expect(leadHits([[10, 2], [10, 10]], other)).toBe(true);
+
+    expect(leadHits([[4, 10], [10, 10]], own)).toBe(true);
+    expect(leadHits([[4, 10], [10, 10]], ownRev)).toBe(true);
+    expect(leadHits([[4, 10], [10, 10]], other)).toBe(false);
+    expect(leadHits([[-4, 5], [10, 10]], own)).toBe(true);
+    expect(leadHits([[-4, 5], [10, 10]], ownRev)).toBe(true);
+  });
+
+  test('handles shared vertices at segment ends, grazing bends and leader endpoints', () => {
+    expect(segHit([0, 0], [10, 0], [0, 0], [0, 10])).toBe(true);
+    expect(segHit([0, 0], [10, 10], [20, 0], [10, 10])).toBe(true);
+    expect(segHit([0, 0], [5, 5], [5, 5], [10, 0])).toBe(true);
+    expect(segHit([0, 0], [5, 0], [5, 0], [10, 0])).toBe(true);
+
+    expect(leadHits([[0, 0], [10, 10]], [[0, 0], [0, 10]])).toBe(true);
+    expect(leadHits([[0, 0], [10, 10]], [[-10, 0], [0, 0], [0, -10]])).toBe(true);
+    expect(leadHits([[0, 5], [10, 5]], [[3, 0], [5, 5], [7, 0]])).toBe(true);
+    expect(leadHits([[0, 5], [10, 5]], [[3, 0], [5, 5 - 2e-6], [7, 0]])).toBe(false);
+    expect(leadHits([[0, 0], [10, 10]], [[10, 10], [20, 10], [20, 0]])).toBe(false);
+    expect(leadHits([[0, 0], [10, 10]], [[5, 5], [10, 10], [20, 10]])).toBe(true);
+    expect(leadHits([[0, 0], [10, 10]], [[5, 5]])).toBe(false);
+    expect(leadHits([[0, 0], [10, 10]], [])).toBe(false);
+  });
+
+  test('exhausts near-parallel fallbacks and blocked candidate leaders when no clear position exists', () => {
+    expect(segHit([10, 0], [10, 10], [11.9, 2], [11.9, 8])).toBe(true);
+    expect(segHit([10, 0], [10, 10], [12, 2], [12, 8])).toBe(false);
+    expect(segHit([10, 0], [10, 5], [11, 5], [11, 10])).toBe(false);
+    expect(segHit([10, 0], [11, 10], [11.5, 0], [11.5, 10])).toBe(false);
+    expect(segHit([10, 0], [10.5, 2], [11, 0], [11, 2])).toBe(false);
+
+    expect(segHit([0, 10], [10, 10], [2, 11.9], [8, 11.9])).toBe(true);
+    expect(segHit([0, 10], [10, 10], [2, 12], [8, 12])).toBe(false);
+    expect(segHit([0, 10], [5, 10], [5, 11], [10, 11])).toBe(false);
+    expect(segHit([0, 10], [10, 11], [0, 11.5], [10, 11.5])).toBe(false);
+    expect(segHit([0, 0], [10, 10], [0.5, 0], [10.5, 10])).toBe(false);
+
+    const own = [[0, 0], [20, 0]] as const;
+    const ring = [
+      [[-10, -5], [30, -5]],
+      [[-10, 5], [30, 5]],
+      [[-10, -5], [-10, 5]],
+      [[30, -5], [30, 5]],
+    ] as const;
+    const outside = [
+      [[10, -12], [10, 0]],
+      [[10, 12], [10, 0]],
+      [[-18, 0], [0, 0]],
+      [[38, 0], [20, 0]],
+      [[35, -10], [15, 0]],
+      [[-15, 10], [5, 0]],
+    ] as const;
+    expect(outside.every((cand) => ring.some((r) => leadHits(cand, r)))).toBe(true);
+
+    const inner = [[10, -3], [10, 0]] as const;
+    expect(leadHits(inner, own)).toBe(false);
+    expect(ring.some((r) => leadHits(inner, r))).toBe(false);
+    const blocked = [...ring, [[-10, -1.5], [30, -1.5]]] as const;
+    expect(blocked.some((r) => leadHits(inner, r))).toBe(true);
+  });
 });
