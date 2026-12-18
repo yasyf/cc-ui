@@ -31,5 +31,62 @@ jobs:
           git diff --exit-code dist
       - name: Typecheck
         run: bun run typecheck
+      - name: Prepare budget review media
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          media_dir="${RUNNER_TEMP}/budget-review-media"
+          rm -rf "$media_dir"
+          mkdir -p "$media_dir"
+          ./node_modules/.bin/playwright-core install ffmpeg
+          echo "BUDGET_REVIEW_MEDIA_DIR=${media_dir}" >> "$GITHUB_ENV"
       - name: Test
         run: bun test
+      - name: Verify budget review media
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          media_dir="${RUNNER_TEMP}/budget-review-media"
+          expected=(
+            budget-a-390-first.png
+            budget-a-390-full.png
+            budget-a-390-interactions.webm
+            budget-a-1280-first.png
+            budget-a-1280-full.png
+            budget-a-1280-interactions.webm
+            budget-b-390-first.png
+            budget-b-390-full.png
+            budget-b-390-interactions.webm
+            budget-b-1280-first.png
+            budget-b-1280-full.png
+            budget-b-1280-interactions.webm
+          )
+          for f in "${expected[@]}"; do
+            test -f "${media_dir}/${f}" && test -s "${media_dir}/${f}" || {
+              echo "Missing or empty review media: ${f}" >&2
+              exit 1
+            }
+          done
+          actual_count=$(find "$media_dir" -maxdepth 1 -mindepth 1 | wc -l)
+          if [ "$actual_count" -ne "${#expected[@]}" ]; then
+            echo "Unexpected entries in ${media_dir}: found ${actual_count}, expected ${#expected[@]}" >&2
+            exit 1
+          fi
+      - name: Upload budget review media
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: budget-review-media
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/budget-review-media/budget-a-390-first.png
+            ${{ runner.temp }}/budget-review-media/budget-a-390-full.png
+            ${{ runner.temp }}/budget-review-media/budget-a-390-interactions.webm
+            ${{ runner.temp }}/budget-review-media/budget-a-1280-first.png
+            ${{ runner.temp }}/budget-review-media/budget-a-1280-full.png
+            ${{ runner.temp }}/budget-review-media/budget-a-1280-interactions.webm
+            ${{ runner.temp }}/budget-review-media/budget-b-390-first.png
+            ${{ runner.temp }}/budget-review-media/budget-b-390-full.png
+            ${{ runner.temp }}/budget-review-media/budget-b-390-interactions.webm
+            ${{ runner.temp }}/budget-review-media/budget-b-1280-first.png
+            ${{ runner.temp }}/budget-review-media/budget-b-1280-full.png
+            ${{ runner.temp }}/budget-review-media/budget-b-1280-interactions.webm

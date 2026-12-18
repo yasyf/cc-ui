@@ -1,4 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
@@ -588,28 +590,111 @@ function buildHeldOutBudgetGrading(gradingKey: DecisionGradingKey): BudgetGradin
   };
 }
 
+type ReviewSlot = "a" | "b";
+
+interface ReviewMediaCapture {
+  allowedUrls: ReadonlySet<string>;
+  rawVideoDir: string;
+  firstShotPath: string;
+  fullShotPath: string;
+  videoPath: string;
+}
+
+const REVIEW_MEDIA_SLOTS: Readonly<Record<"working" | "decoy", ReviewSlot>> = {
+  working: "a",
+  decoy: "b",
+};
+
+function getReviewMediaDir(): string | null {
+  if (process.env.GITHUB_ACTIONS !== "true") return null;
+  const raw = process.env.BUDGET_REVIEW_MEDIA_DIR?.trim();
+  return raw ? resolve(raw) : null;
+}
+
+function reviewMediaFileNames(slot: ReviewSlot, width: number): {
+  first: string;
+  full: string;
+  video: string;
+} {
+  const stem = `budget-${slot}-${width}`;
+  return {
+    first: `${stem}-first.png`,
+    full: `${stem}-full.png`,
+    video: `${stem}-interactions.webm`,
+  };
+}
+
+function createReviewMediaCapture(
+  reviewMediaDir: string | null,
+  rawVideoDir: string | null,
+  base: string,
+  variant: "working" | "decoy",
+  width: number,
+): ReviewMediaCapture | undefined {
+  if (!reviewMediaDir || !rawVideoDir) return undefined;
+  const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], width);
+  return {
+    allowedUrls: new Set([`${base}/${variant}`, `${base}/index.js`, `${base}/core.js`]),
+    rawVideoDir,
+    firstShotPath: join(reviewMediaDir, names.first),
+    fullShotPath: join(reviewMediaDir, names.full),
+    videoPath: join(reviewMediaDir, names.video),
+  };
+}
+
 async function withReadyPage<T>(
   browser: Browser,
   url: string,
   vp: { width: number; height: number; hasTouch: boolean },
   fn: (page: Page) => Promise<T>,
+  media?: ReviewMediaCapture,
 ): Promise<T> {
-  const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.hasTouch });
+  const context = await browser.newContext({
+    viewport: { width: vp.width, height: vp.height },
+    hasTouch: vp.hasTouch,
+    ...(media
+      ? {
+          deviceScaleFactor: vp.width <= 480 ? 2 : 1,
+          recordVideo: { dir: media.rawVideoDir, size: { width: vp.width, height: vp.height } },
+        }
+      : {}),
+  });
+  if (media) {
+    await context.route("**/*", async (route) => {
+      if (media.allowedUrls.has(route.request().url())) {
+        await route.continue();
+        return;
+      }
+      await route.abort("blockedbyclient");
+    });
+  }
   const page = await context.newPage();
+  const video = media ? page.video() : null;
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
   });
+  let result: T;
   try {
     await page.goto(url, { waitUntil: "load" });
     await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
-    const result = await fn(page);
+    if (media) {
+      await page.screenshot({ path: media.firstShotPath, fullPage: false });
+    }
+    result = await fn(page);
+    if (media) {
+      await page.waitForTimeout(200);
+    }
     if (errors.length > 0) throw new Error(`Unexpected browser errors:\n${errors.join("\n")}`);
-    return result;
   } finally {
     await context.close();
   }
+  if (media) {
+    if (!video) throw new Error(`Expected video handle for ${media.videoPath}`);
+    await video.saveAs(media.videoPath);
+  }
+  return result;
 }
 
 function formatVariantSummary(name: string, report: BudgetGradeReport, extra = ""): string {
@@ -665,7 +750,15 @@ describe("eval-budget whole-applet grader calibration", () => {
         },
       });
 
+      const reviewMediaDir = getReviewMediaDir();
+      let rawVideoDir: string | null = null;
+
       try {
+        if (reviewMediaDir) {
+          mkdirSync(reviewMediaDir, { recursive: true });
+          rawVideoDir = mkdtempSync(join(tmpdir(), "budget-review-raw-video-"));
+        }
+
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -698,19 +791,35 @@ describe("eval-budget whole-applet grader calibration", () => {
         }> = [];
 
         for (const vp of viewports) {
-          const workingRun = await withReadyPage(browser, `${base}/working`, vp, async (page) => {
-            const initialText = (await page.locator("body").innerText()).trim();
-            const initialShot = await page.screenshot({ fullPage: true });
-            const report = await gradeBudgetApplet(page, grading);
-            return { initialText, initialShot, report };
-          });
+          const workingMedia = createReviewMediaCapture(reviewMediaDir, rawVideoDir, base, "working", vp.width);
+          const workingRun = await withReadyPage(
+            browser,
+            `${base}/working`,
+            vp,
+            async (page) => {
+              const initialText = (await page.locator("body").innerText()).trim();
+              const initialShot = await page.screenshot({ fullPage: true });
+              if (workingMedia) writeFileSync(workingMedia.fullShotPath, initialShot);
+              const report = await gradeBudgetApplet(page, grading);
+              return { initialText, initialShot, report };
+            },
+            workingMedia,
+          );
 
-          const decoyRun = await withReadyPage(browser, `${base}/decoy`, vp, async (page) => {
-            const initialText = (await page.locator("body").innerText()).trim();
-            const initialShot = await page.screenshot({ fullPage: true });
-            const report = await gradeBudgetApplet(page, grading);
-            return { initialText, initialShot, report };
-          });
+          const decoyMedia = createReviewMediaCapture(reviewMediaDir, rawVideoDir, base, "decoy", vp.width);
+          const decoyRun = await withReadyPage(
+            browser,
+            `${base}/decoy`,
+            vp,
+            async (page) => {
+              const initialText = (await page.locator("body").innerText()).trim();
+              const initialShot = await page.screenshot({ fullPage: true });
+              if (decoyMedia) writeFileSync(decoyMedia.fullShotPath, initialShot);
+              const report = await gradeBudgetApplet(page, grading);
+              return { initialText, initialShot, report };
+            },
+            decoyMedia,
+          );
 
           const missingRegion = await withReadyPage(browser, `${base}/missing-region`, vp, (page) =>
             gradeBudgetApplet(page, grading),
@@ -742,6 +851,23 @@ describe("eval-budget whole-applet grader calibration", () => {
               formatVariantSummary("missing-region", res.missingRegion),
               formatVariantSummary("duplicate-region", res.duplicateRegion),
             ].join("\n"),
+          );
+        }
+
+        if (reviewMediaDir) {
+          const expectedFiles: string[] = [];
+          for (const vp of viewports) {
+            for (const variant of ["working", "decoy"] as const) {
+              const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], vp.width);
+              expectedFiles.push(names.first, names.full, names.video);
+            }
+          }
+          for (const name of expectedFiles) {
+            const size = statSync(join(reviewMediaDir, name)).size;
+            if (size <= 0) throw new Error(`Review media file is empty: ${name}`);
+          }
+          console.log(
+            `[budget-review-media] mapping: a=working b=decoy | files=${expectedFiles.join(",")}`,
           );
         }
 
@@ -791,8 +917,9 @@ describe("eval-budget whole-applet grader calibration", () => {
         }
       } finally {
         server.stop(true);
+        if (rawVideoDir) rmSync(rawVideoDir, { recursive: true, force: true });
       }
     },
-    60_000,
+    90_000,
   );
 });
