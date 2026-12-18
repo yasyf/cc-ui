@@ -5596,9 +5596,10 @@ describe("live updates, events, and sandboxed custom block", () => {
             const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
             const canvas = smap.querySelector<HTMLElement>(".smap-canvas")!;
             const svg = smap.querySelector<SVGSVGElement>("svg.smap-svg")!;
-            const blockCols = new Set(
-              Array.from(svg.querySelectorAll<SVGRectElement>(".overview .block rect.hit")).map((r) => Math.round(r.getBBox().x)),
-            ).size;
+            const blockRects = Array.from(svg.querySelectorAll<SVGRectElement>(".overview .block > rect.paper")).map((r) => {
+              const b = r.getBoundingClientRect();
+              return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height };
+            });
             const faded = Array.from(svg.querySelectorAll<SVGGElement>(".overview .link.dim"))
               .map((g) => {
                 const p = Array.from(g.querySelectorAll<SVGPathElement>("path")).find((q) => getComputedStyle(q).stroke !== "none" && q.getTotalLength() > 15);
@@ -5621,19 +5622,37 @@ describe("live updates, events, and sandboxed custom block", () => {
             return {
               compact: smap.classList.contains("compact"),
               canvasW: Math.round(canvas.getBoundingClientRect().width),
-              blockCols,
+              blockRects,
               fadedCount: faded.length,
               labelCount,
               hits,
             };
           });
           expect(res.compact).toBe(false);
+          expect(res.blockRects).toHaveLength(arch.nodes.length);
+          expect(res.blockRects.every((b) => b.width > 0 && b.height > 0)).toBe(true);
+          let sideBySidePairs = 0;
+          for (let i = 0; i < res.blockRects.length; i += 1) {
+            const a = res.blockRects[i]!;
+            for (let j = i + 1; j < res.blockRects.length; j += 1) {
+              const b = res.blockRects[j]!;
+              const horizDisjoint = a.right < b.left || b.right < a.left;
+              const vertOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              if (horizDisjoint && vertOverlap >= Math.min(a.height, b.height) * 0.5) sideBySidePairs += 1;
+            }
+          }
           if (vp.singleCol) {
             expect(res.canvasW).toBe(326);
-            expect(res.blockCols).toBe(1);
+            const leftSpan = Math.max(...res.blockRects.map((b) => b.left)) - Math.min(...res.blockRects.map((b) => b.left));
+            const rightSpan = Math.max(...res.blockRects.map((b) => b.right)) - Math.min(...res.blockRects.map((b) => b.right));
+            const byTop = [...res.blockRects].sort((a, b) => a.top - b.top);
+            expect(leftSpan).toBeLessThanOrEqual(1);
+            expect(rightSpan).toBeLessThanOrEqual(1);
+            expect(byTop.slice(1).every((b, idx) => b.top > byTop[idx]!.bottom)).toBe(true);
+            expect(sideBySidePairs).toBe(0);
           } else {
             expect(res.canvasW).toBeGreaterThanOrEqual(900);
-            expect(res.blockCols).toBeGreaterThan(1);
+            expect(sideBySidePairs).toBeGreaterThan(0);
           }
           expect(res.fadedCount).toBe(arch.edges!.length - arch.stories![0]!.steps.length);
           expect(res.labelCount).toBe(arch.stories![0]!.steps.length);
