@@ -22,16 +22,63 @@ export interface BudgetUsageCheck {
   forecastOutcomes: readonly BudgetOutcomeRow[];
 }
 
+export interface OptionPictureExpectation {
+  downsidePatterns: readonly RegExp[];
+  requireCurveArrow?: boolean;
+}
+
 export interface BudgetGradingSpec {
   gradingKey: DecisionGradingKey;
   breakEvenMinutes: number;
   leadFragments: readonly string[];
   optionConsequences: Readonly<Record<string, readonly BudgetOutcomeRow[]>>;
+  optionPictureChecks: Readonly<Record<string, OptionPictureExpectation>>;
+  minPictureLabelPx: number;
   usageChecks: readonly BudgetUsageCheck[];
   ceilingCheck: {
     ceilingUsd: number;
     rows: readonly { scenario: ScenarioName; stopMarker: string; unservedMinutes: number }[];
   };
+}
+
+export interface OptionPictureEvidence {
+  label: string;
+  labelCount: number;
+  minLabelPx: number | null;
+  clippedLabelCount: number;
+  overlappingLabelCount: number;
+  downsideMatched: boolean;
+  curveArrowOk: boolean | null;
+}
+
+export interface TitleClearanceViolation {
+  position: string;
+  title: string;
+  control: string;
+  overlapPx: number;
+  kind: "bounds-overlap" | "hit-obscured";
+}
+
+export interface TitleClearanceSample {
+  position: string;
+  scrollY: number;
+  optionTitlesMeasured: number;
+  choiceTitlesMeasured: number;
+  controlsMeasured: number;
+  pickVisible: boolean;
+  inViewportHitChecks: number;
+  minPickGapPx: number | null;
+  violations: TitleClearanceViolation[];
+}
+
+export interface TitleClearanceResult {
+  readingSamples: number;
+  focusSamples: number;
+  inViewportHitChecks: number;
+  minPickGapPx: number | null;
+  obscuredCount: number;
+  samples: TitleClearanceSample[];
+  passed: boolean;
 }
 
 export interface UsageStepGradeResult {
@@ -64,7 +111,15 @@ export interface CeilingGradeResult {
 export interface BudgetGradeReport {
   hasHorizontalOverflow: boolean;
   lead: { passed: boolean };
-  options: { total: number; distinctPictureCount: number; passed: boolean };
+  options: {
+    total: number;
+    distinctPictureCount: number;
+    minLabelPx: number | null;
+    downsidesMatched: number;
+    pictures: OptionPictureEvidence[];
+    passed: boolean;
+  };
+  titleClearance: TitleClearanceResult;
   usage: { steps: UsageStepGradeResult[]; passed: boolean };
   ceilingScope: { status: "unique" | "missing" | "duplicate" | "hidden"; count: number };
   ceiling: CeilingGradeResult;
@@ -262,18 +317,34 @@ async function readSvgGeometrySignature(group: Locator): Promise<{
   visible: boolean;
   fitsViewport: boolean;
   signature: string | null;
+  labelCount: number;
+  visibleLabelText: string;
+  minLabelPx: number | null;
+  clippedLabelCount: number;
+  overlappingLabelCount: number;
+  curveArrowOk: boolean;
 }> {
   const svg = group.locator("svg").first();
   if ((await group.locator("svg").count()) === 0 || !(await svg.isVisible())) {
-    return { visible: false, fitsViewport: false, signature: null };
+    return {
+      visible: false,
+      fitsViewport: false,
+      signature: null,
+      labelCount: 0,
+      visibleLabelText: "",
+      minLabelPx: null,
+      clippedLabelCount: 0,
+      overlappingLabelCount: 0,
+      curveArrowOk: false,
+    };
   }
   const box = await svg.boundingBox();
   const viewportWidth = await group.page().evaluate(() => document.documentElement.clientWidth);
   const visible = Boolean(box && box.width >= 80 && box.height >= 40);
   const fitsViewport = Boolean(box && box.x >= -1 && box.x + box.width <= viewportWidth + 1);
-  const signature = await svg.evaluate((el) => {
+  const metrics = await svg.evaluate((el) => {
     const shapes = Array.from(el.querySelectorAll("rect, line, path, polygon, polyline, circle, ellipse"));
-    return shapes
+    const signature = shapes
       .map((node) => {
         const attrs = ["x", "y", "width", "height", "x1", "y1", "x2", "y2", "d", "points", "cx", "cy", "r"]
           .map((name) => {
@@ -285,8 +356,255 @@ async function readSvgGeometrySignature(group: Locator): Promise<{
         return `${node.tagName.toLowerCase()}(${attrs})`;
       })
       .join("|");
+
+    const svgRect = el.getBoundingClientRect();
+    const vb = el instanceof SVGSVGElement ? el.viewBox.baseVal : null;
+    const scaleX = vb && vb.width > 0 ? svgRect.width / vb.width : 1;
+    const scaleY = vb && vb.height > 0 ? svgRect.height / vb.height : 1;
+    const scale = Math.min(scaleX, scaleY);
+
+    const textRects: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+    const labelParts: string[] = [];
+    let minFont = Infinity;
+    let clippedLabelCount = 0;
+
+    for (const node of Array.from(el.querySelectorAll("text"))) {
+      const style = getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
+      const isShown =
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0 &&
+        rect.width > 0 &&
+        rect.height > 0;
+      if (!isShown) continue;
+      const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      labelParts.push(text);
+      const renderedPx = (parseFloat(style.fontSize) || 0) * scale;
+      if (renderedPx < minFont) minFont = renderedPx;
+      if (
+        rect.left < svgRect.left - 1 ||
+        rect.right > svgRect.right + 1 ||
+        rect.top < svgRect.top - 1 ||
+        rect.bottom > svgRect.bottom + 1
+      ) {
+        clippedLabelCount += 1;
+      }
+      textRects.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+    }
+
+    let overlappingLabelCount = 0;
+    for (let i = 0; i < textRects.length; i++) {
+      const a = textRects[i];
+      if (!a) continue;
+      for (let j = i + 1; j < textRects.length; j++) {
+        const b = textRects[j];
+        if (!b) continue;
+        const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const iy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (ix > 1 && iy > 1) overlappingLabelCount += 1;
+      }
+    }
+
+    let curveArrowOk = false;
+    const polyline = el.querySelector("polyline");
+    const polygon = el.querySelector("polygon");
+    if (polyline && polygon && polyline.points.length >= 2 && polygon.points.length === 3) {
+      const polyRect = polyline.getBoundingClientRect();
+      const headRect = polygon.getBoundingClientRect();
+      const prevPt = polyline.points.getItem(polyline.points.length - 2);
+      const endPt = polyline.points.getItem(polyline.points.length - 1);
+      const segDx = endPt.x - prevPt.x;
+      const segDy = endPt.y - prevPt.y;
+      const segLen = Math.hypot(segDx, segDy);
+
+      const verts = [polygon.points.getItem(0), polygon.points.getItem(1), polygon.points.getItem(2)];
+      let apexIdx = 0;
+      for (let i = 1; i < verts.length; i++) {
+        if ((verts[i]?.x ?? -Infinity) > (verts[apexIdx]?.x ?? -Infinity)) apexIdx = i;
+      }
+      const apex = verts[apexIdx]!;
+      const basePts = verts.filter((_, i) => i !== apexIdx);
+      const b0 = basePts[0]!;
+      const b1 = basePts[1]!;
+      const baseMidX = (b0.x + b1.x) / 2;
+      const baseMidY = (b0.y + b1.y) / 2;
+      const headDx = apex.x - baseMidX;
+      const headDy = apex.y - baseMidY;
+      const headLen = Math.hypot(headDx, headDy);
+      const baseJoinDist = Math.hypot(baseMidX - endPt.x, baseMidY - endPt.y);
+      const alignCos = segLen > 0 && headLen > 0 ? (segDx * headDx + segDy * headDy) / (segLen * headLen) : 0;
+
+      curveArrowOk =
+        polyRect.width > 40 &&
+        polyRect.height > 10 &&
+        headRect.width >= 6 &&
+        headRect.height >= 6 &&
+        headRect.width <= 36 &&
+        headRect.height <= 36 &&
+        headRect.right >= polyRect.right - 2 &&
+        headRect.top <= polyRect.top + 2 &&
+        baseJoinDist <= 3 &&
+        alignCos >= 0.9;
+    }
+
+    return {
+      signature: signature || null,
+      labelCount: labelParts.length,
+      visibleLabelText: labelParts.join(" "),
+      minLabelPx: minFont === Infinity ? null : Math.round(minFont * 10) / 10,
+      clippedLabelCount,
+      overlappingLabelCount,
+      curveArrowOk,
+    };
   });
-  return { visible, fitsViewport, signature: signature || null };
+  return { visible, fitsViewport, ...metrics };
+}
+
+async function measureTitleClearanceAtCurrentScroll(page: Page, position: string): Promise<TitleClearanceSample> {
+  return page.evaluate((pos: string) => {
+    const cleanText = (value: string | null | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+    const isVisibleEl = (el: Element): DOMRect | null => {
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return null;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 ? rect : null;
+    };
+
+    const optionTitleEls: Element[] = [];
+    const seenOption = new Set<Element>();
+    for (const sel of ['section[aria-label="Option pictures and consequences"] > h2', '[role="group"] h3']) {
+      for (const el of Array.from(document.querySelectorAll(sel))) {
+        if (!seenOption.has(el) && isVisibleEl(el)) {
+          seenOption.add(el);
+          optionTitleEls.push(el);
+        }
+      }
+    }
+
+    const choiceTitleEls: Element[] = [];
+    const seenChoice = new Set<Element>();
+    for (const sel of [
+      'section[aria-label="Record your decision"] > h2',
+      ".cc-ap-group",
+      '[role="option"] .cc-ap-opt-label',
+    ]) {
+      for (const el of Array.from(document.querySelectorAll(sel))) {
+        if (!seenChoice.has(el) && isVisibleEl(el)) {
+          seenChoice.add(el);
+          choiceTitleEls.push(el);
+        }
+      }
+    }
+    if (choiceTitleEls.length === 0) {
+      for (const el of Array.from(document.querySelectorAll('[role="option"], [role="radio"]'))) {
+        if (!seenChoice.has(el) && isVisibleEl(el)) {
+          seenChoice.add(el);
+          choiceTitleEls.push(el);
+        }
+      }
+    }
+
+    const controlEls: Element[] = [];
+    const seenCtrl = new Set<Element>();
+    const pickSelector = '[data-ap-bar], .cc-ap-bar-slot, [data-ap-commit]';
+    const controlSelector = `${pickSelector}, button, input, select, textarea, [role="status"], [role="alert"]`;
+    let pickVisible = false;
+    for (const el of Array.from(document.querySelectorAll(controlSelector))) {
+      if (seenCtrl.has(el)) continue;
+      if (!isVisibleEl(el)) continue;
+      seenCtrl.add(el);
+      controlEls.push(el);
+      if (el.matches(pickSelector) || /^Pick\s+"/i.test(cleanText(el.textContent))) {
+        pickVisible = true;
+      }
+    }
+
+    const describeEl = (el: Element | null) => {
+      if (!el) return "none";
+      const label = cleanText(el.getAttribute("aria-label") || el.textContent);
+      const cls = typeof el.className === "string" && el.className.trim() ? `.${el.className.trim().split(/\s+/)[0]}` : "";
+      return `${el.tagName.toLowerCase()}${cls}${label ? `(${label.slice(0, 32)})` : ""}`;
+    };
+
+    const allTitles = [...optionTitleEls, ...choiceTitleEls];
+    const violations: TitleClearanceViolation[] = [];
+    let minPickGapPx = Infinity;
+    let inViewportHitChecks = 0;
+
+    for (const titleEl of allTitles) {
+      const tRect = titleEl.getBoundingClientRect();
+      const titleDesc = cleanText(titleEl.textContent).slice(0, 48);
+
+      for (const ctrlEl of controlEls) {
+        if (ctrlEl === titleEl || ctrlEl.contains(titleEl) || titleEl.contains(ctrlEl)) continue;
+        const cRect = ctrlEl.getBoundingClientRect();
+        const ix = Math.min(tRect.right, cRect.right) - Math.max(tRect.left, cRect.left);
+        const iy = Math.min(tRect.bottom, cRect.bottom) - Math.max(tRect.top, cRect.top);
+        const isPick = ctrlEl.matches(pickSelector) || /^Pick\s+"/i.test(cleanText(ctrlEl.textContent));
+        if (isPick) {
+          const dx = Math.max(0, tRect.left - cRect.right, cRect.left - tRect.right);
+          const dy = Math.max(0, tRect.top - cRect.bottom, cRect.top - tRect.bottom);
+          const gap = Math.hypot(dx, dy);
+          if (gap < minPickGapPx) minPickGapPx = gap;
+        }
+        if (ix > 0.5 && iy > 0.5) {
+          violations.push({
+            position: pos,
+            title: titleDesc,
+            control: describeEl(ctrlEl),
+            overlapPx: Math.round(Math.min(ix, iy) * 10) / 10,
+            kind: "bounds-overlap",
+          });
+        }
+      }
+
+      const lineRects = Array.from(titleEl.getClientRects()).filter((r) => r.width > 1 && r.height > 1);
+      const hitRect = lineRects[0] ?? tRect;
+      if (
+        hitRect.width > 1 &&
+        hitRect.height > 1 &&
+        hitRect.top >= 1 &&
+        hitRect.bottom <= window.innerHeight - 1 &&
+        hitRect.left >= 1 &&
+        hitRect.right <= window.innerWidth - 1
+      ) {
+        inViewportHitChecks += 1;
+        const midY = (hitRect.top + hitRect.bottom) / 2;
+        const xs = [
+          hitRect.left + hitRect.width * 0.2,
+          hitRect.left + hitRect.width * 0.5,
+          hitRect.left + hitRect.width * 0.8,
+        ];
+        for (const x of xs) {
+          const topEl = document.elementFromPoint(x, midY);
+          if (!topEl || (!titleEl.contains(topEl) && !topEl.contains(titleEl))) {
+            violations.push({
+              position: pos,
+              title: titleDesc,
+              control: describeEl(topEl),
+              overlapPx: Math.round(hitRect.height * 10) / 10,
+              kind: "hit-obscured",
+            });
+            break;
+          }
+        }
+      }
+    }
+
+    return {
+      position: pos,
+      scrollY: Math.round(window.scrollY),
+      optionTitlesMeasured: optionTitleEls.length,
+      choiceTitlesMeasured: choiceTitleEls.length,
+      controlsMeasured: controlEls.length,
+      pickVisible,
+      inViewportHitChecks,
+      minPickGapPx: minPickGapPx === Infinity ? null : Math.round(minPickGapPx * 10) / 10,
+      violations,
+    };
+  }, position);
 }
 
 async function locateDecoratedChoice(page: Page, label: string): Promise<Locator | null> {
@@ -378,9 +696,13 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
     for (const frag of missingFragments) reasons.push(`lead:missing-fragment:${frag}`);
     const leadPassed = questionVisible && recommendationLeading && missingFragments.length === 0;
 
-    // 2. Distinct picture and authored consequences per option
+    // 2. Distinct readable picture, option-specific downside, and authored consequences per option
     let allOptionsOk = true;
     const seenSignatures = new Set<string>();
+    const optionPictures: OptionPictureEvidence[] = [];
+    let minOptionLabelPx = Infinity;
+    let downsidesMatched = 0;
+
     for (const truthOpt of grading.gradingKey.truth.options) {
       const group = page.getByRole("group", { name: truthOpt.label, exact: true });
       if ((await group.count()) !== 1 || !(await group.isVisible())) {
@@ -395,12 +717,51 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
       else seenSignatures.add(pic.signature!);
       if (!pic.fitsViewport) reasons.push(`option:picture-overflow:${truthOpt.label}`);
 
+      if (pic.minLabelPx !== null && pic.minLabelPx < minOptionLabelPx) {
+        minOptionLabelPx = pic.minLabelPx;
+      }
+      const labelSizeOk = pic.labelCount > 0 && pic.minLabelPx !== null && pic.minLabelPx >= grading.minPictureLabelPx;
+      if (!labelSizeOk) reasons.push(`option:label-too-small:${truthOpt.label}:${pic.minLabelPx ?? 0}px`);
+      if (pic.clippedLabelCount > 0) reasons.push(`option:label-clipped:${truthOpt.label}:${pic.clippedLabelCount}`);
+      if (pic.overlappingLabelCount > 0) reasons.push(`option:label-overlap:${truthOpt.label}:${pic.overlappingLabelCount}`);
+
+      const picCheck = grading.optionPictureChecks[truthOpt.label];
+      const downsideMatched = picCheck
+        ? picCheck.downsidePatterns.every((pattern) => pattern.test(pic.visibleLabelText))
+        : pic.labelCount > 0;
+      if (downsideMatched) downsidesMatched += 1;
+      else reasons.push(`option:downside-missing:${truthOpt.label}`);
+
+      const arrowOk = picCheck?.requireCurveArrow ? pic.curveArrowOk : true;
+      if (!arrowOk) reasons.push(`option:arrow-malformed:${truthOpt.label}`);
+
+      optionPictures.push({
+        label: truthOpt.label,
+        labelCount: pic.labelCount,
+        minLabelPx: pic.minLabelPx,
+        clippedLabelCount: pic.clippedLabelCount,
+        overlappingLabelCount: pic.overlappingLabelCount,
+        downsideMatched,
+        curveArrowOk: picCheck?.requireCurveArrow ? pic.curveArrowOk : null,
+      });
+
       const expectedRows = grading.optionConsequences[truthOpt.label] ?? [];
       const rows = await readTableRows(group);
       const consequencesOk = expectedRows.every((exp) => matchesOutcomeRow(rows, exp, true));
       if (!consequencesOk) reasons.push(`option:consequences-mismatch:${truthOpt.label}`);
 
-      if (!picOk || !pic.fitsViewport || !consequencesOk) allOptionsOk = false;
+      if (
+        !picOk ||
+        !pic.fitsViewport ||
+        !labelSizeOk ||
+        pic.clippedLabelCount > 0 ||
+        pic.overlappingLabelCount > 0 ||
+        !downsideMatched ||
+        !arrowOk ||
+        !consequencesOk
+      ) {
+        allOptionsOk = false;
+      }
     }
     const optionCount = grading.gradingKey.truth.options.length;
     const distinctPictureCount = seenSignatures.size;
@@ -408,6 +769,53 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
       reasons.push(`options:duplicate-pictures:${distinctPictureCount}/${optionCount}`);
     }
     const optionsPassed = allOptionsOk && distinctPictureCount === optionCount;
+
+    // 2b. Unobscured option and choice titles at sampled reading positions (against controls including Pick)
+    const titleSamples: TitleClearanceSample[] = [];
+    const recordTitleSample = async (pos: string) => {
+      const sample = await measureTitleClearanceAtCurrentScroll(page, pos);
+      titleSamples.push(sample);
+      if (sample.optionTitlesMeasured < optionCount) reasons.push(`titles:missing-option-titles:${pos}`);
+      if (sample.choiceTitlesMeasured < optionCount) reasons.push(`titles:missing-choice-titles:${pos}`);
+      if (!sample.pickVisible) reasons.push(`titles:missing-pick-control:${pos}`);
+      for (const v of sample.violations) {
+        reasons.push(`title:obscured:${v.position}:${v.kind}:${v.title}`);
+      }
+      if (sample.minPickGapPx !== null && sample.minPickGapPx <= 0) {
+        reasons.push(`title:zero-pick-gap:${pos}`);
+      }
+    };
+
+    await recordTitleSample("top");
+    for (let i = 0; i < grading.gradingKey.truth.options.length; i++) {
+      const truthOpt = grading.gradingKey.truth.options[i];
+      if (!truthOpt) continue;
+      const group = page.getByRole("group", { name: truthOpt.label, exact: true });
+      if ((await group.count()) === 1) {
+        const headingEl = group.locator("h3").first();
+        if ((await headingEl.count()) === 1) {
+          await headingEl.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+          await recordTitleSample(`option-read-${i}`);
+        }
+      }
+    }
+    await page.evaluate((vpHeight: number) => {
+      const chooser =
+        document.querySelector('section[aria-label="Record your decision"]') ??
+        document.querySelector('[role="listbox"]') ??
+        document.querySelector('[role="radiogroup"]');
+      if (!chooser) return;
+      const rect = chooser.getBoundingClientRect();
+      window.scrollTo(0, Math.max(0, Math.round(rect.top + window.scrollY - vpHeight * 0.35)));
+    }, viewport.height);
+    await recordTitleSample("chooser-read");
+
+    await page.evaluate(() => {
+      const pick = document.querySelector("[data-ap-commit], [data-ap-bar], .cc-ap-bar-slot");
+      if (pick instanceof HTMLElement) pick.scrollIntoView({ block: "center", inline: "nearest" });
+    });
+    await recordTitleSample("chooser-bottom");
+    const readingSampleCount = titleSamples.length;
 
     // 3. Editable usage and forecast comparison against 37,500 break-even crossing
     const usageInput = page.getByRole("spinbutton", { name: USAGE_INPUT_NAME });
@@ -477,17 +885,62 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
     };
     const choiceSteps: ChoiceStepGradeResult[] = [];
     let choicesPassed = false;
-    const buildReport = (): BudgetGradeReport => ({
-      hasHorizontalOverflow,
-      lead: { passed: leadPassed },
-      options: { total: optionCount, distinctPictureCount, passed: optionsPassed },
-      usage: { steps: usageSteps, passed: usagePassed },
-      ceilingScope: { status: ceilingScopeRes.status, count: ceilingScopeRes.count },
-      ceiling,
-      choices: { steps: choiceSteps, passed: choicesPassed },
-      reasons,
-      passed: reasons.length === 0 && leadPassed && optionsPassed && usagePassed && ceiling.passed && choicesPassed,
-    });
+    const buildTitleClearance = (): TitleClearanceResult => {
+      const focusSamples = Math.max(0, titleSamples.length - readingSampleCount);
+      const inViewportHitChecks = titleSamples.reduce((sum, s) => sum + s.inViewportHitChecks, 0);
+      const obscuredCount = titleSamples.reduce((sum, s) => sum + s.violations.length, 0);
+      const gaps = titleSamples
+        .map((s) => s.minPickGapPx)
+        .filter((g): g is number => g !== null);
+      const minPickGapPx = gaps.length > 0 ? Math.min(...gaps) : null;
+      const passed =
+        readingSampleCount > 0 &&
+        inViewportHitChecks > 0 &&
+        obscuredCount === 0 &&
+        minPickGapPx !== null &&
+        minPickGapPx > 0 &&
+        titleSamples.every(
+          (s) => s.optionTitlesMeasured >= optionCount && s.choiceTitlesMeasured >= optionCount && s.pickVisible,
+        );
+      return {
+        readingSamples: readingSampleCount,
+        focusSamples,
+        inViewportHitChecks,
+        minPickGapPx,
+        obscuredCount,
+        samples: titleSamples,
+        passed,
+      };
+    };
+    const buildReport = (): BudgetGradeReport => {
+      const titleClearance = buildTitleClearance();
+      return {
+        hasHorizontalOverflow,
+        lead: { passed: leadPassed },
+        options: {
+          total: optionCount,
+          distinctPictureCount,
+          minLabelPx: minOptionLabelPx === Infinity ? null : minOptionLabelPx,
+          downsidesMatched,
+          pictures: optionPictures,
+          passed: optionsPassed,
+        },
+        titleClearance,
+        usage: { steps: usageSteps, passed: usagePassed },
+        ceilingScope: { status: ceilingScopeRes.status, count: ceilingScopeRes.count },
+        ceiling,
+        choices: { steps: choiceSteps, passed: choicesPassed },
+        reasons,
+        passed:
+          reasons.length === 0 &&
+          leadPassed &&
+          optionsPassed &&
+          titleClearance.passed &&
+          usagePassed &&
+          ceiling.passed &&
+          choicesPassed,
+      };
+    };
     if (!ceilingScopeRes.locator) {
       reasons.push("missing:ceilingScope");
       return buildReport();
@@ -598,6 +1051,7 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
 
       const beforeSelect = await readEventLog(page);
       await activateControl(choiceEl, useTouch);
+      await recordTitleSample(`focus:${label}`);
       const afterSelect = await readEventLog(page);
       const statusOutsideAfterSelect = await filterOutsideRegion(page.getByRole("status"), ceilingScope);
 
