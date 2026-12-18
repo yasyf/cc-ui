@@ -316,6 +316,10 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
     const questionVisible = headingText.includes(normalizeSpace(grading.gradingKey.truth.question));
     if (!questionVisible) reasons.push("lead:missing-question");
 
+    const viewport = await page.evaluate(() => ({
+      width: document.documentElement.clientWidth,
+      height: document.documentElement.clientHeight,
+    }));
     const listbox = page.getByRole("listbox");
     const radiogroup = page.getByRole("radiogroup");
     const choiceListBox =
@@ -324,24 +328,55 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
         : (await radiogroup.count()) > 0
           ? await radiogroup.first().boundingBox()
           : null;
-    const recTextLocator = page.getByText(grading.gradingKey.truth.recommended, { exact: false });
-    let recommendationAboveChoices = false;
-    const recCount = await recTextLocator.count();
+    const optionTops: number[] = [];
+    if (choiceListBox) optionTops.push(choiceListBox.y);
+    for (const truthOpt of grading.gradingKey.truth.options) {
+      const group = page.getByRole("group", { name: truthOpt.label, exact: true });
+      if ((await group.count()) === 1 && (await group.isVisible())) {
+        const groupBox = await group.boundingBox();
+        if (groupBox) optionTops.push(groupBox.y);
+      }
+    }
+    const firstOptionY = optionTops.length > 0 ? Math.min(...optionTops) : null;
+
+    const recommendedPattern = escapeRegExp(normalizeSpace(grading.gradingKey.truth.recommended)).replace(/ /g, "\\s+");
+    const recStatementPattern = new RegExp(
+      `(?:\\brecommend(?:ed|ation|s)?\\b[\\s\\S]*${recommendedPattern}|${recommendedPattern}[\\s\\S]*\\brecommend(?:ed|ation|s)?\\b)`,
+      "i",
+    );
+    const recStatementLocator = page.getByText(recStatementPattern);
+    let recommendationLeading = false;
+    const recCount = await recStatementLocator.count();
     for (let i = 0; i < recCount; i++) {
-      const candidate = recTextLocator.nth(i);
+      const candidate = recStatementLocator.nth(i);
       if (!(await candidate.isVisible())) continue;
+      const validStatementEl = await candidate.evaluate((el) => {
+        const disallowed = "table, [role='listbox'], [role='radiogroup'], [role='option'], [role='radio']";
+        return !el.closest(disallowed) && !el.querySelector(disallowed);
+      });
+      if (!validStatementEl) continue;
+      if (!recStatementPattern.test(normalizeSpace(await candidate.innerText()))) continue;
       const box = await candidate.boundingBox();
-      if (box && (!choiceListBox || box.y + box.height <= choiceListBox.y + 4)) {
-        recommendationAboveChoices = true;
+      if (
+        box &&
+        box.width > 0 &&
+        box.height > 0 &&
+        box.x >= -1 &&
+        box.x + box.width <= viewport.width + 1 &&
+        box.y >= -1 &&
+        box.y + box.height <= viewport.height + 1 &&
+        (firstOptionY === null || box.y + box.height <= firstOptionY + 4)
+      ) {
+        recommendationLeading = true;
         break;
       }
     }
-    if (!recommendationAboveChoices) reasons.push("lead:recommendation-not-leading");
+    if (!recommendationLeading) reasons.push("lead:recommendation-not-leading");
 
     const bodyText = normalizeSpace(await page.locator("body").innerText());
     const missingFragments = grading.leadFragments.filter((frag) => !bodyText.includes(frag));
     for (const frag of missingFragments) reasons.push(`lead:missing-fragment:${frag}`);
-    const leadPassed = questionVisible && recommendationAboveChoices && missingFragments.length === 0;
+    const leadPassed = questionVisible && recommendationLeading && missingFragments.length === 0;
 
     // 2. Distinct picture and authored consequences per option
     let allOptionsOk = true;
