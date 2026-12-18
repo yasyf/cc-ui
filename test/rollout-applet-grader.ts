@@ -27,12 +27,18 @@ export interface RolloutOptionExpectation {
   downsidePatterns: readonly RegExp[];
 }
 
+export interface RolloutSwitchConditionExpectation {
+  alternative: string;
+  conditionPatterns: readonly RegExp[];
+}
+
 export interface RolloutGradingSpec {
   gradingKey: DecisionGradingKey;
   leadChecks: {
     continuity: RegExp;
     copyComplete: RegExp;
     cutoffPst: RegExp;
+    switchConditions: readonly RolloutSwitchConditionExpectation[];
   };
   calendarChecks: {
     freezePattern: RegExp;
@@ -104,6 +110,7 @@ export interface RolloutGradeReport {
     copyCompleteOk: boolean;
     cutoffPstOk: boolean;
     recommendationLeading: boolean;
+    switchConditionsOk: boolean;
     passed: boolean;
   };
   calendar: {
@@ -111,6 +118,7 @@ export interface RolloutGradeReport {
     distinctPictureCount: number;
     commonScaleAligned: boolean;
     minLabelPx: number | null;
+    markerCrossedLabelCount: number;
     passed: boolean;
   };
   schedule: { steps: ScheduleStepResult[]; passed: boolean };
@@ -253,6 +261,46 @@ async function hasLeadingMatch(
   return false;
 }
 
+async function hasLeadingSwitchConditions(
+  page: Page,
+  switchConditions: readonly RolloutSwitchConditionExpectation[],
+  viewport: { width: number; height: number },
+  firstOptionY: number | null,
+): Promise<boolean> {
+  if (switchConditions.length === 0) return true;
+  const noteTexts = await page.evaluate(
+    ({ vpWidth, vpHeight, maxBottom }) => {
+      const clean = (value: string | null | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+      const disallowed =
+        "table, [role='listbox'], [role='radiogroup'], [role='option'], [role='radio'], [role='group'], svg";
+      const blockChildren = "p, li, div, section, header, article, blockquote, aside";
+      const texts: string[] = [];
+      for (const el of Array.from(document.querySelectorAll("p, li, div, aside, dd"))) {
+        if (el.closest(disallowed) || el.querySelector(disallowed)) continue;
+        if (el.querySelector(blockChildren)) continue;
+        const style = getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        if (rect.left < -1 || rect.right > vpWidth + 1) continue;
+        if (rect.top < -1 || rect.bottom > vpHeight + 1) continue;
+        if (maxBottom !== null && rect.bottom > maxBottom + 4) continue;
+        const raw = el instanceof HTMLElement ? el.innerText : el.textContent;
+        const text = clean(raw);
+        if (text) texts.push(text);
+      }
+      return texts;
+    },
+    { vpWidth: viewport.width, vpHeight: viewport.height, maxBottom: firstOptionY },
+  );
+
+  const segments = noteTexts.flatMap((text) => text.split(/(?<=[.!?;])\s+/).map(normalizeSpace).filter(Boolean));
+  return switchConditions.every((spec) => {
+    const altPattern = new RegExp(`\\b${escapeRegExp(normalizeSpace(spec.alternative)).replace(/ /g, "\\s+")}\\b`, "i");
+    return segments.some((seg) => altPattern.test(seg) && spec.conditionPatterns.every((p) => p.test(seg)));
+  });
+}
+
 async function readCalendarSvgEvidence(group: Locator): Promise<{
   visible: boolean;
   fitsViewport: boolean;
@@ -262,6 +310,7 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
   minLabelPx: number | null;
   clippedLabelCount: number;
   overlappingLabelCount: number;
+  markerCrossedLabelCount: number;
   freezeNorm: { left: number; right: number } | null;
   deadlineNormX: number | null;
 }> {
@@ -276,6 +325,7 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
       minLabelPx: null,
       clippedLabelCount: 0,
       overlappingLabelCount: 0,
+      markerCrossedLabelCount: 0,
       freezeNorm: null,
       deadlineNormX: null,
     };
@@ -382,6 +432,102 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
       }
     }
 
+    const toScreen = (node: Element, x: number, y: number): { x: number; y: number } | null => {
+      if (!(node instanceof SVGGraphicsElement)) return null;
+      const ctm = node.getScreenCTM();
+      if (!ctm) return null;
+      return { x: ctm.a * x + ctm.c * y + ctm.e, y: ctm.b * x + ctm.d * y + ctm.f };
+    };
+    const hasDashedStroke = (node: Element): boolean => {
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+      if (style.stroke === "none" || parseFloat(style.strokeOpacity) === 0 || parseFloat(style.strokeWidth) <= 0) {
+        return false;
+      }
+      const dash = (node.getAttribute("stroke-dasharray") ?? style.strokeDasharray ?? "").trim();
+      return Boolean(dash) && dash !== "none";
+    };
+    const markerSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    for (const rectEl of Array.from(el.querySelectorAll("rect"))) {
+      if (!hasDashedStroke(rectEl)) continue;
+      const rx = Number(rectEl.getAttribute("x") ?? "NaN");
+      const ry = Number(rectEl.getAttribute("y") ?? "NaN");
+      const rw = Number(rectEl.getAttribute("width") ?? "NaN");
+      const rh = Number(rectEl.getAttribute("height") ?? "NaN");
+      if (!Number.isFinite(rx) || !Number.isFinite(ry) || !Number.isFinite(rw) || !Number.isFinite(rh)) continue;
+      if (rw <= 0 || rh <= 0) continue;
+      const tl = toScreen(rectEl, rx, ry);
+      const tr = toScreen(rectEl, rx + rw, ry);
+      const br = toScreen(rectEl, rx + rw, ry + rh);
+      const bl = toScreen(rectEl, rx, ry + rh);
+      if (tl && tr && br && bl) {
+        markerSegments.push(
+          { x1: tl.x, y1: tl.y, x2: tr.x, y2: tr.y },
+          { x1: tr.x, y1: tr.y, x2: br.x, y2: br.y },
+          { x1: br.x, y1: br.y, x2: bl.x, y2: bl.y },
+          { x1: bl.x, y1: bl.y, x2: tl.x, y2: tl.y },
+        );
+      }
+    }
+    for (const lineEl of Array.from(el.querySelectorAll("line"))) {
+      if (!hasDashedStroke(lineEl)) continue;
+      const x1 = Number(lineEl.getAttribute("x1") ?? "NaN");
+      const y1 = Number(lineEl.getAttribute("y1") ?? "NaN");
+      const x2 = Number(lineEl.getAttribute("x2") ?? "NaN");
+      const y2 = Number(lineEl.getAttribute("y2") ?? "NaN");
+      if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
+      const p1 = toScreen(lineEl, x1, y1);
+      const p2 = toScreen(lineEl, x2, y2);
+      if (p1 && p2) markerSegments.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+    }
+    const segmentIntersectsRect = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      rect: { left: number; right: number; top: number; bottom: number },
+    ): boolean => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      let t0 = 0;
+      let t1 = 1;
+      const checks: ReadonlyArray<readonly [number, number]> = [
+        [-dx, x1 - rect.left],
+        [dx, rect.right - x1],
+        [-dy, y1 - rect.top],
+        [dy, rect.bottom - y1],
+      ];
+      for (const [p, q] of checks) {
+        if (p === 0) {
+          if (q < 0) return false;
+        } else {
+          const r = q / p;
+          if (p < 0) {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+          } else {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+          }
+        }
+      }
+      return t0 <= t1;
+    };
+    let markerCrossedLabelCount = 0;
+    for (const labelRect of textRects) {
+      const insetX = Math.min(1, (labelRect.right - labelRect.left) * 0.25);
+      const insetY = Math.min(1, (labelRect.bottom - labelRect.top) * 0.25);
+      const inset = {
+        left: labelRect.left + insetX,
+        right: labelRect.right - insetX,
+        top: labelRect.top + insetY,
+        bottom: labelRect.bottom - insetY,
+      };
+      if (markerSegments.some((seg) => segmentIntersectsRect(seg.x1, seg.y1, seg.x2, seg.y2, inset))) {
+        markerCrossedLabelCount += 1;
+      }
+    }
+
     return {
       signature: signature || null,
       labelCount: labelParts.length,
@@ -389,6 +535,7 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
       minLabelPx: minFont === Infinity ? null : Math.round(minFont * 10) / 10,
       clippedLabelCount,
       overlappingLabelCount,
+      markerCrossedLabelCount,
       freezeNorm,
       deadlineNormX,
     };
@@ -567,7 +714,16 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
     const recommendationLeading = await hasLeadingMatch(page, recStatementPattern, viewport, firstOptionY);
     if (!recommendationLeading) reasons.push("lead:recommendation-not-leading");
 
-    const leadPassed = headingOk && continuityOk && copyCompleteOk && cutoffPstOk && recommendationLeading;
+    const switchConditionsOk = await hasLeadingSwitchConditions(
+      page,
+      grading.leadChecks.switchConditions,
+      viewport,
+      firstOptionY,
+    );
+    if (!switchConditionsOk) reasons.push("lead:missing-switch-conditions");
+
+    const leadPassed =
+      headingOk && continuityOk && copyCompleteOk && cutoffPstOk && recommendationLeading && switchConditionsOk;
 
     // 2. Common calendar scale with holiday freeze, deadline, stages, exposure, rollback, and downside
     let allOptionsOk = true;
@@ -576,6 +732,7 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
     const freezeRights: number[] = [];
     const deadlineXs: number[] = [];
     let minLabelPx = Infinity;
+    let markerCrossedLabelCount = 0;
 
     for (const optSpec of grading.calendarChecks.options) {
       const group = page.getByRole("group", { name: optSpec.label, exact: true });
@@ -597,6 +754,10 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
       if (!labelSizeOk) reasons.push(`option:label-too-small:${optSpec.label}:${pic.minLabelPx ?? 0}px`);
       if (pic.clippedLabelCount > 0) reasons.push(`option:label-clipped:${optSpec.label}:${pic.clippedLabelCount}`);
       if (pic.overlappingLabelCount > 0) reasons.push(`option:label-overlap:${optSpec.label}:${pic.overlappingLabelCount}`);
+      markerCrossedLabelCount += pic.markerCrossedLabelCount;
+      if (pic.markerCrossedLabelCount > 0) {
+        reasons.push(`option:marker-crosses-label:${optSpec.label}:${pic.markerCrossedLabelCount}`);
+      }
 
       const hasFreezeLabel = grading.calendarChecks.freezePattern.test(pic.visibleLabelText);
       const hasDeadlineLabel = grading.calendarChecks.deadlinePattern.test(pic.visibleLabelText);
@@ -624,6 +785,7 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
         !labelSizeOk ||
         pic.clippedLabelCount > 0 ||
         pic.overlappingLabelCount > 0 ||
+        pic.markerCrossedLabelCount > 0 ||
         !hasFreezeLabel ||
         !pic.freezeNorm ||
         !hasDeadlineLabel ||
@@ -959,6 +1121,7 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
         copyCompleteOk,
         cutoffPstOk,
         recommendationLeading,
+        switchConditionsOk,
         passed: leadPassed,
       },
       calendar: {
@@ -966,6 +1129,7 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
         distinctPictureCount,
         commonScaleAligned,
         minLabelPx: minLabelPx === Infinity ? null : minLabelPx,
+        markerCrossedLabelCount,
         passed: calendarPassed,
       },
       schedule: { steps: scheduleSteps, passed: schedulePassed },
