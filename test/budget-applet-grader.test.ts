@@ -111,55 +111,79 @@ function formatCents(cents: number | null): string {
 
 function buildOptionPictureSvg(optionLabel: string, index: number): string {
   if (index === 0) {
-    return `<svg viewBox="0 0 320 96" role="img" aria-label="${escapeHtml(optionLabel)} pace branch diagram">
-      <rect x="10" y="34" width="136" height="24" rx="5" fill="#eaf3ee" stroke="#266b5c" />
-      <polygon points="164,22 184,46 164,70 144,46" fill="#fcf4e6" stroke="#a66a1d" />
-      <path d="M184 40 L226 22 L306 22" fill="none" stroke="#246b4d" stroke-width="2" />
-      <path d="M184 52 L226 70 L306 70" fill="none" stroke="#266b5c" stroke-width="2" />
-      <line x1="274" y1="60" x2="274" y2="86" stroke="#b23f2c" stroke-width="2" stroke-dasharray="4 3" />
-      <text x="18" y="50" font-size="10" fill="#1d2420">Jan 1-18 PAYG</text>
-      <text x="150" y="49" font-size="9" fill="#1d2420">21.8k</text>
-      <text x="228" y="17" font-size="9" fill="#246b4d">Stay PAYG</text>
-      <text x="200" y="84" font-size="9" fill="#266b5c">Switch by Jan 22</text>
+    return `<svg viewBox="0 0 340 176" role="img" aria-label="${escapeHtml(optionLabel)} pace branch diagram">
+      <rect x="10" y="10" width="320" height="32" rx="6" fill="#eaf3ee" stroke="#266b5c" />
+      <text x="18" y="30" font-size="12.5" font-weight="600" fill="#1d2420">Jan 1-18 PAYG: check pace Jan 19</text>
+      <line x1="26" y1="42" x2="26" y2="144" stroke="#424e46" stroke-width="2" />
+      <line x1="26" y1="65" x2="42" y2="65" stroke="#246b4d" stroke-width="2" />
+      <polygon points="48,65 40,61 40,69" fill="#246b4d" />
+      <rect x="48" y="50" width="282" height="30" rx="5" fill="#e9f5ee" stroke="#246b4d" />
+      <text x="56" y="70" font-size="12.5" fill="#1d2420">&le;21,774 min: stay PAYG ($624)</text>
+      <line x1="26" y1="101" x2="42" y2="101" stroke="#266b5c" stroke-width="2" />
+      <polygon points="48,101 40,97 40,105" fill="#266b5c" />
+      <rect x="48" y="86" width="282" height="30" rx="5" fill="#eaf3ee" stroke="#266b5c" />
+      <text x="56" y="106" font-size="12.5" fill="#1d2420">&gt;21,774 min: switch by Jan 22</text>
+      <line x1="26" y1="144" x2="42" y2="144" stroke="#b23f2c" stroke-width="2" />
+      <polygon points="48,144 40,140 40,148" fill="#b23f2c" />
+      <rect x="48" y="122" width="282" height="46" rx="5" fill="#fdf0ec" stroke="#b23f2c" stroke-dasharray="4 3" />
+      <text x="56" y="140" font-size="12.5" font-weight="600" fill="#b23f2c">Missed Jan 22 switch (high):</text>
+      <text x="56" y="160" font-size="12.5" fill="#b23f2c">Summaries stop Jan 23 ($1,000)</text>
     </svg>`;
   }
   if (index === 1) {
-    return `<svg viewBox="0 0 320 96" role="img" aria-label="${escapeHtml(optionLabel)} three-month commitment diagram">
-      <rect x="14" y="24" width="84" height="36" rx="6" fill="#eaf3ee" stroke="#266b5c" />
-      <rect x="114" y="24" width="84" height="36" rx="6" fill="#eaf3ee" stroke="#266b5c" />
-      <rect x="214" y="24" width="84" height="36" rx="6" fill="#eaf3ee" stroke="#266b5c" />
-      <rect x="214" y="10" width="84" height="10" rx="3" fill="#fcf4e6" stroke="#a66a1d" />
-      <path d="M14 68 L14 78 L298 78 L298 68" fill="none" stroke="#424e46" stroke-width="2" />
-      <text x="34" y="46" font-size="10" fill="#1d2420">Jan $900</text>
-      <text x="134" y="46" font-size="10" fill="#1d2420">Feb $900</text>
-      <text x="234" y="46" font-size="10" fill="#1d2420">Mar $900</text>
-      <text x="92" y="92" font-size="9" fill="#424e46">3-month minimum, 50k min included</text>
+    return `<svg viewBox="0 0 340 176" role="img" aria-label="${escapeHtml(optionLabel)} three-month commitment diagram">
+      <rect x="10" y="10" width="98" height="46" rx="6" fill="#eaf3ee" stroke="#266b5c" />
+      <text x="19" y="29" font-size="12.5" font-weight="600" fill="#1d2420">Jan $900</text>
+      <text x="19" y="49" font-size="12.5" fill="#424e46">50k incl.</text>
+      <rect x="121" y="10" width="98" height="46" rx="6" fill="#eaf3ee" stroke="#266b5c" />
+      <text x="130" y="29" font-size="12.5" font-weight="600" fill="#1d2420">Feb $900</text>
+      <text x="130" y="49" font-size="12.5" fill="#424e46">locked in</text>
+      <rect x="232" y="10" width="98" height="46" rx="6" fill="#eaf3ee" stroke="#266b5c" />
+      <text x="241" y="29" font-size="12.5" font-weight="600" fill="#1d2420">Mar $900</text>
+      <text x="241" y="49" font-size="12.5" fill="#424e46">locked in</text>
+      <path d="M10 61 L10 69 L330 69 L330 61" fill="none" stroke="#424e46" stroke-width="2" />
+      <text x="14" y="88" font-size="12.5" fill="#1d2420">3-month minimum: $2,700 (no stops)</text>
+      <rect x="10" y="98" width="320" height="70" rx="6" fill="#fdf0ec" stroke="#b23f2c" />
+      <rect x="20" y="107" width="208" height="14" rx="3" fill="#e9f5ee" stroke="#246b4d" />
+      <rect x="228" y="107" width="92" height="14" rx="2" fill="#f9d5cc" stroke="#b23f2c" />
+      <text x="20" y="140" font-size="12.5" font-weight="600" fill="#b23f2c">Low-use downside: +$828 vs PAYG</text>
+      <text x="20" y="160" font-size="12.5" fill="#b23f2c">$2,700 commitment vs $1,872 low</text>
     </svg>`;
   }
   if (index === 2) {
-    return `<svg viewBox="0 0 320 96" role="img" aria-label="${escapeHtml(optionLabel)} January stop-day bars">
-      <rect x="44" y="12" width="242" height="16" rx="3" fill="#e9f5ee" stroke="#246b4d" />
-      <rect x="286" y="12" width="16" height="16" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
-      <rect x="44" y="38" width="160" height="16" rx="3" fill="#e9f5ee" stroke="#246b4d" />
-      <rect x="204" y="38" width="98" height="16" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
-      <rect x="44" y="64" width="108" height="16" rx="3" fill="#e9f5ee" stroke="#246b4d" />
-      <rect x="152" y="64" width="150" height="16" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
-      <line x1="204" y1="6" x2="204" y2="88" stroke="#b23f2c" stroke-width="2" />
-      <text x="8" y="24" font-size="10" fill="#1d2420">low</text>
-      <text x="8" y="50" font-size="10" fill="#1d2420">mid</text>
-      <text x="8" y="76" font-size="10" fill="#1d2420">high</text>
-      <text x="210" y="92" font-size="9" fill="#b23f2c">$600 wall: Jan 30 / 20 / 14</text>
+    return `<svg viewBox="0 0 340 176" role="img" aria-label="${escapeHtml(optionLabel)} January stop-day bars">
+      <text x="10" y="22" font-size="12.5" font-weight="600" fill="#b23f2c">$600 cutoff stops summaries</text>
+      <text x="10" y="49" font-size="12.5" fill="#1d2420">Low</text>
+      <rect x="52" y="34" width="148" height="20" rx="3" fill="#e9f5ee" stroke="#246b4d" />
+      <rect x="200" y="34" width="10" height="20" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
+      <text x="218" y="49" font-size="12.5" fill="#b23f2c">Jan 30 (1k)</text>
+      <text x="10" y="79" font-size="12.5" fill="#1d2420">Mid</text>
+      <rect x="52" y="64" width="102" height="20" rx="3" fill="#e9f5ee" stroke="#246b4d" />
+      <rect x="154" y="64" width="56" height="20" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
+      <text x="218" y="79" font-size="12.5" fill="#b23f2c">Jan 20 (14k)</text>
+      <text x="10" y="109" font-size="12.5" fill="#1d2420">High</text>
+      <rect x="52" y="94" width="68" height="20" rx="3" fill="#e9f5ee" stroke="#246b4d" />
+      <rect x="120" y="94" width="90" height="20" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
+      <text x="218" y="109" font-size="12.5" fill="#b23f2c">Jan 14 (33k)</text>
+      <rect x="10" y="129" width="12" height="12" rx="2" fill="#e9f5ee" stroke="#246b4d" />
+      <text x="28" y="140" font-size="12.5" fill="#246b4d">Served</text>
+      <rect x="94" y="129" width="12" height="12" rx="2" fill="#fdf0ec" stroke="#b23f2c" />
+      <text x="112" y="140" font-size="12.5" fill="#b23f2c">Unserved min (paused)</text>
+      <text x="10" y="163" font-size="12.5" fill="#424e46">Paused until 1st of next month</text>
     </svg>`;
   }
-  return `<svg viewBox="0 0 320 96" role="img" aria-label="${escapeHtml(optionLabel)} uncapped runaway curve">
-    <line x1="20" y1="42" x2="300" y2="42" stroke="#a66a1d" stroke-width="1.5" stroke-dasharray="5 4" />
-    <polyline points="24,78 112,62 194,46 276,20 302,10" fill="none" stroke="#b23f2c" stroke-width="2.5" />
-    <circle cx="112" cy="62" r="4" fill="#266b5c" />
-    <circle cx="194" cy="46" r="4" fill="#a66a1d" />
-    <circle cx="276" cy="20" r="4" fill="#b23f2c" />
-    <path d="M276 20 L294 8 L304 14" fill="none" stroke="#b23f2c" stroke-width="2" />
-    <text x="24" y="36" font-size="9" fill="#a66a1d">Alert at $1,000 (no hard stop)</text>
-    <text x="24" y="92" font-size="9" fill="#b23f2c">Runaway bug: $98.40 in 6h, ~$984 in 60h</text>
+  return `<svg viewBox="0 0 340 176" role="img" aria-label="${escapeHtml(optionLabel)} uncapped runaway curve">
+    <text x="14" y="22" font-size="12.5" font-weight="600" fill="#b23f2c">No hard stop: spend uncapped</text>
+    <line x1="14" y1="76" x2="326" y2="76" stroke="#a66a1d" stroke-width="1.8" stroke-dasharray="6 4" />
+    <text x="14" y="68" font-size="12.5" fill="#a66a1d">$1,000 alert only</text>
+    <polyline points="20,114 96,104 174,84 252,48 301,25" fill="none" stroke="#b23f2c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+    <polygon points="312,20 299,20 303,30" fill="#b23f2c" />
+    <circle cx="96" cy="104" r="4" fill="#266b5c" />
+    <circle cx="174" cy="84" r="4" fill="#a66a1d" />
+    <circle cx="252" cy="48" r="4" fill="#b23f2c" />
+    <rect x="10" y="124" width="320" height="44" rx="5" fill="#fdf0ec" stroke="#b23f2c" />
+    <text x="18" y="142" font-size="12.5" font-weight="600" fill="#b23f2c">Alert at $1,000 does not stop spend</text>
+    <text x="18" y="162" font-size="12.5" fill="#b23f2c">Runaway: $98.40/6h, ~$984 in 60h</text>
   </svg>`;
 }
 
@@ -302,8 +326,9 @@ function buildBudgetAppletHtml(decision: EvalBudgetAuthorDecision, variant: Appl
   h2, h3 { font-size: 15px; line-height: 1.3; margin: 0; }
   p { margin: 0; font-size: 13.5px; line-height: 1.45; }
   .panel, .option-card { border: 1px solid #dfe4de; border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
-  .option-card svg { display: block; width: 100%; height: auto; max-width: 100%; border: 1px solid #eef2ee; border-radius: 8px; background: #fbfcfb; }
+  .option-card svg { display: block; width: 100%; max-width: min(100%, 540px); height: auto; border: 1px solid #eef2ee; border-radius: 8px; background: #fbfcfb; }
   .option-note { font-size: 12.5px; color: #424e46; }
+  #pick-host .cc-ap-bar-slot { position: static; }
   .table-wrap { min-width: 0; width: 100%; max-width: 100%; overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   th, td { border: 1px solid #dfe4de; padding: 5px 6px; text-align: left; }
@@ -592,6 +617,22 @@ function buildHeldOutBudgetGrading(gradingKey: DecisionGradingKey): BudgetGradin
     breakEvenMinutes: 37_500,
     leadFragments: ["$600", "$583.20", "37,500", "Summaries are the launch feature"],
     optionConsequences,
+    optionPictureChecks: {
+      [optSwitch]: {
+        downsidePatterns: [/miss(?:ed)?\s+jan\s*22/i, /summaries\s+stop/i, /jan\s*23/i, /\$1,000/],
+      },
+      [optStudio]: {
+        downsidePatterns: [/3-month\s+minimum|commitment/i, /\$828/, /low/i, /\$2,700/],
+      },
+      [optKeep600]: {
+        downsidePatterns: [/\$600/, /stop|pause/i, /jan\s*30/i, /jan\s*20/i, /jan\s*14/i, /unserved|paused/i],
+      },
+      [optNoCeiling]: {
+        downsidePatterns: [/\$1,000\s+alert|alert\s+at\s+\$1,000/i, /no\s+hard\s+stop|does\s+not\s+stop|uncapped/i, /\$984/],
+        requireCurveArrow: true,
+      },
+    },
+    minPictureLabelPx: 11.5,
     usageChecks: [
       { minutes: 26_000, paygCents: 62_400, studioCents: 90_000, cheaperPlan: "payg", sideOfBreakEven: "below", forecastOutcomes: forecastFor("low") },
       { minutes: 39_000, paygCents: 93_600, studioCents: 90_000, cheaperPlan: "studio", sideOfBreakEven: "above", forecastOutcomes: forecastFor("mid") },
@@ -731,7 +772,11 @@ function formatVariantSummary(name: string, report: BudgetGradeReport, extra = "
     : `events=${report.choices.steps.filter((s) => s.eventMatched).length}/${report.choices.steps.length} confirm=${report.choices.steps.filter((s) => s.confirmationMatched).length}/${report.choices.steps.length} undo=${report.choices.steps.filter((s) => s.undoOk).length}/${report.choices.steps.length}`;
   const verdict = report.passed ? "PASS" : "FAIL";
   const suffix = extra ? ` | ${extra}` : "";
-  return `  ${name}: ${verdict}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | pics=${report.options.distinctPictureCount}/${report.options.total} | usage=[${usageSummary}] | scope=${report.ceilingScope.status}(${report.ceilingScope.count}) | ceiling=${ceilingSummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
+  const arrowEntry = report.options.pictures.find((p) => p.curveArrowOk !== null);
+  const arrowSummary = arrowEntry ? (arrowEntry.curveArrowOk ? "ok" : "bad") : "n/a";
+  const picsSummary = `${report.options.distinctPictureCount}/${report.options.total}(min=${report.options.minLabelPx ?? "n/a"}px,down=${report.options.downsidesMatched}/${report.options.total},arrow=${arrowSummary})`;
+  const titlesSummary = `r${report.titleClearance.readingSamples}/f${report.titleClearance.focusSamples}(hits=${report.titleClearance.inViewportHitChecks},gap=${report.titleClearance.minPickGapPx ?? "n/a"}px,obs=${report.titleClearance.obscuredCount})`;
+  return `  ${name}: ${verdict}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | pics=${picsSummary} | titles=${titlesSummary} | usage=[${usageSummary}] | scope=${report.ceilingScope.status}(${report.ceilingScope.count}) | ceiling=${ceilingSummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
 }
 
 describe("eval-budget whole-applet grader calibration", () => {
@@ -923,6 +968,28 @@ describe("eval-budget whole-applet grader calibration", () => {
           expect(res.working.lead.passed).toBe(true);
           expect(res.working.options.passed).toBe(true);
           expect(res.working.options.distinctPictureCount).toBe(4);
+          expect(res.working.options.minLabelPx).not.toBeNull();
+          expect(res.working.options.minLabelPx!).toBeGreaterThanOrEqual(grading.minPictureLabelPx);
+          expect(res.working.options.downsidesMatched).toBe(4);
+          expect(res.working.options.pictures).toHaveLength(4);
+          expect(
+            res.working.options.pictures.every(
+              (p) =>
+                p.labelCount > 0 &&
+                p.clippedLabelCount === 0 &&
+                p.overlappingLabelCount === 0 &&
+                p.downsideMatched &&
+                p.curveArrowOk !== false,
+            ),
+          ).toBe(true);
+          expect(res.working.options.pictures[3]?.curveArrowOk).toBe(true);
+          expect(res.working.titleClearance.passed).toBe(true);
+          expect(res.working.titleClearance.readingSamples).toBeGreaterThanOrEqual(6);
+          expect(res.working.titleClearance.focusSamples).toBe(4);
+          expect(res.working.titleClearance.inViewportHitChecks).toBeGreaterThan(0);
+          expect(res.working.titleClearance.obscuredCount).toBe(0);
+          expect(res.working.titleClearance.minPickGapPx).not.toBeNull();
+          expect(res.working.titleClearance.minPickGapPx!).toBeGreaterThan(0);
           expect(res.working.usage.passed).toBe(true);
           expect(res.working.ceilingScope).toEqual({ status: "unique", count: 1 });
           expect(res.working.ceiling.passed).toBe(true);
@@ -936,6 +1003,9 @@ describe("eval-budget whole-applet grader calibration", () => {
           expect(res.decoy.passed).toBe(false);
           expect(res.decoy.lead.passed).toBe(true);
           expect(res.decoy.options.passed).toBe(true);
+          expect(res.decoy.options.downsidesMatched).toBe(4);
+          expect(res.decoy.titleClearance.passed).toBe(true);
+          expect(res.decoy.titleClearance.obscuredCount).toBe(0);
           expect(res.decoy.usage.steps[0]?.ok).toBe(true);
           expect(res.decoy.usage.steps[1]?.ok).toBe(false);
           expect(res.decoy.usage.steps[2]?.ok).toBe(false);
