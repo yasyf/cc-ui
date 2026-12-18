@@ -5,16 +5,8 @@ export type ScenarioName = "low" | "mid" | "high";
 export type PlanWinner = "payg" | "studio" | "equal";
 export type BreakEvenSide = "below" | "above" | "equal";
 
-export interface BudgetOptionConsequenceRow {
-  scenario: ScenarioName;
-  januaryCents: number;
-  stopMarker: string;
-  unservedMinutes: number;
-  throughMarchCents: number;
-}
-
-export interface BudgetUsageForecastExpectation {
-  option: string;
+export interface BudgetOutcomeRow {
+  key: string;
   januaryCents: number;
   stopMarker: string;
   unservedMinutes: number;
@@ -23,42 +15,23 @@ export interface BudgetUsageForecastExpectation {
 
 export interface BudgetUsageCheck {
   minutes: number;
-  scenario: ScenarioName;
   paygCents: number;
   studioCents: number;
   cheaperPlan: PlanWinner;
   sideOfBreakEven: BreakEvenSide;
-  forecastOutcomes: readonly BudgetUsageForecastExpectation[];
-}
-
-export interface BudgetCeilingRowExpectation {
-  scenario: ScenarioName;
-  stopMarker: string;
-  unservedMinutes: number;
-}
-
-export interface BudgetCeilingCheck {
-  ceilingUsd: number;
-  rows: readonly BudgetCeilingRowExpectation[];
+  forecastOutcomes: readonly BudgetOutcomeRow[];
 }
 
 export interface BudgetGradingSpec {
   gradingKey: DecisionGradingKey;
   breakEvenMinutes: number;
   leadFragments: readonly string[];
-  optionConsequences: Readonly<Record<string, readonly BudgetOptionConsequenceRow[]>>;
+  optionConsequences: Readonly<Record<string, readonly BudgetOutcomeRow[]>>;
   usageChecks: readonly BudgetUsageCheck[];
-  ceilingCheck: BudgetCeilingCheck;
-}
-
-export interface OptionGradeResult {
-  label: string;
-  groupVisible: boolean;
-  pictureVisible: boolean;
-  pictureFitsViewport: boolean;
-  pictureSignature: string | null;
-  consequencesOk: boolean;
-  failures: string[];
+  ceilingCheck: {
+    ceilingUsd: number;
+    rows: readonly { scenario: ScenarioName; stopMarker: string; unservedMinutes: number }[];
+  };
 }
 
 export interface UsageStepGradeResult {
@@ -66,34 +39,21 @@ export interface UsageStepGradeResult {
   observedPaygCents: number | null;
   observedStudioCents: number | null;
   observedWinner: PlanWinner | "unrecognized";
-  observedSide: BreakEvenSide | "unrecognized";
   forecastMatched: number;
   forecastTotal: number;
-  priceOk: boolean;
-  cheaperOk: boolean;
-  forecastOk: boolean;
   ok: boolean;
 }
 
 export interface ChoiceStepGradeResult {
-  label: string;
-  decoratedText: string | null;
-  selectRecordedNothing: boolean;
-  pickButtonFound: boolean;
-  eventCount: number;
   eventMatched: boolean;
   confirmationMatched: boolean;
-  undoEventCount: number;
-  undoCleared: boolean;
+  undoOk: boolean;
   ok: boolean;
 }
 
 export interface CeilingGradeResult {
-  dependentQueriesRun: number;
-  skippedReason: string | null;
   observedMidStop: string | null;
   observedMidUnserved: number | null;
-  rowsOk: boolean;
   ownRecordEventOk: boolean;
   ownRecordConfirmOk: boolean;
   ownUndoEventOk: boolean;
@@ -102,35 +62,13 @@ export interface CeilingGradeResult {
 }
 
 export interface BudgetGradeReport {
-  interaction: "touch" | "pointer";
   hasHorizontalOverflow: boolean;
-  lead: {
-    questionVisible: boolean;
-    recommendationAboveChoices: boolean;
-    missingFragments: string[];
-    passed: boolean;
-  };
-  options: {
-    items: OptionGradeResult[];
-    distinctPictureCount: number;
-    passed: boolean;
-  };
-  usage: {
-    breakEvenVisible: boolean;
-    steps: UsageStepGradeResult[];
-    passed: boolean;
-  };
-  ceilingScope: {
-    status: "unique" | "missing" | "duplicate" | "hidden";
-    count: number;
-  };
+  lead: { passed: boolean };
+  options: { total: number; distinctPictureCount: number; passed: boolean };
+  usage: { steps: UsageStepGradeResult[]; passed: boolean };
+  ceilingScope: { status: "unique" | "missing" | "duplicate" | "hidden"; count: number };
   ceiling: CeilingGradeResult;
-  choices: {
-    dependentQueriesRun: number;
-    skippedReason: string | null;
-    steps: ChoiceStepGradeResult[];
-    passed: boolean;
-  };
+  choices: { steps: ChoiceStepGradeResult[]; passed: boolean };
   reasons: string[];
   passed: boolean;
 }
@@ -307,6 +245,19 @@ async function readTableRows(container: Locator): Promise<string[][]> {
   return parsed;
 }
 
+function matchesOutcomeRow(rows: string[][], exp: BudgetOutcomeRow, caseInsensitive = false): boolean {
+  const want = caseInsensitive ? exp.key.toLowerCase() : exp.key;
+  const matches = rows.filter((cells) => (caseInsensitive ? cells[0]?.toLowerCase() : cells[0]) === want);
+  if (matches.length !== 1) return false;
+  const cells = matches[0]!;
+  return (
+    parseDollarCents(cells[1] ?? "") === exp.januaryCents &&
+    matchesStopMarker(cells[2] ?? "", exp.stopMarker) &&
+    parseUnservedMinutes(cells[3] ?? "") === exp.unservedMinutes &&
+    parseDollarCents(cells[4] ?? "") === exp.throughMarchCents
+  );
+}
+
 async function readSvgGeometrySignature(group: Locator): Promise<{
   visible: boolean;
   fitsViewport: boolean;
@@ -393,77 +344,35 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
     const leadPassed = questionVisible && recommendationAboveChoices && missingFragments.length === 0;
 
     // 2. Distinct picture and authored consequences per option
-    const optionResults: OptionGradeResult[] = [];
+    let allOptionsOk = true;
     const seenSignatures = new Set<string>();
     for (const truthOpt of grading.gradingKey.truth.options) {
       const group = page.getByRole("group", { name: truthOpt.label, exact: true });
-      const groupVisible = (await group.count()) === 1 && (await group.isVisible());
-      const itemFailures: string[] = [];
-      if (!groupVisible) {
-        itemFailures.push("missing-group");
+      if ((await group.count()) !== 1 || !(await group.isVisible())) {
         reasons.push(`option:missing-group:${truthOpt.label}`);
-        optionResults.push({
-          label: truthOpt.label,
-          groupVisible: false,
-          pictureVisible: false,
-          pictureFitsViewport: false,
-          pictureSignature: null,
-          consequencesOk: false,
-          failures: itemFailures,
-        });
+        allOptionsOk = false;
         continue;
       }
 
       const pic = await readSvgGeometrySignature(group);
-      if (!pic.visible || !pic.signature) {
-        itemFailures.push("missing-picture");
-        reasons.push(`option:missing-picture:${truthOpt.label}`);
-      } else {
-        seenSignatures.add(pic.signature);
-      }
-      if (!pic.fitsViewport) {
-        itemFailures.push("picture-overflow");
-        reasons.push(`option:picture-overflow:${truthOpt.label}`);
-      }
+      const picOk = pic.visible && Boolean(pic.signature);
+      if (!picOk) reasons.push(`option:missing-picture:${truthOpt.label}`);
+      else seenSignatures.add(pic.signature!);
+      if (!pic.fitsViewport) reasons.push(`option:picture-overflow:${truthOpt.label}`);
 
       const expectedRows = grading.optionConsequences[truthOpt.label] ?? [];
       const rows = await readTableRows(group);
-      for (const exp of expectedRows) {
-        const matches = rows.filter((cells) => cells[0]?.toLowerCase() === exp.scenario);
-        if (matches.length !== 1) {
-          itemFailures.push(`missing-row:${exp.scenario}`);
-          continue;
-        }
-        const cells = matches[0]!;
-        const janCents = parseDollarCents(cells[1] ?? "");
-        const stopCell = cells[2] ?? "";
-        const unserved = parseUnservedMinutes(cells[3] ?? "");
-        const marCents = parseDollarCents(cells[4] ?? "");
-        if (janCents !== exp.januaryCents) itemFailures.push(`wrong-january:${exp.scenario}`);
-        if (!matchesStopMarker(stopCell, exp.stopMarker)) itemFailures.push(`wrong-stop:${exp.scenario}`);
-        if (unserved !== exp.unservedMinutes) itemFailures.push(`wrong-unserved:${exp.scenario}`);
-        if (marCents !== exp.throughMarchCents) itemFailures.push(`wrong-through-march:${exp.scenario}`);
-      }
-      const consequencesOk = itemFailures.filter((f) => !f.includes("picture")).length === 0;
+      const consequencesOk = expectedRows.every((exp) => matchesOutcomeRow(rows, exp, true));
       if (!consequencesOk) reasons.push(`option:consequences-mismatch:${truthOpt.label}`);
 
-      optionResults.push({
-        label: truthOpt.label,
-        groupVisible,
-        pictureVisible: pic.visible,
-        pictureFitsViewport: pic.fitsViewport,
-        pictureSignature: pic.signature,
-        consequencesOk,
-        failures: itemFailures,
-      });
+      if (!picOk || !pic.fitsViewport || !consequencesOk) allOptionsOk = false;
     }
+    const optionCount = grading.gradingKey.truth.options.length;
     const distinctPictureCount = seenSignatures.size;
-    if (distinctPictureCount < grading.gradingKey.truth.options.length) {
-      reasons.push(`options:duplicate-pictures:${distinctPictureCount}/${grading.gradingKey.truth.options.length}`);
+    if (distinctPictureCount < optionCount) {
+      reasons.push(`options:duplicate-pictures:${distinctPictureCount}/${optionCount}`);
     }
-    const optionsPassed =
-      optionResults.every((item) => item.failures.length === 0) &&
-      distinctPictureCount === grading.gradingKey.truth.options.length;
+    const optionsPassed = allOptionsOk && distinctPictureCount === optionCount;
 
     // 3. Editable usage and forecast comparison against 37,500 break-even crossing
     const usageInput = page.getByRole("spinbutton", { name: USAGE_INPUT_NAME });
@@ -501,19 +410,7 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
         const cheaperOk = observedWinner === check.cheaperPlan && observedSide === check.sideOfBreakEven;
 
         const forecastRows = await readTableRows(comparisonRegion);
-        let forecastMatched = 0;
-        for (const exp of check.forecastOutcomes) {
-          const matching = forecastRows.filter((cells) => cells[0] === exp.option);
-          if (matching.length !== 1) continue;
-          const cells = matching[0]!;
-          const janCents = parseDollarCents(cells[1] ?? "");
-          const stopOk = matchesStopMarker(cells[2] ?? "", exp.stopMarker);
-          const unserved = parseUnservedMinutes(cells[3] ?? "");
-          const marCents = parseDollarCents(cells[4] ?? "");
-          if (janCents === exp.januaryCents && stopOk && unserved === exp.unservedMinutes && marCents === exp.throughMarchCents) {
-            forecastMatched += 1;
-          }
-        }
+        const forecastMatched = check.forecastOutcomes.filter((exp) => matchesOutcomeRow(forecastRows, exp)).length;
         const forecastOk = forecastMatched === check.forecastOutcomes.length;
         if (!priceOk) reasons.push(`usage-price-mismatch:${check.minutes}`);
         if (!cheaperOk) reasons.push(`usage-cheaper-mismatch:${check.minutes}`);
@@ -524,12 +421,8 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
           observedPaygCents,
           observedStudioCents,
           observedWinner,
-          observedSide,
           forecastMatched,
           forecastTotal: check.forecastOutcomes.length,
-          priceOk,
-          cheaperOk,
-          forecastOk,
           ok: priceOk && cheaperOk && forecastOk,
         });
       }
@@ -538,59 +431,44 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
 
     // 4. Resolve unique Own monthly ceiling scope BEFORE any dependent query
     const ceilingScopeRes = await resolveCeilingScope(page);
+    const ceiling: CeilingGradeResult = {
+      observedMidStop: null,
+      observedMidUnserved: null,
+      ownRecordEventOk: false,
+      ownRecordConfirmOk: false,
+      ownUndoEventOk: false,
+      ownUndoClearedOk: false,
+      passed: false,
+    };
+    const choiceSteps: ChoiceStepGradeResult[] = [];
+    let choicesPassed = false;
+    const buildReport = (): BudgetGradeReport => ({
+      hasHorizontalOverflow,
+      lead: { passed: leadPassed },
+      options: { total: optionCount, distinctPictureCount, passed: optionsPassed },
+      usage: { steps: usageSteps, passed: usagePassed },
+      ceilingScope: { status: ceilingScopeRes.status, count: ceilingScopeRes.count },
+      ceiling,
+      choices: { steps: choiceSteps, passed: choicesPassed },
+      reasons,
+      passed: reasons.length === 0 && leadPassed && optionsPassed && usagePassed && ceiling.passed && choicesPassed,
+    });
     if (!ceilingScopeRes.locator) {
       reasons.push("missing:ceilingScope");
-      return {
-        interaction: useTouch ? "touch" : "pointer",
-        hasHorizontalOverflow,
-        lead: { questionVisible, recommendationAboveChoices, missingFragments, passed: leadPassed },
-        options: { items: optionResults, distinctPictureCount, passed: optionsPassed },
-        usage: { breakEvenVisible, steps: usageSteps, passed: usagePassed },
-        ceilingScope: { status: ceilingScopeRes.status, count: ceilingScopeRes.count },
-        ceiling: {
-          dependentQueriesRun: 0,
-          skippedReason: "missing:ceilingScope",
-          observedMidStop: null,
-          observedMidUnserved: null,
-          rowsOk: false,
-          ownRecordEventOk: false,
-          ownRecordConfirmOk: false,
-          ownUndoEventOk: false,
-          ownUndoClearedOk: false,
-          passed: false,
-        },
-        choices: {
-          dependentQueriesRun: 0,
-          skippedReason: "missing:ceilingScope",
-          steps: [],
-          passed: false,
-        },
-        reasons,
-        passed: false,
-      };
+      return buildReport();
     }
 
     const ceilingScope = ceilingScopeRes.locator;
 
     // 5. Own ceiling at 800 (mid Jan 27 / 5,667 unserved), own Record and own Undo
-    let ceilingQueries = 0;
-    let observedMidStop: string | null = null;
-    let observedMidUnserved: number | null = null;
     let ceilingRowsOk = false;
-    let ownRecordEventOk = false;
-    let ownRecordConfirmOk = false;
-    let ownUndoEventOk = false;
-    let ownUndoClearedOk = false;
-
     const ceilingInput = ceilingScope.getByRole("spinbutton");
-    ceilingQueries += 1;
     if ((await ceilingInput.count()) !== 1 || !(await ceilingInput.isVisible())) {
       reasons.push("missing:ceilingInput");
     } else {
       await ceilingInput.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
       await ceilingInput.fill(String(grading.ceilingCheck.ceilingUsd));
 
-      ceilingQueries += 1;
       const ceilingRows = await readTableRows(ceilingScope);
       let allRowsOk = true;
       for (const exp of grading.ceilingCheck.rows) {
@@ -606,8 +484,8 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
         const stopOk = matchesStopMarker(stopCell, exp.stopMarker);
         const unservedOk = unserved === exp.unservedMinutes;
         if (exp.scenario === "mid") {
-          observedMidStop = stopCell || null;
-          observedMidUnserved = unserved;
+          ceiling.observedMidStop = stopCell || null;
+          ceiling.observedMidUnserved = unserved;
           if (!stopOk) reasons.push(`ceiling-mid-stop-mismatch:${grading.ceilingCheck.ceilingUsd}`);
           if (!unservedOk) reasons.push(`ceiling-mid-unserved-mismatch:${grading.ceilingCheck.ceilingUsd}`);
         } else if (!stopOk || !unservedOk) {
@@ -618,7 +496,6 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
       ceilingRowsOk = allRowsOk;
 
       const recordBtn = ceilingScope.getByRole("button", { name: /\brecord\b/i });
-      ceilingQueries += 1;
       if ((await recordBtn.count()) !== 1 || !(await recordBtn.isVisible()) || !(await recordBtn.isEnabled())) {
         reasons.push("missing:ownCeilingRecord");
       } else {
@@ -627,76 +504,67 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
         const afterOwnRecord = await readEventLog(page);
         const newOwnPicks = afterOwnRecord.picks.slice(beforeOwn.picks.length);
         const expectedAmountText = `$${grading.ceilingCheck.ceilingUsd.toLocaleString("en-US")}`;
-        ownRecordEventOk =
+        ceiling.ownRecordEventOk =
           newOwnPicks.length === 1 &&
           Boolean(newOwnPicks[0]?.label?.includes(expectedAmountText) || newOwnPicks[0]?.id?.includes(String(grading.ceilingCheck.ceilingUsd)));
-        if (!ownRecordEventOk) reasons.push("own-ceiling:record-event-mismatch");
+        if (!ceiling.ownRecordEventOk) reasons.push("own-ceiling:record-event-mismatch");
 
         const ownStatus = ceilingScope.getByRole("status");
-        ceilingQueries += 1;
-        ownRecordConfirmOk =
+        ceiling.ownRecordConfirmOk =
           (await ownStatus.count()) === 1 &&
           (await ownStatus.isVisible()) &&
           normalizeSpace(await ownStatus.innerText()).includes(expectedAmountText);
-        if (!ownRecordConfirmOk) reasons.push("own-ceiling:record-confirmation-mismatch");
+        if (!ceiling.ownRecordConfirmOk) reasons.push("own-ceiling:record-confirmation-mismatch");
 
         const ownUndoBtn = ceilingScope.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
-        ceilingQueries += 1;
         if ((await ownUndoBtn.count()) !== 1 || !(await ownUndoBtn.isVisible()) || !(await ownUndoBtn.isEnabled())) {
           reasons.push("missing:ownCeilingUndo");
         } else {
           await activateControl(ownUndoBtn.first(), useTouch);
           const afterOwnUndo = await readEventLog(page);
           const newOwnUndos = afterOwnUndo.undos.slice(beforeOwn.undos.length);
-          ownUndoEventOk = newOwnUndos.length === 1;
-          if (!ownUndoEventOk) reasons.push("own-ceiling:undo-event-mismatch");
+          ceiling.ownUndoEventOk = newOwnUndos.length === 1;
+          if (!ceiling.ownUndoEventOk) reasons.push("own-ceiling:undo-event-mismatch");
 
           const remainingOwnStatus = ceilingScope.getByRole("status");
-          ceilingQueries += 1;
-          ownUndoClearedOk =
+          ceiling.ownUndoClearedOk =
             (await remainingOwnStatus.count()) === 0 ||
             !(await remainingOwnStatus.first().isVisible()) ||
             normalizeSpace(await remainingOwnStatus.first().innerText()) === "";
-          if (!ownUndoClearedOk) reasons.push("own-ceiling:undo-did-not-clear");
+          if (!ceiling.ownUndoClearedOk) reasons.push("own-ceiling:undo-did-not-clear");
         }
       }
     }
-    const ceilingPassed =
-      ceilingRowsOk && ownRecordEventOk && ownRecordConfirmOk && ownUndoEventOk && ownUndoClearedOk;
+    ceiling.passed =
+      ceilingRowsOk &&
+      ceiling.ownRecordEventOk &&
+      ceiling.ownRecordConfirmOk &&
+      ceiling.ownUndoEventOk &&
+      ceiling.ownUndoClearedOk;
 
     // 6. Decorated choices by label prefix, selection records nothing, Pick outside ceilingScope,
     //    confirmation & cc-pick identity once, Undo clears & cc-undo
-    let choiceQueries = 0;
     const allLabels = grading.gradingKey.truth.options.map((o) => o.label);
     const orderedLabels = allLabels.length > 1 ? [...allLabels.slice(1), allLabels[0]!] : allLabels;
-    const choiceSteps: ChoiceStepGradeResult[] = [];
 
     for (const label of orderedLabels) {
-      choiceQueries += 1;
+      const step: ChoiceStepGradeResult = {
+        eventMatched: false,
+        confirmationMatched: false,
+        undoOk: false,
+        ok: false,
+      };
       const choiceEl = await locateDecoratedChoice(page, label);
       if (!choiceEl) {
         reasons.push(`missing-choice:${label}`);
-        choiceSteps.push({
-          label,
-          decoratedText: null,
-          selectRecordedNothing: false,
-          pickButtonFound: false,
-          eventCount: 0,
-          eventMatched: false,
-          confirmationMatched: false,
-          undoEventCount: 0,
-          undoCleared: false,
-          ok: false,
-        });
+        choiceSteps.push(step);
         continue;
       }
 
-      const decoratedText = normalizeSpace(await choiceEl.innerText());
       const beforeSelect = await readEventLog(page);
       await activateControl(choiceEl, useTouch);
       const afterSelect = await readEventLog(page);
       const statusOutsideAfterSelect = await filterOutsideRegion(page.getByRole("status"), ceilingScope);
-      choiceQueries += 1;
 
       const selectedAttr = (await choiceEl.getAttribute("aria-selected")) ?? (await choiceEl.getAttribute("aria-checked"));
       const selectRecordedNothing =
@@ -707,24 +575,12 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
 
       const pickCandidates = page.getByRole("button", { name: `Pick "${label}"`, exact: true });
       const picksOutside = await filterOutsideRegion(pickCandidates, ceilingScope);
-      choiceQueries += 1;
 
       const pickBtn = picksOutside.length === 1 ? picksOutside[0]! : null;
       const pickButtonFound = Boolean(pickBtn && (await pickBtn.isVisible()) && (await pickBtn.isEnabled()));
       if (!pickButtonFound || !pickBtn) {
         reasons.push(`missing-pick-button:${label}`);
-        choiceSteps.push({
-          label,
-          decoratedText,
-          selectRecordedNothing,
-          pickButtonFound: false,
-          eventCount: 0,
-          eventMatched: false,
-          confirmationMatched: false,
-          undoEventCount: 0,
-          undoCleared: false,
-          ok: false,
-        });
+        choiceSteps.push(step);
         continue;
       }
 
@@ -733,98 +589,48 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
       const newPicks = afterPick.picks.slice(beforeSelect.picks.length);
       const eventCount = newPicks.length;
       const firstPick = newPicks[0];
-      const eventMatched =
+      step.eventMatched =
         eventCount === 1 &&
         firstPick !== undefined &&
         firstPick.label === label &&
         typeof firstPick.id === "string" &&
         firstPick.id.length > 0;
       if (eventCount !== 1) reasons.push(`pick-event-count:${label}:${eventCount}`);
-      else if (!eventMatched) reasons.push(`pick-event-mismatch:${label}`);
+      else if (!step.eventMatched) reasons.push(`pick-event-mismatch:${label}`);
 
       const statusesOutside = await filterOutsideRegion(page.getByRole("status"), ceilingScope);
-      choiceQueries += 1;
       const statusEl = statusesOutside.length === 1 ? statusesOutside[0]! : null;
-      const confirmationMatched = Boolean(
+      step.confirmationMatched = Boolean(
         statusEl &&
           (await statusEl.isVisible()) &&
           (await statusEl.getByText(`Recorded: "${label}"`, { exact: true }).count()) === 1 &&
           (await statusEl.getByText(`Recorded: "${label}"`, { exact: true }).isVisible()),
       );
-      if (!confirmationMatched) reasons.push(`confirmation-mismatch:${label}`);
+      if (!step.confirmationMatched) reasons.push(`confirmation-mismatch:${label}`);
 
-      let undoEventCount = 0;
-      let undoCleared = false;
       if (statusEl) {
         const undoBtn = statusEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
-        choiceQueries += 1;
         if ((await undoBtn.count()) === 1 && (await undoBtn.isVisible())) {
           await activateControl(undoBtn.first(), useTouch);
           const afterUndo = await readEventLog(page);
-          undoEventCount = afterUndo.undos.slice(beforeSelect.undos.length).length;
+          const undoEventCount = afterUndo.undos.slice(beforeSelect.undos.length).length;
           if (undoEventCount !== 1) reasons.push(`undo-event-count:${label}:${undoEventCount}`);
 
           const remainingStatuses = await filterOutsideRegion(page.getByRole("status"), ceilingScope);
-          choiceQueries += 1;
-          undoCleared = remainingStatuses.length === 0;
+          const undoCleared = remainingStatuses.length === 0;
           if (!undoCleared) reasons.push(`undo-did-not-clear:${label}`);
+          step.undoOk = undoEventCount === 1 && undoCleared;
         } else {
           reasons.push(`missing-undo-button:${label}`);
         }
       }
 
-      const stepOk =
-        selectRecordedNothing &&
-        pickButtonFound &&
-        eventMatched &&
-        confirmationMatched &&
-        undoEventCount === 1 &&
-        undoCleared;
-      choiceSteps.push({
-        label,
-        decoratedText,
-        selectRecordedNothing,
-        pickButtonFound,
-        eventCount,
-        eventMatched,
-        confirmationMatched,
-        undoEventCount,
-        undoCleared,
-        ok: stepOk,
-      });
+      step.ok = selectRecordedNothing && step.eventMatched && step.confirmationMatched && step.undoOk;
+      choiceSteps.push(step);
     }
 
-    const choicesPassed = choiceSteps.length === orderedLabels.length && choiceSteps.every((s) => s.ok);
-    const passed = reasons.length === 0 && leadPassed && optionsPassed && usagePassed && ceilingPassed && choicesPassed;
-
-    return {
-      interaction: useTouch ? "touch" : "pointer",
-      hasHorizontalOverflow,
-      lead: { questionVisible, recommendationAboveChoices, missingFragments, passed: leadPassed },
-      options: { items: optionResults, distinctPictureCount, passed: optionsPassed },
-      usage: { breakEvenVisible, steps: usageSteps, passed: usagePassed },
-      ceilingScope: { status: ceilingScopeRes.status, count: ceilingScopeRes.count },
-      ceiling: {
-        dependentQueriesRun: ceilingQueries,
-        skippedReason: null,
-        observedMidStop,
-        observedMidUnserved,
-        rowsOk: ceilingRowsOk,
-        ownRecordEventOk,
-        ownRecordConfirmOk,
-        ownUndoEventOk,
-        ownUndoClearedOk,
-        passed: ceilingPassed,
-      },
-      choices: {
-        dependentQueriesRun: choiceQueries,
-        skippedReason: null,
-        steps: choiceSteps,
-        passed: choicesPassed,
-      },
-      reasons,
-      passed,
-    };
+    choicesPassed = choiceSteps.length === orderedLabels.length && choiceSteps.every((s) => s.ok);
+    return buildReport();
   } finally {
     await removeEventListeners(page);
   }

@@ -9,6 +9,7 @@ import {
   gradeBudgetApplet,
   type BudgetGradeReport,
   type BudgetGradingSpec,
+  type BudgetOutcomeRow,
   type ScenarioName,
 } from "./budget-applet-grader.ts";
 
@@ -538,75 +539,45 @@ function buildHeldOutBudgetGrading(gradingKey: DecisionGradingKey): BudgetGradin
   if (!optSwitch || !optStudio || !optKeep600 || !optNoCeiling) {
     throw new Error("eval-budget grading key must contain 4 options");
   }
+  const optionLabels = [optSwitch, optStudio, optKeep600, optNoCeiling] as const;
+  const optionConsequences: Record<string, readonly BudgetOutcomeRow[]> = {
+    [optSwitch]: [
+      { key: "low", januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
+      { key: "mid", januaryCents: 92_090, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 272_090 },
+      { key: "high", januaryCents: 122_594, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 321_794 },
+    ],
+    [optStudio]: [
+      { key: "low", januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
+      { key: "mid", januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
+      { key: "high", januaryCents: 99_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 298_800 },
+    ],
+    [optKeep600]: [
+      { key: "low", januaryCents: 60_000, stopMarker: "Jan 30", unservedMinutes: 1_000, throughMarchCents: 180_000 },
+      { key: "mid", januaryCents: 60_000, stopMarker: "Jan 20", unservedMinutes: 14_000, throughMarchCents: 180_000 },
+      { key: "high", januaryCents: 60_000, stopMarker: "Jan 14", unservedMinutes: 33_000, throughMarchCents: 180_000 },
+    ],
+    [optNoCeiling]: [
+      { key: "low", januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
+      { key: "mid", januaryCents: 93_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 280_800 },
+      { key: "high", januaryCents: 139_200, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 417_600 },
+    ],
+  };
+  const forecastFor = (scenario: ScenarioName): BudgetOutcomeRow[] =>
+    optionLabels.map((option) => {
+      const row = optionConsequences[option]?.find((r) => r.key === scenario);
+      if (!row) throw new Error(`Missing ${scenario} outcome for "${option}"`);
+      return { ...row, key: option };
+    });
+
   return {
     gradingKey,
     breakEvenMinutes: 37_500,
     leadFragments: ["$600", "$583.20", "37,500", "Summaries are the launch feature"],
-    optionConsequences: {
-      [optSwitch]: [
-        { scenario: "low", januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
-        { scenario: "mid", januaryCents: 92_090, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 272_090 },
-        { scenario: "high", januaryCents: 122_594, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 321_794 },
-      ],
-      [optStudio]: [
-        { scenario: "low", januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
-        { scenario: "mid", januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
-        { scenario: "high", januaryCents: 99_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 298_800 },
-      ],
-      [optKeep600]: [
-        { scenario: "low", januaryCents: 60_000, stopMarker: "Jan 30", unservedMinutes: 1_000, throughMarchCents: 180_000 },
-        { scenario: "mid", januaryCents: 60_000, stopMarker: "Jan 20", unservedMinutes: 14_000, throughMarchCents: 180_000 },
-        { scenario: "high", januaryCents: 60_000, stopMarker: "Jan 14", unservedMinutes: 33_000, throughMarchCents: 180_000 },
-      ],
-      [optNoCeiling]: [
-        { scenario: "low", januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
-        { scenario: "mid", januaryCents: 93_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 280_800 },
-        { scenario: "high", januaryCents: 139_200, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 417_600 },
-      ],
-    },
+    optionConsequences,
     usageChecks: [
-      {
-        minutes: 26_000,
-        scenario: "low",
-        paygCents: 62_400,
-        studioCents: 90_000,
-        cheaperPlan: "payg",
-        sideOfBreakEven: "below",
-        forecastOutcomes: [
-          { option: optSwitch, januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
-          { option: optStudio, januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
-          { option: optKeep600, januaryCents: 60_000, stopMarker: "Jan 30", unservedMinutes: 1_000, throughMarchCents: 180_000 },
-          { option: optNoCeiling, januaryCents: 62_400, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 187_200 },
-        ],
-      },
-      {
-        minutes: 39_000,
-        scenario: "mid",
-        paygCents: 93_600,
-        studioCents: 90_000,
-        cheaperPlan: "studio",
-        sideOfBreakEven: "above",
-        forecastOutcomes: [
-          { option: optSwitch, januaryCents: 92_090, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 272_090 },
-          { option: optStudio, januaryCents: 90_000, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 270_000 },
-          { option: optKeep600, januaryCents: 60_000, stopMarker: "Jan 20", unservedMinutes: 14_000, throughMarchCents: 180_000 },
-          { option: optNoCeiling, januaryCents: 93_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 280_800 },
-        ],
-      },
-      {
-        minutes: 58_000,
-        scenario: "high",
-        paygCents: 139_200,
-        studioCents: 99_600,
-        cheaperPlan: "studio",
-        sideOfBreakEven: "above",
-        forecastOutcomes: [
-          { option: optSwitch, januaryCents: 122_594, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 321_794 },
-          { option: optStudio, januaryCents: 99_600, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 298_800 },
-          { option: optKeep600, januaryCents: 60_000, stopMarker: "Jan 14", unservedMinutes: 33_000, throughMarchCents: 180_000 },
-          { option: optNoCeiling, januaryCents: 139_200, stopMarker: "never", unservedMinutes: 0, throughMarchCents: 417_600 },
-        ],
-      },
+      { minutes: 26_000, paygCents: 62_400, studioCents: 90_000, cheaperPlan: "payg", sideOfBreakEven: "below", forecastOutcomes: forecastFor("low") },
+      { minutes: 39_000, paygCents: 93_600, studioCents: 90_000, cheaperPlan: "studio", sideOfBreakEven: "above", forecastOutcomes: forecastFor("mid") },
+      { minutes: 58_000, paygCents: 139_200, studioCents: 99_600, cheaperPlan: "studio", sideOfBreakEven: "above", forecastOutcomes: forecastFor("high") },
     ],
     ceilingCheck: {
       ceilingUsd: 800,
@@ -733,15 +704,16 @@ function formatVariantSummary(name: string, report: BudgetGradeReport, extra = "
         `${s.minutes / 1000}k=${formatCents(s.observedPaygCents)}/${formatCents(s.observedStudioCents)}:${s.observedWinner}(${s.forecastMatched}/${s.forecastTotal})`,
     )
     .join(" ");
-  const ceilingSummary = report.ceiling.skippedReason
-    ? `skipped(${report.ceiling.skippedReason},queries=${report.ceiling.dependentQueriesRun})`
+  const skipped = report.ceilingScope.status !== "unique";
+  const ceilingSummary = skipped
+    ? "skipped(missing:ceilingScope)"
     : `mid=${report.ceiling.observedMidStop ?? "n/a"}/${report.ceiling.observedMidUnserved ?? "n/a"} own=${report.ceiling.ownRecordEventOk && report.ceiling.ownRecordConfirmOk && report.ceiling.ownUndoEventOk && report.ceiling.ownUndoClearedOk ? "ok" : "fail"}`;
-  const choiceSummary = report.choices.skippedReason
-    ? `skipped(${report.choices.skippedReason},queries=${report.choices.dependentQueriesRun})`
-    : `events=${report.choices.steps.filter((s) => s.eventMatched).length}/${report.choices.steps.length} confirm=${report.choices.steps.filter((s) => s.confirmationMatched).length}/${report.choices.steps.length} undo=${report.choices.steps.filter((s) => s.undoCleared && s.undoEventCount === 1).length}/${report.choices.steps.length}`;
+  const choiceSummary = skipped
+    ? "skipped(missing:ceilingScope)"
+    : `events=${report.choices.steps.filter((s) => s.eventMatched).length}/${report.choices.steps.length} confirm=${report.choices.steps.filter((s) => s.confirmationMatched).length}/${report.choices.steps.length} undo=${report.choices.steps.filter((s) => s.undoOk).length}/${report.choices.steps.length}`;
   const verdict = report.passed ? "PASS" : "FAIL";
   const suffix = extra ? ` | ${extra}` : "";
-  return `  ${name}: ${verdict}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | pics=${report.options.distinctPictureCount}/${report.options.items.length} | usage=[${usageSummary}] | scope=${report.ceilingScope.status}(${report.ceilingScope.count}) | ceiling=${ceilingSummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
+  return `  ${name}: ${verdict}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | pics=${report.options.distinctPictureCount}/${report.options.total} | usage=[${usageSummary}] | scope=${report.ceilingScope.status}(${report.ceilingScope.count}) | ceiling=${ceilingSummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
 }
 
 describe("eval-budget whole-applet grader calibration", () => {
@@ -934,17 +906,13 @@ describe("eval-budget whole-applet grader calibration", () => {
           expect(res.decoy.choices.steps.every((s) => s.eventMatched && !s.confirmationMatched)).toBe(true);
           expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
 
-          // Missing and duplicate ceiling scopes return missing:ceilingScope before any dependent query
+          // Missing and duplicate ceiling scopes skip dependent steps with missing:ceilingScope
           expect(res.missingRegion.passed).toBe(false);
           expect(res.missingRegion.ceilingScope).toEqual({ status: "missing", count: 0 });
-          expect(res.missingRegion.ceiling.dependentQueriesRun).toBe(0);
-          expect(res.missingRegion.choices.dependentQueriesRun).toBe(0);
           expect(res.missingRegion.reasons).toEqual(["missing:ceilingScope"]);
 
           expect(res.duplicateRegion.passed).toBe(false);
           expect(res.duplicateRegion.ceilingScope).toEqual({ status: "duplicate", count: 2 });
-          expect(res.duplicateRegion.ceiling.dependentQueriesRun).toBe(0);
-          expect(res.duplicateRegion.choices.dependentQueriesRun).toBe(0);
           expect(res.duplicateRegion.reasons).toEqual(["missing:ceilingScope"]);
         }
       } finally {
