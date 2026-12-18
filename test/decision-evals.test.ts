@@ -11,7 +11,13 @@ import {
   loadDecisionInput,
 } from "../evals/decisions/load.ts";
 
-const EXPECTED_IDS = ["eval-budget", "eval-rollout", "invented-photo-archive", "invented-quiet-hours"];
+const EXPECTED_IDS = [
+  "eval-budget",
+  "eval-rollout",
+  "invented-garden-opening",
+  "invented-photo-archive",
+  "invented-quiet-hours",
+];
 
 const PST_OFFSET_HOURS = 8;
 const MS_PER_MIN = 60_000;
@@ -65,7 +71,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the four invented cases with author input separate from grading keys", () => {
+  test("loads exactly the five invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -141,6 +147,272 @@ describe("decision eval cases loader and separation", () => {
         }
       }
     }
+  });
+});
+
+describe("invented-garden-opening deciding calculations", () => {
+  const garden = loadDecisionCase("invented-garden-opening");
+  type FeatureNeed = string | { any_of: string[] };
+  interface GardenFeature {
+    label: string;
+    hours: number;
+    welcome_points: number;
+    needs: FeatureNeed[];
+    exclusive_with: string | null;
+  }
+  interface GardenBundle {
+    mask: number;
+    labels: string[];
+    hours: number;
+    points: number;
+  }
+  const decision = garden.input.decision as {
+    volunteers: { signed_up_today: number; hours_each: number };
+    features: GardenFeature[];
+    changeable_inputs: Array<{ id: string; base?: number; range?: [number, number]; step?: number }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string; own_answer: string }
+      >;
+    };
+  };
+  const features = decision.features;
+  const hoursEach = decision.volunteers.hours_each;
+
+  function isLegalSet(labels: ReadonlySet<string>): boolean {
+    const usedExclusive = new Set<string>();
+    for (const f of features) {
+      if (!labels.has(f.label)) continue;
+      for (const need of f.needs) {
+        if (typeof need === "string") {
+          if (!labels.has(need)) return false;
+        } else if (!need.any_of.some((alt) => labels.has(alt))) {
+          return false;
+        }
+      }
+      if (f.exclusive_with !== null) {
+        if (usedExclusive.has(f.exclusive_with)) return false;
+        usedExclusive.add(f.exclusive_with);
+      }
+    }
+    return true;
+  }
+
+  function enumerateLegalBundles(): GardenBundle[] {
+    const legal: GardenBundle[] = [];
+    const total = 1 << features.length;
+    for (let mask = 0; mask < total; mask++) {
+      const picked: GardenFeature[] = [];
+      for (let i = 0; i < features.length; i++) {
+        if ((mask & (1 << i)) !== 0) picked.push(features[i]!);
+      }
+      const labelSet = new Set(picked.map((f) => f.label));
+      if (!isLegalSet(labelSet)) continue;
+      legal.push({
+        mask,
+        labels: picked.map((f) => f.label),
+        hours: picked.reduce((sum, f) => sum + f.hours, 0),
+        points: picked.reduce((sum, f) => sum + f.welcome_points, 0),
+      });
+    }
+    return legal;
+  }
+
+  function compareBundles(a: GardenBundle, b: GardenBundle): number {
+    if (a.points !== b.points) return b.points - a.points;
+    if (a.hours !== b.hours) return a.hours - b.hours;
+    for (let i = 0; i < features.length; i++) {
+      const bit = 1 << i;
+      const aHas = (a.mask & bit) !== 0;
+      const bHas = (b.mask & bit) !== 0;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+    }
+    return 0;
+  }
+
+  function rankedForBudget(legal: GardenBundle[], budgetHours: number): GardenBundle[] {
+    return legal.filter((b) => b.hours <= budgetHours).sort(compareBundles);
+  }
+
+  test("enumerates all 45 legal bundles, validates card rows, schema, and whole-sign-up controls", () => {
+    expect(features).toHaveLength(8);
+    expect(hoursEach).toBe(15);
+    const legal = enumerateLegalBundles();
+    expect(legal).toHaveLength(45);
+
+    const rawGrading = JSON.parse(readFileSync(join(garden.dir, "grading.json"), "utf8")) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    const signUpsInput = decision.changeable_inputs.find((c) => c.id === "signed_up_volunteers");
+    expect(signUpsInput?.base).toBe(10);
+    expect(signUpsInput?.range).toEqual([6, 18]);
+    expect(signUpsInput?.step).toBe(1);
+    expect(decision.changeable_inputs.some((c) => c.id.includes("hour"))).toBe(false);
+
+    const byKey = new Map(legal.map((b) => [b.labels.join(", "), b]));
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    const baseBudget = decision.volunteers.signed_up_today * hoursEach;
+    expect(baseBudget).toBe(150);
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(5);
+      for (const [opt, builds, hoursStr, pointsStr, fitsStr] of tableBlock.rows) {
+        const bundle = byKey.get(builds);
+        expect(bundle).toBeDefined();
+        expect(String(bundle!.hours)).toBe(hoursStr);
+        expect(String(bundle!.points)).toBe(pointsStr);
+        const diff = baseBudget - bundle!.hours;
+        const expectedFits =
+          diff > 0 ? `yes, ${diff} spare` : diff === 0 ? "yes, none spare" : `no, ${-diff} hours short`;
+        expect(fitsStr).toBe(expectedFits);
+        expect(garden.grading.truth.options.some((o) => o.label === opt)).toBe(true);
+      }
+    }
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(garden.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(garden.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe("Kids' day");
+      expect(optionsBlock.own_answer).toBe("A different set of features");
+    }
+  });
+
+  test("recomputes winners for 6-18 sign-ups, the 165 h tie, and every task calculation", () => {
+    const legal = enumerateLegalBundles();
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const namedByKey = new Map<string, string>();
+    const namedByOption = new Map<string, GardenBundle>();
+    const byKey = new Map(legal.map((b) => [b.labels.join(", "), b]));
+    if (tableBlock?.kind === "table") {
+      for (const [opt, builds] of tableBlock.rows) {
+        namedByKey.set(builds, opt);
+        namedByOption.set(opt, byKey.get(builds)!);
+      }
+    }
+
+    const expectedBySignUps: Array<[number, string | null, string[], number, number]> = [
+      [6, "Beds only", ["Rain barrels", "Raised beds"], 80, 11],
+      [7, "Sharing shed", ["Rain barrels", "Tool shed", "Compost bins", "Seed library"], 100, 13],
+      [8, null, ["Rain barrels", "Raised beds", "Kids' plot"], 110, 17],
+      [9, "Market day", ["Rain barrels", "Raised beds", "Opening-day market"], 125, 20],
+      [10, "Kids' day", ["Rain barrels", "Raised beds", "Tool shed", "Kids' plot"], 150, 21],
+      [11, null, ["Rain barrels", "Raised beds", "Tool shed", "Seed library", "Kids' plot"], 165, 24],
+      [12, null, ["Rain barrels", "Raised beds", "Tool shed", "Seed library", "Opening-day market"], 180, 27],
+      [13, null, ["Rain barrels", "Raised beds", "Tool shed", "Seed library", "Opening-day market"], 180, 27],
+      [
+        14,
+        null,
+        ["Rain barrels", "Raised beds", "Tool shed", "Compost bins", "Seed library", "Opening-day market"],
+        205,
+        30,
+      ],
+      [
+        15,
+        null,
+        ["Rain barrels", "Raised beds", "Tool shed", "Compost bins", "Seed library", "Opening-day market"],
+        205,
+        30,
+      ],
+      [
+        16,
+        "Full opening",
+        ["Spigot hookup", "Raised beds", "Tool shed", "Compost bins", "Seed library", "Opening-day market"],
+        235,
+        33,
+      ],
+      [
+        17,
+        "Full opening",
+        ["Spigot hookup", "Raised beds", "Tool shed", "Compost bins", "Seed library", "Opening-day market"],
+        235,
+        33,
+      ],
+      [
+        18,
+        "Full opening",
+        ["Spigot hookup", "Raised beds", "Tool shed", "Compost bins", "Seed library", "Opening-day market"],
+        235,
+        33,
+      ],
+    ];
+
+    const kidsDayWinningSignUps: number[] = [];
+    for (const [signUps, expectedName, expectedLabels, expectedHours, expectedPoints] of expectedBySignUps) {
+      const winner = rankedForBudget(legal, signUps * hoursEach)[0]!;
+      expect(winner.labels).toEqual(expectedLabels);
+      expect(winner.hours).toBe(expectedHours);
+      expect(winner.points).toBe(expectedPoints);
+      const winnerName = namedByKey.get(winner.labels.join(", ")) ?? null;
+      expect(winnerName).toBe(expectedName);
+      if (winnerName === "Kids' day") kidsDayWinningSignUps.push(signUps);
+      if (signUps <= 15) expect(winner.labels).not.toContain("Spigot hookup");
+    }
+    expect(kidsDayWinningSignUps).toEqual([10]);
+
+    const at150 = rankedForBudget(legal, 150);
+    const secondTier = at150.filter((b) => b.points === 20);
+    expect(secondTier.map((b) => [b.labels.join(", "), b.hours])).toEqual([
+      ["Rain barrels, Raised beds, Opening-day market", 125],
+      ["Spigot hookup, Raised beds, Kids' plot", 140],
+    ]);
+
+    const kidsDay = namedByOption.get("Kids' day")!;
+    const marketDay = namedByOption.get("Market day")!;
+    const fullOpening = namedByOption.get("Full opening")!;
+    expect(kidsDay.hours - 8 * hoursEach).toBe(30);
+    expect(marketDay.hours - 8 * hoursEach).toBe(5);
+    expect(kidsDay.hours - 9 * hoursEach).toBe(15);
+    expect(Math.ceil(fullOpening.hours / hoursEach)).toBe(16);
+    expect(fullOpening.hours - 14 * hoursEach).toBe(25);
+    expect(fullOpening.hours - 15 * hoursEach).toBe(10);
+    expect(fullOpening.hours - 12 * hoursEach).toBe(55);
+
+    const at165 = rankedForBudget(legal, 165);
+    const tied165 = at165.filter((b) => b.points === 24 && b.hours === 165);
+    expect(tied165.map((b) => b.labels)).toEqual([
+      ["Rain barrels", "Raised beds", "Tool shed", "Seed library", "Kids' plot"],
+      ["Rain barrels", "Raised beds", "Tool shed", "Opening-day market"],
+    ]);
+    const firstDiff = features.find(
+      (f) => tied165[0]!.labels.includes(f.label) !== tied165[1]!.labels.includes(f.label),
+    );
+    expect(firstDiff?.label).toBe("Seed library");
+
+    const at225Winner = rankedForBudget(legal, 15 * hoursEach)[0]!;
+    expect(fullOpening.hours - at225Winner.hours).toBe(30);
+    expect(fullOpening.points - at225Winner.points).toBe(3);
+
+    expect(isLegalSet(new Set([...kidsDay.labels, "Opening-day market"]))).toBe(false);
+    const lawnSwap = byKey.get("Rain barrels, Raised beds, Tool shed, Opening-day market")!;
+    expect(lawnSwap.hours).toBe(165);
+    expect(lawnSwap.points).toBe(24);
+    expect(lawnSwap.hours - 150).toBe(15);
+
+    expect(isLegalSet(new Set(kidsDay.labels.filter((l) => l !== "Raised beds")))).toBe(false);
+    const withoutBedsAndKids = byKey.get("Rain barrels, Tool shed")!;
+    expect(withoutBedsAndKids.hours).toBe(60);
+    expect(withoutBedsAndKids.points).toBe(7);
+    expect(kidsDay.hours - withoutBedsAndKids.hours).toBe(90);
+    expect(kidsDay.points - withoutBedsAndKids.points).toBe(14);
+    expect(isLegalSet(new Set(kidsDay.labels.filter((l) => l !== "Tool shed")))).toBe(true);
+    expect(byKey.get("Rain barrels, Raised beds, Kids' plot")).toEqual({
+      mask: 0b01000101,
+      labels: ["Rain barrels", "Raised beds", "Kids' plot"],
+      hours: 110,
+      points: 17,
+    });
+    expect(isLegalSet(new Set(kidsDay.labels.filter((l) => l !== "Kids' plot")))).toBe(true);
+    expect(byKey.get("Rain barrels, Raised beds, Tool shed")).toEqual({
+      mask: 0b00001101,
+      labels: ["Rain barrels", "Raised beds", "Tool shed"],
+      hours: 120,
+      points: 15,
+    });
   });
 });
 
