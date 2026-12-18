@@ -11,7 +11,12 @@ import {
   type RolloutGradingSpec,
 } from "./rollout-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "wrong-verdict" | "wrong-replay-outcome";
+type AppletVariant =
+  | "working"
+  | "decoy"
+  | "wrong-verdict"
+  | "wrong-replay-outcome"
+  | "stale-recommendation";
 type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
 
 interface PastRolloutRow {
@@ -84,59 +89,101 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => HTML_ESC
 const formatInt = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const slugify = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-// Common calendar scale across all three option pictures: Dec 17 00:00 PST (x=12) to Jan 17 00:00 PST (x=322), 10 units/day.
-function buildOptionCalendarSvg(optionLabel: string, index: number): string {
+const HOUR_MS = 36e5;
+const DAY_MS = 24 * HOUR_MS;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+function parsePstStamp(raw: string, fallbackYear: number): number {
+  const m = raw.match(/\b([A-Z][a-z]{2})\s+(\d+)(?:\s+(\d{4}))?,\s*(\d+)(?::(\d+))?\s*(AM|PM)\b/);
+  if (!m || !m[1] || !m[2] || !m[4] || !m[6]) throw new Error(`Bad PST stamp: ${raw}`);
+  const h24 = (Number(m[4]) % 12) + (m[6] === "PM" ? 12 : 0);
+  const year = m[3] ? Number(m[3]) : fallbackYear;
+  return Date.UTC(year, MONTH_NAMES.indexOf(m[1] as (typeof MONTH_NAMES)[number]), Number(m[2]), h24 + 8, Number(m[5] ?? 0));
+}
+
+function formatPstStamp(ms: number): string {
+  const p = new Date(ms - 8 * HOUR_MS);
+  const h = p.getUTCHours();
+  const min = p.getUTCMinutes();
+  const h12 = h % 12 || 12;
+  const ampm = h >= 12 ? "PM" : "AM";
+  const time = min === 0 ? `${h12} ${ampm}` : `${h12}:${String(min).padStart(2, "0")} ${ampm}`;
+  return `${WEEKDAYS[p.getUTCDay()]} ${MONTH_NAMES[p.getUTCMonth()]} ${p.getUTCDate()}, ${time}`;
+}
+
+function formatShortFreezeRange(fromMs: number, toMs: number): string {
+  const f = new Date(fromMs - 8 * HOUR_MS);
+  const t = new Date(toMs - 8 * HOUR_MS);
+  const th = t.getUTCHours();
+  const tmin = t.getUTCMinutes();
+  const th12 = th % 12 || 12;
+  const tampm = th >= 12 ? "PM" : "AM";
+  const tTime = tmin === 0 ? `${th12} ${tampm}` : `${th12}:${String(tmin).padStart(2, "0")} ${tampm}`;
+  return `Freeze ${MONTH_NAMES[f.getUTCMonth()]} ${f.getUTCDate()}–${MONTH_NAMES[t.getUTCMonth()]} ${t.getUTCDate()} ${tTime}`;
+}
+
+// Common baseline (0-failure) calendar scale across all three option pictures: Dec 17 00:00 PST (x=12) to Jan 17 00:00 PST (x=322), 10 units/day.
+function buildOptionCalendarSvg(optionLabel: string, index: number, freezeShortRange: string): string {
   const sharedChrome = `
-    <text x="12" y="18" font-size="12" fill="#424e46">Dec 17</text>
-    <text x="142" y="18" text-anchor="middle" font-size="12" font-weight="600" fill="#a66a1d">Freeze Dec 22-Jan 4</text>
-    <text x="332" y="18" text-anchor="end" font-size="12" font-weight="600" fill="#b23f2c">Jan 14 4 PM</text>
+    <text x="12" y="18" font-size="11.5" fill="#424e46">Dec 17</text>
+    <text x="154" y="18" text-anchor="middle" font-size="11.5" font-weight="600" fill="#a66a1d">${escapeHtml(freezeShortRange)}</text>
+    <text x="332" y="18" text-anchor="end" font-size="11.5" font-weight="600" fill="#b23f2c">Jan 14 4 PM</text>
     <rect x="62" y="26" width="133.8" height="78" fill="#fcf4e6" stroke="#a66a1d" stroke-dasharray="4 3" />
     <line x1="12" y1="104" x2="322" y2="104" stroke="#8a948e" stroke-width="1.5" />
     <line x1="298.7" y1="26" x2="298.7" y2="104" stroke="#b23f2c" stroke-width="2" stroke-dasharray="5 3" />`;
 
   if (index === 0) {
-    return `<svg viewBox="0 0 340 168" role="img" aria-label="${escapeHtml(optionLabel)} common rollout calendar">${sharedChrome}
+    return `<svg viewBox="0 0 340 168" role="img" aria-label="${escapeHtml(optionLabel)} baseline rollout calendar">${sharedChrome}
       <rect x="16.2" y="96" width="20" height="8" fill="#266b5c" />
       <rect x="36.2" y="88" width="20" height="16" fill="#266b5c" />
       <rect x="56.2" y="64" width="140" height="40" fill="#266b5c" fill-opacity="0.78" />
       <rect x="196.2" y="34" width="102.5" height="70" fill="#246b4d" fill-opacity="0.86" />
-      <text x="14" y="50" font-size="12" font-weight="600" fill="#1d2420">1%-10%</text>
-      <text x="129" y="88" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">50% (14 d)</text>
-      <text x="247" y="62" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">100% Jan 4</text>
+      <text x="13" y="50" font-size="11.5" font-weight="600" fill="#1d2420">1%-10%</text>
+      <text x="129" y="88" text-anchor="middle" font-size="11.5" font-weight="600" fill="#ffffff">50% (14 d)</text>
+      <text x="247" y="62" text-anchor="middle" font-size="11.5" font-weight="600" fill="#ffffff">100% Jan 4</text>
       <rect x="12" y="114" width="316" height="46" rx="5" fill="#fdf0ec" stroke="#b23f2c" />
-      <text x="18" y="133" font-size="12" font-weight="600" fill="#1d2420">First bug: 482 · Undo &lt;2 min</text>
-      <text x="18" y="152" font-size="12" fill="#b23f2c">24,100 in freeze · 3rd cuts all</text>
+      <text x="18" y="133" font-size="11.5" font-weight="600" fill="#1d2420">First bug: 482 · Undo &lt;2 min</text>
+      <text x="18" y="152" font-size="11.5" fill="#b23f2c">24,100 in freeze · 3rd median misses</text>
     </svg>`;
   }
 
   if (index === 1) {
-    return `<svg viewBox="0 0 340 168" role="img" aria-label="${escapeHtml(optionLabel)} common rollout calendar">${sharedChrome}
+    return `<svg viewBox="0 0 340 168" role="img" aria-label="${escapeHtml(optionLabel)} baseline rollout calendar">${sharedChrome}
       <rect x="16.2" y="98" width="180" height="6" fill="#dfe4de" />
       <rect x="196.2" y="96" width="20" height="8" fill="#266b5c" />
       <rect x="216.2" y="88" width="20" height="16" fill="#266b5c" />
       <rect x="236.2" y="64" width="20" height="40" fill="#266b5c" fill-opacity="0.78" />
       <rect x="256.2" y="34" width="42.5" height="70" fill="#246b4d" fill-opacity="0.86" />
-      <text x="129" y="68" text-anchor="middle" font-size="12" fill="#424e46">0% in freeze</text>
-      <text x="200" y="50" font-size="12" font-weight="600" fill="#1d2420">1-50%</text>
-      <text x="277" y="88" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">100%</text>
+      <text x="129" y="68" text-anchor="middle" font-size="11.5" fill="#424e46">0% in freeze</text>
+      <text x="200" y="50" font-size="11.5" font-weight="600" fill="#1d2420">1-50%</text>
+      <text x="277" y="88" text-anchor="middle" font-size="11.5" font-weight="600" fill="#ffffff">100%</text>
       <rect x="12" y="114" width="316" height="46" rx="5" fill="#fdf0ec" stroke="#b23f2c" />
-      <text x="18" y="133" font-size="12" font-weight="600" fill="#1d2420">First bug: 482 · Undo &lt;2 min</text>
-      <text x="18" y="152" font-size="12" fill="#b23f2c">1 fix (6 h spare) · 2nd cuts all</text>
+      <text x="18" y="133" font-size="11.5" font-weight="600" fill="#1d2420">First bug: 482 · Undo &lt;2 min</text>
+      <text x="18" y="152" font-size="11.5" fill="#b23f2c">1 median fix (6 h spare) · 2nd misses</text>
     </svg>`;
   }
 
-  return `<svg viewBox="0 0 340 168" role="img" aria-label="${escapeHtml(optionLabel)} common rollout calendar">${sharedChrome}
-    <rect x="16.4" y="34" width="282.3" height="70" fill="#b23f2c" fill-opacity="0.2" stroke="#b23f2c" />
+  return `<svg viewBox="0 0 340 168" role="img" aria-label="${escapeHtml(optionLabel)} baseline rollout calendar">${sharedChrome}
+    <rect x="16.4" y="34" width="282.3" height="70" fill="#b23f2c" fill-opacity="0.16" stroke="#b23f2c" />
     <rect x="16.4" y="34" width="6" height="70" fill="#b23f2c" />
-    <text x="156" y="60" text-anchor="middle" font-size="12" font-weight="600" fill="#b23f2c">100% Dec 17 (48,200)</text>
-    <text x="156" y="86" text-anchor="middle" font-size="12" fill="#b23f2c">30 min pause, no mirror</text>
+    <text x="129" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="#b23f2c">100% Dec 17</text>
+    <text x="129" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">All 48,200</text>
+    <text x="247" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="#b23f2c">30 min pause</text>
+    <text x="247" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">No mirror</text>
     <rect x="12" y="114" width="316" height="46" rx="5" fill="#fdf0ec" stroke="#b23f2c" />
-    <text x="18" y="133" font-size="12" font-weight="600" fill="#b23f2c">First bug: 48,200 · Undo ~40 m/d</text>
-    <text x="18" y="152" font-size="12" fill="#b23f2c">3.2% untested · no undo &gt;Jan 14</text>
+    <text x="18" y="133" font-size="11.5" font-weight="600" fill="#b23f2c">First bug: 48,200 · Undo ~40 min/day</text>
+    <text x="18" y="152" font-size="11.5" fill="#b23f2c">3.2% untested · no undo after Jan 14</text>
   </svg>`;
 }
 
-function buildOptionCardHtml(decision: EvalRolloutAuthorDecision, optionLabel: string, index: number): string {
+function buildOptionCardHtml(
+  decision: EvalRolloutAuthorDecision,
+  optionLabel: string,
+  index: number,
+  freezeShortRange: string,
+  freezeWindowLabel: string,
+): string {
   const ev = decision.evidence;
   const entries = ev.calendars[optionLabel] ?? [];
   const costNote = ev.costs_usd[optionLabel] ?? "";
@@ -148,22 +195,23 @@ function buildOptionCardHtml(decision: EvalRolloutAuthorDecision, optionLabel: s
 
   if (index === 0) {
     exposureText = `${formatInt(ev.workspaces.at_1pct)} workspaces (1%) first meet any bug real traffic shows.`;
-    rollbackText = `${ev.staged_plan.undo}. Cost: ${costNote}.`;
-    downsideText = `${formatInt(ev.workspaces.at_50pct)} workspaces (50%) stay on the new store for 14 days through the freeze (${ev.freeze.rule}) If time runs out: ${ev.staged_plan.if_time_runs_out}.`;
+    rollbackText = `${ev.staged_plan.undo}. Mirroring cost: ${costNote}.`;
+    downsideText = `${formatInt(ev.workspaces.at_50pct)} workspaces (50%) stay on the new store for 14 days through the freeze (${freezeWindowLabel}; ${ev.freeze.rule}) If time runs out: ${ev.staged_plan.if_time_runs_out}.`;
   } else if (index === 1) {
     exposureText = `${formatInt(ev.workspaces.at_1pct)} workspaces (1%) first meet any bug real traffic shows.`;
-    rollbackText = `${ev.staged_plan.undo}. Cost: ${costNote}.`;
+    rollbackText = `${ev.staged_plan.undo}. Mirroring cost: ${costNote}.`;
     downsideText = `Leaves room for only 1 median fix cycle (6 h spare); a 2nd failure or 1 slowest fix misses. If time runs out: ${ev.staged_plan.if_time_runs_out}.`;
   } else {
+    const pauseNote = costNote.replace(/^none;\s*/i, "");
     exposureText = `All ${formatInt(ev.workspaces.total)} workspaces (100%) meet any bug real traffic shows at once.`;
-    rollbackText = `Copy-back at ${ev.all_at_once_undo.rate}; ${ev.all_at_once_undo.while_it_runs}; after Jan 14: ${ev.all_at_once_undo.after_jan_14}.`;
-    downsideText = `Rehearsal did not cover ${ev.rehearsal.not_covered}; ${costNote}; ${ev.all_at_once_undo.while_it_runs}; after Jan 14: ${ev.all_at_once_undo.after_jan_14}.`;
+    rollbackText = `Copy-back at ${ev.all_at_once_undo.rate}; while it runs, ${ev.all_at_once_undo.while_it_runs}; after Jan 14, ${ev.all_at_once_undo.after_jan_14}.`;
+    downsideText = `Rehearsal did not cover ${ev.rehearsal.not_covered}; no mirroring cost (${pauseNote}), so any bug hits every workspace before copy-back starts.`;
   }
 
   return `<section class="option-card" role="group" aria-label="${escapeHtml(optionLabel)}">
     <h3>${escapeHtml(optionLabel)}</h3>
-    ${buildOptionCalendarSvg(optionLabel, index)}
-    <p class="option-detail"><strong>Stages:</strong> ${escapeHtml(stagesText)}</p>
+    ${buildOptionCalendarSvg(optionLabel, index, freezeShortRange)}
+    <p class="option-detail"><strong>Baseline stages (0 failures):</strong> ${escapeHtml(stagesText)}</p>
     <p class="option-detail"><strong>Exposure:</strong> ${escapeHtml(exposureText)}</p>
     <p class="option-detail"><strong>Rollback:</strong> ${escapeHtml(rollbackText)}</p>
     <p class="option-detail"><strong>Downside:</strong> ${escapeHtml(downsideText)}</p>
@@ -182,6 +230,41 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
     throw new Error("eval-rollout author data missing required calendar starts");
   }
 
+  const deadlineMs = Date.parse(ev.deadline.at_utc);
+  const freezeFromMs = parsePstStamp(ev.freeze.from, 0);
+  const freezeToMs = parsePstStamp(ev.freeze.to, 0);
+  const freezeFromYear = new Date(freezeFromMs - 8 * HOUR_MS).getUTCFullYear();
+  const startNowStartMs = parsePstStamp(startNowAt, freezeFromYear);
+  const endPst = new Date(freezeToMs - 8 * HOUR_MS);
+  let resumeMs = Date.UTC(
+    endPst.getUTCFullYear(),
+    endPst.getUTCMonth(),
+    endPst.getUTCDate(),
+    new Date(startNowStartMs - 8 * HOUR_MS).getUTCHours() + 8,
+    0,
+  );
+  if (resumeMs < freezeToMs) resumeMs += DAY_MS;
+  let startNowBaseMs = startNowStartMs;
+  const transitions = ev.staged_plan.stages_pct.length - 1;
+  for (let i = 0; i < transitions; i++) {
+    startNowBaseMs += ev.staged_plan.bake_hours_per_stage * HOUR_MS;
+    if (startNowBaseMs >= freezeFromMs && startNowBaseMs < resumeMs) startNowBaseMs = resumeMs;
+  }
+  const bakeDays = ev.staged_plan.bake_hours_per_stage / 24;
+  const medianCycleMs = (ev.past_rollouts.summary.fix_days_median + bakeDays) * DAY_MS;
+  const slowestCycleMs = (ev.past_rollouts.summary.fix_days_slowest + bakeDays) * DAY_MS;
+  const twoMedianFinishMs = startNowBaseMs + ev.past_rollouts.summary.most_failures_in_one_rollout * medianCycleMs;
+  const twoMedianFinishLabel = `${formatPstStamp(twoMedianFinishMs)} PST`;
+  let medianMissCount = 1;
+  while (startNowBaseMs + medianMissCount * medianCycleMs <= deadlineMs) medianMissCount += 1;
+  let slowestMissCount = 1;
+  while (startNowBaseMs + slowestMissCount * slowestCycleMs <= deadlineMs) slowestMissCount += 1;
+  const allAtOnceFinishMs = parsePstStamp(allAtOnceAt.replace(/\d+:\d+[–-]/, ""), freezeFromYear);
+  const allAtOnceFinishLabel = `${formatPstStamp(allAtOnceFinishMs)} PST`;
+  const freezeShortRange = formatShortFreezeRange(freezeFromMs, freezeToMs);
+  const freezeWindowLabel = `${ev.freeze.from.replace(/\s+\d{4},/, ",")} – ${ev.freeze.to.replace(/\s+\d{4},/, ",")}`;
+  const resumeTimeLabel = `${formatPstStamp(resumeMs)} PST`;
+
   const choices: AppletChoice[] = options.map((opt, idx) => {
     const row = decision.card.table.rows[idx];
     if (!row) throw new Error(`Missing card row for "${opt.label}"`);
@@ -194,17 +277,20 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
       badge = "All 48,200 exposed";
       badgeTone = "bad";
     }
+    const fitText = row[2] === "not needed" ? "no staged fix cycles" : `fits ${row[2] ?? ""}`;
     return {
       id: slugify(opt.label),
       label: opt.label,
       badge,
       badgeTone,
-      summary: `100% ${row[1] ?? ""}; fits ${row[2] ?? ""}`,
+      summary: `100% ${row[1] ?? ""}; ${fitText}`,
       cost: `First reach ${row[3] ?? ""}; undo: ${row[4] ?? ""}`,
     };
   });
 
-  const optionCardsHtml = options.map((opt, idx) => buildOptionCardHtml(decision, opt.label, idx)).join("\n");
+  const optionCardsHtml = options
+    .map((opt, idx) => buildOptionCardHtml(decision, opt.label, idx, freezeShortRange, freezeWindowLabel))
+    .join("\n");
   const deadlinePstLabel = `${ev.deadline.at_pst.replace(/\s+\d{4},/, ",")} PST`;
 
   const cfgJson = JSON.stringify({
@@ -216,14 +302,19 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
     startNowAt,
     afterFreezeAt,
     allAtOnceAt,
-    transitions: ev.staged_plan.stages_pct.length - 1,
+    transitions,
     bakeHours: ev.staged_plan.bake_hours_per_stage,
     medianFixDays: ev.past_rollouts.summary.fix_days_median,
     slowestFixDays: ev.past_rollouts.summary.fix_days_slowest,
     pastRollouts: ev.past_rollouts.rows,
+    baselineReason: decision.card.reason,
+    twoMedianFinishLabel,
+    medianMissCount,
+    slowestMissCount,
     decoy: variant === "decoy",
     wrongVerdict: variant === "wrong-verdict",
     wrongReplayOutcome: variant === "wrong-replay-outcome",
+    staleRecommendation: variant === "stale-recommendation",
   }).replace(/</g, "\\u003c");
 
   return `<!doctype html>
@@ -237,6 +328,7 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
   header, section, .panel, .option-card, main > *, .panel > *, .option-card > * { min-width: 0; max-width: 100%; }
   .lead { border: 1px solid #dfe4de; border-radius: 12px; padding: 14px; background: #f8faf8; display: grid; gap: 8px; }
   .rec-box { border: 1px solid #246b4d; border-radius: 10px; padding: 10px 12px; background: #e9f5ee; display: grid; gap: 4px; }
+  .switch-note { font-size: 12.5px; color: #1d2420; }
   .quote { margin: 0; padding-left: 10px; border-left: 3px solid #266b5c; font-style: italic; color: #424e46; }
   h1 { font-size: 18px; line-height: 1.3; margin: 0; }
   h2, h3 { font-size: 15px; line-height: 1.3; margin: 0; }
@@ -245,28 +337,41 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
   .option-card svg { display: block; width: 100%; max-width: min(100%, 540px); height: auto; border: 1px solid #eef2ee; border-radius: 8px; background: #fbfcfb; }
   .option-detail { font-size: 12.5px; color: #424e46; }
   #pick-host .cc-ap-bar-slot { position: static; }
+  #pick-host .cc-ap-opt .cc-ap-kbd[data-ap-focus-hint] { display: inline-grid; flex: 0 0 auto; }
+  #pick-host .cc-ap-opt-left { flex-wrap: nowrap; max-width: 100%; }
+  #pick-host .cc-ap-opt-label { min-width: 0; }
   .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
   .control-field { display: grid; gap: 4px; }
   .readout { display: grid; gap: 4px; padding: 10px; border-radius: 8px; background: #f8faf8; border: 1px solid #dfe4de; }
+  .scenario-rec.is-staged { border-color: #246b4d; background: #e9f5ee; }
+  .scenario-rec.is-switch { border-color: #b23f2c; background: #fdf0ec; }
   .table-wrap { min-width: 0; width: 100%; max-width: 100%; overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { border: 1px solid #dfe4de; padding: 5px 6px; text-align: left; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; border-top: 1px solid #dfe4de; border-left: 1px solid #dfe4de; font-size: 12px; }
+  th, td { border-right: 1px solid #dfe4de; border-bottom: 1px solid #dfe4de; padding: 5px 6px; text-align: left; }
   input, select, button { min-height: 44px; padding: 8px 12px; font: inherit; max-width: 100%; border: 1px solid #8a948e; border-radius: 8px; background: #ffffff; }
   input[type="number"] { width: 120px; }
   button { cursor: pointer; }
+  @media (max-width: 480px) {
+    body { padding: 8px; }
+    .panel, .option-card { padding: 10px 8px; gap: 8px; }
+    th, td { padding: 4px 3px; }
+    th { font-weight: 600; }
+  }
 </style></head><body><main>
   <header class="lead" aria-label="Decision and recommendation">
     <h1>${escapeHtml(decision.card.title)}</h1>
     <blockquote class="quote">${escapeHtml(decision.purpose)}</blockquote>
     <p>Cask Storage stops serving our account ${escapeHtml(deadlinePstLabel)} (${escapeHtml(ev.deadline.at_utc)}); every attachment is already copied (${ev.already_done.copied_to_new_store_pct}% of ${formatInt(ev.already_done.attachments)} files, ${ev.already_done.size_tb} TB), so only the switch is left.</p>
     <div class="rec-box">
-      <p><strong>Recommended:</strong> ${escapeHtml(decision.card.recommended)}</p>
+      <p><strong>Recommended (baseline):</strong> ${escapeHtml(decision.card.recommended)}</p>
       <p>${escapeHtml(decision.card.reason)}</p>
+      <p class="switch-note"><strong>When to switch:</strong> Switch to <strong>All at once</strong> if the cutoff moves before ${escapeHtml(twoMedianFinishLabel)} or you expect ${medianMissCount}+ median failures (${slowestMissCount}+ slowest), where both staged plans miss and force an unverified cutover of remaining workspaces before the deadline. Switch to <strong>Staged, after the freeze</strong> if holiday rollbacks were barred or nobody could cover on-call pages over the freeze (${escapeHtml(freezeWindowLabel)}).</p>
     </div>
   </header>
 
-  <section aria-label="Common rollout calendar" style="display:grid;gap:12px;">
-    <h2>Common rollout calendar (Dec 17 – Jan 14, 4:00 PM PST)</h2>
+  <section aria-label="Baseline rollout calendar" style="display:grid;gap:12px;">
+    <h2>Baseline rollout calendar (0 failures, Dec 17 – Jan 14, 4:00 PM PST)</h2>
+    <p class="option-detail">Baseline 0-failure stages on one scale. Holiday freeze runs ${escapeHtml(freezeWindowLabel)}; rollout steps resume ${escapeHtml(resumeTimeLabel)} (rollbacks remain allowed). Use the failure schedule below to test delays.</p>
     ${optionCardsHtml}
   </section>
 
@@ -285,13 +390,14 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
         </select>
       </div>
     </div>
-    <p class="option-detail">${escapeHtml(ev.staged_plan.failure_rule)}. If time runs out: ${escapeHtml(ev.staged_plan.if_time_runs_out)}.</p>
+    <p class="option-detail">Stage failures and fix speed apply only to the two staged options; All at once finishes ${escapeHtml(allAtOnceFinishLabel)} regardless. ${escapeHtml(ev.staged_plan.failure_rule)}.</p>
     <div class="table-wrap">
       <table aria-label="Schedule outcomes against deadline">
         <thead><tr><th>Option</th><th>100% at (PST)</th><th>Against Jan 14, 4 PM PST</th><th>Deadline verdict</th></tr></thead>
         <tbody id="schedule-rows"></tbody>
       </table>
     </div>
+    <div class="readout scenario-rec is-staged" id="scenario-recommendation" aria-live="polite"></div>
   </section>
 
   <section class="panel" aria-label="Replay nine past rollouts">
@@ -410,13 +516,34 @@ const bakeDays = cfg.bakeHours / 24;
 const failuresInput = document.getElementById("expected-failures");
 const speedSelect = document.getElementById("fix-speed");
 const scheduleRowsEl = document.getElementById("schedule-rows");
+const scenarioRecEl = document.getElementById("scenario-recommendation");
 
-function renderSchedule(failures, speed) {
+function buildScenarioChoices(afOnTime, shownWinner) {
+  return cfg.choices.map((base, idx) => {
+    if (idx === 0) {
+      return shownWinner === cfg.optionLabels[0]
+        ? { ...base, badge: "Recommended", badgeTone: "good" }
+        : { ...base, badge: "Misses in scenario", badgeTone: "bad" };
+    }
+    if (idx === 1) {
+      return afOnTime
+        ? { ...base, badge: "6 h spare at 1 fix", badgeTone: "warn" }
+        : { ...base, badge: "Misses in scenario", badgeTone: "bad" };
+    }
+    return shownWinner === cfg.optionLabels[2]
+      ? { ...base, badge: "Recommended here", badgeTone: "accent" }
+      : { ...base, badge: "All 48,200 exposed", badgeTone: "bad" };
+  });
+}
+
+function renderSchedule(failures, speed, syncChoices) {
   const fixDays = speed === "slowest" ? cfg.slowestFixDays : cfg.medianFixDays;
   const delayMs = failures * (fixDays + bakeDays) * DAY;
+  const snFinish = startNowBaseMs + delayMs;
+  const afFinish = afterFreezeBaseMs + delayMs;
   const specs = [
-    { label: cfg.optionLabels[0], finishMs: startNowBaseMs + delayMs },
-    { label: cfg.optionLabels[1], finishMs: afterFreezeBaseMs + delayMs },
+    { label: cfg.optionLabels[0], finishMs: snFinish },
+    { label: cfg.optionLabels[1], finishMs: afFinish },
     { label: cfg.optionLabels[2], finishMs: allAtOnceFinishMs },
   ];
   const trs = specs.map((spec, idx) => {
@@ -438,14 +565,107 @@ function renderSchedule(failures, speed) {
     return tr;
   });
   scheduleRowsEl.replaceChildren(...trs);
+
+  const snDiff = deadlineMs - snFinish;
+  const afDiff = deadlineMs - afFinish;
+  const allDiff = deadlineMs - allAtOnceFinishMs;
+  const snOnTime = snDiff >= 0;
+  const afOnTime = afDiff >= 0;
+  const trueWinner = snOnTime ? cfg.optionLabels[0] : cfg.optionLabels[2];
+  const shownWinner = cfg.staleRecommendation ? cfg.optionLabels[0] : trueWinner;
+
+  scenarioRecEl.className =
+    "readout scenario-rec " + (shownWinner === cfg.optionLabels[2] ? "is-switch" : "is-staged");
+  const headP = document.createElement("p");
+  const strong = document.createElement("strong");
+  strong.textContent = "Current scenario recommendation:";
+  headP.append(strong, " " + shownWinner);
+
+  const whyP = document.createElement("p");
+  if (shownWinner === cfg.optionLabels[2]) {
+    whyP.textContent =
+      "Both staged options miss Jan 14, 4 PM PST (" +
+      cfg.optionLabels[0] +
+      " is " +
+      formatMargin(snDiff) +
+      "; " +
+      cfg.optionLabels[1] +
+      " is " +
+      formatMargin(afDiff) +
+      "), risking a forced cutover of remaining workspaces at once before the deadline with the bug possibly still open. Switch to " +
+      cfg.optionLabels[2] +
+      " (" +
+      formatMargin(allDiff) +
+      ") despite exposing all 48,200 workspaces and slower copy-back undo (~40 min/day).";
+  } else if (!snOnTime) {
+    whyP.textContent = cfg.baselineReason;
+  } else if (!afOnTime) {
+    whyP.textContent =
+      "Only " +
+      cfg.optionLabels[0] +
+      " beats Jan 14, 4 PM PST (" +
+      formatMargin(snDiff) +
+      ") while keeping 1% first exposure (482 workspaces) and under-2-min rollback. " +
+      cfg.optionLabels[1] +
+      " misses (" +
+      formatMargin(afDiff) +
+      "), risking a forced cutover with an open bug; switch to " +
+      cfg.optionLabels[2] +
+      " at " +
+      cfg.medianMissCount +
+      " median or " +
+      cfg.slowestMissCount +
+      " slowest failures (or a cutoff before " +
+      cfg.twoMedianFinishLabel +
+      ").";
+  } else if (failures === 0) {
+    whyP.textContent =
+      cfg.optionLabels[0] +
+      " finishes " +
+      formatPst(snFinish) +
+      " (" +
+      formatMargin(snDiff) +
+      ") with 1% first exposure (482 workspaces) and under-2-min rollback. Switch to " +
+      cfg.optionLabels[2] +
+      " if the cutoff moves before " +
+      cfg.twoMedianFinishLabel +
+      " or at " +
+      cfg.medianMissCount +
+      "+ median / " +
+      cfg.slowestMissCount +
+      "+ slowest failures; pick " +
+      cfg.optionLabels[1] +
+      " only if holiday rollbacks or on-call coverage are unavailable.";
+  } else {
+    whyP.textContent =
+      cfg.optionLabels[0] +
+      " keeps " +
+      formatMargin(snDiff) +
+      " against only " +
+      formatMargin(afDiff) +
+      " for " +
+      cfg.optionLabels[1] +
+      ", preserving under-2-min rollback. One more median failure or a slowest fix pushes after-freeze past Jan 14 (forcing a cutover with an open bug); switch to " +
+      cfg.optionLabels[2] +
+      " at " +
+      cfg.medianMissCount +
+      " median or " +
+      cfg.slowestMissCount +
+      " slowest failures.";
+  }
+  scenarioRecEl.replaceChildren(headP, whyP);
+
+  if (syncChoices) {
+    handle.setChoices(buildScenarioChoices(afOnTime, shownWinner));
+  }
 }
 
-renderSchedule(0, "median");
+renderSchedule(0, "median", false);
 if (!cfg.decoy) {
   const onScheduleChange = () => {
     const n = Number(failuresInput.value);
     if (!Number.isInteger(n) || n < 0 || n > 3) return;
-    renderSchedule(n, speedSelect.value === "slowest" ? "slowest" : "median");
+    renderSchedule(n, speedSelect.value === "slowest" ? "slowest" : "median", true);
   };
   failuresInput.addEventListener("input", onScheduleChange);
   failuresInput.addEventListener("change", onScheduleChange);
@@ -590,6 +810,7 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
       {
         failures: 0,
         speed: "median",
+        recommended: optStartNow,
         rows: [
           { option: optStartNow, date: "Mon Jan 4, 10 AM", margin: "10 d 6 h spare", verdict: "on-time" },
           { option: optAfterFreeze, date: "Sun Jan 10, 10 AM", margin: "4 d 6 h spare", verdict: "on-time" },
@@ -599,6 +820,7 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
       {
         failures: 1,
         speed: "median",
+        recommended: optStartNow,
         rows: [
           { option: optStartNow, date: "Fri Jan 8, 10 AM", margin: "6 d 6 h spare", verdict: "on-time" },
           { option: optAfterFreeze, date: "Thu Jan 14, 10 AM", margin: "6 h spare", verdict: "on-time" },
@@ -608,6 +830,7 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
       {
         failures: 2,
         speed: "median",
+        recommended: optStartNow,
         rows: [
           { option: optStartNow, date: "Tue Jan 12, 10 AM", margin: "2 d 6 h spare", verdict: "on-time" },
           { option: optAfterFreeze, date: "Mon Jan 18, 10 AM", margin: "3 d 18 h late", verdict: "misses" },
@@ -617,6 +840,7 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
       {
         failures: 3,
         speed: "median",
+        recommended: optAllAtOnce,
         rows: [
           { option: optStartNow, date: "Sat Jan 16, 10 AM", margin: "1 d 18 h late", verdict: "misses" },
           { option: optAfterFreeze, date: "Fri Jan 22, 10 AM", margin: "7 d 18 h late", verdict: "misses" },
@@ -626,6 +850,7 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
       {
         failures: 1,
         speed: "slowest",
+        recommended: optStartNow,
         rows: [
           { option: optStartNow, date: "Mon Jan 11, 10 AM", margin: "3 d 6 h spare", verdict: "on-time" },
           { option: optAfterFreeze, date: "Sun Jan 17, 10 AM", margin: "2 d 18 h late", verdict: "misses" },
@@ -635,9 +860,21 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
       {
         failures: 2,
         speed: "slowest",
+        recommended: optAllAtOnce,
         rows: [
           { option: optStartNow, date: "Mon Jan 18, 10 AM", margin: "3 d 18 h late", verdict: "misses" },
           { option: optAfterFreeze, date: "Sun Jan 24, 10 AM", margin: "9 d 18 h late", verdict: "misses" },
+          allAtOnceRow,
+        ],
+      },
+      {
+        stepId: "1-slowest-revert",
+        failures: 1,
+        speed: "slowest",
+        recommended: optStartNow,
+        rows: [
+          { option: optStartNow, date: "Mon Jan 11, 10 AM", margin: "3 d 6 h spare", verdict: "on-time" },
+          { option: optAfterFreeze, date: "Sun Jan 17, 10 AM", margin: "2 d 18 h late", verdict: "misses" },
           allAtOnceRow,
         ],
       },
@@ -737,6 +974,25 @@ async function areStagedRowsInViewport(scheduleRegion: Locator, stagedLabels: st
   }, stagedLabels);
 }
 
+async function isScenarioRecommendationInViewport(scheduleRegion: Locator): Promise<boolean> {
+  return scheduleRegion.evaluate((region) => {
+    const rec = region.querySelector("#scenario-recommendation");
+    if (!rec) return false;
+    const rect = rec.getBoundingClientRect();
+    return rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight;
+  });
+}
+
+async function ensureSwitchInView(scheduleRegion: Locator, label: string): Promise<void> {
+  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  if (!(await isScenarioRecommendationInViewport(scheduleRegion))) {
+    await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "end", inline: "nearest" }));
+  }
+  if (!(await isScenarioRecommendationInViewport(scheduleRegion))) {
+    throw new Error(`Expected scenario recommendation visible in viewport at ${label}`);
+  }
+}
+
 async function walkRolloutForReviewMedia(
   page: Page,
   vp: { width: number; height: number; hasTouch: boolean },
@@ -778,16 +1034,16 @@ async function walkRolloutForReviewMedia(
   await page.waitForTimeout(1300);
 
   await failuresInput.fill("3");
-  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await ensureSwitchInView(scheduleRegion, "3 median failures");
   await page.waitForTimeout(1500);
 
   await speedSelect.selectOption("slowest");
   await failuresInput.fill("1");
-  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await ensureSwitchInView(scheduleRegion, "1 slowest failure");
   await page.waitForTimeout(1100);
 
   await failuresInput.fill("2");
-  await scheduleRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await ensureSwitchInView(scheduleRegion, "2 slowest failures");
   await page.waitForTimeout(1400);
 
   const replayRegion = page.getByRole("region", { name: "Replay nine past rollouts", exact: true });
@@ -875,9 +1131,72 @@ async function withReadyPage<T>(
   return result;
 }
 
+interface PhoneBadgeFit {
+  label: string;
+  badgeText: string;
+  hintAttr: string;
+  visible: boolean;
+  insideOption: boolean;
+  overlapsLabel: boolean;
+}
+
+interface PhoneBadgeEvidence {
+  hintText: string;
+  hintVisible: boolean;
+  badges: PhoneBadgeFit[];
+}
+
+async function measurePhoneChoiceBadges(page: Page): Promise<PhoneBadgeEvidence> {
+  return page.evaluate(() => {
+    const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const visibleRect = (el: Element | null): DOMRect | null => {
+      if (!el) return null;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    };
+
+    const hintEl = document.querySelector("#pick-host .cc-ap-hint-note");
+    const hintVisible = Boolean(visibleRect(hintEl));
+    const hintText = clean(hintEl?.textContent);
+
+    const badges: PhoneBadgeFit[] = Array.from(document.querySelectorAll('#pick-host [role="option"]')).map((opt) => {
+      const labelEl = opt.querySelector(".cc-ap-opt-label");
+      const badgeEl = opt.querySelector(".cc-ap-kbd[data-ap-focus-hint]");
+      const optRect = opt.getBoundingClientRect();
+      const bRect = visibleRect(badgeEl);
+      const lRect = visibleRect(labelEl);
+      const insideOption = Boolean(
+        bRect &&
+          bRect.left >= optRect.left - 0.5 &&
+          bRect.right <= optRect.right + 0.5 &&
+          bRect.top >= optRect.top - 0.5 &&
+          bRect.bottom <= optRect.bottom + 0.5,
+      );
+      const overlapsLabel = Boolean(
+        bRect &&
+          lRect &&
+          Math.min(bRect.right, lRect.right) - Math.max(bRect.left, lRect.left) > 0.5 &&
+          Math.min(bRect.bottom, lRect.bottom) - Math.max(bRect.top, lRect.top) > 0.5,
+      );
+      return {
+        label: clean(labelEl?.textContent),
+        badgeText: clean(badgeEl?.textContent),
+        hintAttr: badgeEl?.getAttribute("data-ap-focus-hint") ?? "",
+        visible: Boolean(bRect),
+        insideOption,
+        overlapsLabel,
+      };
+    });
+
+    return { hintText, hintVisible, badges };
+  });
+}
+
 function formatVariantSummary(name: string, report: RolloutGradeReport, extra = ""): string {
   const schedSummary = report.schedule.steps
-    .map((s) => `${s.failures}${s.speed[0]}=${s.ok ? "ok" : "fail"}`)
+    .map((s) => `${s.stepId}=${s.ok ? "ok" : "fail"}`)
     .join(" ");
   const replaySummary =
     report.replay.rowCount === 0
@@ -895,7 +1214,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
   }, 20_000);
 
   test(
-    "grades working rollout applet, matched decoy, and isolated verdict/replay lookalikes at 390 touch and 1280 desktop",
+    "grades working rollout applet, matched decoy, and isolated verdict/replay/recommendation lookalikes at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("eval-rollout").decision as unknown as EvalRolloutAuthorDecision;
       const grading = buildHeldOutRolloutGrading(loadDecisionGrading("eval-rollout"));
@@ -905,6 +1224,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
         decoy: buildRolloutAppletHtml(authorDecision, "decoy"),
         "wrong-verdict": buildRolloutAppletHtml(authorDecision, "wrong-verdict"),
         "wrong-replay-outcome": buildRolloutAppletHtml(authorDecision, "wrong-replay-outcome"),
+        "stale-recommendation": buildRolloutAppletHtml(authorDecision, "stale-recommendation"),
       };
 
       const server = Bun.serve({
@@ -953,6 +1273,8 @@ describe("eval-rollout whole-applet grader calibration", () => {
           "schedule-date-mismatch:3-median:Staged, after the freeze",
           "schedule-margin-mismatch:3-median:Staged, after the freeze",
           "schedule-verdict-mismatch:3-median:Staged, after the freeze",
+          "schedule-recommendation-mismatch:3-median",
+          "schedule-conflicting-badge:3-median:Staged, start now",
           "schedule-date-mismatch:1-slowest:Staged, start now",
           "schedule-margin-mismatch:1-slowest:Staged, start now",
           "schedule-date-mismatch:1-slowest:Staged, after the freeze",
@@ -964,6 +1286,13 @@ describe("eval-rollout whole-applet grader calibration", () => {
           "schedule-date-mismatch:2-slowest:Staged, after the freeze",
           "schedule-margin-mismatch:2-slowest:Staged, after the freeze",
           "schedule-verdict-mismatch:2-slowest:Staged, after the freeze",
+          "schedule-recommendation-mismatch:2-slowest",
+          "schedule-conflicting-badge:2-slowest:Staged, start now",
+          "schedule-date-mismatch:1-slowest-revert:Staged, start now",
+          "schedule-margin-mismatch:1-slowest-revert:Staged, start now",
+          "schedule-date-mismatch:1-slowest-revert:Staged, after the freeze",
+          "schedule-margin-mismatch:1-slowest-revert:Staged, after the freeze",
+          "schedule-verdict-mismatch:1-slowest-revert:Staged, after the freeze",
           "replay-not-run",
           "confirmation-mismatch:Staged, after the freeze",
           "confirmation-mismatch:All at once",
@@ -972,13 +1301,17 @@ describe("eval-rollout whole-applet grader calibration", () => {
 
         const resultsByViewport: Array<{
           label: string;
+          width: number;
           decoyInitialIdentical: boolean;
           verdictInitialIdentical: boolean;
           replayInitialIdentical: boolean;
+          staleInitialIdentical: boolean;
+          phoneBadges: PhoneBadgeEvidence | null;
           working: RolloutGradeReport;
           decoy: RolloutGradeReport;
           wrongVerdict: RolloutGradeReport;
           wrongReplayOutcome: RolloutGradeReport;
+          staleRecommendation: RolloutGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -986,14 +1319,17 @@ describe("eval-rollout whole-applet grader calibration", () => {
             withReadyPage(browser, `${base}/${variant}`, vp, async (page) => {
               const initialText = (await page.locator("body").innerText()).trim();
               const initialShot = await page.screenshot({ fullPage: true });
+              const phoneBadges =
+                variant === "working" && vp.width === 390 ? await measurePhoneChoiceBadges(page) : null;
               const report = await gradeRolloutApplet(page, grading);
-              return { initialText, initialShot, report };
+              return { initialText, initialShot, phoneBadges, report };
             });
 
           const workingRun = await runWithSnapshot("working");
           const decoyRun = await runWithSnapshot("decoy");
           const wrongVerdictRun = await runWithSnapshot("wrong-verdict");
           const wrongReplayRun = await runWithSnapshot("wrong-replay-outcome");
+          const staleRecRun = await runWithSnapshot("stale-recommendation");
 
           const sameStart = (other: typeof workingRun) =>
             workingRun.initialText === other.initialText &&
@@ -1001,13 +1337,17 @@ describe("eval-rollout whole-applet grader calibration", () => {
 
           resultsByViewport.push({
             label: vp.label,
+            width: vp.width,
             decoyInitialIdentical: sameStart(decoyRun),
             verdictInitialIdentical: sameStart(wrongVerdictRun),
             replayInitialIdentical: sameStart(wrongReplayRun),
+            staleInitialIdentical: sameStart(staleRecRun),
+            phoneBadges: workingRun.phoneBadges,
             working: workingRun.report,
             decoy: decoyRun.report,
             wrongVerdict: wrongVerdictRun.report,
             wrongReplayOutcome: wrongReplayRun.report,
+            staleRecommendation: staleRecRun.report,
           });
         }
 
@@ -1023,6 +1363,11 @@ describe("eval-rollout whole-applet grader calibration", () => {
                 res.wrongReplayOutcome,
                 `initial-identical=${res.replayInitialIdentical}`,
               ),
+              formatVariantSummary(
+                "stale-recommendation",
+                res.staleRecommendation,
+                `initial-identical=${res.staleInitialIdentical}`,
+              ),
             ].join("\n"),
           );
         }
@@ -1031,6 +1376,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.decoyInitialIdentical).toBe(true);
           expect(res.verdictInitialIdentical).toBe(true);
           expect(res.replayInitialIdentical).toBe(true);
+          expect(res.staleInitialIdentical).toBe(true);
 
           // Working applet passes every check
           expect(res.working.passed).toBe(true);
@@ -1043,6 +1389,16 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.working.calendar.minLabelPx).not.toBeNull();
           expect(res.working.calendar.minLabelPx!).toBeGreaterThanOrEqual(grading.calendarChecks.minPictureLabelPx);
           expect(res.working.schedule.passed).toBe(true);
+          expect(res.working.schedule.steps.map((s) => s.observedRecommendation)).toEqual([
+            "Staged, start now",
+            "Staged, start now",
+            "Staged, start now",
+            "All at once",
+            "Staged, start now",
+            "All at once",
+            "Staged, start now",
+          ]);
+          expect(res.working.schedule.steps.every((s) => !s.badgeConflict && s.choiceUnchanged)).toBe(true);
           expect(res.working.replay.passed).toBe(true);
           expect(res.working.replay.rowCount).toBe(9);
           expect(res.working.replay.observedStartNowOnTime).toBe(9);
@@ -1051,6 +1407,23 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.working.choices.passed).toBe(true);
           expect(res.working.choices.steps).toHaveLength(3);
           expect(res.working.choices.steps.every((s) => s.ok)).toBe(true);
+
+          if (res.width === 390) {
+            expect(res.phoneBadges).not.toBeNull();
+            expect(res.phoneBadges!.hintVisible).toBe(true);
+            expect(res.phoneBadges!.hintText).toContain("1-3");
+            const expectedLabels = grading.gradingKey.truth.options.map((o) => o.label);
+            expect(res.phoneBadges!.badges).toEqual(
+              expectedLabels.map((label, idx) => ({
+                label,
+                badgeText: String(idx + 1),
+                hintAttr: String(idx + 1),
+                visible: true,
+                insideOption: true,
+                overlapsLabel: false,
+              })),
+            );
+          }
 
           // Matched decoy: identical start, fails frozen schedule, unrun replay, and swapped confirmation identity
           expect(res.decoy.passed).toBe(false);
@@ -1095,6 +1468,31 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.wrongReplayOutcome.replay.outcomeOk).toBe(false);
           expect(res.wrongReplayOutcome.choices.passed).toBe(true);
           expect(res.wrongReplayOutcome.reasons).toEqual(["replay-outcome-mismatch:after-freeze"]);
+
+          // Isolated lookalike 3: stale recommendation at threshold (3 median and 2 slowest) despite right table values
+          expect(res.staleRecommendation.passed).toBe(false);
+          expect(res.staleRecommendation.lead.passed).toBe(true);
+          expect(res.staleRecommendation.calendar.passed).toBe(true);
+          expect(res.staleRecommendation.schedule.passed).toBe(false);
+          expect(
+            res.staleRecommendation.schedule.steps.every((s) => s.rows.every((r) => r.ok) && s.choiceUnchanged),
+          ).toBe(true);
+          expect(res.staleRecommendation.schedule.steps[3]?.observedRecommendation).toBe("Staged, start now");
+          expect(res.staleRecommendation.schedule.steps[3]?.recommendationOk).toBe(false);
+          expect(res.staleRecommendation.schedule.steps[3]?.badgeConflict).toBe(true);
+          expect(res.staleRecommendation.schedule.steps[5]?.observedRecommendation).toBe("Staged, start now");
+          expect(res.staleRecommendation.schedule.steps[5]?.recommendationOk).toBe(false);
+          expect(res.staleRecommendation.schedule.steps[5]?.badgeConflict).toBe(true);
+          expect(res.staleRecommendation.schedule.steps[4]?.ok).toBe(true);
+          expect(res.staleRecommendation.schedule.steps[6]?.ok).toBe(true);
+          expect(res.staleRecommendation.replay.passed).toBe(true);
+          expect(res.staleRecommendation.choices.passed).toBe(true);
+          expect(res.staleRecommendation.reasons).toEqual([
+            "schedule-recommendation-mismatch:3-median",
+            "schedule-conflicting-badge:3-median:Staged, start now",
+            "schedule-recommendation-mismatch:2-slowest",
+            "schedule-conflicting-badge:2-slowest:Staged, start now",
+          ]);
         }
 
         if (reviewMediaDir) {
