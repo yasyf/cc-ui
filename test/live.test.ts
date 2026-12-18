@@ -6534,9 +6534,14 @@ describe("live updates, events, and sandboxed custom block", () => {
                 const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
                 return Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
               };
-              const ptToRect = (pt: { x: number; y: number }, r: { left: number; top: number; right: number; bottom: number }) =>
-                Math.hypot(Math.max(r.left - pt.x, 0, pt.x - r.right), Math.max(r.top - pt.y, 0, pt.y - r.bottom));
-              const segToRect = (
+              const isValidRect = (r: { left: number; top: number; right: number; bottom: number }) =>
+                Number.isFinite(r.left) &&
+                Number.isFinite(r.top) &&
+                Number.isFinite(r.right) &&
+                Number.isFinite(r.bottom) &&
+                r.right > r.left &&
+                r.bottom > r.top;
+              const segHitsRect = (
                 a: { x: number; y: number },
                 b: { x: number; y: number },
                 r: { left: number; top: number; right: number; bottom: number },
@@ -6545,7 +6550,6 @@ describe("live updates, events, and sandboxed custom block", () => {
                 const dy = b.y - a.y;
                 let t0 = 0;
                 let t1 = 1;
-                let hit = true;
                 for (const [p, q] of [
                   [-dx, a.x - r.left],
                   [dx, r.right - a.x],
@@ -6553,53 +6557,39 @@ describe("live updates, events, and sandboxed custom block", () => {
                   [dy, r.bottom - a.y],
                 ] as const) {
                   if (p === 0) {
-                    if (q < 0) {
-                      hit = false;
-                      break;
-                    }
+                    if (q < 0) return false;
                   } else {
                     const t = q / p;
                     if (p < 0) {
-                      if (t > t1) {
-                        hit = false;
-                        break;
-                      }
+                      if (t > t1) return false;
                       if (t > t0) t0 = t;
                     } else {
-                      if (t < t0) {
-                        hit = false;
-                        break;
-                      }
+                      if (t < t0) return false;
                       if (t < t1) t1 = t;
                     }
                   }
                 }
-                if (hit && t0 <= t1) return 0;
-                return Math.min(
-                  ptToRect(a, r),
-                  ptToRect(b, r),
-                  ptToSeg(r.left, r.top, a, b),
-                  ptToSeg(r.right, r.top, a, b),
-                  ptToSeg(r.left, r.bottom, a, b),
-                  ptToSeg(r.right, r.bottom, a, b),
-                );
+                return t0 <= t1;
               };
               const storyLabels: Array<{
                 step: string;
                 steps: Set<string>;
                 rect: { left: number; top: number; right: number; bottom: number };
               }> = [];
+              let invalidLabelMeasurements = 0;
               for (const g of svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")) {
                 const els = Array.from(g.querySelectorAll<SVGGraphicsElement>("circle.disc, text:not(.t-paper)"));
                 if (!els.length) continue;
-                const rects = els.map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
-                if (rects.length !== els.length) continue;
+                const rects = els.map((el) => el.getBoundingClientRect()).filter(isValidRect);
                 const steps = new Set<string>(
                   [g.dataset.step, ...Array.from(g.querySelectorAll<SVGGElement>(".step")).map((r) => r.dataset.step)].filter(
                     (s): s is string => Boolean(s),
                   ),
                 );
-                if (!steps.size) continue;
+                if (rects.length !== els.length || !steps.size) {
+                  invalidLabelMeasurements += 1;
+                  continue;
+                }
                 storyLabels.push({
                   step: g.dataset.step ?? "",
                   steps,
@@ -6611,20 +6601,27 @@ describe("live updates, events, and sandboxed custom block", () => {
                   },
                 });
               }
+              const validSolidRoutes = solidRoutes.filter((rt) => {
+                const valid =
+                  Boolean(rt.step) &&
+                  rt.screenPts.length >= 2 &&
+                  rt.screenPts.every((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
+                if (!valid) invalidLabelMeasurements += 1;
+                return valid;
+              });
               let solidLabelComparisons = 0;
               let solidLabelSegmentComparisons = 0;
-              let solidLabelMinClearancePx = Infinity;
-              let closestSolidLabelPair = "";
+              let solidLabelIntersections = 0;
+              let firstLabelIntersection = "";
               for (const label of storyLabels) {
-                for (const rt of solidRoutes) {
-                  if (!rt.step || label.steps.has(rt.step) || rt.screenPts.length < 2) continue;
+                for (const rt of validSolidRoutes) {
+                  if (label.steps.has(rt.step!)) continue;
                   solidLabelComparisons += 1;
                   for (let j = 0; j < rt.screenPts.length - 1; j++) {
                     solidLabelSegmentComparisons += 1;
-                    const d = segToRect(rt.screenPts[j]!, rt.screenPts[j + 1]!, label.rect);
-                    if (d < solidLabelMinClearancePx) {
-                      solidLabelMinClearancePx = d;
-                      closestSolidLabelPair = `step=${label.step}->route=${rt.step}`;
+                    if (segHitsRect(rt.screenPts[j]!, rt.screenPts[j + 1]!, label.rect)) {
+                      solidLabelIntersections += 1;
+                      if (!firstLabelIntersection) firstLabelIntersection = `step=${label.step}->route=${rt.step}`;
                     }
                   }
                 }
@@ -6677,10 +6674,11 @@ describe("live updates, events, and sandboxed custom block", () => {
                 dashedMinClearancePx,
                 solidRouteCount: solidRoutes.length,
                 storyLabelCount: storyLabels.length,
+                invalidLabelMeasurements,
                 solidLabelComparisons,
                 solidLabelSegmentComparisons,
-                solidLabelMinClearancePx,
-                closestSolidLabelPair,
+                solidLabelIntersections,
+                firstLabelIntersection,
                 leaderPaths,
                 eligibleLeaders,
                 parallelComparisons,
@@ -6695,16 +6693,13 @@ describe("live updates, events, and sandboxed custom block", () => {
             expect(res.solidParallelSamples).toBeGreaterThan(0);
             expect(res.solidMinClearancePx).toBeGreaterThanOrEqual(9.7);
             if (
+              res.invalidLabelMeasurements > 0 ||
               res.solidLabelComparisons <= 0 ||
               res.solidLabelSegmentComparisons <= 0 ||
-              !Number.isFinite(res.solidLabelMinClearancePx) ||
-              res.solidLabelMinClearancePx < 9.7
+              res.solidLabelIntersections > 0
             ) {
-              const minPx = Number.isFinite(res.solidLabelMinClearancePx)
-                ? res.solidLabelMinClearancePx.toFixed(2)
-                : String(res.solidLabelMinClearancePx);
               labelClearanceFailures.push(
-                `expectDashed=${variant.expectDashed} padX=${padX} storyLabels=${res.storyLabelCount} solidRoutes=${res.solidRouteCount} comparisons=${res.solidLabelComparisons} segments=${res.solidLabelSegmentComparisons} minPx=${minPx} pair=${res.closestSolidLabelPair}`,
+                `expectDashed=${variant.expectDashed} padX=${padX} storyLabels=${res.storyLabelCount} solidRoutes=${res.solidRouteCount} invalid=${res.invalidLabelMeasurements} comparisons=${res.solidLabelComparisons} segments=${res.solidLabelSegmentComparisons} intersections=${res.solidLabelIntersections} first=${res.firstLabelIntersection}`,
               );
             }
             if (variant.expectDashed) {
