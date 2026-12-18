@@ -3578,11 +3578,26 @@ describe("live updates, events, and sandboxed custom block", () => {
       ({ rootSels, storyId, minSteps, closed, still, timeoutMs }) =>
         new Promise<boolean>((resolve) => {
           const root = document.querySelector("cc-page")!.shadowRoot!;
+          const limit = timeoutMs ?? 2500;
           const t0 = performance.now();
           let last = "";
           let stable = 0;
           let stableSince = t0;
-          const step = (now: number) => {
+          let done = false;
+          let rafId = 0;
+          let timer = 0;
+          const finish = (ok: boolean) => {
+            if (done) return;
+            done = true;
+            window.clearTimeout(timer);
+            if (rafId) cancelAnimationFrame(rafId);
+            resolve(ok);
+          };
+          timer = window.setTimeout(() => finish(false), limit);
+          const step = () => {
+            rafId = 0;
+            if (done) return;
+            const now = performance.now();
             const list = rootSels.map((sel) => root.querySelector<HTMLElement>(sel)).filter((el): el is HTMLElement => Boolean(el));
             if (still) for (const el of list) el.classList.add("still");
             const ready =
@@ -3596,10 +3611,10 @@ describe("live updates, events, and sandboxed custom block", () => {
                   if (pressed !== storyId) return false;
                 }
                 if (minSteps !== undefined) {
-                  const count = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text")).filter(
-                    (t) => !t.classList.contains("t-paper"),
-                  ).length;
+                  const steps = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)"));
+                  const count = steps.length;
                   if (minSteps === 0 ? count !== 0 : count < minSteps) return false;
+                  if (minSteps > 0 && steps.some((t) => { const b = t.getBoundingClientRect(); return b.width <= 0 || b.height <= 0; })) return false;
                 }
                 return true;
               });
@@ -3610,26 +3625,140 @@ describe("live updates, events, and sandboxed custom block", () => {
                     const svg = el.querySelector<SVGSVGElement>("svg.smap-svg")!;
                     const r = canvas.getBoundingClientRect();
                     const pressed = el.querySelector<HTMLButtonElement>('.smap-chips .smap-chip[aria-pressed="true"]')?.dataset.s ?? "";
-                    return `${svg.getAttribute("viewBox") ?? ""}|${Math.round(r.width)}x${Math.round(r.height)}|${Math.round(canvas.scrollTop)}|${pressed}`;
+                    const labels = Array.from(
+                      svg.querySelectorAll<SVGElement>(
+                        ".overview text:not(.t-paper), .overview .pathlayer > .step rect, .overview .pathlayer > .step circle, .overview .spine > .step rect, .overview .spine > .step circle",
+                      ),
+                    )
+                      .map((node) => {
+                        const b = node.getBoundingClientRect();
+                        return `${Math.round(b.left * 10)},${Math.round(b.top * 10)},${Math.round(b.width * 10)},${Math.round(b.height * 10)}`;
+                      })
+                      .join(",");
+                    return `${svg.getAttribute("viewBox") ?? ""}|${Math.round(r.width)}x${Math.round(r.height)}|${Math.round(canvas.scrollTop)}|${pressed}|${labels}`;
                   })
                   .join(";")}|${Math.round(window.scrollY)}`
               : "";
             if (ready && snap === last) {
-              if (stable === 0) stableSince = now;
               stable += 1;
             } else {
-              stable = 0;
+              stable = ready ? 1 : 0;
               stableSince = now;
               last = snap;
             }
-            if (ready && stable >= 4 && now - stableSince >= 80) resolve(true);
-            else if (now - t0 >= (timeoutMs ?? 2500)) resolve(false);
-            else requestAnimationFrame(step);
+            if (ready && stable >= 2 && now - stableSince >= 80) finish(true);
+            else if (now - t0 >= limit) finish(false);
+            else rafId = requestAnimationFrame(step);
           };
-          requestAnimationFrame(step);
+          rafId = requestAnimationFrame(step);
         }),
       opts,
     );
+
+  test(
+    "waitMapStable waits for label geometry and respects its deadline without a fast frame rate",
+    async () => {
+      const arch: ArchDoc = {
+        arch: 1,
+        name: "Harbor Ferry",
+        title: "Crossing between piers",
+        nodes: [
+          { id: "pier", kind: "actor", name: "West Pier", role: "Boards riders" },
+          { id: "cove", kind: "service", name: "East Cove", role: "Receives ferry" },
+        ],
+        edges: [{ from: "pier", to: "cove", label: "bay lane" }],
+        stories: [{ id: "cross", label: "Morning run", steps: [{ from: "pier", to: "cove", say: "Sails to cove" }] }],
+        start: { story: "cross" },
+      };
+
+      const context = await browser.newContext({ viewport: { width: 900, height: 700 } });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = {
+            title: "Harbor Ferry",
+            blocks: [{ kind: "diagram", arch: d }],
+          };
+        }, arch);
+        await page.waitForFunction(
+          () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+        );
+
+        const opts = { rootSels: ["[data-cc-arch-key] .smap"], storyId: "cross", minSteps: 1 };
+        expect(await waitMapStable(page, opts)).toBe(true);
+
+        await page.evaluate(() => {
+          const stepText = document
+            .querySelector("cc-page")!
+            .shadowRoot!.querySelector<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)")!;
+          const w = window as unknown as { __labelShiftRaf?: number };
+          let dx = 0;
+          const tick = () => {
+            dx += 8;
+            stepText.setAttribute("transform", `translate(${dx} 0)`);
+            w.__labelShiftRaf = window.requestAnimationFrame(tick);
+          };
+          w.__labelShiftRaf = window.requestAnimationFrame(tick);
+        });
+        try {
+          expect(await waitMapStable(page, { ...opts, timeoutMs: 220 })).toBe(false);
+        } finally {
+          await page.evaluate(() => {
+            const w = window as unknown as { __labelShiftRaf?: number };
+            if (w.__labelShiftRaf !== undefined) window.cancelAnimationFrame(w.__labelShiftRaf);
+            delete w.__labelShiftRaf;
+            document
+              .querySelector("cc-page")!
+              .shadowRoot!.querySelector<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)")
+              ?.removeAttribute("transform");
+          });
+        }
+        expect(await waitMapStable(page, opts)).toBe(true);
+
+        const withRaf = async <T>(mode: "stall" | "slow", fn: () => Promise<T>) => {
+          await page.evaluate((m) => {
+            const w = window as unknown as {
+              __origRaf?: typeof window.requestAnimationFrame;
+              __origCaf?: typeof window.cancelAnimationFrame;
+            };
+            w.__origRaf = window.requestAnimationFrame.bind(window);
+            w.__origCaf = window.cancelAnimationFrame.bind(window);
+            if (m === "stall") {
+              window.requestAnimationFrame = () => 1;
+              window.cancelAnimationFrame = () => {};
+            } else {
+              window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(performance.now()), 130);
+              window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+            }
+          }, mode);
+          try {
+            return await fn();
+          } finally {
+            await page.evaluate(() => {
+              const w = window as unknown as {
+                __origRaf?: typeof window.requestAnimationFrame;
+                __origCaf?: typeof window.cancelAnimationFrame;
+              };
+              if (w.__origRaf) window.requestAnimationFrame = w.__origRaf;
+              if (w.__origCaf) window.cancelAnimationFrame = w.__origCaf;
+              delete w.__origRaf;
+              delete w.__origCaf;
+            });
+          }
+        };
+
+        const t0 = Date.now();
+        expect(await withRaf("stall", () => waitMapStable(page, { ...opts, timeoutMs: 120 }))).toBe(false);
+        expect(Date.now() - t0).toBeLessThan(1500);
+        expect(await withRaf("slow", () => waitMapStable(page, { ...opts, timeoutMs: 500 }))).toBe(true);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 
   test(
     "phone maps keep inline and expanded story labels readable without horizontal overflow",
@@ -5043,35 +5172,51 @@ describe("live updates, events, and sandboxed custom block", () => {
               new Promise<{ moved: boolean; settled: boolean; top: number; windowY: number }>((resolve) => {
                 const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open]")!;
                 const canvas = dlg.querySelector<HTMLElement>(".smap-canvas")!;
+                const limit = 2000;
                 const t0 = performance.now();
                 let lastTop = canvas.scrollTop;
                 let lastWin = window.scrollY;
                 let sawMove = Math.abs(lastTop - prevTop) > 0.5;
                 let stable = 0;
                 let stableSince = t0;
-                const step = (now: number) => {
+                let done = false;
+                let rafId = 0;
+                let timer = 0;
+                const finish = (settled: boolean) => {
+                  if (done) return;
+                  done = true;
+                  window.clearTimeout(timer);
+                  if (rafId) cancelAnimationFrame(rafId);
+                  const top = canvas.scrollTop;
+                  if (Math.abs(top - prevTop) > 0.5) sawMove = true;
+                  resolve({ moved: sawMove, settled, top, windowY: window.scrollY });
+                };
+                timer = window.setTimeout(() => finish(false), limit);
+                const step = () => {
+                  rafId = 0;
+                  if (done) return;
+                  const now = performance.now();
                   const top = canvas.scrollTop;
                   const win = window.scrollY;
                   if (Math.abs(top - prevTop) > 0.5) sawMove = true;
-                  if (Math.abs(top - lastTop) < 0.5 && Math.abs(win - lastWin) < 0.5) {
-                    if (stable === 0) stableSince = now;
+                  if (stable > 0 && Math.abs(top - lastTop) < 0.5 && Math.abs(win - lastWin) < 0.5) {
                     stable += 1;
                   } else {
-                    stable = 0;
+                    stable = 1;
                     stableSince = now;
                     lastTop = top;
                     lastWin = win;
                   }
                   const moved = !wantMove || sawMove;
-                  if (moved && stable >= 4 && now - stableSince >= 80) {
-                    resolve({ moved: sawMove, settled: true, top, windowY: win });
-                  } else if (now - t0 >= 2000) {
-                    resolve({ moved: sawMove, settled: false, top, windowY: win });
+                  if (moved && stable >= 2 && now - stableSince >= 80) {
+                    finish(true);
+                  } else if (now - t0 >= limit) {
+                    finish(false);
                   } else {
-                    requestAnimationFrame(step);
+                    rafId = requestAnimationFrame(step);
                   }
                 };
-                requestAnimationFrame(step);
+                rafId = requestAnimationFrame(step);
               }),
             { prevTop: startTop, wantMove: expectMove },
           );
