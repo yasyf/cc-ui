@@ -124,10 +124,15 @@ function buildOptionDownsides(decision: EvalExhibitAuthorDecision): Record<strin
   };
 }
 
+type ScenariosTieNotePlacement = "after-s1" | "after-table";
+
 function buildExhibitAppletHtml(
   decision: EvalExhibitAuthorDecision,
   variant: AppletVariant,
-  { omitScenariosTieNote = false }: { omitScenariosTieNote?: boolean } = {},
+  {
+    omitScenariosTieNote = false,
+    scenariosTieNotePlacement = "after-s1",
+  }: { omitScenariosTieNote?: boolean; scenariosTieNotePlacement?: ScenariosTieNotePlacement } = {},
 ): string {
   const ev = decision.evidence;
   const options = ev.options;
@@ -143,6 +148,8 @@ function buildExhibitAppletHtml(
   const cheapestOption = optionsByCost[0]!;
   const tieCostComparison = optionsByCost.map((o) => `${o.label} ${formatUsd(o.yearly_cost_usd)}/yr`).join(" vs. ");
   const scenariosTieNote = `Why ${cheapestOption.label} is Best in ${s1.id}: all three layouts tie at ${s1Reach} lit, so the cheaper annual cost wins (${tieCostComparison}).`;
+  const showTieNoteAfterS1 = !omitScenariosTieNote && scenariosTieNotePlacement === "after-s1";
+  const showTieNoteAfterTable = !omitScenariosTieNote && scenariosTieNotePlacement === "after-table";
   const wingsSummary = ev.museum.wings.map((w) => `${w.name} ${w.ids}`).join(", ");
   const stakesText = `${ev.museum.total_exhibits} exhibits across three wings (${wingsSummary}); yearly cost: ${costPairs}. ${decision.card.text}`;
   const downsides = buildOptionDownsides(decision);
@@ -196,6 +203,8 @@ function buildExhibitAppletHtml(
     mbps: Object.fromEntries(ev.links.map((l) => [l.code, l.mbps])),
     demand: ev.traffic.demand_mbps_per_exhibit,
     plannedScenarios: ev.planned_scenarios,
+    scenariosTieNote: showTieNoteAfterS1 ? scenariosTieNote : "",
+    scenariosTieNoteScenarioId: s1.id,
     decoy: variant === "decoy",
     staleDarkAtBusyHnDown: variant === "stale-dark-names",
     wrongTieAtQuietAllUp: variant === "wrong-tie-winner",
@@ -245,6 +254,7 @@ function buildExhibitAppletHtml(
   .option-downside, .rule-note { font-size: 12.5px; line-height: 1.4; color: #424e46; }
   .scenarios-table, .summary-table { border-collapse: separate; border-spacing: 0; border-top: 1px solid #dfe4de; border-left: 1px solid #dfe4de; }
   .scenarios-table th, .scenarios-table td, .summary-table th, .summary-table td { border: 0; border-right: 1px solid #dfe4de; border-bottom: 1px solid #dfe4de; }
+  .scenarios-table th.scenarios-tie-cell { font-weight: 400; padding: 6px 8px; background: #f8faf8; overflow-wrap: break-word; }
   @media (max-width: 560px) {
     body { padding: 8px; }
     .panel, .option-card { padding: 10px 8px; }
@@ -261,6 +271,8 @@ function buildExhibitAppletHtml(
     .scenarios-table td[data-col="down"] { grid-column: 2 / -1; }
     .scenarios-table td[data-col="best"] { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; padding-top: 4px; border-top: 1px solid #eef2ee; font-weight: 600; color: #1d2420; }
     .scenarios-table td[data-col="best"]::before { content: attr(data-label) ":"; }
+    .scenarios-table tr.scenarios-tie-row { display: block; padding: 0; border: 0; border-radius: 0; background: transparent; min-width: 0; }
+    .scenarios-table th.scenarios-tie-cell { display: block; width: 100%; border: 1px solid #dfe4de; border-radius: 8px; min-width: 0; }
   }
 </style></head><body><main>
   <header class="lead" aria-label="Decision and recommendation">
@@ -303,7 +315,7 @@ function buildExhibitAppletHtml(
         <thead role="rowgroup"><tr role="row"><th role="columnheader">Scenario</th><th role="columnheader">Traffic</th><th role="columnheader">Down</th><th role="columnheader">Central</th><th role="columnheader">Direct</th><th role="columnheader">Relays</th><th role="columnheader">Best</th></tr></thead>
         <tbody id="planned-rows" role="rowgroup"></tbody>
       </table>
-    </div>${omitScenariosTieNote ? "" : `\n    <p id="scenarios-tie-note" class="rule-note">${escapeHtml(scenariosTieNote)}</p>`}
+    </div>${showTieNoteAfterTable ? `\n    <p id="scenarios-tie-note" class="rule-note">${escapeHtml(scenariosTieNote)}</p>` : ""}
     <div class="table-wrap">
       <table class="summary-table" aria-label="Planned scenario summary">
         <thead><tr><th>Option</th><th>Cost</th><th>Worst</th><th>Total</th></tr></thead>
@@ -1053,7 +1065,8 @@ function renderPlannedScenarios() {
     { key: "best", label: "Best" },
   ];
 
-  const rows = computed.map(({ scenario, res }) => {
+  const rows = [];
+  for (const { scenario, res } of computed) {
     const tr = document.createElement("tr");
     tr.setAttribute("role", "row");
     const cells = [
@@ -1073,8 +1086,21 @@ function renderPlannedScenarios() {
       td.textContent = text;
       tr.append(td);
     });
-    return tr;
-  });
+    rows.push(tr);
+    if (cfg.scenariosTieNote && scenario.id === cfg.scenariosTieNoteScenarioId) {
+      const tieTr = document.createElement("tr");
+      tieTr.className = "scenarios-tie-row";
+      tieTr.setAttribute("role", "row");
+      const tieCell = document.createElement("th");
+      tieCell.id = "scenarios-tie-note";
+      tieCell.className = "rule-note scenarios-tie-cell";
+      tieCell.colSpan = SCENARIO_COLS.length;
+      tieCell.setAttribute("role", "cell");
+      tieCell.textContent = cfg.scenariosTieNote;
+      tieTr.append(tieCell);
+      rows.push(tieTr);
+    }
+  }
   plannedRowsEl.replaceChildren(...rows);
 
   const summary = optionLabels.map((label) => {
@@ -2121,6 +2147,7 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
 
 interface ScenariosTieNoteExpectation {
   s1Id: string;
+  s2Id: string;
   totalExhibits: number;
   s1Reach: string;
   cheapestLabel: string;
@@ -2134,7 +2161,11 @@ interface ScenariosTieNoteReport {
   s1Counts: string[];
   s1BestLabel: string;
   noteVisible: boolean;
-  besideTable: boolean;
+  visibleNoteCount: number;
+  besideS1: boolean;
+  beforeS2: boolean;
+  gapBelowS1RowPx: number | null;
+  gapBelowS1BestPx: number | null;
   insidePanel: boolean;
   fontPx: number;
   noteText: string;
@@ -2144,7 +2175,7 @@ async function checkScenariosTieNote(
   page: Page,
   expected: ScenariosTieNoteExpectation,
 ): Promise<ScenariosTieNoteReport> {
-  const raw = await page.evaluate((s1Id) => {
+  const raw = await page.evaluate(({ s1Id, s2Id }) => {
     const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
     const hasHorizontalOverflow =
       document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
@@ -2159,44 +2190,73 @@ async function checkScenariosTieNote(
     const scenariosWrap = scenariosTable?.closest(".table-wrap") ?? null;
     const summaryWrap = summaryTable?.closest(".table-wrap") ?? null;
 
-    const s1Row = Array.from(scenariosTable?.querySelectorAll("tbody tr") ?? []).find((tr) =>
-      clean(tr.querySelector('td[data-col="scenario"]')?.textContent).startsWith(`${s1Id} `),
-    );
+    const scenarioRows = Array.from(scenariosTable?.querySelectorAll("tbody tr") ?? []);
+    const s1Row =
+      scenarioRows.find((tr) =>
+        clean(tr.querySelector('td[data-col="scenario"]')?.textContent).startsWith(`${s1Id} `),
+      ) ?? null;
+    const s2Row =
+      scenarioRows.find((tr) =>
+        clean(tr.querySelector('td[data-col="scenario"]')?.textContent).startsWith(`${s2Id} `),
+      ) ?? null;
     const s1Counts = ["central", "direct", "relays"].map((col) =>
       clean(s1Row?.querySelector(`td[data-col="${col}"]`)?.textContent),
     );
-    const s1BestLabel = clean(s1Row?.querySelector('td[data-col="best"]')?.textContent);
+    const s1BestCell = s1Row?.querySelector('td[data-col="best"]') ?? null;
+    const s1BestLabel = clean(s1BestCell?.textContent);
 
-    const candidate = scenariosWrap?.nextElementSibling ?? null;
-    const isNoteEl = Boolean(candidate && candidate !== summaryWrap && !candidate.querySelector("table"));
-    const st = isNoteEl && candidate ? getComputedStyle(candidate) : null;
-    const rect = isNoteEl && candidate ? candidate.getBoundingClientRect() : null;
-    const noteVisible = Boolean(
-      isNoteEl &&
-        st &&
-        rect &&
+    const noteCandidates = new Set<Element>();
+    for (const el of Array.from(panel?.querySelectorAll(".scenarios-tie-cell, #scenarios-tie-note") ?? [])) {
+      noteCandidates.add(el);
+    }
+    const afterScenarios = scenariosWrap?.nextElementSibling ?? null;
+    if (afterScenarios && afterScenarios !== summaryWrap && !afterScenarios.querySelector("table")) {
+      noteCandidates.add(afterScenarios);
+    }
+    const visibleNotes = Array.from(noteCandidates).filter((el) => {
+      const st = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return (
         st.display !== "none" &&
         st.visibility !== "hidden" &&
         Number(st.opacity) > 0 &&
-        rect.width > 0 &&
-        rect.height > 0,
-    );
+        r.width > 0 &&
+        r.height > 0
+      );
+    });
+    const visibleNoteCount = visibleNotes.length;
+    const candidate = visibleNotes[0] ?? null;
+    const st = candidate ? getComputedStyle(candidate) : null;
+    const rect = candidate ? candidate.getBoundingClientRect() : null;
+    const noteVisible = visibleNoteCount > 0;
     const fontPx = st ? Math.round((parseFloat(st.fontSize) || 0) * 10) / 10 : 0;
 
-    const tRect = scenariosTable?.getBoundingClientRect() ?? null;
+    const s1RowRect = s1Row?.getBoundingClientRect() ?? null;
+    const s1BestRect = s1BestCell?.getBoundingClientRect() ?? null;
+    const s2RowRect = s2Row?.getBoundingClientRect() ?? null;
     const sRect = summaryTable?.getBoundingClientRect() ?? null;
     const pRect = panel?.getBoundingClientRect() ?? null;
     const pStyle = panel ? getComputedStyle(panel) : null;
     const pInnerLeft = pRect && pStyle ? pRect.left + (parseFloat(pStyle.borderLeftWidth) || 0) : Infinity;
     const pInnerRight = pRect && pStyle ? pRect.right - (parseFloat(pStyle.borderRightWidth) || 0) : -Infinity;
 
-    const besideTable = Boolean(
+    const gapBelowS1RowPx =
+      noteVisible && rect && s1RowRect ? Math.round((rect.top - s1RowRect.bottom) * 10) / 10 : null;
+    const gapBelowS1BestPx =
+      noteVisible && rect && s1BestRect ? Math.round((rect.top - s1BestRect.bottom) * 10) / 10 : null;
+    const beforeS2 = Boolean(noteVisible && rect && s2RowRect && rect.bottom <= s2RowRect.top + 1);
+    const besideS1 = Boolean(
       noteVisible &&
         rect &&
-        tRect &&
+        s1RowRect &&
+        s1BestRect &&
+        s2RowRect &&
         sRect &&
-        rect.top >= tRect.bottom - 1 &&
-        rect.top - tRect.bottom <= 32 &&
+        rect.top >= s1RowRect.bottom - 1 &&
+        rect.top >= s1BestRect.bottom - 1 &&
+        rect.top - s1RowRect.bottom <= 32 &&
+        rect.top - s1BestRect.bottom <= 48 &&
+        rect.bottom <= s2RowRect.top + 1 &&
         rect.bottom <= sRect.top + 1,
     );
     const insidePanel = Boolean(
@@ -2217,12 +2277,16 @@ async function checkScenariosTieNote(
       s1Counts,
       s1BestLabel,
       noteVisible,
-      besideTable,
+      visibleNoteCount,
+      besideS1,
+      beforeS2,
+      gapBelowS1RowPx,
+      gapBelowS1BestPx,
       insidePanel,
       fontPx,
       noteText,
     };
-  }, expected.s1Id);
+  }, { s1Id: expected.s1Id, s2Id: expected.s2Id });
 
   const reasons: string[] = [];
   if (raw.hasHorizontalOverflow) reasons.push("layout:horizontal-overflow");
@@ -2235,7 +2299,8 @@ async function checkScenariosTieNote(
   if (!raw.noteVisible) {
     reasons.push("scenarios:missing-tie-note");
   } else {
-    if (!raw.besideTable) reasons.push("scenarios:tie-note-not-beside-table");
+    if (raw.visibleNoteCount !== 1) reasons.push("scenarios:duplicate-tie-note");
+    if (!raw.besideS1) reasons.push("scenarios:tie-note-not-beside-s1");
     if (!raw.insidePanel) reasons.push("scenarios:tie-note-overflow");
     if (raw.fontPx < 12) reasons.push(`scenarios:tie-note-font-too-small:${raw.fontPx}`);
     const mentionsS1 = new RegExp(`\\b${escapeRegExp(expected.s1Id)}\\b`).test(raw.noteText);
@@ -2265,17 +2330,19 @@ describe("eval-exhibit-links planned scenarios S1 tie note", () => {
   }, 20_000);
 
   test(
-    "explains S1 Central dispatcher tie beside the planned scenarios table at 390 and 1280 and rejects its absence",
+    "explains S1 Central dispatcher tie next to S1 before S2 at 390 and 1280 and rejects after-table or missing notes",
     async () => {
       const authorDecision = loadDecisionInput("eval-exhibit-links").decision as unknown as EvalExhibitAuthorDecision;
       const optionsByCost = [...authorDecision.evidence.options].sort((a, b) => a.yearly_cost_usd - b.yearly_cost_usd);
       const s1 = authorDecision.evidence.planned_scenarios[0];
-      if (!s1 || optionsByCost.length !== 3) {
-        throw new Error("eval-exhibit-links author data must contain S1 and 3 options");
+      const s2 = authorDecision.evidence.planned_scenarios[1];
+      if (!s1 || !s2 || optionsByCost.length !== 3) {
+        throw new Error("eval-exhibit-links author data must contain S1, S2, and 3 options");
       }
       const s1Row = authorDecision.card.table.rows.find((r) => r[0]?.startsWith(`${s1.id} `));
       const expected: ScenariosTieNoteExpectation = {
         s1Id: s1.id,
+        s2Id: s2.id,
         totalExhibits: authorDecision.evidence.museum.total_exhibits,
         s1Reach:
           s1Row?.[3] ??
@@ -2285,6 +2352,9 @@ describe("eval-exhibit-links planned scenarios S1 tie note", () => {
       };
 
       const workingHtml = buildExhibitAppletHtml(authorDecision, "working");
+      const afterTableNoteHtml = buildExhibitAppletHtml(authorDecision, "working", {
+        scenariosTieNotePlacement: "after-table",
+      });
       const missingNoteHtml = buildExhibitAppletHtml(authorDecision, "working", { omitScenariosTieNote: true });
 
       const server = Bun.serve({
@@ -2295,6 +2365,7 @@ describe("eval-exhibit-links planned scenarios S1 tie note", () => {
           if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
           if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
           if (path === "/working") return new Response(workingHtml, { headers: HTML_HEADERS });
+          if (path === "/after-table-tie-note") return new Response(afterTableNoteHtml, { headers: HTML_HEADERS });
           if (path === "/missing-tie-note") return new Response(missingNoteHtml, { headers: HTML_HEADERS });
           return new Response("Not Found", { status: 404 });
         },
@@ -2308,7 +2379,7 @@ describe("eval-exhibit-links planned scenarios S1 tie note", () => {
         ] as const;
 
         for (const vp of viewports) {
-          const runCheck = (path: "/working" | "/missing-tie-note") => {
+          const runCheck = (path: "/working" | "/after-table-tie-note" | "/missing-tie-note") => {
             const url = `${base}${path}`;
             const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
             return withReadyPage(browser, url, allowedUrls, vp, (page) => checkScenariosTieNote(page, expected));
@@ -2321,9 +2392,31 @@ describe("eval-exhibit-links planned scenarios S1 tie note", () => {
           expect(working.s1Counts).toEqual([expected.s1Reach, expected.s1Reach, expected.s1Reach]);
           expect(working.s1BestLabel).toBe(expected.cheapestLabel);
           expect(working.noteVisible).toBe(true);
-          expect(working.besideTable).toBe(true);
+          expect(working.visibleNoteCount).toBe(1);
+          expect(working.besideS1).toBe(true);
+          expect(working.beforeS2).toBe(true);
+          expect(working.gapBelowS1RowPx).not.toBeNull();
+          expect(working.gapBelowS1RowPx!).toBeLessThanOrEqual(32);
+          expect(working.gapBelowS1BestPx).not.toBeNull();
+          expect(working.gapBelowS1BestPx!).toBeLessThanOrEqual(48);
           expect(working.insidePanel).toBe(true);
           expect(working.fontPx).toBeGreaterThanOrEqual(12);
+
+          const afterTableNote = await runCheck("/after-table-tie-note");
+          expect(afterTableNote.passed).toBe(false);
+          expect(afterTableNote.reasons).toEqual(["scenarios:tie-note-not-beside-s1"]);
+          expect(afterTableNote.hasHorizontalOverflow).toBe(false);
+          expect(afterTableNote.s1Counts).toEqual([expected.s1Reach, expected.s1Reach, expected.s1Reach]);
+          expect(afterTableNote.s1BestLabel).toBe(expected.cheapestLabel);
+          expect(afterTableNote.noteVisible).toBe(true);
+          expect(afterTableNote.visibleNoteCount).toBe(1);
+          expect(afterTableNote.besideS1).toBe(false);
+          expect(afterTableNote.beforeS2).toBe(false);
+          expect(afterTableNote.insidePanel).toBe(true);
+          expect(afterTableNote.fontPx).toBeGreaterThanOrEqual(12);
+          if (vp.width <= 560) {
+            expect(afterTableNote.gapBelowS1RowPx!).toBeGreaterThan(200);
+          }
 
           const missingNote = await runCheck("/missing-tie-note");
           expect(missingNote.passed).toBe(false);
@@ -2332,6 +2425,7 @@ describe("eval-exhibit-links planned scenarios S1 tie note", () => {
           expect(missingNote.s1Counts).toEqual([expected.s1Reach, expected.s1Reach, expected.s1Reach]);
           expect(missingNote.s1BestLabel).toBe(expected.cheapestLabel);
           expect(missingNote.noteVisible).toBe(false);
+          expect(missingNote.visibleNoteCount).toBe(0);
         }
       } finally {
         server.stop(true);
