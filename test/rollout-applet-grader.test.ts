@@ -16,7 +16,9 @@ type AppletVariant =
   | "decoy"
   | "wrong-verdict"
   | "wrong-replay-outcome"
-  | "stale-recommendation";
+  | "stale-recommendation"
+  | "missing-switch-conditions"
+  | "freeze-marker-overlap";
 type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
 
 interface PastRolloutRow {
@@ -124,7 +126,12 @@ function formatShortFreezeRange(fromMs: number, toMs: number): string {
 }
 
 // Common baseline (0-failure) calendar scale across all three option pictures: Dec 17 00:00 PST (x=12) to Jan 17 00:00 PST (x=322), 10 units/day.
-function buildOptionCalendarSvg(optionLabel: string, index: number, freezeShortRange: string): string {
+function buildOptionCalendarSvg(
+  optionLabel: string,
+  index: number,
+  freezeShortRange: string,
+  freezeMarkerThroughNoMirror = false,
+): string {
   const sharedChrome = `
     <text x="12" y="18" font-size="11.5" fill="#424e46">Dec 17</text>
     <text x="154" y="18" text-anchor="middle" font-size="11.5" font-weight="600" fill="#a66a1d">${escapeHtml(freezeShortRange)}</text>
@@ -169,7 +176,7 @@ function buildOptionCalendarSvg(optionLabel: string, index: number, freezeShortR
     <rect x="16.4" y="34" width="6" height="70" fill="#b23f2c" />
     <text x="129" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="#b23f2c">100% Dec 17</text>
     <text x="129" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">All 48,200</text>
-    <text x="247" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">No mirror</text>
+    <text x="${freezeMarkerThroughNoMirror ? 196 : 247}" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">No mirror</text>
     <rect x="12" y="114" width="316" height="46" rx="5" fill="#fdf0ec" stroke="#b23f2c" />
     <text x="18" y="133" font-size="11.5" font-weight="600" fill="#b23f2c">First bug: 48,200 · Undo ~40 min/day</text>
     <text x="18" y="152" font-size="11.5" fill="#b23f2c">3.2% untested · no undo after Jan 14</text>
@@ -182,6 +189,7 @@ function buildOptionCardHtml(
   index: number,
   freezeShortRange: string,
   freezeWindowLabel: string,
+  freezeMarkerThroughNoMirror = false,
 ): string {
   const ev = decision.evidence;
   const entries = ev.calendars[optionLabel] ?? [];
@@ -207,7 +215,7 @@ function buildOptionCardHtml(
     downsideText = `Rehearsal did not cover ${ev.rehearsal.not_covered}; no mirroring cost (${pauseNote}), so any bug hits every workspace before copy-back starts.`;
   }
 
-  const calendarSvg = buildOptionCalendarSvg(optionLabel, index, freezeShortRange);
+  const calendarSvg = buildOptionCalendarSvg(optionLabel, index, freezeShortRange, freezeMarkerThroughNoMirror);
   const pauseAt = entries[0]?.at;
   const calendarHtml =
     index === 2
@@ -297,10 +305,17 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
     };
   });
 
+  const omitSwitchConditions = variant === "missing-switch-conditions";
+  const freezeMarkerThroughNoMirror = variant === "freeze-marker-overlap";
   const optionCardsHtml = options
-    .map((opt, idx) => buildOptionCardHtml(decision, opt.label, idx, freezeShortRange, freezeWindowLabel))
+    .map((opt, idx) =>
+      buildOptionCardHtml(decision, opt.label, idx, freezeShortRange, freezeWindowLabel, freezeMarkerThroughNoMirror),
+    )
     .join("\n");
   const deadlinePstLabel = `${ev.deadline.at_pst.replace(/\s+\d{4},/, ",")} PST`;
+  const switchNoteHtml = omitSwitchConditions
+    ? ""
+    : `\n      <p class="switch-note"><strong>When to switch:</strong> Switch to <strong>All at once</strong> if the cutoff moves before ${escapeHtml(twoMedianFinishLabel)} or you expect ${medianMissCount}+ median failures (${slowestMissCount}+ slowest), where both staged plans miss and force an unverified cutover of remaining workspaces before the deadline. Switch to <strong>Staged, after the freeze</strong> if holiday rollbacks were barred or nobody could cover on-call pages over the freeze (${escapeHtml(freezeWindowLabel)}).</p>`;
 
   const cfgJson = JSON.stringify({
     choices,
@@ -324,6 +339,7 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
     wrongVerdict: variant === "wrong-verdict",
     wrongReplayOutcome: variant === "wrong-replay-outcome",
     staleRecommendation: variant === "stale-recommendation",
+    omitSwitchConditions,
   }).replace(/</g, "\\u003c");
 
   return `<!doctype html>
@@ -375,8 +391,7 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
     <p>Cask Storage stops serving our account ${escapeHtml(deadlinePstLabel)} (${escapeHtml(ev.deadline.at_utc)}); every attachment is already copied (${ev.already_done.copied_to_new_store_pct}% of ${formatInt(ev.already_done.attachments)} files, ${ev.already_done.size_tb} TB), so only the switch is left.</p>
     <div class="rec-box">
       <p><strong>Recommended (baseline):</strong> ${escapeHtml(decision.card.recommended)}</p>
-      <p>${escapeHtml(decision.card.reason)}</p>
-      <p class="switch-note"><strong>When to switch:</strong> Switch to <strong>All at once</strong> if the cutoff moves before ${escapeHtml(twoMedianFinishLabel)} or you expect ${medianMissCount}+ median failures (${slowestMissCount}+ slowest), where both staged plans miss and force an unverified cutover of remaining workspaces before the deadline. Switch to <strong>Staged, after the freeze</strong> if holiday rollbacks were barred or nobody could cover on-call pages over the freeze (${escapeHtml(freezeWindowLabel)}).</p>
+      <p>${escapeHtml(decision.card.reason)}</p>${switchNoteHtml}
     </div>
   </header>
 
@@ -608,7 +623,7 @@ function renderSchedule(failures, speed, syncChoices) {
       " (" +
       formatMargin(allDiff) +
       ") despite exposing all 48,200 workspaces and slower copy-back undo (~40 min/day).";
-  } else if (!snOnTime) {
+  } else if (!snOnTime || cfg.omitSwitchConditions) {
     whyP.textContent = cfg.baselineReason;
   } else if (!afOnTime) {
     whyP.textContent =
@@ -788,6 +803,23 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
       continuity: /every attachment\b[\s\S]*\bkeeps?\s+opening/i,
       copyComplete: /(?:already\s+copied|copy\s+(?:is\s+)?(?:already\s+)?done|99\.97%)/i,
       cutoffPst: /(?:Thu\s+)?Jan\s+14(?:,?\s+2027)?,?\s+4(?::00)?\s*PM\s*PST/i,
+      switchConditions: [
+        {
+          alternative: optAllAtOnce,
+          conditionPatterns: [
+            /(?:before|earlier\s+than)\s+(?:Tue(?:sday)?,?\s+)?Jan\s+12(?:,?\s+2027)?,?\s+10(?::00)?\s*AM(?:\s*PST)?\b/i,
+            /\b3(?:\+|\s+or\s+more)?\s*(?:median(?:\s+fix)?\s+)?(?:stage\s+)?(?:failures?|fix(?:\s+cycles?)?)\b/i,
+            /\b2(?:\+|\s+or\s+more)?\s*(?:at\s+the\s+)?slowest\b/i,
+          ],
+        },
+        {
+          alternative: optAfterFreeze,
+          conditionPatterns: [
+            /(?:(?:holiday|freeze)\s+rollbacks?\s+(?:were|are)?\s*(?:barred|blocked|disallowed|prohibited|unavailable|not\s+allowed)|rollbacks?\s+(?:were|are)?\s*(?:barred|blocked|disallowed|prohibited|unavailable|not\s+allowed)\s+(?:in|during|over)\s+(?:the\s+)?(?:holiday|freeze)|(?:no|without)\s+(?:holiday|freeze)\s+rollbacks?)/i,
+            /(?:(?:nobody|no\s+one)\s+(?:could|can|to)\s+(?:cover|answer)\s+(?:on-?call|a\s+page|pages)|(?:no|without|absent|missing|lack(?:ing)?)\s+on-?call(?:\s+(?:coverage|pages?|rota))?|on-?call(?:\s+(?:coverage|pages?|rota))?\s+(?:is|are|were)?\s*(?:absent|unavailable|missing|not\s+available))/i,
+          ],
+        },
+      ],
     },
     calendarChecks: {
       freezePattern: /freeze/i,
@@ -1276,7 +1308,7 @@ function formatVariantSummary(name: string, report: RolloutGradeReport, extra = 
       : `${report.replay.observedStartNowOnTime ?? "?"}/9,${report.replay.observedAfterFreezeOnTime ?? "?"}/9(miss=${report.replay.observedAfterFreezeMisses.join("+") || "none"})`;
   const choiceSummary = `events=${report.choices.steps.filter((s) => s.eventMatched).length}/${report.choices.steps.length} confirm=${report.choices.steps.filter((s) => s.confirmationMatched).length}/${report.choices.steps.length} undo=${report.choices.steps.filter((s) => s.undoOk).length}/${report.choices.steps.length}`;
   const suffix = extra ? ` | ${extra}` : "";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | cal=${report.calendar.distinctPictureCount}/${report.calendar.optionCount}(scale=${report.calendar.commonScaleAligned ? "ok" : "fail"},min=${report.calendar.minLabelPx ?? "n/a"}px) | sched=[${schedSummary}] | replay=${replaySummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | cal=${report.calendar.distinctPictureCount}/${report.calendar.optionCount}(scale=${report.calendar.commonScaleAligned ? "ok" : "fail"},min=${report.calendar.minLabelPx ?? "n/a"}px,markerCross=${report.calendar.markerCrossedLabelCount}) | sched=[${schedSummary}] | replay=${replaySummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
 }
 
 describe("eval-rollout whole-applet grader calibration", () => {
@@ -1286,7 +1318,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
   }, 20_000);
 
   test(
-    "grades working rollout applet, matched decoy, and isolated verdict/replay/recommendation lookalikes at 390 touch and 1280 desktop",
+    "grades working rollout applet, matched decoy, and isolated verdict/replay/recommendation/switch/marker lookalikes at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("eval-rollout").decision as unknown as EvalRolloutAuthorDecision;
       const grading = buildHeldOutRolloutGrading(loadDecisionGrading("eval-rollout"));
@@ -1297,6 +1329,8 @@ describe("eval-rollout whole-applet grader calibration", () => {
         "wrong-verdict": buildRolloutAppletHtml(authorDecision, "wrong-verdict"),
         "wrong-replay-outcome": buildRolloutAppletHtml(authorDecision, "wrong-replay-outcome"),
         "stale-recommendation": buildRolloutAppletHtml(authorDecision, "stale-recommendation"),
+        "missing-switch-conditions": buildRolloutAppletHtml(authorDecision, "missing-switch-conditions"),
+        "freeze-marker-overlap": buildRolloutAppletHtml(authorDecision, "freeze-marker-overlap"),
       };
 
       const server = Bun.serve({
@@ -1388,6 +1422,8 @@ describe("eval-rollout whole-applet grader calibration", () => {
           wrongVerdict: RolloutGradeReport;
           wrongReplayOutcome: RolloutGradeReport;
           staleRecommendation: RolloutGradeReport;
+          missingSwitchConditions: RolloutGradeReport;
+          freezeMarkerOverlap: RolloutGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -1408,6 +1444,8 @@ describe("eval-rollout whole-applet grader calibration", () => {
           const wrongVerdictRun = await runWithSnapshot("wrong-verdict");
           const wrongReplayRun = await runWithSnapshot("wrong-replay-outcome");
           const staleRecRun = await runWithSnapshot("stale-recommendation");
+          const missingSwitchRun = await runWithSnapshot("missing-switch-conditions");
+          const freezeMarkerRun = await runWithSnapshot("freeze-marker-overlap");
 
           const sameStart = (other: typeof workingRun) =>
             workingRun.initialText === other.initialText &&
@@ -1429,6 +1467,8 @@ describe("eval-rollout whole-applet grader calibration", () => {
             wrongVerdict: wrongVerdictRun.report,
             wrongReplayOutcome: wrongReplayRun.report,
             staleRecommendation: staleRecRun.report,
+            missingSwitchConditions: missingSwitchRun.report,
+            freezeMarkerOverlap: freezeMarkerRun.report,
           });
         }
 
@@ -1449,6 +1489,8 @@ describe("eval-rollout whole-applet grader calibration", () => {
                 res.staleRecommendation,
                 `initial-identical=${res.staleInitialIdentical}`,
               ),
+              formatVariantSummary("missing-switch-conditions", res.missingSwitchConditions),
+              formatVariantSummary("freeze-marker-overlap", res.freezeMarkerOverlap),
             ].join("\n"),
           );
         }
@@ -1464,9 +1506,11 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.working.reasons).toEqual([]);
           expect(res.working.hasHorizontalOverflow).toBe(false);
           expect(res.working.lead.passed).toBe(true);
+          expect(res.working.lead.switchConditionsOk).toBe(true);
           expect(res.working.calendar.passed).toBe(true);
           expect(res.working.calendar.distinctPictureCount).toBe(3);
           expect(res.working.calendar.commonScaleAligned).toBe(true);
+          expect(res.working.calendar.markerCrossedLabelCount).toBe(0);
           expect(res.working.calendar.minLabelPx).not.toBeNull();
           expect(res.working.calendar.minLabelPx!).toBeGreaterThanOrEqual(grading.calendarChecks.minPictureLabelPx);
           expect(res.allAtOncePause.svgPauseLabels).toEqual([]);
@@ -1584,6 +1628,29 @@ describe("eval-rollout whole-applet grader calibration", () => {
             "schedule-recommendation-mismatch:2-slowest",
             "schedule-conflicting-badge:2-slowest:Staged, start now",
           ]);
+
+          // Isolated lookalike 4: missing switch conditions despite correct baseline and scenario recommendation
+          expect(res.missingSwitchConditions.passed).toBe(false);
+          expect(res.missingSwitchConditions.lead.passed).toBe(false);
+          expect(res.missingSwitchConditions.lead.recommendationLeading).toBe(true);
+          expect(res.missingSwitchConditions.lead.switchConditionsOk).toBe(false);
+          expect(res.missingSwitchConditions.calendar.passed).toBe(true);
+          expect(res.missingSwitchConditions.schedule.passed).toBe(true);
+          expect(res.missingSwitchConditions.replay.passed).toBe(true);
+          expect(res.missingSwitchConditions.choices.passed).toBe(true);
+          expect(res.missingSwitchConditions.reasons).toEqual(["lead:missing-switch-conditions"]);
+
+          // Isolated lookalike 5: dashed freeze marker crosses "No mirror" despite otherwise correct calendar
+          expect(res.freezeMarkerOverlap.passed).toBe(false);
+          expect(res.freezeMarkerOverlap.lead.passed).toBe(true);
+          expect(res.freezeMarkerOverlap.calendar.passed).toBe(false);
+          expect(res.freezeMarkerOverlap.calendar.distinctPictureCount).toBe(3);
+          expect(res.freezeMarkerOverlap.calendar.commonScaleAligned).toBe(true);
+          expect(res.freezeMarkerOverlap.calendar.markerCrossedLabelCount).toBe(1);
+          expect(res.freezeMarkerOverlap.schedule.passed).toBe(true);
+          expect(res.freezeMarkerOverlap.replay.passed).toBe(true);
+          expect(res.freezeMarkerOverlap.choices.passed).toBe(true);
+          expect(res.freezeMarkerOverlap.reasons).toEqual(["option:marker-crosses-label:All at once:1"]);
         }
 
         if (reviewMediaDir) {
