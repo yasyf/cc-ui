@@ -43,7 +43,7 @@
         "label": "Accelerate scenery (-8 min)",
         "scenery_cut_min": 8,
         "lights_cut_min": 0,
-        "summary": "Cuts scenery from 20 to 12 min while lights stays at L min (8 work-minutes saved). Wins strictly for L = 10 to 16 (21 min at L = 16), ties Split help at L = 17 (22 min), and loses once lights becomes the bottleneck."
+        "summary": "Cuts scenery from 20 to 12 min while lights stays at L min (8 work-minutes saved). Lights sets rehearsal start from L = 13 onward, yet this option still wins strictly for L = 10 to 16 (21 min at L = 16), ties Split help at L = 17 (22 min), and loses from L = 18 onward."
       },
       {
         "id": "accel-lights",
