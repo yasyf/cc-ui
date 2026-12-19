@@ -4117,6 +4117,257 @@ document.documentElement.dataset.ready = "1";
   );
 
   test(
+    "digit 3 on a focused outside native button or href anchor keeps outside focus without picker action while focused option control moves to option 3 without picking at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [aFirst, , aThird] = PICKER_A_CHOICES;
+      const choicesJson = JSON.stringify(PICKER_A_CHOICES).replace(/</g, "\\u003c");
+
+      type Mode = "outside-button" | "outside-link" | "option-control";
+      type FocusOwner = "outside-button" | "outside-link" | "picker-option" | "body" | "other";
+      type ChoiceEvent = { id: string; label: string };
+      type KeyTarget = { key: string; targetTag: string | null; targetId: string | null; targetHref: string | null; targetRole: string | null; targetDecisionTab: string | null; targetChoiceId: string | null; activeTag: string | null; activeId: string | null; activeChoiceId: string | null };
+      type FocusSnap = { owner: FocusOwner; tagName: string | null; id: string | null; href: string | null; role: string | null; decisionTab: string | null; isBody: boolean; inPicker: boolean; choiceId: string | null; choiceLabel: string | null; ariaSelected: string | null };
+      type PickerSnap = { stateFocusedId: string | null; selectedOptionIds: string[]; commitTargetId: string | null; commitTargetLabel: string | null; focusEvents: ChoiceEvent[]; undoEvents: ChoiceEvent[]; changeEvents: ChoiceEvent[]; picks: ChoiceEvent[]; pickEvents: ChoiceEvent[]; status: string; recordedId: string | null; noticeCount: number };
+      type PageSnap = { originalTargets: KeyTarget[]; activeFocus: FocusSnap; picker: PickerSnap };
+      type Row = { width: number; mode: Mode; originalTargets: KeyTarget[]; beforeFocus: FocusSnap; afterFocus: FocusSnap; beforePicker: PickerSnap; afterPicker: PickerSnap; errors: string[] };
+
+      const html = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px;display:grid;gap:14px}#outside-controls{display:flex;gap:12px;align-items:center}</style>
+</head><body>
+<div id="outside-controls">
+  <button type="button" id="outside-btn">Refresh summary</button>
+  <a id="outside-link" href="#notes">Read notes</a>
+</div>
+<main id="host"></main>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const keyEvents = [];
+const focusEvents = [];
+const undoEvents = [];
+const changeEvents = [];
+const picks = [];
+const pickEvents = [];
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "3") return;
+  const target = ev.target instanceof Element ? ev.target : null;
+  const active = document.activeElement instanceof Element ? document.activeElement : null;
+  keyEvents.push({
+    key: ev.key,
+    targetTag: target ? target.tagName : null,
+    targetId: target ? target.id || null : null,
+    targetHref: target ? target.getAttribute("href") : null,
+    targetRole: target ? target.getAttribute("role") : null,
+    targetDecisionTab: target ? target.getAttribute("data-decision-tab") : null,
+    targetChoiceId: target instanceof HTMLElement ? (target.dataset.apChoiceId ?? null) : null,
+    activeTag: active ? active.tagName : null,
+    activeId: active ? active.id || null : null,
+    activeChoiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
+  });
+}, true);
+host.addEventListener("cc-pick", (ev) => { pickEvents.push({ id: ev.detail.id, label: ev.detail.label }); });
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  focusedId: ${JSON.stringify(aFirst.id)},
+  digitFocus: true,
+  shortcutTarget: document,
+  onFocus(choice) { focusEvents.push({ id: choice.id, label: choice.label }); },
+  onUndo(rec) { undoEvents.push({ id: rec.id, label: rec.label }); },
+  onChange(rec) { changeEvents.push({ id: rec.id, label: rec.label }); },
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apOutsideDigit = { keyEvents, focusEvents, undoEvents, changeEvents, picks, pickEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, { "/__test-outside-digit": html });
+      const modes: ReadonlyArray<{ mode: Mode; selector: string }> = [
+        { mode: "outside-button", selector: "#outside-btn" },
+        { mode: "outside-link", selector: "#outside-link" },
+        { mode: "option-control", selector: `#host [data-ap-choice-id="${aFirst.id}"]` },
+      ];
+      const idlePicker = (c: PickChoice, focusEvents: ChoiceEvent[] = []): PickerSnap => ({
+        stateFocusedId: c.id,
+        selectedOptionIds: [c.id],
+        commitTargetId: c.id,
+        commitTargetLabel: c.label,
+        focusEvents,
+        undoEvents: [],
+        changeEvents: [],
+        picks: [],
+        pickEvents: [],
+        status: "idle",
+        recordedId: null,
+        noticeCount: 0,
+      });
+      const makeFocus = (
+        owner: FocusOwner,
+        tagName: string,
+        inPicker: boolean,
+        extra: { id?: string; href?: string; role?: string; choiceId?: string; choiceLabel?: string; ariaSelected?: string } = {},
+      ): FocusSnap => ({
+        owner,
+        tagName,
+        id: extra.id ?? null,
+        href: extra.href ?? null,
+        role: extra.role ?? null,
+        decisionTab: null,
+        isBody: false,
+        inPicker,
+        choiceId: extra.choiceId ?? null,
+        choiceLabel: extra.choiceLabel ?? null,
+        ariaSelected: extra.ariaSelected ?? null,
+      });
+      const makeKeyTarget = (
+        tag: string,
+        extra: { id?: string; href?: string; role?: string; choiceId?: string } = {},
+      ): KeyTarget => ({
+        key: "3",
+        targetTag: tag,
+        targetId: extra.id ?? null,
+        targetHref: extra.href ?? null,
+        targetRole: extra.role ?? null,
+        targetDecisionTab: null,
+        targetChoiceId: extra.choiceId ?? null,
+        activeTag: tag,
+        activeId: extra.id ?? null,
+        activeChoiceId: extra.choiceId ?? null,
+      });
+      const untouchedPicker = idlePicker(aFirst);
+      const thirdFocusedPicker = idlePicker(aThird, [{ id: aThird.id, label: aThird.label }]);
+      const outsideButtonFocus = makeFocus("outside-button", "BUTTON", false, { id: "outside-btn" });
+      const outsideLinkFocus = makeFocus("outside-link", "A", false, { id: "outside-link", href: "#notes" });
+      const focusedOption = (c: PickChoice): FocusSnap =>
+        makeFocus("picker-option", "DIV", true, { role: "option", choiceId: c.id, choiceLabel: c.label, ariaSelected: "true" });
+      const expectedTargetByMode: Record<Mode, KeyTarget> = {
+        "outside-button": makeKeyTarget("BUTTON", { id: "outside-btn" }),
+        "outside-link": makeKeyTarget("A", { id: "outside-link", href: "#notes" }),
+        "option-control": makeKeyTarget("DIV", { role: "option", choiceId: aFirst.id }),
+      };
+
+      try {
+        const rows: Row[] = [];
+        for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            const readSnapshot = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<PageSnap> =>
+              p.evaluate(() => {
+                const fix = (window as unknown as {
+                  __apOutsideDigit: {
+                    keyEvents: KeyTarget[]; focusEvents: ChoiceEvent[]; undoEvents: ChoiceEvent[]; changeEvents: ChoiceEvent[]; picks: ChoiceEvent[]; pickEvents: ChoiceEvent[];
+                    handle: { getState: () => { focusedId: string | null; recordState: { status: string; id?: string; label?: string } } };
+                  };
+                }).__apOutsideDigit;
+                const host = document.getElementById("host");
+                const pickerRoot = host?.querySelector<HTMLElement>('[data-cc-answer-pick="1"]') ?? null;
+                const btn = document.getElementById("outside-btn");
+                const link = document.getElementById("outside-link");
+                const active = document.activeElement;
+                const inPicker = Boolean(active instanceof Node && pickerRoot && pickerRoot.contains(active));
+                const activeOption = inPicker && active instanceof HTMLElement && active.getAttribute("role") === "option" ? active : null;
+                const owner: FocusOwner =
+                  active === btn ? "outside-button" : active === link ? "outside-link" : activeOption ? "picker-option" : active === document.body ? "body" : "other";
+                const st = fix.handle.getState();
+                const commitEl = host?.querySelector<HTMLElement>("[data-ap-commit]") ?? null;
+                return {
+                  originalTargets: fix.keyEvents.slice(),
+                  activeFocus: {
+                    owner,
+                    tagName: active instanceof Element ? active.tagName : null,
+                    id: active instanceof Element ? active.id || null : null,
+                    href: active instanceof Element ? active.getAttribute("href") : null,
+                    role: active?.getAttribute("role") ?? null,
+                    decisionTab: active?.getAttribute("data-decision-tab") ?? null,
+                    isBody: active === document.body,
+                    inPicker,
+                    choiceId: activeOption ? (activeOption.dataset.apChoiceId ?? null) : null,
+                    choiceLabel: activeOption ? (activeOption.querySelector(".cc-ap-opt-label")?.textContent ?? activeOption.dataset.apChoiceLabel ?? null) : null,
+                    ariaSelected: activeOption ? (activeOption.getAttribute("aria-selected") ?? null) : null,
+                  },
+                  picker: {
+                    stateFocusedId: st.focusedId,
+                    selectedOptionIds: Array.from(host ? host.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]') : [], (el) => el.dataset.apChoiceId ?? ""),
+                    commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                    commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                    focusEvents: fix.focusEvents.slice(),
+                    undoEvents: fix.undoEvents.slice(),
+                    changeEvents: fix.changeEvents.slice(),
+                    picks: fix.picks.slice(),
+                    pickEvents: fix.pickEvents.slice(),
+                    status: st.recordState.status,
+                    recordedId: st.recordState.id ?? null,
+                    noticeCount: host ? host.querySelectorAll("[data-ap-digit-notice]").length : 0,
+                  },
+                };
+              });
+
+            for (const item of modes) {
+              const p = await context.newPage();
+              const errors: string[] = [];
+              p.on("pageerror", (err) => errors.push(err.message));
+              p.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+              try {
+                await p.goto(`${server.baseUrl}/__test-outside-digit`, { waitUntil: "load" });
+                await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                await p.locator(item.selector).focus();
+                const before = await readSnapshot(p);
+                await p.keyboard.press("3");
+                const after = await readSnapshot(p);
+                rows.push({
+                  width: vp.width,
+                  mode: item.mode,
+                  originalTargets: after.originalTargets,
+                  beforeFocus: before.activeFocus,
+                  afterFocus: after.activeFocus,
+                  beforePicker: before.picker,
+                  afterPicker: after.picker,
+                  errors,
+                });
+              } finally {
+                await p.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of rows) {
+          console.log("[answer-pick outside-digit]", JSON.stringify(row));
+        }
+
+        expect(rows.length).toBe(6);
+        expect(rows).toEqual(
+          rows.map((r) => {
+            const isControl = r.mode === "option-control";
+            const expectedBeforeFocus = r.mode === "outside-button" ? outsideButtonFocus : r.mode === "outside-link" ? outsideLinkFocus : focusedOption(aFirst);
+            return {
+              width: r.width,
+              mode: r.mode,
+              originalTargets: [expectedTargetByMode[r.mode]],
+              beforeFocus: expectedBeforeFocus,
+              afterFocus: isControl ? focusedOption(aThird) : expectedBeforeFocus,
+              beforePicker: untouchedPicker,
+              afterPicker: isControl ? thirdFocusedPicker : untouchedPicker,
+              errors: [],
+            };
+          }),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
+  test(
     "nested document-bound picker B inside picker A generated section handles Space, opt-in Enter, navigation, and filter Enter alone in both listener orders at 390 and 1280",
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
