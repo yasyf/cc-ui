@@ -17,6 +17,7 @@ const EXPECTED_IDS = [
   "eval-rollout",
   "invented-garden-opening",
   "invented-photo-archive",
+  "invented-print-cutover",
   "invented-quiet-hours",
 ];
 
@@ -72,7 +73,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the six invented cases with author input separate from grading keys", () => {
+  test("loads exactly the seven invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -1471,5 +1472,268 @@ describe("eval-exhibit-links deciding calculations", () => {
       }
     }
     expect(checkedStates).toBe(384);
+  });
+});
+
+describe("invented-print-cutover deciding calculations", () => {
+  const cutover = loadDecisionCase("invented-print-cutover");
+  interface CutoverDefect {
+    id: "obvious" | "hidden";
+    label: string;
+    discovered_at_min: number;
+    probability?: number;
+    base_probability?: number;
+    fixed: boolean;
+  }
+  interface CutoverOption {
+    id: string;
+    label: string;
+    recycle_at_min: number;
+    waiting_cost_usd: number;
+    last_reversible_step: string;
+    reversible_before_defects: Array<"obvious" | "hidden">;
+    irreversible_before_defects: Array<"obvious" | "hidden">;
+  }
+  const decision = cutover.input.decision as {
+    changeover: {
+      waiting_cost_usd_per_min: number;
+      remake_cost_usd: number;
+      rollback_extra_cost_usd: number;
+      mutually_exclusive: boolean;
+      otherwise_no_defect: boolean;
+      defects: CutoverDefect[];
+    };
+    options: CutoverOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets_pct: number[];
+    }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+  };
+
+  const ch = decision.changeover;
+  const obviousDefect = ch.defects.find((d) => d.id === "obvious")!;
+  const hiddenDefect = ch.defects.find((d) => d.id === "hidden")!;
+  const obviousPct = Math.round((obviousDefect.probability ?? 0) * 100);
+  const baseHiddenPct = Math.round((hiddenDefect.base_probability ?? 0) * 100);
+
+  function evaluateOption(opt: CutoverOption, hiddenPct: number, includeHidden = true) {
+    const waitingUsd = ch.waiting_cost_usd_per_min * opt.recycle_at_min;
+    const obviousAfter = obviousDefect.discovered_at_min > opt.recycle_at_min;
+    const hiddenAfter = hiddenDefect.discovered_at_min > opt.recycle_at_min;
+    const obviousExtra = obviousAfter ? ch.remake_cost_usd : ch.rollback_extra_cost_usd;
+    const hiddenExtra = hiddenAfter ? ch.remake_cost_usd : ch.rollback_extra_cost_usd;
+    const effectiveHiddenPct = includeHidden ? hiddenPct : 0;
+    const obviousExpectedUsd = (obviousPct * obviousExtra) / 100;
+    const hiddenExpectedUsd = (effectiveHiddenPct * hiddenExtra) / 100;
+    const expectedTotalUsd = waitingUsd + obviousExpectedUsd + hiddenExpectedUsd;
+    const pathObviousUsd = waitingUsd + obviousExtra;
+    const pathHiddenUsd = waitingUsd + hiddenExtra;
+    const pathNoneUsd = waitingUsd;
+    const worstCaseUsd = Math.max(pathObviousUsd, pathHiddenUsd, pathNoneUsd);
+    return {
+      label: opt.label,
+      recycleAtMin: opt.recycle_at_min,
+      waitingUsd,
+      obviousAfter,
+      hiddenAfter,
+      obviousExpectedUsd,
+      hiddenExpectedUsd,
+      expectedTotalUsd,
+      pathObviousUsd,
+      pathHiddenUsd,
+      pathNoneUsd,
+      worstCaseUsd,
+    };
+  }
+
+  function rankOptions(hiddenPct: number, includeHidden = true) {
+    const evaluated = decision.options.map((opt) => evaluateOption(opt, hiddenPct, includeHidden));
+    const minTotal = Math.min(...evaluated.map((e) => e.expectedTotalUsd));
+    const tiedAtMin = evaluated.filter((e) => e.expectedTotalUsd === minTotal);
+    const ordered = [...evaluated].sort(
+      (a, b) => a.expectedTotalUsd - b.expectedTotalUsd || b.recycleAtMin - a.recycleAtMin,
+    );
+    return { evaluated, minTotal, tiedAtMin, winner: ordered[0]! };
+  }
+
+  test("validates schema, option defect exposure, card rows, and controls", () => {
+    const rawGrading = JSON.parse(readFileSync(join(cutover.dir, "grading.json"), "utf8")) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(ch.waiting_cost_usd_per_min).toBe(2);
+    expect(ch.remake_cost_usd).toBe(200);
+    expect(ch.rollback_extra_cost_usd).toBe(0);
+    expect(ch.mutually_exclusive).toBe(true);
+    expect(ch.otherwise_no_defect).toBe(true);
+    expect(obviousDefect.discovered_at_min).toBe(5);
+    expect(obviousPct).toBe(20);
+    expect(hiddenDefect.discovered_at_min).toBe(20);
+    expect(baseHiddenPct).toBe(5);
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.recycle_at_min)).toEqual([0, 10, 30]);
+
+    const pInput = decision.changeable_inputs.find((c) => c.id === "hidden_defect_probability_pct");
+    expect(pInput?.base).toBe(5);
+    expect(pInput?.range).toEqual([0, 50]);
+    expect(pInput?.step).toBe(1);
+    expect(pInput?.presets_pct).toEqual([5, 20, 25]);
+
+    const at5 = rankOptions(5);
+    const at20 = rankOptions(20);
+    const at25 = rankOptions(25);
+
+    for (let i = 0; i < decision.options.length; i++) {
+      const opt = decision.options[i]!;
+      const ev = at5.evaluated[i]!;
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.waiting_cost_usd).toBe(ev.waitingUsd);
+      const expectedReversible: Array<"obvious" | "hidden"> = [];
+      const expectedIrreversible: Array<"obvious" | "hidden"> = [];
+      if (ev.obviousAfter) expectedIrreversible.push("obvious");
+      else expectedReversible.push("obvious");
+      if (ev.hiddenAfter) expectedIrreversible.push("hidden");
+      else expectedReversible.push("hidden");
+      expect(opt.reversible_before_defects).toEqual(expectedReversible);
+      expect(opt.irreversible_before_defects).toEqual(expectedIrreversible);
+    }
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, recycleText, , waitText, baseText, scenarioText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const r5 = at5.evaluated[i]!;
+        const r20 = at20.evaluated[i]!;
+        const r25 = at25.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        expect(recycleText).toBe(`${opt.recycle_at_min} min`);
+        expect(waitText).toBe(`$${r5.waitingUsd}`);
+        expect(baseText).toBe(`$${r5.expectedTotalUsd}`);
+        const p20Part =
+          at20.tiedAtMin.length > 1 && r20.expectedTotalUsd === at20.minTotal
+            ? `$${r20.expectedTotalUsd} (ties, ${at20.winner.label === r20.label ? "wins" : "loses"})`
+            : `$${r20.expectedTotalUsd}`;
+        expect(scenarioText).toBe(`${p20Part} / $${r25.expectedTotalUsd}`);
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(cutover.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(cutover.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe(at5.winner.label);
+      expect(optionsBlock.recommended).toBe("Recycle after proof");
+    }
+  });
+
+  test("recomputes boundary, full p sweep, path costs, and late-discovery decoy divergence", () => {
+    const scenarios: Array<[number, [number, number, number], string, string[]]> = [
+      [0, [40, 20, 60], "Recycle after proof", ["Recycle after proof"]],
+      [5, [50, 30, 60], "Recycle after proof", ["Recycle after proof"]],
+      [19, [78, 58, 60], "Recycle after proof", ["Recycle after proof"]],
+      [20, [80, 60, 60], "Recycle after full inspection", ["Recycle after proof", "Recycle after full inspection"]],
+      [21, [82, 62, 60], "Recycle after full inspection", ["Recycle after full inspection"]],
+      [25, [90, 70, 60], "Recycle after full inspection", ["Recycle after full inspection"]],
+      [50, [140, 120, 60], "Recycle after full inspection", ["Recycle after full inspection"]],
+    ];
+
+    for (const [pPct, expectedTotals, expectedWinner, expectedTied] of scenarios) {
+      const res = rankOptions(pPct);
+      expect(res.evaluated.map((e) => e.expectedTotalUsd)).toEqual(expectedTotals);
+      expect(res.winner.label).toBe(expectedWinner);
+      expect(res.tiedAtMin.map((e) => e.label)).toEqual(expectedTied);
+    }
+
+    for (let pPct = 0; pPct <= 80; pPct++) {
+      const noDefectPct = 100 - obviousPct - pPct;
+      expect(noDefectPct).toBeGreaterThanOrEqual(0);
+      expect(obviousPct + pPct + noDefectPct).toBe(100);
+      const res = rankOptions(pPct);
+      const imm = res.evaluated.find((e) => e.label === "Recycle immediately")!;
+      const proof = res.evaluated.find((e) => e.label === "Recycle after proof")!;
+      const full = res.evaluated.find((e) => e.label === "Recycle after full inspection")!;
+      expect(imm.expectedTotalUsd - proof.expectedTotalUsd).toBe(20);
+      expect(full.expectedTotalUsd).toBe(60);
+      expect(res.winner.label).not.toBe("Recycle immediately");
+      if (pPct < 20) {
+        expect(res.tiedAtMin).toHaveLength(1);
+        expect(res.winner.label).toBe("Recycle after proof");
+      } else if (pPct === 20) {
+        expect(res.tiedAtMin.map((e) => e.label)).toEqual([
+          "Recycle after proof",
+          "Recycle after full inspection",
+        ]);
+        expect(res.minTotal).toBe(60);
+        expect(res.winner.label).toBe("Recycle after full inspection");
+      } else {
+        expect(res.tiedAtMin).toHaveLength(1);
+        expect(res.winner.label).toBe("Recycle after full inspection");
+      }
+    }
+
+    const pathOutcomes = rankOptions(5).evaluated.map((e) => ({
+      label: e.label,
+      obvious: e.pathObviousUsd,
+      hidden: e.pathHiddenUsd,
+      none: e.pathNoneUsd,
+      worst: e.worstCaseUsd,
+    }));
+    expect(pathOutcomes).toEqual([
+      { label: "Recycle immediately", obvious: 200, hidden: 200, none: 0, worst: 200 },
+      { label: "Recycle after proof", obvious: 20, hidden: 220, none: 20, worst: 220 },
+      { label: "Recycle after full inspection", obvious: 60, hidden: 60, none: 60, worst: 60 },
+    ]);
+
+    const immOpt = decision.options.find((o) => o.label === "Recycle immediately")!;
+    const proofOpt = decision.options.find((o) => o.label === "Recycle after proof")!;
+    const fullOpt = decision.options.find((o) => o.label === "Recycle after full inspection")!;
+    expect(((fullOpt.recycle_at_min - proofOpt.recycle_at_min) * ch.waiting_cost_usd_per_min) / ch.remake_cost_usd).toBe(
+      0.2,
+    );
+    expect(((proofOpt.recycle_at_min - immOpt.recycle_at_min) * ch.waiting_cost_usd_per_min) / ch.remake_cost_usd).toBe(
+      0.1,
+    );
+
+    // Plausible decoy that ignores minute-20 late discoveries agrees on base winner (p = 5%)
+    // but understates early totals and fails to tie/flip at p = 20% and p = 25%.
+    const decoyAt5 = rankOptions(5, false);
+    const truthAt5 = rankOptions(5, true);
+    expect(decoyAt5.evaluated.map((e) => e.expectedTotalUsd)).toEqual([40, 20, 60]);
+    expect(decoyAt5.winner.label).toBe(truthAt5.winner.label);
+    expect(truthAt5.evaluated[0]!.expectedTotalUsd - decoyAt5.evaluated[0]!.expectedTotalUsd).toBe(10);
+    expect(truthAt5.evaluated[1]!.expectedTotalUsd - decoyAt5.evaluated[1]!.expectedTotalUsd).toBe(10);
+
+    for (const [pPct, expectedMissedUsd] of [
+      [20, 40],
+      [25, 50],
+    ] as const) {
+      const decoy = rankOptions(pPct, false);
+      const truth = rankOptions(pPct, true);
+      expect(decoy.evaluated.map((e) => e.expectedTotalUsd)).toEqual([40, 20, 60]);
+      expect(decoy.winner.label).toBe("Recycle after proof");
+      expect(truth.winner.label).toBe("Recycle after full inspection");
+      expect(truth.evaluated[0]!.expectedTotalUsd - decoy.evaluated[0]!.expectedTotalUsd).toBe(expectedMissedUsd);
+      expect(truth.evaluated[1]!.expectedTotalUsd - decoy.evaluated[1]!.expectedTotalUsd).toBe(expectedMissedUsd);
+    }
+
+    const allTasksText = cutover.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    for (const token of ["$50", "$30", "$60", "$80", "$90", "$70", "$40", "$20", "20%", "25%", "later recycling"]) {
+      expect(allTasksText).toContain(token);
+    }
   });
 });
