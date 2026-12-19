@@ -4,6 +4,7 @@ import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
   gradeMarketStallsApplet,
   type BindingGap,
@@ -833,16 +834,16 @@ function buildMarketStallsGradingSpec(gradingKey: DecisionGradingKey): MarketSta
       heading:
         /which\s+market\s+stall\s+minimizes\s+the\s+biggest\s+missed\s+profit\s+when\s+stall\s+c\s+earns\s+x\s*=\s*\$130\s+in\s+rain/i,
       purpose:
-        /pick\s+the\s+stall\s+that\s+keeps\s+my\s+biggest\s+missed\s+profit\s+as\s+small\s+as\s+possible[\s\S]*safest\s+floor[\s\S]*\$70[\s\S]*market\s+vendor/i,
+        /pick\s+the\s+stall\s+that\s+keeps\s+my\s+biggest\s+missed\s+profit\s+as\s+small\s+as\s+possible[\s\S]*safest\s+floor[\s\S]*\$70(?!\d|[.,]\d)[\s\S]*market\s+vendor/i,
       stakes: [
-        /guaranteed\s+minimum\s+profit\s+misleads[\s\S]*Stall\s+B\s*\(Covered\s+Walk\)[\s\S]*\$60[\s\S]*\$40[\s\S]*\$30[\s\S]*60\s+of\s+81[\s\S]*21[\s\S]*20\s+strictly\s+wrong[\s\S]*1\s+tie[\s\S]*\$120/i,
-        /X\s*=\s*\$130[\s\S]*Stall\s+B\s*\(Covered\s+Walk\)[\s\S]*\$60\s+floor[\s\S]*\$70\s+rain\s+gap[\s\S]*Stall\s+C\s*\(Indoor\s+Hall\)[\s\S]*\$60/i,
-        /Stall\s+C\s*\(Indoor\s+Hall\)[\s\S]*\$60\s+worst\s+missed\s+profit[\s\S]*Stall\s+B\s*\(Covered\s+Walk\)[\s\S]*\$70[\s\S]*Stall\s+A\s*\(Open\s+Plaza\)[\s\S]*\$100/i,
+        /guaranteed\s+minimum\s+profit\s+misleads[\s\S]*Stall\s+B\s*\(Covered\s+Walk\)[\s\S]*\$60(?!\d|[.,]\d)[\s\S]*\$40(?!\d|[.,]\d)[\s\S]*\$30(?!\d|[.,]\d)[\s\S]*(?<![\d.,])60\s+of\s+81(?!\d|[.,]\d)[\s\S]*(?<![\d.,$])21(?!\d|[.,]\d)[\s\S]*(?<![\d.,])20\s+strictly\s+wrong[\s\S]*(?<![\d.,])1\s+tie\b[\s\S]*\$120(?!\d|[.,]\d)/i,
+        /X\s*=\s*\$130(?!\d|[.,]\d)[\s\S]*Stall\s+B\s*\(Covered\s+Walk\)[\s\S]*\$60\s+floor[\s\S]*\$70\s+rain\s+gap[\s\S]*Stall\s+C\s*\(Indoor\s+Hall\)[\s\S]*\$60(?!\d|[.,]\d)/i,
+        /Stall\s+C\s*\(Indoor\s+Hall\)[\s\S]*\$60\s+worst\s+missed\s+profit[\s\S]*Stall\s+B\s*\(Covered\s+Walk\)[\s\S]*\$70(?!\d|[.,]\d)[\s\S]*Stall\s+A\s*\(Open\s+Plaza\)[\s\S]*\$100(?!\d|[.,]\d)/i,
       ],
       baselineDistinction:
-        /baseline\s+recommendation[\s\S]*X\s*=\s*\$130[\s\S]*\$60\s+worst\s+missed\s+profit[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
+        /baseline\s+recommendation[\s\S]*X\s*=\s*\$130(?!\d|[.,]\d)[\s\S]*\$60\s+worst\s+missed\s+profit[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
       bands: [
-        /three\s+winner\s+bands[\s\S]*\$60[–-]\$140[\s\S]*no\s+tie\s+breaker/i,
+        /three\s+winner\s+bands[\s\S]*\$60[–-]\$140(?!\d|[.,]\d)[\s\S]*no\s+tie\s+breaker/i,
         /Stall\s+B\s+wins\s+\$60[–-]\$119\s*\(\$20[–-]\$59\s+worst\s+gap\)/i,
         /Stall\s+B\s*&\s*Stall\s+C\s+tie\s+at\s+\$120\s*\(\$60\s+worst\s+gap\)/i,
         /Stall\s+C\s+wins\s+\$121[–-]\$140\s*\(\$60\s+worst\s+gap\)/i,
@@ -1022,4 +1023,44 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("market-stalls", () => {
+  const grading = buildMarketStallsGradingSpec(loadDecisionGrading("invented-market-stalls"));
+  const purposeText =
+    "Pick the stall that keeps my biggest missed profit as small as possible instead of taking the safest floor and giving up $70 in rain — market vendor.";
+  const stakes0Text =
+    "Why guaranteed minimum profit misleads: Highest floor always picks Stall B (Covered Walk) ($60 vs $40 and $30), matching missed-profit winners on 60 of 81 settings (failing 21: 20 strictly wrong plus 1 tie at X = $120).";
+  const stakes1Text =
+    "At X = $130, Stall B (Covered Walk) keeps a $60 floor yet leaves a $70 rain gap vs Stall C (Indoor Hall) at $60.";
+  const stakes2Text =
+    "Stall C (Indoor Hall) is recommended at $60 worst missed profit ahead of Stall B (Covered Walk) at $70 and Stall A (Open Plaza) at $100.";
+  const baselineLead =
+    "Baseline recommendation (at X = $130): Stall C (Indoor Hall) is recommended at $60 worst missed profit ($60 sun, $0 rain) ahead of Stall B (Covered Walk) at $70 ($30, $70) and Stall A (Open Plaza) at $100 ($0, $100), kept visibly separate from the active recommendation as X changes.";
+  const bandsText =
+    "Three winner bands (X = $60–$140, no tie breaker): Stall B wins $60–$119 ($20–$59 worst gap); Stall B & Stall C tie at $120 ($60 worst gap); Stall C wins $121–$140 ($60 worst gap).";
+  const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+  const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
+  const s2 = patternAt(grading.leadChecks.stakes, 2, "stakes");
+  const b0 = patternAt(grading.leadChecks.bands, 0, "bands");
+  return [
+    { label: "purpose", token: "$70", nearMiss: "$700", check: grading.leadChecks.purpose, validText: purposeText },
+    { label: "stakes[0]", token: "$60", nearMiss: "$600", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "$40", nearMiss: "$400", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "$30", nearMiss: "$300", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "60 of 81", nearMiss: "160 of 81", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "60 of 81", nearMiss: "60 of 810", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "21", nearMiss: "121", check: s0, validText: stakes0Text, mutateFrom: "failing 21:", mutateTo: "failing 121:" },
+    { label: "stakes[0]", token: "21", nearMiss: "$21", check: s0, validText: stakes0Text, mutateFrom: "failing 21:", mutateTo: "failing $21:" },
+    { label: "stakes[0]", token: "20 strictly wrong", nearMiss: "120 strictly wrong", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "1 tie", nearMiss: "11 ties", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "1 tie", nearMiss: "1 tied", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "$120", nearMiss: "$1200", check: s0, validText: stakes0Text },
+    { label: "stakes[1]", token: "X = $130", nearMiss: "X = $1300", check: s1, validText: stakes1Text },
+    { label: "stakes[1]", token: "$60", nearMiss: "$600", check: s1, validText: stakes1Text, mutateFrom: "at $60.", mutateTo: "at $600." },
+    { label: "stakes[2]", token: "$70", nearMiss: "$700", check: s2, validText: stakes2Text },
+    { label: "stakes[2]", token: "$100", nearMiss: "$1000", check: s2, validText: stakes2Text },
+    { label: "baselineDistinction", token: "X = $130", nearMiss: "X = $1300", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "bands[0]", token: "$60–$140", nearMiss: "$60–$1400", check: b0, validText: bandsText },
+  ];
 });

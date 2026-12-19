@@ -4,8 +4,10 @@ import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
   addRatios,
+  baselineLineMatches,
   compareRatios,
   formatPooledPct2,
   gradeWorkshopMixApplet,
@@ -891,14 +893,14 @@ function buildWorkshopMixGradingSpec(gradingKey: DecisionGradingKey): WorkshopMi
       purpose:
         /pick\s+the\s+workshop\s+format\s+that\s+maximizes\s+expected\s+completion\s+for\s+our\s+next\s+audience[\s\S]*pooled\s+historical\s+leader[\s\S]*workshop\s+organizer/i,
       stakes: [
-        /pooling\s+historical\s+counts\s+misleads[\s\S]*Format\s+B\s*\(Open\s+Studio\)[\s\S]*96\/110[\s\S]*87\.27%[\s\S]*Format\s+A\s*\(Guided\s+Lab\)[\s\S]*70%\s+vs\s+80%\s+beginners[\s\S]*89%\s+vs\s+90%\s+experienced/i,
-        /last\s+at\s+74\.75%[\s\S]*X\s*=\s*75%[\s\S]*0\s+of\s+101[\s\S]*strictly\s+last\s+on\s+all\s+101/i,
-        /Format\s+A\s*\(Guided\s+Lab\)[\s\S]*82\.50%[\s\S]*Format\s+C\s*\(Case\s+Clinic\)[\s\S]*80\.50%[\s\S]*Format\s+B\s*\(Open\s+Studio\)[\s\S]*74\.75%/i,
+        /pooling\s+historical\s+counts\s+misleads[\s\S]*Format\s+B\s*\(Open\s+Studio\)[\s\S]*(?<![\d.,])96\/110(?!\d|[.,]\d)[\s\S]*(?<![\d.,])87\.27%[\s\S]*Format\s+A\s*\(Guided\s+Lab\)[\s\S]*(?<![\d.,])70%\s+vs\s+80%\s+beginners[\s\S]*(?<![\d.,])89%\s+vs\s+90%\s+experienced/i,
+        /last\s+at\s+74\.75%[\s\S]*X\s*=\s*75%[\s\S]*(?<![\d.,])0\s+of\s+101(?!\d|[.,]\d)[\s\S]*strictly\s+last\s+on\s+all\s+101(?!\d|[.,]\d)/i,
+        /Format\s+A\s*\(Guided\s+Lab\)[\s\S]*(?<![\d.,])82\.50%[\s\S]*Format\s+C\s*\(Case\s+Clinic\)[\s\S]*(?<![\d.,])80\.50%[\s\S]*Format\s+B\s*\(Open\s+Studio\)[\s\S]*(?<![\d.,])74\.75%/i,
       ],
       baselineDistinction:
-        /baseline\s+recommendation[\s\S]*X\s*=\s*75%[\s\S]*82\.50%[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
+        /baseline\s+recommendation[\s\S]*X\s*=\s*75%[\s\S]*(?<![\d.,])82\.50%[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
       bands: [
-        /three\s+winner\s+bands[\s\S]*0%[–-]100%[\s\S]*exact\s+arithmetic\s+before\s+rounding[\s\S]*no\s+tie\s+breaker/i,
+        /three\s+winner\s+bands[\s\S]*(?<![\d.,])0%[–-]100%[\s\S]*exact\s+arithmetic\s+before\s+rounding[\s\S]*no\s+tie\s+breaker/i,
         /Format\s+C\s+wins\s+0%[–-]49%/i,
         /Format\s+A\s*&\s*Format\s+C\s+tie\s+at\s+50%\s*\(85\.00%\)/i,
         /Format\s+A\s+wins\s+51%[–-]100%/i,
@@ -1101,4 +1103,38 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("workshop-mix", () => {
+  const grading = buildWorkshopMixGradingSpec(loadDecisionGrading("invented-workshop-mix"));
+  const stakesText =
+    "Why pooling historical counts misleads: Format B (Open Studio) leads pooled totals at 96/110 (87.27%) despite trailing Format A (Guided Lab) in both groups (70% vs 80% beginners, 89% vs 90% experienced) and finishing last at 74.75% for default X = 75% (matching 0 of 101 mixes; strictly last on all 101).";
+  const baselineLead =
+    "Baseline recommendation (at X = 75%): Format A (Guided Lab) is recommended at 82.50% (60.00% + 22.50%) ahead of Format C (Case Clinic) at 80.50% and Format B (Open Studio) at 74.75%, kept visibly separate from the active recommendation as X changes.";
+  const bandsText =
+    "Three winner bands (X = 0%–100%, exact arithmetic before rounding, no tie breaker): Format C wins 0%–49%; Format A & Format C tie at 50% (85.00%); Format A wins 51%–100%.";
+  const baselineLineText =
+    "Baseline recommendation (X = 75%): Format A (Guided Lab) — 82.50% projected completion (60.00% beginners + 22.50% experienced; historical pooled 84.00%).";
+  const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+  const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
+  const s2 = patternAt(grading.leadChecks.stakes, 2, "stakes");
+  const b0 = patternAt(grading.leadChecks.bands, 0, "bands");
+  const checkBaselineLine = (text: string) =>
+    baselineLineMatches(text, grading.baselineBeginnerSharePct, grading.gradingKey.truth.recommended, grading.baselineExpectedRate);
+  return [
+    { label: "stakes[0]", token: "96/110", nearMiss: "196/110", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "96/110", nearMiss: "96/1100", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "87.27%", nearMiss: "187.27%", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "70%", nearMiss: "170%", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "89%", nearMiss: "189%", check: s0, validText: stakesText },
+    { label: "stakes[1]", token: "0 of 101", nearMiss: "10 of 101", check: s1, validText: stakesText },
+    { label: "stakes[1]", token: "0 of 101", nearMiss: "0 of 1010", check: s1, validText: stakesText },
+    { label: "stakes[1]", token: "all 101", nearMiss: "all 1010", check: s1, validText: stakesText },
+    { label: "stakes[2]", token: "82.50%", nearMiss: "182.50%", check: s2, validText: baselineLead },
+    { label: "stakes[2]", token: "80.50%", nearMiss: "180.50%", check: s2, validText: baselineLead },
+    { label: "stakes[2]", token: "74.75%", nearMiss: "174.75%", check: s2, validText: baselineLead },
+    { label: "baselineDistinction", token: "82.50%", nearMiss: "182.50%", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "bands[0]", token: "0%–100%", nearMiss: "10%–100%", check: b0, validText: bandsText },
+    { label: "baselineLineMatches", token: "82.50%", nearMiss: "1,082.50%", check: checkBaselineLine, validText: baselineLineText },
+  ];
 });

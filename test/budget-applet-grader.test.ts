@@ -5,8 +5,10 @@ import { join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks } from "./lead-number-assertions.ts";
 import {
   gradeBudgetApplet,
+  matchesLeadFragment,
   type BudgetGradeReport,
   type BudgetGradingSpec,
   type BudgetOutcomeRow,
@@ -1305,4 +1307,27 @@ describe("eval-budget whole-applet grader calibration", () => {
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("budget", () => {
+  const grading = buildHeldOutBudgetGrading(loadDecisionGrading("eval-budget"));
+  const leadText =
+    "Today: pay as you go at $0.024 a minute with a $600 monthly ceiling, set for the beta. December is on pace for $583.20. January's usage could land anywhere from 26,000 to 58,000 minutes, and the vendor's Studio plan only pays above 37,500.";
+  const fragAt = (index: number): string => {
+    const frag = grading.leadFragments[index];
+    if (!frag) throw new Error(`Missing leadFragments[${index}]`);
+    return frag;
+  };
+  const checkFrag = (index: number) => {
+    const frag = fragAt(index);
+    return (text: string) => matchesLeadFragment(text, frag);
+  };
+  return [
+    { label: "leadFragments[0]", token: "$600", nearMiss: "$6000", check: checkFrag(0), validText: leadText },
+    { label: "leadFragments[0]", token: "$600", nearMiss: "$600.50", check: checkFrag(0), validText: leadText },
+    { label: "leadFragments[1]", token: "$583.20", nearMiss: "$583.205", check: checkFrag(1), validText: leadText },
+    { label: "leadFragments[2]", token: "37,500", nearMiss: "137,500", check: checkFrag(2), validText: leadText },
+    { label: "leadFragments[2]", token: "37,500", nearMiss: "37,5000", check: checkFrag(2), validText: leadText },
+    { label: "leadFragments[2]", token: "37,500", nearMiss: "37,500.5", check: checkFrag(2), validText: leadText },
+  ];
 });

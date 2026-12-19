@@ -274,6 +274,15 @@ async function readRegionLines(region: Locator): Promise<string[]> {
     .filter(Boolean);
 }
 
+export function buildBaselineLinePattern(
+  grading: Pick<FerrySeatsGradingSpec, "baselineDemandB" | "baselineLowerRatio" | "baselineLowerPct" | "gradingKey">,
+): RegExp {
+  return new RegExp(
+    `Baseline\\s+recommendation[\\s\\S]*(?<![\\d.,])${grading.baselineDemandB}(?!\\d|[.,]\\d)[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*(?<![\\d.,])${escapeRegExp(grading.baselineLowerRatio)}\\s*\\(${escapeRegExp(grading.baselineLowerPct)}\\)`,
+    "i",
+  );
+}
+
 export async function gradeFerrySeatsApplet(
   page: Page,
   grading: FerrySeatsGradingSpec,
@@ -447,10 +456,7 @@ export async function gradeFerrySeatsApplet(
       dynamicPicturesOk = false;
     } else {
       const beforeScenarios = await readEventLog(page);
-      const baselineLinePattern = new RegExp(
-        `Baseline\\s+recommendation[\\s\\S]*${grading.baselineDemandB}[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*${escapeRegExp(grading.baselineLowerRatio)}\\s*\\(${escapeRegExp(grading.baselineLowerPct)}\\)`,
-        "i",
-      );
+      const baselineLinePattern = buildBaselineLinePattern(grading);
 
       for (const step of grading.scenarioSteps) {
         if (step.viaPreset) {

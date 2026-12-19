@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
   gradeRolloutApplet,
   type RolloutGradeReport,
@@ -837,15 +838,15 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
     gradingKey,
     leadChecks: {
       continuity: /every attachment\b[\s\S]*\bkeeps?\s+opening/i,
-      copyComplete: /(?:already\s+copied|copy\s+(?:is\s+)?(?:already\s+)?done|99\.97%)/i,
+      copyComplete: /(?:already\s+copied|copy\s+(?:is\s+)?(?:already\s+)?done|(?<![\d.,])99\.97%)/i,
       cutoffPst: /(?:Thu\s+)?Jan\s+14(?:,?\s+2027)?,?\s+4(?::00)?\s*PM\s*PST/i,
       switchConditions: [
         {
           alternative: optAllAtOnce,
           conditionPatterns: [
             /(?:before|earlier\s+than)\s+(?:Tue(?:sday)?,?\s+)?Jan\s+12(?:,?\s+2027)?,?\s+10(?::00)?\s*AM(?:\s*PST)?\b/i,
-            /\b3(?:\+|\s+or\s+more)?\s*(?:median(?:\s+fix)?\s+)?(?:stage\s+)?(?:failures?|fix(?:\s+cycles?)?)\b/i,
-            /\b2(?:\+|\s+or\s+more)?\s*(?:at\s+the\s+)?slowest\b/i,
+            /(?<![\d.,])3(?:\+|\s+or\s+more)?\s*(?:median(?:\s+fix)?\s+)?(?:stage\s+)?(?:failures?|fix(?:\s+cycles?)?)\b/i,
+            /(?<![\d.,])2(?:\+|\s+or\s+more)?\s*(?:at\s+the\s+)?slowest\b/i,
           ],
         },
         {
@@ -1748,4 +1749,29 @@ describe("eval-rollout whole-applet grader calibration", () => {
     },
     180_000,
   );
+});
+
+describeNumericLeadChecks("rollout", () => {
+  const grading = buildHeldOutRolloutGrading(loadDecisionGrading("eval-rollout"));
+  const allAtOncePatterns = grading.leadChecks.switchConditions[0]?.conditionPatterns ?? [];
+  const copyText = "Attachment transfer is at 99.97% of 2,400,000 files, so only the switch is left.";
+  const switchText =
+    "Switch to All at once if the cutoff moves before Tue Jan 12, 10 AM or you expect 3+ median failures (2+ slowest).";
+  return [
+    { label: "copyComplete", token: "99.97%", nearMiss: "199.97%", check: grading.leadChecks.copyComplete, validText: copyText },
+    {
+      label: "switchConditions[0].conditionPatterns[1]",
+      token: "3+ median failures",
+      nearMiss: "1.3+ median failures",
+      check: patternAt(allAtOncePatterns, 1, "switchConditions[0].conditionPatterns"),
+      validText: switchText,
+    },
+    {
+      label: "switchConditions[0].conditionPatterns[2]",
+      token: "2+ slowest",
+      nearMiss: "1.2+ slowest",
+      check: patternAt(allAtOncePatterns, 2, "switchConditions[0].conditionPatterns"),
+      validText: switchText,
+    },
+  ];
 });

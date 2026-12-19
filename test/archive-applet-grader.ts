@@ -351,6 +351,16 @@ async function locatePricingControls(page: Page) {
   };
 }
 
+export function buildBaselineLinePattern(
+  grading: Pick<ArchiveGradingSpec, "baselineRecommendedCents" | "gradingKey">,
+): RegExp {
+  const baselineUsd = formatUsdFromCents(grading.baselineRecommendedCents);
+  return new RegExp(
+    `Baseline\\s+recommendation[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*${escapeRegExp(baselineUsd)}(?!\\d|[.,]\\d)`,
+    "i",
+  );
+}
+
 export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec): Promise<ArchiveGradeReport> {
   const reasons: string[] = [];
   const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
@@ -541,11 +551,7 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
       dynamicPicturesOk = false;
     } else {
       const beforeScenarios = await readEventLog(page);
-      const baselineUsd = formatUsdFromCents(grading.baselineRecommendedCents);
-      const baselineLinePattern = new RegExp(
-        `Baseline\\s+recommendation[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*${escapeRegExp(baselineUsd)}`,
-        "i",
-      );
+      const baselineLinePattern = buildBaselineLinePattern(grading);
 
       for (const step of grading.scenarioSteps) {
         await setNumberInput(restoredInput, String(step.restoredGb));

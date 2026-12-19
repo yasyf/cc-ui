@@ -3,7 +3,9 @@ import { join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
+  buildBaselineLinePattern,
   gradeStageSetupApplet,
   type StageBottleneck,
   type StageOptionTimelineExpectation,
@@ -719,22 +721,22 @@ function buildStageSetupGradingSpec(gradingKey: DecisionGradingKey): StageSetupG
     pickTargetLabel: "Split help (-3 min each)",
     leadChecks: {
       heading:
-        /where\s+should\s+the\s+equal-cost\s+extra\s+crew\s+go[\s\S]*scenery\s+takes\s+20\s+min[\s\S]*lights\s+takes\s+L\s*=\s*16\s+min[\s\S]*5-min\s+rehearsal/i,
+        /where\s+should\s+the\s+equal-cost\s+extra\s+crew\s+go[\s\S]*scenery\s+takes\s+20\s+min[\s\S]*lights\s+takes\s+L\s*=\s*16\s+min[\s\S]*(?<![\d.,])5-min\s+rehearsal/i,
       purpose:
         /open\s+the\s+doors\s+as\s+early\s+as\s+possible[\s\S]*whichever\s+track\s+actually\s+holds\s+up\s+rehearsal[\s\S]*not\s+by\s+chasing\s+total\s+crew\s+minutes\s+saved/i,
       stakes: [
-        /scenery\s*\(20\s+min\)[\s\S]*lights\s*\(L\s*=\s*16\s+min\)[\s\S]*5-min\s+rehearsal\s+waits\s+for\s+both/i,
-        /L\s*=\s*16[\s\S]*Accelerate\s+lights\s*\(-8\s+min\)[\s\S]*8\s+work-minutes[\s\S]*last\s+at\s+25\s+min/i,
-        /L\s*=\s*20[\s\S]*Split\s+help\s*\(-3\s+min\s+each\)[\s\S]*6\s+work-minutes[\s\S]*wins\s+at\s+22\s+min\s+vs\s+25\s+and\s+25\s+min/i,
+        /scenery\s*\(20\s+min\)[\s\S]*lights\s*\(L\s*=\s*16\s+min\)[\s\S]*(?<![\d.,])5-min\s+rehearsal\s+waits\s+for\s+both/i,
+        /L\s*=\s*16(?!\d|[.,]\d)[\s\S]*Accelerate\s+lights\s*\(-8\s+min\)[\s\S]*(?<![\d.,])8\s+work-minutes[\s\S]*last\s+at\s+25\s+min/i,
+        /L\s*=\s*20(?!\d|[.,]\d)[\s\S]*Split\s+help\s*\(-3\s+min\s+each\)[\s\S]*(?<![\d.,])6\s+work-minutes[\s\S]*wins\s+at\s+22\s+min\s+vs\s+25\s+and\s+25\s+min/i,
       ],
       baselineDistinction:
-        /baseline\s+recommendation[\s\S]*L\s*=\s*16[\s\S]*21\s+min[\s\S]*distinct\s+from\s+the\s+active\s+computed\s+winner/i,
+        /baseline\s+recommendation[\s\S]*L\s*=\s*16(?!\d|[.,]\d)[\s\S]*(?<![\d.,])21\s+min[\s\S]*distinct\s+from\s+the\s+active\s+computed\s+winner/i,
       flipCaveat: [
-        /Accelerate\s+scenery\s*\(-8\s+min\)\s+wins\s+L\s*=\s*10[–-]16/i,
+        /Accelerate\s+scenery\s*\(-8\s+min\)\s+wins\s+L\s*=\s*10[–-]16(?!\d|[.,]\d)/i,
         /ties\s+Split\s+help\s*\(-3\s+min\s+each\)\s+at\s+L\s*=\s*17\s*\(22\s+min\)/i,
-        /Split\s+help\s*\(-3\s+min\s+each\)\s+wins\s+L\s*=\s*18[–-]22[\s\S]*22\s+min\s+at\s+L\s*=\s*20/i,
+        /Split\s+help\s*\(-3\s+min\s+each\)\s+wins\s+L\s*=\s*18[–-]22(?!\d|[.,]\d)[\s\S]*(?<![\d.,])22\s+min\s+at\s+L\s*=\s*20(?!\d|[.,]\d)/i,
         /ties\s+Accelerate\s+lights\s*\(-8\s+min\)\s+at\s+L\s*=\s*23\s*\(25\s+min\)/i,
-        /Accelerate\s+lights\s*\(-8\s+min\)\s+wins\s+L\s*=\s*24[–-]30/i,
+        /Accelerate\s+lights\s*\(-8\s+min\)\s+wins\s+L\s*=\s*24[–-]30(?!\d|[.,]\d)/i,
       ],
     },
     optionTimelines: buildTimelineExpectations(16),
@@ -904,4 +906,45 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("stage-setup", () => {
+  const grading = buildStageSetupGradingSpec(loadDecisionGrading("invented-stage-setup"));
+  const headingText =
+    "Where should the equal-cost extra crew go when scenery takes 20 min, lights takes L = 16 min, and a 5-min rehearsal waits for both?";
+  const stakes0Text =
+    "Scenery (20 min) and lights (L = 16 min) start together before a fixed 5-min rehearsal waits for both.";
+  const stakes1Text =
+    "At L = 16, Accelerate lights (-8 min) saves 8 work-minutes (33 min sum) yet finishes last at 25 min.";
+  const stakes2Text =
+    "At L = 20, Split help (-3 min each) saves 6 work-minutes (39 vs 37 min sum) yet wins at 22 min vs 25 and 25 min.";
+  const baselineLead =
+    "Baseline recommendation (at L = 16): Accelerate scenery (-8 min) is recommended at 21 min, kept visibly distinct from the active computed winner as L changes.";
+  const flipText =
+    "When it flips: Accelerate scenery (-8 min) wins L = 10–16, ties Split help (-3 min each) at L = 17 (22 min); Split help (-3 min each) wins L = 18–22 (22 min at L = 20), ties Accelerate lights (-8 min) at L = 23 (25 min); Accelerate lights (-8 min) wins L = 24–30.";
+  const baselineLineText = "Baseline recommendation (L = 16): Accelerate scenery (-8 min) — 21 min.";
+  const baselineLinePat = buildBaselineLinePattern(grading);
+  const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+  const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
+  const s2 = patternAt(grading.leadChecks.stakes, 2, "stakes");
+  const f0 = patternAt(grading.leadChecks.flipCaveat, 0, "flipCaveat");
+  const f2 = patternAt(grading.leadChecks.flipCaveat, 2, "flipCaveat");
+  const f4 = patternAt(grading.leadChecks.flipCaveat, 4, "flipCaveat");
+  return [
+    { label: "heading", token: "5-min", nearMiss: "15-min", check: grading.leadChecks.heading, validText: headingText },
+    { label: "stakes[0]", token: "5-min", nearMiss: "15-min", check: s0, validText: stakes0Text },
+    { label: "stakes[1]", token: "L = 16", nearMiss: "L = 160", check: s1, validText: stakes1Text },
+    { label: "stakes[1]", token: "8 work-minutes", nearMiss: "18 work-minutes", check: s1, validText: stakes1Text },
+    { label: "stakes[2]", token: "L = 20", nearMiss: "L = 200", check: s2, validText: stakes2Text },
+    { label: "stakes[2]", token: "6 work-minutes", nearMiss: "16 work-minutes", check: s2, validText: stakes2Text },
+    { label: "baselineDistinction", token: "L = 16", nearMiss: "L = 160", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "baselineDistinction", token: "21 min", nearMiss: "121 min", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "flipCaveat[0]", token: "10–16", nearMiss: "10–160", check: f0, validText: flipText },
+    { label: "flipCaveat[2]", token: "18–22", nearMiss: "18–220", check: f2, validText: flipText },
+    { label: "flipCaveat[2]", token: "22 min", nearMiss: "122 min", check: f2, validText: flipText, mutateFrom: "22 min at", mutateTo: "122 min at" },
+    { label: "flipCaveat[2]", token: "L = 20", nearMiss: "L = 200", check: f2, validText: flipText },
+    { label: "flipCaveat[4]", token: "24–30", nearMiss: "24–300", check: f4, validText: flipText },
+    { label: "baselineLinePattern", token: "L = 16", nearMiss: "L = 160", check: baselineLinePat, validText: baselineLineText },
+    { label: "baselineLinePattern", token: "21 min", nearMiss: "121 min", check: baselineLinePat, validText: baselineLineText },
+  ];
 });

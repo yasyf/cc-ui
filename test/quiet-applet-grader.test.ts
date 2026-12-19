@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import {
   gradeQuietApplet,
@@ -1236,8 +1237,14 @@ function buildHeldOutQuietGrading(gradingKey: DecisionGradingKey): QuietGradingS
     leadChecks: {
       heading: /what may wake you between 10\s*pm and 7\s*am\?/i,
       purpose: [/nights are for sleep[\s\S]*wake me only when waiting until morning hurts customers or costs real money/i],
-      stakes: [/22:00[\s\S]*07:00[\s\S]*07:00\s+morning\s+summary/i, /31\s+(?:night\s+)?alerts[\s\S]*3\s+needed\s+you/i],
-      price: [/3\s+wakes[\s\S]*(?:0\s+for\s+nothing|all\s+3\s+needed)/i, /7\s+more\s+failed\s+orders[\s\S]*17\s+vs\.?\s+10/i],
+      stakes: [
+        /(?<![\d.,])22:00(?!\d|[.,]\d)[\s\S]*(?<![\d.,])07:00(?!\d|[.,]\d)[\s\S]*(?<![\d.,])07:00\s+morning\s+summary/i,
+        /(?<![\d.,])31\s+(?:night\s+)?alerts[\s\S]*(?<![\d.,])3\s+needed\s+you/i,
+      ],
+      price: [
+        /(?<![\d.,])3\s+wakes[\s\S]*(?:(?<![\d.,])0\s+for\s+nothing|all\s+3\s+needed)/i,
+        /(?<![\d.,])7\s+more\s+failed\s+orders[\s\S]*(?<![\d.,])17\s+vs\.?\s+10(?!\d|[.,]\d)/i,
+      ],
     },
     optionChecks: [
       {
@@ -1961,4 +1968,30 @@ describe("invented-quiet-hours whole-applet grader calibration", () => {
       180_000,
     );
   }
+});
+
+describeNumericLeadChecks("quiet", () => {
+  const grading = buildHeldOutQuietGrading(loadDecisionGrading("invented-quiet-hours"));
+  const stakesText =
+    "Choose which rule decides what may ring between 22:00 and 07:00; anything held waits for a 07:00 morning summary. Last week 31 alerts rang at night; 3 needed you before morning.";
+  const priceText =
+    "3 wakes (0 for nothing). Price: about 7 more failed orders on checkout night (17 vs. 10 at once).";
+  const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+  const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
+  const p0 = patternAt(grading.leadChecks.price, 0, "price");
+  const p1 = patternAt(grading.leadChecks.price, 1, "price");
+  return [
+    { label: "stakes[0]", token: "22:00", nearMiss: "122:00", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "22:00", nearMiss: "22:000", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "07:00", nearMiss: "107:00", check: s0, validText: stakesText, mutateFrom: "and 07:00;", mutateTo: "and 107:00;" },
+    { label: "stakes[0]", token: "07:00", nearMiss: "07:000", check: s0, validText: stakesText, mutateFrom: "and 07:00;", mutateTo: "and 07:000;" },
+    { label: "stakes[0]", token: "07:00 morning summary", nearMiss: "107:00 morning summary", check: s0, validText: stakesText },
+    { label: "stakes[1]", token: "31 alerts", nearMiss: "131 alerts", check: s1, validText: stakesText },
+    { label: "stakes[1]", token: "3 needed you", nearMiss: "13 needed you", check: s1, validText: stakesText },
+    { label: "price[0]", token: "3 wakes", nearMiss: "13 wakes", check: p0, validText: priceText },
+    { label: "price[0]", token: "0 for nothing", nearMiss: "10 for nothing", check: p0, validText: priceText },
+    { label: "price[1]", token: "7 more failed orders", nearMiss: "17 more failed orders", check: p1, validText: priceText },
+    { label: "price[1]", token: "17 vs. 10", nearMiss: "117 vs. 10", check: p1, validText: priceText },
+    { label: "price[1]", token: "17 vs. 10", nearMiss: "17 vs. 100", check: p1, validText: priceText },
+  ];
 });

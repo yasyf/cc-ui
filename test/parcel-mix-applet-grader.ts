@@ -529,14 +529,14 @@ function parseWinnerRate(winnerLine: string): Ratio | null {
   return match?.[1] ? parsePctToRatio(match[1]) : null;
 }
 
-function baselineLineMatches(
+export function baselineLineMatches(
   baselineLine: string,
   baselineFragilePct: number,
   recommended: string,
   expectedRate: Ratio,
 ): boolean {
   const recPat = new RegExp(
-    `^Baseline\\s+recommendation[\\s\\S]*${baselineFragilePct}%\\s+fragile[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*?(\\d+(?:\\.\\d+)?%)\\s+expected\\s+intact`,
+    `^Baseline\\s+recommendation[\\s\\S]*(?<![\\d.,])${baselineFragilePct}%\\s+fragile[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*?(?<![\\d.,])(\\d+(?:\\.\\d+)?%)\\s+expected\\s+intact`,
     "i",
   );
   const match = baselineLine.match(recPat);

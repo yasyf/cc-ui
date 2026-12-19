@@ -4,7 +4,9 @@ import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
+  baselineLineMatches,
   gradeShuttleDeadlineApplet,
   type ShuttleDeadlineGradeReport,
   type ShuttleDeadlineGradingSpec,
@@ -740,12 +742,12 @@ function buildShuttleDeadlineGradingSpec(gradingKey: DecisionGradingKey): Shuttl
       purpose:
         /pick\s+the\s+shuttle\s+most\s+likely\s+to\s+get\s+me\s+to\s+the\s+museum\s+by\s+my\s+entry\s+deadline[\s\S]*shortest\s+average\s+ride[\s\S]*museum\s+visitor/i,
       stakes: [
-        /shortest\s+mean\s+misleads[\s\S]*Shuttle\s+A\s*\(Express\s+Loop\)[\s\S]*18\s+min[\s\S]*19[\s\S]*20\s+min[\s\S]*5\s+of\s+26[\s\S]*21[\s\S]*15\s+strictly\s+wrong[\s\S]*6\s+ties/i,
-        /D\s*=\s*20[\s\S]*Shuttle\s+A\s*\(Express\s+Loop\)[\s\S]*last[\s\S]*60%\s+on-time\s*\/\s*40%\s+late/i,
-        /Shuttle\s+C\s*\(Direct\s+Tram\)[\s\S]*100%\s+on-time\s*\/\s*0%\s+late[\s\S]*Shuttle\s+B\s*\(Parkway\s+Line\)[\s\S]*80%[\s\S]*20%[\s\S]*Shuttle\s+A\s*\(Express\s+Loop\)[\s\S]*60%[\s\S]*40%/i,
+        /shortest\s+mean\s+misleads[\s\S]*Shuttle\s+A\s*\(Express\s+Loop\)[\s\S]*(?<![\d.,])18\s+min[\s\S]*(?<![\d.,])19(?!\d|[.,]\d)[\s\S]*(?<![\d.,])20\s+min[\s\S]*(?<![\d.,])5\s+of\s+26(?!\d|[.,]\d)[\s\S]*(?<![\d.,])21(?!\d|[.,]\d)[\s\S]*(?<![\d.,])15\s+strictly\s+wrong[\s\S]*(?<![\d.,])6\s+ties/i,
+        /D\s*=\s*20(?!\d|[.,]\d)[\s\S]*Shuttle\s+A\s*\(Express\s+Loop\)[\s\S]*last[\s\S]*(?<![\d.,])60%\s+on-time\s*\/\s*40%\s+late/i,
+        /Shuttle\s+C\s*\(Direct\s+Tram\)[\s\S]*(?<![\d.,])100%\s+on-time\s*\/\s*0%\s+late[\s\S]*Shuttle\s+B\s*\(Parkway\s+Line\)[\s\S]*(?<![\d.,])80%[\s\S]*(?<![\d.,])20%[\s\S]*Shuttle\s+A\s*\(Express\s+Loop\)[\s\S]*(?<![\d.,])60%[\s\S]*(?<![\d.,])40%/i,
       ],
       baselineDistinction:
-        /baseline\s+recommendation[\s\S]*D\s*=\s*20\s+min[\s\S]*100%\s+on-time\s*\/\s*0%\s+late[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
+        /baseline\s+recommendation[\s\S]*D\s*=\s*20\s+min[\s\S]*(?<![\d.,])100%\s+on-time\s*\/\s*0%\s+late[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
       bands: [
         /five\s+deadline\s+bands[\s\S]*no\s+tie\s+breaker/i,
         /Shuttle\s+A\s+wins\s+10[–-]14\s*\(60%\s+vs\s+0%,\s*0%\)/i,
@@ -935,4 +937,44 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("shuttle-deadline", () => {
+  const grading = buildShuttleDeadlineGradingSpec(loadDecisionGrading("invented-shuttle-deadline"));
+  const stakesText =
+    "Why shortest mean misleads: Fastest average always picks Shuttle A (Express Loop) (18 min vs 19 and 20 min), matching on-time odds on only 5 of 26 deadlines (failing 21: 15 strictly wrong plus 6 ties). At D = 20, Shuttle A (Express Loop) finishes last at 60% on-time / 40% late.";
+  const baselineLead =
+    "Baseline recommendation (at D = 20 min): Shuttle C (Direct Tram) is recommended at 100% on-time / 0% late ahead of Shuttle B (Parkway Line) at 80% / 20% and Shuttle A (Express Loop) at 60% / 40%, kept visibly separate from the active recommendation as D changes.";
+  const baselineLineText =
+    "Baseline recommendation (D = 20 min): Shuttle C (Direct Tram) — 100% on-time / 0% late (mean 20 min).";
+  const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+  const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
+  const s2 = patternAt(grading.leadChecks.stakes, 2, "stakes");
+  const checkBaselineLine = (text: string) =>
+    baselineLineMatches(
+      text,
+      grading.baselineDeadlineMin,
+      grading.gradingKey.truth.recommended,
+      grading.baselineOnTimePct,
+      grading.baselineLatePct,
+    );
+  return [
+    { label: "stakes[0]", token: "18 min", nearMiss: "118 min", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "19", nearMiss: "119", check: s0, validText: stakesText, mutateFrom: "vs 19 and", mutateTo: "vs 119 and" },
+    { label: "stakes[0]", token: "20 min", nearMiss: "120 min", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "5 of 26", nearMiss: "15 of 26", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "5 of 26", nearMiss: "5 of 260", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "21", nearMiss: "121", check: s0, validText: stakesText, mutateFrom: "failing 21:", mutateTo: "failing 121:" },
+    { label: "stakes[0]", token: "15 strictly wrong", nearMiss: "115 strictly wrong", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "6 ties", nearMiss: "16 ties", check: s0, validText: stakesText },
+    { label: "stakes[1]", token: "D = 20", nearMiss: "D = 200", check: s1, validText: stakesText, mutateFrom: "D = 20,", mutateTo: "D = 200," },
+    { label: "stakes[1]", token: "60% on-time", nearMiss: "160% on-time", check: s1, validText: stakesText },
+    { label: "stakes[2]", token: "100%", nearMiss: "1100%", check: s2, validText: baselineLead },
+    { label: "stakes[2]", token: "80%", nearMiss: "180%", check: s2, validText: baselineLead },
+    { label: "stakes[2]", token: "20%", nearMiss: "120%", check: s2, validText: baselineLead },
+    { label: "stakes[2]", token: "60%", nearMiss: "160%", check: s2, validText: baselineLead },
+    { label: "stakes[2]", token: "40%", nearMiss: "140%", check: s2, validText: baselineLead },
+    { label: "baselineDistinction", token: "100%", nearMiss: "1100%", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "baselineLineMatches", token: "100%", nearMiss: "1.100%", check: checkBaselineLine, validText: baselineLineText },
+  ];
 });
