@@ -547,19 +547,36 @@ export async function gradePrintCutoverApplet(
       ];
 
       let allStepsOk = true;
-      for (const item of sequence) {
+      for (const [stepIdx, item] of sequence.entries()) {
         const expectedLabel = optionLabels[item.index] ?? "";
         const targetChoice = choices[item.index];
+        const wasAlreadySelected =
+          ((await targetChoice.getAttribute("aria-selected")) ?? (await targetChoice.getAttribute("aria-checked"))) ===
+          "true";
         await page.keyboard.press(item.digit);
         const selectedAttr =
           (await targetChoice.getAttribute("aria-selected")) ?? (await targetChoice.getAttribute("aria-checked"));
+        const focusMatched =
+          stepIdx === 0 && wasAlreadySelected
+            ? true
+            : await page.evaluate((expected) => {
+                const active = document.activeElement;
+                if (!active || active === document.body || active === document.documentElement) return false;
+                const role = active.getAttribute("role");
+                if (role !== "option" && role !== "radio") return false;
+                const choiceLabel = active.getAttribute("data-ap-choice-label");
+                const labelEl = active.querySelector(".cc-ap-opt-label");
+                const label =
+                  choiceLabel ?? (labelEl?.textContent ?? active.textContent ?? "").replace(/\s+/g, " ").trim();
+                return label === expected;
+              }, expectedLabel);
         const pickBtn = page.getByRole("button", { name: `Pick "${expectedLabel}"`, exact: true });
         const pickReady =
           (await pickBtn.count()) === 1 && (await pickBtn.isVisible()) && (await pickBtn.isEnabled());
         const logNow = await readEventLog(page);
         const noRecord =
           logNow.picks.length === beforeDigits.picks.length && (await page.getByRole("status").count()) === 0;
-        if (selectedAttr !== "true" || !pickReady || !noRecord) {
+        if (selectedAttr !== "true" || !focusMatched || !pickReady || !noRecord) {
           allStepsOk = false;
           break;
         }

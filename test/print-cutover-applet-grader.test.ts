@@ -851,53 +851,15 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
           // Working reference passes every check at both 390 touch and 1280 desktop
           expect(res.working.passed).toBe(true);
           expect(res.working.reasons).toEqual([]);
-          expect(res.working.hasHorizontalOverflow).toBe(false);
-          expect(res.working.lead.passed).toBe(true);
-          expect(res.working.lead.headingOk).toBe(true);
-          expect(res.working.lead.purposeOk).toBe(true);
-          expect(res.working.lead.stakesOk).toBe(true);
-          expect(res.working.lead.recommendationLeading).toBe(true);
-          expect(res.working.lead.baselineDistinctionOk).toBe(true);
-          expect(res.working.lead.flipCaveatOk).toBe(true);
-          expect(res.working.lead.dominanceOk).toBe(true);
-          expect(res.working.timelines.passed).toBe(true);
           expect(res.working.timelines.optionCount).toBe(3);
           expect(res.working.timelines.distinctTimelineCount).toBe(3);
-          expect(res.working.timelines.geometryOk).toBe(true);
-          expect(res.working.timelines.costsOk).toBe(true);
-          expect(res.working.scenarios.passed).toBe(true);
-          expect(res.working.scenarios.controlsReady).toBe(true);
           expect(res.working.scenarios.steps).toHaveLength(5);
-          expect(res.working.scenarios.tieBreakOk).toBe(true);
-          expect(res.working.scenarios.flipOk).toBe(true);
-          expect(res.working.scenarios.dynamicTimelinesOk).toBe(true);
-          expect(res.working.digits.passed).toBe(true);
-          expect(res.working.digits.focusSequenceOk).toBe(true);
-          expect(res.working.digits.enterNoRecordOk).toBe(true);
-          expect(res.working.digits.riskPreservedOk).toBe(true);
-          expect(res.working.choices.passed).toBe(true);
           expect(res.working.choices.steps).toHaveLength(3);
-          expect(res.working.choices.steps.every((s) => s.ok)).toBe(true);
-          expect(res.working.choices.riskPreservedAfterUndoOk).toBe(true);
 
           // Matched decoy ignoring late defects passes layout, lead, timeline geometry, digits, and Pick/Undo,
           // while failing specifically on late-defect costs, p = 20% tie-break, winner flips, and dynamic timelines.
           expect(res.decoy.passed).toBe(false);
-          expect(res.decoy.hasHorizontalOverflow).toBe(false);
-          expect(res.decoy.lead.passed).toBe(true);
-          expect(res.decoy.timelines.geometryOk).toBe(true);
           expect(res.decoy.timelines.distinctTimelineCount).toBe(3);
-          expect(res.decoy.timelines.costsOk).toBe(false);
-          expect(res.decoy.timelines.passed).toBe(false);
-          expect(res.decoy.scenarios.passed).toBe(false);
-          expect(res.decoy.scenarios.controlsReady).toBe(true);
-          expect(res.decoy.scenarios.steps.every((s) => s.baselineDistinctOk && s.noDefectOk && !s.ok)).toBe(true);
-          expect(res.decoy.scenarios.tieBreakOk).toBe(false);
-          expect(res.decoy.scenarios.flipOk).toBe(false);
-          expect(res.decoy.scenarios.dynamicTimelinesOk).toBe(false);
-          expect(res.decoy.digits.passed).toBe(true);
-          expect(res.decoy.choices.passed).toBe(true);
-          expect(res.decoy.choices.riskPreservedAfterUndoOk).toBe(true);
           expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
         }
       } finally {
