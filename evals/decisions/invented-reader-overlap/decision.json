@@ -1,0 +1,148 @@
+{
+  "id": "invented-reader-overlap",
+  "kind_of_decision": "Two-input audience overlap: choosing one equal-cost outreach package to maximize distinct readers when counting shared readers twice reverses the winner",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the book festival, outreach packages, channels, reader counts, overlap ranges, rules and quoted line are made up for this case. No real person, venue, company or decision is named.",
+    "drive": "Birchwood Book Festival: choosing one equal-cost outreach package to maximize distinct readers reached across two channels.",
+    "asked_on": "Sat Dec 19, 12:10 PM",
+    "why_now": "Three equal-cost outreach packages each pair two channels, and some readers see both channels in a package: Package A (Newsletter & Posters) reaches 60 newsletter readers and 50 poster readers with X shared readers (0 to 50 whole readers, default 35); Package B (Radio & Flyers) reaches 55 radio listeners and 45 flyer readers with Y shared readers (0 to 45 whole readers, default 10); Package C (Podcast & Bookmarks) reaches 45 podcast listeners and 40 bookmark readers with 5 shared readers fixed. X and Y vary independently, shared readers count once, and there is no tie breaker.",
+    "what_it_is_for": {
+      "quote": "Reach the most distinct readers for the festival with one outreach package—count anyone who sees both channels once, not twice.",
+      "who_and_when": "The festival publicity lead, in the outreach booking checklist (invented)."
+    },
+    "rules": {
+      "goal": "Maximize distinct readers reached by ONE equal-cost package using inclusion-exclusion: first_only = channel_1 - shared, second_only = channel_2 - shared, unique_readers = first_only + shared + second_only = channel_1 + channel_2 - shared.",
+      "independent_inputs": "Package A shared readers X (0 to 50 whole, default 35) and Package B shared readers Y (0 to 45 whole, default 10) vary independently; changing either input preserves the other. Package C shared readers stays fixed at 5.",
+      "ties": "All three outreach packages have equal cost and there is no tie breaker. Whenever two or all three packages reach the same highest distinct reader count, show all tied winners.",
+      "why_raw_totals_mislead": "Adding both channels without subtracting overlap (raw_total = channel_1 + channel_2) double-counts shared readers and permanently ranks Package A first (110 > 100 > 85) across all 2,346 (X, Y) pairs. At default X = 35 and Y = 10, Package A's 35 shared readers cut its distinct reach to 75 (last), while Package B reaches 90 distinct readers (first) and Package C reaches 80 (second), overturning the raw-total ranking."
+    },
+    "outreach": {
+      "one_package_only": true,
+      "equal_cost_options": true,
+      "count_shared_once": true,
+      "independent_overlaps": true,
+      "tie_breaker": null,
+      "base_overlap_a": 35,
+      "base_overlap_b": 10
+    },
+    "options": [
+      {
+        "id": "package-a",
+        "label": "Package A (Newsletter & Posters)",
+        "channels": [
+          { "id": "newsletter", "label": "Newsletter", "readers": 60 },
+          { "id": "posters", "label": "Posters", "readers": 50 }
+        ],
+        "shared_input_id": "overlap_a",
+        "default_shared": 35,
+        "fixed_shared": false,
+        "summary": "Newsletter (60) and Posters (50), raw total 110, with X shared readers (0 to 50 whole, default 35). Distinct reach is 110 - X (60 to 110): at default X = 35, reaches 25 first-only, 35 shared, and 15 second-only = 75 distinct readers (last). Wins strictly when X <= 29 and X < Y + 10 (including every Y for X <= 9), ties Package B when X = Y + 10 for Y <= 19, ties Package C at X = 30 for Y >= 21, and joins the three-way tie at X = 30, Y = 20 (80)."
+      },
+      {
+        "id": "package-b",
+        "label": "Package B (Radio & Flyers)",
+        "channels": [
+          { "id": "radio", "label": "Radio", "readers": 55 },
+          { "id": "flyers", "label": "Flyers", "readers": 45 }
+        ],
+        "shared_input_id": "overlap_b",
+        "default_shared": 10,
+        "fixed_shared": false,
+        "summary": "Radio (55) and Flyers (45), raw total 100, with Y shared readers (0 to 45 whole, default 10). Distinct reach is 100 - Y (55 to 100): at default Y = 10, reaches 45 first-only, 10 shared, and 35 second-only = 90 distinct readers (baseline winner). Wins strictly when Y <= 19 and X > Y + 10, ties Package A when X = Y + 10 for Y <= 19 (such as X = 20, Y = 10 at 90), ties Package C at Y = 20 for X >= 31 (such as X = 35, Y = 20 at 80), and joins the three-way tie at X = 30, Y = 20 (80)."
+      },
+      {
+        "id": "package-c",
+        "label": "Package C (Podcast & Bookmarks)",
+        "channels": [
+          { "id": "podcast", "label": "Podcast", "readers": 45 },
+          { "id": "bookmarks", "label": "Bookmarks", "readers": 40 }
+        ],
+        "shared_input_id": null,
+        "default_shared": 5,
+        "fixed_shared": true,
+        "summary": "Podcast (45) and Bookmarks (40), raw total 85, with 5 shared readers fixed. Distinct reach stays fixed at 40 first-only, 5 shared, and 35 second-only = 80 distinct readers (second at default X = 35, Y = 10). Wins strictly when X >= 31 and Y >= 21 (including X = 50, Y = 45), ties Package A at X = 30 for Y >= 21, ties Package B at Y = 20 for X >= 31, and joins the three-way tie at X = 30, Y = 20 (80)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "overlap_a",
+        "label": "Package A shared readers (X)",
+        "base": 35,
+        "range": [0, 50],
+        "step": 1,
+        "presets": [0, 20, 30, 35, 50],
+        "meaning": "Readers reached by both Newsletter and Posters in Package A (0 to 50 whole readers, step 1, default 35). Changing X immediately recomputes Package A's first-only (60 - X), shared (X), second-only (50 - X), distinct readers (110 - X), and active winner or exact tie while preserving Y unchanged."
+      },
+      {
+        "id": "overlap_b",
+        "label": "Package B shared readers (Y)",
+        "base": 10,
+        "range": [0, 45],
+        "step": 1,
+        "presets": [0, 10, 20, 30, 45],
+        "meaning": "Readers reached by both Radio and Flyers in Package B (0 to 45 whole readers, step 1, default 10). Changing Y immediately recomputes Package B's first-only (55 - Y), shared (Y), second-only (45 - Y), distinct readers (100 - Y), and active winner or exact tie while preserving X unchanged."
+      }
+    ],
+    "card": {
+      "title": "Which equal-cost festival outreach package reaches the most distinct readers at X = 35 and Y = 10 shared readers?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Choose ONE equal-cost outreach package to maximize distinct readers across two channels. Package A reaches 60 and 50 with X shared (0 to 50, default 35); Package B reaches 55 and 45 with Y shared (0 to 45, default 10); Package C reaches 45 and 40 with 5 shared fixed. X and Y vary independently, shared readers count once, and there is no tie breaker: show all tied winners."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Channels",
+            "Raw total (decoy)",
+            "Breakdown (first-only / shared / second-only)",
+            "Distinct readers (X = 35, Y = 10)"
+          ],
+          "rows": [
+            [
+              "Package A (Newsletter & Posters)",
+              "Newsletter 60 + Posters 50",
+              "110 (+35 double-counted)",
+              "25 / 35 / 15",
+              "75"
+            ],
+            [
+              "Package B (Radio & Flyers)",
+              "Radio 55 + Flyers 45",
+              "100 (+10 double-counted)",
+              "45 / 10 / 35",
+              "90"
+            ],
+            [
+              "Package C (Podcast & Bookmarks)",
+              "Podcast 45 + Bookmarks 40",
+              "85 (+5 double-counted)",
+              "40 / 5 / 35",
+              "80"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Package A (Newsletter & Posters)" },
+            { "label": "Package B (Radio & Flyers)" },
+            { "label": "Package C (Podcast & Bookmarks)" }
+          ],
+          "recommended": "Package B (Radio & Flyers)",
+          "reason": "At default X = 35 and Y = 10, counting shared readers once gives Package B (Radio & Flyers) 90 distinct readers (45 first-only, 10 shared, 35 second-only), ahead of Package C (Podcast & Bookmarks) at 80 (40 / 5 / 35) and Package A (Newsletter & Posters) at 75 (25 / 35 / 15), overturning raw-total leader Package A (110)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, show the publicity lead's quoted purpose, the question, why raw channel totals mislead by double-counting shared readers (Package A sums to 110 vs 100 and 85 yet falls to last at 75 distinct readers when X = 35 and Y = 10), the baseline recommendation (Package B (Radio & Flyers) at 90 vs 80 and 75 for X = 35, Y = 10), and how independent X and Y flip the winner—including two-way ties (A and B at X = Y + 10 for Y <= 19, A and C at X = 30 for Y >= 21, B and C at Y = 20 for X >= 31), Package C winning for X >= 31 and Y >= 21, and the exact three-way tie at X = 30, Y = 20 (all 80).",
+      "must_fit": "390 px wide first with no sideways scrolling; every control reachable by keyboard and touch, with both independent overlap controls and labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each outreach package as its own distinct picture showing first-only readers, shared readers (counted once), and second-only readers separately—paired with its channel totals, raw-total decoy, and distinct reader count—recomputed live as X or Y changes.",
+      "constraints": "Changing Package A shared readers X (0 to 50 whole, step 1, default 35, presets 0, 20, 30, 35, 50) or Package B shared readers Y (0 to 45 whole, step 1, default 10, presets 0, 10, 20, 30, 45) immediately updates the overlap pictures, first-only/shared/second-only breakdowns, distinct reader counts, and active winner or exact tie without a reload, while preserving the other input unchanged. Show all tied winners with no tie breaker across every two-way tie—such as (20, 10) for A and B at 90, (30, 30) for A and C at 80, and (35, 20) for B and C at 80—and the exact three-way tie at (30, 20) naming all three packages at 80.",
+      "winner_and_labels": "Keep the unchanged baseline recommendation (Package B (Radio & Flyers) at X = 35, Y = 10, 90 distinct readers) visibly separate from the active recommendation (or all two-way or three-way tied winners) for the current (X, Y) pair, while preserving the three exact recordable option labels.",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo. Adjusting X or Y, inspecting overlap pictures, or pressing digits 1 to 3 (moving focus among the three choices) records nothing; Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen package records it once in one step with one clear confirmation, and a labelled Undo control returns to unanswered while preserving both active inputs X and Y."
+    }
+  }
+}

@@ -22,6 +22,7 @@ const EXPECTED_IDS = [
   "invented-photo-archive",
   "invented-print-cutover",
   "invented-quiet-hours",
+  "invented-reader-overlap",
   "invented-stage-setup",
 ];
 
@@ -77,7 +78,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the eleven invented cases with author input separate from grading keys", () => {
+  test("loads exactly the twelve invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -2993,6 +2994,310 @@ describe("invented-bakery-boxes deciding calculations", () => {
     ]) {
       expect(allTasksText).toContain(token);
       expect(allMustText).toContain(token);
+    }
+  });
+});
+
+describe("invented-reader-overlap deciding calculations", () => {
+  const overlapCase = loadDecisionCase("invented-reader-overlap");
+  interface OverlapChannel {
+    id: string;
+    label: string;
+    readers: number;
+  }
+  interface OverlapOption {
+    id: string;
+    label: string;
+    channels: [OverlapChannel, OverlapChannel];
+    shared_input_id: "overlap_a" | "overlap_b" | null;
+    default_shared: number;
+    fixed_shared: boolean;
+    summary: string;
+  }
+  const decision = overlapCase.input.decision as {
+    outreach: {
+      one_package_only: boolean;
+      equal_cost_options: boolean;
+      count_shared_once: boolean;
+      independent_overlaps: boolean;
+      tie_breaker: string | null;
+      base_overlap_a: number;
+      base_overlap_b: number;
+    };
+    options: OverlapOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const PKG_A = "Package A (Newsletter & Posters)";
+  const PKG_B = "Package B (Radio & Flyers)";
+  const PKG_C = "Package C (Podcast & Bookmarks)";
+
+  function evaluatePackage(opt: OverlapOption, overlapA: number, overlapB: number) {
+    const [ch1, ch2] = opt.channels;
+    const shared =
+      opt.shared_input_id === "overlap_a"
+        ? overlapA
+        : opt.shared_input_id === "overlap_b"
+          ? overlapB
+          : opt.default_shared;
+    const firstOnly = ch1.readers - shared;
+    const secondOnly = ch2.readers - shared;
+    const rawTotal = ch1.readers + ch2.readers;
+    const uniqueReaders = firstOnly + shared + secondOnly;
+    return {
+      id: opt.id,
+      label: opt.label,
+      ch1,
+      ch2,
+      shared,
+      firstOnly,
+      secondOnly,
+      rawTotal,
+      uniqueReaders,
+    };
+  }
+
+  function rankPackages(overlapA: number, overlapB: number, metric: "uniqueReaders" | "rawTotal" = "uniqueReaders") {
+    const evaluated = decision.options.map((opt) => evaluatePackage(opt, overlapA, overlapB));
+    const ordered = [...evaluated].sort((a, b) => b[metric] - a[metric]);
+    const best = ordered[0]![metric];
+    const winners = evaluated.filter((e) => e[metric] === best).map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  test("validates schema, two-input overlap rules, card rows, and independent controls", () => {
+    const rawGrading = JSON.parse(readFileSync(join(overlapCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.outreach).toEqual({
+      one_package_only: true,
+      equal_cost_options: true,
+      count_shared_once: true,
+      independent_overlaps: true,
+      tie_breaker: null,
+      base_overlap_a: 35,
+      base_overlap_b: 10,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(
+      decision.options.map((o) => [o.channels[0].readers, o.channels[1].readers, o.default_shared, o.fixed_shared]),
+    ).toEqual([
+      [60, 50, 35, false],
+      [55, 45, 10, false],
+      [45, 40, 5, true],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    expect(decision.changeable_inputs.map((c) => [c.id, c.base, c.range, c.step, c.presets])).toEqual([
+      ["overlap_a", 35, [0, 50], 1, [0, 20, 30, 35, 50]],
+      ["overlap_b", 10, [0, 45], 1, [0, 10, 20, 30, 45]],
+    ]);
+
+    const atDefault = rankPackages(35, 10);
+    expect(atDefault.evaluated.map((e) => e.uniqueReaders)).toEqual([75, 90, 80]);
+    expect(atDefault.evaluated.map((e) => [e.firstOnly, e.shared, e.secondOnly])).toEqual([
+      [25, 35, 15],
+      [45, 10, 35],
+      [40, 5, 35],
+    ]);
+    expect(atDefault.winners).toEqual([PKG_B]);
+    expect(rankPackages(35, 10, "rawTotal").winners).toEqual([PKG_A]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, channelsText, rawText, splitText, uniqueText] = tableBlock.rows[i]!;
+        const ev = atDefault.evaluated[i]!;
+        expect(optLabel).toBe(ev.label);
+        expect(channelsText).toBe(`${ev.ch1.label} ${ev.ch1.readers} + ${ev.ch2.label} ${ev.ch2.readers}`);
+        expect(rawText).toBe(`${ev.rawTotal} (+${ev.shared} double-counted)`);
+        expect(splitText).toBe(`${ev.firstOnly} / ${ev.shared} / ${ev.secondOnly}`);
+        expect(uniqueText).toBe(`${ev.uniqueReaders}`);
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(overlapCase.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(overlapCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe(PKG_B);
+      expect(atDefault.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("sweeps all 2,346 (X, Y) pairs, boundaries, two-way and three-way ties, and raw-total decoy", () => {
+    const snapshots: Array<[number, number, [number, number, number], string[]]> = [
+      [0, 0, [110, 100, 80], [PKG_A]],
+      [0, 45, [110, 55, 80], [PKG_A]],
+      [50, 0, [60, 100, 80], [PKG_B]],
+      [50, 45, [60, 55, 80], [PKG_C]],
+      [35, 10, [75, 90, 80], [PKG_B]],
+      [19, 10, [91, 90, 80], [PKG_A]],
+      [20, 10, [90, 90, 80], [PKG_A, PKG_B]],
+      [21, 10, [89, 90, 80], [PKG_B]],
+      [35, 19, [75, 81, 80], [PKG_B]],
+      [35, 20, [75, 80, 80], [PKG_B, PKG_C]],
+      [35, 21, [75, 79, 80], [PKG_C]],
+      [29, 30, [81, 70, 80], [PKG_A]],
+      [30, 30, [80, 70, 80], [PKG_A, PKG_C]],
+      [31, 30, [79, 70, 80], [PKG_C]],
+      [30, 20, [80, 80, 80], [PKG_A, PKG_B, PKG_C]],
+      [29, 20, [81, 80, 80], [PKG_A]],
+      [30, 19, [80, 81, 80], [PKG_B]],
+      [31, 21, [79, 79, 80], [PKG_C]],
+      [29, 19, [81, 81, 80], [PKG_A, PKG_B]],
+      [30, 21, [80, 79, 80], [PKG_A, PKG_C]],
+      [31, 20, [79, 80, 80], [PKG_B, PKG_C]],
+    ];
+
+    for (const [x, y, expectedUnique, expectedWinners] of snapshots) {
+      const res = rankPackages(x, y);
+      expect(res.evaluated.map((e) => e.uniqueReaders)).toEqual(expectedUnique);
+      expect(res.winners).toEqual(expectedWinners);
+    }
+
+    const counts: Record<string, number> = {
+      [PKG_A]: 0,
+      [PKG_B]: 0,
+      [PKG_C]: 0,
+      [`${PKG_A}|${PKG_B}`]: 0,
+      [`${PKG_A}|${PKG_C}`]: 0,
+      [`${PKG_B}|${PKG_C}`]: 0,
+      [`${PKG_A}|${PKG_B}|${PKG_C}`]: 0,
+    };
+    let totalPairs = 0;
+    let rawMatches = 0;
+    let rawStrictlyWrong = 0;
+    let rawIncompleteTies = 0;
+    let packageAStrictlyLast = 0;
+
+    for (let x = 0; x <= 50; x++) {
+      for (let y = 0; y <= 45; y++) {
+        totalPairs++;
+        const res = rankPackages(x, y);
+        const decoy = rankPackages(x, y, "rawTotal");
+
+        for (const ev of res.evaluated) {
+          expect(ev.shared).toBeGreaterThanOrEqual(0);
+          expect(ev.shared).toBeLessThanOrEqual(Math.min(ev.ch1.readers, ev.ch2.readers));
+          expect(ev.firstOnly).toBeGreaterThanOrEqual(0);
+          expect(ev.secondOnly).toBeGreaterThanOrEqual(0);
+          expect(ev.firstOnly + ev.shared).toBe(ev.ch1.readers);
+          expect(ev.secondOnly + ev.shared).toBe(ev.ch2.readers);
+          expect(ev.uniqueReaders).toBe(ev.rawTotal - ev.shared);
+        }
+
+        const [evA, evB, evC] = res.evaluated;
+        expect(evA!.uniqueReaders).toBe(110 - x);
+        expect(evB!.uniqueReaders).toBe(100 - y);
+        expect([evC!.firstOnly, evC!.shared, evC!.secondOnly, evC!.uniqueReaders]).toEqual([40, 5, 35, 80]);
+
+        const expected =
+          x === 30 && y === 20
+            ? [PKG_A, PKG_B, PKG_C]
+            : x === y + 10 && y <= 19
+              ? [PKG_A, PKG_B]
+              : x === 30 && y >= 21
+                ? [PKG_A, PKG_C]
+                : y === 20 && x >= 31
+                  ? [PKG_B, PKG_C]
+                  : x <= 29 && x < y + 10
+                    ? [PKG_A]
+                    : y <= 19 && x > y + 10
+                      ? [PKG_B]
+                      : [PKG_C];
+        expect(res.winners).toEqual(expected);
+
+        const winnerKey = res.winners.join("|");
+        counts[winnerKey] = (counts[winnerKey] ?? 0) + 1;
+
+        if (evA!.uniqueReaders < evB!.uniqueReaders && evA!.uniqueReaders < evC!.uniqueReaders) {
+          packageAStrictlyLast++;
+        }
+
+        expect(decoy.winners).toEqual([PKG_A]);
+        expect(decoy.ordered.map((e) => e.label)).toEqual([PKG_A, PKG_B, PKG_C]);
+        if (winnerKey === PKG_A) {
+          rawMatches++;
+        } else if (res.winners.includes(PKG_A)) {
+          rawIncompleteTies++;
+        } else {
+          rawStrictlyWrong++;
+        }
+      }
+    }
+
+    expect(totalPairs).toBe(2346);
+    expect(counts).toEqual({
+      [PKG_A]: 1170,
+      [PKG_B]: 610,
+      [PKG_C]: 500,
+      [`${PKG_A}|${PKG_B}`]: 20,
+      [`${PKG_A}|${PKG_C}`]: 25,
+      [`${PKG_B}|${PKG_C}`]: 20,
+      [`${PKG_A}|${PKG_B}|${PKG_C}`]: 1,
+    });
+    expect(rawMatches).toBe(1170);
+    expect(rawStrictlyWrong).toBe(1130);
+    expect(rawIncompleteTies).toBe(46);
+    expect(rawStrictlyWrong + rawIncompleteTies).toBe(1176);
+    expect(packageAStrictlyLast).toBe(610);
+
+    // At default (35, 10), counting shared readers once puts raw-total leader Package A last.
+    expect(rankPackages(35, 10).ordered.map((e) => e.label)).toEqual([PKG_B, PKG_C, PKG_A]);
+    expect(rankPackages(35, 10, "rawTotal").ordered.map((e) => e.label)).toEqual([PKG_A, PKG_B, PKG_C]);
+
+    const allTasksText = overlapCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = overlapCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+    for (const token of [
+      "75",
+      "90",
+      "80",
+      "110",
+      "30",
+      "20",
+      "first-only",
+      "shared",
+      "second-only",
+      "overlap picture",
+      "three-way tie",
+      "two-way",
+      "no tie breaker",
+      "baseline",
+      "active",
+      "preserving",
+      "Pick",
+      "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
     }
   });
 });
