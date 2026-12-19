@@ -549,9 +549,42 @@ function resolveCopy(overrides) {
   return { ...DEFAULT_COPY, ...(overrides || {}) };
 }
 
+const mountedRoots = new WeakSet();
+const OUTSIDE_INTERACTIVE_SELECTOR = "button, a, summary, [role='tab'], [role='menuitem'], [role='option']";
+
 function isEditableTarget(el) {
   if (!el || !(el instanceof Element)) return false;
   return Boolean(el.closest("input, textarea, select, [contenteditable='true']"));
+}
+
+function isInteractiveTarget(el) {
+  if (!el || !(el instanceof Element)) return false;
+  return Boolean(el.closest(OUTSIDE_INTERACTIVE_SELECTOR));
+}
+
+function findOwningPickerRoot(ev, path) {
+  if (Array.isArray(path) && path.length > 0) {
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i];
+      if (node instanceof Element && mountedRoots.has(node)) return node;
+    }
+    return null;
+  }
+  for (let node = ev.target instanceof Element ? ev.target : null; node; node = node.parentElement) {
+    if (mountedRoots.has(node)) return node;
+  }
+  return null;
+}
+
+function pathMatches(ev, path, predicate) {
+  if (Array.isArray(path)) {
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i];
+      if (node instanceof Element && predicate(node)) return true;
+    }
+  }
+  const rawTarget = ev.target instanceof Element ? ev.target : null;
+  return Boolean(rawTarget && predicate(rawTarget));
 }
 
 export function mountAnswerPick(host, options = {}) {
@@ -586,6 +619,7 @@ export function mountAnswerPick(host, options = {}) {
   const root = document.createElement("section");
   root.className = "cc-ap";
   root.dataset.ccAnswerPick = "1";
+  mountedRoots.add(root);
 
   const noticeSlot = document.createElement("div");
   const statusSlot = document.createElement("div");
@@ -1143,7 +1177,7 @@ export function mountAnswerPick(host, options = {}) {
     apply({ type: "filter", query: filterInput.value });
   }
 
-  function resolveKeyTarget(ev, path) {
+  function resolveLocalTarget(ev, path) {
     const rawTarget = ev.target instanceof Element ? ev.target : null;
     if (rawTarget && root.contains(rawTarget)) return rawTarget;
     if (Array.isArray(path)) {
@@ -1154,46 +1188,22 @@ export function mountAnswerPick(host, options = {}) {
           if (node instanceof Element && root.contains(node)) return node;
         }
       }
-      for (let i = 0; i < path.length; i++) {
-        const node = path[i];
-        if (node instanceof Element) return node;
-      }
     }
-    return rawTarget;
-  }
-
-  function hasOtherPickerInPath(path, target, inOwnRoot) {
-    if (Array.isArray(path)) {
-      for (let i = 0; i < path.length; i++) {
-        const node = path[i];
-        if (node instanceof Element && node.getAttribute("data-cc-answer-pick") === "1" && node !== root) {
-          return true;
-        }
-      }
-    }
-    if (target && !inOwnRoot) {
-      const pickerRoot = target.closest("[data-cc-answer-pick]");
-      if (pickerRoot && pickerRoot !== root) return true;
-    }
-    return false;
+    return null;
   }
 
   function handleKeydown(ev) {
     if (ev.isComposing) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
-    const target = resolveKeyTarget(ev, path);
-    const inOwnRoot = Boolean(target && root.contains(target));
-    const inInput = isEditableTarget(target);
-    if (inInput && target !== filterInput) return;
-    if (hasOtherPickerInPath(path, target, inOwnRoot)) return;
-    const outsideInteractive =
-      Boolean(target) &&
-      !inOwnRoot &&
-      Boolean(target.closest("button, a, summary, [role='tab'], [role='menuitem'], [role='option']"));
-
-    if (outsideInteractive && !/^[0-9]$/.test(ev.key)) {
-      return;
+    const owningRoot = findOwningPickerRoot(ev, path);
+    if (owningRoot && owningRoot !== root) return;
+    const localTarget = resolveLocalTarget(ev, path);
+    const inOwnRoot = Boolean(localTarget);
+    if (!inOwnRoot) {
+      if (pathMatches(ev, path, isEditableTarget)) return;
+      if (pathMatches(ev, path, isInteractiveTarget) && !/^[0-9]$/.test(ev.key)) return;
     }
+    const inInput = inOwnRoot && isEditableTarget(localTarget);
 
     if (!inInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "/" && shouldShowFilter()) {
       ev.preventDefault();
@@ -1202,13 +1212,13 @@ export function mountAnswerPick(host, options = {}) {
       return;
     }
 
-    const targetOption = target && bodySlot.contains(target) ? target.closest("[data-ap-choice-id]") : null;
+    const targetOption = localTarget && bodySlot.contains(localTarget) ? localTarget.closest("[data-ap-choice-id]") : null;
     const optionEl = targetOption instanceof HTMLElement && bodySlot.contains(targetOption) ? targetOption : null;
     let source = "host";
     if (inOwnRoot) {
-      if (target.closest("[data-ap-commit]")) source = "pick-button";
+      if (localTarget.closest("[data-ap-commit]")) source = "pick-button";
       else if (optionEl) source = "option";
-      else if (target.closest("button, a, summary, [role='tab']")) source = "other-control";
+      else if (localTarget.closest("button, a, summary, [role='tab']")) source = "other-control";
     }
 
     // Native button activation already fires click on Enter/Space; avoid double-handling
@@ -1237,7 +1247,7 @@ export function mountAnswerPick(host, options = {}) {
 
     if (!isHandledKey) return;
 
-    if (inInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "Enter" && target === filterInput) {
+    if (inInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "Enter" && localTarget === filterInput) {
       ev.preventDefault();
       const visible = getVisibleChoices(state, filterFn);
       if (visible.length > 0) {
@@ -1379,6 +1389,7 @@ export function mountAnswerPick(host, options = {}) {
     },
     destroy() {
       renderSeq += 1;
+      mountedRoots.delete(root);
       root.removeEventListener("click", handleClick);
       filterInput.removeEventListener("input", handleFilterInput);
       if (shortcutTarget && typeof shortcutTarget.removeEventListener === "function") {
