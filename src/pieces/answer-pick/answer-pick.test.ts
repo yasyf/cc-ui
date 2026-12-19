@@ -564,6 +564,224 @@ document.documentElement.dataset.ready = "1";
   );
 
   test(
+    "reentrant handle.setChoices during copy.ignoredDigitText shows current labels without restoring stale focus or committing a replacement",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const baseChoices: PickChoice[] = [
+        { id: "slot-1", label: "North route 01" },
+        { id: "slot-2", label: "North route 02" },
+        { id: "slot-3", label: "North route 03" },
+        { id: "slot-4", label: "North route 04" },
+        { id: "slot-5", label: "Midday courier 05" },
+        { id: "slot-6", label: "South route 06" },
+        { id: "slot-7", label: "South route 07" },
+        { id: "slot-8", label: "South route 08" },
+        { id: "slot-9", label: "South route 09" },
+        { id: "slot-10", label: "Evening freight 10" },
+        { id: "slot-11", label: "Evening freight 11" },
+      ];
+      const removedChoices: PickChoice[] = baseChoices.filter((c) => c.id !== "slot-5");
+      const relabeledChoices: PickChoice[] = baseChoices.map((c) =>
+        c.id === "slot-5" ? { ...c, label: "Overnight rail 05" } : c,
+      );
+
+      const buildFixtureHtml = (initial: PickChoice[], updated: PickChoice[]) => {
+        const initialJson = JSON.stringify(initial).replace(/</g, "\\u003c");
+        const updatedJson = JSON.stringify(updated).replace(/</g, "\\u003c");
+        return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
+</head><body><main id="host"></main><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const initialChoices = ${initialJson};
+const updatedChoices = ${updatedJson};
+const host = document.getElementById("host");
+const picks = [];
+const pickEvents = [];
+host.addEventListener("cc-pick", (ev) => {
+  pickEvents.push(ev.detail);
+});
+let updatedOnce = false;
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: initialChoices,
+  commitOnOptionEnter: true,
+  shortcutTarget: document,
+  copy: {
+    ignoredDigitText(digits, choiceCount) {
+      if (!updatedOnce && handle) {
+        updatedOnce = true;
+        handle.setChoices(updatedChoices);
+      }
+      return "Ignored " + digits.join("") + " with " + choiceCount + " choices.";
+    },
+  },
+  onPick(choice) {
+    picks.push(choice);
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apReentrant = { picks, pickEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+      };
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-reentrant-remove": buildFixtureHtml(baseChoices, removedChoices),
+        "/__test-reentrant-relabel": buildFixtureHtml(baseChoices, relabeledChoices),
+      });
+
+      type ReentrantSnapshot = {
+        visibleOptions: Array<{ id: string; label: string }>;
+        activeFocus: {
+          isBody: boolean;
+          role: string | null;
+          choiceId: string | null;
+          choiceLabel: string | null;
+        };
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        noticeCount: number;
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        recordState: {
+          status: string;
+          id: string | null;
+          label: string | null;
+        };
+      };
+
+      const cases: Array<{ name: string; route: string; expected: Array<{ id: string; label: string }> }> = [
+        {
+          name: "focused-removal",
+          route: "/__test-reentrant-remove",
+          expected: removedChoices.map(({ id, label }) => ({ id, label })),
+        },
+        {
+          name: "same-id-relabel",
+          route: "/__test-reentrant-relabel",
+          expected: relabeledChoices.map(({ id, label }) => ({ id, label })),
+        },
+      ];
+
+      try {
+        const results: Array<{
+          name: string;
+          expected: Array<{ id: string; label: string }>;
+          beforeDigit: ReentrantSnapshot;
+          afterDigit: ReentrantSnapshot;
+          afterEscape: ReentrantSnapshot;
+          afterEnter: ReentrantSnapshot;
+          errors: string[];
+        }> = [];
+
+        for (const item of cases) {
+          const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+
+          try {
+            await page.goto(`${server.baseUrl}${item.route}`, { waitUntil: "load" });
+            await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+
+            const readSnapshot = (): Promise<ReentrantSnapshot> =>
+              page.evaluate(() => {
+                const active = document.activeElement;
+                const fix = (
+                  window as unknown as {
+                    __apReentrant: {
+                      picks: Array<{ id: string; label: string }>;
+                      pickEvents: Array<{ id: string; label: string }>;
+                      handle: { getState: () => { recordState: { status: string; id?: string; label?: string } } };
+                    };
+                  }
+                ).__apReentrant;
+                const visibleOptions = Array.from(document.querySelectorAll<HTMLElement>("[data-ap-choice-id]"), (el) => ({
+                  id: el.dataset.apChoiceId ?? "",
+                  label: el.querySelector(".cc-ap-opt-label")?.textContent ?? "",
+                }));
+                const rs = fix.handle.getState().recordState;
+                return {
+                  visibleOptions,
+                  activeFocus: {
+                    isBody: active === document.body,
+                    role: active?.getAttribute("role") ?? null,
+                    choiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
+                    choiceLabel:
+                      active instanceof HTMLElement
+                        ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
+                        : null,
+                  },
+                  commitTargetId: document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetId ?? null,
+                  commitTargetLabel:
+                    document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetLabel ?? null,
+                  noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
+                  picks: fix.picks.slice(),
+                  pickEvents: fix.pickEvents.slice(),
+                  recordState: {
+                    status: rs.status,
+                    id: rs.id ?? null,
+                    label: rs.label ?? null,
+                  },
+                };
+              });
+
+            await page.click('[data-ap-choice-id="slot-5"]');
+            const beforeDigit = await readSnapshot();
+            await page.keyboard.press("1");
+            const afterDigit = await readSnapshot();
+            await page.keyboard.press("Escape");
+            const afterEscape = await readSnapshot();
+            await page.keyboard.press("Enter");
+            const afterEnter = await readSnapshot();
+
+            results.push({
+              name: item.name,
+              expected: item.expected,
+              beforeDigit,
+              afterDigit,
+              afterEscape,
+              afterEnter,
+              errors,
+            });
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const result of results) {
+          console.log("[answer-pick reentrant]", JSON.stringify(result));
+        }
+
+        for (const result of results) {
+          expect(result.errors).toEqual([]);
+          expect(result.beforeDigit.activeFocus.choiceId).toBe("slot-5");
+          expect(result.afterDigit.visibleOptions).toEqual(result.expected);
+          expect(result.afterDigit.activeFocus.isBody).toBe(true);
+          expect(result.afterDigit.activeFocus.choiceId).toBeNull();
+          expect(result.afterEscape.visibleOptions).toEqual(result.expected);
+          expect(result.afterEscape.activeFocus.isBody).toBe(true);
+          expect(result.afterEscape.activeFocus.choiceId).toBeNull();
+          expect(result.afterEnter.visibleOptions).toEqual(result.expected);
+          expect(result.afterEnter.activeFocus.isBody).toBe(true);
+          expect(result.afterEnter.activeFocus.choiceId).toBeNull();
+          expect(result.afterEnter.picks).toEqual([]);
+          expect(result.afterEnter.pickEvents).toEqual([]);
+          expect(result.afterEnter.recordState.status).toBe("idle");
+        }
+      } finally {
+        server.stop();
+      }
+    },
+    30_000,
+  );
+
+  test(
     "gallery renders all three decisions cleanly without overflow at 390x844, 1024x768, and 1440x900 with key and touch interactions",
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
