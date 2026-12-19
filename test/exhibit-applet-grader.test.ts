@@ -121,7 +121,11 @@ function buildOptionDownsides(decision: EvalExhibitAuthorDecision): Record<strin
   };
 }
 
-function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: AppletVariant): string {
+function buildExhibitAppletHtml(
+  decision: EvalExhibitAuthorDecision,
+  variant: AppletVariant,
+  { omitScenariosTieNote = false }: { omitScenariosTieNote?: boolean } = {},
+): string {
   const ev = decision.evidence;
   const options = ev.options;
   if (options.length !== 3) throw new Error("eval-exhibit-links author data must contain 3 options");
@@ -129,6 +133,13 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
   const optionsByCost = [...options].sort((a, b) => a.yearly_cost_usd - b.yearly_cost_usd);
   const lowestCost = optionsByCost[0]!.yearly_cost_usd;
   const costPairs = optionsByCost.map((o) => `${o.label} ${formatUsd(o.yearly_cost_usd)}/yr`).join(", ");
+  const s1 = ev.planned_scenarios[0];
+  if (!s1) throw new Error("eval-exhibit-links author data must contain planned scenarios");
+  const s1Row = decision.card.table.rows.find((r) => r[0]?.startsWith(`${s1.id} `));
+  const s1Reach = s1Row?.[3] ?? `${ev.museum.total_exhibits} of ${ev.museum.total_exhibits}`;
+  const cheapestOption = optionsByCost[0]!;
+  const tieCostComparison = optionsByCost.map((o) => `${o.label} ${formatUsd(o.yearly_cost_usd)}/yr`).join(" vs. ");
+  const scenariosTieNote = `Why ${cheapestOption.label} is Best in ${s1.id}: all three layouts tie at ${s1Reach} lit, so the cheaper annual cost wins (${tieCostComparison}).`;
   const wingsSummary = ev.museum.wings.map((w) => `${w.name} ${w.ids}`).join(", ");
   const stakesText = `${ev.museum.total_exhibits} exhibits across three wings (${wingsSummary}); yearly cost: ${costPairs}. ${decision.card.text}`;
   const downsides = buildOptionDownsides(decision);
@@ -287,7 +298,7 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
         <thead role="rowgroup"><tr role="row"><th role="columnheader">Scenario</th><th role="columnheader">Traffic</th><th role="columnheader">Down</th><th role="columnheader">Central</th><th role="columnheader">Direct</th><th role="columnheader">Relays</th><th role="columnheader">Best</th></tr></thead>
         <tbody id="planned-rows" role="rowgroup"></tbody>
       </table>
-    </div>
+    </div>${omitScenariosTieNote ? "" : `\n    <p id="scenarios-tie-note" class="rule-note">${escapeHtml(scenariosTieNote)}</p>`}
     <div class="table-wrap">
       <table class="summary-table" aria-label="Planned scenario summary">
         <thead><tr><th>Option</th><th>Cost</th><th>Worst</th><th>Total</th></tr></thead>
@@ -2262,6 +2273,228 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
       }
     },
     180_000,
+  );
+});
+
+interface ScenariosTieNoteExpectation {
+  s1Id: string;
+  totalExhibits: number;
+  s1Reach: string;
+  cheapestLabel: string;
+  namedCosts: readonly string[];
+}
+
+interface ScenariosTieNoteReport {
+  passed: boolean;
+  reasons: string[];
+  hasHorizontalOverflow: boolean;
+  s1Counts: string[];
+  s1BestLabel: string;
+  noteVisible: boolean;
+  besideTable: boolean;
+  insidePanel: boolean;
+  fontPx: number;
+  noteText: string;
+}
+
+async function checkScenariosTieNote(
+  page: Page,
+  expected: ScenariosTieNoteExpectation,
+): Promise<ScenariosTieNoteReport> {
+  const raw = await page.evaluate((s1Id) => {
+    const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const hasHorizontalOverflow =
+      document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+
+    const scenariosTable = document.querySelector<HTMLTableElement>(
+      'table.scenarios-table[aria-label="Planned scenarios"]',
+    );
+    const summaryTable = document.querySelector<HTMLTableElement>(
+      'table.summary-table[aria-label="Planned scenario summary"]',
+    );
+    const panel = scenariosTable?.closest(".panel") ?? null;
+    const scenariosWrap = scenariosTable?.closest(".table-wrap") ?? null;
+    const summaryWrap = summaryTable?.closest(".table-wrap") ?? null;
+
+    const s1Row = Array.from(scenariosTable?.querySelectorAll("tbody tr") ?? []).find((tr) =>
+      clean(tr.querySelector('td[data-col="scenario"]')?.textContent).startsWith(`${s1Id} `),
+    );
+    const s1Counts = ["central", "direct", "relays"].map((col) =>
+      clean(s1Row?.querySelector(`td[data-col="${col}"]`)?.textContent),
+    );
+    const s1BestLabel = clean(s1Row?.querySelector('td[data-col="best"]')?.textContent);
+
+    const candidate = scenariosWrap?.nextElementSibling ?? null;
+    const isNoteEl = Boolean(candidate && candidate !== summaryWrap && !candidate.querySelector("table"));
+    const st = isNoteEl && candidate ? getComputedStyle(candidate) : null;
+    const rect = isNoteEl && candidate ? candidate.getBoundingClientRect() : null;
+    const noteVisible = Boolean(
+      isNoteEl &&
+        st &&
+        rect &&
+        st.display !== "none" &&
+        st.visibility !== "hidden" &&
+        Number(st.opacity) > 0 &&
+        rect.width > 0 &&
+        rect.height > 0,
+    );
+    const fontPx = st ? Math.round((parseFloat(st.fontSize) || 0) * 10) / 10 : 0;
+
+    const tRect = scenariosTable?.getBoundingClientRect() ?? null;
+    const sRect = summaryTable?.getBoundingClientRect() ?? null;
+    const pRect = panel?.getBoundingClientRect() ?? null;
+    const pStyle = panel ? getComputedStyle(panel) : null;
+    const pInnerLeft = pRect && pStyle ? pRect.left + (parseFloat(pStyle.borderLeftWidth) || 0) : Infinity;
+    const pInnerRight = pRect && pStyle ? pRect.right - (parseFloat(pStyle.borderRightWidth) || 0) : -Infinity;
+
+    const besideTable = Boolean(
+      noteVisible &&
+        rect &&
+        tRect &&
+        sRect &&
+        rect.top >= tRect.bottom - 1 &&
+        rect.top - tRect.bottom <= 32 &&
+        rect.bottom <= sRect.top + 1,
+    );
+    const insidePanel = Boolean(
+      noteVisible &&
+        rect &&
+        pRect &&
+        rect.left >= pInnerLeft - 0.5 &&
+        rect.right <= pInnerRight + 0.5 &&
+        rect.right <= window.innerWidth + 1,
+    );
+    const noteText =
+      noteVisible && candidate
+        ? clean(candidate instanceof HTMLElement ? candidate.innerText : candidate.textContent)
+        : "";
+
+    return {
+      hasHorizontalOverflow,
+      s1Counts,
+      s1BestLabel,
+      noteVisible,
+      besideTable,
+      insidePanel,
+      fontPx,
+      noteText,
+    };
+  }, expected.s1Id);
+
+  const reasons: string[] = [];
+  if (raw.hasHorizontalOverflow) reasons.push("layout:horizontal-overflow");
+  if (raw.s1Counts.length !== 3 || raw.s1Counts.some((c) => c !== expected.s1Reach)) {
+    reasons.push("scenarios:s1-counts-mismatch");
+  }
+  if (raw.s1BestLabel !== expected.cheapestLabel) {
+    reasons.push("scenarios:s1-best-label-mismatch");
+  }
+  if (!raw.noteVisible) {
+    reasons.push("scenarios:missing-tie-note");
+  } else {
+    if (!raw.besideTable) reasons.push("scenarios:tie-note-not-beside-table");
+    if (!raw.insidePanel) reasons.push("scenarios:tie-note-overflow");
+    if (raw.fontPx < 12) reasons.push(`scenarios:tie-note-font-too-small:${raw.fontPx}`);
+    const mentionsS1 = new RegExp(`\\b${escapeRegExp(expected.s1Id)}\\b`).test(raw.noteText);
+    const labelPat = escapeRegExp(expected.cheapestLabel);
+    const mentionsBest = new RegExp(
+      `\\b${labelPat}\\b[\\s\\S]*\\bBest\\b|\\bBest\\b[\\s\\S]*\\b${labelPat}\\b`,
+      "i",
+    ).test(raw.noteText);
+    const mentionsTie24 =
+      /\btie[sd]?\b/i.test(raw.noteText) &&
+      new RegExp(`\\b${expected.totalExhibits}\\s*(?:of|\\/)\\s*${expected.totalExhibits}\\b`, "i").test(raw.noteText);
+    const mentionsCheaperCost =
+      /\b(?:cheaper|cheapest|lower|lowest)\s+(?:annual|yearly)\s+cost\b/i.test(raw.noteText);
+    const mentionsAllNamedCosts = expected.namedCosts.every((pair) => raw.noteText.includes(pair));
+    if (!mentionsS1 || !mentionsBest || !mentionsTie24 || !mentionsCheaperCost || !mentionsAllNamedCosts) {
+      reasons.push("scenarios:tie-note-content-incomplete");
+    }
+  }
+
+  return { passed: reasons.length === 0, reasons, ...raw };
+}
+
+describe("eval-exhibit-links planned scenarios S1 tie note", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 20_000);
+
+  test(
+    "explains S1 Central dispatcher tie beside the planned scenarios table at 390 and 1280 and rejects its absence",
+    async () => {
+      const authorDecision = loadDecisionInput("eval-exhibit-links").decision as unknown as EvalExhibitAuthorDecision;
+      const optionsByCost = [...authorDecision.evidence.options].sort((a, b) => a.yearly_cost_usd - b.yearly_cost_usd);
+      const s1 = authorDecision.evidence.planned_scenarios[0];
+      if (!s1 || optionsByCost.length !== 3) {
+        throw new Error("eval-exhibit-links author data must contain S1 and 3 options");
+      }
+      const s1Row = authorDecision.card.table.rows.find((r) => r[0]?.startsWith(`${s1.id} `));
+      const expected: ScenariosTieNoteExpectation = {
+        s1Id: s1.id,
+        totalExhibits: authorDecision.evidence.museum.total_exhibits,
+        s1Reach:
+          s1Row?.[3] ??
+          `${authorDecision.evidence.museum.total_exhibits} of ${authorDecision.evidence.museum.total_exhibits}`,
+        cheapestLabel: optionsByCost[0]!.label,
+        namedCosts: optionsByCost.map((o) => `${o.label} ${formatUsd(o.yearly_cost_usd)}/yr`),
+      };
+
+      const workingHtml = buildExhibitAppletHtml(authorDecision, "working");
+      const missingNoteHtml = buildExhibitAppletHtml(authorDecision, "working", { omitScenariosTieNote: true });
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          if (path === "/working") return new Response(workingHtml, { headers: HTML_HEADERS });
+          if (path === "/missing-tie-note") return new Response(missingNoteHtml, { headers: HTML_HEADERS });
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        for (const vp of viewports) {
+          const runCheck = (path: "/working" | "/missing-tie-note") => {
+            const url = `${base}${path}`;
+            const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
+            return withReadyPage(browser, url, allowedUrls, vp, (page) => checkScenariosTieNote(page, expected));
+          };
+
+          const working = await runCheck("/working");
+          expect(working.passed).toBe(true);
+          expect(working.reasons).toEqual([]);
+          expect(working.hasHorizontalOverflow).toBe(false);
+          expect(working.s1Counts).toEqual([expected.s1Reach, expected.s1Reach, expected.s1Reach]);
+          expect(working.s1BestLabel).toBe(expected.cheapestLabel);
+          expect(working.noteVisible).toBe(true);
+          expect(working.besideTable).toBe(true);
+          expect(working.insidePanel).toBe(true);
+          expect(working.fontPx).toBeGreaterThanOrEqual(12);
+
+          const missingNote = await runCheck("/missing-tie-note");
+          expect(missingNote.passed).toBe(false);
+          expect(missingNote.reasons).toEqual(["scenarios:missing-tie-note"]);
+          expect(missingNote.hasHorizontalOverflow).toBe(false);
+          expect(missingNote.s1Counts).toEqual([expected.s1Reach, expected.s1Reach, expected.s1Reach]);
+          expect(missingNote.s1BestLabel).toBe(expected.cheapestLabel);
+          expect(missingNote.noteVisible).toBe(false);
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
   );
 });
 
