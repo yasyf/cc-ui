@@ -1193,8 +1193,12 @@ export function mountAnswerPick(host, options = {}) {
     return null;
   }
 
+  function handleShortcutKeydownCapture(ev) {
+    eventOrigins.delete(ev);
+  }
+
   function handleRootKeydown(ev) {
-    if (eventOrigins.has(ev)) return;
+    if (ev.isComposing || eventOrigins.has(ev)) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
     const localTarget = resolveLocalTarget(ev, path);
     if (localTarget) eventOrigins.set(ev, { root, target: localTarget });
@@ -1352,6 +1356,7 @@ export function mountAnswerPick(host, options = {}) {
   root.addEventListener("keydown", handleRootKeydown);
   filterInput.addEventListener("input", handleFilterInput);
   if (shortcutTarget && typeof shortcutTarget.addEventListener === "function") {
+    shortcutTarget.addEventListener("keydown", handleShortcutKeydownCapture, true);
     shortcutTarget.addEventListener("keydown", handleKeydown);
   }
 
@@ -1416,6 +1421,7 @@ export function mountAnswerPick(host, options = {}) {
       root.removeEventListener("keydown", handleRootKeydown);
       filterInput.removeEventListener("input", handleFilterInput);
       if (shortcutTarget && typeof shortcutTarget.removeEventListener === "function") {
+        shortcutTarget.removeEventListener("keydown", handleShortcutKeydownCapture, true);
         shortcutTarget.removeEventListener("keydown", handleKeydown);
       }
       root.remove();
