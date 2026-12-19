@@ -19,12 +19,20 @@ export interface RolloutScheduleCheck {
   rows: readonly ScheduleOptionExpectation[];
 }
 
+export interface RolloutPauseCaptionExpectation {
+  forbiddenPlotPattern: RegExp;
+  captionDatePattern: RegExp;
+  captionSwitchMarkerPatterns: readonly RegExp[];
+  captionDetailPatterns: readonly RegExp[];
+}
+
 export interface RolloutOptionExpectation {
   label: string;
   stagePatterns: readonly RegExp[];
   exposurePatterns: readonly RegExp[];
   rollbackPatterns: readonly RegExp[];
   downsidePatterns: readonly RegExp[];
+  pauseCaption?: RolloutPauseCaptionExpectation;
 }
 
 export interface RolloutSwitchConditionExpectation {
@@ -119,6 +127,8 @@ export interface RolloutGradeReport {
     commonScaleAligned: boolean;
     minLabelPx: number | null;
     markerCrossedLabelCount: number;
+    plotPauseLabelCount: number;
+    pauseCaptionOk: boolean;
     passed: boolean;
   };
   schedule: { steps: ScheduleStepResult[]; passed: boolean };
@@ -306,6 +316,7 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
   fitsViewport: boolean;
   signature: string | null;
   labelCount: number;
+  visibleLabels: string[];
   visibleLabelText: string;
   minLabelPx: number | null;
   clippedLabelCount: number;
@@ -321,6 +332,7 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
       fitsViewport: false,
       signature: null,
       labelCount: 0,
+      visibleLabels: [],
       visibleLabelText: "",
       minLabelPx: null,
       clippedLabelCount: 0,
@@ -531,6 +543,7 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
     return {
       signature: signature || null,
       labelCount: labelParts.length,
+      visibleLabels: labelParts,
       visibleLabelText: labelParts.join(" "),
       minLabelPx: minFont === Infinity ? null : Math.round(minFont * 10) / 10,
       clippedLabelCount,
@@ -542,6 +555,50 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
   });
 
   return { visible, fitsViewport, ...metrics };
+}
+
+async function readCalendarCaptionEvidence(group: Locator): Promise<{
+  visible: boolean;
+  text: string;
+  belowSvg: boolean;
+  insideGroup: boolean;
+  fitsViewport: boolean;
+  fontPx: number;
+}> {
+  return group.evaluate((el) => {
+    const clean = (value: string | null | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+    const visibleRect = (node: Element | null): DOMRect | null => {
+      if (!node) return null;
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return null;
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 ? rect : null;
+    };
+
+    const svg = el.querySelector("svg");
+    const svgRect = visibleRect(svg);
+    const groupRect = el.getBoundingClientRect();
+    const viewportWidth = document.documentElement.clientWidth;
+
+    const caption = el.querySelector("figcaption");
+    const captionRect = visibleRect(caption);
+    const fontPx = caption ? parseFloat(getComputedStyle(caption).fontSize) || 0 : 0;
+
+    return {
+      visible: Boolean(captionRect),
+      text: clean(caption?.innerText ?? ""),
+      belowSvg: Boolean(svgRect && captionRect && captionRect.top >= svgRect.bottom - 1),
+      insideGroup: Boolean(
+        captionRect &&
+          captionRect.left >= groupRect.left - 1 &&
+          captionRect.right <= groupRect.right + 1 &&
+          captionRect.top >= groupRect.top - 1 &&
+          captionRect.bottom <= groupRect.bottom + 1,
+      ),
+      fitsViewport: Boolean(captionRect && captionRect.left >= -1 && captionRect.right <= viewportWidth + 1),
+      fontPx,
+    };
+  });
 }
 
 async function setFixSpeed(page: Page, speed: FixSpeed, useTouch: boolean): Promise<boolean> {
@@ -733,11 +790,14 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
     const deadlineXs: number[] = [];
     let minLabelPx = Infinity;
     let markerCrossedLabelCount = 0;
+    let plotPauseLabelCount = 0;
+    let pauseCaptionOk = true;
 
     for (const optSpec of grading.calendarChecks.options) {
       const group = page.getByRole("group", { name: optSpec.label, exact: true });
       if ((await group.count()) !== 1 || !(await group.isVisible())) {
         reasons.push(`option:missing-group:${optSpec.label}`);
+        if (optSpec.pauseCaption) pauseCaptionOk = false;
         allOptionsOk = false;
         continue;
       }
@@ -757,6 +817,64 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
       markerCrossedLabelCount += pic.markerCrossedLabelCount;
       if (pic.markerCrossedLabelCount > 0) {
         reasons.push(`option:marker-crosses-label:${optSpec.label}:${pic.markerCrossedLabelCount}`);
+      }
+
+      let optionPauseOk = true;
+      const pauseSpec = optSpec.pauseCaption;
+      if (pauseSpec) {
+        const plotPauseLabels = pic.visibleLabels.filter((text) =>
+          pauseSpec.forbiddenPlotPattern.test(text),
+        );
+        plotPauseLabelCount += plotPauseLabels.length;
+        if (plotPauseLabels.length > 0) {
+          reasons.push(`option:pause-on-plot:${optSpec.label}:${plotPauseLabels.length}`);
+          optionPauseOk = false;
+        }
+
+        const caption = await readCalendarCaptionEvidence(group);
+        const captionPlacementOk =
+          caption.visible &&
+          caption.belowSvg &&
+          caption.insideGroup &&
+          caption.fitsViewport &&
+          caption.fontPx >= grading.calendarChecks.minPictureLabelPx;
+        const captionDetailOk =
+          caption.visible &&
+          pauseSpec.captionDetailPatterns.every((p) => p.test(caption.text));
+        const captionDateOk =
+          caption.visible && pauseSpec.captionDatePattern.test(caption.text);
+        const captionSegments = caption.text
+          .split(/(?<=[.!?;])\s+/)
+          .map(normalizeSpace)
+          .filter(Boolean);
+        const captionSwitchMarkerOk =
+          caption.visible &&
+          pauseSpec.captionSwitchMarkerPatterns.length > 0 &&
+          captionSegments.some((seg) =>
+            pauseSpec.captionSwitchMarkerPatterns.every((p) => p.test(seg)),
+          );
+
+        if (!captionPlacementOk) {
+          reasons.push(`option:missing-pause-caption:${optSpec.label}`);
+          pauseCaptionOk = false;
+          optionPauseOk = false;
+        } else {
+          if (!captionDetailOk) {
+            reasons.push(`option:missing-pause-caption-detail:${optSpec.label}`);
+            pauseCaptionOk = false;
+            optionPauseOk = false;
+          }
+          if (!captionDateOk) {
+            reasons.push(`option:pause-caption-date:${optSpec.label}`);
+            pauseCaptionOk = false;
+            optionPauseOk = false;
+          }
+          if (!captionSwitchMarkerOk) {
+            reasons.push(`option:pause-caption-switch-marker:${optSpec.label}`);
+            pauseCaptionOk = false;
+            optionPauseOk = false;
+          }
+        }
       }
 
       const hasFreezeLabel = grading.calendarChecks.freezePattern.test(pic.visibleLabelText);
@@ -786,6 +904,7 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
         pic.clippedLabelCount > 0 ||
         pic.overlappingLabelCount > 0 ||
         pic.markerCrossedLabelCount > 0 ||
+        !optionPauseOk ||
         !hasFreezeLabel ||
         !pic.freezeNorm ||
         !hasDeadlineLabel ||
@@ -1130,6 +1249,8 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
         commonScaleAligned,
         minLabelPx: minLabelPx === Infinity ? null : minLabelPx,
         markerCrossedLabelCount,
+        plotPauseLabelCount,
+        pauseCaptionOk,
         passed: calendarPassed,
       },
       schedule: { steps: scheduleSteps, passed: schedulePassed },
