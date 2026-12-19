@@ -358,11 +358,24 @@ export async function gradePickUndoChoices(
         const afterUndo = await readEventLog(page);
         const newUndos = afterUndo.undos.slice(beforeSelect.undos.length);
         const undoEventCount = newUndos.length;
-        if (undoEventCount !== 1) reasons.push(`undo-event-count:${label}:${undoEventCount}`);
+        const firstUndo = newUndos[0];
+        const expectedPickId =
+          newPicks.length === 1 &&
+          firstPick !== undefined &&
+          typeof firstPick.id === "string" &&
+          firstPick.id.length > 0
+            ? firstPick.id
+            : null;
         const undoIdentityOk =
-          !step.confirmationMatched ||
-          (newUndos[0]?.label === label && newUndos[0]?.id === firstPick?.id);
-        if (!undoIdentityOk) reasons.push(`undo-event-mismatch:${label}`);
+          undoEventCount === 1 &&
+          firstUndo !== undefined &&
+          (!step.confirmationMatched ||
+            (firstUndo.label === label &&
+              (expectedPickId !== null
+                ? firstUndo.id === expectedPickId
+                : typeof firstUndo.id === "string" && firstUndo.id.length > 0)));
+        if (undoEventCount !== 1) reasons.push(`undo-event-count:${label}:${undoEventCount}`);
+        else if (!undoIdentityOk) reasons.push(`undo-event-mismatch:${label}`);
 
         const undoCleared = (await page.getByRole("status").count()) === 0;
         if (!undoCleared) reasons.push(`undo-did-not-clear:${label}`);
