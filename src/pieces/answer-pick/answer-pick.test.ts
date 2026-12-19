@@ -4808,4 +4808,615 @@ document.documentElement.dataset.ready = "1";
     },
     45_000,
   );
+
+  test(
+    "filterable picker inside a closed shadow root compares document shortcuts against default local binding for filter digit, option Space, and opt-in option Enter at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [firstChoice, secondChoice] = FOUR_FERRY_CHOICES;
+      const allChoiceIds = FOUR_FERRY_CHOICES.map((c) => c.id);
+      const choicesJson = JSON.stringify(FOUR_FERRY_CHOICES).replace(/</g, "\\u003c");
+
+      type ClosedShadowBinding = "local" | "document";
+      type ClosedShadowCaseName = "filter-digit-2" | "option-space" | "option-enter";
+      type ClosedShadowKeyEvent = { key: string; defaultPrevented: boolean };
+      type ClosedShadowSnapshot = {
+        binding: ClosedShadowBinding;
+        closedRootHidden: boolean;
+        activeIsShadowHost: boolean;
+        isBody: boolean;
+        activeInOwnRoot: boolean;
+        activeRole: string | null;
+        activeChoiceId: string | null;
+        activeChoiceLabel: string | null;
+        activeAriaSelected: string | null;
+        activeIsFilter: boolean;
+        filterValue: string | null;
+        stateFilter: string;
+        visibleChoiceIds: string[];
+        countText: string | null;
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        windowY: number;
+        remainingScrollY: number;
+        noticeCount: number;
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        status: string;
+        recordedId: string | null;
+        recordedLabel: string | null;
+        keyEvents: ClosedShadowKeyEvent[];
+      };
+
+      const buildClosedShadowHtml = (binding: ClosedShadowBinding) => {
+        const shortcutLine = binding === "document" ? "\n  shortcutTarget: document," : "";
+        return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}.spacer{height:1800px}</style>
+</head><body><div id="shadow-host"></div><div class="spacer"></div><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const outerHost = document.getElementById("shadow-host");
+const closedRoot = outerHost.attachShadow({ mode: "closed" });
+const mountEl = document.createElement("div");
+closedRoot.append(mountEl);
+const picks = [];
+const pickEvents = [];
+const keyEvents = [];
+outerHost.addEventListener("cc-pick", (ev) => {
+  pickEvents.push({ id: ev.detail.id, label: ev.detail.label });
+});
+let handle = null;
+handle = mountAnswerPick(mountEl, {
+  choices: ${choicesJson},
+  filterable: true,
+  commitOnOptionEnter: true,${shortcutLine}
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.addEventListener("keydown", (ev) => {
+  keyEvents.push({ key: ev.key, defaultPrevented: ev.defaultPrevented });
+});
+window.__apClosedShadow = {
+  binding: ${JSON.stringify(binding)},
+  closedRoot,
+  picks,
+  pickEvents,
+  keyEvents,
+  handle,
+};
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+      };
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-closed-shadow-local": buildClosedShadowHtml("local"),
+        "/__test-closed-shadow-document": buildClosedShadowHtml("document"),
+      });
+
+      const variants: ReadonlyArray<{ name: string; binding: ClosedShadowBinding; route: string }> = [
+        { name: "closed-local-control", binding: "local", route: "/__test-closed-shadow-local" },
+        { name: "closed-document-binding", binding: "document", route: "/__test-closed-shadow-document" },
+      ];
+      const cases: readonly ClosedShadowCaseName[] = ["filter-digit-2", "option-space", "option-enter"];
+
+      try {
+        const results: Array<{
+          width: number;
+          variant: string;
+          binding: ClosedShadowBinding;
+          caseName: ClosedShadowCaseName;
+          before: ClosedShadowSnapshot;
+          after: ClosedShadowSnapshot;
+          errors: string[];
+        }> = [];
+
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            const readSnapshot = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<ClosedShadowSnapshot> =>
+              p.evaluate(() => {
+                const fix = (
+                  window as unknown as {
+                    __apClosedShadow: {
+                      binding: ClosedShadowBinding;
+                      closedRoot: ShadowRoot;
+                      picks: Array<{ id: string; label: string }>;
+                      pickEvents: Array<{ id: string; label: string }>;
+                      keyEvents: ClosedShadowKeyEvent[];
+                      handle: {
+                        getState: () => {
+                          filter: string;
+                          recordState: { status: string; id?: string; label?: string };
+                        };
+                      };
+                    };
+                  }
+                ).__apClosedShadow;
+                const shadowHost = document.getElementById("shadow-host");
+                const root = fix.closedRoot;
+                const pickerRoot = root.querySelector("[data-cc-answer-pick]");
+                const activeIsShadowHost = Boolean(shadowHost && document.activeElement === shadowHost);
+                const active = activeIsShadowHost ? root.activeElement : document.activeElement;
+                const isOption = active instanceof HTMLElement && active.getAttribute("role") === "option";
+                const isFilter = active instanceof HTMLInputElement && active.dataset.apFilter === "1";
+                const filterEl = root.querySelector<HTMLInputElement>("[data-ap-filter]");
+                const commitEl = root.querySelector<HTMLElement>("[data-ap-commit]");
+                const state = fix.handle.getState();
+                const rs = state.recordState;
+                const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                return {
+                  binding: fix.binding,
+                  closedRootHidden: Boolean(
+                    shadowHost && shadowHost.shadowRoot === null && root.mode === "closed" && root.host === shadowHost,
+                  ),
+                  activeIsShadowHost,
+                  isBody: active === document.body,
+                  activeInOwnRoot: Boolean(pickerRoot && active instanceof Node && pickerRoot.contains(active)),
+                  activeRole: active?.getAttribute("role") ?? null,
+                  activeChoiceId: isOption ? (active.dataset.apChoiceId ?? null) : null,
+                  activeChoiceLabel: isOption
+                    ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
+                    : null,
+                  activeAriaSelected: isOption ? (active.getAttribute("aria-selected") ?? null) : null,
+                  activeIsFilter: isFilter,
+                  filterValue: filterEl ? filterEl.value : null,
+                  stateFilter: state.filter,
+                  visibleChoiceIds: Array.from(
+                    root.querySelectorAll<HTMLElement>("[data-ap-choice-id]"),
+                    (el) => el.dataset.apChoiceId ?? "",
+                  ),
+                  countText: root.querySelector<HTMLElement>("[data-ap-count]")?.textContent ?? null,
+                  commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                  commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                  windowY: Math.round(window.scrollY),
+                  remainingScrollY: Math.round(maxScrollY - window.scrollY),
+                  noticeCount: root.querySelectorAll("[data-ap-digit-notice]").length,
+                  picks: fix.picks.slice(),
+                  pickEvents: fix.pickEvents.slice(),
+                  status: rs.status,
+                  recordedId: rs.id ?? null,
+                  recordedLabel: rs.label ?? null,
+                  keyEvents: fix.keyEvents.slice(),
+                };
+              });
+
+            for (const variant of variants) {
+              for (const caseName of cases) {
+                const page = await context.newPage();
+                const errors: string[] = [];
+                page.on("pageerror", (err) => errors.push(err.message));
+                page.on("console", (msg) => {
+                  if (msg.type() === "error") errors.push(msg.text());
+                });
+                try {
+                  await page.goto(`${server.baseUrl}${variant.route}`, { waitUntil: "load" });
+                  await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                  if (caseName === "filter-digit-2") {
+                    await page.evaluate(() => {
+                      const fix = (window as unknown as { __apClosedShadow: { closedRoot: ShadowRoot } }).__apClosedShadow;
+                      const input = fix.closedRoot.querySelector<HTMLInputElement>("[data-ap-filter]");
+                      if (!(input instanceof HTMLInputElement)) throw new Error("missing closed-root filter input");
+                      input.focus();
+                    });
+                  } else {
+                    await page.evaluate((choiceId) => {
+                      const fix = (window as unknown as { __apClosedShadow: { closedRoot: ShadowRoot } }).__apClosedShadow;
+                      const opt = fix.closedRoot.querySelector<HTMLElement>(`[data-ap-choice-id="${choiceId}"]`);
+                      if (!(opt instanceof HTMLElement)) throw new Error(`missing closed-root option ${choiceId}`);
+                      opt.click();
+                    }, secondChoice.id);
+                  }
+                  const before = await readSnapshot(page);
+                  if (caseName === "filter-digit-2") {
+                    await page.keyboard.type("2");
+                  } else if (caseName === "option-space") {
+                    await page.keyboard.press("Space");
+                    await page.evaluate(
+                      () =>
+                        new Promise<void>((resolveFrame) => {
+                          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolveFrame, 100)));
+                        }),
+                    );
+                  } else {
+                    await page.keyboard.press("Enter");
+                  }
+                  const after = await readSnapshot(page);
+                  results.push({
+                    width: vp.width,
+                    variant: variant.name,
+                    binding: variant.binding,
+                    caseName,
+                    before,
+                    after,
+                    errors,
+                  });
+                } finally {
+                  await page.close();
+                }
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const r of results) {
+          console.log(
+            "[answer-pick closed-shadow]",
+            JSON.stringify({
+              width: r.width,
+              variant: r.variant,
+              binding: r.binding,
+              caseName: r.caseName,
+              errors: r.errors,
+              closedRootHidden: r.before.closedRootHidden && r.after.closedRootHidden,
+              beforeFocus: {
+                activeIsShadowHost: r.before.activeIsShadowHost,
+                activeInOwnRoot: r.before.activeInOwnRoot,
+                activeIsFilter: r.before.activeIsFilter,
+                activeRole: r.before.activeRole,
+                activeChoiceId: r.before.activeChoiceId,
+              },
+              afterFocus: {
+                activeIsShadowHost: r.after.activeIsShadowHost,
+                activeInOwnRoot: r.after.activeInOwnRoot,
+                activeIsFilter: r.after.activeIsFilter,
+                activeRole: r.after.activeRole,
+                activeChoiceId: r.after.activeChoiceId,
+              },
+              keyEvents: r.after.keyEvents,
+              canScrollDown: r.before.remainingScrollY > 200,
+              scrollDelta: r.after.windowY - r.before.windowY,
+              filterValue: r.after.filterValue,
+              stateFilter: r.after.stateFilter,
+              visibleChoiceIds: r.after.visibleChoiceIds,
+              commitTargetId: r.after.commitTargetId,
+              picks: r.after.picks,
+              pickEvents: r.after.pickEvents,
+              status: r.after.status,
+              recordedId: r.after.recordedId,
+            }),
+          );
+        }
+
+        const expectedIdleBase = (binding: ClosedShadowBinding) => ({
+          binding,
+          closedRootHidden: true,
+          activeIsShadowHost: true,
+          isBody: false,
+          activeInOwnRoot: true,
+          noticeCount: 0,
+          picks: [],
+          pickEvents: [],
+          status: "idle",
+          recordedId: null,
+          recordedLabel: null,
+        });
+
+        const expectedOption2 = (binding: ClosedShadowBinding, keyEvents: ClosedShadowKeyEvent[]) => ({
+          ...expectedIdleBase(binding),
+          activeRole: "option",
+          activeChoiceId: secondChoice.id,
+          activeChoiceLabel: secondChoice.label,
+          activeAriaSelected: "true",
+          activeIsFilter: false,
+          filterValue: "",
+          stateFilter: "",
+          visibleChoiceIds: allChoiceIds,
+          countText: "4 of 4",
+          commitTargetId: secondChoice.id,
+          commitTargetLabel: secondChoice.label,
+          keyEvents,
+        });
+
+        const expectedFilter = (
+          binding: ClosedShadowBinding,
+          query: string,
+          visible: string[],
+          target: PickChoice,
+          keyEvents: ClosedShadowKeyEvent[],
+        ) => ({
+          ...expectedIdleBase(binding),
+          activeRole: null,
+          activeChoiceId: null,
+          activeChoiceLabel: null,
+          activeAriaSelected: null,
+          activeIsFilter: true,
+          filterValue: query,
+          stateFilter: query,
+          visibleChoiceIds: visible,
+          countText: `${visible.length} of 4`,
+          commitTargetId: target.id,
+          commitTargetLabel: target.label,
+          keyEvents,
+        });
+
+        const stripScroll = ({
+          windowY: _windowY,
+          remainingScrollY: _remainingScrollY,
+          ...rest
+        }: ClosedShadowSnapshot) => rest;
+
+        expect(results.length).toBe(variants.length * cases.length * 2);
+        expect(
+          results.map((r) => ({
+            width: r.width,
+            variant: r.variant,
+            caseName: r.caseName,
+            errors: r.errors,
+            before: stripScroll(r.before),
+            spaceScroll:
+              r.caseName === "option-space"
+                ? { canScrollDown: r.before.remainingScrollY > 200, scrollDelta: r.after.windowY - r.before.windowY }
+                : null,
+            after:
+              r.caseName === "option-enter"
+                ? {
+                    binding: r.after.binding,
+                    closedRootHidden: r.after.closedRootHidden,
+                    keyEvents: r.after.keyEvents,
+                    picks: r.after.picks,
+                    pickEvents: r.after.pickEvents,
+                    status: r.after.status,
+                    recordedId: r.after.recordedId,
+                    recordedLabel: r.after.recordedLabel,
+                    noticeCount: r.after.noticeCount,
+                  }
+                : stripScroll(r.after),
+          })),
+        ).toEqual(
+          results.map((r) => ({
+            width: r.width,
+            variant: r.variant,
+            caseName: r.caseName,
+            errors: [],
+            before:
+              r.caseName === "filter-digit-2"
+                ? expectedFilter(r.binding, "", allChoiceIds, firstChoice, [])
+                : expectedOption2(r.binding, []),
+            spaceScroll: r.caseName === "option-space" ? { canScrollDown: true, scrollDelta: 0 } : null,
+            after:
+              r.caseName === "filter-digit-2"
+                ? expectedFilter(r.binding, "2", [secondChoice.id], secondChoice, [
+                    { key: "2", defaultPrevented: false },
+                  ])
+                : r.caseName === "option-space"
+                  ? expectedOption2(r.binding, [{ key: " ", defaultPrevented: true }])
+                  : {
+                      binding: r.binding,
+                      closedRootHidden: true,
+                      keyEvents: [{ key: "Enter", defaultPrevented: true }],
+                      picks: [{ id: secondChoice.id, label: secondChoice.label }],
+                      pickEvents: [{ id: secondChoice.id, label: secondChoice.label }],
+                      status: "recorded",
+                      recordedId: secondChoice.id,
+                      recordedLabel: secondChoice.label,
+                      noticeCount: 0,
+                    },
+          })),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
+  test(
+    "redispatching the same non-cancelable bubbling composed ArrowDown KeyboardEvent from picker A to picker B or an outside textarea routes only to the second target at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [aFirst, aSecond] = PICKER_A_CHOICES;
+      const [bFirst, bSecond] = PICKER_B_CHOICES;
+
+      type Mode = "a-to-b" | "a-to-editor";
+      type ChoiceEvent = { id: string; label: string };
+      type FocusSnap = { owner: "a" | "b" | "editor" | "body" | "other"; tagName: string | null; activeId: string | null; isBody: boolean; role: string | null; choiceId: string | null; choiceLabel: string | null; ariaSelected: string | null };
+      type PickerSnap = { stateFocusedId: string | null; selectedOptionIds: string[]; commitTargetId: string | null; commitTargetLabel: string | null; focusEvents: ChoiceEvent[]; picks: ChoiceEvent[]; pickEvents: ChoiceEvent[]; status: string; recordedId: string | null; noticeCount: number };
+      type BeforeSnap = { targetConnected: boolean; targetFocused: boolean; activeFocus: FocusSnap; pickerA: PickerSnap; pickerB: PickerSnap; noPicks: boolean };
+      type AfterSnap = { defaultPrevented: boolean; activeFocus: FocusSnap; pickerA: PickerSnap; pickerB: PickerSnap; noPicks: boolean };
+      type Row = { width: number; mode: Mode; sameEventInstance: boolean; dispatchCount: number; eventProps: { key: string; bubbles: boolean; composed: boolean; cancelable: boolean }; beforeFirst: BeforeSnap; afterFirst: AfterSnap; beforeSecond: BeforeSnap; afterSecond: AfterSnap; errors: string[] };
+
+      const choicesAJson = JSON.stringify(PICKER_A_CHOICES).replace(/</g, "\\u003c");
+      const choicesBJson = JSON.stringify(PICKER_B_CHOICES).replace(/</g, "\\u003c");
+      const pageHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px;display:grid;gap:14px}#outside-editor{width:240px;max-width:100%;font:14px/1.4 monospace}</style>
+</head><body>
+<section id="host-a" aria-label="Picker A"></section>
+<section id="host-b" aria-label="Picker B"></section>
+<textarea id="outside-editor" rows="3" cols="24" aria-label="Outside editor">First note line
+Second note line</textarea>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const hostA = document.getElementById("host-a");
+const hostB = document.getElementById("host-b");
+const tracker = { a: null, b: null };
+function mountOne(key, host, choices) {
+  const rec = { picks: [], pickEvents: [], focusEvents: [], handle: null };
+  tracker[key] = rec;
+  host.addEventListener("cc-pick", (ev) => { rec.pickEvents.push({ id: ev.detail.id, label: ev.detail.label }); });
+  rec.handle = mountAnswerPick(host, {
+    choices,
+    focusedId: choices[0].id,
+    shortcutTarget: document,
+    onFocus(choice) { rec.focusEvents.push({ id: choice.id, label: choice.label }); },
+    onPick(choice) {
+      rec.picks.push({ id: choice.id, label: choice.label });
+      if (rec.handle) rec.handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+    },
+  });
+}
+mountOne("a", hostA, ${choicesAJson});
+mountOne("b", hostB, ${choicesBJson});
+window.__apRedispatch = { tracker };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const modes: readonly Mode[] = ["a-to-b", "a-to-editor"];
+      const server = startRepoFileServer(repoRoot, { "/__test-picker-redispatch": pageHtml });
+      const focusedOption = (owner: "a" | "b", c: PickChoice): FocusSnap => ({
+        owner, tagName: "DIV", activeId: null, isBody: false, role: "option", choiceId: c.id, choiceLabel: c.label, ariaSelected: "true",
+      });
+      const editorFocus: FocusSnap = {
+        owner: "editor", tagName: "TEXTAREA", activeId: "outside-editor", isBody: false, role: null, choiceId: null, choiceLabel: null, ariaSelected: null,
+      };
+      const idlePicker = (c: PickChoice, focusEvents: ChoiceEvent[] = []): PickerSnap => ({
+        stateFocusedId: c.id, selectedOptionIds: [c.id], commitTargetId: c.id, commitTargetLabel: c.label,
+        focusEvents, picks: [], pickEvents: [], status: "idle", recordedId: null, noticeCount: 0,
+      });
+
+      try {
+        const rows: Row[] = [];
+        for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            for (const mode of modes) {
+              const p = await context.newPage();
+              const errors: string[] = [];
+              p.on("pageerror", (err) => errors.push(err.message));
+              p.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+              try {
+                await p.goto(`${server.baseUrl}/__test-picker-redispatch`, { waitUntil: "load" });
+                await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                const run = await p.evaluate(
+                  ({ mode: caseMode, aFirstId, bFirstId }: { mode: Mode; aFirstId: string; bFirstId: string }): Omit<Row, "width" | "errors"> => {
+                    type Entry = { picks: ChoiceEvent[]; pickEvents: ChoiceEvent[]; focusEvents: ChoiceEvent[]; handle: { getState: () => { focusedId: string | null; recordState: { status: string; id?: string; label?: string } } } };
+                    const fix = (window as unknown as { __apRedispatch: { tracker: { a: Entry; b: Entry } } }).__apRedispatch;
+                    const hostA = document.getElementById("host-a")!;
+                    const hostB = document.getElementById("host-b")!;
+                    const editor = document.getElementById("outside-editor") as HTMLTextAreaElement;
+                    const readPicker = (host: HTMLElement, rec: Entry): PickerSnap => {
+                      const st = rec.handle.getState();
+                      const commitEl = host.querySelector<HTMLElement>("[data-ap-commit]");
+                      return {
+                        stateFocusedId: st.focusedId,
+                        selectedOptionIds: Array.from(host.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'), (el) => el.dataset.apChoiceId ?? ""),
+                        commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                        commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                        focusEvents: rec.focusEvents.slice(),
+                        picks: rec.picks.slice(),
+                        pickEvents: rec.pickEvents.slice(),
+                        status: st.recordState.status,
+                        recordedId: st.recordState.id ?? null,
+                        noticeCount: host.querySelectorAll("[data-ap-digit-notice]").length,
+                      };
+                    };
+                    const readFocus = (): FocusSnap => {
+                      const active = document.activeElement;
+                      const owner: FocusSnap["owner"] =
+                        active === document.body ? "body"
+                        : active === editor ? "editor"
+                        : active instanceof Node && hostA.contains(active) ? "a"
+                        : active instanceof Node && hostB.contains(active) ? "b" : "other";
+                      const activeOpt = active instanceof HTMLElement && active.getAttribute("role") === "option" ? active : null;
+                      return {
+                        owner,
+                        tagName: active instanceof Element ? active.tagName : null,
+                        activeId: active instanceof Element && active.id ? active.id : null,
+                        isBody: active === document.body,
+                        role: active?.getAttribute("role") ?? null,
+                        choiceId: activeOpt ? (activeOpt.dataset.apChoiceId ?? null) : null,
+                        choiceLabel: activeOpt ? (activeOpt.querySelector(".cc-ap-opt-label")?.textContent ?? activeOpt.dataset.apChoiceLabel ?? null) : null,
+                        ariaSelected: activeOpt ? (activeOpt.getAttribute("aria-selected") ?? null) : null,
+                      };
+                    };
+                    const hasNoPicks = (a: PickerSnap, b: PickerSnap) =>
+                      a.picks.length === 0 && a.pickEvents.length === 0 && a.status === "idle" &&
+                      b.picks.length === 0 && b.pickEvents.length === 0 && b.status === "idle";
+                    const readBefore = (target: HTMLElement | null): BeforeSnap => {
+                      const pickerA = readPicker(hostA, fix.tracker.a);
+                      const pickerB = readPicker(hostB, fix.tracker.b);
+                      return { targetConnected: Boolean(target && target.isConnected), targetFocused: Boolean(target && document.activeElement === target), activeFocus: readFocus(), pickerA, pickerB, noPicks: hasNoPicks(pickerA, pickerB) };
+                    };
+                    const readAfter = (ev: KeyboardEvent): AfterSnap => {
+                      const pickerA = readPicker(hostA, fix.tracker.a);
+                      const pickerB = readPicker(hostB, fix.tracker.b);
+                      return { defaultPrevented: ev.defaultPrevented, activeFocus: readFocus(), pickerA, pickerB, noPicks: hasNoPicks(pickerA, pickerB) };
+                    };
+
+                    const seenEvents: KeyboardEvent[] = [];
+                    const onCapture = (ev: KeyboardEvent) => { if (ev.key === "ArrowDown") seenEvents.push(ev); };
+                    document.addEventListener("keydown", onCapture, true);
+                    try {
+                      const sharedEv = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, composed: true, cancelable: false });
+                      const firstTarget = hostA.querySelector<HTMLElement>(`[role="option"][data-ap-choice-id="${aFirstId}"]`);
+                      if (firstTarget) firstTarget.focus();
+                      const beforeFirst = readBefore(firstTarget);
+                      if (firstTarget) firstTarget.dispatchEvent(sharedEv);
+                      const afterFirst = readAfter(sharedEv);
+
+                      const secondTarget = caseMode === "a-to-b"
+                        ? hostB.querySelector<HTMLElement>(`[role="option"][data-ap-choice-id="${bFirstId}"]`)
+                        : document.getElementById("outside-editor");
+                      if (secondTarget) secondTarget.focus();
+                      const beforeSecond = readBefore(secondTarget);
+                      if (secondTarget) secondTarget.dispatchEvent(sharedEv);
+                      const afterSecond = readAfter(sharedEv);
+
+                      return {
+                        mode: caseMode,
+                        sameEventInstance: seenEvents.length === 2 && seenEvents[0] !== undefined && seenEvents[0] === seenEvents[1],
+                        dispatchCount: seenEvents.length,
+                        eventProps: { key: sharedEv.key, bubbles: sharedEv.bubbles, composed: sharedEv.composed, cancelable: sharedEv.cancelable },
+                        beforeFirst,
+                        afterFirst,
+                        beforeSecond,
+                        afterSecond,
+                      };
+                    } finally {
+                      document.removeEventListener("keydown", onCapture, true);
+                    }
+                  },
+                  { mode, aFirstId: aFirst.id, bFirstId: bFirst.id },
+                );
+                rows.push({ width: vp.width, ...run, errors });
+              } finally {
+                await p.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of rows) {
+          console.log("[answer-pick redispatch]", JSON.stringify(row));
+        }
+
+        const aInitial = idlePicker(aFirst);
+        const aAdvancedOnce = idlePicker(aSecond, [{ id: aSecond.id, label: aSecond.label }]);
+        const bInitial = idlePicker(bFirst);
+        const bAdvancedOnce = idlePicker(bSecond, [{ id: bSecond.id, label: bSecond.label }]);
+
+        expect(rows.length).toBe(4);
+        expect(rows).toEqual(
+          rows.map((r): Row => ({
+            width: r.width,
+            mode: r.mode,
+            sameEventInstance: true,
+            dispatchCount: 2,
+            eventProps: { key: "ArrowDown", bubbles: true, composed: true, cancelable: false },
+            beforeFirst: { targetConnected: true, targetFocused: true, activeFocus: focusedOption("a", aFirst), pickerA: aInitial, pickerB: bInitial, noPicks: true },
+            afterFirst: { defaultPrevented: false, activeFocus: focusedOption("a", aSecond), pickerA: aAdvancedOnce, pickerB: bInitial, noPicks: true },
+            beforeSecond: { targetConnected: true, targetFocused: true, activeFocus: r.mode === "a-to-b" ? focusedOption("b", bFirst) : editorFocus, pickerA: aAdvancedOnce, pickerB: bInitial, noPicks: true },
+            afterSecond: r.mode === "a-to-b"
+              ? { defaultPrevented: false, activeFocus: focusedOption("b", bSecond), pickerA: aAdvancedOnce, pickerB: bAdvancedOnce, noPicks: true }
+              : { defaultPrevented: false, activeFocus: editorFocus, pickerA: aAdvancedOnce, pickerB: bInitial, noPicks: true },
+            errors: [],
+          })),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
 });
