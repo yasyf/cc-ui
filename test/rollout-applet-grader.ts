@@ -582,11 +582,10 @@ async function readCalendarCaptionEvidence(group: Locator): Promise<{
     const caption = el.querySelector("figcaption");
     const captionRect = visibleRect(caption);
     const fontPx = caption ? parseFloat(getComputedStyle(caption).fontSize) || 0 : 0;
-    const rawText = caption instanceof HTMLElement ? caption.innerText : caption?.textContent;
 
     return {
       visible: Boolean(captionRect),
-      text: clean(rawText),
+      text: clean(caption?.innerText ?? ""),
       belowSvg: Boolean(svgRect && captionRect && captionRect.top >= svgRect.bottom - 1),
       insideGroup: Boolean(
         captionRect &&
