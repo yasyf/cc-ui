@@ -55,6 +55,14 @@ jobs:
           mkdir -p "$media_dir"
           ./node_modules/.bin/playwright-core install ffmpeg
           echo "EXHIBIT_REVIEW_MEDIA_DIR=${media_dir}" >> "$GITHUB_ENV"
+      - name: Prepare garden review media
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          media_dir="${RUNNER_TEMP}/garden-review-media"
+          rm -rf "$media_dir"
+          mkdir -p "$media_dir"
+          ./node_modules/.bin/playwright-core install ffmpeg
+          echo "GARDEN_REVIEW_MEDIA_DIR=${media_dir}" >> "$GITHUB_ENV"
       - name: Test
         run: bun test
       - name: Verify budget review media
@@ -220,3 +228,52 @@ jobs:
             ${{ runner.temp }}/exhibit-review-media/exhibit-b-1280-full.png
             ${{ runner.temp }}/exhibit-review-media/exhibit-b-1280-busy-hn-down.png
             ${{ runner.temp }}/exhibit-review-media/exhibit-b-1280-interactions.webm
+      - name: Verify garden review media
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          media_dir="${RUNNER_TEMP}/garden-review-media"
+          expected=(
+            garden-a-390-first.png
+            garden-a-390-full.png
+            garden-a-390-interactions.webm
+            garden-a-1280-first.png
+            garden-a-1280-full.png
+            garden-a-1280-interactions.webm
+            garden-b-390-first.png
+            garden-b-390-full.png
+            garden-b-390-interactions.webm
+            garden-b-1280-first.png
+            garden-b-1280-full.png
+            garden-b-1280-interactions.webm
+          )
+          for f in "${expected[@]}"; do
+            test -f "${media_dir}/${f}" && test -s "${media_dir}/${f}" || {
+              echo "Missing or empty review media: ${f}" >&2
+              exit 1
+            }
+          done
+          actual_count=$(find "$media_dir" -maxdepth 1 -mindepth 1 | wc -l)
+          if [ "$actual_count" -ne "${#expected[@]}" ]; then
+            echo "Unexpected entries in ${media_dir}: found ${actual_count}, expected ${#expected[@]}" >&2
+            exit 1
+          fi
+      - name: Upload garden review media
+        if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: garden-review-media
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/garden-review-media/garden-a-390-first.png
+            ${{ runner.temp }}/garden-review-media/garden-a-390-full.png
+            ${{ runner.temp }}/garden-review-media/garden-a-390-interactions.webm
+            ${{ runner.temp }}/garden-review-media/garden-a-1280-first.png
+            ${{ runner.temp }}/garden-review-media/garden-a-1280-full.png
+            ${{ runner.temp }}/garden-review-media/garden-a-1280-interactions.webm
+            ${{ runner.temp }}/garden-review-media/garden-b-390-first.png
+            ${{ runner.temp }}/garden-review-media/garden-b-390-full.png
+            ${{ runner.temp }}/garden-review-media/garden-b-390-interactions.webm
+            ${{ runner.temp }}/garden-review-media/garden-b-1280-first.png
+            ${{ runner.temp }}/garden-review-media/garden-b-1280-full.png
+            ${{ runner.temp }}/garden-review-media/garden-b-1280-interactions.webm
