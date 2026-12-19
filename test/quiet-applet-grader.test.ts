@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import {
   gradeQuietApplet,
   type ExpectedCheckInWake,
@@ -1715,67 +1716,46 @@ async function runIsolatedFaultGroup(
       { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
     ] as const;
 
-    for (const vp of viewports) {
-      const context = await browser.newContext({
-        viewport: { width: vp.width, height: vp.height },
-        hasTouch: vp.hasTouch,
-      });
-      await context.route("**/*", async (route) => {
-        if (allowedUrls.has(route.request().url())) {
-          await route.continue();
-          return;
-        }
-        await route.abort("blockedbyclient");
-      });
-      const page = await context.newPage();
-      const errors: string[] = [];
-      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
-      page.on("console", (msg) => {
-        if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
-      });
+    const runsByViewport = await runViewportCasesConcurrently({
+      browser,
+      viewports,
+      cases,
+      allowedUrls,
+      concurrencyPerViewport: 2,
+      caseUrl: (item) => `${base}/${item.variant}`,
+      caseName: (item) => item.variant,
+      grade: (page) => gradeQuietApplet(page, grading),
+    });
 
-      try {
-        const lines = [`[quiet-applet-grader] isolated (${groupTitle}) ${vp.label}`];
-        const results: Array<{ item: IsolatedFaultCase; report: QuietGradeReport }> = [];
-        for (const item of cases) {
-          errors.length = 0;
-          await page.goto(`${base}/${item.variant}`, { waitUntil: "load" });
-          await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
-          await page.evaluate(() => window.scrollTo(0, 0));
-          const report = await gradeQuietApplet(page, grading);
-          if (errors.length > 0) {
-            throw new Error(`Unexpected browser errors on ${item.variant} (${vp.label}):\n${errors.join("\n")}`);
-          }
-          lines.push(formatVariantSummary(item.variant, report));
-          results.push({ item, report });
-        }
-        console.log(lines.join("\n"));
-        for (const { item, report } of results) {
+    for (const { viewport: vp, results } of runsByViewport) {
+      const lines = [
+        `[quiet-applet-grader] isolated (${groupTitle}) ${vp.label}`,
+        ...results.map(({ item, report }) => formatVariantSummary(item.variant, report)),
+      ];
+      console.log(lines.join("\n"));
+      for (const { item, report } of results) {
+        expect({
+          variant: item.variant,
+          viewport: vp.label,
+          passed: report.passed,
+          reasons: report.reasons,
+        }).toEqual({
+          variant: item.variant,
+          viewport: vp.label,
+          passed: false,
+          reasons: [item.expectedReason],
+        });
+        if (item.variant === "choices-missing-choice") {
           expect({
-            variant: item.variant,
-            viewport: vp.label,
-            passed: report.passed,
-            reasons: report.reasons,
+            digitExploreOk: report.choices.digitExploreOk,
+            enterSafeOk: report.choices.enterSafeOk,
+            safeExploreOk: report.choices.safeExploreOk,
           }).toEqual({
-            variant: item.variant,
-            viewport: vp.label,
-            passed: false,
-            reasons: [item.expectedReason],
+            digitExploreOk: false,
+            enterSafeOk: false,
+            safeExploreOk: false,
           });
-          if (item.variant === "choices-missing-choice") {
-            expect({
-              digitExploreOk: report.choices.digitExploreOk,
-              enterSafeOk: report.choices.enterSafeOk,
-              safeExploreOk: report.choices.safeExploreOk,
-            }).toEqual({
-              digitExploreOk: false,
-              enterSafeOk: false,
-              safeExploreOk: false,
-            });
-          }
         }
-      } finally {
-        await context.close();
       }
     }
   } finally {

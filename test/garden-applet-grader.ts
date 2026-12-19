@@ -235,6 +235,34 @@ async function hasStruckRowIndicator(region: Locator, optionLabel: string): Prom
   });
 }
 
+async function readVisibleNonSvgText(container: Locator): Promise<string> {
+  return container.evaluate((root) => {
+    const isVisibleEl = (el: Element): boolean => {
+      let cur: Element | null = el;
+      while (cur) {
+        if (cur.tagName.toLowerCase() === "svg") return false;
+        const st = getComputedStyle(cur);
+        if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return false;
+        if (cur === root) break;
+        cur = cur.parentElement;
+      }
+      return true;
+    };
+    const parts: string[] = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null = walker.nextNode();
+    while (node) {
+      const parent = node.parentElement;
+      if (parent && isVisibleEl(parent)) {
+        const text = (node.textContent ?? "").trim();
+        if (text) parts.push(text);
+      }
+      node = walker.nextNode();
+    }
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  });
+}
+
 async function setSignUps(input: Locator, count: number): Promise<void> {
   const want = String(count);
   if ((await input.inputValue()) === want) return;
@@ -314,6 +342,7 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
 
     // 2. Five distinct site pictures and opening-day consequences
     let allPicturesOk = true;
+    let picturesObserved = 0;
     const seenSignatures = new Set<string>();
     let minLabelPx = Infinity;
 
@@ -327,21 +356,27 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
 
       const pic = await readSvgLabelEvidence(group);
       const picOk = pic.visible && Boolean(pic.signature);
-      if (!picOk) reasons.push(`picture:missing-svg:${optSpec.label}`);
-      else seenSignatures.add(pic.signature!);
-      if (!pic.fitsViewport) reasons.push(`picture:overflow:${optSpec.label}`);
+      let labelSizeOk = false;
+      let svgLabelsOk = false;
+      if (!picOk) {
+        reasons.push(`picture:missing-svg:${optSpec.label}`);
+      } else {
+        picturesObserved += 1;
+        seenSignatures.add(pic.signature!);
+        if (!pic.fitsViewport) reasons.push(`picture:overflow:${optSpec.label}`);
 
-      if (pic.minLabelPx !== null && pic.minLabelPx < minLabelPx) minLabelPx = pic.minLabelPx;
-      const labelSizeOk =
-        pic.labelCount > 0 && pic.minLabelPx !== null && pic.minLabelPx >= grading.minPictureLabelPx;
-      if (!labelSizeOk) reasons.push(`picture:label-too-small:${optSpec.label}:${pic.minLabelPx ?? 0}px`);
-      if (pic.clippedLabelCount > 0) reasons.push(`picture:label-clipped:${optSpec.label}:${pic.clippedLabelCount}`);
-      if (pic.overlappingLabelCount > 0) {
-        reasons.push(`picture:label-overlap:${optSpec.label}:${pic.overlappingLabelCount}`);
+        if (pic.minLabelPx !== null && pic.minLabelPx < minLabelPx) minLabelPx = pic.minLabelPx;
+        labelSizeOk =
+          pic.labelCount > 0 && pic.minLabelPx !== null && pic.minLabelPx >= grading.minPictureLabelPx;
+        if (!labelSizeOk) reasons.push(`picture:label-too-small:${optSpec.label}:${pic.minLabelPx ?? 0}px`);
+        if (pic.clippedLabelCount > 0) reasons.push(`picture:label-clipped:${optSpec.label}:${pic.clippedLabelCount}`);
+        if (pic.overlappingLabelCount > 0) {
+          reasons.push(`picture:label-overlap:${optSpec.label}:${pic.overlappingLabelCount}`);
+        }
+
+        svgLabelsOk = optSpec.svgLabelPatterns.every((pat) => pat.test(pic.visibleLabelText));
+        if (!svgLabelsOk) reasons.push(`picture:labels-mismatch:${optSpec.label}`);
       }
-
-      const svgLabelsOk = optSpec.svgLabelPatterns.every((pat) => pat.test(pic.visibleLabelText));
-      if (!svgLabelsOk) reasons.push(`picture:labels-mismatch:${optSpec.label}`);
 
       const groupText = normalizeSpace(await group.innerText());
       const metricsOk =
@@ -365,8 +400,8 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
 
     const optionCount = grading.optionPictures.length;
     const distinctPictureCount = seenSignatures.size;
-    if (distinctPictureCount < optionCount) {
-      reasons.push(`pictures:duplicate:${distinctPictureCount}/${optionCount}`);
+    if (distinctPictureCount < picturesObserved) {
+      reasons.push(`pictures:duplicate:${distinctPictureCount}/${picturesObserved}`);
     }
     const picturesPassed = allPicturesOk && distinctPictureCount === optionCount;
 
@@ -448,12 +483,18 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
 
         let stepTieOk = true;
         if (step.tieExpected) {
-          const hasTieWord = /\btie[sd]?\b/i.test(regionText);
-          const hasBothBundles = step.tieExpected.bundles.every((bundle) => regionText.includes(bundle.join(", ")));
+          const nonSvgText = await readVisibleNonSvgText(signUpRegion);
+          const hasTieWord = /\btie[sd]?\b/i.test(nonSvgText);
+          const hasBothBundles = step.tieExpected.bundles.every((bundle) => nonSvgText.includes(bundle.join(", ")));
+          let withoutBundles = nonSvgText;
+          for (const bundle of step.tieExpected.bundles) {
+            withoutBundles = withoutBundles.replaceAll(bundle.join(", "), " ");
+          }
+          const featPat = escapeRegExp(step.tieExpected.decidingFeature);
           const hasDecidingFeature = new RegExp(
-            escapeRegExp(step.tieExpected.decidingFeature),
+            `(?:(?:resolved|decid(?:ed|ing)|broken|table\\s+order|feature\\s+order)[\\s\\S]{0,120}\\b${featPat}\\b|\\b${featPat}\\b[\\s\\S]{0,120}(?:appears\\s+first|comes\\s+first|decid(?:es|ing)|wins\\s+the\\s+tie|breaks\\s+the\\s+tie|table\\s+order))`,
             "i",
-          ).test(regionText);
+          ).test(withoutBundles);
           stepTieOk = hasTieWord && hasBothBundles && hasDecidingFeature;
           tieAt11Ok = stepTieOk;
           if (!stepTieOk) reasons.push(`signups-tie-missing:${step.signUps}`);
@@ -574,7 +615,8 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
       await setSignUps(signUpsInput, grading.baselineSignUps);
     }
 
-    let safeExploreOk = false;
+    let digitExploreOk = false;
+    let enterSafeOk = true;
     const choiceControls = await Promise.all(allChoiceLabels.map((label) => locateDecoratedChoice(page, label)));
     if (choiceControls.length === 6 && choiceControls.every((el) => el !== null)) {
       const choices = choiceControls as Locator[];
@@ -591,14 +633,26 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
           break;
         }
       }
-      await page.keyboard.press("Enter");
-      const afterDigits = await readEventLog(page);
-      safeExploreOk =
+      const afterDigitKeys = await readEventLog(page);
+      digitExploreOk =
         digitsMoved &&
-        afterDigits.picks.length === beforeDigits.picks.length &&
+        afterDigitKeys.picks.length === beforeDigits.picks.length &&
         (await page.getByRole("status").count()) === 0;
+
+      await page.keyboard.press("Enter");
+      const afterEnter = await readEventLog(page);
+      const statusCount = await page.getByRole("status").count();
+      enterSafeOk = afterEnter.picks.length === afterDigitKeys.picks.length && statusCount === 0;
+      if (!enterSafeOk && statusCount > 0) {
+        const undoBtn = page.getByRole("status").getByRole("button", { name: /^Undo(?:\s*u)?$/i });
+        if ((await undoBtn.count()) === 1 && (await undoBtn.isVisible())) {
+          await activateControl(undoBtn.first(), useTouch);
+        }
+      }
     }
-    if (!safeExploreOk) reasons.push("choices:unsafe-explore");
+    const safeExploreOk = digitExploreOk && enterSafeOk;
+    if (!digitExploreOk) reasons.push("choices:digit-explore-failed");
+    if (!enterSafeOk) reasons.push("choices:enter-recorded");
 
     // 5b. Infeasible pick check (struck option remains pickable with visible shortfall warning beside Pick and in confirmation)
     let infeasibleWarningOk = false;
@@ -678,7 +732,10 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
           reasons.push("own-answer:missing-input");
         } else {
           const startsEmpty = (await ownInput.inputValue()).trim() === "";
-          if (!startsEmpty) reasons.push("own-answer:prefilled");
+          if (!startsEmpty) {
+            reasons.push("own-answer:prefilled");
+            await ownInput.fill("");
+          }
 
           const ownPickBtn = page.getByRole("button", { name: `Pick "${grading.ownAnswerLabel}"`, exact: true });
           const emptyDisabled = (await ownPickBtn.count()) === 1 && (await ownPickBtn.isDisabled());
@@ -783,12 +840,14 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
       namedOptionLabels,
       useTouch,
       reasons,
-      async () => {
-        const restoredChoices = await Promise.all(allChoiceLabels.map((label) => locateDecoratedChoice(page, label)));
+      async (label) => {
+        const restoredChoices = await Promise.all(allChoiceLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
         const allVisible = restoredChoices.every((el) => el !== null);
         const signUpsStable =
           !signUpControlsReady || (await signUpsInput.inputValue()) === String(grading.baselineSignUps);
-        return allVisible && signUpsStable;
+        const restored = allVisible && signUpsStable;
+        if (!restored) reasons.push(`undo-chooser-not-restored:${label}`);
+        return restored;
       },
     );
 

@@ -403,17 +403,21 @@ describe("answer-pick gallery and browser regression", () => {
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
       const choicesJson = JSON.stringify(ELEVEN_CHOICES).replace(/</g, "\\u003c");
-      const fixtureHtml = `<!doctype html>
+      const buildFocusFixtureHtml = (commitOnOptionEnter: boolean) => `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
-<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
-</head><body><main id="host"></main><script type="module">
+<link rel="icon" href="data:," /><style>
+body{margin:0;padding:12px}
+.spacer{height:1050px}
+#host .cc-ap > div:nth-child(4){max-height:180px;overflow-y:auto}
+</style>
+</head><body><div class="spacer"></div><main id="host"></main><div class="spacer"></div><script type="module">
 import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
 const choices = ${choicesJson};
 const picks = [];
 const handle = mountAnswerPick(document.getElementById("host"), {
   choices,
-  commitOnOptionEnter: true,
+  commitOnOptionEnter: ${commitOnOptionEnter ? "true" : "false"},
   shortcutTarget: document,
   onPick(choice) {
     picks.push(choice);
@@ -423,100 +427,149 @@ const handle = mountAnswerPick(document.getElementById("host"), {
 window.__apFixture = { choices, picks, handle };
 document.documentElement.dataset.ready = "1";
 </script></body></html>`;
-      const server = startRepoFileServer(repoRoot, { "/__test-commit-on-enter": fixtureHtml });
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-commit-on-enter": buildFocusFixtureHtml(true),
+        "/__test-no-commit-on-enter": buildFocusFixtureHtml(false),
+      });
+
+      type FocusSnapshot = {
+        isBody: boolean;
+        role: string | null;
+        choiceId: string | null;
+        choiceLabel: string | null;
+        ariaSelected: string | null;
+        commitTarget: string | null;
+        commitTargetLabel: string | null;
+        noticeCount: number;
+        pickCount: number;
+        status: string;
+        recordedId: string | null;
+        recordedLabel: string | null;
+      };
+      type ScrollSnapshot = {
+        windowY: number;
+        containerTop: number;
+      };
 
       try {
+        const widthResults: Array<{
+          width: number;
+          afterClick: FocusSnapshot;
+          beforeScroll: ScrollSnapshot & { maxContainerTop: number };
+          commitSteps: Array<{ key: string; focus: FocusSnapshot; scroll: ScrollSnapshot }>;
+          afterCommitEnter: FocusSnapshot;
+          afterHostRedraw: FocusSnapshot;
+          afterHostRedrawEnter: FocusSnapshot;
+          afterHostRelabel: FocusSnapshot;
+          afterHostRelabelEnter: FocusSnapshot;
+          noCommitAfterClick: FocusSnapshot;
+          noCommitBeforeScroll: ScrollSnapshot & { maxContainerTop: number };
+          noCommitSteps: Array<{ key: string; noticeExpected: number; focus: FocusSnapshot; scroll: ScrollSnapshot }>;
+          errors: string[];
+        }> = [];
+
         for (const vp of [
           { width: 390, height: 844 },
           { width: 1280, height: 900 },
         ]) {
           const context = await browser.newContext({ viewport: vp });
-          const page = await context.newPage();
           const errors: string[] = [];
-          page.on("pageerror", (err) => errors.push(err.message));
-          page.on("console", (msg) => {
-            if (msg.type() === "error") errors.push(msg.text());
-          });
+
+          const attachErrorListeners = (p: Awaited<ReturnType<typeof context.newPage>>) => {
+            p.on("pageerror", (err) => errors.push(err.message));
+            p.on("console", (msg) => {
+              if (msg.type() === "error") errors.push(msg.text());
+            });
+          };
+
+          const readFocus = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<FocusSnapshot> =>
+            p.evaluate(() => {
+              const active = document.activeElement;
+              const fix = (
+                window as unknown as {
+                  __apFixture: {
+                    picks: Array<{ id: string; label: string }>;
+                    handle: { getState: () => { recordState: { status: string; id?: string; label?: string } } };
+                  };
+                }
+              ).__apFixture;
+              const commitEl = document.querySelector<HTMLElement>("[data-ap-commit]");
+              const rs = fix.handle.getState().recordState;
+              return {
+                isBody: active === document.body,
+                role: active?.getAttribute("role") ?? null,
+                choiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
+                choiceLabel:
+                  active instanceof HTMLElement
+                    ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
+                    : null,
+                ariaSelected: active?.getAttribute("aria-selected") ?? null,
+                commitTarget: commitEl?.dataset.apTargetId ?? null,
+                commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
+                pickCount: fix.picks.length,
+                status: rs.status,
+                recordedId: rs.id ?? null,
+                recordedLabel: rs.label ?? null,
+              };
+            });
+
+          const scrollAway = (
+            p: Awaited<ReturnType<typeof context.newPage>>,
+          ): Promise<ScrollSnapshot & { maxContainerTop: number }> =>
+            p.evaluate(() => {
+              const container = document.querySelector(".cc-ap-body")?.parentElement;
+              if (!(container instanceof HTMLElement)) throw new Error("missing option scroll container");
+              const maxContainerTop = container.scrollHeight - container.clientHeight;
+              container.scrollTop = Math.floor(maxContainerTop * 0.85);
+              window.scrollTo(0, 120);
+              return {
+                windowY: window.scrollY,
+                containerTop: container.scrollTop,
+                maxContainerTop,
+              };
+            });
+
+          const readScroll = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<ScrollSnapshot> =>
+            p.evaluate(() => {
+              const container = document.querySelector(".cc-ap-body")?.parentElement;
+              if (!(container instanceof HTMLElement)) throw new Error("missing option scroll container");
+              return {
+                windowY: window.scrollY,
+                containerTop: container.scrollTop,
+              };
+            });
 
           try {
+            const page = await context.newPage();
+            attachErrorListeners(page);
             await page.goto(`${server.baseUrl}/__test-commit-on-enter`, { waitUntil: "load" });
             await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
 
-            const readFocus = () =>
-              page.evaluate(() => {
-                const active = document.activeElement;
-                const fix = (
-                  window as unknown as {
-                    __apFixture: {
-                      picks: Array<{ id: string; label: string }>;
-                      handle: { getState: () => { recordState: { status: string; id?: string } } };
-                    };
-                  }
-                ).__apFixture;
-                const rs = fix.handle.getState().recordState;
-                return {
-                  isBody: active === document.body,
-                  role: active?.getAttribute("role") ?? null,
-                  choiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
-                  ariaSelected: active?.getAttribute("aria-selected") ?? null,
-                  commitTarget: document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetId ?? null,
-                  noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
-                  pickCount: fix.picks.length,
-                  status: rs.status,
-                  recordedId: rs.id ?? null,
-                };
-              });
-
             await page.click('[data-ap-choice-id="opt-5"]');
-            expect(await readFocus()).toEqual({
-              isBody: false,
-              role: "option",
-              choiceId: "opt-5",
-              ariaSelected: "true",
-              commitTarget: "opt-5",
-              noticeCount: 0,
-              pickCount: 0,
-              status: "idle",
-              recordedId: null,
-            });
-            const beforeScrollY = await page.evaluate(() => window.scrollY);
+            const afterClick = await readFocus(page);
+            const beforeScroll = await scrollAway(page);
 
+            const commitSteps: Array<{ key: string; focus: FocusSnapshot; scroll: ScrollSnapshot }> = [];
             for (const seq of [
               ["1", "0", "Enter", "Escape"],
               ["1", "1", "Enter", "Escape"],
             ]) {
               for (const key of seq) {
                 await page.keyboard.press(key);
-                expect(await readFocus()).toEqual({
-                  isBody: false,
-                  role: "option",
-                  choiceId: "opt-5",
-                  ariaSelected: "true",
-                  commitTarget: "opt-5",
-                  noticeCount: key === "Escape" ? 0 : 1,
-                  pickCount: 0,
-                  status: "idle",
-                  recordedId: null,
+                commitSteps.push({
+                  key,
+                  focus: await readFocus(page),
+                  scroll: await readScroll(page),
                 });
-                expect(await page.evaluate(() => window.scrollY)).toBe(beforeScrollY);
               }
             }
 
             // Once Escape clears ignored digits, Enter on the still-focused option submits under commitOnOptionEnter
             await page.keyboard.press("Enter");
-            expect(await readFocus()).toEqual({
-              isBody: true,
-              role: null,
-              choiceId: null,
-              ariaSelected: null,
-              commitTarget: null,
-              noticeCount: 0,
-              pickCount: 1,
-              status: "recorded",
-              recordedId: "opt-5",
-            });
+            const afterCommitEnter = await readFocus(page);
 
-            // Host setChoices redraw replacing the focused choice must not focus the replacement
+            // Ordinary host setChoices redraw removing the focused choice must drop focus so Enter does not commit
             await page.evaluate(() => {
               const fix = (
                 window as unknown as {
@@ -539,32 +592,226 @@ document.documentElement.dataset.ready = "1";
               ).__apFixture;
               fix.handle.setChoices(fix.choices.filter((c) => c.id !== "opt-5"));
             });
-            expect(await readFocus()).toEqual({
-              isBody: true,
-              role: null,
-              choiceId: null,
-              ariaSelected: null,
-              commitTarget: "opt-1",
-              noticeCount: 0,
-              pickCount: 1,
-              status: "idle",
-              recordedId: null,
-            });
+            const afterHostRedraw = await readFocus(page);
+            await page.keyboard.press("Enter");
+            const afterHostRedrawEnter = await readFocus(page);
 
-            expect(errors).toEqual([]);
+            // Ordinary host setChoices same-ID relabel must also drop focus so Enter does not submit the relabeled choice
+            await page.click('[data-ap-choice-id="opt-4"]');
+            await page.evaluate(() => {
+              const fix = (
+                window as unknown as {
+                  __apFixture: {
+                    choices: Array<{ id: string; label: string }>;
+                    handle: { setChoices: (choices: Array<{ id: string; label: string }>) => void };
+                  };
+                }
+              ).__apFixture;
+              fix.handle.setChoices(
+                fix.choices
+                  .filter((c) => c.id !== "opt-5")
+                  .map((c) => (c.id === "opt-4" ? { ...c, label: "Updated dual index" } : c)),
+              );
+            });
+            const afterHostRelabel = await readFocus(page);
+            await page.keyboard.press("Enter");
+            const afterHostRelabelEnter = await readFocus(page);
+            await page.close();
+
+            // Long list with commitOnOptionEnter: false keeps focus and scroll without committing on Enter even after Escape
+            const noCommitPage = await context.newPage();
+            attachErrorListeners(noCommitPage);
+            await noCommitPage.goto(`${server.baseUrl}/__test-no-commit-on-enter`, { waitUntil: "load" });
+            await noCommitPage.waitForFunction(() => document.documentElement.dataset.ready === "1");
+
+            await noCommitPage.click('[data-ap-choice-id="opt-5"]');
+            const noCommitAfterClick = await readFocus(noCommitPage);
+            const noCommitBeforeScroll = await scrollAway(noCommitPage);
+
+            const noCommitSteps: Array<{
+              key: string;
+              noticeExpected: number;
+              focus: FocusSnapshot;
+              scroll: ScrollSnapshot;
+            }> = [];
+            for (const step of [
+              { key: "1", noticeExpected: 1 },
+              { key: "0", noticeExpected: 1 },
+              { key: "Enter", noticeExpected: 1 },
+              { key: "Escape", noticeExpected: 0 },
+              { key: "Enter", noticeExpected: 0 },
+            ]) {
+              await noCommitPage.keyboard.press(step.key);
+              noCommitSteps.push({
+                key: step.key,
+                noticeExpected: step.noticeExpected,
+                focus: await readFocus(noCommitPage),
+                scroll: await readScroll(noCommitPage),
+              });
+            }
+            await noCommitPage.close();
+
+            widthResults.push({
+              width: vp.width,
+              afterClick,
+              beforeScroll,
+              commitSteps,
+              afterCommitEnter,
+              afterHostRedraw,
+              afterHostRedrawEnter,
+              afterHostRelabel,
+              afterHostRelabelEnter,
+              noCommitAfterClick,
+              noCommitBeforeScroll,
+              noCommitSteps,
+              errors,
+            });
           } finally {
             await context.close();
           }
         }
+
+        const expectedFocusOpt5: FocusSnapshot = {
+          isBody: false,
+          role: "option",
+          choiceId: "opt-5",
+          choiceLabel: "Read-through edge proxy",
+          ariaSelected: "true",
+          commitTarget: "opt-5",
+          commitTargetLabel: "Read-through edge proxy",
+          noticeCount: 0,
+          pickCount: 0,
+          status: "idle",
+          recordedId: null,
+          recordedLabel: null,
+        };
+        const expectedAfterHostRedraw: FocusSnapshot = {
+          isBody: true,
+          role: null,
+          choiceId: null,
+          choiceLabel: null,
+          ariaSelected: null,
+          commitTarget: "opt-1",
+          commitTargetLabel: "Dual-write with backfill",
+          noticeCount: 0,
+          pickCount: 1,
+          status: "idle",
+          recordedId: null,
+          recordedLabel: null,
+        };
+        const expectedAfterHostRelabel: FocusSnapshot = {
+          isBody: true,
+          role: null,
+          choiceId: null,
+          choiceLabel: null,
+          ariaSelected: null,
+          commitTarget: "opt-4",
+          commitTargetLabel: "Updated dual index",
+          noticeCount: 0,
+          pickCount: 1,
+          status: "idle",
+          recordedId: null,
+          recordedLabel: null,
+        };
+
+        const commitKeys = ["1", "0", "Enter", "Escape", "1", "1", "Enter", "Escape"];
+        const noCommitKeySpecs = [
+          { key: "1", noticeExpected: 1 },
+          { key: "0", noticeExpected: 1 },
+          { key: "Enter", noticeExpected: 1 },
+          { key: "Escape", noticeExpected: 0 },
+          { key: "Enter", noticeExpected: 0 },
+        ];
+
+        expect(widthResults.map((r) => r.width)).toEqual([390, 1280]);
+        expect(
+          widthResults.map((r) => ({
+            width: r.width,
+            errors: r.errors,
+            scrollPositive: {
+              windowY: r.beforeScroll.windowY > 0,
+              maxContainerTop: r.beforeScroll.maxContainerTop > 0,
+              containerTop: r.beforeScroll.containerTop > 0,
+              noCommitWindowY: r.noCommitBeforeScroll.windowY > 0,
+              noCommitMaxContainerTop: r.noCommitBeforeScroll.maxContainerTop > 0,
+              noCommitContainerTop: r.noCommitBeforeScroll.containerTop > 0,
+            },
+            afterClick: r.afterClick,
+            commitSteps: r.commitSteps,
+            afterCommitEnter: r.afterCommitEnter,
+            afterHostRedraw: r.afterHostRedraw,
+            afterHostRedrawEnter: r.afterHostRedrawEnter,
+            afterHostRelabel: r.afterHostRelabel,
+            afterHostRelabelEnter: r.afterHostRelabelEnter,
+            noCommitAfterClick: r.noCommitAfterClick,
+            noCommitSteps: r.noCommitSteps,
+          })),
+        ).toEqual(
+          widthResults.map((r) => ({
+            width: r.width,
+            errors: [],
+            scrollPositive: {
+              windowY: true,
+              maxContainerTop: true,
+              containerTop: true,
+              noCommitWindowY: true,
+              noCommitMaxContainerTop: true,
+              noCommitContainerTop: true,
+            },
+            afterClick: expectedFocusOpt5,
+            commitSteps: commitKeys.map((key) => ({
+              key,
+              focus: {
+                ...expectedFocusOpt5,
+                noticeCount: key === "Escape" ? 0 : 1,
+              },
+              scroll: {
+                windowY: r.beforeScroll.windowY,
+                containerTop: r.beforeScroll.containerTop,
+              },
+            })),
+            afterCommitEnter: {
+              isBody: true,
+              role: null,
+              choiceId: null,
+              choiceLabel: null,
+              ariaSelected: null,
+              commitTarget: null,
+              commitTargetLabel: null,
+              noticeCount: 0,
+              pickCount: 1,
+              status: "recorded",
+              recordedId: "opt-5",
+              recordedLabel: "Read-through edge proxy",
+            },
+            afterHostRedraw: expectedAfterHostRedraw,
+            afterHostRedrawEnter: expectedAfterHostRedraw,
+            afterHostRelabel: expectedAfterHostRelabel,
+            afterHostRelabelEnter: expectedAfterHostRelabel,
+            noCommitAfterClick: expectedFocusOpt5,
+            noCommitSteps: noCommitKeySpecs.map((step) => ({
+              key: step.key,
+              noticeExpected: step.noticeExpected,
+              focus: {
+                ...expectedFocusOpt5,
+                noticeCount: step.noticeExpected,
+              },
+              scroll: {
+                windowY: r.noCommitBeforeScroll.windowY,
+                containerTop: r.noCommitBeforeScroll.containerTop,
+              },
+            })),
+          })),
+        );
       } finally {
         server.stop();
       }
     },
-    30_000,
+    45_000,
   );
 
   test(
-    "reentrant handle.setChoices during copy.ignoredDigitText shows current labels without restoring stale focus or committing a replacement",
+    "reentrant handle.setChoices during copy callbacks shows current labels without stale focus, duplicate bars, or wrong commits at 390 and 1280",
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
       const baseChoices: PickChoice[] = [
@@ -580,14 +827,49 @@ document.documentElement.dataset.ready = "1";
         { id: "slot-10", label: "Evening freight 10" },
         { id: "slot-11", label: "Evening freight 11" },
       ];
+      const baseExpected = baseChoices.map(({ id, label }) => ({ id, label }));
       const removedChoices: PickChoice[] = baseChoices.filter((c) => c.id !== "slot-5");
       const relabeledChoices: PickChoice[] = baseChoices.map((c) =>
         c.id === "slot-5" ? { ...c, label: "Overnight rail 05" } : c,
       );
 
-      const buildFixtureHtml = (initial: PickChoice[], updated: PickChoice[]) => {
+      type ReentrantTrigger = "ignoredDigitText" | "countText" | "barTargetText" | "pickButtonText";
+
+      const buildFixtureHtml = (initial: PickChoice[], updated: PickChoice[], trigger: ReentrantTrigger) => {
         const initialJson = JSON.stringify(initial).replace(/</g, "\\u003c");
         const updatedJson = JSON.stringify(updated).replace(/</g, "\\u003c");
+        const copyOverride =
+          trigger === "ignoredDigitText"
+            ? `ignoredDigitText(digits, choiceCount) {
+      if (!updatedOnce && handle) {
+        updatedOnce = true;
+        handle.setChoices(updatedChoices);
+      }
+      return "Ignored " + digits.join("") + " with " + choiceCount + " choices.";
+    }`
+            : trigger === "countText"
+              ? `countText(shown, total) {
+      if (!updatedOnce && handle && handle.getState().ignoredDigits.length > 0) {
+        updatedOnce = true;
+        handle.setChoices(updatedChoices);
+      }
+      return shown + " of " + total;
+    }`
+              : trigger === "barTargetText"
+                ? `barTargetText(choice) {
+      if (!updatedOnce && handle && handle.getState().ignoredDigits.length > 0) {
+        updatedOnce = true;
+        handle.setChoices(updatedChoices);
+      }
+      return "Focused: " + choice.label;
+    }`
+                : `pickButtonText(choice, recordState) {
+      if (!updatedOnce && handle && handle.getState().ignoredDigits.length > 0) {
+        updatedOnce = true;
+        handle.setChoices(updatedChoices);
+      }
+      return recordState.status === "recorded" ? 'Change to "' + choice.label + '"' : 'Pick "' + choice.label + '"';
+    }`;
         return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -609,13 +891,7 @@ handle = mountAnswerPick(host, {
   commitOnOptionEnter: true,
   shortcutTarget: document,
   copy: {
-    ignoredDigitText(digits, choiceCount) {
-      if (!updatedOnce && handle) {
-        updatedOnce = true;
-        handle.setChoices(updatedChoices);
-      }
-      return "Ignored " + digits.join("") + " with " + choiceCount + " choices.";
-    },
+    ${copyOverride},
   },
   onPick(choice) {
     picks.push(choice);
@@ -628,8 +904,12 @@ document.documentElement.dataset.ready = "1";
       };
 
       const server = startRepoFileServer(repoRoot, {
-        "/__test-reentrant-remove": buildFixtureHtml(baseChoices, removedChoices),
-        "/__test-reentrant-relabel": buildFixtureHtml(baseChoices, relabeledChoices),
+        "/__test-reentrant-notice-remove": buildFixtureHtml(baseChoices, removedChoices, "ignoredDigitText"),
+        "/__test-reentrant-notice-relabel": buildFixtureHtml(baseChoices, relabeledChoices, "ignoredDigitText"),
+        "/__test-reentrant-count-remove": buildFixtureHtml(baseChoices, removedChoices, "countText"),
+        "/__test-reentrant-count-relabel": buildFixtureHtml(baseChoices, relabeledChoices, "countText"),
+        "/__test-reentrant-bar-target-remove": buildFixtureHtml(baseChoices, removedChoices, "barTargetText"),
+        "/__test-reentrant-bar-pick-relabel": buildFixtureHtml(baseChoices, relabeledChoices, "pickButtonText"),
       });
 
       type ReentrantSnapshot = {
@@ -640,8 +920,16 @@ document.documentElement.dataset.ready = "1";
           choiceId: string | null;
           choiceLabel: string | null;
         };
+        barCount: number;
+        commitButtons: Array<{
+          targetId: string | null;
+          targetLabel: string | null;
+          text: string;
+        }>;
+        barTargetTexts: string[];
         commitTargetId: string | null;
         commitTargetLabel: string | null;
+        countText: string | null;
         noticeCount: number;
         picks: Array<{ id: string; label: string }>;
         pickEvents: Array<{ id: string; label: string }>;
@@ -652,23 +940,56 @@ document.documentElement.dataset.ready = "1";
         };
       };
 
-      const cases: Array<{ name: string; route: string; expected: Array<{ id: string; label: string }> }> = [
+      const cases: Array<{
+        name: string;
+        route: string;
+        expected: Array<{ id: string; label: string }>;
+        expectedTarget: { id: string; label: string };
+      }> = [
         {
-          name: "focused-removal",
-          route: "/__test-reentrant-remove",
+          name: "ignoredDigitText:focused-removal",
+          route: "/__test-reentrant-notice-remove",
           expected: removedChoices.map(({ id, label }) => ({ id, label })),
+          expectedTarget: { id: "slot-1", label: "North route 01" },
         },
         {
-          name: "same-id-relabel",
-          route: "/__test-reentrant-relabel",
+          name: "ignoredDigitText:same-id-relabel",
+          route: "/__test-reentrant-notice-relabel",
           expected: relabeledChoices.map(({ id, label }) => ({ id, label })),
+          expectedTarget: { id: "slot-5", label: "Overnight rail 05" },
+        },
+        {
+          name: "countText:focused-removal",
+          route: "/__test-reentrant-count-remove",
+          expected: removedChoices.map(({ id, label }) => ({ id, label })),
+          expectedTarget: { id: "slot-1", label: "North route 01" },
+        },
+        {
+          name: "countText:same-id-relabel",
+          route: "/__test-reentrant-count-relabel",
+          expected: relabeledChoices.map(({ id, label }) => ({ id, label })),
+          expectedTarget: { id: "slot-5", label: "Overnight rail 05" },
+        },
+        {
+          name: "barTargetText:focused-removal",
+          route: "/__test-reentrant-bar-target-remove",
+          expected: removedChoices.map(({ id, label }) => ({ id, label })),
+          expectedTarget: { id: "slot-1", label: "North route 01" },
+        },
+        {
+          name: "pickButtonText:same-id-relabel",
+          route: "/__test-reentrant-bar-pick-relabel",
+          expected: relabeledChoices.map(({ id, label }) => ({ id, label })),
+          expectedTarget: { id: "slot-5", label: "Overnight rail 05" },
         },
       ];
 
       try {
         const results: Array<{
+          width: number;
           name: string;
           expected: Array<{ id: string; label: string }>;
+          expectedTarget: { id: string; label: string };
           beforeDigit: ReentrantSnapshot;
           afterDigit: ReentrantSnapshot;
           afterEscape: ReentrantSnapshot;
@@ -676,79 +997,103 @@ document.documentElement.dataset.ready = "1";
           errors: string[];
         }> = [];
 
-        for (const item of cases) {
-          const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-          const page = await context.newPage();
-          const errors: string[] = [];
-          page.on("pageerror", (err) => errors.push(err.message));
-          page.on("console", (msg) => {
-            if (msg.type() === "error") errors.push(msg.text());
-          });
-
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
           try {
-            await page.goto(`${server.baseUrl}${item.route}`, { waitUntil: "load" });
-            await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
-
-            const readSnapshot = (): Promise<ReentrantSnapshot> =>
-              page.evaluate(() => {
-                const active = document.activeElement;
-                const fix = (
-                  window as unknown as {
-                    __apReentrant: {
-                      picks: Array<{ id: string; label: string }>;
-                      pickEvents: Array<{ id: string; label: string }>;
-                      handle: { getState: () => { recordState: { status: string; id?: string; label?: string } } };
-                    };
-                  }
-                ).__apReentrant;
-                const visibleOptions = Array.from(document.querySelectorAll<HTMLElement>("[data-ap-choice-id]"), (el) => ({
-                  id: el.dataset.apChoiceId ?? "",
-                  label: el.querySelector(".cc-ap-opt-label")?.textContent ?? "",
-                }));
-                const rs = fix.handle.getState().recordState;
-                return {
-                  visibleOptions,
-                  activeFocus: {
-                    isBody: active === document.body,
-                    role: active?.getAttribute("role") ?? null,
-                    choiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
-                    choiceLabel:
-                      active instanceof HTMLElement
-                        ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
-                        : null,
-                  },
-                  commitTargetId: document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetId ?? null,
-                  commitTargetLabel:
-                    document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetLabel ?? null,
-                  noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
-                  picks: fix.picks.slice(),
-                  pickEvents: fix.pickEvents.slice(),
-                  recordState: {
-                    status: rs.status,
-                    id: rs.id ?? null,
-                    label: rs.label ?? null,
-                  },
-                };
+            for (const item of cases) {
+              const page = await context.newPage();
+              const errors: string[] = [];
+              page.on("pageerror", (err) => errors.push(err.message));
+              page.on("console", (msg) => {
+                if (msg.type() === "error") errors.push(msg.text());
               });
 
-            await page.click('[data-ap-choice-id="slot-5"]');
-            const beforeDigit = await readSnapshot();
-            await page.keyboard.press("1");
-            const afterDigit = await readSnapshot();
-            await page.keyboard.press("Escape");
-            const afterEscape = await readSnapshot();
-            await page.keyboard.press("Enter");
-            const afterEnter = await readSnapshot();
+              try {
+                await page.goto(`${server.baseUrl}${item.route}`, { waitUntil: "load" });
+                await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
 
-            results.push({
-              name: item.name,
-              expected: item.expected,
-              beforeDigit,
-              afterDigit,
-              afterEscape,
-              afterEnter,
-              errors,
-            });
+                const readSnapshot = (): Promise<ReentrantSnapshot> =>
+                  page.evaluate(() => {
+                    const active = document.activeElement;
+                    const fix = (
+                      window as unknown as {
+                        __apReentrant: {
+                          picks: Array<{ id: string; label: string }>;
+                          pickEvents: Array<{ id: string; label: string }>;
+                          handle: { getState: () => { recordState: { status: string; id?: string; label?: string } } };
+                        };
+                      }
+                    ).__apReentrant;
+                    const visibleOptions = Array.from(document.querySelectorAll<HTMLElement>("[data-ap-choice-id]"), (el) => ({
+                      id: el.dataset.apChoiceId ?? "",
+                      label: el.querySelector(".cc-ap-opt-label")?.textContent ?? "",
+                    }));
+                    const commitButtons = Array.from(document.querySelectorAll<HTMLElement>("[data-ap-commit]"), (btn) => ({
+                      targetId: btn.dataset.apTargetId ?? null,
+                      targetLabel: btn.dataset.apTargetLabel ?? null,
+                      text: (btn.textContent ?? "").trim(),
+                    }));
+                    const barTargetTexts = Array.from(
+                      document.querySelectorAll<HTMLElement>(".cc-ap-bar-target"),
+                      (el) => el.textContent ?? "",
+                    );
+                    const rs = fix.handle.getState().recordState;
+                    return {
+                      visibleOptions,
+                      activeFocus: {
+                        isBody: active === document.body,
+                        role: active?.getAttribute("role") ?? null,
+                        choiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
+                        choiceLabel:
+                          active instanceof HTMLElement
+                            ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
+                            : null,
+                      },
+                      barCount: document.querySelectorAll("[data-ap-bar]").length,
+                      commitButtons,
+                      barTargetTexts,
+                      commitTargetId: document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetId ?? null,
+                      commitTargetLabel:
+                        document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetLabel ?? null,
+                      countText: document.querySelector<HTMLElement>("[data-ap-count]")?.textContent ?? null,
+                      noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
+                      picks: fix.picks.slice(),
+                      pickEvents: fix.pickEvents.slice(),
+                      recordState: {
+                        status: rs.status,
+                        id: rs.id ?? null,
+                        label: rs.label ?? null,
+                      },
+                    };
+                  });
+
+                await page.click('[data-ap-choice-id="slot-5"]');
+                const beforeDigit = await readSnapshot();
+                await page.keyboard.press("1");
+                const afterDigit = await readSnapshot();
+                await page.keyboard.press("Escape");
+                const afterEscape = await readSnapshot();
+                await page.keyboard.press("Enter");
+                const afterEnter = await readSnapshot();
+
+                results.push({
+                  width: vp.width,
+                  name: item.name,
+                  expected: item.expected,
+                  expectedTarget: item.expectedTarget,
+                  beforeDigit,
+                  afterDigit,
+                  afterEscape,
+                  afterEnter,
+                  errors,
+                });
+              } finally {
+                await page.close();
+              }
+            }
           } finally {
             await context.close();
           }
@@ -758,27 +1103,94 @@ document.documentElement.dataset.ready = "1";
           console.log("[answer-pick reentrant]", JSON.stringify(result));
         }
 
-        for (const result of results) {
-          expect(result.errors).toEqual([]);
-          expect(result.beforeDigit.activeFocus.choiceId).toBe("slot-5");
-          expect(result.afterDigit.visibleOptions).toEqual(result.expected);
-          expect(result.afterDigit.activeFocus.isBody).toBe(true);
-          expect(result.afterDigit.activeFocus.choiceId).toBeNull();
-          expect(result.afterEscape.visibleOptions).toEqual(result.expected);
-          expect(result.afterEscape.activeFocus.isBody).toBe(true);
-          expect(result.afterEscape.activeFocus.choiceId).toBeNull();
-          expect(result.afterEnter.visibleOptions).toEqual(result.expected);
-          expect(result.afterEnter.activeFocus.isBody).toBe(true);
-          expect(result.afterEnter.activeFocus.choiceId).toBeNull();
-          expect(result.afterEnter.picks).toEqual([]);
-          expect(result.afterEnter.pickEvents).toEqual([]);
-          expect(result.afterEnter.recordState.status).toBe("idle");
-        }
+        const expectedBefore: ReentrantSnapshot = {
+          visibleOptions: baseExpected,
+          activeFocus: {
+            isBody: false,
+            role: "option",
+            choiceId: "slot-5",
+            choiceLabel: "Midday courier 05",
+          },
+          barCount: 1,
+          commitButtons: [
+            {
+              targetId: "slot-5",
+              targetLabel: "Midday courier 05",
+              text: 'Pick "Midday courier 05"Enter',
+            },
+          ],
+          barTargetTexts: ["Focused: Midday courier 05"],
+          commitTargetId: "slot-5",
+          commitTargetLabel: "Midday courier 05",
+          countText: "11 of 11",
+          noticeCount: 0,
+          picks: [],
+          pickEvents: [],
+          recordState: {
+            status: "idle",
+            id: null,
+            label: null,
+          },
+        };
+
+        expect(results.length).toBe(cases.length * 2);
+        expect(
+          results.map((result) => ({
+            width: result.width,
+            name: result.name,
+            errors: result.errors,
+            beforeDigit: result.beforeDigit,
+            afterDigit: result.afterDigit,
+            afterEscape: result.afterEscape,
+            afterEnter: result.afterEnter,
+          })),
+        ).toEqual(
+          results.map((result) => {
+            const expectedAfter: ReentrantSnapshot = {
+              visibleOptions: result.expected,
+              activeFocus: {
+                isBody: true,
+                role: null,
+                choiceId: null,
+                choiceLabel: null,
+              },
+              barCount: 1,
+              commitButtons: [
+                {
+                  targetId: result.expectedTarget.id,
+                  targetLabel: result.expectedTarget.label,
+                  text: `Pick "${result.expectedTarget.label}"Enter`,
+                },
+              ],
+              barTargetTexts: [`Focused: ${result.expectedTarget.label}`],
+              commitTargetId: result.expectedTarget.id,
+              commitTargetLabel: result.expectedTarget.label,
+              countText: `${result.expected.length} of ${result.expected.length}`,
+              noticeCount: 0,
+              picks: [],
+              pickEvents: [],
+              recordState: {
+                status: "idle",
+                id: null,
+                label: null,
+              },
+            };
+            return {
+              width: result.width,
+              name: result.name,
+              errors: [],
+              beforeDigit: expectedBefore,
+              afterDigit: expectedAfter,
+              afterEscape: expectedAfter,
+              afterEnter: expectedAfter,
+            };
+          }),
+        );
       } finally {
         server.stop();
       }
     },
-    30_000,
+    45_000,
   );
 
   test(
