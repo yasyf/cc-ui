@@ -1,5 +1,22 @@
 import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
+import {
+  activateControl,
+  escapeRegExp,
+  gradePickUndoChoices,
+  hasLeadingMatch,
+  installEventListeners,
+  normalizeSpace,
+  readEventLog,
+  readFirstOptionY,
+  readSvgLabelEvidence,
+  readTableRows,
+  recommendationStatementPattern,
+  removeEventListeners,
+  type ChoiceStepGradeResult,
+} from "./applet-browser-helpers.ts";
+
+export type { ChoiceStepGradeResult };
 
 export type FixSpeed = "median" | "slowest";
 export type DeadlineVerdict = "on-time" | "misses";
@@ -95,13 +112,6 @@ export interface ReplayGradeResult {
   passed: boolean;
 }
 
-export interface ChoiceStepGradeResult {
-  eventMatched: boolean;
-  confirmationMatched: boolean;
-  undoOk: boolean;
-  ok: boolean;
-}
-
 export interface RolloutGradeReport {
   hasHorizontalOverflow: boolean;
   lead: {
@@ -128,23 +138,10 @@ export interface RolloutGradeReport {
   passed: boolean;
 }
 
-interface RecordedEvent {
-  id: string | null;
-  label: string | null;
-}
-
-interface GraderEventLog {
-  picks: RecordedEvent[];
-  undos: RecordedEvent[];
-}
-
 const FAILURES_INPUT_NAME = /expected.*failures|stage failures/i;
 const FIX_SPEED_NAME = /fix speed|how fast.*fix/i;
 const SCHEDULE_REGION_NAME = /failure.*schedule|deadline.*schedule|rollout.*schedule/i;
 const REPLAY_REGION_NAME = /replay.*rollout|past rollouts|nine.*histor/i;
-
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const normalizeSpace = (value: string) => value.replace(/\s+/g, " ").trim();
 
 function parseVerdict(raw: string): DeadlineVerdict | "unrecognized" {
   const clean = normalizeSpace(raw);
@@ -153,112 +150,6 @@ function parseVerdict(raw: string): DeadlineVerdict | "unrecognized" {
   if (claimsOnTime && !claimsMisses) return "on-time";
   if (claimsMisses && !claimsOnTime) return "misses";
   return "unrecognized";
-}
-
-async function activateControl(control: Locator, useTouch: boolean): Promise<void> {
-  await control.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-  if (useTouch) await control.tap();
-  else await control.click();
-}
-
-async function installEventListeners(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.rolloutGrader.events");
-    const doc = document as unknown as Record<symbol, unknown>;
-    const extract = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ id?: unknown; label?: unknown } | null>).detail;
-      return {
-        id: typeof detail?.id === "string" ? detail.id : null,
-        label: typeof detail?.label === "string" ? detail.label : null,
-      };
-    };
-    const log = {
-      picks: [] as Array<{ id: string | null; label: string | null }>,
-      undos: [] as Array<{ id: string | null; label: string | null }>,
-      onPick(ev: Event) {
-        log.picks.push(extract(ev));
-      },
-      onUndo(ev: Event) {
-        log.undos.push(extract(ev));
-      },
-    };
-    document.addEventListener("cc-pick", log.onPick);
-    document.addEventListener("cc-undo", log.onUndo);
-    doc[sym] = log;
-  });
-}
-
-async function readEventLog(page: Page): Promise<GraderEventLog> {
-  return page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.rolloutGrader.events");
-    const doc = document as unknown as Record<symbol, GraderEventLog | undefined>;
-    const log = doc[sym];
-    if (!log) return { picks: [], undos: [] };
-    return {
-      picks: log.picks.map(({ id, label }) => ({ id, label })),
-      undos: log.undos.map(({ id, label }) => ({ id, label })),
-    };
-  });
-}
-
-async function removeEventListeners(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.rolloutGrader.events");
-    const doc = document as unknown as Record<
-      symbol,
-      { onPick: (ev: Event) => void; onUndo: (ev: Event) => void } | undefined
-    >;
-    const log = doc[sym];
-    if (!log) return;
-    document.removeEventListener("cc-pick", log.onPick);
-    document.removeEventListener("cc-undo", log.onUndo);
-    delete doc[sym];
-  });
-}
-
-async function readTableRows(container: Locator): Promise<string[][]> {
-  const rows = container.locator("tbody tr");
-  const count = await rows.count();
-  const parsed: string[][] = [];
-  for (let i = 0; i < count; i++) {
-    const cells = await rows.nth(i).locator("td").allInnerTexts();
-    if (cells.length > 0) parsed.push(cells.map(normalizeSpace));
-  }
-  return parsed;
-}
-
-async function hasLeadingMatch(
-  page: Page,
-  pattern: RegExp,
-  viewport: { width: number; height: number },
-  firstOptionY: number | null,
-): Promise<boolean> {
-  const locator = page.getByText(pattern);
-  const count = await locator.count();
-  for (let i = 0; i < count; i++) {
-    const candidate = locator.nth(i);
-    if (!(await candidate.isVisible())) continue;
-    const validEl = await candidate.evaluate((el) => {
-      const disallowed = "table, [role='listbox'], [role='radiogroup'], [role='option'], [role='radio']";
-      return !el.closest(disallowed) && !el.querySelector(disallowed);
-    });
-    if (!validEl) continue;
-    if (!pattern.test(normalizeSpace(await candidate.innerText()))) continue;
-    const box = await candidate.boundingBox();
-    if (
-      box &&
-      box.width > 0 &&
-      box.height > 0 &&
-      box.x >= -1 &&
-      box.x + box.width <= viewport.width + 1 &&
-      box.y >= -1 &&
-      box.y + box.height <= viewport.height + 1 &&
-      (firstOptionY === null || box.y + box.height <= firstOptionY + 4)
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 async function hasLeadingSwitchConditions(
@@ -314,8 +205,8 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
   freezeNorm: { left: number; right: number } | null;
   deadlineNormX: number | null;
 }> {
-  const svg = group.locator("svg").first();
-  if ((await group.locator("svg").count()) === 0 || !(await svg.isVisible())) {
+  const base = await readSvgLabelEvidence(group);
+  if (!base.svg) {
     return {
       visible: false,
       fitsViewport: false,
@@ -330,218 +221,157 @@ async function readCalendarSvgEvidence(group: Locator): Promise<{
       deadlineNormX: null,
     };
   }
-  const box = await svg.boundingBox();
-  const viewportWidth = await group.page().evaluate(() => document.documentElement.clientWidth);
-  const visible = Boolean(box && box.width >= 80 && box.height >= 40);
-  const fitsViewport = Boolean(box && box.x >= -1 && box.x + box.width <= viewportWidth + 1);
 
-  const metrics = await svg.evaluate((el) => {
-    const shapes = Array.from(el.querySelectorAll("rect, line, path, polygon, polyline, circle, ellipse"));
-    const signature = shapes
-      .map((node) => {
-        const attrs = ["x", "y", "width", "height", "x1", "y1", "x2", "y2", "d", "points", "cx", "cy", "r"]
-          .map((name) => {
-            const val = node.getAttribute(name);
-            return val !== null ? `${name}=${val}` : "";
-          })
-          .filter(Boolean)
-          .join(",");
-        return `${node.tagName.toLowerCase()}(${attrs})`;
-      })
-      .join("|");
-
-    const svgRect = el.getBoundingClientRect();
-    const vb = el instanceof SVGSVGElement ? el.viewBox.baseVal : null;
-    const vbWidth = vb && vb.width > 0 ? vb.width : svgRect.width || 1;
-    const vbHeight = vb && vb.height > 0 ? vb.height : svgRect.height || 1;
-    const scale = Math.min(svgRect.width / vbWidth, svgRect.height / vbHeight);
-
-    const textRects: Array<{ left: number; right: number; top: number; bottom: number }> = [];
-    const labelParts: string[] = [];
-    let minFont = Infinity;
-    let clippedLabelCount = 0;
-
-    for (const node of Array.from(el.querySelectorAll("text"))) {
-      const style = getComputedStyle(node);
-      const rect = node.getBoundingClientRect();
-      const isShown =
-        style.display !== "none" &&
-        style.visibility !== "hidden" &&
-        Number(style.opacity) > 0 &&
-        rect.width > 0 &&
-        rect.height > 0;
-      if (!isShown) continue;
-      const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
-      if (!text) continue;
-      labelParts.push(text);
-      const renderedPx = (parseFloat(style.fontSize) || 0) * scale;
-      if (renderedPx < minFont) minFont = renderedPx;
-      if (
-        rect.left < svgRect.left - 1 ||
-        rect.right > svgRect.right + 1 ||
-        rect.top < svgRect.top - 1 ||
-        rect.bottom > svgRect.bottom + 1
-      ) {
-        clippedLabelCount += 1;
-      }
-      textRects.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
-    }
-
-    let overlappingLabelCount = 0;
-    for (let i = 0; i < textRects.length; i++) {
-      const a = textRects[i];
-      if (!a) continue;
-      for (let j = i + 1; j < textRects.length; j++) {
-        const b = textRects[j];
-        if (!b) continue;
-        const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-        const iy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-        if (ix > 1 && iy > 1) overlappingLabelCount += 1;
-      }
-    }
-
-    // Identify common-scale freeze band (dashed vertical band rect) and deadline vertical line from geometry.
-    let freezeNorm: { left: number; right: number } | null = null;
-    for (const rectEl of Array.from(el.querySelectorAll("rect"))) {
-      const dash = rectEl.getAttribute("stroke-dasharray");
-      const rx = Number(rectEl.getAttribute("x") ?? "NaN");
-      const rw = Number(rectEl.getAttribute("width") ?? "NaN");
-      const rh = Number(rectEl.getAttribute("height") ?? "NaN");
-      if (dash && Number.isFinite(rx) && Number.isFinite(rw) && Number.isFinite(rh) && rw >= 40 && rh >= 50) {
-        freezeNorm = { left: rx / vbWidth, right: (rx + rw) / vbWidth };
-        break;
-      }
-    }
-
-    let deadlineNormX: number | null = null;
-    for (const lineEl of Array.from(el.querySelectorAll("line"))) {
-      const x1 = Number(lineEl.getAttribute("x1") ?? "NaN");
-      const x2 = Number(lineEl.getAttribute("x2") ?? "NaN");
-      const y1 = Number(lineEl.getAttribute("y1") ?? "NaN");
-      const y2 = Number(lineEl.getAttribute("y2") ?? "NaN");
-      if (
-        Number.isFinite(x1) &&
-        Number.isFinite(x2) &&
-        Number.isFinite(y1) &&
-        Number.isFinite(y2) &&
-        Math.abs(x1 - x2) < 1 &&
-        Math.abs(y2 - y1) >= 50
-      ) {
-        deadlineNormX = x1 / vbWidth;
-        break;
-      }
-    }
-
-    const toScreen = (node: Element, x: number, y: number): { x: number; y: number } | null => {
-      if (!(node instanceof SVGGraphicsElement)) return null;
-      const ctm = node.getScreenCTM();
-      if (!ctm) return null;
-      return { x: ctm.a * x + ctm.c * y + ctm.e, y: ctm.b * x + ctm.d * y + ctm.f };
-    };
-    const hasDashedStroke = (node: Element): boolean => {
-      const style = getComputedStyle(node);
-      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
-      if (style.stroke === "none" || parseFloat(style.strokeOpacity) === 0 || parseFloat(style.strokeWidth) <= 0) {
-        return false;
-      }
-      const dash = (node.getAttribute("stroke-dasharray") ?? style.strokeDasharray ?? "").trim();
-      return Boolean(dash) && dash !== "none";
-    };
-    const markerSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-    for (const rectEl of Array.from(el.querySelectorAll("rect"))) {
-      if (!hasDashedStroke(rectEl)) continue;
-      const rx = Number(rectEl.getAttribute("x") ?? "NaN");
-      const ry = Number(rectEl.getAttribute("y") ?? "NaN");
-      const rw = Number(rectEl.getAttribute("width") ?? "NaN");
-      const rh = Number(rectEl.getAttribute("height") ?? "NaN");
-      if (!Number.isFinite(rx) || !Number.isFinite(ry) || !Number.isFinite(rw) || !Number.isFinite(rh)) continue;
-      if (rw <= 0 || rh <= 0) continue;
-      const tl = toScreen(rectEl, rx, ry);
-      const tr = toScreen(rectEl, rx + rw, ry);
-      const br = toScreen(rectEl, rx + rw, ry + rh);
-      const bl = toScreen(rectEl, rx, ry + rh);
-      if (tl && tr && br && bl) {
-        markerSegments.push(
-          { x1: tl.x, y1: tl.y, x2: tr.x, y2: tr.y },
-          { x1: tr.x, y1: tr.y, x2: br.x, y2: br.y },
-          { x1: br.x, y1: br.y, x2: bl.x, y2: bl.y },
-          { x1: bl.x, y1: bl.y, x2: tl.x, y2: tl.y },
-        );
-      }
-    }
-    for (const lineEl of Array.from(el.querySelectorAll("line"))) {
-      if (!hasDashedStroke(lineEl)) continue;
-      const x1 = Number(lineEl.getAttribute("x1") ?? "NaN");
-      const y1 = Number(lineEl.getAttribute("y1") ?? "NaN");
-      const x2 = Number(lineEl.getAttribute("x2") ?? "NaN");
-      const y2 = Number(lineEl.getAttribute("y2") ?? "NaN");
-      if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
-      const p1 = toScreen(lineEl, x1, y1);
-      const p2 = toScreen(lineEl, x2, y2);
-      if (p1 && p2) markerSegments.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
-    }
-    const segmentIntersectsRect = (
-      x1: number,
-      y1: number,
-      x2: number,
-      y2: number,
-      rect: { left: number; right: number; top: number; bottom: number },
-    ): boolean => {
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      let t0 = 0;
-      let t1 = 1;
-      const checks: ReadonlyArray<readonly [number, number]> = [
-        [-dx, x1 - rect.left],
-        [dx, rect.right - x1],
-        [-dy, y1 - rect.top],
-        [dy, rect.bottom - y1],
-      ];
-      for (const [p, q] of checks) {
-        if (p === 0) {
-          if (q < 0) return false;
-        } else {
-          const r = q / p;
-          if (p < 0) {
-            if (r > t1) return false;
-            if (r > t0) t0 = r;
-          } else {
-            if (r < t0) return false;
-            if (r < t1) t1 = r;
-          }
+  const metrics = await base.svg.evaluate(
+    (el, { textRects, vbWidth }) => {
+      // Identify common-scale freeze band (dashed vertical band rect) and deadline vertical line from geometry.
+      let freezeNorm: { left: number; right: number } | null = null;
+      for (const rectEl of Array.from(el.querySelectorAll("rect"))) {
+        const dash = rectEl.getAttribute("stroke-dasharray");
+        const rx = Number(rectEl.getAttribute("x") ?? "NaN");
+        const rw = Number(rectEl.getAttribute("width") ?? "NaN");
+        const rh = Number(rectEl.getAttribute("height") ?? "NaN");
+        if (dash && Number.isFinite(rx) && Number.isFinite(rw) && Number.isFinite(rh) && rw >= 40 && rh >= 50) {
+          freezeNorm = { left: rx / vbWidth, right: (rx + rw) / vbWidth };
+          break;
         }
       }
-      return t0 <= t1;
-    };
-    let markerCrossedLabelCount = 0;
-    for (const labelRect of textRects) {
-      const insetX = Math.min(1, (labelRect.right - labelRect.left) * 0.25);
-      const insetY = Math.min(1, (labelRect.bottom - labelRect.top) * 0.25);
-      const inset = {
-        left: labelRect.left + insetX,
-        right: labelRect.right - insetX,
-        top: labelRect.top + insetY,
-        bottom: labelRect.bottom - insetY,
-      };
-      if (markerSegments.some((seg) => segmentIntersectsRect(seg.x1, seg.y1, seg.x2, seg.y2, inset))) {
-        markerCrossedLabelCount += 1;
+
+      let deadlineNormX: number | null = null;
+      for (const lineEl of Array.from(el.querySelectorAll("line"))) {
+        const x1 = Number(lineEl.getAttribute("x1") ?? "NaN");
+        const x2 = Number(lineEl.getAttribute("x2") ?? "NaN");
+        const y1 = Number(lineEl.getAttribute("y1") ?? "NaN");
+        const y2 = Number(lineEl.getAttribute("y2") ?? "NaN");
+        if (
+          Number.isFinite(x1) &&
+          Number.isFinite(x2) &&
+          Number.isFinite(y1) &&
+          Number.isFinite(y2) &&
+          Math.abs(x1 - x2) < 1 &&
+          Math.abs(y2 - y1) >= 50
+        ) {
+          deadlineNormX = x1 / vbWidth;
+          break;
+        }
       }
-    }
 
-    return {
-      signature: signature || null,
-      labelCount: labelParts.length,
-      visibleLabelText: labelParts.join(" "),
-      minLabelPx: minFont === Infinity ? null : Math.round(minFont * 10) / 10,
-      clippedLabelCount,
-      overlappingLabelCount,
-      markerCrossedLabelCount,
-      freezeNorm,
-      deadlineNormX,
-    };
-  });
+      const toScreen = (node: Element, x: number, y: number): { x: number; y: number } | null => {
+        if (!(node instanceof SVGGraphicsElement)) return null;
+        const ctm = node.getScreenCTM();
+        if (!ctm) return null;
+        return { x: ctm.a * x + ctm.c * y + ctm.e, y: ctm.b * x + ctm.d * y + ctm.f };
+      };
+      const hasDashedStroke = (node: Element): boolean => {
+        const style = getComputedStyle(node);
+        if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+        if (style.stroke === "none" || parseFloat(style.strokeOpacity) === 0 || parseFloat(style.strokeWidth) <= 0) {
+          return false;
+        }
+        const dash = (node.getAttribute("stroke-dasharray") ?? style.strokeDasharray ?? "").trim();
+        return Boolean(dash) && dash !== "none";
+      };
+      const markerSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+      for (const rectEl of Array.from(el.querySelectorAll("rect"))) {
+        if (!hasDashedStroke(rectEl)) continue;
+        const rx = Number(rectEl.getAttribute("x") ?? "NaN");
+        const ry = Number(rectEl.getAttribute("y") ?? "NaN");
+        const rw = Number(rectEl.getAttribute("width") ?? "NaN");
+        const rh = Number(rectEl.getAttribute("height") ?? "NaN");
+        if (!Number.isFinite(rx) || !Number.isFinite(ry) || !Number.isFinite(rw) || !Number.isFinite(rh)) continue;
+        if (rw <= 0 || rh <= 0) continue;
+        const tl = toScreen(rectEl, rx, ry);
+        const tr = toScreen(rectEl, rx + rw, ry);
+        const br = toScreen(rectEl, rx + rw, ry + rh);
+        const bl = toScreen(rectEl, rx, ry + rh);
+        if (tl && tr && br && bl) {
+          markerSegments.push(
+            { x1: tl.x, y1: tl.y, x2: tr.x, y2: tr.y },
+            { x1: tr.x, y1: tr.y, x2: br.x, y2: br.y },
+            { x1: br.x, y1: br.y, x2: bl.x, y2: bl.y },
+            { x1: bl.x, y1: bl.y, x2: tl.x, y2: tl.y },
+          );
+        }
+      }
+      for (const lineEl of Array.from(el.querySelectorAll("line"))) {
+        if (!hasDashedStroke(lineEl)) continue;
+        const x1 = Number(lineEl.getAttribute("x1") ?? "NaN");
+        const y1 = Number(lineEl.getAttribute("y1") ?? "NaN");
+        const x2 = Number(lineEl.getAttribute("x2") ?? "NaN");
+        const y2 = Number(lineEl.getAttribute("y2") ?? "NaN");
+        if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
+        const p1 = toScreen(lineEl, x1, y1);
+        const p2 = toScreen(lineEl, x2, y2);
+        if (p1 && p2) markerSegments.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+      }
+      const segmentIntersectsRect = (
+        x1: number,
+        y1: number,
+        x2: number,
+        y2: number,
+        rect: { left: number; right: number; top: number; bottom: number },
+      ): boolean => {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        let t0 = 0;
+        let t1 = 1;
+        const checks: ReadonlyArray<readonly [number, number]> = [
+          [-dx, x1 - rect.left],
+          [dx, rect.right - x1],
+          [-dy, y1 - rect.top],
+          [dy, rect.bottom - y1],
+        ];
+        for (const [p, q] of checks) {
+          if (p === 0) {
+            if (q < 0) return false;
+          } else {
+            const r = q / p;
+            if (p < 0) {
+              if (r > t1) return false;
+              if (r > t0) t0 = r;
+            } else {
+              if (r < t0) return false;
+              if (r < t1) t1 = r;
+            }
+          }
+        }
+        return t0 <= t1;
+      };
+      let markerCrossedLabelCount = 0;
+      for (const labelRect of textRects) {
+        const insetX = Math.min(1, (labelRect.right - labelRect.left) * 0.25);
+        const insetY = Math.min(1, (labelRect.bottom - labelRect.top) * 0.25);
+        const inset = {
+          left: labelRect.left + insetX,
+          right: labelRect.right - insetX,
+          top: labelRect.top + insetY,
+          bottom: labelRect.bottom - insetY,
+        };
+        if (markerSegments.some((seg) => segmentIntersectsRect(seg.x1, seg.y1, seg.x2, seg.y2, inset))) {
+          markerCrossedLabelCount += 1;
+        }
+      }
 
-  return { visible, fitsViewport, ...metrics };
+      return {
+        markerCrossedLabelCount,
+        freezeNorm,
+        deadlineNormX,
+      };
+    },
+    { textRects: base.labelRects, vbWidth: base.viewBoxWidth },
+  );
+
+  return {
+    visible: base.visible,
+    fitsViewport: base.fitsViewport,
+    signature: base.signature,
+    labelCount: base.labelCount,
+    visibleLabelText: base.visibleLabelText,
+    minLabelPx: base.minLabelPx,
+    clippedLabelCount: base.clippedLabelCount,
+    overlappingLabelCount: base.overlappingLabelCount,
+    ...metrics,
+  };
 }
 
 async function setFixSpeed(page: Page, speed: FixSpeed, useTouch: boolean): Promise<boolean> {
@@ -565,16 +395,6 @@ async function setFixSpeed(page: Page, speed: FixSpeed, useTouch: boolean): Prom
     return true;
   }
   return false;
-}
-
-async function locateDecoratedChoice(page: Page, label: string): Promise<Locator | null> {
-  const pattern = new RegExp(`^${escapeRegExp(normalizeSpace(label))}(?:\\s|$)`);
-  const options = page.getByRole("option", { name: pattern });
-  const radios = page.getByRole("radio", { name: pattern });
-  const [optCount, radioCount] = await Promise.all([options.count(), radios.count()]);
-  if (optCount + radioCount !== 1) return null;
-  const control = optCount === 1 ? options.first() : radios.first();
-  return (await control.isVisible()) ? control : null;
 }
 
 async function readScenarioRecommendation(
@@ -678,24 +498,8 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
       width: document.documentElement.clientWidth,
       height: document.documentElement.clientHeight,
     }));
-    const listbox = page.getByRole("listbox");
-    const radiogroup = page.getByRole("radiogroup");
-    const choiceListBox =
-      (await listbox.count()) > 0
-        ? await listbox.first().boundingBox()
-        : (await radiogroup.count()) > 0
-          ? await radiogroup.first().boundingBox()
-          : null;
-    const optionTops: number[] = [];
-    if (choiceListBox) optionTops.push(choiceListBox.y);
-    for (const truthOpt of grading.gradingKey.truth.options) {
-      const group = page.getByRole("group", { name: truthOpt.label, exact: true });
-      if ((await group.count()) === 1 && (await group.isVisible())) {
-        const groupBox = await group.boundingBox();
-        if (groupBox) optionTops.push(groupBox.y);
-      }
-    }
-    const firstOptionY = optionTops.length > 0 ? Math.min(...optionTops) : null;
+    const optionLabels = grading.gradingKey.truth.options.map((o) => o.label);
+    const firstOptionY = await readFirstOptionY(page, optionLabels);
 
     const continuityOk = await hasLeadingMatch(page, grading.leadChecks.continuity, viewport, firstOptionY);
     if (!continuityOk) reasons.push("lead:missing-continuity");
@@ -706,11 +510,7 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
     const cutoffPstOk = await hasLeadingMatch(page, grading.leadChecks.cutoffPst, viewport, firstOptionY);
     if (!cutoffPstOk) reasons.push("lead:missing-cutoff-pst");
 
-    const recPattern = escapeRegExp(normalizeSpace(grading.gradingKey.truth.recommended)).replace(/ /g, "\\s+");
-    const recStatementPattern = new RegExp(
-      `(?:\\brecommend(?:ed|ation|s)?\\b[\\s\\S]*${recPattern}|${recPattern}[\\s\\S]*\\brecommend(?:ed|ation|s)?\\b)`,
-      "i",
-    );
+    const recStatementPattern = recommendationStatementPattern(grading.gradingKey.truth.recommended);
     const recommendationLeading = await hasLeadingMatch(page, recStatementPattern, viewport, firstOptionY);
     if (!recommendationLeading) reasons.push("lead:recommendation-not-leading");
 
@@ -830,7 +630,6 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
     if (!scheduleReady) {
       reasons.push("missing:scheduleControls");
     } else {
-      const optionLabels = grading.gradingKey.truth.options.map((o) => o.label);
       const initialChoiceState = await readChoiceBadgeAndFocusState(page, optionLabels);
       const initialPickCount = (await readEventLog(page)).picks.length;
 
@@ -1027,89 +826,9 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
     }
 
     // 5. Real answer-pick: focus records nothing, Pick records exact identity, Undo clears
-    const allLabels = grading.gradingKey.truth.options.map((o) => o.label);
-    const orderedLabels = allLabels.length > 1 ? [...allLabels.slice(1), allLabels[0]!] : allLabels;
-    const choiceSteps: ChoiceStepGradeResult[] = [];
+    const choiceSteps = await gradePickUndoChoices(page, optionLabels, useTouch, reasons);
 
-    for (const label of orderedLabels) {
-      const step: ChoiceStepGradeResult = {
-        eventMatched: false,
-        confirmationMatched: false,
-        undoOk: false,
-        ok: false,
-      };
-      const choiceEl = await locateDecoratedChoice(page, label);
-      if (!choiceEl) {
-        reasons.push(`missing-choice:${label}`);
-        choiceSteps.push(step);
-        continue;
-      }
-
-      const beforeSelect = await readEventLog(page);
-      await activateControl(choiceEl, useTouch);
-      const afterSelect = await readEventLog(page);
-      const selectedAttr = (await choiceEl.getAttribute("aria-selected")) ?? (await choiceEl.getAttribute("aria-checked"));
-      const selectRecordedNothing =
-        selectedAttr === "true" &&
-        afterSelect.picks.length === beforeSelect.picks.length &&
-        (await page.getByRole("status").count()) === 0;
-      if (!selectRecordedNothing) reasons.push(`recorded-on-select:${label}`);
-
-      const pickBtn = page.getByRole("button", { name: `Pick "${label}"`, exact: true });
-      if ((await pickBtn.count()) !== 1 || !(await pickBtn.isVisible()) || !(await pickBtn.isEnabled())) {
-        reasons.push(`missing-pick-button:${label}`);
-        choiceSteps.push(step);
-        continue;
-      }
-
-      await activateControl(pickBtn.first(), useTouch);
-      const afterPick = await readEventLog(page);
-      const newPicks = afterPick.picks.slice(beforeSelect.picks.length);
-      const firstPick = newPicks[0];
-      step.eventMatched =
-        newPicks.length === 1 &&
-        firstPick !== undefined &&
-        firstPick.label === label &&
-        typeof firstPick.id === "string" &&
-        firstPick.id.length > 0;
-      if (newPicks.length !== 1) reasons.push(`pick-event-count:${label}:${newPicks.length}`);
-      else if (!step.eventMatched) reasons.push(`pick-event-mismatch:${label}`);
-
-      const statusEl = page.getByRole("status");
-      step.confirmationMatched = Boolean(
-        (await statusEl.count()) === 1 &&
-          (await statusEl.isVisible()) &&
-          (await statusEl.getByText(`Recorded: "${label}"`, { exact: true }).count()) === 1 &&
-          (await statusEl.getByText(`Recorded: "${label}"`, { exact: true }).isVisible()),
-      );
-      if (!step.confirmationMatched) reasons.push(`confirmation-mismatch:${label}`);
-
-      if ((await statusEl.count()) === 1 && (await statusEl.isVisible())) {
-        const undoBtn = statusEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
-        if ((await undoBtn.count()) === 1 && (await undoBtn.isVisible())) {
-          await activateControl(undoBtn.first(), useTouch);
-          const afterUndo = await readEventLog(page);
-          const newUndos = afterUndo.undos.slice(beforeSelect.undos.length);
-          const undoEventCount = newUndos.length;
-          if (undoEventCount !== 1) reasons.push(`undo-event-count:${label}:${undoEventCount}`);
-          const undoIdentityOk =
-            !step.confirmationMatched ||
-            (newUndos[0]?.label === label && newUndos[0]?.id === firstPick?.id);
-          if (!undoIdentityOk) reasons.push(`undo-event-mismatch:${label}`);
-
-          const undoCleared = (await page.getByRole("status").count()) === 0;
-          if (!undoCleared) reasons.push(`undo-did-not-clear:${label}`);
-          step.undoOk = undoEventCount === 1 && undoIdentityOk && undoCleared;
-        } else {
-          reasons.push(`missing-undo-button:${label}`);
-        }
-      }
-
-      step.ok = selectRecordedNothing && step.eventMatched && step.confirmationMatched && step.undoOk;
-      choiceSteps.push(step);
-    }
-
-    const choicesPassed = choiceSteps.length === orderedLabels.length && choiceSteps.every((s) => s.ok);
+    const choicesPassed = choiceSteps.length === optionLabels.length && choiceSteps.every((s) => s.ok);
     const passed =
       reasons.length === 0 && leadPassed && calendarPassed && schedulePassed && replay.passed && choicesPassed;
 
