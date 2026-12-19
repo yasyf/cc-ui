@@ -560,6 +560,7 @@ function buildGardenAppletHtml(
   .rules-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
   .warn-note { margin: 0; padding: 8px 10px; border: 1px solid #d97706; background: #fffbeb; color: #92400e; border-radius: 6px; font-size: 13px; }
   .own-panel { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; background: #f8fafc; display: flex; flex-direction: column; gap: 6px; }
+  .own-panel[hidden] { display: none; }
   .own-panel label { font-weight: 600; font-size: 13px; }
   .own-panel input[type="text"] { width: 100%; min-height: 38px; padding: 8px 10px; font-size: 14px; border: 1px solid #94a3b8; border-radius: 6px; }
   .own-panel p { margin: 0; font-size: 12px; color: #475569; }
@@ -2465,56 +2466,62 @@ async function runIsolatedFaultGroup(
       { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
     ] as const;
 
-    for (const vp of viewports) {
-      const context = await browser.newContext({
-        viewport: { width: vp.width, height: vp.height },
-        hasTouch: vp.hasTouch,
-      });
-      await context.route("**/*", async (route) => {
-        if (allowedUrls.has(route.request().url())) {
-          await route.continue();
-          return;
-        }
-        await route.abort("blockedbyclient");
-      });
-      const page = await context.newPage();
-      const errors: string[] = [];
-      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
-      page.on("console", (msg) => {
-        if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
-      });
-
-      try {
-        const lines = [`[garden-applet-grader] isolated (${groupTitle}) ${vp.label}`];
-        const results: Array<{ item: IsolatedFaultCase; report: GardenGradeReport }> = [];
-        for (const item of cases) {
-          errors.length = 0;
-          await page.goto(`${base}/${item.fault}`, { waitUntil: "load" });
-          await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
-          await page.evaluate(() => window.scrollTo(0, 0));
-          const report = await gradeGardenApplet(page, grading);
-          if (errors.length > 0) {
-            throw new Error(`Unexpected browser errors on ${item.fault} (${vp.label}):\n${errors.join("\n")}`);
-          }
-          lines.push(formatVariantSummary(item.fault, report));
-          results.push({ item, report });
-        }
-        console.log(lines.join("\n"));
-        for (const { item, report } of results) {
-          expect({
-            fault: item.fault,
-            viewport: vp.label,
-            passed: report.passed,
-            reasons: report.reasons,
-          }).toEqual({
-            fault: item.fault,
-            viewport: vp.label,
-            passed: false,
-            reasons: [item.expectedReason],
+    const runsByViewport = await Promise.all(
+      viewports.map(async (vp) => {
+        const context = await browser.newContext({
+          viewport: { width: vp.width, height: vp.height },
+          hasTouch: vp.hasTouch,
+        });
+        try {
+          await context.route("**/*", async (route) => {
+            if (allowedUrls.has(route.request().url())) {
+              await route.continue();
+              return;
+            }
+            await route.abort("blockedbyclient");
           });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+          });
+
+          const lines = [`[garden-applet-grader] isolated (${groupTitle}) ${vp.label}`];
+          const results: Array<{ item: IsolatedFaultCase; report: GardenGradeReport }> = [];
+          for (const item of cases) {
+            errors.length = 0;
+            await page.goto(`${base}/${item.fault}`, { waitUntil: "load" });
+            await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+            await page.evaluate(() => window.scrollTo(0, 0));
+            const report = await gradeGardenApplet(page, grading);
+            if (errors.length > 0) {
+              throw new Error(`Unexpected browser errors on ${item.fault} (${vp.label}):\n${errors.join("\n")}`);
+            }
+            lines.push(formatVariantSummary(item.fault, report));
+            results.push({ item, report });
+          }
+          return { vp, lines, results };
+        } finally {
+          await context.close();
         }
-      } finally {
-        await context.close();
+      }),
+    );
+
+    for (const { vp, lines, results } of runsByViewport) {
+      console.log(lines.join("\n"));
+      for (const { item, report } of results) {
+        expect({
+          fault: item.fault,
+          viewport: vp.label,
+          passed: report.passed,
+          reasons: report.reasons,
+        }).toEqual({
+          fault: item.fault,
+          viewport: vp.label,
+          passed: false,
+          reasons: [item.expectedReason],
+        });
       }
     }
   } finally {
