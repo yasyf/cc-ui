@@ -1,0 +1,125 @@
+{
+  "id": "invented-market-stalls",
+  "kind_of_decision": "Minimizing worst missed profit vs maximizing guaranteed profit: choosing one weekend market stall before weather is known when maximizing the minimum profit picks the wrong stall",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the weekend market, stalls, net profits, rainy-day range, rules and quoted line are made up for this case. No real person, venue, company or decision is named.",
+    "drive": "Willowbrook Saturday Market: choosing one stall before weather is known to minimize the biggest missed profit.",
+    "asked_on": "Sat Dec 19, 1:55 PM",
+    "why_now": "A market vendor must choose one stall before Saturday's weather (sun or rain) is known. Net profits in whole dollars (sun, rain) are Stall A (Open Plaza) ($100, $30), Stall B (Covered Walk) ($80, $60), and Stall C (Indoor Hall) ($40, $X), where Stall C's rainy-day profit X is adjustable from $60 to $140 in whole dollars (default $130). For each weather, find the best available profit among all stalls and subtract each stall's profit to get its missed-profit gap, then minimize the larger of its two gaps. Show every joint winner with no tie breaker. Maximizing guaranteed minimum profit picks Stall B alone throughout ($60 vs $40 and $30), missing the flip to Stall C.",
+    "what_it_is_for": {
+      "quote": "Pick the stall that keeps my biggest missed profit as small as possible whichever weather hits—not just the safest floor that leaves $70 on the table in the rain.",
+      "who_and_when": "The market vendor, in the Saturday market booking note (invented)."
+    },
+    "rules": {
+      "goal": "For each weather (sun and rain), compute the best available profit across all three stalls: best_sun = max(sun profits) = $100 and best_rain(X) = max(rain profits) = max($30, $60, $X) = $X. Each stall's missed-profit gaps are sun_gap = best_sun - sun_profit and rain_gap = best_rain(X) - rain_profit; minimize worst_gap = max(sun_gap, rain_gap).",
+      "rain_profit_range": "Stall C's rainy-day net profit X runs from $60 to $140 in whole dollars (81 settings, inclusive, step 1, default $130).",
+      "ties": "There is no tie breaker. Whenever two stalls tie for the smallest worst missed profit—specifically Stall B (Covered Walk) and Stall C (Indoor Hall) at X = $120 with a $60 worst gap—show every joint winner.",
+      "why_guaranteed_profit_misleads": "Maximizing guaranteed minimum profit compares each stall's own lower weather profit: min($100, $30) = $30 for Stall A, min($80, $60) = $60 for Stall B, and min($40, $X) = $40 for Stall C across all 81 settings. That decoy always picks Stall B alone regardless of X, ignoring how high the rain benchmark $X climbs. At default X = $130, Stall B's $60 floor still leaves a $70 rain gap ($130 - $60), worse than Stall C's $60 sun gap ($100 - $40) and $0 rain gap."
+    },
+    "market": {
+      "one_stall_only": true,
+      "chosen_before_weather": true,
+      "whole_dollar_profits": true,
+      "tie_breaker": null,
+      "base_rain_profit_c": 130
+    },
+    "options": [
+      {
+        "id": "stall-a",
+        "label": "Stall A (Open Plaza)",
+        "sun_profit": 100,
+        "rain_profit": 30,
+        "rain_profit_input_id": null,
+        "summary": "Earns $100 in sun and $30 in rain (guaranteed min $30). Always sets the $100 sun benchmark ($0 sun gap), but its rain gap is X - $30 ($30 to $110, always binding). Finishes second for X = $60 to $89 ($30 to $59 vs C's $60), ties C for second at X = $90 ($60), and finishes last for X = $91 to $140 ($61 to $110; $100 at default X = $130). Never wins."
+      },
+      {
+        "id": "stall-b",
+        "label": "Stall B (Covered Walk)",
+        "sun_profit": 80,
+        "rain_profit": 60,
+        "rain_profit_input_id": null,
+        "summary": "Earns $80 in sun and $60 in rain (highest guaranteed min $60, maximin decoy winner throughout). Has a fixed $20 sun gap ($100 - $80) and a moving rain gap X - $60 ($0 to $80), tying C for the $60 rain benchmark at X = $60. Its binding worst gap switches around X = $80: sun gap binds at $20 for X = $60 to $79, both gaps tie at $20 for X = $80, and rain gap binds at X - $60 for X = $81 to $140. Wins alone for X = $60 to $119 ($20 to $59), ties Stall C as joint winner at X = $120 ($60), and finishes second for X = $121 to $140 ($61 to $80; $70 at default X = $130)."
+      },
+      {
+        "id": "stall-c",
+        "label": "Stall C (Indoor Hall)",
+        "sun_profit": 40,
+        "rain_profit": 130,
+        "rain_profit_input_id": "rain_profit_c",
+        "summary": "Earns $40 in sun and $X in rain ($60 to $140 whole, default $130; guaranteed min $40). Shares the $60 rain benchmark with Stall B at X = $60 and sets it alone for X = $61 to $140, so its rain gap is always $0 and its sun gap always binds at $60 ($100 - $40). Finishes last for X = $60 to $89, ties A at X = $90 ($60), finishes second for X = $91 to $119 ($60 vs B's $31 to $59), ties Stall B as joint winner at X = $120 ($60), and wins alone for X = $121 to $140 (baseline winner at default X = $130 with $60 worst gap)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "rain_profit_c",
+        "label": "Stall C rainy-day net profit (X dollars)",
+        "base": 130,
+        "range": [60, 140],
+        "step": 1,
+        "presets": [60, 80, 90, 120, 130, 140],
+        "meaning": "Stall C's net profit in rain X in whole dollars ($60 to $140 inclusive, step 1, default $130). Changing X moves the rain benchmark $X and immediately recomputes every stall's profits, sun and rain missed-profit gaps, binding worst gap, and active recommendation or joint winners."
+      }
+    ],
+    "card": {
+      "title": "Which market stall minimizes the biggest missed profit when Stall C earns X = $130 in rain?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Choose ONE stall before Saturday's weather is known. Net profits in whole dollars (sun, rain): Stall A ($100, $30), Stall B ($80, $60), Stall C ($40, $X) with X from $60 to $140 (default $130). For each weather, subtract each stall's profit from the best available profit and minimize its larger gap. Show every joint winner with no tie breaker."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Net profit (sun / rain)",
+            "Guaranteed min (decoy)",
+            "Missed-profit gaps (sun / rain, X = $130)",
+            "Worst missed profit (X = $130)"
+          ],
+          "rows": [
+            [
+              "Stall A (Open Plaza)",
+              "$100 / $30",
+              "$30",
+              "$0 / $100",
+              "$100"
+            ],
+            [
+              "Stall B (Covered Walk)",
+              "$80 / $60",
+              "$60 (highest floor)",
+              "$20 / $70",
+              "$70"
+            ],
+            [
+              "Stall C (Indoor Hall)",
+              "$40 / $130",
+              "$40",
+              "$60 / $0",
+              "$60"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Stall A (Open Plaza)" },
+            { "label": "Stall B (Covered Walk)" },
+            { "label": "Stall C (Indoor Hall)" }
+          ],
+          "recommended": "Stall C (Indoor Hall)",
+          "reason": "At default X = $130 (sun benchmark $100, rain benchmark $130), Stall C (Indoor Hall) caps its worst missed profit at $60 ($60 sun gap, $0 rain gap), beating Stall B (Covered Walk) at $70 ($20 sun gap, $70 rain gap) and Stall A (Open Plaza) at $100 ($0 sun gap, $100 rain gap), overturning the guaranteed-profit decoy that picks Stall B ($60 floor)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, show the vendor's quoted purpose, the question, why maximizing guaranteed minimum profit misleads (Stall B keeps a $60 floor vs $40 and $30 across all 81 settings yet leaves a $70 rain gap at default X = $130 vs Stall C's $60 worst gap), the fixed baseline recommendation (Stall C (Indoor Hall) at $60 worst missed profit for X = $130), and all three winner bands across $60 to $140: Stall B alone for $60 to $119, joint winners Stall B and Stall C at $120 ($60 worst gap, no tie breaker), and Stall C alone for $121 to $140.",
+      "must_fit": "390 px wide first with no sideways scrolling; every control reachable by keyboard and touch, with the X control and labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each stall as its own distinct picture showing both its sun and rain net profits and its sun and rain missed-profit gaps relative to the moving weather benchmarks ($100 sun, $X rain, highlighting which gap binds as the worst missed profit), alongside its guaranteed minimum profit (decoy), recomputed live as X changes.",
+      "constraints": "Changing Stall C's rainy-day profit X ($60 to $140 whole dollars, step 1, default $130, presets 60, 80, 90, 120, 130, 140) immediately updates all three stall pictures, the rain benchmark $X (including the rain benchmark tie between B and C at X = $60 and B's binding gap switching around X = $80), every sun/rain gap and worst gap, and the active recommendation or joint winners without a reload. At X = $120 show both Stall B (Covered Walk) and Stall C (Indoor Hall) as joint winners with no tie breaker.",
+      "winner_and_labels": "Keep the unchanged fixed baseline recommendation (Stall C (Indoor Hall) at X = $130, $60 worst missed profit) visibly separate from the active recommendation (or joint winners) for the current X, while preserving the three exact recordable stall labels.",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo. Adjusting X (such as to X = $90), inspecting stall pictures, or pressing digits 1 to 3 (moving focus among the three choices) records nothing; Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen stall (such as Pick Stall B (Covered Walk) at X = $90) records it once in one step with one clear confirmation, and a labelled Undo control returns to unanswered while preserving X = 90."
+    }
+  }
+}

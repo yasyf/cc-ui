@@ -18,6 +18,7 @@ const EXPECTED_IDS = [
   "invented-bakery-boxes",
   "invented-ferry-seats",
   "invented-garden-opening",
+  "invented-market-stalls",
   "invented-parcel-mix",
   "invented-photo-archive",
   "invented-print-cutover",
@@ -79,7 +80,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirteen invented cases with author input separate from grading keys", () => {
+  test("loads exactly the fourteen invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -3543,6 +3544,270 @@ describe("invented-shuttle-deadline deciding calculations", () => {
       "100%",
       "on-time",
       "late",
+      "picture",
+      "joint winners",
+      "no tie breaker",
+      "baseline",
+      "active",
+      "preserving",
+      "Pick",
+      "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-market-stalls deciding calculations", () => {
+  const marketCase = loadDecisionCase("invented-market-stalls");
+  interface StallOption {
+    id: string;
+    label: string;
+    sun_profit: number;
+    rain_profit: number;
+    rain_profit_input_id: "rain_profit_c" | null;
+    summary: string;
+  }
+  const decision = marketCase.input.decision as {
+    market: {
+      one_stall_only: boolean;
+      chosen_before_weather: boolean;
+      whole_dollar_profits: boolean;
+      tie_breaker: string | null;
+      base_rain_profit_c: number;
+    };
+    options: StallOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const STALL_A = "Stall A (Open Plaza)";
+  const STALL_B = "Stall B (Covered Walk)";
+  const STALL_C = "Stall C (Indoor Hall)";
+
+  function evaluateStalls(rainProfitC: number) {
+    const profits = decision.options.map((opt) => ({
+      id: opt.id,
+      label: opt.label,
+      sunProfit: opt.sun_profit,
+      rainProfit: opt.rain_profit_input_id === "rain_profit_c" ? rainProfitC : opt.rain_profit,
+    }));
+    const bestSun = Math.max(...profits.map((p) => p.sunProfit));
+    const bestRain = Math.max(...profits.map((p) => p.rainProfit));
+    const sunBenchmarkLeaders = profits.filter((p) => p.sunProfit === bestSun).map((p) => p.label);
+    const rainBenchmarkLeaders = profits.filter((p) => p.rainProfit === bestRain).map((p) => p.label);
+
+    const evaluated = profits.map((p) => {
+      const sunGap = bestSun - p.sunProfit;
+      const rainGap = bestRain - p.rainProfit;
+      const worstGap = Math.max(sunGap, rainGap);
+      const bindingGap: "sun" | "rain" | "both" = sunGap > rainGap ? "sun" : rainGap > sunGap ? "rain" : "both";
+      const minProfit = Math.min(p.sunProfit, p.rainProfit);
+      return { ...p, sunGap, rainGap, worstGap, bindingGap, minProfit };
+    });
+
+    const regretOrdered = [...evaluated].sort((a, b) => a.worstGap - b.worstGap);
+    const bestWorstGap = regretOrdered[0]!.worstGap;
+    const regretWinners = evaluated.filter((e) => e.worstGap === bestWorstGap).map((e) => e.label);
+
+    const maximinOrdered = [...evaluated].sort((a, b) => b.minProfit - a.minProfit);
+    const bestMinProfit = maximinOrdered[0]!.minProfit;
+    const maximinWinners = evaluated.filter((e) => e.minProfit === bestMinProfit).map((e) => e.label);
+
+    return {
+      bestSun,
+      bestRain,
+      sunBenchmarkLeaders,
+      rainBenchmarkLeaders,
+      evaluated,
+      regretOrdered,
+      bestWorstGap,
+      regretWinners,
+      maximinOrdered,
+      bestMinProfit,
+      maximinWinners,
+    };
+  }
+
+  test("validates schema, missed-profit rules, card rows, and default X = 130 vs guaranteed-profit decoy", () => {
+    const rawGrading = JSON.parse(readFileSync(join(marketCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.market).toEqual({
+      one_stall_only: true,
+      chosen_before_weather: true,
+      whole_dollar_profits: true,
+      tie_breaker: null,
+      base_rain_profit_c: 130,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => [o.sun_profit, o.rain_profit, o.rain_profit_input_id])).toEqual([
+      [100, 30, null],
+      [80, 60, null],
+      [40, 130, "rain_profit_c"],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    expect(decision.changeable_inputs.map((c) => [c.id, c.base, c.range, c.step, c.presets])).toEqual([
+      ["rain_profit_c", 130, [60, 140], 1, [60, 80, 90, 120, 130, 140]],
+    ]);
+
+    const atDefault = evaluateStalls(130);
+    expect(atDefault.bestSun).toBe(100);
+    expect(atDefault.bestRain).toBe(130);
+    expect(atDefault.evaluated.map((e) => [e.sunGap, e.rainGap, e.worstGap])).toEqual([
+      [0, 100, 100],
+      [20, 70, 70],
+      [60, 0, 60],
+    ]);
+    expect(atDefault.evaluated.map((e) => e.minProfit)).toEqual([30, 60, 40]);
+    expect(atDefault.regretWinners).toEqual([STALL_C]);
+    expect(atDefault.regretOrdered.map((e) => e.label)).toEqual([STALL_C, STALL_B, STALL_A]);
+    expect(atDefault.maximinWinners).toEqual([STALL_B]);
+    expect(atDefault.maximinOrdered.map((e) => e.label)).toEqual([STALL_B, STALL_C, STALL_A]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, profitText, floorText, gapsText, worstText] = tableBlock.rows[i]!;
+        const ev = atDefault.evaluated[i]!;
+        expect(optLabel).toBe(ev.label);
+        expect(profitText).toBe(`$${ev.sunProfit} / $${ev.rainProfit}`);
+        expect(floorText).toBe(ev.minProfit === atDefault.bestMinProfit ? `$${ev.minProfit} (highest floor)` : `$${ev.minProfit}`);
+        expect(gapsText).toBe(`$${ev.sunGap} / $${ev.rainGap}`);
+        expect(worstText).toBe(`$${ev.worstGap}`);
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(marketCase.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(marketCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe(STALL_C);
+      expect(atDefault.regretWinners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("independently verifies all 81 settings, rain benchmark tie, B binding-gap switch, and guaranteed-profit decoy", () => {
+    const counts: Record<string, number> = {
+      [STALL_B]: 0,
+      [`${STALL_B}|${STALL_C}`]: 0,
+      [STALL_C]: 0,
+    };
+    const switchPoints: number[] = [];
+    let prevKey = "";
+    let totalSettings = 0;
+    let maximinMatches = 0;
+    let maximinIncompleteTies = 0;
+    let maximinStrictlyWrong = 0;
+
+    for (let x = 60; x <= 140; x++) {
+      totalSettings++;
+      const res = evaluateStalls(x);
+      const [evA, evB, evC] = res.evaluated;
+
+      expect(res.bestSun).toBe(100);
+      expect(res.bestRain).toBe(x);
+      expect(res.sunBenchmarkLeaders).toEqual([STALL_A]);
+      expect(res.rainBenchmarkLeaders).toEqual(x === 60 ? [STALL_B, STALL_C] : [STALL_C]);
+
+      expect([evA!.sunGap, evA!.rainGap, evA!.worstGap]).toEqual([0, x - 30, x - 30]);
+      expect([evB!.sunGap, evB!.rainGap, evB!.worstGap]).toEqual([20, x - 60, Math.max(20, x - 60)]);
+      expect([evC!.sunGap, evC!.rainGap, evC!.worstGap]).toEqual([60, 0, 60]);
+
+      expect(evB!.bindingGap).toBe(x < 80 ? "sun" : x === 80 ? "both" : "rain");
+
+      const expectedWinners = x <= 119 ? [STALL_B] : x === 120 ? [STALL_B, STALL_C] : [STALL_C];
+      expect(res.regretWinners).toEqual(expectedWinners);
+
+      const winnerKey = res.regretWinners.join("|");
+      if (prevKey && winnerKey !== prevKey) switchPoints.push(x);
+      prevKey = winnerKey;
+      counts[winnerKey] = (counts[winnerKey] ?? 0) + 1;
+
+      expect(res.maximinWinners).toEqual([STALL_B]);
+      expect(res.maximinOrdered.map((e) => e.label)).toEqual([STALL_B, STALL_C, STALL_A]);
+      if (winnerKey === STALL_B) {
+        maximinMatches++;
+      } else if (res.regretWinners.includes(STALL_B)) {
+        maximinIncompleteTies++;
+      } else {
+        maximinStrictlyWrong++;
+      }
+    }
+
+    expect(totalSettings).toBe(81);
+    expect(switchPoints).toEqual([120, 121]);
+    expect(counts).toEqual({
+      [STALL_B]: 60,
+      [`${STALL_B}|${STALL_C}`]: 1,
+      [STALL_C]: 20,
+    });
+    expect(maximinMatches).toBe(60);
+    expect(maximinIncompleteTies).toBe(1);
+    expect(maximinStrictlyWrong).toBe(20);
+    expect(maximinIncompleteTies + maximinStrictlyWrong).toBe(21);
+
+    const milestones: Array<[number, [number, number, number], string[], "sun" | "rain" | "both"]> = [
+      [60, [30, 20, 60], [STALL_B], "sun"],
+      [79, [49, 20, 60], [STALL_B], "sun"],
+      [80, [50, 20, 60], [STALL_B], "both"],
+      [81, [51, 21, 60], [STALL_B], "rain"],
+      [90, [60, 30, 60], [STALL_B], "rain"],
+      [119, [89, 59, 60], [STALL_B], "rain"],
+      [120, [90, 60, 60], [STALL_B, STALL_C], "rain"],
+      [121, [91, 61, 60], [STALL_C], "rain"],
+      [130, [100, 70, 60], [STALL_C], "rain"],
+      [140, [110, 80, 60], [STALL_C], "rain"],
+    ];
+    for (const [x, expectedWorst, expectedWinners, expectedBindingB] of milestones) {
+      const res = evaluateStalls(x);
+      expect(res.evaluated.map((e) => e.worstGap)).toEqual(expectedWorst);
+      expect(res.regretWinners).toEqual(expectedWinners);
+      expect(res.evaluated[1]!.bindingGap).toBe(expectedBindingB);
+    }
+
+    const allTasksText = marketCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = marketCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+    for (const token of [
+      "100",
+      "70",
+      "60",
+      "80",
+      "90",
+      "120",
+      "130",
+      "140",
+      "missed",
+      "guaranteed",
+      "benchmark",
       "picture",
       "joint winners",
       "no tie breaker",
