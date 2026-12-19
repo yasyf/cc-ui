@@ -1,0 +1,154 @@
+{
+  "id": "invented-print-cutover",
+  "kind_of_decision": "Irreversible cutover with a last safe rollback point: choosing when to recycle old printing plates during a press changeover, trading per-minute waiting cost against early and late defect discovery windows",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the print shop, the press, the plates, every cost, probability, minute mark and quoted line are made up for this case. No real person, company, place or decision is named.",
+    "drive": "Alder Press changeover: a commercial sheet-fed print shop switching press #2 from a catalog cover run to a new poster job.",
+    "asked_on": "Sat Dec 19, 8:15 AM",
+    "why_now": "Press #2 is switching to a new plate set this morning. Once the old plates drop into the acid-wash reclaim tank they are stripped permanently, so any defect discovered afterward costs $200 to engrave a replacement set.",
+    "what_it_is_for": {
+      "quote": "Keep changeover costs low without throwing away our last clean way back if the new plates turn out flawed.",
+      "who_and_when": "The shop foreman, in the pressroom handbook (invented)."
+    },
+    "rules": {
+      "goal": "Pick the recycling time that minimizes expected total changeover cost (scheduled waiting cost plus expected plate remake cost).",
+      "waiting_cost": "Waiting costs $2 per minute for the chosen schedule ($0 at 0 min, $20 at 10 min, $60 at 30 min), paid for holding the press changeover rack and keeping the old plates registered and ready until that minute.",
+      "defects": "Two mutually exclusive defects can appear on the new plates, otherwise there is no defect: an obvious defect discovered at minute 5 with fixed probability 0.20 (20%), and a hidden defect discovered at minute 20 with probability p (5% at base). No defect occurs with probability 1 - 0.20 - p = 0.80 - p.",
+      "detection_cost": "A defect detected before the old plates are recycled costs $0 extra because the crew rolls back directly to the old plates. A defect detected after the old plates are recycled costs $200 extra to remake a replacement plate set.",
+      "ties": "Minimize expected total cost. If two options tie on expected total cost, favor later recycling (keeping the rollback window open longer)."
+    },
+    "changeover": {
+      "waiting_cost_usd_per_min": 2,
+      "remake_cost_usd": 200,
+      "rollback_extra_cost_usd": 0,
+      "mutually_exclusive": true,
+      "otherwise_no_defect": true,
+      "defects": [
+        {
+          "id": "obvious",
+          "label": "Obvious defect",
+          "discovered_at_min": 5,
+          "probability": 0.2,
+          "fixed": true,
+          "what": "Visible misregistration or ink-bleed streak caught on the initial press proof sheet"
+        },
+        {
+          "id": "hidden",
+          "label": "Hidden defect",
+          "discovered_at_min": 20,
+          "base_probability": 0.05,
+          "fixed": false,
+          "what": "Subtle coating breakdown or hairline plate crack that only appears under sustained speed during full inspection"
+        }
+      ],
+      "milestones": [
+        { "minute": 0, "event": "Changeover starts; new plates mounted, old plates removed from cylinder" },
+        { "minute": 5, "event": "Proof sheet check: obvious defect appears here (20% probability)" },
+        { "minute": 10, "event": "Proof sign-off complete (Recycle after proof cutover)" },
+        { "minute": 20, "event": "Sustained-speed inspection check: hidden defect appears here (probability p, base 5%)" },
+        { "minute": 30, "event": "Full inspection complete (Recycle after full inspection cutover)" }
+      ]
+    },
+    "options": [
+      {
+        "id": "recycle-immediately",
+        "label": "Recycle immediately",
+        "recycle_at_min": 0,
+        "waiting_cost_usd": 0,
+        "last_reversible_step": "Minute 0, before dropping the old plates into the reclaim tank (no rollback window during the changeover)",
+        "reversible_before_defects": [],
+        "irreversible_before_defects": ["obvious", "hidden"],
+        "timeline_note": "Old plates are stripped at minute 0; both the minute-5 obvious defect and the minute-20 hidden defect arrive after cutover and force a $200 remake."
+      },
+      {
+        "id": "recycle-after-proof",
+        "label": "Recycle after proof",
+        "recycle_at_min": 10,
+        "waiting_cost_usd": 20,
+        "last_reversible_step": "Minute 10, right after proof sign-off (covers minute-5 obvious defects, closes 10 minutes before the minute-20 hidden check)",
+        "reversible_before_defects": ["obvious"],
+        "irreversible_before_defects": ["hidden"],
+        "timeline_note": "Holds old plates through the minute-5 proof ($0 extra rollback if obvious defect hits), then strips them at minute 10 so any minute-20 hidden defect forces a $200 remake ($220 path total)."
+      },
+      {
+        "id": "recycle-after-full-inspection",
+        "label": "Recycle after full inspection",
+        "recycle_at_min": 30,
+        "waiting_cost_usd": 60,
+        "last_reversible_step": "Minute 30, after full inspection finishes (stays reversible past both minute-5 obvious and minute-20 hidden checks)",
+        "reversible_before_defects": ["obvious", "hidden"],
+        "irreversible_before_defects": [],
+        "timeline_note": "Holds old plates until minute 30; both minute-5 and minute-20 defects land before cutover and roll back for $0 extra, capping every path at $60."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "hidden_defect_probability_pct",
+        "label": "Hidden defect probability at minute 20 (%)",
+        "base": 5,
+        "range": [0, 50],
+        "step": 1,
+        "presets_pct": [5, 20, 25],
+        "meaning": "Probability p (0% to 50%, step 1%) of a hidden defect discovered at minute 20. Mutually exclusive with the fixed 20% obvious defect at minute 5, so no-defect probability is 80% - p (physically valid up to 80%)."
+      }
+    ],
+    "card": {
+      "title": "When should the crew recycle the old printing plates during the press changeover?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Waiting costs $2/min. An obvious defect appears at minute 5 (20%) and a hidden defect at minute 20 (p = 5% today), mutually exclusive; otherwise no defect (75%). Caught before recycling costs $0 extra (roll back to old plates); caught afterward costs $200 to remake. Minimize expected total; ties favor later recycling."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Recycle at",
+            "Last safe rollback",
+            "Wait cost",
+            "Expected total (p = 5%)",
+            "At p = 20% / 25%"
+          ],
+          "rows": [
+            ["Recycle immediately", "0 min", "Before min 0 (neither defect)", "$0", "$50", "$80 / $90"],
+            [
+              "Recycle after proof",
+              "10 min",
+              "Up to min 10 (obvious at 5 min only)",
+              "$20",
+              "$30",
+              "$60 (ties, loses) / $70"
+            ],
+            [
+              "Recycle after full inspection",
+              "30 min",
+              "Up to min 30 (both 5 min and 20 min)",
+              "$60",
+              "$60",
+              "$60 (ties, wins) / $60"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Recycle immediately" },
+            { "label": "Recycle after proof" },
+            { "label": "Recycle after full inspection" }
+          ],
+          "recommended": "Recycle after proof",
+          "reason": "At base p = 5% it minimizes expected total cost at $30 ($20 waiting + $10 expected hidden-defect remake), saving $20 over Recycle immediately ($50) and $30 over Recycle after full inspection ($60)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, show the shop foreman's quoted purpose, the question, the irreversible-cutover stakes (recycling strips old plates for good; late defects afterward cost $200 to remake), the baseline recommendation (Recycle after proof, $30 at p = 5%), and the flip caveat: Recycle after proof wins only while p < 20%; at p = 20% it ties Recycle after full inspection at $60 and the tie rule favors later recycling, and at p = 25% full inspection wins $60 vs $70.",
+      "must_fit": "390 px wide first with no sideways scrolling; every control reachable by keyboard and touch, with labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each of the three options as its own distinct timeline from minute 0 to minute 30 showing its irreversible recycling cutover, its last safe rollback point (last reversible step), and both defect paths (obvious defect at minute 5 with 20% probability, hidden defect at minute 20 with probability p) plus the no-defect path (80% - p), marking which paths roll back for $0 extra and which trigger a $200 remake, paired with updated waiting, expected remake, worst-case path, and expected total costs.",
+      "constraints": "Changing the hidden-defect probability p (0% to 50%, step 1%, with quick presets for 5%, 20%, and 25%) immediately updates every option's expected remake cost, expected total cost, no-defect probability (80% - p), timeline branch readouts, and current computed winner without a reload. At p = 20%, show the exact $60 tie between Recycle after proof and Recycle after full inspection and state why Recycle after full inspection wins under the tie rule favoring later recycling.",
+      "winner_and_labels": "Keep the unchanged baseline recommendation (Recycle after proof at p = 5%) visibly distinct from the current computed winner for the active p, while preserving the three exact recordable option labels.",
+      "keyboard_and_pick": "Grade exploration separately from deliberate Pick and Undo. Changing p, inspecting option timelines, or pressing digits 1 to 3 (moving focus among the three choices) records nothing; Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen option records it once in one step with one clear confirmation and a labelled Undo control that returns to unanswered while keeping the active p in place."
+    }
+  }
+}

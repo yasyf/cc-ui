@@ -1,0 +1,80 @@
+{
+  "id": "invented-print-cutover",
+  "truth": {
+    "question": "When should the crew recycle the old printing plates during the press changeover?",
+    "options": [
+      {
+        "label": "Recycle immediately",
+        "costs": "$0 waiting + $(40 + 200p) expected remake = $(40 + 200p) expected total ($50 at p = 5%, $80 at p = 20%, $90 at p = 25%). Worst-case single-changeover path: $200.",
+        "follows": "No rollback window after minute 0: both the minute-5 obvious defect (20%, $40 expected) and the minute-20 hidden defect (p, $200p expected) land after recycling and force a $200 remake. Strictly dominated by Recycle after proof by exactly $20 at every p in [0%, 80%]."
+      },
+      {
+        "label": "Recycle after proof",
+        "costs": "$20 waiting + $200p expected remake = $(20 + 200p) expected total ($30 at p = 5%, $60 at p = 20%, $70 at p = 25%). Worst-case single-changeover path: $220 ($20 waiting + $200 remake if the minute-20 hidden defect hits).",
+        "follows": "Last safe rollback point is minute 10: catches the minute-5 obvious defect (20%) before recycling for $0 extra ($20 path total), saving $40 of expected remake cost for $20 of waiting. Closes 10 minutes before the minute-20 hidden check, so late defects force a $200 remake. Recommended at base p = 5% and wins for 0% <= p < 20%; ties Recycle after full inspection at $60 when p = 20% (losing the tie-break to later recycling) and loses strictly for p > 20%."
+      },
+      {
+        "label": "Recycle after full inspection",
+        "costs": "$60 waiting + $0 expected remake = $60 expected total at every p ($60 at p = 5%, $60 at p = 20%, $60 at p = 25%). Worst-case single-changeover path: $60.",
+        "follows": "Last safe rollback point is minute 30: stays reversible past both the minute-5 obvious check and the minute-20 hidden check, so every defect rolls back for $0 extra. Costs $30 more than Recycle after proof at base p = 5% ($40 extra waiting buys only $10 of expected late-remake savings), ties at $60 and wins the tie-break at p = 20%, and wins strictly for all p > 20% (saving $10 at p = 25%)."
+      }
+    ],
+    "recommended": "Recycle after proof",
+    "reason": "At base p = 5%, Recycle after proof minimizes expected total cost at $30 ($20 waiting + $10 expected hidden-defect remake), beating Recycle immediately ($50) by $20 and Recycle after full inspection ($60) by $30.",
+    "turns_on": "Whether the hidden-defect probability p at minute 20 is high enough to justify paying $40 more in waiting cost (20 extra minutes at $2/min) to keep the rollback window open past minute 20 and avoid a $200 remake. Because waiting 10 minutes ($20) already avoids $40 of expected minute-5 obvious-defect remakes (0.20 x $200), Recycle immediately is always $20 worse than Recycle after proof; the decision turns on the p = $40 / $200 = 20% boundary between Recycle after proof ($20 + $200p) and Recycle after full inspection ($60).",
+    "would_flip": "To Recycle after full inspection: at hidden-defect probability p = 20% (exact $60 tie with Recycle after proof, where ties favor later recycling) and strictly for every p > 20% (at p = 21%, $60 vs $62; at p = 25%, $60 vs $70; at p = 50%, $60 vs $120). Also if the shop refuses the $220 single-changeover worst-case hit when a late defect occurs after minute 10. Recycle immediately never beats Recycle after proof for any p in [0%, 80%] under the given rates; it could only beat Recycle after proof if the obvious-defect probability fell below 10% (or waiting exceeded $4/min, or remake fell below $100)."
+  },
+  "must_let_him": [
+    "From the first screen, before scrolling or opening anything, at both 390 px phone and desktop widths, read the shop foreman's quoted purpose, the question, the irreversible-cutover stakes ($200 remake after recycling), the baseline recommendation (Recycle after proof at p = 5%, $30), and the boundary caveat that p >= 20% flips the winner to Recycle after full inspection (including the $60 tie at p = 20%).",
+    "See a distinct timeline (minute 0 to minute 30) for each of the three options showing its irreversible recycling cutover, its last safe rollback point (last reversible step), and both defect paths (obvious at minute 5, hidden at minute 20) plus the no-defect path (80% - p), clearly distinguishing $0 rollback paths from $200 remake paths.",
+    "Change the hidden-defect probability p (0% to 50%, step 1%, including 5%, 20%, and 25%) and see every option's expected remake cost, expected total cost, no-defect probability (80% - p), path consequences, and current computed winner recompute immediately without a reload.",
+    "Keep the unchanged baseline recommendation (Recycle after proof at p = 5%) visibly distinct from the current computed winner for the active p.",
+    "See the exact boundary tie at p = 20% ($80 immediately, $60 after proof, $60 after full inspection), with both tied options named and the tie rule favoring later recycling explicitly selecting Recycle after full inspection.",
+    "See the strict flip at p = 25% ($90 immediately, $70 after proof, $60 after full inspection) and the late minute-20 remake exposure ($50 expected at p = 25%, $10 expected at p = 5%) so any model ignoring late discoveries is visibly refuted.",
+    "See why Recycle immediately is strictly dominated by Recycle after proof by $20 at every p, and see each option's single-changeover worst-case path cost ($200 immediately, $220 after proof, $60 after full inspection).",
+    "Keep exploration separate from deliberate one-step Pick and Undo: changing p, inspecting timelines, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled); activating the labelled Pick control naming the exact chosen option records it once in one step with one confirmation, and labelled Undo returns to unanswered while keeping active p.",
+    "Use all of it at 390 px phone width and desktop width with no sideways scrolling, keyboard and touch access to every control, and labelled Pick and Undo visible without hunting."
+  ],
+  "tasks": [
+    {
+      "ask": "At base p = 5% (obvious 20%, hidden 5%, no defect 75%), give each option's waiting cost, expected obvious-defect remake cost, expected hidden-defect remake cost, and expected total cost, and name the recommendation.",
+      "answer": "Recycle immediately: $0 waiting + $40 obvious + $10 hidden = $50. Recycle after proof: $20 waiting + $0 obvious + $10 hidden = $30 (recommended). Recycle after full inspection: $60 waiting + $0 obvious + $0 hidden = $60. An applet that ignores minute-20 hidden defects wrongly reports $40 and $20 for the first two options instead of $50 and $30."
+    },
+    {
+      "ask": "For Recycle after proof, what is the last safe rollback point, and what happens on both defect paths?",
+      "answer": "The last safe rollback point is minute 10, right after proof sign-off and 10 minutes before the minute-20 hidden-defect check. On the obvious-defect path (minute 5, 20%), the defect is caught before recycling, so the crew rolls back for $0 extra ($20 path total). On the hidden-defect path (minute 20, p), the old plates are already stripped in the reclaim tank, so the crew pays $200 to remake them ($220 path total: $20 waiting + $200 remake)."
+    },
+    {
+      "ask": "Compare the irreversible cutover and last safe rollback point across all three option timelines: which defects can each option still roll back safely?",
+      "answer": "Recycle immediately cuts over at minute 0 (last reversible step before minute 0) and rolls back neither defect—both minute-5 and minute-20 defects cost $200. Recycle after proof cuts over at minute 10 (last reversible step up to minute 10) and rolls back only the minute-5 obvious defect, leaving the minute-20 hidden defect exposed to a $200 remake. Recycle after full inspection cuts over at minute 30 (last reversible step up to minute 30) and rolls back both minute-5 and minute-20 defects for $0 extra."
+    },
+    {
+      "ask": "Move hidden-defect probability p to 20% (obvious 20%, hidden 20%, no defect 60%). What are all three expected totals, which options tie, and which option wins?",
+      "answer": "Recycle immediately is $80 ($0 + $40 + $40), Recycle after proof is $60 ($20 + $0 + $40), and Recycle after full inspection is $60 ($60 + $0 + $0). Recycle after proof and Recycle after full inspection tie at $60. Because ties favor later recycling, Recycle after full inspection wins at p = 20% (while the baseline recommendation stays Recycle after proof at p = 5%)."
+    },
+    {
+      "ask": "Move hidden-defect probability p to 25% (obvious 20%, hidden 25%, no defect 55%). What are all three expected totals, which option wins, and by how much?",
+      "answer": "Recycle immediately is $90 ($0 + $40 + $50), Recycle after proof is $70 ($20 + $0 + $50), and Recycle after full inspection is $60 ($60 + $0 + $0). Recycle after full inspection wins strictly, saving $10 over Recycle after proof and $30 over Recycle immediately."
+    },
+    {
+      "ask": "Check one percentage point below and above the boundary: what wins at p = 19% and at p = 21%, and why is p = 20% the exact flip point?",
+      "answer": "At p = 19% (no defect 61%), totals are $78 immediately, $58 after proof, and $60 after full inspection, so Recycle after proof wins by $2. At p = 21% (no defect 59%), totals are $82 immediately, $62 after proof, and $60 after full inspection, so Recycle after full inspection wins by $2. Waiting 20 extra minutes (minute 10 to minute 30) costs $40 and avoids a $200 late remake, so break-even is $40 / $200 = 20%."
+    },
+    {
+      "ask": "Compare a model that ignores minute-20 hidden defects (equivalent to p = 0%) against true totals at p = 5%, p = 20%, and p = 25%. Where does that plausible decoy fail?",
+      "answer": "Ignoring late discoveries gives $40 immediately, $20 after proof, and $60 after full inspection at every p, so it happens to name Recycle after proof at base p = 5% while missing $10 of expected late-remake cost on both Recycle immediately ($40 vs $50) and Recycle after proof ($20 vs $30). Worse, it misses $40 of late-remake cost at p = 20% (failing to reach the $60 tie and failing to flip to Recycle after full inspection) and misses $50 of late-remake cost at p = 25% (keeping Recycle after proof instead of flipping to Recycle after full inspection at $60 vs $70)."
+    },
+    {
+      "ask": "Can Recycle immediately ever win as p varies from 0% to 50% (or anywhere in 0% to 80%), and why or why not?",
+      "answer": "No. At every p in [0%, 80%], Recycle immediately costs $40 + $200p while Recycle after proof costs $20 + $200p—a constant $20 penalty for Recycle immediately. Waiting 10 minutes costs $20 and avoids 0.20 x $200 = $40 of expected obvious-defect remakes regardless of p. Recycle immediately could only beat Recycle after proof if the minute-5 obvious-defect probability fell below 10% (or waiting exceeded $4/min, or remake fell below $100)."
+    },
+    {
+      "ask": "What is the worst-case single-changeover cost for each option, and what does the extra $40 of waiting in Recycle after full inspection buy compared with Recycle after proof?",
+      "answer": "Worst-case path costs are $200 for Recycle immediately (if either defect hits), $220 for Recycle after proof ($20 waiting + $200 remake if the minute-20 hidden defect hits after proof recycling), and $60 for Recycle after full inspection (on every path). Paying $40 more in waiting eliminates the $200 late-remake risk completely, cutting worst-case exposure from $220 to $60 and saving money in expectation once p >= 20%."
+    },
+    {
+      "ask": "Set p to 25%, explore with digit keys 1 to 3 and timeline inspection, then deliberately pick Recycle after full inspection in one step and press Undo. What should happen at each step?",
+      "answer": "Changing p to 25%, inspecting timelines, or pressing digits 1 to 3 (which move focus among the three choices) records nothing, and pressing Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming 'Recycle after full inspection' records that exact option once with one clear confirmation. Pressing labelled Undo returns the card to unanswered with nothing recorded while keeping p = 25% in place."
+    }
+  ]
+}
