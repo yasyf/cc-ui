@@ -551,6 +551,8 @@ function resolveCopy(overrides) {
 
 const mountedRoots = new WeakSet();
 const eventOrigins = new WeakMap();
+const OUTSIDE_EDITOR_SELECTOR =
+  "input, textarea, select, [contenteditable=''], [contenteditable='true' i], [contenteditable='plaintext-only' i], [role='textbox']";
 const OUTSIDE_INTERACTIVE_SELECTOR = "button, a, summary, [role='tab'], [role='menuitem'], [role='option']";
 const OUTSIDE_TAB_SELECTOR = "[role='tab']";
 const OUTSIDE_DIGIT_EXCLUDED_SELECTOR = "button, a[href]";
@@ -558,6 +560,11 @@ const OUTSIDE_DIGIT_EXCLUDED_SELECTOR = "button, a[href]";
 function isEditableTarget(el) {
   if (!el || !(el instanceof Element)) return false;
   return Boolean(el.closest("input, textarea, select, [contenteditable='true']"));
+}
+
+function isOutsideEditorTarget(el) {
+  if (!el || !(el instanceof Element)) return false;
+  return Boolean(el.closest(OUTSIDE_EDITOR_SELECTOR));
 }
 
 function isInteractiveTarget(el) {
@@ -1225,7 +1232,7 @@ export function mountAnswerPick(host, options = {}) {
     const localTarget = origin && origin.root === root ? origin.target : resolveLocalTarget(ev, path);
     const inOwnRoot = Boolean(localTarget);
     if (!inOwnRoot) {
-      if (pathMatches(ev, path, isEditableTarget)) return;
+      if (pathMatches(ev, path, isOutsideEditorTarget)) return;
       if (pathMatches(ev, path, isInteractiveTarget)) {
         if (
           !/^[0-9]$/.test(ev.key) ||
