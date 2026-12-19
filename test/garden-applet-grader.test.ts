@@ -2003,22 +2003,37 @@ describe("invented-garden-opening whole-applet browser grader calibration", () =
 
         if (reviewMediaDir) {
           const optionLabels = grading.optionPictures.map((opt) => opt.label);
+          const plans: Array<{
+            vp: (typeof viewports)[number];
+            variant: ReviewVariant;
+            media: ReviewMediaCapture;
+          }> = [];
           const expectedFiles: string[] = [];
           for (const vp of viewports) {
             for (const variant of ["working", "decoy"] as const) {
               const media = createReviewMediaCapture(reviewMediaDir, rawVideoDir, base, variant, vp.width);
               if (!media) throw new Error(`Missing media capture plan for ${variant} at ${vp.width}`);
-              await withReadyPage(
+              plans.push({ vp, variant, media });
+              const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], vp.width);
+              expectedFiles.push(names.first, names.full, names.video);
+            }
+          }
+          const settled = await Promise.allSettled(
+            plans.map(({ vp, variant, media }) =>
+              withReadyPage(
                 browser,
                 `${base}/${variant}`,
                 media.allowedUrls,
                 vp,
                 (page) => walkGardenForReviewMedia(page, vp, optionLabels),
                 media,
-              );
-              const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], vp.width);
-              expectedFiles.push(names.first, names.full, names.video);
-            }
+              ),
+            ),
+          );
+          const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [entry.reason] : []));
+          if (failures.length === 1) throw failures[0];
+          if (failures.length > 1) {
+            throw new AggregateError(failures, `${failures.length} review media captures failed`);
           }
           for (const name of expectedFiles) {
             const size = statSync(join(reviewMediaDir, name)).size;
