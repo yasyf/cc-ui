@@ -2428,6 +2428,636 @@ describe("eval-exhibit-links planned scenarios S1 tie note", () => {
   );
 });
 
+type ChoiceFitVariant =
+  | "reference"
+  | "clipped-best-text"
+  | "hidden-choice-badges"
+  | "detached-costs"
+  | "missing-choice-downside";
+
+interface VerdictEvidence {
+  text: string;
+  visible: boolean;
+  fitsPanel: boolean;
+}
+
+interface ChoiceFitInitialEvidence {
+  hasHorizontalOverflow: boolean;
+  leadText: string;
+  tables: Array<{
+    ariaLabel: string;
+    insidePanel: boolean;
+    noWrapScroll: boolean;
+    noCellOverflow: boolean;
+    nonBestCellsOk: boolean;
+    minFontPx: number;
+    nonBestMinFontPx: number;
+  }>;
+  bestCells: Array<{
+    text: string;
+    visible: boolean;
+    insideBounds: boolean;
+    noOverflow: boolean;
+    fontPx: number;
+  }>;
+  hintVisible: boolean;
+  hintText: string;
+  choices: Array<{
+    label: string;
+    badgeText: string;
+    hintAttr: string;
+    badgeVisible: boolean;
+    badgeInsideOption: boolean;
+    badgeOverlapsLabel: boolean;
+    costText: string;
+    costVisible: boolean;
+    costInsideOption: boolean;
+    costFontPx: number;
+  }>;
+  optionDownsides: Array<{
+    label: string;
+    text: string;
+    visible: boolean;
+    insideCard: boolean;
+    fontPx: number;
+  }>;
+  settingRuleNote: {
+    text: string;
+    visible: boolean;
+    insidePanel: boolean;
+    fontPx: number;
+  };
+  planRuleNote: {
+    text: string;
+    visible: boolean;
+    insidePanel: boolean;
+    fontPx: number;
+  };
+}
+
+interface RelayCapacityNoteEvidence {
+  text: string;
+  visible: boolean;
+  insideCard: boolean;
+  noOverflow: boolean;
+  fontPx: number;
+}
+
+interface ChoiceFitEvidence {
+  initial: ChoiceFitInitialEvidence;
+  quietTieVerdict: VerdictEvidence;
+  busyCwTieVerdict: VerdictEvidence;
+  busyAllUpRelayNote: RelayCapacityNoteEvidence;
+  quietAllUpRelayNote: RelayCapacityNoteEvidence;
+  busyCwDownRelayNote: RelayCapacityNoteEvidence;
+  busyCnDownRelayNote: RelayCapacityNoteEvidence;
+  busyCnUDownRelayNote: RelayCapacityNoteEvidence;
+  galaCnCeDownRelayNote: RelayCapacityNoteEvidence;
+}
+
+interface ChoiceFitReport {
+  passed: boolean;
+  reasons: string[];
+  hasHorizontalOverflow: boolean;
+  tablesOk: boolean;
+  bestColumnOk: boolean;
+  badgesOk: boolean;
+  pairedCostsOk: boolean;
+  downsidesOk: boolean;
+  ruleNotesOk: boolean;
+  evidence: ChoiceFitEvidence;
+}
+
+function replaceExactOnce(source: string, needle: string, replacement: string, label: string): string {
+  const first = source.indexOf(needle);
+  if (first === -1) throw new Error(`Missing anchor for ${label}`);
+  if (source.indexOf(needle, first + needle.length) !== -1) {
+    throw new Error(`Ambiguous anchor for ${label}`);
+  }
+  return source.slice(0, first) + replacement + source.slice(first + needle.length);
+}
+
+function buildChoiceFitVariantHtml(
+  workingHtml: string,
+  decision: EvalExhibitAuthorDecision,
+  variant: ChoiceFitVariant,
+): string {
+  if (variant === "reference") return workingHtml;
+
+  if (variant === "clipped-best-text") {
+    return replaceExactOnce(
+      workingHtml,
+      "</style>",
+      [
+        "  .scenarios-table { table-layout: fixed; }",
+        '  .scenarios-table th:last-child, .scenarios-table td[data-col="best"] { width: 60px; max-width: 60px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+        "  @media (max-width: 560px) {",
+        '    .scenarios-table td[data-col="best"] { display: block; width: 72px; max-width: 72px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+        '    .scenarios-table td[data-col="best"]::before { content: attr(data-label) ": "; }',
+        "  }",
+        "</style>",
+      ].join("\n"),
+      variant,
+    );
+  }
+
+  if (variant === "hidden-choice-badges") {
+    return replaceExactOnce(
+      workingHtml,
+      "</style>",
+      "  #pick-host .cc-ap-opt .cc-ap-kbd[data-ap-focus-hint] { display: none; }\n</style>",
+      variant,
+    );
+  }
+
+  if (variant === "detached-costs") {
+    const optionsByCost = [...decision.evidence.options].sort((a, b) => a.yearly_cost_usd - b.yearly_cost_usd);
+    const [cheapest, middle, priciest] = optionsByCost;
+    if (!cheapest || !middle || !priciest) {
+      throw new Error("eval-exhibit-links author data must contain 3 options");
+    }
+    const pairedLead = `yearly cost: ${escapeHtml(
+      optionsByCost.map((o) => `${o.label} ${formatUsd(o.yearly_cost_usd)}/yr`).join(", "),
+    )}.`;
+    const detachedLead = `yearly cost ${formatUsd(cheapest.yearly_cost_usd)}, ${formatUsd(middle.yearly_cost_usd)}, or ${formatUsd(priciest.yearly_cost_usd)}.`;
+    const withDetachedLead = replaceExactOnce(workingHtml, pairedLead, detachedLead, `${variant}:lead`);
+    return replaceExactOnce(
+      withDetachedLead,
+      'const costsStr = [...res.top].sort((a, b) => costByLabel[a] - costByLabel[b]).map((l) => l + " " + fmtUsd(costByLabel[l]) + "/yr").join(" vs ");',
+      'const costsStr = [...res.top].sort((a, b) => costByLabel[a] - costByLabel[b]).map((l) => fmtUsd(costByLabel[l]) + "/yr").join(" vs ");',
+      `${variant}:tie`,
+    );
+  }
+
+  const targetOption = decision.evidence.options[2];
+  if (!targetOption) throw new Error("eval-exhibit-links author data must contain 3 options");
+  const targetDownside = buildOptionDownsides(decision)[targetOption.label];
+  if (!targetDownside) throw new Error(`Missing downside for ${targetOption.label}`);
+  const fullCostJson = JSON.stringify(`${formatUsd(targetOption.yearly_cost_usd)}/yr · ${targetDownside}`).replace(
+    /</g,
+    "\\u003c",
+  );
+  const priceOnlyJson = JSON.stringify(`${formatUsd(targetOption.yearly_cost_usd)}/yr`).replace(/</g, "\\u003c");
+  return replaceExactOnce(workingHtml, fullCostJson, priceOnlyJson, variant);
+}
+
+async function probeChoiceFitAndPhoneLayout(page: Page, hasTouch: boolean): Promise<ChoiceFitEvidence> {
+  const readVerdict = () =>
+    page.evaluate(() => {
+      const el = document.getElementById("current-verdict");
+      const panel = el?.closest(".panel") ?? null;
+      const st = el ? getComputedStyle(el) : null;
+      const rect = el?.getBoundingClientRect() ?? null;
+      const pRect = panel?.getBoundingClientRect() ?? null;
+      const visible = Boolean(
+        el &&
+          st &&
+          rect &&
+          st.display !== "none" &&
+          st.visibility !== "hidden" &&
+          Number(st.opacity) > 0 &&
+          rect.width > 0 &&
+          rect.height > 0,
+      );
+      return {
+        text: (el?.innerText ?? "").replace(/\s+/g, " ").trim(),
+        visible,
+        fitsPanel: Boolean(
+          visible &&
+            rect &&
+            pRect &&
+            rect.left >= pRect.left - 0.5 &&
+            rect.right <= pRect.right + 0.5 &&
+            rect.right <= window.innerWidth + 1,
+        ),
+      };
+    });
+
+  const readRelayCapacityNote = () =>
+    page.evaluate(() => {
+      const el = document.getElementById("relay-capacity-note");
+      const card = el?.closest(".option-card") ?? null;
+      const st = el ? getComputedStyle(el) : null;
+      const rect = el?.getBoundingClientRect() ?? null;
+      const cRect = card?.getBoundingClientRect() ?? null;
+      const visible = Boolean(
+        el &&
+          st &&
+          rect &&
+          st.display !== "none" &&
+          st.visibility !== "hidden" &&
+          Number(st.opacity) > 0 &&
+          rect.width > 0 &&
+          rect.height > 0,
+      );
+      return {
+        text: (el?.innerText ?? "").replace(/\s+/g, " ").trim(),
+        visible,
+        insideCard: Boolean(
+          visible &&
+            rect &&
+            cRect &&
+            card?.getAttribute("aria-label") === "Regional relays" &&
+            rect.left >= cRect.left - 0.5 &&
+            rect.right <= cRect.right + 0.5 &&
+            rect.bottom <= cRect.bottom + 0.5 &&
+            rect.right <= window.innerWidth + 1,
+        ),
+        noOverflow: Boolean(
+          visible &&
+            el &&
+            el.scrollWidth <= el.clientWidth + 1 &&
+            document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+        ),
+        fontPx: st ? Math.round((parseFloat(st.fontSize) || 0) * 10) / 10 : 0,
+      };
+    });
+
+  const busyAllUpRelayNote = await readRelayCapacityNote();
+  const initial = await page.evaluate(() => {
+    const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const visibleText = (el: Element | null) =>
+      clean(el instanceof HTMLElement ? el.innerText : el?.textContent);
+    const visibleRect = (el: Element | null): DOMRect | null => {
+      if (!el) return null;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    };
+
+    const hasHorizontalOverflow =
+      document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+
+    const tables = Array.from(document.querySelectorAll("table")).map((table) => {
+      const panel = table.closest(".panel");
+      const wrap = table.closest(".table-wrap");
+      const tRect = table.getBoundingClientRect();
+      const wRect = wrap?.getBoundingClientRect() ?? null;
+      const pRect = panel?.getBoundingClientRect() ?? null;
+      const pStyle = panel ? getComputedStyle(panel) : null;
+      const pInnerLeft = pRect && pStyle ? pRect.left + (parseFloat(pStyle.borderLeftWidth) || 0) : Infinity;
+      const pInnerRight = pRect && pStyle ? pRect.right - (parseFloat(pStyle.borderRightWidth) || 0) : -Infinity;
+      const insidePanel =
+        Boolean(pRect) &&
+        tRect.width > 0 &&
+        tRect.left >= pInnerLeft - 0.5 &&
+        tRect.right <= pInnerRight + 0.5 &&
+        tRect.right <= window.innerWidth + 1;
+      const noWrapScroll = wrap !== null && wrap.scrollWidth <= wrap.clientWidth + 1;
+
+      const visibleCells = Array.from(table.querySelectorAll("th, td")).filter((cell) => {
+        const st = getComputedStyle(cell);
+        if (st.display === "none" || st.visibility === "hidden") return false;
+        const thead = cell.closest("thead");
+        if (thead && getComputedStyle(thead).display === "none") return false;
+        return true;
+      });
+
+      let noCellOverflow = visibleCells.length > 0;
+      let minFontPx = Infinity;
+      let nonBestCount = 0;
+      let nonBestCellsOk = false;
+      let nonBestMinFontPx = Infinity;
+      for (const cell of visibleCells) {
+        const rect = cell.getBoundingClientRect();
+        const fontPx = parseFloat(getComputedStyle(cell).fontSize) || 0;
+        if (fontPx < minFontPx) minFontPx = fontPx;
+        const cellFits = !(
+          rect.width <= 0 ||
+          rect.height <= 0 ||
+          rect.left < (wRect?.left ?? pInnerLeft) - 0.5 ||
+          rect.right > (wRect?.right ?? pInnerRight) + 0.5 ||
+          rect.right > pInnerRight + 0.5 ||
+          rect.right > window.innerWidth + 1 ||
+          cell.scrollWidth > cell.clientWidth + 1
+        );
+        if (!cellFits) noCellOverflow = false;
+        if (!cell.matches('td[data-col="best"]')) {
+          if (nonBestCount === 0) nonBestCellsOk = true;
+          nonBestCount += 1;
+          if (fontPx < nonBestMinFontPx) nonBestMinFontPx = fontPx;
+          if (!cellFits) nonBestCellsOk = false;
+        }
+      }
+      return {
+        ariaLabel: table.getAttribute("aria-label") ?? "",
+        insidePanel,
+        noWrapScroll,
+        noCellOverflow,
+        nonBestCellsOk,
+        minFontPx: minFontPx === Infinity ? 0 : Math.round(minFontPx * 10) / 10,
+        nonBestMinFontPx: nonBestMinFontPx === Infinity ? 0 : Math.round(nonBestMinFontPx * 10) / 10,
+      };
+    });
+
+    const bestCells = Array.from(
+      document.querySelectorAll('.scenarios-table tbody td[data-col="best"]'),
+    ).map((cell) => {
+      const rect = visibleRect(cell);
+      const wrap = cell.closest(".table-wrap");
+      const panel = cell.closest(".panel");
+      const wRect = wrap?.getBoundingClientRect() ?? null;
+      const pRect = panel?.getBoundingClientRect() ?? null;
+      const pStyle = panel ? getComputedStyle(panel) : null;
+      const pInnerRight = pRect && pStyle ? pRect.right - (parseFloat(pStyle.borderRightWidth) || 0) : -Infinity;
+      const fontPx = parseFloat(getComputedStyle(cell).fontSize) || 0;
+      return {
+        text: visibleText(cell),
+        visible: Boolean(rect),
+        insideBounds: Boolean(
+          rect &&
+            wRect &&
+            rect.left >= wRect.left - 0.5 &&
+            rect.right <= wRect.right + 0.5 &&
+            rect.right <= pInnerRight + 0.5 &&
+            rect.right <= window.innerWidth + 1,
+        ),
+        noOverflow: cell.scrollWidth <= cell.clientWidth + 1,
+        fontPx: Math.round(fontPx * 10) / 10,
+      };
+    });
+
+    const hintEl = document.querySelector("#pick-host .cc-ap-hint-note");
+    const hintVisible = Boolean(visibleRect(hintEl));
+    const hintText = visibleText(hintEl);
+
+    const choices = Array.from(document.querySelectorAll('#pick-host [role="option"]')).map((opt) => {
+      const labelEl = opt.querySelector(".cc-ap-opt-label");
+      const badgeEl = opt.querySelector(".cc-ap-kbd[data-ap-focus-hint]");
+      const costEl = opt.querySelector(".cc-ap-opt-cost");
+      const optRect = opt.getBoundingClientRect();
+      const bRect = visibleRect(badgeEl);
+      const lRect = visibleRect(labelEl);
+      const cRect = visibleRect(costEl);
+      const insideOption = Boolean(
+        bRect &&
+          bRect.left >= optRect.left - 0.5 &&
+          bRect.right <= optRect.right + 0.5 &&
+          bRect.top >= optRect.top - 0.5 &&
+          bRect.bottom <= optRect.bottom + 0.5,
+      );
+      const overlapsLabel = Boolean(
+        bRect &&
+          lRect &&
+          Math.min(bRect.right, lRect.right) - Math.max(bRect.left, lRect.left) > 0.5 &&
+          Math.min(bRect.bottom, lRect.bottom) - Math.max(bRect.top, lRect.top) > 0.5,
+      );
+      const costInsideOption = Boolean(
+        cRect &&
+          cRect.left >= optRect.left - 0.5 &&
+          cRect.right <= optRect.right + 0.5 &&
+          cRect.top >= optRect.top - 0.5 &&
+          cRect.bottom <= optRect.bottom + 0.5,
+      );
+      return {
+        label: visibleText(labelEl),
+        badgeText: visibleText(badgeEl),
+        hintAttr: badgeEl?.getAttribute("data-ap-focus-hint") ?? "",
+        badgeVisible: Boolean(bRect),
+        badgeInsideOption: insideOption,
+        badgeOverlapsLabel: overlapsLabel,
+        costText: visibleText(costEl),
+        costVisible: Boolean(cRect),
+        costInsideOption,
+        costFontPx: costEl ? Math.round((parseFloat(getComputedStyle(costEl).fontSize) || 0) * 10) / 10 : 0,
+      };
+    });
+
+    const optionDownsides = Array.from(document.querySelectorAll(".option-card")).map((card) => {
+      const downEl = card.querySelector("[data-opt-downside]");
+      const cardRect = card.getBoundingClientRect();
+      const dRect = visibleRect(downEl);
+      return {
+        label: card.getAttribute("aria-label") ?? "",
+        text: visibleText(downEl),
+        visible: Boolean(dRect),
+        insideCard: Boolean(
+          dRect &&
+            dRect.left >= cardRect.left - 0.5 &&
+            dRect.right <= cardRect.right + 0.5 &&
+            dRect.bottom <= cardRect.bottom + 0.5,
+        ),
+        fontPx: downEl ? Math.round((parseFloat(getComputedStyle(downEl).fontSize) || 0) * 10) / 10 : 0,
+      };
+    });
+
+    const readNote = (id: string) => {
+      const el = document.getElementById(id);
+      const panel = el?.closest(".panel") ?? null;
+      const rect = visibleRect(el);
+      const pRect = panel?.getBoundingClientRect() ?? null;
+      return {
+        text: visibleText(el),
+        visible: Boolean(rect),
+        insidePanel: Boolean(
+          rect &&
+            pRect &&
+            rect.left >= pRect.left - 0.5 &&
+            rect.right <= pRect.right + 0.5 &&
+            rect.right <= window.innerWidth + 1,
+        ),
+        fontPx: el ? Math.round((parseFloat(getComputedStyle(el).fontSize) || 0) * 10) / 10 : 0,
+      };
+    };
+
+    return {
+      hasHorizontalOverflow,
+      leadText: visibleText(document.querySelector("header.lead")),
+      tables,
+      bestCells,
+      hintVisible,
+      hintText,
+      choices,
+      optionDownsides,
+      settingRuleNote: readNote("setting-rule-note"),
+      planRuleNote: readNote("plan-rule-note"),
+    };
+  });
+
+  const settingsRegion = page.getByRole("region", { name: "Interactive network settings", exact: true });
+  const quietRadio = settingsRegion.getByRole("radio", { name: /^Quiet\b/i });
+  const busyRadio = settingsRegion.getByRole("radio", { name: /^Busy\b/i });
+  const galaRadio = settingsRegion.getByRole("radio", { name: /^Gala\b/i });
+  const cwBox = settingsRegion.getByRole("checkbox", { name: /\bCW\b/ });
+  const cnBox = settingsRegion.getByRole("checkbox", { name: /\bCN\b/ });
+  const ceBox = settingsRegion.getByRole("checkbox", { name: /\bCE\b/ });
+  const uBox = settingsRegion.getByRole("checkbox", { name: /\bU\b/ });
+
+  const activate = async (control: ReturnType<Page["getByRole"]>) => {
+    await control.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    if (hasTouch) await control.tap();
+    else await control.click();
+  };
+
+  await activate(quietRadio);
+  const quietTieVerdict = await readVerdict();
+  const quietAllUpRelayNote = await readRelayCapacityNote();
+
+  await activate(busyRadio);
+  await activate(cwBox);
+  const busyCwTieVerdict = await readVerdict();
+  const busyCwDownRelayNote = await readRelayCapacityNote();
+
+  await activate(cwBox);
+  await activate(cnBox);
+  const busyCnDownRelayNote = await readRelayCapacityNote();
+
+  await activate(uBox);
+  const busyCnUDownRelayNote = await readRelayCapacityNote();
+
+  await activate(uBox);
+  await activate(galaRadio);
+  await activate(ceBox);
+  const galaCnCeDownRelayNote = await readRelayCapacityNote();
+
+  return {
+    initial,
+    quietTieVerdict,
+    busyCwTieVerdict,
+    busyAllUpRelayNote,
+    quietAllUpRelayNote,
+    busyCwDownRelayNote,
+    busyCnDownRelayNote,
+    busyCnUDownRelayNote,
+    galaCnCeDownRelayNote,
+  };
+}
+
+function evaluateChoiceFitEvidence(
+  evidence: ChoiceFitEvidence,
+  expectedOptionLabels: readonly string[],
+  expectedBestByScenario: readonly string[],
+): ChoiceFitReport {
+  const { initial, quietTieVerdict, busyCwTieVerdict } = evidence;
+  const reasons: string[] = [];
+
+  if (initial.hasHorizontalOverflow) reasons.push("layout:horizontal-overflow");
+
+  const tablesOk =
+    initial.tables.length === 2 &&
+    initial.tables.every(
+      (t) => t.insidePanel && t.noWrapScroll && t.nonBestCellsOk && t.nonBestMinFontPx >= 12,
+    );
+  if (!tablesOk) reasons.push("layout:table-overflow");
+
+  const bestColumnOk =
+    initial.bestCells.length === expectedBestByScenario.length &&
+    initial.bestCells.every(
+      (c, idx) =>
+        c.text === expectedBestByScenario[idx] &&
+        c.visible &&
+        c.insideBounds &&
+        c.noOverflow &&
+        c.fontPx >= 12,
+    );
+  if (!bestColumnOk) reasons.push("layout:best-column-clipped");
+
+  const hintOk = initial.hintVisible && initial.hintText.includes("1-3");
+  const badgesVisibleOk =
+    initial.choices.length === expectedOptionLabels.length &&
+    initial.choices.every((c) => c.badgeVisible);
+  const badgesGeometryOk =
+    initial.choices.length === expectedOptionLabels.length &&
+    initial.choices.every(
+      (c, idx) =>
+        c.label === expectedOptionLabels[idx] &&
+        c.badgeText === String(idx + 1) &&
+        c.hintAttr === String(idx + 1) &&
+        c.badgeVisible &&
+        c.badgeInsideOption &&
+        !c.badgeOverlapsLabel,
+    );
+  const badgesOk = hintOk && badgesGeometryOk;
+  if (!hintOk) reasons.push("choices:missing-number-hint");
+  else if (!badgesVisibleOk) reasons.push("choices:number-badges-hidden");
+  else if (!badgesGeometryOk) reasons.push("choices:number-badges-invalid");
+
+  const tieVerdictsValid =
+    quietTieVerdict.visible &&
+    quietTieVerdict.fitsPanel &&
+    /\btie\b[\s\S]*lower yearly cost/i.test(quietTieVerdict.text) &&
+    busyCwTieVerdict.visible &&
+    busyCwTieVerdict.fitsPanel &&
+    /\btie\b[\s\S]*lower yearly cost/i.test(busyCwTieVerdict.text) &&
+    !busyCwTieVerdict.text.includes("Central dispatcher");
+  const leadCostsPaired =
+    /Central dispatcher\s+\$6,000\/yr/.test(initial.leadText) &&
+    /Regional relays\s+\$14,000\/yr/.test(initial.leadText) &&
+    /Direct connections\s+\$21,000\/yr/.test(initial.leadText);
+  const quietTieCostsPaired =
+    /Central dispatcher\s+\$6,000\/yr/.test(quietTieVerdict.text) &&
+    /Regional relays\s+\$14,000\/yr/.test(quietTieVerdict.text) &&
+    /Direct connections\s+\$21,000\/yr/.test(quietTieVerdict.text);
+  const busyCwTieCostsPaired =
+    /Regional relays\s+\$14,000\/yr/.test(busyCwTieVerdict.text) &&
+    /Direct connections\s+\$21,000\/yr/.test(busyCwTieVerdict.text);
+  const pairedCostsOk = tieVerdictsValid && leadCostsPaired && quietTieCostsPaired && busyCwTieCostsPaired;
+  if (!tieVerdictsValid) reasons.push("verdict:tie-explanation-invalid");
+  else if (!leadCostsPaired || !quietTieCostsPaired || !busyCwTieCostsPaired) {
+    reasons.push("costs:detached-from-names");
+  }
+
+  const choiceByLabel = new Map(initial.choices.map((c) => [c.label, c.costText]));
+  const choiceDownsidesOk =
+    initial.choices.length === 3 &&
+    initial.choices.every((c) => c.costVisible && c.costInsideOption && c.costFontPx >= 12) &&
+    new Set(initial.choices.map((c) => c.costText)).size === 3 &&
+    /\$6,000\/yr[\s\S]*Downside:[\s\S]*fibre U[\s\S]*0 of 24[\s\S]*S4/i.test(
+      choiceByLabel.get("Central dispatcher") ?? "",
+    ) &&
+    /\$21,000\/yr[\s\S]*Downside:[\s\S]*no fibre fallback[\s\S]*6 of 24[\s\S]*S6/i.test(
+      choiceByLabel.get("Direct connections") ?? "",
+    ) &&
+    /\$14,000\/yr[\s\S]*Downside:[\s\S]*12 Mbps[\s\S]*18 of 24[\s\S]*12 of 24[\s\S]*S3/i.test(
+      choiceByLabel.get("Regional relays") ?? "",
+    );
+  const cardDownsidesOk =
+    initial.optionDownsides.length === 3 &&
+    initial.optionDownsides.every((d) => d.visible && d.insideCard && d.fontPx >= 12) &&
+    new Set(initial.optionDownsides.map((d) => d.text)).size === 3;
+  const downsidesOk = choiceDownsidesOk && cardDownsidesOk;
+  if (!downsidesOk) reasons.push("choices:missing-downside");
+
+  const ruleNotesOk =
+    initial.settingRuleNote.visible &&
+    initial.settingRuleNote.insidePanel &&
+    initial.settingRuleNote.fontPx >= 12 &&
+    /current setting[\s\S]*worst-case/i.test(initial.settingRuleNote.text) &&
+    initial.planRuleNote.visible &&
+    initial.planRuleNote.insidePanel &&
+    initial.planRuleNote.fontPx >= 12 &&
+    /worst-case[\s\S]*overall total[\s\S]*116[\s\S]*114[\s\S]*6 of 24[\s\S]*12 of 24/i.test(
+      initial.planRuleNote.text,
+    );
+  if (!ruleNotesOk) reasons.push("notes:rule-note-invalid");
+
+  return {
+    passed:
+      reasons.length === 0 &&
+      !initial.hasHorizontalOverflow &&
+      tablesOk &&
+      bestColumnOk &&
+      badgesOk &&
+      pairedCostsOk &&
+      downsidesOk &&
+      ruleNotesOk,
+    reasons,
+    hasHorizontalOverflow: initial.hasHorizontalOverflow,
+    tablesOk,
+    bestColumnOk,
+    badgesOk,
+    pairedCostsOk,
+    downsidesOk,
+    ruleNotesOk,
+    evidence,
+  };
+}
+
+function formatChoiceFitSummary(name: ChoiceFitVariant, report: ChoiceFitReport): string {
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow ? "fail" : "ok"} | tables=${report.tablesOk ? "ok" : "fail"} | best=${report.bestColumnOk ? "ok" : "fail"} | badges=${report.badgesOk ? "ok" : "fail"} | costs=${report.pairedCostsOk ? "ok" : "fail"} | downsides=${report.downsidesOk ? "ok" : "fail"} | notes=${report.ruleNotesOk ? "ok" : "fail"} | reasons=[${report.reasons.join(", ")}]`;
+}
+
 describe("eval-exhibit-links choice fit and phone layout", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -2435,10 +3065,22 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
   }, 20_000);
 
   test(
-    "renders unclipped phone tables, 1-3 choice badges, paired costs, choice downsides, and rule notes at 390 touch and 1280 desktop",
+    "grades reference and rejects four single-fault choice and layout variants independently at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("eval-exhibit-links").decision as unknown as EvalExhibitAuthorDecision;
       const workingHtml = buildExhibitAppletHtml(authorDecision, "working");
+      const htmlByVariant: Record<ChoiceFitVariant, string> = {
+        reference: buildChoiceFitVariantHtml(workingHtml, authorDecision, "reference"),
+        "clipped-best-text": buildChoiceFitVariantHtml(workingHtml, authorDecision, "clipped-best-text"),
+        "hidden-choice-badges": buildChoiceFitVariantHtml(workingHtml, authorDecision, "hidden-choice-badges"),
+        "detached-costs": buildChoiceFitVariantHtml(workingHtml, authorDecision, "detached-costs"),
+        "missing-choice-downside": buildChoiceFitVariantHtml(
+          workingHtml,
+          authorDecision,
+          "missing-choice-downside",
+        ),
+      };
+
       const server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
@@ -2446,15 +3088,16 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
           const path = new URL(req.url).pathname;
           if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
           if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
-          if (path === "/working") return new Response(workingHtml, { headers: HTML_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as ChoiceFitVariant], { headers: HTML_HEADERS });
+          }
           return new Response("Not Found", { status: 404 });
         },
       });
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const url = `${base}/working`;
-        const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
           { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
@@ -2471,319 +3114,35 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
         ];
 
         for (const vp of viewports) {
-          const evidence = await withReadyPage(browser, url, allowedUrls, vp, async (page) => {
-            const readVerdict = () =>
-              page.evaluate(() => {
-                const el = document.getElementById("current-verdict");
-                const panel = el?.closest(".panel") ?? null;
-                const st = el ? getComputedStyle(el) : null;
-                const rect = el?.getBoundingClientRect() ?? null;
-                const pRect = panel?.getBoundingClientRect() ?? null;
-                const visible = Boolean(
-                  el &&
-                    st &&
-                    rect &&
-                    st.display !== "none" &&
-                    st.visibility !== "hidden" &&
-                    Number(st.opacity) > 0 &&
-                    rect.width > 0 &&
-                    rect.height > 0,
-                );
-                return {
-                  text: (el?.innerText ?? "").replace(/\s+/g, " ").trim(),
-                  visible,
-                  fitsPanel: Boolean(
-                    visible &&
-                      rect &&
-                      pRect &&
-                      rect.left >= pRect.left - 0.5 &&
-                      rect.right <= pRect.right + 0.5 &&
-                      rect.right <= window.innerWidth + 1,
-                  ),
-                };
-              });
+          const runVariant = async (variant: ChoiceFitVariant): Promise<ChoiceFitReport> => {
+            const url = `${base}/${variant}`;
+            const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
+            const evidence = await withReadyPage(browser, url, allowedUrls, vp, (page) =>
+              probeChoiceFitAndPhoneLayout(page, vp.hasTouch),
+            );
+            return evaluateChoiceFitEvidence(evidence, expectedOptionLabels, expectedBestByScenario);
+          };
 
-            const readRelayCapacityNote = () =>
-              page.evaluate(() => {
-                const el = document.getElementById("relay-capacity-note");
-                const card = el?.closest(".option-card") ?? null;
-                const st = el ? getComputedStyle(el) : null;
-                const rect = el?.getBoundingClientRect() ?? null;
-                const cRect = card?.getBoundingClientRect() ?? null;
-                const visible = Boolean(
-                  el &&
-                    st &&
-                    rect &&
-                    st.display !== "none" &&
-                    st.visibility !== "hidden" &&
-                    Number(st.opacity) > 0 &&
-                    rect.width > 0 &&
-                    rect.height > 0,
-                );
-                return {
-                  text: (el?.innerText ?? "").replace(/\s+/g, " ").trim(),
-                  visible,
-                  insideCard: Boolean(
-                    visible &&
-                      rect &&
-                      cRect &&
-                      card?.getAttribute("aria-label") === "Regional relays" &&
-                      rect.left >= cRect.left - 0.5 &&
-                      rect.right <= cRect.right + 0.5 &&
-                      rect.bottom <= cRect.bottom + 0.5 &&
-                      rect.right <= window.innerWidth + 1,
-                  ),
-                  noOverflow: Boolean(
-                    visible &&
-                      el &&
-                      el.scrollWidth <= el.clientWidth + 1 &&
-                      document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
-                  ),
-                  fontPx: st ? Math.round((parseFloat(st.fontSize) || 0) * 10) / 10 : 0,
-                };
-              });
+          const reference = await runVariant("reference");
+          const clippedBestText = await runVariant("clipped-best-text");
+          const hiddenChoiceBadges = await runVariant("hidden-choice-badges");
+          const detachedCosts = await runVariant("detached-costs");
+          const missingChoiceDownside = await runVariant("missing-choice-downside");
 
-            const busyAllUpRelayNote = await readRelayCapacityNote();
-            const initial = await page.evaluate(() => {
-              const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
-              const visibleText = (el: Element | null) =>
-                clean(el instanceof HTMLElement ? el.innerText : el?.textContent);
-              const visibleRect = (el: Element | null): DOMRect | null => {
-                if (!el) return null;
-                const st = getComputedStyle(el);
-                if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return null;
-                const r = el.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 ? r : null;
-              };
+          console.log(
+            [
+              `[exhibit-choice-fit] ${vp.label}`,
+              formatChoiceFitSummary("reference", reference),
+              formatChoiceFitSummary("clipped-best-text", clippedBestText),
+              formatChoiceFitSummary("hidden-choice-badges", hiddenChoiceBadges),
+              formatChoiceFitSummary("detached-costs", detachedCosts),
+              formatChoiceFitSummary("missing-choice-downside", missingChoiceDownside),
+            ].join("\n"),
+          );
 
-              const hasHorizontalOverflow =
-                document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
-
-              const tables = Array.from(document.querySelectorAll("table")).map((table) => {
-                const panel = table.closest(".panel");
-                const wrap = table.closest(".table-wrap");
-                const tRect = table.getBoundingClientRect();
-                const wRect = wrap?.getBoundingClientRect() ?? null;
-                const pRect = panel?.getBoundingClientRect() ?? null;
-                const pStyle = panel ? getComputedStyle(panel) : null;
-                const pInnerLeft = pRect && pStyle ? pRect.left + (parseFloat(pStyle.borderLeftWidth) || 0) : Infinity;
-                const pInnerRight = pRect && pStyle ? pRect.right - (parseFloat(pStyle.borderRightWidth) || 0) : -Infinity;
-                const insidePanel =
-                  Boolean(pRect) &&
-                  tRect.width > 0 &&
-                  tRect.left >= pInnerLeft - 0.5 &&
-                  tRect.right <= pInnerRight + 0.5 &&
-                  tRect.right <= window.innerWidth + 1;
-                const noWrapScroll = wrap !== null && wrap.scrollWidth <= wrap.clientWidth + 1;
-
-                const visibleCells = Array.from(table.querySelectorAll("th, td")).filter((cell) => {
-                  const st = getComputedStyle(cell);
-                  if (st.display === "none" || st.visibility === "hidden") return false;
-                  const thead = cell.closest("thead");
-                  if (thead && getComputedStyle(thead).display === "none") return false;
-                  return true;
-                });
-
-                let noCellOverflow = visibleCells.length > 0;
-                let minFontPx = Infinity;
-                for (const cell of visibleCells) {
-                  const rect = cell.getBoundingClientRect();
-                  const fontPx = parseFloat(getComputedStyle(cell).fontSize) || 0;
-                  if (fontPx < minFontPx) minFontPx = fontPx;
-                  if (
-                    rect.width <= 0 ||
-                    rect.height <= 0 ||
-                    rect.left < (wRect?.left ?? pInnerLeft) - 0.5 ||
-                    rect.right > (wRect?.right ?? pInnerRight) + 0.5 ||
-                    rect.right > pInnerRight + 0.5 ||
-                    rect.right > window.innerWidth + 1 ||
-                    cell.scrollWidth > cell.clientWidth + 1
-                  ) {
-                    noCellOverflow = false;
-                  }
-                }
-                return {
-                  ariaLabel: table.getAttribute("aria-label") ?? "",
-                  insidePanel,
-                  noWrapScroll,
-                  noCellOverflow,
-                  minFontPx: minFontPx === Infinity ? 0 : Math.round(minFontPx * 10) / 10,
-                };
-              });
-
-              const bestCells = Array.from(
-                document.querySelectorAll('.scenarios-table tbody td[data-col="best"]'),
-              ).map((cell) => {
-                const rect = visibleRect(cell);
-                const wrap = cell.closest(".table-wrap");
-                const panel = cell.closest(".panel");
-                const wRect = wrap?.getBoundingClientRect() ?? null;
-                const pRect = panel?.getBoundingClientRect() ?? null;
-                const pStyle = panel ? getComputedStyle(panel) : null;
-                const pInnerRight = pRect && pStyle ? pRect.right - (parseFloat(pStyle.borderRightWidth) || 0) : -Infinity;
-                const fontPx = parseFloat(getComputedStyle(cell).fontSize) || 0;
-                return {
-                  text: visibleText(cell),
-                  visible: Boolean(rect),
-                  insideBounds: Boolean(
-                    rect &&
-                      wRect &&
-                      rect.left >= wRect.left - 0.5 &&
-                      rect.right <= wRect.right + 0.5 &&
-                      rect.right <= pInnerRight + 0.5 &&
-                      rect.right <= window.innerWidth + 1,
-                  ),
-                  noOverflow: cell.scrollWidth <= cell.clientWidth + 1,
-                  fontPx: Math.round(fontPx * 10) / 10,
-                };
-              });
-
-              const hintEl = document.querySelector("#pick-host .cc-ap-hint-note");
-              const hintVisible = Boolean(visibleRect(hintEl));
-              const hintText = visibleText(hintEl);
-
-              const choices = Array.from(document.querySelectorAll('#pick-host [role="option"]')).map((opt) => {
-                const labelEl = opt.querySelector(".cc-ap-opt-label");
-                const badgeEl = opt.querySelector(".cc-ap-kbd[data-ap-focus-hint]");
-                const costEl = opt.querySelector(".cc-ap-opt-cost");
-                const optRect = opt.getBoundingClientRect();
-                const bRect = visibleRect(badgeEl);
-                const lRect = visibleRect(labelEl);
-                const cRect = visibleRect(costEl);
-                const insideOption = Boolean(
-                  bRect &&
-                    bRect.left >= optRect.left - 0.5 &&
-                    bRect.right <= optRect.right + 0.5 &&
-                    bRect.top >= optRect.top - 0.5 &&
-                    bRect.bottom <= optRect.bottom + 0.5,
-                );
-                const overlapsLabel = Boolean(
-                  bRect &&
-                    lRect &&
-                    Math.min(bRect.right, lRect.right) - Math.max(bRect.left, lRect.left) > 0.5 &&
-                    Math.min(bRect.bottom, lRect.bottom) - Math.max(bRect.top, lRect.top) > 0.5,
-                );
-                const costInsideOption = Boolean(
-                  cRect &&
-                    cRect.left >= optRect.left - 0.5 &&
-                    cRect.right <= optRect.right + 0.5 &&
-                    cRect.top >= optRect.top - 0.5 &&
-                    cRect.bottom <= optRect.bottom + 0.5,
-                );
-                return {
-                  label: visibleText(labelEl),
-                  badgeText: visibleText(badgeEl),
-                  hintAttr: badgeEl?.getAttribute("data-ap-focus-hint") ?? "",
-                  badgeVisible: Boolean(bRect),
-                  badgeInsideOption: insideOption,
-                  badgeOverlapsLabel: overlapsLabel,
-                  costText: visibleText(costEl),
-                  costVisible: Boolean(cRect),
-                  costInsideOption,
-                  costFontPx: costEl ? Math.round((parseFloat(getComputedStyle(costEl).fontSize) || 0) * 10) / 10 : 0,
-                };
-              });
-
-              const optionDownsides = Array.from(document.querySelectorAll(".option-card")).map((card) => {
-                const downEl = card.querySelector("[data-opt-downside]");
-                const cardRect = card.getBoundingClientRect();
-                const dRect = visibleRect(downEl);
-                return {
-                  label: card.getAttribute("aria-label") ?? "",
-                  text: visibleText(downEl),
-                  visible: Boolean(dRect),
-                  insideCard: Boolean(
-                    dRect &&
-                      dRect.left >= cardRect.left - 0.5 &&
-                      dRect.right <= cardRect.right + 0.5 &&
-                      dRect.bottom <= cardRect.bottom + 0.5,
-                  ),
-                  fontPx: downEl ? Math.round((parseFloat(getComputedStyle(downEl).fontSize) || 0) * 10) / 10 : 0,
-                };
-              });
-
-              const readNote = (id: string) => {
-                const el = document.getElementById(id);
-                const panel = el?.closest(".panel") ?? null;
-                const rect = visibleRect(el);
-                const pRect = panel?.getBoundingClientRect() ?? null;
-                return {
-                  text: visibleText(el),
-                  visible: Boolean(rect),
-                  insidePanel: Boolean(
-                    rect &&
-                      pRect &&
-                      rect.left >= pRect.left - 0.5 &&
-                      rect.right <= pRect.right + 0.5 &&
-                      rect.right <= window.innerWidth + 1,
-                  ),
-                  fontPx: el ? Math.round((parseFloat(getComputedStyle(el).fontSize) || 0) * 10) / 10 : 0,
-                };
-              };
-
-              return {
-                hasHorizontalOverflow,
-                leadText: visibleText(document.querySelector("header.lead")),
-                tables,
-                bestCells,
-                hintVisible,
-                hintText,
-                choices,
-                optionDownsides,
-                settingRuleNote: readNote("setting-rule-note"),
-                planRuleNote: readNote("plan-rule-note"),
-              };
-            });
-
-            const settingsRegion = page.getByRole("region", { name: "Interactive network settings", exact: true });
-            const quietRadio = settingsRegion.getByRole("radio", { name: /^Quiet\b/i });
-            const busyRadio = settingsRegion.getByRole("radio", { name: /^Busy\b/i });
-            const galaRadio = settingsRegion.getByRole("radio", { name: /^Gala\b/i });
-            const cwBox = settingsRegion.getByRole("checkbox", { name: /\bCW\b/ });
-            const cnBox = settingsRegion.getByRole("checkbox", { name: /\bCN\b/ });
-            const ceBox = settingsRegion.getByRole("checkbox", { name: /\bCE\b/ });
-            const uBox = settingsRegion.getByRole("checkbox", { name: /\bU\b/ });
-
-            const activate = async (control: ReturnType<Page["getByRole"]>) => {
-              await control.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-              if (vp.hasTouch) await control.tap();
-              else await control.click();
-            };
-
-            await activate(quietRadio);
-            const quietTieVerdict = await readVerdict();
-            const quietAllUpRelayNote = await readRelayCapacityNote();
-
-            await activate(busyRadio);
-            await activate(cwBox);
-            const busyCwTieVerdict = await readVerdict();
-            const busyCwDownRelayNote = await readRelayCapacityNote();
-
-            await activate(cwBox);
-            await activate(cnBox);
-            const busyCnDownRelayNote = await readRelayCapacityNote();
-
-            await activate(uBox);
-            const busyCnUDownRelayNote = await readRelayCapacityNote();
-
-            await activate(uBox);
-            await activate(galaRadio);
-            await activate(ceBox);
-            const galaCnCeDownRelayNote = await readRelayCapacityNote();
-
-            return {
-              initial,
-              quietTieVerdict,
-              busyCwTieVerdict,
-              busyAllUpRelayNote,
-              quietAllUpRelayNote,
-              busyCwDownRelayNote,
-              busyCnDownRelayNote,
-              busyCnUDownRelayNote,
-              galaCnCeDownRelayNote,
-            };
-          });
-
+          // Reference passes every choice-fit and phone-layout check
+          expect(reference.passed).toBe(true);
+          expect(reference.reasons).toEqual([]);
           const {
             initial,
             quietTieVerdict,
@@ -2794,9 +3153,8 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
             busyCnDownRelayNote,
             busyCnUDownRelayNote,
             galaCnCeDownRelayNote,
-          } = evidence;
+          } = reference.evidence;
 
-          // Fault 1: Phone and desktop tables fit inside panels with Best column unclipped and >= 12px text
           expect(initial.hasHorizontalOverflow).toBe(false);
           expect(initial.tables).toHaveLength(2);
           expect(
@@ -2810,7 +3168,6 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
             initial.bestCells.every((c) => c.visible && c.insideBounds && c.noOverflow && c.fontPx >= 12),
           ).toBe(true);
 
-          // Fault 2: 1-3 choice badges visible and clear of labels at 390 and 1280
           expect(initial.hintVisible).toBe(true);
           expect(initial.hintText).toContain("1-3");
           expect(
@@ -2833,7 +3190,6 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
             })),
           );
 
-          // Fault 3: Annual prices paired with option names in lead and in tie explanations
           expect(initial.leadText).toMatch(/Central dispatcher\s+\$6,000\/yr/);
           expect(initial.leadText).toMatch(/Regional relays\s+\$14,000\/yr/);
           expect(initial.leadText).toMatch(/Direct connections\s+\$21,000\/yr/);
@@ -2852,7 +3208,6 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
           expect(busyCwTieVerdict.text).toMatch(/Direct connections\s+\$21,000\/yr/);
           expect(busyCwTieVerdict.text).not.toContain("Central dispatcher");
 
-          // Fault 4: Each choice carries its own specific visible downside from decision input
           expect(initial.choices).toHaveLength(3);
           expect(
             initial.choices.every((c) => c.costVisible && c.costInsideOption && c.costFontPx >= 12),
@@ -2876,7 +3231,6 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
           ).toBe(true);
           expect(new Set(initial.optionDownsides.map((d) => d.text)).size).toBe(3);
 
-          // Brief explanations for worst-case reach vs overall total and current setting vs overall plan
           expect(initial.settingRuleNote.visible).toBe(true);
           expect(initial.settingRuleNote.insidePanel).toBe(true);
           expect(initial.settingRuleNote.fontPx).toBeGreaterThanOrEqual(12);
@@ -2928,11 +3282,83 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
             /Gala:\s*3 Mbps each[\s\S]*12 Mbps cell fits 4\/wing[\s\S]*24 Mbps wing link \(8\/wing\)[\s\S]*48 Mbps shared fibre U \(16 shared\)[\s\S]*North rises 4\/10 to 8\/10;\s*East rises 4\/8 to 8\/8/i,
           );
           expect(galaCnCeDownRelayNote.text).not.toMatch(/\b2 Mbps each\b/i);
+
+          // Single-fault 1: clipped Best text with all other table cells and layout checks intact
+          expect(clippedBestText.passed).toBe(false);
+          expect(clippedBestText.hasHorizontalOverflow).toBe(false);
+          expect(clippedBestText.tablesOk).toBe(true);
+          expect(clippedBestText.bestColumnOk).toBe(false);
+          expect(clippedBestText.evidence.initial.bestCells).toHaveLength(6);
+          expect(clippedBestText.evidence.initial.bestCells.every((c) => c.visible && !c.noOverflow)).toBe(true);
+          expect(clippedBestText.badgesOk).toBe(true);
+          expect(clippedBestText.pairedCostsOk).toBe(true);
+          expect(clippedBestText.downsidesOk).toBe(true);
+          expect(clippedBestText.ruleNotesOk).toBe(true);
+          expect(clippedBestText.reasons).toEqual(["layout:best-column-clipped"]);
+
+          // Single-fault 2: hidden number badges despite visible 1-3 shortcut hint
+          expect(hiddenChoiceBadges.passed).toBe(false);
+          expect(hiddenChoiceBadges.hasHorizontalOverflow).toBe(false);
+          expect(hiddenChoiceBadges.tablesOk).toBe(true);
+          expect(hiddenChoiceBadges.bestColumnOk).toBe(true);
+          expect(hiddenChoiceBadges.badgesOk).toBe(false);
+          expect(hiddenChoiceBadges.evidence.initial.hintVisible).toBe(true);
+          expect(hiddenChoiceBadges.evidence.initial.hintText).toContain("1-3");
+          expect(hiddenChoiceBadges.evidence.initial.choices.every((c) => !c.badgeVisible)).toBe(true);
+          expect(hiddenChoiceBadges.pairedCostsOk).toBe(true);
+          expect(hiddenChoiceBadges.downsidesOk).toBe(true);
+          expect(hiddenChoiceBadges.ruleNotesOk).toBe(true);
+          expect(hiddenChoiceBadges.reasons).toEqual(["choices:number-badges-hidden"]);
+
+          // Single-fault 3: costs detached from plan names despite correct dollar amounts
+          expect(detachedCosts.passed).toBe(false);
+          expect(detachedCosts.hasHorizontalOverflow).toBe(false);
+          expect(detachedCosts.tablesOk).toBe(true);
+          expect(detachedCosts.bestColumnOk).toBe(true);
+          expect(detachedCosts.badgesOk).toBe(true);
+          expect(detachedCosts.pairedCostsOk).toBe(false);
+          expect(detachedCosts.evidence.initial.leadText).toContain("$6,000");
+          expect(detachedCosts.evidence.initial.leadText).toContain("$14,000");
+          expect(detachedCosts.evidence.initial.leadText).toContain("$21,000");
+          expect(detachedCosts.evidence.quietTieVerdict.text).toContain("$6,000");
+          expect(detachedCosts.evidence.quietTieVerdict.text).toContain("$14,000");
+          expect(detachedCosts.evidence.quietTieVerdict.text).toContain("$21,000");
+          expect(detachedCosts.evidence.busyCwTieVerdict.text).toContain("$14,000");
+          expect(detachedCosts.evidence.busyCwTieVerdict.text).toContain("$21,000");
+          expect(detachedCosts.downsidesOk).toBe(true);
+          expect(detachedCosts.ruleNotesOk).toBe(true);
+          expect(detachedCosts.reasons).toEqual(["costs:detached-from-names"]);
+
+          // Single-fault 4: missing per-choice downside despite visible annual price
+          expect(missingChoiceDownside.passed).toBe(false);
+          expect(missingChoiceDownside.hasHorizontalOverflow).toBe(false);
+          expect(missingChoiceDownside.tablesOk).toBe(true);
+          expect(missingChoiceDownside.bestColumnOk).toBe(true);
+          expect(missingChoiceDownside.badgesOk).toBe(true);
+          expect(missingChoiceDownside.pairedCostsOk).toBe(true);
+          expect(missingChoiceDownside.downsidesOk).toBe(false);
+          const strippedChoice = missingChoiceDownside.evidence.initial.choices.find(
+            (c) => c.label === "Regional relays",
+          );
+          expect(strippedChoice?.costVisible).toBe(true);
+          expect(strippedChoice?.costInsideOption).toBe(true);
+          expect(strippedChoice?.costText).toBe("$14,000/yr");
+          expect(missingChoiceDownside.ruleNotesOk).toBe(true);
+          expect(missingChoiceDownside.reasons).toEqual(["choices:missing-downside"]);
+
+          const negativeReasons = [
+            ...clippedBestText.reasons,
+            ...hiddenChoiceBadges.reasons,
+            ...detachedCosts.reasons,
+            ...missingChoiceDownside.reasons,
+          ];
+          expect(negativeReasons).toHaveLength(4);
+          expect(new Set(negativeReasons).size).toBe(4);
         }
       } finally {
         server.stop(true);
       }
     },
-    60_000,
+    120_000,
   );
 });
