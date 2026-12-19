@@ -668,12 +668,17 @@ export function mountAnswerPick(host, options = {}) {
     return state.choices.length >= 6;
   }
 
-  function renderNotice() {
-    noticeSlot.replaceChildren();
+  let renderSeq = 0;
+
+  function renderNotice(seq) {
     if (!state.ignoredDigits.length) {
+      noticeSlot.replaceChildren();
       noticeSlot.hidden = true;
       return;
     }
+    const text = copy.ignoredDigitText(state.ignoredDigits, state.choices.length);
+    if (seq !== renderSeq) return;
+    noticeSlot.replaceChildren();
     noticeSlot.hidden = false;
     const banner = document.createElement("div");
     banner.className = "cc-ap-notice";
@@ -682,7 +687,7 @@ export function mountAnswerPick(host, options = {}) {
     banner.dataset.apDigitNotice = "1";
 
     const msg = document.createElement("span");
-    msg.textContent = copy.ignoredDigitText(state.ignoredDigits, state.choices.length);
+    msg.textContent = text;
 
     const dismiss = document.createElement("button");
     dismiss.type = "button";
@@ -694,13 +699,20 @@ export function mountAnswerPick(host, options = {}) {
     noticeSlot.append(banner);
   }
 
-  function renderStatus() {
-    statusSlot.replaceChildren();
+  function renderStatus(seq) {
     const rs = state.recordState;
     if (rs.status === "idle") {
+      statusSlot.replaceChildren();
       statusSlot.hidden = true;
       return;
     }
+    let headText = "";
+    if (rs.status === "pending") headText = copy.pendingText(rs.id, rs.label, rs.detail);
+    else if (rs.status === "recorded") headText = copy.recordedHeading(rs.id, rs.label, rs.detail);
+    else if (rs.status === "error") headText = copy.errorHeading(rs.message);
+    if (seq !== renderSeq) return;
+
+    statusSlot.replaceChildren();
     statusSlot.hidden = false;
 
     const card = document.createElement("div");
@@ -718,9 +730,7 @@ export function mountAnswerPick(host, options = {}) {
     copyCol.className = "cc-ap-status-copy";
     const head = document.createElement("div");
     head.className = "cc-ap-status-head";
-    if (rs.status === "pending") head.textContent = copy.pendingText(rs.id, rs.label, rs.detail);
-    else if (rs.status === "recorded") head.textContent = copy.recordedHeading(rs.id, rs.label, rs.detail);
-    else if (rs.status === "error") head.textContent = copy.errorHeading(rs.message);
+    head.textContent = headText;
     copyCol.append(head);
 
     if (rs.detail) {
@@ -768,33 +778,48 @@ export function mountAnswerPick(host, options = {}) {
     statusSlot.append(card);
   }
 
-  function renderToolbar(visible) {
+  function renderToolbar(visible, seq) {
     const chooserOpen = showList && isChooserOpen(state);
-    toolbarSlot.hidden = !chooserOpen;
-    if (!chooserOpen) return;
+    if (!chooserOpen) {
+      toolbarSlot.hidden = true;
+      return;
+    }
 
     const showFilter = shouldShowFilter();
+    const countText = showFilter ? copy.countText(visible.length, state.choices.length) : "";
+    if (seq !== renderSeq) return;
+    const digitFocusAllowed = state.digitFocus && allowsDigitFocus(state.choices.length);
+    const hintText = copy.focusHintNote(state.choices.length, digitFocusAllowed);
+    if (seq !== renderSeq) return;
+
+    toolbarSlot.hidden = false;
     toolbarRow.hidden = !showFilter;
     if (showFilter) {
       filterInput.placeholder = copy.filterPlaceholder;
       filterInput.setAttribute("aria-label", copy.filterAriaLabel);
       if (filterInput.value !== state.filter) filterInput.value = state.filter;
       filterInput.disabled = state.recordState.status === "pending";
-      countEl.textContent = copy.countText(visible.length, state.choices.length);
+      countEl.textContent = countText;
       clearFilterBtn.textContent = copy.clearFilterLabel;
       clearFilterBtn.hidden = !state.filter;
       clearFilterBtn.disabled = state.recordState.status === "pending";
     }
 
-    const digitFocusAllowed = state.digitFocus && allowsDigitFocus(state.choices.length);
-    hintNoteEl.textContent = copy.focusHintNote(state.choices.length, digitFocusAllowed);
+    hintNoteEl.textContent = hintText;
   }
 
-  function renderBody(visible, focused, { focusOption, preserveFocusId } = {}) {
+  function renderBody(visible, focused, { focusOption, preserveFocusId } = {}, seq) {
     const chooserOpen = showList && isChooserOpen(state);
+    if (!chooserOpen) {
+      bodySlot.replaceChildren();
+      bodySlot.hidden = true;
+      return;
+    }
+    const emptyText = visible.length === 0 ? copy.emptyFilterText(state.filter) : "";
+    if (seq !== renderSeq) return;
+
     bodySlot.replaceChildren();
-    bodySlot.hidden = !chooserOpen;
-    if (!chooserOpen) return;
+    bodySlot.hidden = false;
 
     const container = document.createElement("div");
     const wantPreview = showPreview && Boolean(focused);
@@ -805,7 +830,7 @@ export function mountAnswerPick(host, options = {}) {
       const empty = document.createElement("div");
       empty.className = "cc-ap-empty";
       const txt = document.createElement("span");
-      txt.textContent = copy.emptyFilterText(state.filter);
+      txt.textContent = emptyText;
       empty.append(txt);
       if (state.filter) {
         const clearBtn = document.createElement("button");
@@ -972,6 +997,7 @@ export function mountAnswerPick(host, options = {}) {
       const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(focusId)}"]`);
       if (el instanceof HTMLElement) {
         el.focus({ preventScroll: !focusOption });
+        if (seq !== renderSeq) return;
         if (focusOption && typeof el.scrollIntoView === "function") {
           el.scrollIntoView({ block: "nearest" });
         }
@@ -979,14 +1005,13 @@ export function mountAnswerPick(host, options = {}) {
     }
   }
 
-  function renderBar(focused) {
-    barSlot.replaceChildren();
+  function renderBar(focused, seq) {
     const chooserOpen = isChooserOpen(state);
     if (!chooserOpen) {
+      barSlot.replaceChildren();
       barSlot.hidden = true;
       return;
     }
-    barSlot.hidden = false;
 
     const bar = document.createElement("div");
     bar.className = "cc-ap-bar";
@@ -1002,6 +1027,7 @@ export function mountAnswerPick(host, options = {}) {
     hintLine.className = "cc-ap-bar-hint";
 
     const canCommit = canActivatePick(state, filterFn);
+    if (seq !== renderSeq) return;
     const sameAsRecorded =
       Boolean(focused) &&
       state.recordState.status === "recorded" &&
@@ -1017,6 +1043,7 @@ export function mountAnswerPick(host, options = {}) {
       targetLine.textContent = copy.noSelectionButtonText;
       hintLine.textContent = copy.barNoSelectionHint;
     }
+    if (seq !== renderSeq) return;
     meta.append(targetLine, hintLine);
 
     const actions = document.createElement("div");
@@ -1038,6 +1065,7 @@ export function mountAnswerPick(host, options = {}) {
       } else {
         commitBtn.textContent = copy.pickButtonText(focused, state.recordState);
       }
+      if (seq !== renderSeq) return;
       if (canCommit && state.commitOnOptionEnter && !state.hasInspect) {
         const kbd = document.createElement("kbd");
         kbd.className = "cc-ap-kbd cc-ap-kbd-desktop";
@@ -1051,17 +1079,26 @@ export function mountAnswerPick(host, options = {}) {
 
     actions.append(commitBtn);
     bar.append(meta, actions);
+    barSlot.replaceChildren();
+    barSlot.hidden = false;
     barSlot.append(bar);
   }
 
   function render(opts = {}) {
+    const seq = ++renderSeq;
     const visible = getVisibleChoices(state, filterFn);
+    if (seq !== renderSeq) return;
     const focused = getFocusedChoice(state, filterFn);
-    renderNotice();
-    renderStatus();
-    renderToolbar(visible);
-    renderBody(visible, focused, opts);
-    renderBar(focused);
+    if (seq !== renderSeq) return;
+    renderNotice(seq);
+    if (seq !== renderSeq) return;
+    renderStatus(seq);
+    if (seq !== renderSeq) return;
+    renderToolbar(visible, seq);
+    if (seq !== renderSeq) return;
+    renderBody(visible, focused, opts, seq);
+    if (seq !== renderSeq) return;
+    renderBar(focused, seq);
   }
 
   function handleClick(ev) {
@@ -1295,6 +1332,7 @@ export function mountAnswerPick(host, options = {}) {
       render();
     },
     destroy() {
+      renderSeq += 1;
       root.removeEventListener("click", handleClick);
       filterInput.removeEventListener("input", handleFilterInput);
       if (shortcutTarget && typeof shortcutTarget.removeEventListener === "function") {
