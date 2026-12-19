@@ -1286,6 +1286,17 @@ export function mountAnswerPick(host, options = {}) {
     }
 
     state = res.state;
+    if (
+      !inInput &&
+      source === "option" &&
+      ev.key === "Enter" &&
+      res.state === prevState &&
+      res.effect &&
+      res.effect.type === "inspect"
+    ) {
+      dispatchEffect(res.effect);
+      return;
+    }
     const moveDomFocus =
       !inInput &&
       showList &&
@@ -1311,6 +1322,7 @@ export function mountAnswerPick(host, options = {}) {
       !prevState.filter &&
       prevState.ignoredDigits.length > 0 &&
       res.state.ignoredDigits.length === 0;
+    const isClearFilterEscape = ev.key === "Escape" && Boolean(prevState.filter) && !res.state.filter;
     const preserveFocusId =
       !inInput &&
       showList &&
@@ -1320,7 +1332,7 @@ export function mountAnswerPick(host, options = {}) {
       prevState.focusedId === optionChoiceId &&
       res.state.focusedId === optionChoiceId &&
       !res.effect &&
-      (isIgnoredDigitKey || isMatchingDigitKey || isOptionNavKey || isClearIgnoredEscape)
+      (isIgnoredDigitKey || isMatchingDigitKey || isOptionNavKey || isClearIgnoredEscape || isClearFilterEscape)
         ? optionChoiceId
         : null;
     render({ focusOption: moveDomFocus || focusAfterInput, preserveFocusId });
