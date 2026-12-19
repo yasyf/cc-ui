@@ -1291,4 +1291,576 @@ document.documentElement.dataset.ready = "1";
     },
     45_000,
   );
+
+  const FOUR_FERRY_CHOICES: readonly [PickChoice, PickChoice, PickChoice, PickChoice] = [
+    { id: "ferry-1", label: "Pier 1 morning ferry" },
+    { id: "ferry-2", label: "Pier 2 harbor shuttle" },
+    { id: "ferry-3", label: "Pier 3 island express" },
+    { id: "ferry-4", label: "Pier 4 twilight barge" },
+  ];
+  const SINGLE_FERRY_CHOICE: PickChoice = { id: "ferry-solo", label: "Pier solo direct launch" };
+
+  test(
+    "unchanged-option boundary, matching digit, and single-choice arrow keys keep DOM focus and allow deliberate Enter at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [firstChoice, , thirdChoice, fourthChoice] = FOUR_FERRY_CHOICES;
+
+      const buildBoundaryHtml = (choices: readonly PickChoice[]) => {
+        const choicesJson = JSON.stringify(choices).replace(/</g, "\\u003c");
+        return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
+</head><body><main id="host"></main><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const picks = [];
+const pickEvents = [];
+host.addEventListener("cc-pick", (ev) => { pickEvents.push(ev.detail); });
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  commitOnOptionEnter: true,
+  shortcutTarget: document,
+  onPick(choice) {
+    picks.push(choice);
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apBoundary = { picks, pickEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+      };
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-boundary-four": buildBoundaryHtml(FOUR_FERRY_CHOICES),
+        "/__test-boundary-single": buildBoundaryHtml([SINGLE_FERRY_CHOICE]),
+      });
+
+      type BoundarySnapshot = {
+        isBody: boolean;
+        role: string | null;
+        choiceId: string | null;
+        choiceLabel: string | null;
+        ariaSelected: string | null;
+        selectedOptionIds: string[];
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        noticeCount: number;
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        status: string;
+        recordedId: string | null;
+        recordedLabel: string | null;
+      };
+
+      const caseSpecs: Array<{
+        name: string;
+        route: string;
+        clickChoice: PickChoice;
+        key: string;
+        expectedChoice: PickChoice;
+        followUpEnter?: boolean;
+      }> = [
+        { name: "home-on-first", route: "/__test-boundary-four", clickChoice: firstChoice, key: "Home", expectedChoice: firstChoice, followUpEnter: true },
+        { name: "end-on-last", route: "/__test-boundary-four", clickChoice: fourthChoice, key: "End", expectedChoice: fourthChoice },
+        { name: "matching-digit-3-of-four", route: "/__test-boundary-four", clickChoice: thirdChoice, key: "3", expectedChoice: thirdChoice },
+        { name: "single-arrow-down", route: "/__test-boundary-single", clickChoice: SINGLE_FERRY_CHOICE, key: "ArrowDown", expectedChoice: SINGLE_FERRY_CHOICE },
+        { name: "single-arrow-up", route: "/__test-boundary-single", clickChoice: SINGLE_FERRY_CHOICE, key: "ArrowUp", expectedChoice: SINGLE_FERRY_CHOICE },
+        { name: "single-arrow-left", route: "/__test-boundary-single", clickChoice: SINGLE_FERRY_CHOICE, key: "ArrowLeft", expectedChoice: SINGLE_FERRY_CHOICE },
+        { name: "single-arrow-right", route: "/__test-boundary-single", clickChoice: SINGLE_FERRY_CHOICE, key: "ArrowRight", expectedChoice: SINGLE_FERRY_CHOICE },
+        { name: "end-first-to-last-control", route: "/__test-boundary-four", clickChoice: firstChoice, key: "End", expectedChoice: fourthChoice },
+      ];
+
+      const idleFocusedSnapshot = (choice: PickChoice): BoundarySnapshot => ({
+        isBody: false,
+        role: "option",
+        choiceId: choice.id,
+        choiceLabel: choice.label,
+        ariaSelected: "true",
+        selectedOptionIds: [choice.id],
+        commitTargetId: choice.id,
+        commitTargetLabel: choice.label,
+        noticeCount: 0,
+        picks: [],
+        pickEvents: [],
+        status: "idle",
+        recordedId: null,
+        recordedLabel: null,
+      });
+
+      try {
+        const results: Array<{
+          width: number;
+          name: string;
+          clickChoice: PickChoice;
+          expectedChoice: PickChoice;
+          followUpEnter: boolean;
+          beforeKey: BoundarySnapshot;
+          afterKey: BoundarySnapshot;
+          afterEnter: BoundarySnapshot | null;
+          errors: string[];
+        }> = [];
+
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            for (const spec of caseSpecs) {
+              const page = await context.newPage();
+              const errors: string[] = [];
+              page.on("pageerror", (err) => errors.push(err.message));
+              page.on("console", (msg) => {
+                if (msg.type() === "error") errors.push(msg.text());
+              });
+
+              const readSnapshot = (): Promise<BoundarySnapshot> =>
+                page.evaluate(() => {
+                  const active = document.activeElement;
+                  const isOption = active instanceof HTMLElement && active.getAttribute("role") === "option";
+                  const fix = (
+                    window as unknown as {
+                      __apBoundary: {
+                        picks: Array<{ id: string; label: string }>;
+                        pickEvents: Array<{ id: string; label: string }>;
+                        handle: { getState: () => { recordState: { status: string; id?: string; label?: string } } };
+                      };
+                    }
+                  ).__apBoundary;
+                  const commitEl = document.querySelector<HTMLElement>("[data-ap-commit]");
+                  const selectedOptionIds = Array.from(
+                    document.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'),
+                    (el) => el.dataset.apChoiceId ?? "",
+                  );
+                  const rs = fix.handle.getState().recordState;
+                  return {
+                    isBody: active === document.body,
+                    role: active?.getAttribute("role") ?? null,
+                    choiceId: isOption ? (active.dataset.apChoiceId ?? null) : null,
+                    choiceLabel: isOption
+                      ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
+                      : null,
+                    ariaSelected: isOption ? (active.getAttribute("aria-selected") ?? null) : null,
+                    selectedOptionIds,
+                    commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                    commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                    noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
+                    picks: fix.picks.slice(),
+                    pickEvents: fix.pickEvents.slice(),
+                    status: rs.status,
+                    recordedId: rs.id ?? null,
+                    recordedLabel: rs.label ?? null,
+                  };
+                });
+
+              try {
+                await page.goto(`${server.baseUrl}${spec.route}`, { waitUntil: "load" });
+                await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                await page.click(`[data-ap-choice-id="${spec.clickChoice.id}"]`);
+                const beforeKey = await readSnapshot();
+                await page.keyboard.press(spec.key);
+                const afterKey = await readSnapshot();
+                let afterEnter: BoundarySnapshot | null = null;
+                if (spec.followUpEnter) {
+                  await page.keyboard.press("Enter");
+                  afterEnter = await readSnapshot();
+                }
+                results.push({
+                  width: vp.width,
+                  name: spec.name,
+                  clickChoice: spec.clickChoice,
+                  expectedChoice: spec.expectedChoice,
+                  followUpEnter: Boolean(spec.followUpEnter),
+                  beforeKey,
+                  afterKey,
+                  afterEnter,
+                  errors,
+                });
+              } finally {
+                await page.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const result of results) {
+          console.log("[answer-pick boundary]", JSON.stringify(result));
+        }
+
+        expect(results.length).toBe(caseSpecs.length * 2);
+        expect(
+          results.map((r) => ({
+            width: r.width,
+            name: r.name,
+            errors: r.errors,
+            beforeKey: r.beforeKey,
+            afterKey: r.afterKey,
+            afterEnter: r.afterEnter
+              ? {
+                  picks: r.afterEnter.picks,
+                  pickEvents: r.afterEnter.pickEvents,
+                  status: r.afterEnter.status,
+                  recordedId: r.afterEnter.recordedId,
+                  recordedLabel: r.afterEnter.recordedLabel,
+                  noticeCount: r.afterEnter.noticeCount,
+                }
+              : null,
+          })),
+        ).toEqual(
+          results.map((r) => ({
+            width: r.width,
+            name: r.name,
+            errors: [],
+            beforeKey: idleFocusedSnapshot(r.clickChoice),
+            afterKey: idleFocusedSnapshot(r.expectedChoice),
+            afterEnter: r.followUpEnter
+              ? {
+                  picks: [{ id: r.expectedChoice.id, label: r.expectedChoice.label }],
+                  pickEvents: [{ id: r.expectedChoice.id, label: r.expectedChoice.label }],
+                  status: "recorded",
+                  recordedId: r.expectedChoice.id,
+                  recordedLabel: r.expectedChoice.label,
+                  noticeCount: 0,
+                }
+              : null,
+          })),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
+  test(
+    "filterable picker with document shortcuts handles Space, Enter, and filter digits identically in light DOM and an own open shadow root at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [firstChoice, secondChoice] = FOUR_FERRY_CHOICES;
+      const allChoiceIds = FOUR_FERRY_CHOICES.map((c) => c.id);
+
+      const buildEmbeddedHtml = (inShadow: boolean) => {
+        const choicesJson = JSON.stringify(FOUR_FERRY_CHOICES).replace(/</g, "\\u003c");
+        const hostMarkup = inShadow ? `<div id="shadow-host"></div>` : `<main id="host"></main>`;
+        const mountSetup = inShadow
+          ? `const outerHost = document.getElementById("shadow-host");
+const shadowRoot = outerHost.attachShadow({ mode: "open" });
+const mountEl = document.createElement("div");
+shadowRoot.append(mountEl);`
+          : `const outerHost = document.getElementById("host");
+const mountEl = outerHost;`;
+        return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}.spacer{height:1800px}</style>
+</head><body>${hostMarkup}<div class="spacer"></div><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+${mountSetup}
+const picks = [];
+const pickEvents = [];
+outerHost.addEventListener("cc-pick", (ev) => { pickEvents.push(ev.detail); });
+let handle = null;
+handle = mountAnswerPick(mountEl, {
+  choices: ${choicesJson},
+  filterable: true,
+  commitOnOptionEnter: true,
+  shortcutTarget: document,
+  onPick(choice) {
+    picks.push(choice);
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apEmbedded = { inShadow: ${inShadow ? "true" : "false"}, picks, pickEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+      };
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-embedded-light": buildEmbeddedHtml(false),
+        "/__test-embedded-shadow": buildEmbeddedHtml(true),
+      });
+
+      type EmbeddedSnapshot = {
+        inShadow: boolean;
+        isBody: boolean;
+        activeInOwnRoot: boolean;
+        activeRole: string | null;
+        activeChoiceId: string | null;
+        activeChoiceLabel: string | null;
+        activeAriaSelected: string | null;
+        activeIsFilter: boolean;
+        filterValue: string | null;
+        stateFilter: string;
+        visibleChoiceIds: string[];
+        countText: string | null;
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        windowY: number;
+        remainingScrollY: number;
+        noticeCount: number;
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        status: string;
+        recordedId: string | null;
+        recordedLabel: string | null;
+      };
+
+      const variants = [
+        { name: "light-dom-control", route: "/__test-embedded-light", inShadow: false },
+        { name: "own-open-shadow-root", route: "/__test-embedded-shadow", inShadow: true },
+      ];
+
+      try {
+        const results: Array<{
+          width: number;
+          name: string;
+          inShadow: boolean;
+          beforeSpace: EmbeddedSnapshot;
+          afterSpace: EmbeddedSnapshot;
+          afterEnter: EmbeddedSnapshot;
+          beforeFilterType: EmbeddedSnapshot;
+          afterFilterType: EmbeddedSnapshot;
+          errors: string[];
+        }> = [];
+
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            for (const variant of variants) {
+              const errors: string[] = [];
+              const attachErrorListeners = (p: Awaited<ReturnType<typeof context.newPage>>) => {
+                p.on("pageerror", (err) => errors.push(err.message));
+                p.on("console", (msg) => {
+                  if (msg.type() === "error") errors.push(msg.text());
+                });
+              };
+
+              const readSnapshot = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<EmbeddedSnapshot> =>
+                p.evaluate(() => {
+                  const fix = (
+                    window as unknown as {
+                      __apEmbedded: {
+                        inShadow: boolean;
+                        picks: Array<{ id: string; label: string }>;
+                        pickEvents: Array<{ id: string; label: string }>;
+                        handle: {
+                          getState: () => {
+                            filter: string;
+                            recordState: { status: string; id?: string; label?: string };
+                          };
+                        };
+                      };
+                    }
+                  ).__apEmbedded;
+                  const shadowHost = fix.inShadow ? document.getElementById("shadow-host") : null;
+                  const root: Document | ShadowRoot = fix.inShadow ? shadowHost!.shadowRoot! : document;
+                  const pickerRoot = root.querySelector("[data-cc-answer-pick]");
+                  const active = fix.inShadow
+                    ? document.activeElement === shadowHost
+                      ? root.activeElement
+                      : document.activeElement
+                    : document.activeElement;
+                  const isOption = active instanceof HTMLElement && active.getAttribute("role") === "option";
+                  const isFilter = active instanceof HTMLInputElement && active.dataset.apFilter === "1";
+                  const filterEl = root.querySelector<HTMLInputElement>("[data-ap-filter]");
+                  const commitEl = root.querySelector<HTMLElement>("[data-ap-commit]");
+                  const state = fix.handle.getState();
+                  const rs = state.recordState;
+                  const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                  return {
+                    inShadow: fix.inShadow,
+                    isBody: active === document.body,
+                    activeInOwnRoot: Boolean(pickerRoot && active instanceof Node && pickerRoot.contains(active)),
+                    activeRole: active?.getAttribute("role") ?? null,
+                    activeChoiceId: isOption ? (active.dataset.apChoiceId ?? null) : null,
+                    activeChoiceLabel: isOption
+                      ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
+                      : null,
+                    activeAriaSelected: isOption ? (active.getAttribute("aria-selected") ?? null) : null,
+                    activeIsFilter: isFilter,
+                    filterValue: filterEl ? filterEl.value : null,
+                    stateFilter: state.filter,
+                    visibleChoiceIds: Array.from(
+                      root.querySelectorAll<HTMLElement>("[data-ap-choice-id]"),
+                      (el) => el.dataset.apChoiceId ?? "",
+                    ),
+                    countText: root.querySelector<HTMLElement>("[data-ap-count]")?.textContent ?? null,
+                    commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                    commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                    windowY: Math.round(window.scrollY),
+                    remainingScrollY: Math.round(maxScrollY - window.scrollY),
+                    noticeCount: root.querySelectorAll("[data-ap-digit-notice]").length,
+                    picks: fix.picks.slice(),
+                    pickEvents: fix.pickEvents.slice(),
+                    status: rs.status,
+                    recordedId: rs.id ?? null,
+                    recordedLabel: rs.label ?? null,
+                  };
+                });
+
+              const runOptionSpaceEnter = async () => {
+                const optionPage = await context.newPage();
+                attachErrorListeners(optionPage);
+                try {
+                  await optionPage.goto(`${server.baseUrl}${variant.route}`, { waitUntil: "load" });
+                  await optionPage.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                  await optionPage.click(`[data-ap-choice-id="${secondChoice.id}"]`);
+                  const beforeSpace = await readSnapshot(optionPage);
+                  await optionPage.keyboard.press("Space");
+                  await optionPage.evaluate(
+                    () =>
+                      new Promise<void>((resolveFrame) => {
+                        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolveFrame, 100)));
+                      }),
+                  );
+                  const afterSpace = await readSnapshot(optionPage);
+                  await optionPage.keyboard.press("Enter");
+                  const afterEnter = await readSnapshot(optionPage);
+                  return { beforeSpace, afterSpace, afterEnter };
+                } finally {
+                  await optionPage.close();
+                }
+              };
+
+              const runFilterType = async () => {
+                const filterPage = await context.newPage();
+                attachErrorListeners(filterPage);
+                try {
+                  await filterPage.goto(`${server.baseUrl}${variant.route}`, { waitUntil: "load" });
+                  await filterPage.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                  await filterPage.click("[data-ap-filter]");
+                  const beforeFilterType = await readSnapshot(filterPage);
+                  await filterPage.keyboard.type("2");
+                  const afterFilterType = await readSnapshot(filterPage);
+                  return { beforeFilterType, afterFilterType };
+                } finally {
+                  await filterPage.close();
+                }
+              };
+
+              const optionRun = await runOptionSpaceEnter();
+              const filterRun = await runFilterType();
+
+              results.push({
+                width: vp.width,
+                name: variant.name,
+                inShadow: variant.inShadow,
+                beforeSpace: optionRun.beforeSpace,
+                afterSpace: optionRun.afterSpace,
+                afterEnter: optionRun.afterEnter,
+                beforeFilterType: filterRun.beforeFilterType,
+                afterFilterType: filterRun.afterFilterType,
+                errors,
+              });
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const result of results) {
+          console.log("[answer-pick embedded]", JSON.stringify(result));
+        }
+
+        const expectedIdleBase = (inShadow: boolean) => ({
+          inShadow,
+          isBody: false,
+          activeInOwnRoot: true,
+          noticeCount: 0,
+          picks: [],
+          pickEvents: [],
+          status: "idle",
+          recordedId: null,
+          recordedLabel: null,
+        });
+
+        const expectedOption2 = (inShadow: boolean) => ({
+          ...expectedIdleBase(inShadow),
+          activeRole: "option",
+          activeChoiceId: secondChoice.id,
+          activeChoiceLabel: secondChoice.label,
+          activeAriaSelected: "true",
+          activeIsFilter: false,
+          filterValue: "",
+          stateFilter: "",
+          visibleChoiceIds: allChoiceIds,
+          countText: "4 of 4",
+          commitTargetId: secondChoice.id,
+          commitTargetLabel: secondChoice.label,
+        });
+
+        const expectedFilter = (inShadow: boolean, query: string, visible: string[], target: PickChoice) => ({
+          ...expectedIdleBase(inShadow),
+          activeRole: null,
+          activeChoiceId: null,
+          activeChoiceLabel: null,
+          activeAriaSelected: null,
+          activeIsFilter: true,
+          filterValue: query,
+          stateFilter: query,
+          visibleChoiceIds: visible,
+          countText: `${visible.length} of 4`,
+          commitTargetId: target.id,
+          commitTargetLabel: target.label,
+        });
+
+        const stripScroll = ({ windowY: _windowY, remainingScrollY: _remainingScrollY, ...rest }: EmbeddedSnapshot) =>
+          rest;
+
+        expect(results.length).toBe(variants.length * 2);
+        expect(
+          results.map((r) => ({
+            width: r.width,
+            name: r.name,
+            errors: r.errors,
+            canScrollDown: r.beforeSpace.remainingScrollY > 200,
+            spaceScrollDelta: r.afterSpace.windowY - r.beforeSpace.windowY,
+            beforeSpace: stripScroll(r.beforeSpace),
+            afterSpace: stripScroll(r.afterSpace),
+            afterEnter: {
+              picks: r.afterEnter.picks,
+              pickEvents: r.afterEnter.pickEvents,
+              status: r.afterEnter.status,
+              recordedId: r.afterEnter.recordedId,
+              recordedLabel: r.afterEnter.recordedLabel,
+              noticeCount: r.afterEnter.noticeCount,
+            },
+            beforeFilterType: stripScroll(r.beforeFilterType),
+            afterFilterType: stripScroll(r.afterFilterType),
+          })),
+        ).toEqual(
+          results.map((r) => ({
+            width: r.width,
+            name: r.name,
+            errors: [],
+            canScrollDown: true,
+            spaceScrollDelta: 0,
+            beforeSpace: expectedOption2(r.inShadow),
+            afterSpace: expectedOption2(r.inShadow),
+            afterEnter: {
+              picks: [{ id: secondChoice.id, label: secondChoice.label }],
+              pickEvents: [{ id: secondChoice.id, label: secondChoice.label }],
+              status: "recorded",
+              recordedId: secondChoice.id,
+              recordedLabel: secondChoice.label,
+              noticeCount: 0,
+            },
+            beforeFilterType: expectedFilter(r.inShadow, "", allChoiceIds, firstChoice),
+            afterFilterType: expectedFilter(r.inShadow, "2", [secondChoice.id], secondChoice),
+          })),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
 });
