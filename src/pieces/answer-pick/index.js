@@ -550,6 +550,7 @@ function resolveCopy(overrides) {
 }
 
 const mountedRoots = new WeakSet();
+const eventOrigins = new WeakMap();
 const OUTSIDE_INTERACTIVE_SELECTOR = "button, a, summary, [role='tab'], [role='menuitem'], [role='option']";
 const OUTSIDE_DIGIT_EXCLUDED_SELECTOR = "button:not([role='tab']), a[href]:not([role='tab'])";
 
@@ -1198,12 +1199,24 @@ export function mountAnswerPick(host, options = {}) {
     return null;
   }
 
+  function handleShortcutKeydownCapture(ev) {
+    eventOrigins.delete(ev);
+  }
+
+  function handleRootKeydown(ev) {
+    if (ev.isComposing || eventOrigins.has(ev)) return;
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
+    const localTarget = resolveLocalTarget(ev, path);
+    if (localTarget) eventOrigins.set(ev, { root, target: localTarget });
+  }
+
   function handleKeydown(ev) {
     if (ev.defaultPrevented || ev.isComposing) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
-    const owningRoot = findOwningPickerRoot(ev, path);
+    const origin = eventOrigins.get(ev) || null;
+    const owningRoot = (origin && origin.root) || findOwningPickerRoot(ev, path);
     if (owningRoot && owningRoot !== root) return;
-    const localTarget = resolveLocalTarget(ev, path);
+    const localTarget = origin && origin.root === root ? origin.target : resolveLocalTarget(ev, path);
     const inOwnRoot = Boolean(localTarget);
     if (!inOwnRoot) {
       if (pathMatches(ev, path, isEditableTarget)) return;
@@ -1348,8 +1361,10 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   root.addEventListener("click", handleClick);
+  root.addEventListener("keydown", handleRootKeydown);
   filterInput.addEventListener("input", handleFilterInput);
   if (shortcutTarget && typeof shortcutTarget.addEventListener === "function") {
+    shortcutTarget.addEventListener("keydown", handleShortcutKeydownCapture, true);
     shortcutTarget.addEventListener("keydown", handleKeydown);
   }
 
@@ -1411,8 +1426,10 @@ export function mountAnswerPick(host, options = {}) {
       renderSeq += 1;
       mountedRoots.delete(root);
       root.removeEventListener("click", handleClick);
+      root.removeEventListener("keydown", handleRootKeydown);
       filterInput.removeEventListener("input", handleFilterInput);
       if (shortcutTarget && typeof shortcutTarget.removeEventListener === "function") {
+        shortcutTarget.removeEventListener("keydown", handleShortcutKeydownCapture, true);
         shortcutTarget.removeEventListener("keydown", handleKeydown);
       }
       root.remove();
