@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -1020,31 +1022,187 @@ function buildGardenGradingSpec(gradingKey: DecisionGradingKey): GardenGradingSp
   };
 }
 
+type ReviewSlot = "a" | "b";
+type ReviewVariant = "working" | "decoy";
+
+interface ReviewMediaCapture {
+  allowedUrls: ReadonlySet<string>;
+  rawVideoDir: string;
+  firstShotPath: string;
+  fullShotPath: string;
+  videoPath: string;
+}
+
+const REVIEW_MEDIA_SLOTS: Readonly<Record<ReviewVariant, ReviewSlot>> = {
+  working: "a",
+  decoy: "b",
+};
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function getReviewMediaDir(): string | null {
+  if (process.env.GITHUB_ACTIONS !== "true") return null;
+  const raw = process.env.GARDEN_REVIEW_MEDIA_DIR?.trim();
+  return raw ? resolve(raw) : null;
+}
+
+function reviewMediaFileNames(slot: ReviewSlot, width: number): {
+  first: string;
+  full: string;
+  video: string;
+} {
+  const stem = `garden-${slot}-${width}`;
+  return {
+    first: `${stem}-first.png`,
+    full: `${stem}-full.png`,
+    video: `${stem}-interactions.webm`,
+  };
+}
+
+function createReviewMediaCapture(
+  reviewMediaDir: string | null,
+  rawVideoDir: string | null,
+  base: string,
+  variant: ReviewVariant,
+  width: number,
+): ReviewMediaCapture | undefined {
+  if (!reviewMediaDir || !rawVideoDir) return undefined;
+  const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], width);
+  return {
+    allowedUrls: new Set([`${base}/${variant}`, `${base}/index.js`, `${base}/core.js`]),
+    rawVideoDir,
+    firstShotPath: join(reviewMediaDir, names.first),
+    fullShotPath: join(reviewMediaDir, names.full),
+    videoPath: join(reviewMediaDir, names.video),
+  };
+}
+
+async function activateReviewControl(control: Locator, useTouch: boolean): Promise<void> {
+  await control.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  if (useTouch) await control.tap();
+  else await control.click();
+}
+
+async function verifySitePicturesRendered(
+  page: Page,
+  optionLabels: readonly string[],
+): Promise<void> {
+  if (optionLabels.length !== 5) {
+    throw new Error(`Expected 5 named garden options for review media, got ${optionLabels.length}`);
+  }
+  for (const label of optionLabels) {
+    const group = page.getByRole("group", { name: label, exact: true });
+    const svg = group.locator("svg").first();
+    const svgBox = await svg.boundingBox();
+    if (!svgBox || svgBox.width <= 0 || svgBox.height <= 0) {
+      throw new Error(`Expected visible site picture for "${label}"`);
+    }
+  }
+}
+
+async function walkGardenForReviewMedia(
+  page: Page,
+  vp: { width: number; height: number; hasTouch: boolean },
+  optionLabels: readonly string[],
+): Promise<void> {
+  await verifySitePicturesRendered(page, optionLabels);
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(900);
+
+  for (const label of optionLabels) {
+    const group = page.getByRole("group", { name: label, exact: true });
+    await group.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(900);
+  }
+
+  const signUpRegion = page.getByRole("region", { name: "Volunteer sign-ups and winning scope", exact: true });
+  const signUpsInput = signUpRegion.getByRole("spinbutton", { name: "Signed-up volunteers", exact: true });
+
+  await signUpRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1100);
+
+  for (const count of [9, 11, 10]) {
+    await signUpsInput.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await signUpsInput.fill(String(count));
+    await signUpRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(count === 11 ? 1600 : count === 9 ? 1400 : 1000);
+  }
+
+  const pickRegion = page.getByRole("region", { name: "Record your decision", exact: true });
+  await pickRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(600);
+
+  const pickSequence = [optionLabels[1], optionLabels[4]].filter((label): label is string => Boolean(label));
+  for (const label of pickSequence) {
+    const choicePattern = new RegExp(`^${escapeRegExp(label)}(?:\\s|$)`);
+    const choiceEl = pickRegion.getByRole("option", { name: choicePattern }).first();
+    await activateReviewControl(choiceEl, vp.hasTouch);
+    await page.waitForTimeout(850);
+
+    const pickBtn = pickRegion.getByRole("button", { name: `Pick "${label}"`, exact: true });
+    await activateReviewControl(pickBtn, vp.hasTouch);
+    const statusEl = pickRegion.getByRole("status").first();
+    await statusEl.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(1400);
+
+    const undoBtn = statusEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
+    await activateReviewControl(undoBtn, vp.hasTouch);
+    await pickRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(1000);
+  }
+}
+
 async function withReadyPage<T>(
   browser: Browser,
   url: string,
+  allowedUrls: ReadonlySet<string>,
   viewport: { width: number; height: number; hasTouch: boolean },
   fn: (page: Page) => Promise<T>,
+  media?: ReviewMediaCapture,
 ): Promise<T> {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     hasTouch: viewport.hasTouch,
+    ...(media
+      ? {
+          deviceScaleFactor: viewport.width <= 480 ? 2 : 1,
+          recordVideo: { dir: media.rawVideoDir, size: { width: viewport.width, height: viewport.height } },
+        }
+      : {}),
+  });
+  await context.route("**/*", async (route) => {
+    if (allowedUrls.has(route.request().url())) {
+      await route.continue();
+      return;
+    }
+    await route.abort("blockedbyclient");
   });
   const page = await context.newPage();
+  const video = media ? page.video() : null;
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
   });
+  let result: T;
   try {
     await page.goto(url, { waitUntil: "load" });
     await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
-    const result = await fn(page);
+    if (media) {
+      await page.screenshot({ path: media.firstShotPath, fullPage: false });
+      await page.screenshot({ path: media.fullShotPath, fullPage: true });
+    }
+    result = await fn(page);
     if (errors.length > 0) throw new Error(`Unexpected browser errors:\n${errors.join("\n")}`);
-    return result;
   } finally {
     await context.close();
   }
+  if (media) {
+    if (!video) throw new Error(`Expected video handle for ${media.videoPath}`);
+    await video.saveAs(media.videoPath);
+  }
+  return result;
 }
 
 function formatVariantSummary(name: string, report: GardenGradeReport, extra = ""): string {
@@ -1112,7 +1270,15 @@ describe("invented-garden-opening whole-applet browser grader calibration", () =
         "confirmation-mismatch:Kids' day",
       );
 
+      const reviewMediaDir = getReviewMediaDir();
+      let rawVideoDir: string | null = null;
+
       try {
+        if (reviewMediaDir) {
+          mkdirSync(reviewMediaDir, { recursive: true });
+          rawVideoDir = mkdtempSync(join(tmpdir(), "garden-review-raw-video-"));
+        }
+
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -1128,13 +1294,16 @@ describe("invented-garden-opening whole-applet browser grader calibration", () =
         }> = [];
 
         for (const vp of viewports) {
-          const runWithSnapshot = (variant: AppletVariant) =>
-            withReadyPage(browser, `${base}/${variant}`, vp, async (page) => {
+          const runWithSnapshot = (variant: AppletVariant) => {
+            const url = `${base}/${variant}`;
+            const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
+            return withReadyPage(browser, url, allowedUrls, vp, async (page) => {
               const initialText = (await page.locator("body").innerText()).trim();
               const initialShot = await page.screenshot({ fullPage: true });
               const report = await gradeGardenApplet(page, grading);
               return { initialText, initialShot, report };
             });
+          };
 
           const workingRun = await runWithSnapshot("working");
           const decoyRun = await runWithSnapshot("decoy");
@@ -1216,10 +1385,39 @@ describe("invented-garden-opening whole-applet browser grader calibration", () =
           expect(res.decoy.choices.steps.every((s) => s.eventMatched && !s.confirmationMatched)).toBe(true);
           expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
         }
+
+        if (reviewMediaDir) {
+          const optionLabels = grading.optionPictures.map((opt) => opt.label);
+          const expectedFiles: string[] = [];
+          for (const vp of viewports) {
+            for (const variant of ["working", "decoy"] as const) {
+              const media = createReviewMediaCapture(reviewMediaDir, rawVideoDir, base, variant, vp.width);
+              if (!media) throw new Error(`Missing media capture plan for ${variant} at ${vp.width}`);
+              await withReadyPage(
+                browser,
+                `${base}/${variant}`,
+                media.allowedUrls,
+                vp,
+                (page) => walkGardenForReviewMedia(page, vp, optionLabels),
+                media,
+              );
+              const names = reviewMediaFileNames(REVIEW_MEDIA_SLOTS[variant], vp.width);
+              expectedFiles.push(names.first, names.full, names.video);
+            }
+          }
+          for (const name of expectedFiles) {
+            const size = statSync(join(reviewMediaDir, name)).size;
+            if (size <= 0) throw new Error(`Review media file is empty: ${name}`);
+          }
+          console.log(
+            `[garden-review-media] mapping: a=working b=decoy | files=${expectedFiles.join(",")}`,
+          );
+        }
       } finally {
         server.stop(true);
+        if (rawVideoDir) rmSync(rawVideoDir, { recursive: true, force: true });
       }
     },
-    120_000,
+    180_000,
   );
 });
