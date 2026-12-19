@@ -146,6 +146,7 @@ export interface QuietGradeReport {
     pairOk: boolean;
     extraWakesOk: boolean;
     exchangeOk: boolean;
+    placementOk: boolean;
     passed: boolean;
   };
   options: {
@@ -163,6 +164,7 @@ export interface QuietGradeReport {
     passed: boolean;
   };
   hold: {
+    boundsOk: boolean;
     steps: HoldStepResult[];
     passed: boolean;
   };
@@ -179,6 +181,8 @@ export interface QuietGradeReport {
   };
   choices: {
     explorationClean: boolean;
+    digitExploreOk: boolean;
+    enterSafeOk: boolean;
     safeExploreOk: boolean;
     steps: ChoiceStepGradeResult[];
     passed: boolean;
@@ -404,10 +408,12 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
       pairOk: false,
       extraWakesOk: false,
       exchangeOk: false,
+      placementOk: false,
       passed: false,
     };
     const optionSteps: QuietOptionResult[] = [];
     const seenSignatures = new Set<string>();
+    let picturesObserved = 0;
     let minOptionLabelPx = Infinity;
     const comparisonReport = {
       pinOk: false,
@@ -423,6 +429,37 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
       // 2a. Initial side-by-side comparison of recommendation vs late runner-up
       const initialSelectedText = normalizeSpace(await selectedRegion.innerText());
       const initialCompareText = normalizeSpace(await compareRegion.innerText());
+      const selectedBox = await selectedRegion.boundingBox();
+      const compareBox = await compareRegion.boundingBox();
+      if (
+        selectedBox &&
+        compareBox &&
+        selectedBox.width > 0 &&
+        selectedBox.height > 0 &&
+        compareBox.width > 0 &&
+        compareBox.height > 0
+      ) {
+        const overlapX =
+          Math.min(selectedBox.x + selectedBox.width, compareBox.x + compareBox.width) -
+          Math.max(selectedBox.x, compareBox.x);
+        const overlapY =
+          Math.min(selectedBox.y + selectedBox.height, compareBox.y + compareBox.height) -
+          Math.max(selectedBox.y, compareBox.y);
+        const nonOverlapping = overlapX <= 1 || overlapY <= 1;
+        const gapX = Math.max(
+          0,
+          compareBox.x - (selectedBox.x + selectedBox.width),
+          selectedBox.x - (compareBox.x + compareBox.width),
+        );
+        const gapY = Math.max(
+          0,
+          compareBox.y - (selectedBox.y + selectedBox.height),
+          selectedBox.y - (compareBox.y + compareBox.height),
+        );
+        const sideBySide = overlapY > 20 && gapX <= 32;
+        const stackedAdjacent = overlapX > 20 && gapY <= 32;
+        runnerUpReport.placementOk = nonOverlapping && (sideBySide || stackedAdjacent);
+      }
       const ru = grading.runnerUpCheck;
       runnerUpReport.pairOk =
         initialSelectedText.includes(ru.recommendedLabel) && initialCompareText.includes(ru.runnerUpLabel);
@@ -431,10 +468,15 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
         ru.sameOrdersPattern.test(initialCompareText) &&
         ru.extraAlertPatterns.every((p) => p.test(initialCompareText));
       runnerUpReport.exchangeOk = ru.exchangePatterns.every((p) => p.test(initialCompareText));
-      runnerUpReport.passed = runnerUpReport.pairOk && runnerUpReport.extraWakesOk && runnerUpReport.exchangeOk;
+      runnerUpReport.passed =
+        runnerUpReport.pairOk &&
+        runnerUpReport.extraWakesOk &&
+        runnerUpReport.exchangeOk &&
+        runnerUpReport.placementOk;
       if (!runnerUpReport.pairOk) reasons.push("runner-up:missing-pair");
       if (!runnerUpReport.extraWakesOk) reasons.push("runner-up:missing-extra-wakes");
       if (!runnerUpReport.exchangeOk) reasons.push("runner-up:missing-exchange");
+      if (!runnerUpReport.placementOk) reasons.push("runner-up:not-adjacent");
 
       // 2b. Switch across all 7 options: distinct night pictures, all 31 alerts, and consequences
       for (const optSpec of grading.optionChecks) {
@@ -462,7 +504,10 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
         const alertCirclesCount = pic.svg ? await pic.svg.locator("circle").count() : 0;
         const picOk = pic.visible && Boolean(pic.signature) && alertCirclesCount >= grading.totalAlerts;
         if (!picOk) reasons.push(`option:missing-picture:${optSpec.label}`);
-        else seenSignatures.add(pic.signature!);
+        else {
+          picturesObserved += 1;
+          seenSignatures.add(pic.signature!);
+        }
         if (!pic.fitsViewport) reasons.push(`option:picture-overflow:${optSpec.label}`);
 
         if (pic.minLabelPx !== null && pic.minLabelPx < minOptionLabelPx) {
@@ -517,8 +562,8 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
         });
       }
 
-      if (seenSignatures.size < grading.optionChecks.length) {
-        reasons.push(`options:duplicate-pictures:${seenSignatures.size}/${grading.optionChecks.length}`);
+      if (seenSignatures.size < picturesObserved) {
+        reasons.push(`options:duplicate-pictures:${seenSignatures.size}/${picturesObserved}`);
       }
 
       // 2c. Pin one option for comparison, switch to another, and confirm the first is preserved
@@ -553,7 +598,15 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
           comparisonReport.retainedFirstOk &&
           comparisonReport.switchedActiveOk &&
           comparisonReport.deltaOk;
-        if (!comparisonReport.passed) reasons.push("comparison:switch-stale");
+        if (!comparisonReport.pinOk) {
+          reasons.push("comparison:switch-stale");
+        } else {
+          if (!comparisonReport.switchedActiveOk) reasons.push("comparison:active-not-switched");
+          if (!comparisonReport.retainedFirstOk) reasons.push("comparison:pinned-not-retained");
+          if (comparisonReport.switchedActiveOk && comparisonReport.retainedFirstOk && !comparisonReport.deltaOk) {
+            reasons.push("comparison:delta-mismatch");
+          }
+        }
       } else {
         reasons.push("missing:comparisonControls");
       }
@@ -574,13 +627,15 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
       (await holdRegion.count()) === 1 &&
       (await holdRegion.isVisible());
 
+    let holdBoundsOk = false;
     const holdSteps: HoldStepResult[] = [];
     if (!holdReady) {
       reasons.push("missing:holdControls");
     } else {
       const minAttr = await holdInput.getAttribute("min");
       const maxAttr = await holdInput.getAttribute("max");
-      if (minAttr !== "0" || maxAttr !== "60") {
+      holdBoundsOk = minAttr === "0" && maxAttr === "60";
+      if (!holdBoundsOk) {
         reasons.push(`hold:bounds-mismatch:${minAttr ?? "none"}..${maxAttr ?? "none"}`);
       }
 
@@ -618,7 +673,7 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
       }
     }
     const holdPassed =
-      holdReady && holdSteps.length === grading.holdChecks.length && holdSteps.every((s) => s.ok);
+      holdReady && holdBoundsOk && holdSteps.length === grading.holdChecks.length && holdSteps.every((s) => s.ok);
 
     // 4. Thursday export emergency path through all 7 options
     const exportRegion = page.getByRole("region", { name: EXPORT_REGION_NAME });
@@ -687,7 +742,8 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
     if (!explorationClean) reasons.push("choices:recorded-during-exploration");
 
     const allLabels = grading.gradingKey.truth.options.map((o) => o.label);
-    let safeExploreOk = false;
+    let digitExploreOk = false;
+    let enterSafeOk = true;
     const initialChoices = await Promise.all(allLabels.map((label) => locateDecoratedChoice(page, label)));
     if (initialChoices.length === 7 && initialChoices.every((el) => el !== null)) {
       const c0 = initialChoices[0]!;
@@ -707,19 +763,22 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
       const sel1 = (await c0.getAttribute("aria-selected")) === "true";
       await page.keyboard.press("ArrowDown");
       const selDown = (await c1.getAttribute("aria-selected")) === "true";
+      digitExploreOk = sel2 && sel5 && sel7 && sel1 && selDown;
+
       await page.keyboard.press("Enter");
       const afterExplore = await readEventLog(page);
       const statusCount = await page.getByRole("status").count();
-      safeExploreOk =
-        sel2 &&
-        sel5 &&
-        sel7 &&
-        sel1 &&
-        selDown &&
-        afterExplore.picks.length === beforeExplore.picks.length &&
-        statusCount === 0;
+      enterSafeOk = afterExplore.picks.length === beforeExplore.picks.length && statusCount === 0;
+      if (!enterSafeOk && statusCount > 0) {
+        const undoBtn = page.getByRole("status").getByRole("button", { name: /^Undo(?:\s*u)?$/i });
+        if ((await undoBtn.count()) === 1 && (await undoBtn.isVisible())) {
+          await activateControl(undoBtn.first(), useTouch);
+        }
+      }
     }
-    if (!safeExploreOk) reasons.push("choices:unsafe-explore");
+    const safeExploreOk = digitExploreOk && enterSafeOk;
+    if (!digitExploreOk) reasons.push("choices:digit-explore-failed");
+    if (!enterSafeOk) reasons.push("choices:enter-recorded");
 
     const choiceSteps = await gradePickUndoChoices(page, allLabels, useTouch, reasons, async (label) => {
       const restoredChoices = await Promise.all(allLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
@@ -792,6 +851,7 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
       },
       comparison: comparisonReport,
       hold: {
+        boundsOk: holdBoundsOk,
         steps: holdSteps,
         passed: holdPassed,
       },
@@ -803,6 +863,8 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
       blindSpot: blindSpotReport,
       choices: {
         explorationClean,
+        digitExploreOk,
+        enterSafeOk,
         safeExploreOk,
         steps: choiceSteps,
         passed: choicesPassed,
