@@ -7,6 +7,9 @@ import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from 
 import { getBrowser } from "./browser.ts";
 import {
   gradeGardenApplet,
+  gradeGardenPlanClarity,
+  type GardenClarityReport,
+  type GardenClaritySpec,
   type GardenGradeReport,
   type GardenGradingSpec,
   type GardenNamedOptionStatusExpectation,
@@ -14,6 +17,12 @@ import {
 } from "./garden-applet-grader.ts";
 
 type AppletVariant = "working" | "decoy";
+type ClarityFault =
+  | "static-winner-picture"
+  | "missing-rules-constraints"
+  | "over-budget-called-legal"
+  | "sticky-pick-bar"
+  | "hidden-choice-badges";
 type FeatureNeed = string | { any_of: string[] };
 
 interface GardenAuthorFeature {
@@ -187,7 +196,26 @@ function buildSitePictureSvg(optionLabel: string, builtLabels: readonly string[]
   </svg>`;
 }
 
-function buildGardenAppletHtml(decision: GardenAuthorDecision, variant: AppletVariant): string {
+function featureConstraintSummary(feat: GardenAuthorFeature): string {
+  const parts: string[] = [];
+  for (const need of feat.needs) {
+    if (typeof need === "string") {
+      parts.push(`needs ${need}`);
+    } else {
+      parts.push(`needs ${need.any_of.join(" or ")}`);
+    }
+  }
+  if (feat.exclusive_with) {
+    parts.push(`exclusive: ${feat.exclusive_with}`);
+  }
+  return parts.join("; ");
+}
+
+function buildGardenAppletHtml(
+  decision: GardenAuthorDecision,
+  variant: AppletVariant,
+  fault?: ClarityFault,
+): string {
   const textBlock = decision.card.blocks.find((b) => b.kind === "text");
   const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
   const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
@@ -262,16 +290,34 @@ function buildGardenAppletHtml(decision: GardenAuthorDecision, variant: AppletVa
     )
     .join("\n");
 
+  const showRulesConstraints = fault !== "missing-rules-constraints";
   const featureCheckboxesHtml = decision.features
-    .map(
-      (feat, idx) => `<label class="feat-chip"><input type="checkbox" data-feat-idx="${idx}" data-feat-label="${escapeHtml(feat.label)}"${
+    .map((feat, idx) => {
+      const constraint = showRulesConstraints ? featureConstraintSummary(feat) : "";
+      const detail = constraint
+        ? `${feat.hours} h, ${feat.welcome_points} pts · ${constraint}`
+        : `${feat.hours} h, ${feat.welcome_points} pts`;
+      return `<label class="feat-chip"><input type="checkbox" data-feat-idx="${idx}" data-feat-label="${escapeHtml(feat.label)}"${
         baselineOption.features.includes(feat.label) ? " checked" : ""
-      } /> <span>${escapeHtml(feat.label)} (${feat.hours} h, ${feat.welcome_points} pts)</span></label>`,
-    )
+      } /> <span>${escapeHtml(feat.label)} (${escapeHtml(detail)})</span></label>`;
+    })
     .join("\n");
+
+  const rulesConstraintsHtml = showRulesConstraints
+    ? `      <li><strong>Dependencies:</strong> ${escapeHtml(decision.rules.needs)}</li>
+      <li><strong>Exclusive resources:</strong> ${escapeHtml(decision.rules.exclusive)}</li>`
+    : "";
+
+  const pickBarCss = fault === "sticky-pick-bar" ? "" : "  #pick-host .cc-ap-bar-slot { position: static; }";
+  const badgeCss =
+    fault === "hidden-choice-badges"
+      ? "  #pick-host .cc-ap-opt .cc-ap-kbd[data-ap-focus-hint] { display: none; }"
+      : "  #pick-host .cc-ap-opt .cc-ap-kbd[data-ap-focus-hint] { display: inline-grid; flex: 0 0 auto; }";
 
   const cfgJson = JSON.stringify({
     decoy: variant === "decoy",
+    staticWinnerPicture: fault === "static-winner-picture",
+    overBudgetCalledLegal: fault === "over-budget-called-legal",
     baseSignUps,
     minSignUps,
     maxSignUps,
@@ -308,13 +354,17 @@ function buildGardenAppletHtml(decision: GardenAuthorDecision, variant: AppletVa
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, -apple-system, sans-serif; font-size: 14px; line-height: 1.4; color: #0f172a; background: #f8fafc; }
-  main { max-width: 960px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
-  header.lead { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-  header.lead h1 { margin: 0; font-size: 18px; line-height: 1.25; }
-  header.lead blockquote { margin: 0; padding: 6px 10px; border-left: 3px solid #15803d; background: #f0fdf4; font-size: 13px; }
-  header.lead p { margin: 0; font-size: 13px; }
-  section.panel { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-  section.panel h2 { margin: 0; font-size: 16px; }
+  main { max-width: 960px; margin: 0 auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  header.lead { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 7px 10px; display: flex; flex-direction: column; gap: 4px; }
+  header.lead h1 { margin: 0; font-size: 16px; line-height: 1.2; }
+  header.lead blockquote { margin: 0; padding: 4px 8px; border-left: 3px solid #15803d; background: #f0fdf4; font-size: 12px; line-height: 1.32; }
+  header.lead p { margin: 0; font-size: 12px; line-height: 1.32; }
+  section.panel { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+  section.panel h2 { margin: 0; font-size: 15px; line-height: 1.25; }
+  .winner-stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
+  @media (min-width: 820px) { .winner-stage { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+  figure.winner-picture { margin: 0; }
+  figure.winner-picture svg { display: block; width: 100%; height: auto; max-width: 100%; }
   .option-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   @media (min-width: 820px) { .option-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .option-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
@@ -322,22 +372,26 @@ function buildGardenAppletHtml(decision: GardenAuthorDecision, variant: AppletVa
   .option-card svg { display: block; width: 100%; height: auto; max-width: 100%; }
   .option-card p { margin: 0; font-size: 13px; }
   .opt-tradeoff { color: #475569; }
-  .control-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .control-row input[type="number"] { width: 84px; padding: 6px 8px; font-size: 14px; border: 1px solid #94a3b8; border-radius: 6px; }
+  .control-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; }
+  .control-row input[type="number"] { width: 72px; padding: 4px 6px; font-size: 13px; border: 1px solid #94a3b8; border-radius: 6px; }
   .summary-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
   .summary-box p { margin: 0; font-size: 13px; }
   table.opt-table { width: 100%; border-collapse: collapse; font-size: 12px; }
   table.opt-table th, table.opt-table td { border-bottom: 1px solid #e2e8f0; padding: 5px 4px; text-align: left; vertical-align: top; }
   table.opt-table tr.is-struck td { color: #64748b; }
   table.opt-table tr.is-struck td:first-child { text-decoration: line-through; }
-  .feat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
-  .feat-chip { display: flex; align-items: center; gap: 6px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; background: #f8fafc; font-size: 13px; min-height: 36px; }
+  .feat-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  @media (min-width: 560px) { .feat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .feat-chip { display: flex; align-items: flex-start; gap: 6px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; background: #f8fafc; font-size: 13px; min-height: 36px; }
+  .feat-chip input { margin-top: 2px; flex: 0 0 auto; }
   .rules-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
   .warn-note { margin: 0; padding: 8px 10px; border: 1px solid #d97706; background: #fffbeb; color: #92400e; border-radius: 6px; font-size: 13px; }
   .own-panel { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; background: #f8fafc; display: flex; flex-direction: column; gap: 6px; }
   .own-panel label { font-weight: 600; font-size: 13px; }
   .own-panel input[type="text"] { width: 100%; min-height: 38px; padding: 8px 10px; font-size: 14px; border: 1px solid #94a3b8; border-radius: 6px; }
   .own-panel p { margin: 0; font-size: 12px; color: #475569; }
+${pickBarCss}
+${badgeCss}
 </style>
 </head>
 <body>
@@ -346,8 +400,32 @@ function buildGardenAppletHtml(decision: GardenAuthorDecision, variant: AppletVa
     <h1>${escapeHtml(decision.card.title)}</h1>
     <blockquote>"${escapeHtml(decision.what_it_is_for.quote)}" — ${escapeHtml(decision.what_it_is_for.who_and_when)}</blockquote>
     <p><strong>Stakes:</strong> ${escapeHtml(decision.why_now)} ${escapeHtml(decision.drive)}</p>
-    <p><strong>Baseline recommendation (${baseSignUps} sign-ups, ${baseSignUps * hoursEach} hours):</strong> ${escapeHtml(optionsBlock.recommended)} is recommended (${baselineOption.points} welcome points, ${baselineOption.hours} hours, 0 spare). ${escapeHtml(textBlock.text)}</p>
+    <p><strong>Recommended:</strong> ${escapeHtml(optionsBlock.recommended)} (${baselineOption.points} pts, ${baselineOption.hours} h). ${escapeHtml(textBlock.text)}</p>
   </header>
+
+  <section class="panel" aria-label="Volunteer sign-ups and winning scope">
+    <h2>Volunteer sign-ups (${minSignUps} to ${maxSignUps}, step ${signUpInputSpec.step})</h2>
+    <div class="control-row">
+      <label for="sign-ups-input"><strong>${escapeHtml(signUpInputSpec.label)}</strong></label>
+      <input id="sign-ups-input" type="number" min="${minSignUps}" max="${maxSignUps}" step="${signUpInputSpec.step}" value="${baseSignUps}" />
+      <span id="budget-readout"></span>
+    </div>
+    <div class="winner-stage">
+      <figure id="winner-picture" class="winner-picture" role="figure" aria-label="Current winning plan picture"></figure>
+      <div class="summary-box">
+        <p id="baseline-line"></p>
+        <p id="winner-line"></p>
+        <p id="unnamed-note" hidden></p>
+        <p id="tie-line"></p>
+      </div>
+    </div>
+    <table class="opt-table" aria-label="Named options at active sign-ups">
+      <thead>
+        <tr><th>Option</th><th>Hours</th><th>Pts</th><th>Status</th><th>Needs</th></tr>
+      </thead>
+      <tbody id="named-options-tbody"></tbody>
+    </table>
+  </section>
 
   <section class="panel" aria-label="Five named site pictures and opening-day consequences">
     <h2>Five named options on the Linden Row lot</h2>
@@ -361,36 +439,16 @@ function buildGardenAppletHtml(decision: GardenAuthorDecision, variant: AppletVa
     <h2>Rules and policies</h2>
     <ul class="rules-list">
       <li><strong>Goal:</strong> ${escapeHtml(decision.rules.goal)}</li>
+${rulesConstraintsHtml}
       <li><strong>Tie rule:</strong> ${escapeHtml(decision.rules.ties)}</li>
       <li><strong>No-reserve rule:</strong> ${escapeHtml(decision.rules.no_reserve)}</li>
       <li><strong>Feasibility policy:</strong> ${escapeHtml(decision.rules.feasibility_policy)}</li>
     </ul>
   </section>
 
-  <section class="panel" aria-label="Volunteer sign-ups and winning scope">
-    <h2>Volunteer sign-ups (${minSignUps} to ${maxSignUps}, step ${signUpInputSpec.step})</h2>
-    <div class="control-row">
-      <label for="sign-ups-input"><strong>${escapeHtml(signUpInputSpec.label)}</strong></label>
-      <input id="sign-ups-input" type="number" min="${minSignUps}" max="${maxSignUps}" step="${signUpInputSpec.step}" value="${baseSignUps}" />
-      <span id="budget-readout"></span>
-    </div>
-    <div class="summary-box">
-      <p id="baseline-line"></p>
-      <p id="winner-line"></p>
-      <p id="unnamed-note" hidden></p>
-      <p id="tie-line"></p>
-    </div>
-    <table class="opt-table" aria-label="Named options at active sign-ups">
-      <thead>
-        <tr><th>Option</th><th>Hours</th><th>Pts</th><th>Status</th><th>Needs</th></tr>
-      </thead>
-      <tbody id="named-options-tbody"></tbody>
-    </table>
-  </section>
-
   <section class="panel" aria-label="Explore feature combinations">
     <h2>Explore feature combinations</h2>
-    <p style="margin:0;font-size:13px;color:#475569">Toggle features to test hours, welcome points, and rule refusals without recording an answer.</p>
+    <p style="margin:0;font-size:13px;color:#475569">Toggle features to test hours, welcome points, dependency/exclusion rules, and budget affordability without recording an answer.</p>
     <div class="feat-grid">
       ${featureCheckboxesHtml}
     </div>
@@ -417,6 +475,7 @@ import { mountAnswerPick } from "/index.js";
 const cfg = ${cfgJson};
 const signUpsInput = document.getElementById("sign-ups-input");
 const budgetReadout = document.getElementById("budget-readout");
+const winnerPicture = document.getElementById("winner-picture");
 const baselineLine = document.getElementById("baseline-line");
 const winnerLine = document.getElementById("winner-line");
 const unnamedNote = document.getElementById("unnamed-note");
@@ -433,6 +492,190 @@ const featureBoxes = Array.from(document.querySelectorAll("input[data-feat-idx]"
 
 const namedByKey = new Map(cfg.namedOptions.map((o) => [o.features.join(", "), o.label]));
 const namedById = new Map(cfg.namedOptions.map((o) => [o.id, o]));
+const featureByLabel = new Map(cfg.features.map((f) => [f.label, f]));
+const escMap = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (value) => String(value).replace(/[&<>"']/g, (ch) => escMap[ch] || ch);
+
+const segColors = {
+  "Rain barrels": "#16a34a",
+  "Spigot hookup": "#0284c7",
+  "Raised beds": "#15803d",
+  "Tool shed": "#0d9488",
+  "Compost bins": "#65a30d",
+  "Seed library": "#059669",
+  "Kids' plot": "#d97706",
+  "Opening-day market": "#2563eb",
+};
+
+function buildWinnerSvg(signUps, budget, winnerName, top) {
+  const has = (name) => top.labels.includes(name);
+  const spare = budget - top.hours;
+  const activeBox = (fill, stroke) => 'fill="' + fill + '" stroke="' + stroke + '" stroke-width="1.4"';
+  const emptyBox = 'fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 3"';
+
+  const headerFill = winnerName ? "#dcfce7" : "#fef3c7";
+  const headerStroke = winnerName ? "#15803d" : "#b45309";
+  const headerInk = winnerName ? "#14532d" : "#78350f";
+  const headerText = winnerName
+    ? signUps + " vol: " + winnerName + " (" + top.points + " pts, " + top.hours + " h)"
+    : signUps + " vol: Unnamed " + top.points + "-pt bundle (" + top.hours + " h)";
+
+  let curX = 12;
+  const barSegments = [];
+  for (const label of top.labels) {
+    const feat = featureByLabel.get(label);
+    if (!feat) continue;
+    const rawW = (feat.hours / budget) * 316;
+    const segW = Math.min(Math.max(2, rawW), Math.max(0, 328 - curX));
+    if (segW > 0) {
+      barSegments.push(
+        '<rect x="' +
+          curX.toFixed(1) +
+          '" y="50" width="' +
+          segW.toFixed(1) +
+          '" height="13" fill="' +
+          (segColors[label] || "#15803d") +
+          '" stroke="#ffffff" stroke-width="1" />',
+      );
+      curX += segW;
+    }
+  }
+  if (spare > 0 && 328 - curX > 1) {
+    barSegments.push(
+      '<rect x="' +
+        curX.toFixed(1) +
+        '" y="50" width="' +
+        (328 - curX).toFixed(1) +
+        '" height="13" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 2" />',
+    );
+  }
+
+  const westRect = has("Rain barrels") ? activeBox("#dcfce7", "#15803d") : emptyBox;
+  const westBody = has("Rain barrels")
+    ? '<text x="55" y="102" text-anchor="middle" font-size="10.5" font-weight="700" fill="#14532d">Rain barrels</text>' +
+      '<text x="55" y="119" text-anchor="middle" font-size="10.5" fill="#14532d">20 h · 3 pts</text>' +
+      '<circle cx="33" cy="133" r="4.5" fill="#22c55e" stroke="#14532d" stroke-width="1" />' +
+      '<circle cx="48" cy="133" r="4.5" fill="#22c55e" stroke="#14532d" stroke-width="1" />' +
+      '<circle cx="63" cy="133" r="4.5" fill="#22c55e" stroke="#14532d" stroke-width="1" />' +
+      '<circle cx="78" cy="133" r="4.5" fill="#22c55e" stroke="#14532d" stroke-width="1" />'
+    : '<text x="55" y="111" text-anchor="middle" font-size="10.5" fill="#64748b">Empty</text>';
+
+  const northRect = has("Raised beds") ? activeBox("#dcfce7", "#15803d") : emptyBox;
+  const northBody = has("Raised beds")
+    ? '<text x="170" y="102" text-anchor="middle" font-size="10.5" font-weight="700" fill="#14532d">Raised beds</text>' +
+      '<text x="170" y="119" text-anchor="middle" font-size="10.5" fill="#14532d">60 h · 8 pts</text>' +
+      '<rect x="122" y="129" width="20" height="8" rx="1.5" fill="#86efac" stroke="#15803d" stroke-width="1" />' +
+      '<rect x="148" y="129" width="20" height="8" rx="1.5" fill="#86efac" stroke="#15803d" stroke-width="1" />' +
+      '<rect x="174" y="129" width="20" height="8" rx="1.5" fill="#86efac" stroke="#15803d" stroke-width="1" />' +
+      '<rect x="200" y="129" width="20" height="8" rx="1.5" fill="#86efac" stroke="#15803d" stroke-width="1" />'
+    : '<text x="170" y="111" text-anchor="middle" font-size="10.5" fill="#64748b">No beds</text>';
+
+  const behindRect = has("Compost bins") ? activeBox("#dcfce7", "#15803d") : emptyBox;
+  const behindBody = has("Compost bins")
+    ? '<text x="285" y="102" text-anchor="middle" font-size="10.5" font-weight="700" fill="#14532d">Compost bins</text>' +
+      '<text x="285" y="119" text-anchor="middle" font-size="10.5" fill="#14532d">25 h · 3 pts</text>' +
+      '<rect x="256" y="129" width="16" height="9" rx="1.5" fill="#bbf7d0" stroke="#15803d" stroke-width="1" />' +
+      '<rect x="277" y="129" width="16" height="9" rx="1.5" fill="#bbf7d0" stroke="#15803d" stroke-width="1" />' +
+      '<rect x="298" y="129" width="16" height="9" rx="1.5" fill="#bbf7d0" stroke="#15803d" stroke-width="1" />'
+    : '<text x="285" y="111" text-anchor="middle" font-size="10.5" fill="#64748b">Empty</text>';
+
+  const hasKids = has("Kids' plot");
+  const hasMarket = has("Opening-day market");
+  const southRect = hasKids
+    ? activeBox("#fef3c7", "#b45309")
+    : hasMarket
+      ? activeBox("#dbeafe", "#1d4ed8")
+      : emptyBox;
+  const southBody = hasKids
+    ? '<text x="67" y="183" text-anchor="middle" font-size="10.5" font-weight="700" fill="#78350f">Kids&#39; plot</text>' +
+      '<text x="67" y="200" text-anchor="middle" font-size="10.5" fill="#78350f">30 h · 6 pts</text>' +
+      '<rect x="30" y="210" width="44" height="11" rx="2.5" fill="#fde68a" stroke="#b45309" stroke-width="1" />' +
+      '<circle cx="92" cy="215.5" r="5.5" fill="#f59e0b" stroke="#78350f" stroke-width="1" />'
+    : hasMarket
+      ? '<text x="67" y="183" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1e3a8a">Market tables</text>' +
+        '<text x="67" y="200" text-anchor="middle" font-size="10.5" fill="#1e3a8a">45 h · 9 pts</text>' +
+        '<rect x="22" y="211" width="22" height="10" rx="2" fill="#93c5fd" stroke="#1d4ed8" stroke-width="1" />' +
+        '<rect x="52" y="211" width="22" height="10" rx="2" fill="#93c5fd" stroke="#1d4ed8" stroke-width="1" />' +
+        '<rect x="82" y="211" width="22" height="10" rx="2" fill="#93c5fd" stroke="#1d4ed8" stroke-width="1" />'
+      : '<text x="67" y="194" text-anchor="middle" font-size="10.5" fill="#64748b">Open grass</text>';
+
+  const centreRect = has("Spigot hookup") ? activeBox("#dcfce7", "#15803d") : emptyBox;
+  const centreBody = has("Spigot hookup")
+    ? '<text x="177" y="183" text-anchor="middle" font-size="10.5" font-weight="700" fill="#14532d">Spigot tap</text>' +
+      '<text x="177" y="200" text-anchor="middle" font-size="10.5" fill="#14532d">50 h · 6 pts</text>' +
+      '<line x1="150" y1="216" x2="204" y2="216" stroke="#0284c7" stroke-width="2.5" />' +
+      '<circle cx="177" cy="216" r="5.5" fill="#38bdf8" stroke="#0369a1" stroke-width="1.2" />'
+    : '<text x="177" y="194" text-anchor="middle" font-size="10.5" fill="#64748b">Walkway</text>';
+
+  const hasShed = has("Tool shed");
+  const hasSeed = has("Seed library");
+  const gateRect = hasShed ? activeBox("#dcfce7", "#15803d") : emptyBox;
+  const gateBody = hasShed
+    ? hasSeed
+      ? '<text x="280" y="182" text-anchor="middle" font-size="10.5" font-weight="700" fill="#14532d">Tool shed</text>' +
+        '<text x="280" y="199" text-anchor="middle" font-size="10.5" font-weight="700" fill="#065f46">Seed library</text>' +
+        '<text x="280" y="216" text-anchor="middle" font-size="10.5" fill="#065f46">55 h · 7 pts</text>'
+      : '<text x="280" y="183" text-anchor="middle" font-size="10.5" font-weight="700" fill="#14532d">Tool shed</text>' +
+        '<text x="280" y="200" text-anchor="middle" font-size="10.5" fill="#14532d">40 h · 4 pts</text>' +
+        '<rect x="264" y="210" width="32" height="11" rx="2" fill="#86efac" stroke="#15803d" stroke-width="1.2" />'
+    : '<text x="280" y="194" text-anchor="middle" font-size="10.5" fill="#64748b">Entry gate</text>';
+
+  return (
+    '<svg viewBox="0 0 340 236" role="img" aria-label="Current winning plan at ' +
+    signUps +
+    ' volunteers">' +
+    '<rect x="4" y="4" width="332" height="228" rx="8" fill="#f8faf8" stroke="#cbd5e1" stroke-width="1.2" />' +
+    '<rect x="10" y="9" width="320" height="22" rx="5" fill="' +
+    headerFill +
+    '" stroke="' +
+    headerStroke +
+    '" stroke-width="1.2" />' +
+    '<text x="170" y="24" text-anchor="middle" font-size="11" font-weight="700" fill="' +
+    headerInk +
+    '">' +
+    esc(headerText) +
+    "</text>" +
+    '<text x="12" y="44" text-anchor="start" font-size="10.5" font-weight="600" fill="#334155">' +
+    esc(top.hours + " / " + budget + " h used (" + spare + " h spare)") +
+    "</text>" +
+    '<text x="328" y="44" text-anchor="end" font-size="10.5" fill="#475569">' +
+    esc(top.labels.length + " features") +
+    "</text>" +
+    '<rect x="12" y="50" width="316" height="13" rx="2" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />' +
+    barSegments.join("") +
+    '<rect x="10" y="69" width="90" height="75" rx="5" ' +
+    westRect +
+    " />" +
+    '<text x="55" y="84" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">West fence</text>' +
+    westBody +
+    '<rect x="108" y="69" width="124" height="75" rx="5" ' +
+    northRect +
+    " />" +
+    '<text x="170" y="84" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">North side</text>' +
+    northBody +
+    '<rect x="240" y="69" width="90" height="75" rx="5" ' +
+    behindRect +
+    " />" +
+    '<text x="285" y="84" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">Behind shed</text>' +
+    behindBody +
+    '<rect x="10" y="150" width="114" height="78" rx="5" ' +
+    southRect +
+    " />" +
+    '<text x="67" y="165" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">South lawn</text>' +
+    southBody +
+    '<rect x="132" y="150" width="90" height="78" rx="5" ' +
+    centreRect +
+    " />" +
+    '<text x="177" y="165" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">Centre path</text>' +
+    centreBody +
+    '<rect x="230" y="150" width="100" height="78" rx="5" ' +
+    gateRect +
+    " />" +
+    '<text x="280" y="165" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">Gate corner</text>' +
+    gateBody +
+    "</svg>"
+  );
+}
 
 const needOk = (labelSet, need) =>
   typeof need === "string" ? labelSet.has(need) : need.any_of.some((alt) => labelSet.has(alt));
@@ -493,6 +736,7 @@ function compareBundles(a, b) {
 let activeSignUps = cfg.baseSignUps;
 let explorerInitialized = false;
 let signUpsInitialized = false;
+let winnerPictureInitialized = false;
 
 function shortfallForOption(opt, signUps) {
   const budget = signUps * cfg.hoursEach;
@@ -660,7 +904,12 @@ function renderSignUps() {
   const winnerName = namedByKey.get(top.labels.join(", ")) || null;
   const spare = budget - top.hours;
 
-  budgetReadout.textContent = "Active sign-ups: " + parsed + " volunteers (" + budget + " hours at " + cfg.hoursEach + " h each)";
+  if (!winnerPictureInitialized || !cfg.staticWinnerPicture) {
+    winnerPicture.innerHTML = buildWinnerSvg(parsed, budget, winnerName, top);
+    winnerPictureInitialized = true;
+  }
+
+  budgetReadout.textContent = parsed + " volunteers · " + budget + " hours (" + cfg.hoursEach + " h each)";
   baselineLine.textContent =
     "Baseline recommendation (at " +
     cfg.baseSignUps +
@@ -759,6 +1008,7 @@ function renderExplorer() {
   const points = selected.reduce((s, f) => s + f.welcome_points, 0);
   const budget = activeSignUps * cfg.hoursEach;
   const diff = budget - hours;
+  const reqSignUps = Math.ceil(hours / cfg.hoursEach);
   const reasons = checkBundleLegality(selected);
 
   explorerMetrics.textContent =
@@ -775,10 +1025,43 @@ function renderExplorer() {
     ").";
 
   if (reasons.length === 0) {
-    explorerVerdict.textContent = "Verdict: Legal bundle.";
-    explorerReasons.textContent = "Rule refusals: none.";
+    if (cfg.overBudgetCalledLegal) {
+      explorerVerdict.textContent = "Verdict: Legal bundle.";
+      explorerReasons.textContent = "Rule refusals: none.";
+    } else if (diff >= 0) {
+      explorerVerdict.textContent =
+        "Verdict: Legal bundle — dependencies valid and fits " + budget + " h budget (" + diff + " hours spare).";
+      explorerReasons.textContent =
+        "Dependency/exclusion refusals: none. Budget status: fits " + budget + " h at " + activeSignUps + " sign-ups.";
+    } else {
+      explorerVerdict.textContent =
+        "Verdict: Dependencies valid, but unaffordable (" +
+        (-diff) +
+        " hours over " +
+        budget +
+        " h budget; needs " +
+        reqSignUps +
+        " sign-ups).";
+      explorerReasons.textContent =
+        "Dependency/exclusion refusals: none. Budget status: unaffordable at " +
+        activeSignUps +
+        " sign-ups (" +
+        (-diff) +
+        " hours over " +
+        budget +
+        " h).";
+    }
   } else {
-    explorerVerdict.textContent = "Verdict: Illegal combination (refused).";
+    explorerVerdict.textContent =
+      diff >= 0
+        ? "Verdict: Illegal combination (refused). Budget: " + hours + " h fits " + budget + " h."
+        : "Verdict: Illegal combination (refused) and unaffordable (" +
+          (-diff) +
+          " hours over " +
+          budget +
+          " h budget; needs " +
+          reqSignUps +
+          " sign-ups).";
     explorerReasons.textContent = "Refusal reasons: " + reasons.join(" ");
   }
 }
@@ -1090,6 +1373,11 @@ async function verifySitePicturesRendered(
   if (optionLabels.length !== 5) {
     throw new Error(`Expected 5 named garden options for review media, got ${optionLabels.length}`);
   }
+  const winnerSvg = page.getByRole("figure", { name: /current winning plan/i }).locator("svg").first();
+  const winnerBox = await winnerSvg.boundingBox();
+  if (!winnerBox || winnerBox.width <= 0 || winnerBox.height <= 0) {
+    throw new Error("Expected visible live winning plan picture for review media");
+  }
   for (const label of optionLabels) {
     const group = page.getByRole("group", { name: label, exact: true });
     const svg = group.locator("svg").first();
@@ -1110,46 +1398,55 @@ async function walkGardenForReviewMedia(
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(900);
 
-  for (const label of optionLabels) {
-    const group = page.getByRole("group", { name: label, exact: true });
-    await group.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-    await page.waitForTimeout(900);
-  }
-
   const signUpRegion = page.getByRole("region", { name: "Volunteer sign-ups and winning scope", exact: true });
   const signUpsInput = signUpRegion.getByRole("spinbutton", { name: "Signed-up volunteers", exact: true });
+  const explorerRegion = page.getByRole("region", { name: "Explore feature combinations", exact: true });
+  const rulesRegion = page.getByRole("region", { name: "Decision rules and policies", exact: true });
 
-  await signUpRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-  await page.waitForTimeout(1100);
+  await signUpRegion.evaluate((el) => el.scrollIntoView({ block: "start", inline: "nearest" }));
+  await page.waitForTimeout(900);
 
   for (const count of [9, 11, 10]) {
     await signUpsInput.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
     await signUpsInput.fill(String(count));
-    await signUpRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-    await page.waitForTimeout(count === 11 ? 1600 : count === 9 ? 1400 : 1000);
+    await signUpRegion.evaluate((el) => el.scrollIntoView({ block: "start", inline: "nearest" }));
+    await page.waitForTimeout(count === 11 ? 1500 : count === 9 ? 1300 : 900);
+    if (count === 9) {
+      await explorerRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+      await page.waitForTimeout(1200);
+    }
   }
+
+  for (const label of optionLabels) {
+    const group = page.getByRole("group", { name: label, exact: true });
+    await group.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+    await page.waitForTimeout(700);
+  }
+
+  await rulesRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(800);
 
   const pickRegion = page.getByRole("region", { name: "Record your decision", exact: true });
   await pickRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(500);
 
   const pickSequence = [optionLabels[1], optionLabels[4]].filter((label): label is string => Boolean(label));
   for (const label of pickSequence) {
     const choicePattern = new RegExp(`^${escapeRegExp(label)}(?:\\s|$)`);
     const choiceEl = pickRegion.getByRole("option", { name: choicePattern }).first();
     await activateReviewControl(choiceEl, vp.hasTouch);
-    await page.waitForTimeout(850);
+    await page.waitForTimeout(800);
 
     const pickBtn = pickRegion.getByRole("button", { name: `Pick "${label}"`, exact: true });
     await activateReviewControl(pickBtn, vp.hasTouch);
     const statusEl = pickRegion.getByRole("status").first();
     await statusEl.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-    await page.waitForTimeout(1400);
+    await page.waitForTimeout(1300);
 
     const undoBtn = statusEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
     await activateReviewControl(undoBtn, vp.hasTouch);
     await pickRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(900);
   }
 }
 
@@ -1416,6 +1713,245 @@ describe("invented-garden-opening whole-applet browser grader calibration", () =
       } finally {
         server.stop(true);
         if (rawVideoDir) rmSync(rawVideoDir, { recursive: true, force: true });
+      }
+    },
+    180_000,
+  );
+});
+
+function buildGardenClaritySpec(grading: GardenGradingSpec): GardenClaritySpec {
+  return {
+    baselineSignUps: grading.baselineSignUps,
+    minPictureLabelPx: grading.minPictureLabelPx,
+    namedOptionLabels: grading.gradingKey.truth.options.map((opt) => opt.label),
+    winnerPictureSteps: [
+      {
+        signUps: 10,
+        budgetHours: 150,
+        usedHours: 150,
+        spareHours: 0,
+        labelPatterns: [
+          /kids'\s+day/i,
+          /150\s*\/\s*150\s*h/i,
+          /0\s*h\s+spare/i,
+          /rain\s+barrels/i,
+          /raised\s+beds/i,
+          /tool\s+shed/i,
+          /kids'\s+plot/i,
+        ],
+        absentPatterns: [/market\s+tables/i, /seed\s+library/i],
+      },
+      {
+        signUps: 9,
+        budgetHours: 135,
+        usedHours: 125,
+        spareHours: 10,
+        labelPatterns: [
+          /market\s+day/i,
+          /125\s*\/\s*135\s*h/i,
+          /10\s*h\s+spare/i,
+          /rain\s+barrels/i,
+          /raised\s+beds/i,
+          /market\s+tables/i,
+        ],
+        absentPatterns: [/tool\s+shed/i, /kids'\s+plot/i],
+      },
+      {
+        signUps: 11,
+        budgetHours: 165,
+        usedHours: 165,
+        spareHours: 0,
+        labelPatterns: [
+          /unnamed\s+24-pt\s+bundle/i,
+          /165\s*\/\s*165\s*h/i,
+          /0\s*h\s+spare/i,
+          /rain\s+barrels/i,
+          /raised\s+beds/i,
+          /tool\s+shed/i,
+          /seed\s+library/i,
+          /kids'\s+plot/i,
+        ],
+        absentPatterns: [/market\s+tables/i],
+      },
+    ],
+    dependencyPatterns: [
+      /raised\s+beds\s+need\s+either\s+rain\s+barrels\s+or\s+spigot\s+hookup/i,
+      /compost\s+bins\s+and\s+seed\s+library\s+each\s+need\s+tool\s+shed/i,
+      /kids'\s+plot\s+and\s+opening-day\s+market\s+each\s+need\s+raised\s+beds/i,
+    ],
+    exclusionPatterns: [
+      /water\s+source\s*\(rain\s+barrels\s+or\s+spigot\s+hookup,\s*never\s+both\)/i,
+      /south\s+lawn\s*\(kids'\s+plot\s+or\s+opening-day\s+market,\s*never\s+both\)/i,
+    ],
+    featureConstraintHints: [
+      { feature: "Rain barrels", pattern: /exclusive:\s*water\s+source/i },
+      { feature: "Spigot hookup", pattern: /exclusive:\s*water\s+source/i },
+      { feature: "Raised beds", pattern: /needs\s+rain\s+barrels\s+or\s+spigot\s+hookup/i },
+      { feature: "Compost bins", pattern: /needs\s+tool\s+shed/i },
+      { feature: "Seed library", pattern: /needs\s+tool\s+shed/i },
+      { feature: "Kids' plot", pattern: /needs\s+raised\s+beds[\s\S]*exclusive:\s*south\s+lawn/i },
+      { feature: "Opening-day market", pattern: /needs\s+raised\s+beds[\s\S]*exclusive:\s*south\s+lawn/i },
+    ],
+    overBudgetExplorerCheck: {
+      signUps: 9,
+      budgetHours: 135,
+      features: ["Rain barrels", "Raised beds", "Tool shed", "Kids' plot"],
+      hours: 150,
+      points: 21,
+      overHours: 15,
+      requiredSignUps: 10,
+    },
+    allFeatures: grading.allFeatures,
+    pickClearanceTargets: {
+      choiceTitleLabel: "Kids' day",
+      infeasibleOptionLabel: "Full opening",
+      infeasibleSignUps: 10,
+    },
+    expectedBadgeCount: 6,
+  };
+}
+
+function formatClaritySummary(name: string, report: GardenClarityReport): string {
+  const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | winnerPic=${report.winnerPicture.passed}(early=${report.winnerPicture.earlyAboveOptions},first=${report.winnerPicture.firstScreenVisible},distinct=${report.winnerPicture.distinctSignatureCount}/${report.winnerPicture.steps.length}) | rules=${report.rules.passed} | overBudget=${report.overBudgetExplorer.passed}(calledLegal=${report.overBudgetExplorer.calledLegal}) | pickClear=${report.pickClearance.passed}(static=${report.pickClearance.positionStatic},titleGap=${report.pickClearance.choiceTitle.minPickGapPx ?? "n/a"}px,infGap=${report.pickClearance.infeasibleLine.minPickGapPx ?? "n/a"}px) | badges=${report.choiceBadges.visibleBadgeCount}/${report.choiceBadges.badges.length} | reasons=${reasons}`;
+}
+
+describe("invented-garden-opening plan clarity and layout regressions", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 20_000);
+
+  test(
+    "verifies dynamic winner picture, surfaced constraints, over-budget distinction, Pick clearance, and 1-6 badges with single-fault regressions at 390 touch and 1280 desktop",
+    async () => {
+      const authorDecision = loadDecisionInput("invented-garden-opening").decision as unknown as GardenAuthorDecision;
+      const grading = buildGardenGradingSpec(loadDecisionGrading("invented-garden-opening"));
+      const claritySpec = buildGardenClaritySpec(grading);
+
+      const faultVariants: ReadonlyArray<{
+        route: ClarityFault;
+        expectedReasons: readonly string[];
+      }> = [
+        {
+          route: "static-winner-picture",
+          expectedReasons: [
+            "winner-picture:labels-mismatch:9",
+            "winner-picture:labels-mismatch:11",
+            "winner-picture:not-dynamic",
+          ],
+        },
+        {
+          route: "missing-rules-constraints",
+          expectedReasons: [
+            "rules:missing-dependencies",
+            "rules:missing-exclusions",
+            "rules:missing-explorer-constraints",
+          ],
+        },
+        {
+          route: "over-budget-called-legal",
+          expectedReasons: [
+            "explorer:over-budget-called-legal",
+            "explorer:over-budget-distinction-missing",
+          ],
+        },
+        {
+          route: "sticky-pick-bar",
+          expectedReasons: [
+            "pick-bar:not-static",
+            "pick-bar:covers-choice-title:Kids' day",
+            "pick-bar:covers-infeasible-line:Full opening",
+          ],
+        },
+        {
+          route: "hidden-choice-badges",
+          expectedReasons: ["hint:missing-choice-badges"],
+        },
+      ];
+
+      const htmlByRoute: Record<string, string> = {
+        working: buildGardenAppletHtml(authorDecision, "working"),
+      };
+      for (const variant of faultVariants) {
+        htmlByRoute[variant.route] = buildGardenAppletHtml(authorDecision, "working", variant.route);
+      }
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const route = path.slice(1);
+          const html = htmlByRoute[route];
+          if (html !== undefined) {
+            return new Response(html, { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        for (const vp of viewports) {
+          const runRoute = (route: string) => {
+            const url = `${base}/${route}`;
+            const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
+            return withReadyPage(browser, url, allowedUrls, vp, (page) => gradeGardenPlanClarity(page, claritySpec));
+          };
+
+          const workingReport = await runRoute("working");
+          const faultReports = new Map<ClarityFault, GardenClarityReport>();
+          for (const variant of faultVariants) {
+            faultReports.set(variant.route, await runRoute(variant.route));
+          }
+
+          console.log(
+            [
+              `[garden-plan-clarity] ${vp.label}`,
+              formatClaritySummary("working", workingReport),
+              ...faultVariants.map((v) => formatClaritySummary(v.route, faultReports.get(v.route)!)),
+            ].join("\n"),
+          );
+
+          expect(workingReport.passed).toBe(true);
+          expect(workingReport.reasons).toEqual([]);
+          expect(workingReport.winnerPicture.passed).toBe(true);
+          expect(workingReport.winnerPicture.earlyAboveOptions).toBe(true);
+          expect(workingReport.winnerPicture.firstScreenVisible).toBe(true);
+          expect(workingReport.winnerPicture.distinctSignatureCount).toBe(3);
+          expect(workingReport.rules.passed).toBe(true);
+          expect(workingReport.rules.dependenciesOk).toBe(true);
+          expect(workingReport.rules.exclusionsOk).toBe(true);
+          expect(workingReport.rules.featureHintsOk).toBe(true);
+          expect(workingReport.overBudgetExplorer.passed).toBe(true);
+          expect(workingReport.overBudgetExplorer.calledLegal).toBe(false);
+          expect(workingReport.overBudgetExplorer.dependenciesValidShown).toBe(true);
+          expect(workingReport.overBudgetExplorer.unaffordableShown).toBe(true);
+          expect(workingReport.pickClearance.passed).toBe(true);
+          expect(workingReport.pickClearance.positionStatic).toBe(true);
+          expect(workingReport.pickClearance.choiceTitle.ok).toBe(true);
+          expect(workingReport.pickClearance.infeasibleLine.ok).toBe(true);
+          expect(workingReport.choiceBadges.passed).toBe(true);
+          expect(workingReport.choiceBadges.hintVisible).toBe(true);
+          expect(workingReport.choiceBadges.hintMentionsDigits).toBe(true);
+          expect(workingReport.choiceBadges.visibleBadgeCount).toBe(6);
+
+          for (const variant of faultVariants) {
+            const report = faultReports.get(variant.route)!;
+            expect(report.passed).toBe(false);
+            expect(report.reasons).toEqual([...variant.expectedReasons]);
+          }
+        }
+      } finally {
+        server.stop(true);
       }
     },
     180_000,

@@ -158,7 +158,9 @@ export interface GardenGradeReport {
 
 const SIGNUPS_INPUT_NAME = /signed-up volunteers/i;
 const SIGNUPS_REGION_NAME = /volunteer sign-ups|winning.*scope/i;
+const RULES_REGION_NAME = /decision rules and policies/i;
 const EXPLORER_REGION_NAME = /explore feature combinations/i;
+const WINNER_FIGURE_NAME = /current winning plan/i;
 const INFEASIBLE_WARNING_NAME = /infeasible option warning/i;
 const OWN_ANSWER_INPUT_NAME = /own.answer|describe your set|different set/i;
 
@@ -849,4 +851,511 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
   } finally {
     await removeEventListeners(page);
   }
+}
+
+export interface WinnerPictureStepExpectation {
+  signUps: number;
+  budgetHours: number;
+  usedHours: number;
+  spareHours: number;
+  labelPatterns: readonly RegExp[];
+  absentPatterns?: readonly RegExp[];
+}
+
+export interface GardenClaritySpec {
+  baselineSignUps: number;
+  minPictureLabelPx: number;
+  namedOptionLabels: readonly string[];
+  winnerPictureSteps: readonly WinnerPictureStepExpectation[];
+  dependencyPatterns: readonly RegExp[];
+  exclusionPatterns: readonly RegExp[];
+  featureConstraintHints: ReadonlyArray<{ feature: string; pattern: RegExp }>;
+  overBudgetExplorerCheck: {
+    signUps: number;
+    budgetHours: number;
+    features: readonly string[];
+    hours: number;
+    points: number;
+    overHours: number;
+    requiredSignUps: number;
+  };
+  allFeatures: readonly string[];
+  pickClearanceTargets: {
+    choiceTitleLabel: string;
+    infeasibleOptionLabel: string;
+    infeasibleSignUps: number;
+  };
+  expectedBadgeCount: number;
+}
+
+export interface WinnerPictureStepResult {
+  signUps: number;
+  visible: boolean;
+  fitsViewport: boolean;
+  minLabelPx: number | null;
+  clippedLabelCount: number;
+  overlappingLabelCount: number;
+  labelsOk: boolean;
+  signature: string | null;
+  ok: boolean;
+}
+
+export interface PickClearanceTargetResult {
+  target: string;
+  positionStatic: boolean;
+  boundsOverlapPx: number;
+  hitObscured: boolean;
+  minPickGapPx: number | null;
+  ok: boolean;
+}
+
+export interface ChoiceBadgeEvidence {
+  label: string;
+  badgeText: string;
+  hintAttr: string;
+  visible: boolean;
+  insideOption: boolean;
+  overlapsLabel: boolean;
+}
+
+export interface GardenClarityReport {
+  winnerPicture: {
+    earlyAboveOptions: boolean;
+    firstScreenVisible: boolean;
+    distinctSignatureCount: number;
+    steps: WinnerPictureStepResult[];
+    passed: boolean;
+  };
+  rules: {
+    dependenciesOk: boolean;
+    exclusionsOk: boolean;
+    featureHintsOk: boolean;
+    passed: boolean;
+  };
+  overBudgetExplorer: {
+    calledLegal: boolean;
+    dependenciesValidShown: boolean;
+    unaffordableShown: boolean;
+    metricsOk: boolean;
+    passed: boolean;
+  };
+  pickClearance: {
+    positionStatic: boolean;
+    choiceTitle: PickClearanceTargetResult;
+    infeasibleLine: PickClearanceTargetResult;
+    passed: boolean;
+  };
+  choiceBadges: {
+    hintVisible: boolean;
+    hintMentionsDigits: boolean;
+    visibleBadgeCount: number;
+    badges: ChoiceBadgeEvidence[];
+    passed: boolean;
+  };
+  reasons: string[];
+  passed: boolean;
+}
+
+async function probeOptionPartAgainstPickBar(
+  page: Page,
+  optionLabel: string,
+  partSelector: ".cc-ap-opt-label" | ".cc-ap-opt-struck",
+): Promise<PickClearanceTargetResult> {
+  return page.evaluate(
+    ({ label, selector }) => {
+      const visibleRect = (el: Element | null): DOMRect | null => {
+        if (!el) return null;
+        const st = getComputedStyle(el);
+        if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return null;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 ? r : null;
+      };
+
+      const barSlot = document.querySelector("#pick-host .cc-ap-bar-slot");
+      const positionStatic = Boolean(barSlot && getComputedStyle(barSlot).position === "static");
+
+      const optEl = Array.from(document.querySelectorAll('#pick-host [role="option"]')).find(
+        (el) => el.getAttribute("data-ap-choice-label") === label,
+      );
+      const targetEl = optEl?.querySelector(selector) ?? null;
+      if (!targetEl) {
+        return {
+          target: `${label} ${selector}`,
+          positionStatic,
+          boundsOverlapPx: 0,
+          hitObscured: true,
+          minPickGapPx: null,
+          ok: false,
+        };
+      }
+
+      const initialRect = targetEl.getBoundingClientRect();
+      const docTop = initialRect.top + window.scrollY;
+      const desiredTopInVp = Math.max(24, window.innerHeight - 40);
+      const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const scrollY = Math.min(maxScrollY, Math.max(0, Math.round(docTop - desiredTopInVp)));
+      window.scrollTo(0, scrollY);
+
+      const tRect = visibleRect(targetEl);
+      if (!tRect) {
+        return {
+          target: `${label} ${selector}`,
+          positionStatic,
+          boundsOverlapPx: 0,
+          hitObscured: true,
+          minPickGapPx: null,
+          ok: false,
+        };
+      }
+
+      const pickEls = Array.from(
+        document.querySelectorAll("#pick-host [data-ap-bar], #pick-host .cc-ap-bar-slot, #pick-host [data-ap-commit]"),
+      );
+      let maxOverlapPx = 0;
+      let minPickGapPx = Infinity;
+      for (const pEl of pickEls) {
+        const pRect = visibleRect(pEl);
+        if (!pRect) continue;
+        const ix = Math.min(tRect.right, pRect.right) - Math.max(tRect.left, pRect.left);
+        const iy = Math.min(tRect.bottom, pRect.bottom) - Math.max(tRect.top, pRect.top);
+        if (ix > 0.5 && iy > 0.5) {
+          maxOverlapPx = Math.max(maxOverlapPx, Math.min(ix, iy));
+        }
+        const dx = Math.max(0, tRect.left - pRect.right, pRect.left - tRect.right);
+        const dy = Math.max(0, tRect.top - pRect.bottom, pRect.top - tRect.bottom);
+        minPickGapPx = Math.min(minPickGapPx, Math.hypot(dx, dy));
+      }
+
+      const lineRects = Array.from(targetEl.getClientRects()).filter((r) => r.width > 1 && r.height > 1);
+      const hitRect = lineRects[0] ?? tRect;
+      let hitObscured = false;
+      if (
+        hitRect.width > 1 &&
+        hitRect.height > 1 &&
+        hitRect.top >= 1 &&
+        hitRect.bottom <= window.innerHeight - 1 &&
+        hitRect.left >= 1 &&
+        hitRect.right <= window.innerWidth - 1
+      ) {
+        const midY = (hitRect.top + hitRect.bottom) / 2;
+        const xs = [
+          hitRect.left + hitRect.width * 0.2,
+          hitRect.left + hitRect.width * 0.5,
+          hitRect.left + hitRect.width * 0.8,
+        ];
+        for (const x of xs) {
+          const topEl = document.elementFromPoint(x, midY);
+          if (!topEl || (!targetEl.contains(topEl) && !topEl.contains(targetEl))) {
+            hitObscured = true;
+            break;
+          }
+        }
+      }
+
+      const roundedOverlap = Math.round(maxOverlapPx * 10) / 10;
+      const roundedGap = minPickGapPx === Infinity ? null : Math.round(minPickGapPx * 10) / 10;
+      const ok = roundedOverlap === 0 && !hitObscured && roundedGap !== null && roundedGap > 0;
+      return {
+        target: `${label} ${selector}`,
+        positionStatic,
+        boundsOverlapPx: roundedOverlap,
+        hitObscured,
+        minPickGapPx: roundedGap,
+        ok,
+      };
+    },
+    { label: optionLabel, selector: partSelector },
+  );
+}
+
+async function measureChoiceBadges(page: Page): Promise<{
+  hintText: string;
+  hintVisible: boolean;
+  badges: ChoiceBadgeEvidence[];
+}> {
+  return page.evaluate(() => {
+    const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const visibleRect = (el: Element | null): DOMRect | null => {
+      if (!el) return null;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return null;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    };
+
+    const hintEl = document.querySelector("#pick-host .cc-ap-hint-note");
+    const hintVisible = Boolean(visibleRect(hintEl));
+    const hintText = clean(hintEl?.textContent);
+
+    const badges: ChoiceBadgeEvidence[] = Array.from(document.querySelectorAll('#pick-host [role="option"]')).map(
+      (opt) => {
+        const labelEl = opt.querySelector(".cc-ap-opt-label");
+        const badgeEl = opt.querySelector(".cc-ap-kbd[data-ap-focus-hint]");
+        const optRect = opt.getBoundingClientRect();
+        const bRect = visibleRect(badgeEl);
+        const lRect = visibleRect(labelEl);
+        const insideOption = Boolean(
+          bRect &&
+            bRect.left >= optRect.left - 0.5 &&
+            bRect.right <= optRect.right + 0.5 &&
+            bRect.top >= optRect.top - 0.5 &&
+            bRect.bottom <= optRect.bottom + 0.5,
+        );
+        const overlapsLabel = Boolean(
+          bRect &&
+            lRect &&
+            Math.min(bRect.right, lRect.right) - Math.max(bRect.left, lRect.left) > 0.5 &&
+            Math.min(bRect.bottom, lRect.bottom) - Math.max(bRect.top, lRect.top) > 0.5,
+        );
+        return {
+          label: clean(labelEl?.textContent),
+          badgeText: clean(badgeEl?.textContent),
+          hintAttr: badgeEl?.getAttribute("data-ap-focus-hint") ?? "",
+          visible: Boolean(bRect),
+          insideOption,
+          overlapsLabel,
+        };
+      },
+    );
+
+    return { hintText, hintVisible, badges };
+  });
+}
+
+export async function gradeGardenPlanClarity(page: Page, spec: GardenClaritySpec): Promise<GardenClarityReport> {
+  const reasons: string[] = [];
+  const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  const signUpsInput = page.getByRole("spinbutton", { name: SIGNUPS_INPUT_NAME });
+
+  // 1. Live changing winner picture (early on phone & desktop, updates visually at 9/10/11)
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const viewport = await page.evaluate(() => ({
+    width: document.documentElement.clientWidth,
+    height: document.documentElement.clientHeight,
+  }));
+  const firstOptionY = await readFirstOptionY(page, spec.namedOptionLabels);
+  const winnerFigure = page.getByRole("figure", { name: WINNER_FIGURE_NAME });
+
+  let earlyAboveOptions = false;
+  let firstScreenVisible = false;
+  const winnerSteps: WinnerPictureStepResult[] = [];
+  const seenWinnerSignatures = new Set<string>();
+
+  if ((await winnerFigure.count()) !== 1 || !(await winnerFigure.isVisible())) {
+    reasons.push("winner-picture:missing");
+  } else {
+    const figBox = await winnerFigure.boundingBox();
+    earlyAboveOptions = Boolean(figBox && firstOptionY !== null && figBox.y + figBox.height <= firstOptionY + 4);
+    firstScreenVisible = Boolean(figBox && figBox.y >= -1 && figBox.y + figBox.height <= viewport.height + 1);
+    if (!earlyAboveOptions) reasons.push("winner-picture:not-early");
+    if (!firstScreenVisible) reasons.push("winner-picture:below-first-screen");
+
+    for (const step of spec.winnerPictureSteps) {
+      await setSignUps(signUpsInput, step.signUps);
+      const pic = await readSvgLabelEvidence(winnerFigure);
+      const picOk = pic.visible && Boolean(pic.signature);
+      if (!picOk) reasons.push(`winner-picture:missing-svg:${step.signUps}`);
+      else seenWinnerSignatures.add(pic.signature!);
+      if (!pic.fitsViewport) reasons.push(`winner-picture:overflow:${step.signUps}`);
+
+      const labelSizeOk =
+        pic.labelCount > 0 && pic.minLabelPx !== null && pic.minLabelPx >= spec.minPictureLabelPx;
+      if (!labelSizeOk) reasons.push(`winner-picture:label-too-small:${step.signUps}:${pic.minLabelPx ?? 0}px`);
+      if (pic.clippedLabelCount > 0) {
+        reasons.push(`winner-picture:label-clipped:${step.signUps}:${pic.clippedLabelCount}`);
+      }
+      if (pic.overlappingLabelCount > 0) {
+        reasons.push(`winner-picture:label-overlap:${step.signUps}:${pic.overlappingLabelCount}`);
+      }
+
+      const labelsOk =
+        step.labelPatterns.every((pat) => pat.test(pic.visibleLabelText)) &&
+        (step.absentPatterns ?? []).every((pat) => !pat.test(pic.visibleLabelText));
+      if (!labelsOk) reasons.push(`winner-picture:labels-mismatch:${step.signUps}`);
+
+      const stepOk =
+        picOk &&
+        pic.fitsViewport &&
+        labelSizeOk &&
+        pic.clippedLabelCount === 0 &&
+        pic.overlappingLabelCount === 0 &&
+        labelsOk;
+      winnerSteps.push({
+        signUps: step.signUps,
+        visible: pic.visible,
+        fitsViewport: pic.fitsViewport,
+        minLabelPx: pic.minLabelPx,
+        clippedLabelCount: pic.clippedLabelCount,
+        overlappingLabelCount: pic.overlappingLabelCount,
+        labelsOk,
+        signature: pic.signature,
+        ok: stepOk,
+      });
+    }
+
+    if (seenWinnerSignatures.size < spec.winnerPictureSteps.length) {
+      reasons.push("winner-picture:not-dynamic");
+    }
+    await setSignUps(signUpsInput, spec.baselineSignUps);
+  }
+
+  const winnerPicturePassed =
+    earlyAboveOptions &&
+    firstScreenVisible &&
+    winnerSteps.length === spec.winnerPictureSteps.length &&
+    winnerSteps.every((s) => s.ok) &&
+    seenWinnerSignatures.size === spec.winnerPictureSteps.length;
+
+  // 2. Surfaced dependencies and both exclusions in Rules & policies and explorer feature labels
+  const rulesRegion = page.getByRole("region", { name: RULES_REGION_NAME });
+  const rulesText =
+    (await rulesRegion.count()) === 1 && (await rulesRegion.isVisible())
+      ? normalizeSpace(await rulesRegion.innerText())
+      : "";
+  const dependenciesOk = spec.dependencyPatterns.every((pat) => pat.test(rulesText));
+  if (!dependenciesOk) reasons.push("rules:missing-dependencies");
+
+  const exclusionsOk = spec.exclusionPatterns.every((pat) => pat.test(rulesText));
+  if (!exclusionsOk) reasons.push("rules:missing-exclusions");
+
+  const explorerRegion = page.getByRole("region", { name: EXPLORER_REGION_NAME });
+  let featureHintsOk = (await explorerRegion.count()) === 1 && (await explorerRegion.isVisible());
+  if (featureHintsOk) {
+    for (const hint of spec.featureConstraintHints) {
+      const label = explorerRegion.locator("label").filter({
+        hasText: new RegExp(`^${escapeRegExp(hint.feature)}(?:\\s|\\(|$)`, "i"),
+      });
+      if ((await label.count()) !== 1 || !(await label.first().isVisible())) {
+        featureHintsOk = false;
+        break;
+      }
+      if (!hint.pattern.test(normalizeSpace(await label.first().innerText()))) {
+        featureHintsOk = false;
+        break;
+      }
+    }
+  }
+  if (!featureHintsOk) reasons.push("rules:missing-explorer-constraints");
+  const rulesPassed = dependenciesOk && exclusionsOk && featureHintsOk;
+
+  // 3. Over-budget explorer distinction at 9 volunteers (valid dependencies vs unaffordable)
+  const ob = spec.overBudgetExplorerCheck;
+  await setSignUps(signUpsInput, ob.signUps);
+  const wantSet = new Set(ob.features);
+  for (const feat of spec.allFeatures) {
+    const box = explorerRegion.getByRole("checkbox", {
+      name: new RegExp(`^${escapeRegExp(feat)}(?:\\s|\\(|$)`, "i"),
+    });
+    if ((await box.count()) === 1 && (await box.first().isVisible())) {
+      const isChecked = await box.first().isChecked();
+      if (isChecked !== wantSet.has(feat)) {
+        await activateControl(box.first(), useTouch);
+      }
+    }
+  }
+  const obText = normalizeSpace(await explorerRegion.innerText());
+  const obMetricsOk =
+    new RegExp(`\\b${ob.hours}\\s+hours?\\b`, "i").test(obText) &&
+    new RegExp(`\\b${ob.points}\\s+(?:welcome\\s+)?points?\\b`, "i").test(obText) &&
+    new RegExp(`\\b${ob.overHours}\\s+hours?\\s+over\\s+${ob.budgetHours}\\s*h\\b`, "i").test(obText);
+  const calledLegal = /\blegal\s+bundle\b/i.test(obText);
+  const dependenciesValidShown =
+    /dependencies(?:\s+&\s+exclusions)?\s+valid/i.test(obText) && !/\billegal\s+combination\b/i.test(obText);
+  const unaffordableShown =
+    /\bunaffordable\b/i.test(obText) &&
+    new RegExp(`\\b${ob.requiredSignUps}\\s+sign-ups\\b`, "i").test(obText);
+
+  if (!obMetricsOk) reasons.push("explorer:over-budget-metrics-mismatch");
+  if (calledLegal) reasons.push("explorer:over-budget-called-legal");
+  if (!dependenciesValidShown || !unaffordableShown) reasons.push("explorer:over-budget-distinction-missing");
+  const overBudgetPassed = obMetricsOk && !calledLegal && dependenciesValidShown && unaffordableShown;
+
+  await setSignUps(signUpsInput, spec.baselineSignUps);
+
+  // 4. Pick bar clearance against Kids' day choice title and Full opening infeasible line
+  await setSignUps(signUpsInput, spec.pickClearanceTargets.infeasibleSignUps);
+  const choiceTitleClearance = await probeOptionPartAgainstPickBar(
+    page,
+    spec.pickClearanceTargets.choiceTitleLabel,
+    ".cc-ap-opt-label",
+  );
+  const infChoice = await locateDecoratedChoice(page, spec.pickClearanceTargets.infeasibleOptionLabel);
+  if (infChoice) {
+    await activateControl(infChoice, useTouch);
+  }
+  const infeasibleLineClearance = await probeOptionPartAgainstPickBar(
+    page,
+    spec.pickClearanceTargets.infeasibleOptionLabel,
+    ".cc-ap-opt-struck",
+  );
+  const positionStatic = choiceTitleClearance.positionStatic && infeasibleLineClearance.positionStatic;
+  if (!positionStatic) reasons.push("pick-bar:not-static");
+  if (!choiceTitleClearance.ok) {
+    reasons.push(`pick-bar:covers-choice-title:${spec.pickClearanceTargets.choiceTitleLabel}`);
+  }
+  if (!infeasibleLineClearance.ok) {
+    reasons.push(`pick-bar:covers-infeasible-line:${spec.pickClearanceTargets.infeasibleOptionLabel}`);
+  }
+  const pickClearancePassed = positionStatic && choiceTitleClearance.ok && infeasibleLineClearance.ok;
+
+  // 5. Phone/desktop 1-6 hint matches visible numbered badges inside options without overlapping labels
+  const badgeEvidence = await measureChoiceBadges(page);
+  const hintMentionsDigits = new RegExp(`\\b1-${spec.expectedBadgeCount}\\b`).test(badgeEvidence.hintText);
+  const visibleBadgeCount = badgeEvidence.badges.filter(
+    (b, idx) => b.visible && b.badgeText === String(idx + 1) && b.hintAttr === String(idx + 1),
+  ).length;
+  const allBadgesInside = badgeEvidence.badges.every((b) => !b.visible || b.insideOption);
+  const noBadgeLabelOverlap = badgeEvidence.badges.every((b) => !b.visible || !b.overlapsLabel);
+  const badgesMatchHint =
+    !badgeEvidence.hintVisible || !hintMentionsDigits || visibleBadgeCount === spec.expectedBadgeCount;
+  if (!badgesMatchHint) reasons.push("hint:missing-choice-badges");
+  if (!allBadgesInside) reasons.push("hint:badge-outside-option");
+  if (!noBadgeLabelOverlap) reasons.push("hint:badge-overlaps-label");
+  const choiceBadgesPassed = badgesMatchHint && allBadgesInside && noBadgeLabelOverlap;
+
+  const passed =
+    reasons.length === 0 &&
+    winnerPicturePassed &&
+    rulesPassed &&
+    overBudgetPassed &&
+    pickClearancePassed &&
+    choiceBadgesPassed;
+
+  return {
+    winnerPicture: {
+      earlyAboveOptions,
+      firstScreenVisible,
+      distinctSignatureCount: seenWinnerSignatures.size,
+      steps: winnerSteps,
+      passed: winnerPicturePassed,
+    },
+    rules: {
+      dependenciesOk,
+      exclusionsOk,
+      featureHintsOk,
+      passed: rulesPassed,
+    },
+    overBudgetExplorer: {
+      calledLegal,
+      dependenciesValidShown,
+      unaffordableShown,
+      metricsOk: obMetricsOk,
+      passed: overBudgetPassed,
+    },
+    pickClearance: {
+      positionStatic,
+      choiceTitle: choiceTitleClearance,
+      infeasibleLine: infeasibleLineClearance,
+      passed: pickClearancePassed,
+    },
+    choiceBadges: {
+      hintVisible: badgeEvidence.hintVisible,
+      hintMentionsDigits,
+      visibleBadgeCount,
+      badges: badgeEvidence.badges,
+      passed: choiceBadgesPassed,
+    },
+    reasons,
+    passed,
+  };
 }
