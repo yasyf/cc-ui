@@ -743,9 +743,11 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
 
     const allLabels = grading.gradingKey.truth.options.map((o) => o.label);
     let digitExploreOk = false;
-    let enterSafeOk = true;
+    let enterSafeOk = false;
     const initialChoices = await Promise.all(allLabels.map((label) => locateDecoratedChoice(page, label)));
-    if (initialChoices.length === 7 && initialChoices.every((el) => el !== null)) {
+    const presentLabels = allLabels.filter((_, i) => initialChoices[i] != null);
+    const allChoicesPresent = initialChoices.length === 7 && presentLabels.length === 7;
+    if (allChoicesPresent) {
       const c0 = initialChoices[0]!;
       const c1 = initialChoices[1]!;
       const c4 = initialChoices[4]!;
@@ -775,20 +777,20 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
           await activateControl(undoBtn.first(), useTouch);
         }
       }
+      if (!digitExploreOk) reasons.push("choices:digit-explore-failed");
+      if (!enterSafeOk) reasons.push("choices:enter-recorded");
     }
     const safeExploreOk = digitExploreOk && enterSafeOk;
-    if (!digitExploreOk) reasons.push("choices:digit-explore-failed");
-    if (!enterSafeOk) reasons.push("choices:enter-recorded");
 
     const choiceSteps = await gradePickUndoChoices(page, allLabels, useTouch, reasons, async (label) => {
-      const restoredChoices = await Promise.all(allLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
-      const allChoicesVisible =
-        restoredChoices.length === allLabels.length && restoredChoices.every((el) => el !== null);
+      const restoredChoices = await Promise.all(presentLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
+      const presentChoicesVisible =
+        restoredChoices.length === presentLabels.length && restoredChoices.every((el) => el !== null);
       let selectedLabel: string | null = null;
-      if (allChoicesVisible) {
-        for (let i = 0; i < allLabels.length; i++) {
+      if (presentChoicesVisible) {
+        for (let i = 0; i < presentLabels.length; i++) {
           const el = restoredChoices[i];
-          const optLabel = allLabels[i];
+          const optLabel = presentLabels[i];
           if (!el || !optLabel) continue;
           const sel = (await el.getAttribute("aria-selected")) ?? (await el.getAttribute("aria-checked"));
           if (sel === "true") {
@@ -809,7 +811,7 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
       const changeOrRecordedButtons = await page
         .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
         .count();
-      const undoChooserRestored = allChoicesVisible && pickActionable && changeOrRecordedButtons === 0;
+      const undoChooserRestored = presentChoicesVisible && pickActionable && changeOrRecordedButtons === 0;
       if (!undoChooserRestored) reasons.push(`undo-chooser-not-restored:${label}`);
       return undoChooserRestored;
     });

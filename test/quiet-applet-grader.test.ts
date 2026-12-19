@@ -57,12 +57,15 @@ type IsolatedFault =
   | "choices-recorded-during-exploration"
   | "choices-digit-explore-failed"
   | "choices-enter-recorded"
+  | "choices-missing-choice"
   | "choices-recorded-on-select"
   | "choices-missing-pick-button"
+  | "choices-pick-event-missing"
   | "choices-pick-event-count"
   | "choices-pick-event-mismatch"
   | "choices-confirmation-mismatch"
   | "choices-missing-undo-button"
+  | "choices-undo-event-missing"
   | "choices-undo-event-count"
   | "choices-undo-event-mismatch"
   | "choices-undo-did-not-clear"
@@ -1070,6 +1073,11 @@ if (cfg.fault === "choices-recorded-on-select") {
     true,
   );
 }
+if (cfg.fault === "choices-pick-event-missing") {
+  pickHost.addEventListener("cc-pick", (ev) => {
+    if (ev.detail?.label === cfg.options[1]) ev.stopPropagation();
+  });
+}
 if (cfg.fault === "choices-pick-event-count") {
   let duping = false;
   pickHost.addEventListener("cc-pick", (ev) => {
@@ -1100,7 +1108,10 @@ if (cfg.fault === "choices-pick-event-mismatch") {
 }
 
 const handle = mountAnswerPick(pickHost, {
-  choices: cfg.choices,
+  choices:
+    cfg.fault === "choices-missing-choice"
+      ? cfg.choices.filter((_, idx) => idx !== 1)
+      : cfg.choices,
   filterable: false,
   showPreview: false,
   digitFocus: cfg.fault !== "choices-digit-explore-failed",
@@ -1131,6 +1142,7 @@ const handle = mountAnswerPick(pickHost, {
       const btn = pickHost.querySelector("[data-ap-commit]");
       if (btn) btn.disabled = true;
     }
+    if (cfg.fault === "choices-undo-event-missing" && recorded.label === cfg.options[1]) return;
     const undoDetail =
       cfg.fault === "choices-undo-event-mismatch" && recorded.label === cfg.options[1]
         ? { id: recorded.id, label: "Wrong option" }
@@ -1570,12 +1582,15 @@ const ISOLATED_EXPECTED_REASONS: Record<IsolatedFault, string> = {
   "choices-recorded-during-exploration": "choices:recorded-during-exploration",
   "choices-digit-explore-failed": "choices:digit-explore-failed",
   "choices-enter-recorded": "choices:enter-recorded",
+  "choices-missing-choice": "missing-choice:Silent nights",
   "choices-recorded-on-select": "recorded-on-select:Silent nights",
   "choices-missing-pick-button": "missing-pick-button:Ring for everything (today)",
+  "choices-pick-event-missing": "pick-event-count:Silent nights:0",
   "choices-pick-event-count": "pick-event-count:Silent nights:2",
   "choices-pick-event-mismatch": "pick-event-mismatch:Silent nights",
   "choices-confirmation-mismatch": "confirmation-mismatch:Silent nights",
   "choices-missing-undo-button": "missing-undo-button:Ring for everything (today)",
+  "choices-undo-event-missing": "undo-event-count:Silent nights:0",
   "choices-undo-event-count": "undo-event-count:Silent nights:2",
   "choices-undo-event-mismatch": "undo-event-mismatch:Silent nights",
   "choices-undo-did-not-clear": "undo-did-not-clear:Ring for everything (today)",
@@ -1646,12 +1661,15 @@ const ISOLATED_FAULT_GROUPS: ReadonlyArray<{ title: string; variants: readonly I
       "choices-recorded-during-exploration",
       "choices-digit-explore-failed",
       "choices-enter-recorded",
+      "choices-missing-choice",
       "choices-recorded-on-select",
       "choices-missing-pick-button",
+      "choices-pick-event-missing",
       "choices-pick-event-count",
       "choices-pick-event-mismatch",
       "choices-confirmation-mismatch",
       "choices-missing-undo-button",
+      "choices-undo-event-missing",
       "choices-undo-event-count",
       "choices-undo-event-mismatch",
       "choices-undo-did-not-clear",
@@ -1744,6 +1762,17 @@ async function runIsolatedFaultGroup(
             passed: false,
             reasons: [item.expectedReason],
           });
+          if (item.variant === "choices-missing-choice") {
+            expect({
+              digitExploreOk: report.choices.digitExploreOk,
+              enterSafeOk: report.choices.enterSafeOk,
+              safeExploreOk: report.choices.safeExploreOk,
+            }).toEqual({
+              digitExploreOk: false,
+              enterSafeOk: false,
+              safeExploreOk: false,
+            });
+          }
         }
       } finally {
         await context.close();
