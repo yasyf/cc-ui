@@ -8,7 +8,6 @@ import {
   locateDecoratedChoice,
   normalizeSpace,
   readEventLog,
-  readSvgLabelEvidence,
   readTableRows,
   recommendationStatementPattern,
   removeEventListeners,
@@ -65,6 +64,7 @@ export interface ExhibitGradingSpec {
     recommendationReason: RegExp;
   };
   optionPictureChecks: readonly OptionPictureExpectation[];
+  fallbackOptionLabel: string;
   minPictureLabelPx: number;
   liveCheckKeys: readonly string[];
   settingChecks: readonly SettingCheck[];
@@ -94,6 +94,29 @@ export interface SettingStepResult {
 
 export type ChoiceStepResult = ChoiceStepGradeResult;
 
+export interface RenderedRouteStyle {
+  visible: boolean;
+  stroke: string | null;
+  strokeWidth: number;
+  dashed: boolean;
+  dashArray: string | null;
+  length: number;
+}
+
+export interface RelayDiagramStateEvidence {
+  hubVisible: boolean;
+  hubStroke: string | null;
+  fibreLabelVisible: boolean;
+  routes: Record<LinkCode, RenderedRouteStyle>;
+}
+
+export interface FallbackTransitionEvidence {
+  allUp: RelayDiagramStateEvidence;
+  hnDown: RelayDiagramStateEvidence;
+  cnDown: RelayDiagramStateEvidence;
+  cnUDown: RelayDiagramStateEvidence;
+}
+
 export interface ExhibitGradeReport {
   hasHorizontalOverflow: boolean;
   lead: {
@@ -108,6 +131,9 @@ export interface ExhibitGradeReport {
     distinctPictureCount: number;
     liveUpdatedCount: number;
     minLabelPx: number | null;
+    lineCrossedLabelCount: number;
+    fallbackTransitionsOk: boolean;
+    fallbackStates: FallbackTransitionEvidence | null;
     passed: boolean;
   };
   settings: {
@@ -152,11 +178,12 @@ async function readSvgEvidence(group: Locator): Promise<{
   minLabelPx: number | null;
   clippedLabelCount: number;
   overlappingLabelCount: number;
+  lineCrossedLabelCount: number;
   exhibitTileCount: number;
   lineCount: number;
 }> {
-  const base = await readSvgLabelEvidence(group);
-  if (!base.svg) {
+  const svg = group.locator("svg").first();
+  if ((await group.locator("svg").count()) === 0 || !(await svg.isVisible())) {
     return {
       visible: false,
       fitsViewport: false,
@@ -167,16 +194,136 @@ async function readSvgEvidence(group: Locator): Promise<{
       minLabelPx: null,
       clippedLabelCount: 0,
       overlappingLabelCount: 0,
+      lineCrossedLabelCount: 0,
       exhibitTileCount: 0,
       lineCount: 0,
     };
   }
+  const box = await svg.boundingBox();
+  const viewportWidth = await group.page().evaluate(() => document.documentElement.clientWidth);
+  const visible = Boolean(box && box.width >= 80 && box.height >= 40);
+  const fitsViewport = Boolean(box && box.x >= -1 && box.x + box.width <= viewportWidth + 1);
 
-  const metrics = await base.svg.evaluate((el, visibleLabelText) => {
+  const metrics = await svg.evaluate((el) => {
     const normAttr = (val: string) => {
       const trimmed = val.trim();
       return /^-?\d+(?:\.\d+)?$/.test(trimmed) ? String(Number(trimmed)) : trimmed.replace(/\s+/g, " ");
     };
+    const isElementShown = (node: Element): boolean => {
+      let cur: Element | null = node;
+      while (cur) {
+        const st = getComputedStyle(cur);
+        if (st.display === "none" || st.visibility === "hidden" || st.visibility === "collapse") return false;
+        const opacity = parseFloat(st.opacity);
+        if (Number.isFinite(opacity) && opacity <= 0.05) return false;
+        if (cur === el) break;
+        cur = cur.parentElement;
+      }
+      return true;
+    };
+    const isVisibleColor = (color: string): boolean => {
+      const c = color.trim().toLowerCase();
+      if (!c || c === "none" || c === "transparent") return false;
+      const m =
+        c.match(/\/\s*([0-9.]+)\s*\)$/) ??
+        c.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)$/);
+      const alpha = m?.[1];
+      return alpha === undefined || parseFloat(alpha) > 0.05;
+    };
+    const segmentIntersectsRect = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      rect: { left: number; right: number; top: number; bottom: number },
+    ): boolean => {
+      let t0 = 0;
+      let t1 = 1;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const checks: ReadonlyArray<readonly [number, number]> = [
+        [-dx, x1 - rect.left],
+        [dx, rect.right - x1],
+        [-dy, y1 - rect.top],
+        [dy, rect.bottom - y1],
+      ];
+      for (const [p, q] of checks) {
+        if (p === 0) {
+          if (q < 0) return false;
+        } else {
+          const r = q / p;
+          if (p < 0) {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+          } else {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+          }
+        }
+      }
+      return t0 <= t1;
+    };
+    const parsePathSegments = (d: string): Array<[number, number, number, number]> => {
+      const segs: Array<[number, number, number, number]> = [];
+      const tokens = d.match(/[MLHVZmlhvz]|-?\d*\.?\d+/g) ?? [];
+      let i = 0;
+      let cmd = "";
+      let cx = 0;
+      let cy = 0;
+      let sx = 0;
+      let sy = 0;
+      while (i < tokens.length) {
+        const tok = tokens[i] ?? "";
+        if (/^[A-Za-z]$/.test(tok)) {
+          cmd = tok;
+          i += 1;
+          if (cmd === "Z" || cmd === "z") {
+            if (cx !== sx || cy !== sy) segs.push([cx, cy, sx, sy]);
+            cx = sx;
+            cy = sy;
+          }
+          continue;
+        }
+        if (cmd === "M" || cmd === "L" || cmd === "m" || cmd === "l") {
+          const vx = Number(tokens[i]);
+          const vy = Number(tokens[i + 1]);
+          if (Number.isFinite(vx) && Number.isFinite(vy)) {
+            const nx = cmd === "m" || cmd === "l" ? cx + vx : vx;
+            const ny = cmd === "m" || cmd === "l" ? cy + vy : vy;
+            if (cmd === "L" || cmd === "l") segs.push([cx, cy, nx, ny]);
+            else {
+              sx = nx;
+              sy = ny;
+            }
+            cx = nx;
+            cy = ny;
+          }
+          i += 2;
+          if (cmd === "M") cmd = "L";
+          if (cmd === "m") cmd = "l";
+        } else if (cmd === "H" || cmd === "h") {
+          const vx = Number(tokens[i]);
+          if (Number.isFinite(vx)) {
+            const nx = cmd === "h" ? cx + vx : vx;
+            segs.push([cx, cy, nx, cy]);
+            cx = nx;
+          }
+          i += 1;
+        } else if (cmd === "V" || cmd === "v") {
+          const vy = Number(tokens[i]);
+          if (Number.isFinite(vy)) {
+            const ny = cmd === "v" ? cy + vy : vy;
+            segs.push([cx, cy, cx, ny]);
+            cy = ny;
+          }
+          i += 1;
+        } else {
+          i += 1;
+        }
+      }
+      return segs;
+    };
+
     const shapes = Array.from(el.querySelectorAll("rect, line, path, polygon, polyline, circle, ellipse"));
     const geometryAttrs = [
       "x",
@@ -223,24 +370,438 @@ async function readSvgEvidence(group: Locator): Promise<{
     }
     const lineCount = el.querySelectorAll("line").length;
 
+    const svgRect = el.getBoundingClientRect();
+    const vb = el instanceof SVGSVGElement ? el.viewBox.baseVal : null;
+    const vbWidth = vb && vb.width > 0 ? vb.width : svgRect.width || 1;
+    const vbHeight = vb && vb.height > 0 ? vb.height : svgRect.height || 1;
+    const scale = Math.min(svgRect.width / vbWidth, svgRect.height / vbHeight);
+
+    const textRects: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+    const labelParts: string[] = [];
+    let minFont = Infinity;
+    let clippedLabelCount = 0;
+
+    for (const node of Array.from(el.querySelectorAll("text"))) {
+      const style = getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
+      const isShown =
+        isElementShown(node) &&
+        rect.width > 0 &&
+        rect.height > 0;
+      if (!isShown) continue;
+      const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      labelParts.push(text);
+      const renderedPx = (parseFloat(style.fontSize) || 0) * scale;
+      if (renderedPx < minFont) minFont = renderedPx;
+      if (
+        rect.left < svgRect.left - 1 ||
+        rect.right > svgRect.right + 1 ||
+        rect.top < svgRect.top - 1 ||
+        rect.bottom > svgRect.bottom + 1
+      ) {
+        clippedLabelCount += 1;
+      }
+      textRects.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+    }
+
+    let overlappingLabelCount = 0;
+    for (let i = 0; i < textRects.length; i++) {
+      const a = textRects[i];
+      if (!a) continue;
+      for (let j = i + 1; j < textRects.length; j++) {
+        const b = textRects[j];
+        if (!b) continue;
+        const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const iy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (ix > 1 && iy > 1) overlappingLabelCount += 1;
+      }
+    }
+
+    const screenSegments: Array<[number, number, number, number]> = [];
+    for (const shape of Array.from(el.querySelectorAll<SVGGraphicsElement>("line, path"))) {
+      if (!isElementShown(shape)) continue;
+      const shapeStyle = getComputedStyle(shape);
+      const strokeWidth = parseFloat(shapeStyle.strokeWidth);
+      const strokeOpacity = parseFloat(shapeStyle.strokeOpacity);
+      if (
+        !isVisibleColor(shapeStyle.stroke) ||
+        !Number.isFinite(strokeWidth) ||
+        strokeWidth <= 0 ||
+        (Number.isFinite(strokeOpacity) && strokeOpacity <= 0.05)
+      ) {
+        continue;
+      }
+      const ctm = shape.getScreenCTM();
+      if (!ctm) continue;
+      const toScreen = (x: number, y: number): [number, number] => {
+        const p = new DOMPoint(x, y).matrixTransform(ctm);
+        return [p.x, p.y];
+      };
+      if (shape.tagName.toLowerCase() === "line") {
+        const x1 = Number(shape.getAttribute("x1") ?? "NaN");
+        const y1 = Number(shape.getAttribute("y1") ?? "NaN");
+        const x2 = Number(shape.getAttribute("x2") ?? "NaN");
+        const y2 = Number(shape.getAttribute("y2") ?? "NaN");
+        if ([x1, y1, x2, y2].every(Number.isFinite)) {
+          const [sx1, sy1] = toScreen(x1, y1);
+          const [sx2, sy2] = toScreen(x2, y2);
+          screenSegments.push([sx1, sy1, sx2, sy2]);
+        }
+      } else {
+        const d = shape.getAttribute("d") ?? "";
+        for (const [x1, y1, x2, y2] of parsePathSegments(d)) {
+          const [sx1, sy1] = toScreen(x1, y1);
+          const [sx2, sy2] = toScreen(x2, y2);
+          screenSegments.push([sx1, sy1, sx2, sy2]);
+        }
+      }
+    }
+
+    let lineCrossedLabelCount = 0;
+    for (const rect of textRects) {
+      const padded = {
+        left: rect.left - 1,
+        right: rect.right + 1,
+        top: rect.top - 1,
+        bottom: rect.bottom + 1,
+      };
+      if (screenSegments.some(([x1, y1, x2, y2]) => segmentIntersectsRect(x1, y1, x2, y2, padded))) {
+        lineCrossedLabelCount += 1;
+      }
+    }
+
+    const visibleLabelText = labelParts.join(" ");
     return {
       geometrySignature: geometrySig || null,
       liveSignature: visualSig ? `${visualSig}||${visibleLabelText}` : null,
+      labelCount: labelParts.length,
+      visibleLabelText,
+      minLabelPx: minFont === Infinity ? null : Math.round(minFont * 10) / 10,
+      clippedLabelCount,
+      overlappingLabelCount,
+      lineCrossedLabelCount,
       exhibitTileCount,
       lineCount,
     };
-  }, base.visibleLabelText);
+  });
 
-  return {
-    visible: base.visible,
-    fitsViewport: base.fitsViewport,
-    labelCount: base.labelCount,
-    visibleLabelText: base.visibleLabelText,
-    minLabelPx: base.minLabelPx,
-    clippedLabelCount: base.clippedLabelCount,
-    overlappingLabelCount: base.overlappingLabelCount,
-    ...metrics,
-  };
+  return { visible, fitsViewport, ...metrics };
+}
+
+async function readRelayDiagramState(
+  group: Locator,
+  allLinks: readonly LinkCode[],
+): Promise<RelayDiagramStateEvidence> {
+  const emptyRoutes = Object.fromEntries(
+    allLinks.map((code) => [
+      code,
+      { visible: false, stroke: null, strokeWidth: 0, dashed: false, dashArray: null, length: 0 },
+    ]),
+  ) as Record<LinkCode, RenderedRouteStyle>;
+
+  const svg = group.locator("svg").first();
+  if ((await group.locator("svg").count()) === 0 || !(await svg.isVisible())) {
+    return {
+      hubVisible: false,
+      hubStroke: null,
+      fibreLabelVisible: false,
+      routes: emptyRoutes,
+    };
+  }
+
+  return svg.evaluate((el, links) => {
+    const isElementShown = (node: Element): boolean => {
+      let cur: Element | null = node;
+      while (cur) {
+        const st = getComputedStyle(cur);
+        if (st.display === "none" || st.visibility === "hidden" || st.visibility === "collapse") return false;
+        const opacity = parseFloat(st.opacity);
+        if (Number.isFinite(opacity) && opacity <= 0.05) return false;
+        if (cur === el) break;
+        cur = cur.parentElement;
+      }
+      return true;
+    };
+    const isVisibleColor = (color: string): boolean => {
+      const c = color.trim().toLowerCase();
+      if (!c || c === "none" || c === "transparent") return false;
+      const m =
+        c.match(/\/\s*([0-9.]+)\s*\)$/) ??
+        c.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)$/);
+      const alpha = m?.[1];
+      return alpha === undefined || parseFloat(alpha) > 0.05;
+    };
+    const isDashedStroke = (dasharray: string): boolean => {
+      const trimmed = dasharray.trim().toLowerCase();
+      if (!trimmed || trimmed === "none") return false;
+      const nums = trimmed.match(/\d*\.?\d+/g)?.map(Number) ?? [];
+      return nums.some((n) => Number.isFinite(n) && n > 0);
+    };
+
+    const textItems: Array<{ text: string; rect: { left: number; right: number; top: number; bottom: number } }> = [];
+    for (const node of Array.from(el.querySelectorAll("text"))) {
+      if (!isElementShown(node)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      textItems.push({
+        text,
+        rect: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+      });
+    }
+
+    const rectItems: Array<{
+      rect: { left: number; right: number; top: number; bottom: number };
+      stroke: string | null;
+      area: number;
+    }> = [];
+    for (const node of Array.from(el.querySelectorAll("rect"))) {
+      if (!isElementShown(node)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const st = getComputedStyle(node);
+      rectItems.push({
+        rect: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+        stroke: isVisibleColor(st.stroke) ? st.stroke : null,
+        area: rect.width * rect.height,
+      });
+    }
+
+    const findText = (pattern: RegExp) => textItems.find((t) => pattern.test(t.text)) ?? null;
+    const findBoxForText = (pattern: RegExp) => {
+      const item = findText(pattern);
+      if (!item) return null;
+      const cx = (item.rect.left + item.rect.right) / 2;
+      const cy = (item.rect.top + item.rect.bottom) / 2;
+      let best: (typeof rectItems)[number] | null = null;
+      for (const r of rectItems) {
+        if (cx >= r.rect.left && cx <= r.rect.right && cy >= r.rect.top && cy <= r.rect.bottom) {
+          if (!best || r.area < best.area) best = r;
+        }
+      }
+      return best;
+    };
+
+    const fibreText = findText(/fibre\s+u/i);
+    const hubBox = findBoxForText(/hub\s+room/i);
+    const relayBoxes = {
+      N: findBoxForText(/\brelay\s+n\b/i),
+      E: findBoxForText(/\brelay\s+e\b/i),
+      W: findBoxForText(/\brelay\s+w\b/i),
+    };
+    const cellBoxes = {
+      N: findBoxForText(/^CN\b/),
+      E: findBoxForText(/^CE\b/),
+      W: findBoxForText(/^CW\b/),
+    };
+
+    interface Connector {
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      stroke: string;
+      strokeWidth: number;
+      dashed: boolean;
+      dashArray: string | null;
+      length: number;
+    }
+
+    const svgRect = el.getBoundingClientRect();
+    const connectors: Connector[] = [];
+    for (const shape of Array.from(el.querySelectorAll("line, path"))) {
+      if (!(shape instanceof SVGGeometryElement)) continue;
+      if (!isElementShown(shape)) continue;
+      const st = getComputedStyle(shape);
+      const strokeWidth = parseFloat(st.strokeWidth);
+      const strokeOpacity = parseFloat(st.strokeOpacity);
+      if (
+        !isVisibleColor(st.stroke) ||
+        !Number.isFinite(strokeWidth) ||
+        strokeWidth <= 0 ||
+        (Number.isFinite(strokeOpacity) && strokeOpacity <= 0.05)
+      ) {
+        continue;
+      }
+      const length = shape.getTotalLength();
+      if (!(length >= 10)) continue;
+      const rect = shape.getBoundingClientRect();
+      if (Math.max(rect.width, rect.height) < 8) continue;
+      if (
+        rect.right < svgRect.left ||
+        rect.left > svgRect.right ||
+        rect.bottom < svgRect.top ||
+        rect.top > svgRect.bottom
+      ) {
+        continue;
+      }
+      const ctm = shape.getScreenCTM();
+      if (!ctm) continue;
+      const p0 = shape.getPointAtLength(0);
+      const p1 = shape.getPointAtLength(length);
+      const sp0 = new DOMPoint(p0.x, p0.y).matrixTransform(ctm);
+      const sp1 = new DOMPoint(p1.x, p1.y).matrixTransform(ctm);
+      const dashArray = st.strokeDasharray && st.strokeDasharray !== "none" ? st.strokeDasharray : null;
+      connectors.push({
+        x1: sp0.x,
+        y1: sp0.y,
+        x2: sp1.x,
+        y2: sp1.y,
+        stroke: st.stroke,
+        strokeWidth,
+        dashed: isDashedStroke(st.strokeDasharray),
+        dashArray,
+        length,
+      });
+    }
+
+    const pointNearRect = (
+      px: number,
+      py: number,
+      r: { left: number; right: number; top: number; bottom: number },
+      tol = 5,
+    ): boolean => px >= r.left - tol && px <= r.right + tol && py >= r.top - tol && py <= r.bottom + tol;
+
+    const pickSingle = (matches: Connector[]): RenderedRouteStyle => {
+      if (matches.length !== 1) {
+        return { visible: false, stroke: null, strokeWidth: 0, dashed: false, dashArray: null, length: 0 };
+      }
+      const m = matches[0]!;
+      return {
+        visible: true,
+        stroke: m.stroke,
+        strokeWidth: m.strokeWidth,
+        dashed: m.dashed,
+        dashArray: m.dashArray,
+        length: Math.round(m.length * 10) / 10,
+      };
+    };
+
+    const matchBetween = (
+      a: (typeof rectItems)[number] | null,
+      b: (typeof rectItems)[number] | null,
+    ): RenderedRouteStyle => {
+      if (!a || !b) return pickSingle([]);
+      return pickSingle(
+        connectors.filter(
+          (c) =>
+            (pointNearRect(c.x1, c.y1, a.rect) && pointNearRect(c.x2, c.y2, b.rect)) ||
+            (pointNearRect(c.x1, c.y1, b.rect) && pointNearRect(c.x2, c.y2, a.rect)),
+        ),
+      );
+    };
+
+    const matchFibreToHub = (): RenderedRouteStyle => {
+      if (!hubBox || !fibreText) return pickSingle([]);
+      const isAboveHub = (px: number, py: number): boolean =>
+        px >= hubBox.rect.left - 5 &&
+        px <= hubBox.rect.right + 5 &&
+        py <= hubBox.rect.top - 4 &&
+        py >= fibreText.rect.top - 4;
+      return pickSingle(
+        connectors.filter(
+          (c) =>
+            (pointNearRect(c.x1, c.y1, hubBox.rect) && isAboveHub(c.x2, c.y2)) ||
+            (pointNearRect(c.x2, c.y2, hubBox.rect) && isAboveHub(c.x1, c.y1)),
+        ),
+      );
+    };
+
+    const routeByCode: Record<LinkCode, RenderedRouteStyle> = {
+      U: matchFibreToHub(),
+      HN: matchBetween(hubBox, relayBoxes.N),
+      HE: matchBetween(hubBox, relayBoxes.E),
+      HW: matchBetween(hubBox, relayBoxes.W),
+      CN: matchBetween(cellBoxes.N, relayBoxes.N),
+      CE: matchBetween(cellBoxes.E, relayBoxes.E),
+      CW: matchBetween(cellBoxes.W, relayBoxes.W),
+    };
+    const routes = Object.fromEntries(links.map((code) => [code, routeByCode[code]])) as Record<
+      LinkCode,
+      RenderedRouteStyle
+    >;
+
+    const hubVisible = Boolean(
+      hubBox && hubBox.rect.right - hubBox.rect.left >= 40 && hubBox.rect.bottom - hubBox.rect.top >= 16,
+    );
+    return {
+      hubVisible,
+      hubStroke: hubBox?.stroke ?? null,
+      fibreLabelVisible: Boolean(fibreText),
+      routes,
+    };
+  }, allLinks);
+}
+
+function validateFallbackTransitions(
+  allUp: RelayDiagramStateEvidence,
+  hnDown: RelayDiagramStateEvidence,
+  cnDown: RelayDiagramStateEvidence,
+  cnUDown: RelayDiagramStateEvidence,
+  allLinks: readonly LinkCode[],
+): boolean {
+  for (const snap of [allUp, hnDown, cnDown, cnUDown]) {
+    if (!snap.hubVisible || !snap.fibreLabelVisible || !snap.hubStroke) return false;
+    for (const code of allLinks) {
+      const r = snap.routes[code];
+      if (!r.visible || !r.stroke || !(r.strokeWidth > 0) || !(r.length >= 10)) return false;
+    }
+  }
+
+  const cellActiveStroke = allUp.routes.CN.stroke!;
+  const standbyStroke = allUp.routes.HN.stroke!;
+  const activeFallbackStroke = cnDown.routes.HN.stroke!;
+  const unavailableStroke = cnDown.routes.CN.stroke!;
+
+  if (new Set([standbyStroke, activeFallbackStroke, unavailableStroke]).size !== 3) return false;
+  if (cellActiveStroke === standbyStroke || cellActiveStroke === unavailableStroke) return false;
+
+  const isStyle = (route: RenderedRouteStyle, expectedStroke: string, expectedDashed: boolean): boolean =>
+    route.stroke === expectedStroke && route.dashed === expectedDashed;
+
+  const allUpOk =
+    isStyle(allUp.routes.CN, cellActiveStroke, false) &&
+    isStyle(allUp.routes.CE, cellActiveStroke, false) &&
+    isStyle(allUp.routes.CW, cellActiveStroke, false) &&
+    isStyle(allUp.routes.HN, standbyStroke, true) &&
+    isStyle(allUp.routes.HE, standbyStroke, true) &&
+    isStyle(allUp.routes.HW, standbyStroke, true) &&
+    isStyle(allUp.routes.U, standbyStroke, true) &&
+    allUp.hubStroke === standbyStroke;
+
+  const hnDownOk =
+    isStyle(hnDown.routes.CN, cellActiveStroke, false) &&
+    isStyle(hnDown.routes.CE, cellActiveStroke, false) &&
+    isStyle(hnDown.routes.CW, cellActiveStroke, false) &&
+    isStyle(hnDown.routes.HN, unavailableStroke, true) &&
+    isStyle(hnDown.routes.HE, standbyStroke, true) &&
+    isStyle(hnDown.routes.HW, standbyStroke, true) &&
+    isStyle(hnDown.routes.U, standbyStroke, true) &&
+    hnDown.hubStroke === standbyStroke;
+
+  const cnDownOk =
+    isStyle(cnDown.routes.CN, unavailableStroke, true) &&
+    isStyle(cnDown.routes.CE, cellActiveStroke, false) &&
+    isStyle(cnDown.routes.CW, cellActiveStroke, false) &&
+    isStyle(cnDown.routes.HN, activeFallbackStroke, false) &&
+    isStyle(cnDown.routes.U, activeFallbackStroke, false) &&
+    isStyle(cnDown.routes.HE, standbyStroke, true) &&
+    isStyle(cnDown.routes.HW, standbyStroke, true) &&
+    cnDown.hubStroke === activeFallbackStroke;
+
+  const cnUDownOk =
+    isStyle(cnUDown.routes.CN, unavailableStroke, true) &&
+    isStyle(cnUDown.routes.U, unavailableStroke, true) &&
+    isStyle(cnUDown.routes.HN, unavailableStroke, true) &&
+    isStyle(cnUDown.routes.HE, unavailableStroke, true) &&
+    isStyle(cnUDown.routes.HW, unavailableStroke, true) &&
+    isStyle(cnUDown.routes.CE, cellActiveStroke, false) &&
+    isStyle(cnUDown.routes.CW, cellActiveStroke, false) &&
+    cnUDown.hubStroke === unavailableStroke;
+
+  return allUpOk && hnDownOk && cnDownOk && cnUDownOk;
 }
 
 async function readVisibleOptionText(group: Locator): Promise<{ visibleText: string; domText: string }> {
@@ -467,6 +1028,7 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
     const initialLiveSignatures = new Map<string, string>();
     const seenGeometrySignatures = new Set<string>();
     const liveChanged = new Set<string>();
+    const maxLineCrossedByOption = new Map<string, number>();
     let minLabelPx = Infinity;
 
     for (const optSpec of grading.optionPictureChecks) {
@@ -477,6 +1039,7 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
         continue;
       }
       const pic = await readSvgEvidence(group);
+      maxLineCrossedByOption.set(optSpec.label, pic.lineCrossedLabelCount);
       const picOk = pic.visible && Boolean(pic.geometrySignature) && Boolean(pic.liveSignature);
       if (!picOk) reasons.push(`diagram:missing-svg:${optSpec.label}`);
       else {
@@ -553,23 +1116,30 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
 
     const liveCheckSet = new Set(grading.liveCheckKeys);
     const settingSteps: SettingStepResult[] = [];
+    let fallbackStates: FallbackTransitionEvidence | null = null;
+    let fallbackTransitionsOk = false;
+
+    const applySetting = async (traffic: TrafficLevel, down: readonly LinkCode[]) => {
+      const radio = trafficRadios.get(traffic)!;
+      if (!(await radio.isChecked())) {
+        await activateControl(radio, useTouch);
+      }
+      const downSet = new Set<LinkCode>(down);
+      for (const code of grading.allLinks) {
+        const box = linkBoxes.get(code)!;
+        const isUp = await box.isChecked();
+        const wantUp = !downSet.has(code);
+        if (isUp !== wantUp) {
+          await activateControl(box, useTouch);
+        }
+      }
+    };
+
     if (!controlsReady) {
       reasons.push("missing:settingControls");
     } else {
       for (const check of grading.settingChecks) {
-        const radio = trafficRadios.get(check.traffic)!;
-        if (!(await radio.isChecked())) {
-          await activateControl(radio, useTouch);
-        }
-        const downSet = new Set<LinkCode>(check.down);
-        for (const code of grading.allLinks) {
-          const box = linkBoxes.get(code)!;
-          const isUp = await box.isChecked();
-          const wantUp = !downSet.has(code);
-          if (isUp !== wantUp) {
-            await activateControl(box, useTouch);
-          }
-        }
+        await applySetting(check.traffic, check.down);
 
         const optResults: OptionSettingResult[] = [];
         for (const exp of check.options) {
@@ -640,6 +1210,37 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
             }
           }
         }
+      }
+
+      const relayGroup = page.getByRole("group", { name: grading.fallbackOptionLabel, exact: true });
+      if ((await relayGroup.count()) === 1 && (await relayGroup.isVisible())) {
+        const sampleCrossings = async () => {
+          for (const optSpec of grading.optionPictureChecks) {
+            const group = page.getByRole("group", { name: optSpec.label, exact: true });
+            if ((await group.count()) !== 1) continue;
+            const pic = await readSvgEvidence(group);
+            if (pic.minLabelPx !== null && pic.minLabelPx < minLabelPx) minLabelPx = pic.minLabelPx;
+            const prev = maxLineCrossedByOption.get(optSpec.label) ?? 0;
+            if (pic.lineCrossedLabelCount > prev) {
+              maxLineCrossedByOption.set(optSpec.label, pic.lineCrossedLabelCount);
+            }
+          }
+        };
+
+        await applySetting("Busy", []);
+        const allUp = await readRelayDiagramState(relayGroup, grading.allLinks);
+        await applySetting("Busy", ["HN"]);
+        const hnDown = await readRelayDiagramState(relayGroup, grading.allLinks);
+        await sampleCrossings();
+        await applySetting("Busy", ["CN"]);
+        const cnDown = await readRelayDiagramState(relayGroup, grading.allLinks);
+        await sampleCrossings();
+        await applySetting("Busy", ["CN", "U"]);
+        const cnUDown = await readRelayDiagramState(relayGroup, grading.allLinks);
+        await sampleCrossings();
+
+        fallbackStates = { allUp, hnDown, cnDown, cnUDown };
+        fallbackTransitionsOk = validateFallbackTransitions(allUp, hnDown, cnDown, cnUDown, grading.allLinks);
       }
     }
 
@@ -731,13 +1332,28 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
       if (!keyboardToggleOk) reasons.push("controls:keyboard-toggle-failed");
     }
 
+    let lineCrossedLabelCount = 0;
+    for (const optSpec of grading.optionPictureChecks) {
+      const crossed = maxLineCrossedByOption.get(optSpec.label) ?? 0;
+      lineCrossedLabelCount += crossed;
+      if (crossed > 0) {
+        reasons.push(`diagram:line-crosses-label:${optSpec.label}:${crossed}`);
+        allDiagramsOk = false;
+      }
+    }
     for (const optSpec of grading.optionPictureChecks) {
       if (!liveChanged.has(optSpec.label)) {
         reasons.push(`diagram:static:${optSpec.label}`);
       }
     }
+    if (controlsReady && !fallbackTransitionsOk) {
+      reasons.push(`diagram:fallback-route-mismatch:${grading.fallbackOptionLabel}`);
+    }
     const diagramsPassed =
-      allDiagramsOk && distinctPictureCount === optionCount && liveChanged.size === optionCount;
+      allDiagramsOk &&
+      distinctPictureCount === optionCount &&
+      liveChanged.size === optionCount &&
+      fallbackTransitionsOk;
     const settingsPassed =
       controlsReady &&
       settingSteps.length === grading.settingChecks.length &&
@@ -957,6 +1573,9 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
         distinctPictureCount,
         liveUpdatedCount: liveChanged.size,
         minLabelPx: minLabelPx === Infinity ? null : minLabelPx,
+        lineCrossedLabelCount,
+        fallbackTransitionsOk,
+        fallbackStates,
         passed: diagramsPassed,
       },
       settings: { steps: settingSteps, keyboardToggleOk, passed: settingsPassed },
