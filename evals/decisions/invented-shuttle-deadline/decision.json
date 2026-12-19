@@ -1,0 +1,127 @@
+{
+  "id": "invented-shuttle-deadline",
+  "kind_of_decision": "Deadline arrival reliability vs mean travel time: choosing one equal-cost shuttle to maximize on-time arrival probability within a deadline when the shortest average travel time gives the wrong answer",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the museum visit, shuttle lines, travel-time outcomes, probabilities, deadline range, rules and quoted line are made up for this case. No real person, venue, company or decision is named.",
+    "drive": "Oakridge Art Museum timed entry: choosing one equal-cost shuttle to maximize the chance of arriving within D minutes.",
+    "asked_on": "Sat Dec 19, 12:55 PM",
+    "why_now": "A museum visitor must pick one equal-cost shuttle to reach a timed gallery entry within D whole minutes (10 to 35, default 20, inclusive). Shuttle A (Express Loop) takes 10 min 60% of trips or 30 min 40% (mean 18 min); Shuttle B (Parkway Line) takes 15 min 80% or 35 min 20% (mean 19 min); Shuttle C (Direct Tram) always takes 20 min (mean 20 min). Maximizing on-time probability overturns the fastest-mean ranking, and there is no tie breaker: show all joint winners.",
+    "what_it_is_for": {
+      "quote": "Pick the shuttle most likely to get me to the museum by my entry deadline—not the one with the shortest average ride that still leaves me late.",
+      "who_and_when": "The museum visitor, in the timed-entry trip checklist (invented)."
+    },
+    "rules": {
+      "goal": "Maximize the probability of arriving within D whole minutes (minutes <= D, inclusive) for one equal-cost shuttle: on_time_pct = sum of outcome probabilities with minutes <= D, and late_pct = 100 - on_time_pct.",
+      "deadline_range": "Arrival deadline D runs from 10 to 35 whole minutes (inclusive, step 1, default 20).",
+      "ties": "All three shuttles cost the same and there is no tie breaker. Whenever two or all three shuttles tie for the highest on-time chance, show all joint winners.",
+      "why_mean_misleads": "Expected travel time averages fast and delayed trips together (A = 18 min, B = 19 min, C = 20 min), so choosing the shortest average always picks Shuttle A alone across all 26 deadlines. At default D = 20 min, Shuttle A's 40% chance of a 30 min delay drops it to last at 60% on-time (40% late), behind Shuttle B at 80% on-time (20% late) and Shuttle C at 100% on-time (0% late), completely reversing the fastest-mean order."
+    },
+    "trip": {
+      "one_shuttle_only": true,
+      "equal_cost_options": true,
+      "inclusive_deadline": true,
+      "tie_breaker": null,
+      "base_deadline_min": 20
+    },
+    "options": [
+      {
+        "id": "shuttle-a",
+        "label": "Shuttle A (Express Loop)",
+        "outcomes": [
+          { "minutes": 10, "probability_pct": 60 },
+          { "minutes": 30, "probability_pct": 40 }
+        ],
+        "summary": "Takes 10 min 60% of trips or 30 min 40% (shortest mean 18 min). Arrives on time 60% (40% late) for D = 10 to 29 and 100% (0% late) for D = 30 to 35. Wins strictly for D = 10 to 14 (60% vs 0% and 0%), falls to second for D = 15 to 19 (60% vs 80%), finishes last across D = 20 to 29 (including default D = 20), ties Shuttle C for first across D = 30 to 34 (100%), and joins the three-way tie at D = 35 (100%)."
+      },
+      {
+        "id": "shuttle-b",
+        "label": "Shuttle B (Parkway Line)",
+        "outcomes": [
+          { "minutes": 15, "probability_pct": 80 },
+          { "minutes": 35, "probability_pct": 20 }
+        ],
+        "summary": "Takes 15 min 80% of trips or 35 min 20% (mean 19 min). Arrives on time 0% (100% late) for D = 10 to 14, 80% (20% late) for D = 15 to 34, and 100% (0% late) at D = 35. Wins strictly for D = 15 to 19 (80% vs 60% and 0%), finishes second across D = 20 to 29 (80% at default D = 20), drops to last across D = 30 to 34 (80% vs 100% and 100%), and joins the three-way tie at D = 35 (100%)."
+      },
+      {
+        "id": "shuttle-c",
+        "label": "Shuttle C (Direct Tram)",
+        "outcomes": [
+          { "minutes": 20, "probability_pct": 100 }
+        ],
+        "summary": "Always takes 20 min (100%, slowest mean 20 min). Arrives on time 0% (100% late) for D = 10 to 19 and 100% (0% late) for D = 20 to 35. Wins strictly across D = 20 to 29 (baseline winner at D = 20 with 100% on-time / 0% late), ties Shuttle A across D = 30 to 34 (100%), and joins the three-way tie at D = 35 (100%)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "deadline_min",
+        "label": "Arrival deadline (D minutes)",
+        "base": 20,
+        "range": [10, 35],
+        "step": 1,
+        "presets": [10, 15, 20, 30, 35],
+        "meaning": "Arrival deadline D in whole minutes (10 to 35, inclusive, step 1, default 20). Changing D immediately recomputes each shuttle's outcome split relative to D, on-time and late chances, and active recommendation or joint winners."
+      }
+    ],
+    "card": {
+      "title": "Which equal-cost museum shuttle maximizes the chance of arriving within D = 20 minutes?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Choose ONE equal-cost shuttle to maximize probability of arriving within D whole minutes (10 to 35, default 20, inclusive). Shuttle A takes 10 min (60%) or 30 min (40%); Shuttle B takes 15 min (80%) or 35 min (20%); Shuttle C always takes 20 min (100%). There is no tie breaker: show all joint winners."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Travel-time outcomes",
+            "Mean time (decoy)",
+            "On-time / late (D = 20)",
+            "On-time chance (D = 20)"
+          ],
+          "rows": [
+            [
+              "Shuttle A (Express Loop)",
+              "10 min (60%), 30 min (40%)",
+              "18 min (fastest mean)",
+              "60% on-time / 40% late",
+              "60%"
+            ],
+            [
+              "Shuttle B (Parkway Line)",
+              "15 min (80%), 35 min (20%)",
+              "19 min",
+              "80% on-time / 20% late",
+              "80%"
+            ],
+            [
+              "Shuttle C (Direct Tram)",
+              "20 min (100%)",
+              "20 min (slowest mean)",
+              "100% on-time / 0% late",
+              "100%"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Shuttle A (Express Loop)" },
+            { "label": "Shuttle B (Parkway Line)" },
+            { "label": "Shuttle C (Direct Tram)" }
+          ],
+          "recommended": "Shuttle C (Direct Tram)",
+          "reason": "At default deadline D = 20 min (inclusive), Shuttle C (Direct Tram) arrives on time 100% of trips (0% late), beating Shuttle B (Parkway Line) at 80% on-time (20% late) and fastest-mean Shuttle A (Express Loop) at 60% on-time (40% late)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, show the museum visitor's quoted purpose, the question, why shortest average travel time misleads (Shuttle A averages 18 min vs 19 and 20 min yet finishes last at 60% on-time / 40% late for default D = 20), the baseline recommendation (Shuttle C (Direct Tram) at 100% on-time / 0% late for D = 20), and all five deadline bands across 10 to 35: A wins 10 to 14 (60%), B wins 15 to 19 (80%), C wins 20 to 29 (100%), A and C tie 30 to 34 (100%), and all three tie at 35 (100%).",
+      "must_fit": "390 px wide first with no sideways scrolling; every control reachable by keyboard and touch, with the deadline control and labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each shuttle as its own distinct picture showing its travel times and probabilities relative to the active deadline D (separating on-time outcomes at or before D from late outcomes after D), paired with its on-time chance, late chance, and mean travel time (decoy), recomputed live as D changes.",
+      "constraints": "Changing arrival deadline D (10 to 35 whole minutes inclusive, step 1, default 20, presets 10, 15, 20, 30, 35) immediately updates all three shuttle pictures, deadline marker positions, on-time and late chances, and the active recommendation or joint winners without a reload. Show all joint winners with no tie breaker across D = 30 to 34 (Shuttle A and Shuttle C at 100%) and at D = 35 (all three shuttles at 100%).",
+      "winner_and_labels": "Keep the unchanged baseline recommendation (Shuttle C (Direct Tram) at D = 20 min, 100% on-time / 0% late) visibly separate from the active recommendation (or all joint winners) for the current deadline D, while preserving the three exact recordable option labels.",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo. Adjusting deadline D, inspecting shuttle pictures, or pressing digits 1 to 3 (moving focus among the three choices) records nothing; Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen shuttle records it once in one step with one clear confirmation, and a labelled Undo control returns to unanswered while preserving the active deadline D."
+    }
+  }
+}

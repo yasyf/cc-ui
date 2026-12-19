@@ -23,6 +23,7 @@ const EXPECTED_IDS = [
   "invented-print-cutover",
   "invented-quiet-hours",
   "invented-reader-overlap",
+  "invented-shuttle-deadline",
   "invented-stage-setup",
 ];
 
@@ -78,7 +79,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twelve invented cases with author input separate from grading keys", () => {
+  test("loads exactly the thirteen invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -3288,6 +3289,262 @@ describe("invented-reader-overlap deciding calculations", () => {
       "overlap picture",
       "three-way tie",
       "two-way",
+      "no tie breaker",
+      "baseline",
+      "active",
+      "preserving",
+      "Pick",
+      "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-shuttle-deadline deciding calculations", () => {
+  const shuttleCase = loadDecisionCase("invented-shuttle-deadline");
+  interface ShuttleOutcome {
+    minutes: number;
+    probability_pct: number;
+  }
+  interface ShuttleOption {
+    id: string;
+    label: string;
+    outcomes: ShuttleOutcome[];
+    summary: string;
+  }
+  const decision = shuttleCase.input.decision as {
+    trip: {
+      one_shuttle_only: boolean;
+      equal_cost_options: boolean;
+      inclusive_deadline: boolean;
+      tie_breaker: string | null;
+      base_deadline_min: number;
+    };
+    options: ShuttleOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const SHUTTLE_A = "Shuttle A (Express Loop)";
+  const SHUTTLE_B = "Shuttle B (Parkway Line)";
+  const SHUTTLE_C = "Shuttle C (Direct Tram)";
+
+  function evaluateShuttle(opt: ShuttleOption, deadlineMin: number) {
+    const totalPct = opt.outcomes.reduce((sum, o) => sum + o.probability_pct, 0);
+    const meanMin = opt.outcomes.reduce((sum, o) => sum + o.minutes * o.probability_pct, 0) / 100;
+    const onTimePct = opt.outcomes
+      .filter((o) => o.minutes <= deadlineMin)
+      .reduce((sum, o) => sum + o.probability_pct, 0);
+    const latePct = totalPct - onTimePct;
+    return {
+      id: opt.id,
+      label: opt.label,
+      outcomes: opt.outcomes,
+      totalPct,
+      meanMin,
+      onTimePct,
+      latePct,
+    };
+  }
+
+  function rankShuttles(deadlineMin: number, metric: "onTimePct" | "meanMin" = "onTimePct") {
+    const evaluated = decision.options.map((opt) => evaluateShuttle(opt, deadlineMin));
+    const ordered = [...evaluated].sort((a, b) =>
+      metric === "onTimePct" ? b.onTimePct - a.onTimePct : a.meanMin - b.meanMin,
+    );
+    const best = ordered[0]![metric];
+    const winners = evaluated.filter((e) => e[metric] === best).map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  test("validates schema, deadline rules, card rows, and baseline reversal vs fastest mean", () => {
+    const rawGrading = JSON.parse(readFileSync(join(shuttleCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.trip).toEqual({
+      one_shuttle_only: true,
+      equal_cost_options: true,
+      inclusive_deadline: true,
+      tie_breaker: null,
+      base_deadline_min: 20,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.outcomes.map((x) => [x.minutes, x.probability_pct]))).toEqual([
+      [
+        [10, 60],
+        [30, 40],
+      ],
+      [
+        [15, 80],
+        [35, 20],
+      ],
+      [[20, 100]],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    expect(decision.changeable_inputs.map((c) => [c.id, c.base, c.range, c.step, c.presets])).toEqual([
+      ["deadline_min", 20, [10, 35], 1, [10, 15, 20, 30, 35]],
+    ]);
+
+    const atDefault = rankShuttles(20);
+    expect(atDefault.evaluated.map((e) => e.totalPct)).toEqual([100, 100, 100]);
+    expect(atDefault.evaluated.map((e) => e.meanMin)).toEqual([18, 19, 20]);
+    expect(atDefault.evaluated.map((e) => [e.onTimePct, e.latePct])).toEqual([
+      [60, 40],
+      [80, 20],
+      [100, 0],
+    ]);
+    expect(atDefault.winners).toEqual([SHUTTLE_C]);
+    expect(atDefault.ordered.map((e) => e.label)).toEqual([SHUTTLE_C, SHUTTLE_B, SHUTTLE_A]);
+
+    const meanDecoy = rankShuttles(20, "meanMin");
+    expect(meanDecoy.winners).toEqual([SHUTTLE_A]);
+    expect(meanDecoy.ordered.map((e) => e.label)).toEqual([SHUTTLE_A, SHUTTLE_B, SHUTTLE_C]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, outcomesText, meanText, splitText, onTimeText] = tableBlock.rows[i]!;
+        const ev = atDefault.evaluated[i]!;
+        const expectedMean =
+          i === 0 ? `${ev.meanMin} min (fastest mean)` : i === 2 ? `${ev.meanMin} min (slowest mean)` : `${ev.meanMin} min`;
+        expect(optLabel).toBe(ev.label);
+        expect(outcomesText).toBe(ev.outcomes.map((o) => `${o.minutes} min (${o.probability_pct}%)`).join(", "));
+        expect(meanText).toBe(expectedMean);
+        expect(splitText).toBe(`${ev.onTimePct}% on-time / ${ev.latePct}% late`);
+        expect(onTimeText).toBe(`${ev.onTimePct}%`);
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(shuttleCase.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(shuttleCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe(SHUTTLE_C);
+      expect(atDefault.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("independently verifies all 26 deadlines against the five expected bands and fastest-mean decoy", () => {
+    const counts: Record<string, number> = {
+      [SHUTTLE_A]: 0,
+      [SHUTTLE_B]: 0,
+      [SHUTTLE_C]: 0,
+      [`${SHUTTLE_A}|${SHUTTLE_C}`]: 0,
+      [`${SHUTTLE_A}|${SHUTTLE_B}|${SHUTTLE_C}`]: 0,
+    };
+    const switchDeadlines: number[] = [];
+    let prevKey = "";
+    let totalDeadlines = 0;
+    let meanMatches = 0;
+    let meanStrictlyWrong = 0;
+    let meanIncompleteTies = 0;
+    let shuttleAStrictlyLast = 0;
+
+    for (let d = 10; d <= 35; d++) {
+      totalDeadlines++;
+      const res = rankShuttles(d);
+      const decoy = rankShuttles(d, "meanMin");
+
+      for (const ev of res.evaluated) {
+        expect(ev.totalPct).toBe(100);
+        expect(ev.onTimePct).toBeGreaterThanOrEqual(0);
+        expect(ev.onTimePct).toBeLessThanOrEqual(100);
+        expect(ev.onTimePct + ev.latePct).toBe(100);
+      }
+
+      const expected =
+        d <= 14
+          ? { probs: [60, 0, 0], winners: [SHUTTLE_A] }
+          : d <= 19
+            ? { probs: [60, 80, 0], winners: [SHUTTLE_B] }
+            : d <= 29
+              ? { probs: [60, 80, 100], winners: [SHUTTLE_C] }
+              : d <= 34
+                ? { probs: [100, 80, 100], winners: [SHUTTLE_A, SHUTTLE_C] }
+                : { probs: [100, 100, 100], winners: [SHUTTLE_A, SHUTTLE_B, SHUTTLE_C] };
+
+      expect(res.evaluated.map((e) => e.onTimePct)).toEqual(expected.probs);
+      expect(res.evaluated.map((e) => e.latePct)).toEqual(expected.probs.map((p) => 100 - p));
+      expect(res.winners).toEqual(expected.winners);
+
+      const winnerKey = res.winners.join("|");
+      if (prevKey && winnerKey !== prevKey) switchDeadlines.push(d);
+      prevKey = winnerKey;
+      counts[winnerKey] = (counts[winnerKey] ?? 0) + 1;
+
+      const [evA, evB, evC] = res.evaluated;
+      if (evA!.onTimePct < evB!.onTimePct && evA!.onTimePct < evC!.onTimePct) {
+        shuttleAStrictlyLast++;
+      }
+
+      expect(decoy.winners).toEqual([SHUTTLE_A]);
+      expect(decoy.ordered.map((e) => e.label)).toEqual([SHUTTLE_A, SHUTTLE_B, SHUTTLE_C]);
+      if (winnerKey === SHUTTLE_A) {
+        meanMatches++;
+      } else if (res.winners.includes(SHUTTLE_A)) {
+        meanIncompleteTies++;
+      } else {
+        meanStrictlyWrong++;
+      }
+    }
+
+    expect(totalDeadlines).toBe(26);
+    expect(switchDeadlines).toEqual([15, 20, 30, 35]);
+    expect(counts).toEqual({
+      [SHUTTLE_A]: 5,
+      [SHUTTLE_B]: 5,
+      [SHUTTLE_C]: 10,
+      [`${SHUTTLE_A}|${SHUTTLE_C}`]: 5,
+      [`${SHUTTLE_A}|${SHUTTLE_B}|${SHUTTLE_C}`]: 1,
+    });
+    expect(meanMatches).toBe(5);
+    expect(meanStrictlyWrong).toBe(15);
+    expect(meanIncompleteTies).toBe(6);
+    expect(meanStrictlyWrong + meanIncompleteTies).toBe(21);
+    expect(shuttleAStrictlyLast).toBe(10);
+
+    const allTasksText = shuttleCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = shuttleCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+    for (const token of [
+      "18 min",
+      "19",
+      "20",
+      "60%",
+      "80%",
+      "100%",
+      "on-time",
+      "late",
+      "picture",
+      "joint winners",
       "no tie breaker",
       "baseline",
       "active",
