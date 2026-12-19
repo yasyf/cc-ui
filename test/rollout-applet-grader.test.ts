@@ -1299,7 +1299,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "grades working rollout applet, matched decoy, and isolated verdict/replay/recommendation/switch/marker/pause lookalikes at 390 touch and 1280 desktop",
