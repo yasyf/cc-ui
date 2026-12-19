@@ -500,7 +500,7 @@ document.documentElement.dataset.ready = "1";
                 role: active?.getAttribute("role") ?? null,
                 choiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
                 choiceLabel:
-                  active instanceof HTMLElement
+                  active instanceof HTMLElement && active.getAttribute("role") === "option"
                     ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
                     : null,
                 ariaSelected: active?.getAttribute("aria-selected") ?? null,
@@ -1048,7 +1048,7 @@ document.documentElement.dataset.ready = "1";
                         role: active?.getAttribute("role") ?? null,
                         choiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
                         choiceLabel:
-                          active instanceof HTMLElement
+                          active instanceof HTMLElement && active.getAttribute("role") === "option"
                             ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
                             : null,
                       },
