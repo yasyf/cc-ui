@@ -551,6 +551,7 @@ function resolveCopy(overrides) {
 
 const mountedRoots = new WeakSet();
 const eventOrigins = new WeakMap();
+const shortcutTargetRoots = new WeakMap();
 const OUTSIDE_INTERACTIVE_SELECTOR = "button, a, summary, [role='tab'], [role='menuitem'], [role='option']";
 
 function isEditableTarget(el) {
@@ -1210,6 +1211,10 @@ export function mountAnswerPick(host, options = {}) {
     const origin = eventOrigins.get(ev) || null;
     const owningRoot = (origin && origin.root) || findOwningPickerRoot(ev, path);
     if (owningRoot && owningRoot !== root) return;
+    if (!owningRoot) {
+      const targetRoots = shortcutTargetRoots.get(shortcutTarget);
+      if (targetRoots && targetRoots.size > 1) return;
+    }
     const localTarget = origin && origin.root === root ? origin.target : resolveLocalTarget(ev, path);
     const inOwnRoot = Boolean(localTarget);
     if (!inOwnRoot) {
@@ -1355,7 +1360,18 @@ export function mountAnswerPick(host, options = {}) {
   root.addEventListener("click", handleClick);
   root.addEventListener("keydown", handleRootKeydown);
   filterInput.addEventListener("input", handleFilterInput);
-  if (shortcutTarget && typeof shortcutTarget.addEventListener === "function") {
+  const hasShortcutTarget = Boolean(
+    shortcutTarget &&
+      (typeof shortcutTarget === "object" || typeof shortcutTarget === "function") &&
+      typeof shortcutTarget.addEventListener === "function",
+  );
+  if (hasShortcutTarget) {
+    let targetRoots = shortcutTargetRoots.get(shortcutTarget);
+    if (!targetRoots) {
+      targetRoots = new Set();
+      shortcutTargetRoots.set(shortcutTarget, targetRoots);
+    }
+    targetRoots.add(root);
     shortcutTarget.addEventListener("keydown", handleShortcutKeydownCapture, true);
     shortcutTarget.addEventListener("keydown", handleKeydown);
   }
@@ -1420,9 +1436,16 @@ export function mountAnswerPick(host, options = {}) {
       root.removeEventListener("click", handleClick);
       root.removeEventListener("keydown", handleRootKeydown);
       filterInput.removeEventListener("input", handleFilterInput);
-      if (shortcutTarget && typeof shortcutTarget.removeEventListener === "function") {
-        shortcutTarget.removeEventListener("keydown", handleShortcutKeydownCapture, true);
-        shortcutTarget.removeEventListener("keydown", handleKeydown);
+      if (hasShortcutTarget) {
+        const targetRoots = shortcutTargetRoots.get(shortcutTarget);
+        if (targetRoots) {
+          targetRoots.delete(root);
+          if (targetRoots.size === 0) shortcutTargetRoots.delete(shortcutTarget);
+        }
+        if (typeof shortcutTarget.removeEventListener === "function") {
+          shortcutTarget.removeEventListener("keydown", handleShortcutKeydownCapture, true);
+          shortcutTarget.removeEventListener("keydown", handleKeydown);
+        }
       }
       root.remove();
     },
