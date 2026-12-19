@@ -647,7 +647,7 @@ pickHost.addEventListener(
 function renderSignUps() {
   const parsed = Number(signUpsInput.value);
   if (!Number.isInteger(parsed) || parsed < cfg.minSignUps || parsed > cfg.maxSignUps) return;
-  if (cfg.decoy && signUpsInitialized) return;
+  if (signUpsInitialized && (cfg.decoy || parsed === activeSignUps)) return;
   signUpsInitialized = true;
   activeSignUps = parsed;
 
