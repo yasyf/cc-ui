@@ -299,20 +299,7 @@ function evalPlan(opt, lightsBase) {
   const sceneryMin = cfg.sceneryBase - opt.scenery_cut_min;
   const lightsMin = lightsBase - opt.lights_cut_min;
   const workSumMin = sceneryMin + lightsMin + cfg.rehearsalMin;
-  if (cfg.sumParallelWork) {
-    return {
-      opt,
-      sceneryMin,
-      lightsMin,
-      joinMin: sceneryMin + lightsMin,
-      finishMin: workSumMin,
-      waitingMin: 0,
-      bottleneck: "summed",
-      waitingTrack: "none",
-      workSumMin,
-    };
-  }
-  const joinMin = Math.max(sceneryMin, lightsMin);
+  const joinMin = cfg.sumParallelWork ? sceneryMin + lightsMin : Math.max(sceneryMin, lightsMin);
   const finishMin = joinMin + cfg.rehearsalMin;
   const waitingMin = Math.abs(sceneryMin - lightsMin);
   const bottleneck = sceneryMin > lightsMin ? "scenery" : lightsMin > sceneryMin ? "lights" : "both";
@@ -343,48 +330,41 @@ function buildTimelineSvg(ev, winnerLabels) {
   const bgFill = isWinner ? "#f0fdf4" : "#f8fafc";
   const plotX = 70;
   const plotW = 246;
-  const scaleMax = cfg.sumParallelWork ? 50 : 35;
+  const scaleMax = 50;
   const toW = (m) => Number(((m * plotW) / scaleMax).toFixed(1));
 
   const sceneryW = toW(ev.sceneryMin);
   const lightsW = toW(ev.lightsMin);
   const rehearsalW = toW(cfg.rehearsalMin);
 
-  const sceneryFill = !cfg.sumParallelWork && (ev.bottleneck === "scenery" || ev.bottleneck === "both") ? "#b91c1c" : "#2563eb";
-  const lightsFill = !cfg.sumParallelWork && (ev.bottleneck === "lights" || ev.bottleneck === "both") ? "#b91c1c" : "#0284c7";
+  const sceneryFill = ev.bottleneck === "scenery" || ev.bottleneck === "both" ? "#b91c1c" : "#2563eb";
+  const lightsFill = ev.bottleneck === "lights" || ev.bottleneck === "both" ? "#b91c1c" : "#0284c7";
 
-  const lightsX = cfg.sumParallelWork ? Number((plotX + sceneryW).toFixed(1)) : plotX;
-  const joinX = cfg.sumParallelWork
-    ? Number((plotX + sceneryW + lightsW).toFixed(1))
-    : Number((plotX + Math.max(sceneryW, lightsW)).toFixed(1));
-  const waitW = cfg.sumParallelWork ? 0 : Number(Math.abs(sceneryW - lightsW).toFixed(1));
+  const joinX = Number((plotX + toW(ev.joinMin)).toFixed(1));
+  const waitW = Number(Math.abs(sceneryW - lightsW).toFixed(1));
 
   const sceneryWaitRect =
-    !cfg.sumParallelWork && ev.waitingTrack === "scenery" && waitW > 0
+    ev.waitingTrack === "scenery" && waitW > 0
       ? '<rect x="' + Number((plotX + sceneryW).toFixed(1)) + '" y="46" width="' + waitW + '" height="14" rx="2" fill="#fef3c7" stroke="#d97706" stroke-width="1" stroke-dasharray="3 2" />'
       : "";
   const lightsWaitRect =
-    !cfg.sumParallelWork && ev.waitingTrack === "lights" && waitW > 0
+    ev.waitingTrack === "lights" && waitW > 0
       ? '<rect x="' + Number((plotX + lightsW).toFixed(1)) + '" y="68" width="' + waitW + '" height="14" rx="2" fill="#fef3c7" stroke="#d97706" stroke-width="1" stroke-dasharray="3 2" />'
       : "";
 
-  const bottleneckLabel = cfg.sumParallelWork
-    ? "Summed tracks"
-    : ev.bottleneck === "both"
+  const bottleneckLabel =
+    ev.bottleneck === "both"
       ? "Both critical"
       : ev.bottleneck === "scenery"
         ? "Bottleneck: Scenery"
         : "Bottleneck: Lights";
-  const waitLabel = cfg.sumParallelWork
-    ? "No wait modeled"
-    : ev.waitingMin === 0
+  const waitLabel =
+    ev.waitingMin === 0
       ? "No wait (0m)"
       : ev.waitingTrack === "scenery"
         ? "Scenery waits " + ev.waitingMin + "m"
         : "Lights waits " + ev.waitingMin + "m";
-  const footerLeft = cfg.sumParallelWork
-    ? "Summed 0–50m · serial total"
-    : "Parallel 0–35m · join at " + ev.joinMin + "m";
+  const footerLeft = "Parallel 0–" + scaleMax + "m · join at " + ev.joinMin + "m";
   const statusTag = isTie ? "Tied winner" : isWinner ? "Winner" : "Behind best";
   const statusColor = isWinner ? "#15803d" : "#475569";
 
@@ -409,7 +389,7 @@ function buildTimelineSvg(ev, winnerLabels) {
     '<rect x="' + plotX + '" y="46" width="' + sceneryW + '" height="14" rx="2" fill="' + sceneryFill + '" />' +
     sceneryWaitRect +
     '<text x="10" y="79" text-anchor="start" font-size="10.5" fill="#1e293b">Lights</text>' +
-    '<rect x="' + lightsX + '" y="68" width="' + lightsW + '" height="14" rx="2" fill="' + lightsFill + '" />' +
+    '<rect x="' + plotX + '" y="68" width="' + lightsW + '" height="14" rx="2" fill="' + lightsFill + '" />' +
     lightsWaitRect +
     '<text x="10" y="101" text-anchor="start" font-size="10.5" fill="#1e293b">Rehearsal</text>' +
     '<rect x="' + joinX + '" y="90" width="' + rehearsalW + '" height="14" rx="2" fill="#7c3aed" />' +
@@ -430,30 +410,12 @@ function buildTimelineSvg(ev, winnerLabels) {
 }
 
 function formatTableBottleneck(ev) {
-  if (cfg.sumParallelWork) return "Summed (no wait)";
   if (ev.bottleneck === "both") return "Both critical (0m wait)";
   const cap = ev.bottleneck === "scenery" ? "Scenery" : "Lights";
   return cap + " (" + ev.waitingTrack + " waits " + ev.waitingMin + "m)";
 }
 
 function formatConsequence(ev) {
-  if (cfg.sumParallelWork) {
-    return (
-      "Scenery " +
-      ev.sceneryMin +
-      " min, Lights " +
-      ev.lightsMin +
-      " min — Summed tracks, no wait modeled; rehearsal " +
-      ev.joinMin +
-      "–" +
-      ev.finishMin +
-      " min, summed finish " +
-      ev.finishMin +
-      " min (work sum " +
-      ev.workSumMin +
-      " min)."
-    );
-  }
   const bw =
     ev.bottleneck === "both"
       ? "Both critical, 0 min wait"
