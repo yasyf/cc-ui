@@ -792,6 +792,13 @@ export function mountAnswerPick(host, options = {}) {
 
   function renderBody(visible, focused, { focusOption } = {}) {
     const chooserOpen = showList && isChooserOpen(state);
+    const rootNode = root.getRootNode ? root.getRootNode() : document;
+    const activeEl = rootNode && "activeElement" in rootNode ? rootNode.activeElement : document.activeElement;
+    const activeOpt =
+      activeEl instanceof Element && bodySlot.contains(activeEl)
+        ? activeEl.closest("[data-ap-choice-id]")
+        : null;
+    const hadOptionFocus = Boolean(activeOpt && bodySlot.contains(activeOpt));
     bodySlot.replaceChildren();
     bodySlot.hidden = !chooserOpen;
     if (!chooserOpen) return;
@@ -961,11 +968,11 @@ export function mountAnswerPick(host, options = {}) {
 
     bodySlot.append(container);
 
-    if (focusOption && focused) {
+    if ((focusOption || hadOptionFocus) && focused) {
       const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(focused.id)}"]`);
       if (el instanceof HTMLElement) {
-        el.focus({ preventScroll: false });
-        if (typeof el.scrollIntoView === "function") {
+        el.focus({ preventScroll: !focusOption });
+        if (focusOption && typeof el.scrollIntoView === "function") {
           el.scrollIntoView({ block: "nearest" });
         }
       }

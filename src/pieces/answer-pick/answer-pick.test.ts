@@ -395,6 +395,83 @@ describe("answer-pick gallery and browser regression", () => {
   );
 
   test(
+    "eleven-option digit, Enter, and Escape sequences preserve DOM focus on the focused option at 390 and 1280 without refocusing",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const server = startRepoFileServer(repoRoot);
+
+      try {
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+
+          try {
+            await page.goto(`${server.baseUrl}/src/pieces/answer-pick/index.html`, { waitUntil: "load" });
+            await page.waitForFunction(() => document.documentElement.dataset.galleryState === "ready");
+
+            const readFocus = () =>
+              page.evaluate(() => {
+                const active = document.activeElement;
+                return {
+                  isBody: active === document.body,
+                  role: active?.getAttribute("role") ?? null,
+                  choiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
+                  ariaSelected: active?.getAttribute("aria-selected") ?? null,
+                  commitTarget: document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetId ?? null,
+                  noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
+                };
+              });
+
+            await page.click('[data-ap-choice-id="proxy-cache"]');
+            expect(await readFocus()).toEqual({
+              isBody: false,
+              role: "option",
+              choiceId: "proxy-cache",
+              ariaSelected: "true",
+              commitTarget: "proxy-cache",
+              noticeCount: 0,
+            });
+
+            for (const seq of [
+              ["1", "0", "Enter", "Escape"],
+              ["1", "1", "Enter", "Escape"],
+            ]) {
+              for (const key of seq) {
+                await page.keyboard.press(key);
+                expect(await readFocus()).toEqual({
+                  isBody: false,
+                  role: "option",
+                  choiceId: "proxy-cache",
+                  ariaSelected: "true",
+                  commitTarget: "proxy-cache",
+                  noticeCount: key === "Escape" ? 0 : 1,
+                });
+                expect(await page.textContent("[data-telemetry-count]")).toBe("0");
+                expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+              }
+            }
+
+            expect(errors).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        }
+      } finally {
+        server.stop();
+      }
+    },
+    30_000,
+  );
+
+  test(
     "gallery renders all three decisions cleanly without overflow at 390x844, 1024x768, and 1440x900 with key and touch interactions",
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
