@@ -4072,6 +4072,256 @@ document.documentElement.dataset.ready = "1";
   );
 
   test(
+    "digit 3 in focused outside empty contenteditable, plaintext-only, role=textbox, and true contenteditable editors keeps outside focus without picker action at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [aFirst] = PICKER_A_CHOICES;
+      const choicesJson = JSON.stringify(PICKER_A_CHOICES).replace(/</g, "\\u003c");
+
+      type Mode = "empty-contenteditable" | "plaintext-only" | "role-textbox" | "true-contenteditable-control";
+      type ModeSpec = { mode: Mode; id: string; role: string | null; contenteditableAttr: string | null; isContentEditable: boolean; tabindexAttr: string | null };
+      type FocusOwner = Mode | "picker-option" | "body" | "other";
+      type ChoiceEvent = { id: string; label: string };
+      type KeyTarget = { key: string; targetTag: string | null; targetId: string | null; targetRole: string | null; targetContenteditable: string | null; targetIsContentEditable: boolean; activeTag: string | null; activeId: string | null; activeChoiceId: string | null };
+      type FocusSnap = { owner: FocusOwner; tagName: string | null; id: string | null; role: string | null; contenteditableAttr: string | null; isContentEditable: boolean; tabindexAttr: string | null; isBody: boolean; inPicker: boolean; choiceId: string | null; choiceLabel: string | null; ariaSelected: string | null };
+      type PickerSnap = { stateFocusedId: string | null; selectedOptionIds: string[]; commitTargetId: string | null; commitTargetLabel: string | null; focusEvents: ChoiceEvent[]; undoEvents: ChoiceEvent[]; changeEvents: ChoiceEvent[]; picks: ChoiceEvent[]; pickEvents: ChoiceEvent[]; status: string; recordedId: string | null; noticeCount: number };
+      type PageSnap = { originalTargets: KeyTarget[]; activeFocus: FocusSnap; editorText: string; picker: PickerSnap };
+      type Row = { width: number; mode: Mode; originalTargets: KeyTarget[]; beforeFocus: FocusSnap; afterFocus: FocusSnap; beforeEditorText: string; afterEditorText: string; beforePicker: PickerSnap; afterPicker: PickerSnap; errors: string[] };
+
+      const html = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px;display:grid;gap:12px}#outside-editors{display:grid;gap:8px}.outside-editor{min-height:28px;padding:4px 8px;border:1px solid #999;font:14px/1.4 sans-serif}</style>
+</head><body>
+<div id="outside-editors">
+  <div id="outside-empty-ce" class="outside-editor" contenteditable="" aria-label="Empty contenteditable editor"></div>
+  <div id="outside-plaintext-ce" class="outside-editor" contenteditable="plaintext-only" aria-label="Plaintext-only editor"></div>
+  <div id="outside-role-textbox" class="outside-editor" role="textbox" tabindex="0" aria-label="Role-only textbox"></div>
+  <div id="outside-true-ce" class="outside-editor" contenteditable="true" aria-label="True contenteditable control"></div>
+</div>
+<main id="host"></main>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const keyEvents = [];
+const focusEvents = [];
+const undoEvents = [];
+const changeEvents = [];
+const picks = [];
+const pickEvents = [];
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "3") return;
+  const target = ev.target instanceof Element ? ev.target : null;
+  const active = document.activeElement instanceof Element ? document.activeElement : null;
+  keyEvents.push({
+    key: ev.key,
+    targetTag: target ? target.tagName : null,
+    targetId: target ? target.id || null : null,
+    targetRole: target ? target.getAttribute("role") : null,
+    targetContenteditable: target ? target.getAttribute("contenteditable") : null,
+    targetIsContentEditable: target instanceof HTMLElement ? target.isContentEditable : false,
+    activeTag: active ? active.tagName : null,
+    activeId: active ? active.id || null : null,
+    activeChoiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
+  });
+}, true);
+host.addEventListener("cc-pick", (ev) => { pickEvents.push({ id: ev.detail.id, label: ev.detail.label }); });
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  focusedId: ${JSON.stringify(aFirst.id)},
+  digitFocus: true,
+  shortcutTarget: document,
+  onFocus(choice) { focusEvents.push({ id: choice.id, label: choice.label }); },
+  onUndo(rec) { undoEvents.push({ id: rec.id, label: rec.label }); },
+  onChange(rec) { changeEvents.push({ id: rec.id, label: rec.label }); },
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apOutsideEditor = { keyEvents, focusEvents, undoEvents, changeEvents, picks, pickEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, { "/__test-outside-editor": html });
+      const modeSpecs: Record<Mode, ModeSpec> = {
+        "empty-contenteditable": { mode: "empty-contenteditable", id: "outside-empty-ce", role: null, contenteditableAttr: "", isContentEditable: true, tabindexAttr: null },
+        "plaintext-only": { mode: "plaintext-only", id: "outside-plaintext-ce", role: null, contenteditableAttr: "plaintext-only", isContentEditable: true, tabindexAttr: null },
+        "role-textbox": { mode: "role-textbox", id: "outside-role-textbox", role: "textbox", contenteditableAttr: null, isContentEditable: false, tabindexAttr: "0" },
+        "true-contenteditable-control": { mode: "true-contenteditable-control", id: "outside-true-ce", role: null, contenteditableAttr: "true", isContentEditable: true, tabindexAttr: null },
+      };
+      const modes: readonly ModeSpec[] = [
+        modeSpecs["empty-contenteditable"],
+        modeSpecs["plaintext-only"],
+        modeSpecs["role-textbox"],
+        modeSpecs["true-contenteditable-control"],
+      ];
+      const untouchedPicker: PickerSnap = {
+        stateFocusedId: aFirst.id,
+        selectedOptionIds: [aFirst.id],
+        commitTargetId: aFirst.id,
+        commitTargetLabel: aFirst.label,
+        focusEvents: [],
+        undoEvents: [],
+        changeEvents: [],
+        picks: [],
+        pickEvents: [],
+        status: "idle",
+        recordedId: null,
+        noticeCount: 0,
+      };
+      const expectedFocus = (spec: ModeSpec): FocusSnap => ({
+        owner: spec.mode,
+        tagName: "DIV",
+        id: spec.id,
+        role: spec.role,
+        contenteditableAttr: spec.contenteditableAttr,
+        isContentEditable: spec.isContentEditable,
+        tabindexAttr: spec.tabindexAttr,
+        isBody: false,
+        inPicker: false,
+        choiceId: null,
+        choiceLabel: null,
+        ariaSelected: null,
+      });
+      const expectedTarget = (spec: ModeSpec): KeyTarget => ({
+        key: "3",
+        targetTag: "DIV",
+        targetId: spec.id,
+        targetRole: spec.role,
+        targetContenteditable: spec.contenteditableAttr,
+        targetIsContentEditable: spec.isContentEditable,
+        activeTag: "DIV",
+        activeId: spec.id,
+        activeChoiceId: null,
+      });
+
+      try {
+        const rows: Row[] = [];
+        for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            const readSnapshot = (p: Awaited<ReturnType<typeof context.newPage>>, editorId: string): Promise<PageSnap> =>
+              p.evaluate((id: string) => {
+                const fix = (window as unknown as {
+                  __apOutsideEditor: {
+                    keyEvents: KeyTarget[]; focusEvents: ChoiceEvent[]; undoEvents: ChoiceEvent[]; changeEvents: ChoiceEvent[]; picks: ChoiceEvent[]; pickEvents: ChoiceEvent[];
+                    handle: { getState: () => { focusedId: string | null; recordState: { status: string; id?: string; label?: string } } };
+                  };
+                }).__apOutsideEditor;
+                const host = document.getElementById("host");
+                const pickerRoot = host?.querySelector<HTMLElement>('[data-cc-answer-pick="1"]') ?? null;
+                const editor = document.getElementById(id);
+                const emptyCe = document.getElementById("outside-empty-ce");
+                const plaintextCe = document.getElementById("outside-plaintext-ce");
+                const roleTb = document.getElementById("outside-role-textbox");
+                const trueCe = document.getElementById("outside-true-ce");
+                const active = document.activeElement;
+                const inPicker = Boolean(active instanceof Node && pickerRoot && pickerRoot.contains(active));
+                const activeOption = inPicker && active instanceof HTMLElement && active.getAttribute("role") === "option" ? active : null;
+                const owner: FocusOwner =
+                  active === emptyCe ? "empty-contenteditable" : active === plaintextCe ? "plaintext-only" : active === roleTb ? "role-textbox" : active === trueCe ? "true-contenteditable-control" : activeOption ? "picker-option" : active === document.body ? "body" : "other";
+                const st = fix.handle.getState();
+                const commitEl = host?.querySelector<HTMLElement>("[data-ap-commit]") ?? null;
+                return {
+                  originalTargets: fix.keyEvents.slice(),
+                  activeFocus: {
+                    owner,
+                    tagName: active instanceof Element ? active.tagName : null,
+                    id: active instanceof Element ? active.id || null : null,
+                    role: active?.getAttribute("role") ?? null,
+                    contenteditableAttr: active?.getAttribute("contenteditable") ?? null,
+                    isContentEditable: active instanceof HTMLElement ? active.isContentEditable : false,
+                    tabindexAttr: active?.getAttribute("tabindex") ?? null,
+                    isBody: active === document.body,
+                    inPicker,
+                    choiceId: activeOption ? (activeOption.dataset.apChoiceId ?? null) : null,
+                    choiceLabel: activeOption ? (activeOption.querySelector(".cc-ap-opt-label")?.textContent ?? activeOption.dataset.apChoiceLabel ?? null) : null,
+                    ariaSelected: activeOption ? (activeOption.getAttribute("aria-selected") ?? null) : null,
+                  },
+                  editorText: editor?.textContent ?? "",
+                  picker: {
+                    stateFocusedId: st.focusedId,
+                    selectedOptionIds: Array.from(host ? host.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]') : [], (el) => el.dataset.apChoiceId ?? ""),
+                    commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                    commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                    focusEvents: fix.focusEvents.slice(),
+                    undoEvents: fix.undoEvents.slice(),
+                    changeEvents: fix.changeEvents.slice(),
+                    picks: fix.picks.slice(),
+                    pickEvents: fix.pickEvents.slice(),
+                    status: st.recordState.status,
+                    recordedId: st.recordState.id ?? null,
+                    noticeCount: host ? host.querySelectorAll("[data-ap-digit-notice]").length : 0,
+                  },
+                };
+              }, editorId);
+
+            for (const item of modes) {
+              const p = await context.newPage();
+              const errors: string[] = [];
+              p.on("pageerror", (err) => errors.push(err.message));
+              p.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+              try {
+                await p.goto(`${server.baseUrl}/__test-outside-editor`, { waitUntil: "load" });
+                await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                await p.click(`#${item.id}`);
+                const before = await readSnapshot(p, item.id);
+                await p.keyboard.press("3");
+                const after = await readSnapshot(p, item.id);
+                rows.push({
+                  width: vp.width,
+                  mode: item.mode,
+                  originalTargets: after.originalTargets,
+                  beforeFocus: before.activeFocus,
+                  afterFocus: after.activeFocus,
+                  beforeEditorText: before.editorText,
+                  afterEditorText: after.editorText,
+                  beforePicker: before.picker,
+                  afterPicker: after.picker,
+                  errors,
+                });
+              } finally {
+                await p.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of rows) {
+          console.log("[answer-pick outside-editor]", JSON.stringify(row));
+        }
+
+        expect(rows.length).toBe(8);
+        expect(rows).toEqual(
+          rows.map((r) => {
+            const spec = modeSpecs[r.mode];
+            const focus = expectedFocus(spec);
+            return {
+              width: r.width,
+              mode: r.mode,
+              originalTargets: [expectedTarget(spec)],
+              beforeFocus: focus,
+              afterFocus: focus,
+              beforeEditorText: "",
+              afterEditorText: spec.isContentEditable ? "3" : "",
+              beforePicker: untouchedPicker,
+              afterPicker: untouchedPicker,
+              errors: [],
+            };
+          }),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
+  test(
     "ArrowDown, Home, End, and slash on a focused inner div inside an outside open-shadow role=tab host are not cancelled and leave a document-bound picker untouched at 390 and 1280",
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
