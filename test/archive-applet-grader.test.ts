@@ -20,6 +20,10 @@ import {
 } from "./archive-applet-grader.ts";
 
 type AppletVariant = "working" | "decoy";
+type ArchiveFaultVariant =
+  | "stale-cold-eu-picture"
+  | "missing-crossing-explanation"
+  | "missing-host-digit-notice";
 
 interface ArchiveAuthorTier {
   n: number;
@@ -141,7 +145,10 @@ function formatWaitWords(seconds: number): string {
   return `${Math.round(seconds / 3600)} hours`;
 }
 
-function buildArchiveAppletHtml(decision: ArchiveAuthorDecision, variant: AppletVariant): string {
+function buildArchiveAppletHtml(
+  decision: ArchiveAuthorDecision,
+  variant: AppletVariant | ArchiveFaultVariant,
+): string {
   const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
   const restoredInput = decision.changeable_inputs.find((c) => c.id === "restored_gb_per_month");
   const purgedInput = decision.changeable_inputs.find((c) => c.id === "purged_gb_per_month");
@@ -256,8 +263,15 @@ function buildArchiveAppletHtml(decision: ArchiveAuthorDecision, variant: Applet
     )
     .join("\n");
 
+  const fault: ArchiveFaultVariant | null = variant === "working" || variant === "decoy" ? null : variant;
+  const crossingExplanationHtml =
+    fault === "missing-crossing-explanation"
+      ? ""
+      : `\n      <li><strong>Moving break-even crossing:</strong> ${escapeHtml(recEval.tier.label)} and ${escapeHtml(flatFitting.tier.label)} cross at ${baseCrossingGb.toLocaleString("en-US")} GB restored a month at ${basePurged.toLocaleString("en-US")} GB purged (${formatUsd(flatFitting.cost.totalCents)} tie). The crossing moves with purges because ${escapeHtml(recEval.tier.label)} pays $${coldPurgeRatePerGb}/GB purged while ${escapeHtml(flatFitting.tier.label)} stays fixed at ${formatUsd(flatFitting.cost.totalCents)}.</li>`;
+
   const cfgJson = JSON.stringify({
     decoy: variant === "decoy",
+    ...(fault ? { fault } : {}),
     storedGb,
     baseRestored,
     basePurged,
@@ -335,8 +349,7 @@ function buildArchiveAppletHtml(decision: ArchiveAuthorDecision, variant: Applet
     <h2>Why the prices land this way</h2>
     <ul class="explain-list">
       <li><strong>Cheapest overall is not allowed:</strong> ${escapeHtml(overallCheapest.tier.label)} is ${formatUsd(overallCheapest.cost.totalCents)} a month (${formatUsd(overallCheapest.cost.storageCents)} storage + ${formatUsd(overallCheapest.cost.restoreCents)} restores + ${formatUsd(overallCheapest.cost.purgeCents)} early-delete), but fails two limits: ${escapeHtml(overallCheapest.failedLimits.join(" and "))}; allowing US alone does not rescue it.</li>
-      <li><strong>Lower storage rate still costs more at base purges:</strong> ${escapeHtml(lowerRateFitting.tier.label)} charges $${lowerRateFitting.tier.storage_usd_per_gb_month}/GB storage (below ${escapeHtml(recEval.tier.label)}'s $${recEval.tier.storage_usd_per_gb_month}/GB), yet totals ${formatUsd(lowerRateFitting.cost.totalCents)} a month (${formatUsd(lowerRateFitting.cost.storageCents)} storage + ${formatUsd(lowerRateFitting.cost.restoreCents)} restores + ${formatUsd(lowerRateFitting.cost.purgeCents)} early-delete for ${oneYearShortfall} shortfall days) — ${formatUsd(lowerRateFitting.cost.totalCents - recEval.cost.totalCents)} more than ${escapeHtml(recEval.tier.label)} at ${basePurged.toLocaleString("en-US")} GB purged.</li>
-      <li><strong>Moving break-even crossing:</strong> ${escapeHtml(recEval.tier.label)} and ${escapeHtml(flatFitting.tier.label)} cross at ${baseCrossingGb.toLocaleString("en-US")} GB restored a month at ${basePurged.toLocaleString("en-US")} GB purged (${formatUsd(flatFitting.cost.totalCents)} tie). The crossing moves with purges because ${escapeHtml(recEval.tier.label)} pays $${coldPurgeRatePerGb}/GB purged while ${escapeHtml(flatFitting.tier.label)} stays fixed at ${formatUsd(flatFitting.cost.totalCents)}.</li>
+      <li><strong>Lower storage rate still costs more at base purges:</strong> ${escapeHtml(lowerRateFitting.tier.label)} charges $${lowerRateFitting.tier.storage_usd_per_gb_month}/GB storage (below ${escapeHtml(recEval.tier.label)}'s $${recEval.tier.storage_usd_per_gb_month}/GB), yet totals ${formatUsd(lowerRateFitting.cost.totalCents)} a month (${formatUsd(lowerRateFitting.cost.storageCents)} storage + ${formatUsd(lowerRateFitting.cost.restoreCents)} restores + ${formatUsd(lowerRateFitting.cost.purgeCents)} early-delete for ${oneYearShortfall} shortfall days) — ${formatUsd(lowerRateFitting.cost.totalCents - recEval.cost.totalCents)} more than ${escapeHtml(recEval.tier.label)} at ${basePurged.toLocaleString("en-US")} GB purged.</li>${crossingExplanationHtml}
       <li><strong>Base fitting order (cheapest first):</strong> ${escapeHtml(fittingOrderSummary)}.</li>
     </ul>
   </section>
@@ -683,7 +696,7 @@ function renderPricing() {
       crossGb.toLocaleString("en-US") +
       " GB restored/month (" +
       fmtUsd(Math.round(flatFixed * 100)) +
-      " tie; moves with purges).";
+      (cfg.fault === "missing-crossing-explanation" ? " tie)." : " tie; moves with purges).");
   }
 
   tiersTbody.replaceChildren();
@@ -710,7 +723,7 @@ function renderPricing() {
     tiersTbody.append(tr);
 
     const svgWrap = document.querySelector('[data-opt-svg="' + tier.id + '"]');
-    if (svgWrap) {
+    if (svgWrap && !(cfg.fault === "stale-cold-eu-picture" && tier.id === "cold-eu" && svgWrap.childElementCount > 0)) {
       svgWrap.innerHTML = buildTierSvg(tier, cost, fits, shortFailTags);
     }
     const consEl = document.querySelector('[data-opt-consequence="' + tier.id + '"]');
@@ -749,7 +762,7 @@ handle = mountAnswerPick(pickHost, {
   filterable: true,
   showPreview: false,
   commitOnOptionEnter: false,
-  shortcutTarget: document,
+  shortcutTarget: cfg.fault === "missing-host-digit-notice" ? pickHost : document,
   copy: { struckPrefix: "Excluded:" },
   onPick(choice) {
     if (cfg.decoy) {
@@ -1485,5 +1498,107 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
       }
     },
     120_000,
+  );
+
+  test(
+    "isolates single faults for stale Cold (EU) picture, missing crossing explanation, and missing host digit notice at 390 touch and 1280 desktop",
+    async () => {
+      const authorDecision = loadDecisionInput("invented-photo-archive").decision as unknown as ArchiveAuthorDecision;
+      const grading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
+
+      const isolatedCases: ReadonlyArray<{
+        variant: ArchiveFaultVariant;
+        expectedReason: string;
+      }> = [
+        {
+          variant: "stale-cold-eu-picture",
+          expectedReason: "scenario-picture-stale:restore-6000:Cold (EU)",
+        },
+        {
+          variant: "missing-crossing-explanation",
+          expectedReason: "explain:missing-crossing",
+        },
+        {
+          variant: "missing-host-digit-notice",
+          expectedReason: "digits:host-missing-notice",
+        },
+      ];
+
+      const htmlByVariant: Record<ArchiveFaultVariant, string> = {
+        "stale-cold-eu-picture": buildArchiveAppletHtml(authorDecision, "stale-cold-eu-picture"),
+        "missing-crossing-explanation": buildArchiveAppletHtml(authorDecision, "missing-crossing-explanation"),
+        "missing-host-digit-notice": buildArchiveAppletHtml(authorDecision, "missing-host-digit-notice"),
+      };
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as ArchiveFaultVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const results: Array<{
+          variant: ArchiveFaultVariant;
+          expectedReason: string;
+          width: number;
+          report: ArchiveGradeReport;
+        }> = [];
+
+        for (const vp of viewports) {
+          for (const item of isolatedCases) {
+            const report = await withReadyPage(browser, `${base}/${item.variant}`, vp, (page) =>
+              gradeArchiveApplet(page, grading),
+            );
+            results.push({
+              variant: item.variant,
+              expectedReason: item.expectedReason,
+              width: vp.width,
+              report,
+            });
+          }
+        }
+
+        for (const res of results) {
+          console.log(
+            `[archive-applet-grader:isolated] variant=${res.variant} width=${res.width} reasons=${res.report.reasons.join(",") || "none"}`,
+          );
+          if (res.report.digits.optionKeyFailures.length > 0) {
+            console.log(formatOptionKeyFailures(res.variant, res.report.digits.optionKeyFailures).join("\n"));
+          }
+        }
+
+        for (const res of results) {
+          expect({
+            variant: res.variant,
+            width: res.width,
+            passed: res.report.passed,
+            reasons: res.report.reasons,
+          }).toEqual({
+            variant: res.variant,
+            width: res.width,
+            passed: false,
+            reasons: [res.expectedReason],
+          });
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    180_000,
   );
 });
