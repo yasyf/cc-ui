@@ -161,13 +161,18 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
     )
     .join("");
 
+  const relaysLabel = options[2]!.label;
   const optionCardsHtml = options
     .map(
       (opt) => `<section class="option-card" role="group" aria-label="${escapeHtml(opt.label)}">
     <h3>${escapeHtml(opt.label)}</h3>
     <svg data-opt-svg="${escapeHtml(opt.label)}" viewBox="0 0 340 216" role="img" aria-label="${escapeHtml(opt.label)} live network diagram"></svg>
     <p class="option-meta" data-opt-reach="${escapeHtml(opt.label)}"></p>
-    <p class="option-dark" data-opt-dark="${escapeHtml(opt.label)}"></p>
+    <p class="option-dark" data-opt-dark="${escapeHtml(opt.label)}"></p>${
+      opt.label === relaysLabel
+        ? `\n    <p id="relay-capacity-note" class="rule-note" data-opt-capacity="${escapeHtml(opt.label)}"></p>`
+        : ""
+    }
     <p class="option-downside" data-opt-downside="${escapeHtml(opt.label)}">${escapeHtml(downsides[opt.label]!)}</p>
   </section>`,
     )
@@ -909,7 +914,86 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
 const trafficInputs = Array.from(document.querySelectorAll('input[name="traffic"]'));
 const linkInputs = Array.from(document.querySelectorAll('input[data-link]'));
 const verdictEl = document.getElementById("current-verdict");
+const relayCapacityEl = document.getElementById("relay-capacity-note");
 const busyAllUpCentralDark = evaluateSetting("Busy", new Set()).darkByOption[optionLabels[0]];
+
+function formatRelayCapacityNote(traffic, downSet, relaysLit) {
+  const relayDemand = cfg.demand[traffic] / 2;
+  const cellMbps = mbps.CN;
+  const wingMbps = mbps.HN;
+  const fibreMbps = mbps.U;
+  const cellCap = Math.floor(cellMbps / relayDemand);
+  const wingCap = Math.floor(wingMbps / relayDemand);
+  const fibreCap = Math.floor(fibreMbps / relayDemand);
+  const litSet = new Set(relaysLit);
+  const uUp = !downSet.has("U");
+
+  const activeParts = [];
+  const blockedNames = [];
+  const standbyOffNames = [];
+
+  for (const w of wings) {
+    const cCode = "C" + w.code;
+    const hCode = "H" + w.code;
+    const cUp = !downSet.has(cCode);
+    const hUp = !downSet.has(hCode);
+    const cellLit = Math.min(w.exhibits, Math.floor(mbps[cCode] / relayDemand));
+    let actualLit = 0;
+    for (let i = 1; i <= w.exhibits; i++) {
+      if (litSet.has(w.code + i)) actualLit += 1;
+    }
+    if (!cUp && hUp && uUp) {
+      if (actualLit > cellLit) {
+        activeParts.push(w.name + " rises " + cellLit + "/" + w.exhibits + " to " + actualLit + "/" + w.exhibits);
+      } else if (actualLit === cellLit) {
+        activeParts.push(w.name + " holds " + actualLit + "/" + w.exhibits);
+      } else {
+        activeParts.push(w.name + " drops to " + actualLit + "/" + w.exhibits + " (fibre full)");
+      }
+    } else if (!cUp) {
+      blockedNames.push(w.name + " (0/" + w.exhibits + ")");
+    } else if (!hUp) {
+      standbyOffNames.push(w.name + " (" + hCode + " off)");
+    }
+  }
+
+  let tail = "";
+  if (activeParts.length > 0) {
+    tail = " Active backup: " + activeParts.join("; ") + ".";
+    if (blockedNames.length > 0) tail += " Backup off: " + blockedNames.join(", ") + ".";
+  } else if (blockedNames.length > 0) {
+    tail = " Backup unavailable: " + blockedNames.join(", ") + ".";
+  } else if (!uUp) {
+    tail = " All wings on cell; hub backup off while fibre U is down.";
+  } else if (standbyOffNames.length > 0) {
+    tail = " All wings on cell; standby backup off for " + standbyOffNames.join(", ") + ".";
+  } else if (wings.every((w) => w.exhibits <= cellCap)) {
+    tail = " All wings on cell (all " + cfg.totalExhibits + " fit).";
+  } else {
+    tail = " All wings on cell; backup is faster if a wing's cell fails with its wing link and fibre U up.";
+  }
+
+  return (
+    "Relay capacity (" +
+    traffic +
+    ": " +
+    relayDemand +
+    " Mbps each, halved): " +
+    cellMbps +
+    " Mbps cell fits " +
+    cellCap +
+    "/wing; backup uses a " +
+    wingMbps +
+    " Mbps wing link (" +
+    wingCap +
+    "/wing) and " +
+    fibreMbps +
+    " Mbps shared fibre U (" +
+    fibreCap +
+    " shared)." +
+    tail
+  );
+}
 
 function readSelectedTraffic() {
   const checked = trafficInputs.find((el) => el.checked);
@@ -947,6 +1031,9 @@ function renderCurrentSetting() {
       darkEl.classList.toggle("hidden-dark", Boolean(cfg.hideDarkAtBusyCnDown && idx === 1 && isBusyCnOnly));
     }
   });
+  if (relayCapacityEl) {
+    relayCapacityEl.textContent = formatRelayCapacityNote(traffic, downSet, res.litByOption[optionLabels[2]]);
+  }
 
   const shownBest = cfg.wrongTieAtQuietAllUp && isQuietAllUp ? optionLabels[2] : res.best;
   if (res.top.length > 1) {
@@ -2340,6 +2427,47 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
                 };
               });
 
+            const readRelayCapacityNote = () =>
+              page.evaluate(() => {
+                const el = document.getElementById("relay-capacity-note");
+                const card = el?.closest(".option-card") ?? null;
+                const st = el ? getComputedStyle(el) : null;
+                const rect = el?.getBoundingClientRect() ?? null;
+                const cRect = card?.getBoundingClientRect() ?? null;
+                const visible = Boolean(
+                  el &&
+                    st &&
+                    rect &&
+                    st.display !== "none" &&
+                    st.visibility !== "hidden" &&
+                    Number(st.opacity) > 0 &&
+                    rect.width > 0 &&
+                    rect.height > 0,
+                );
+                return {
+                  text: (el?.innerText ?? "").replace(/\s+/g, " ").trim(),
+                  visible,
+                  insideCard: Boolean(
+                    visible &&
+                      rect &&
+                      cRect &&
+                      card?.getAttribute("aria-label") === "Regional relays" &&
+                      rect.left >= cRect.left - 0.5 &&
+                      rect.right <= cRect.right + 0.5 &&
+                      rect.bottom <= cRect.bottom + 0.5 &&
+                      rect.right <= window.innerWidth + 1,
+                  ),
+                  noOverflow: Boolean(
+                    visible &&
+                      el &&
+                      el.scrollWidth <= el.clientWidth + 1 &&
+                      document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+                  ),
+                  fontPx: st ? Math.round((parseFloat(st.fontSize) || 0) * 10) / 10 : 0,
+                };
+              });
+
+            const busyAllUpRelayNote = await readRelayCapacityNote();
             const initial = await page.evaluate(() => {
               const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
               const visibleText = (el: Element | null) =>
@@ -2534,7 +2662,11 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
             const settingsRegion = page.getByRole("region", { name: "Interactive network settings", exact: true });
             const quietRadio = settingsRegion.getByRole("radio", { name: /^Quiet\b/i });
             const busyRadio = settingsRegion.getByRole("radio", { name: /^Busy\b/i });
+            const galaRadio = settingsRegion.getByRole("radio", { name: /^Gala\b/i });
             const cwBox = settingsRegion.getByRole("checkbox", { name: /\bCW\b/ });
+            const cnBox = settingsRegion.getByRole("checkbox", { name: /\bCN\b/ });
+            const ceBox = settingsRegion.getByRole("checkbox", { name: /\bCE\b/ });
+            const uBox = settingsRegion.getByRole("checkbox", { name: /\bU\b/ });
 
             const activate = async (control: ReturnType<Page["getByRole"]>) => {
               await control.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
@@ -2544,15 +2676,49 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
 
             await activate(quietRadio);
             const quietTieVerdict = await readVerdict();
+            const quietAllUpRelayNote = await readRelayCapacityNote();
 
             await activate(busyRadio);
             await activate(cwBox);
             const busyCwTieVerdict = await readVerdict();
+            const busyCwDownRelayNote = await readRelayCapacityNote();
 
-            return { initial, quietTieVerdict, busyCwTieVerdict };
+            await activate(cwBox);
+            await activate(cnBox);
+            const busyCnDownRelayNote = await readRelayCapacityNote();
+
+            await activate(uBox);
+            const busyCnUDownRelayNote = await readRelayCapacityNote();
+
+            await activate(uBox);
+            await activate(galaRadio);
+            await activate(ceBox);
+            const galaCnCeDownRelayNote = await readRelayCapacityNote();
+
+            return {
+              initial,
+              quietTieVerdict,
+              busyCwTieVerdict,
+              busyAllUpRelayNote,
+              quietAllUpRelayNote,
+              busyCwDownRelayNote,
+              busyCnDownRelayNote,
+              busyCnUDownRelayNote,
+              galaCnCeDownRelayNote,
+            };
           });
 
-          const { initial, quietTieVerdict, busyCwTieVerdict } = evidence;
+          const {
+            initial,
+            quietTieVerdict,
+            busyCwTieVerdict,
+            busyAllUpRelayNote,
+            quietAllUpRelayNote,
+            busyCwDownRelayNote,
+            busyCnDownRelayNote,
+            busyCnUDownRelayNote,
+            galaCnCeDownRelayNote,
+          } = evidence;
 
           // Fault 1: Phone and desktop tables fit inside panels with Best column unclipped and >= 12px text
           expect(initial.hasHorizontalOverflow).toBe(false);
@@ -2646,6 +2812,46 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
           expect(initial.planRuleNote.text).toMatch(
             /worst-case[\s\S]*overall total[\s\S]*116[\s\S]*114[\s\S]*6 of 24[\s\S]*12 of 24/i,
           );
+
+          // Relay capacity explanation beside Regional relays stays visible and accurate across settings
+          for (const note of [
+            busyAllUpRelayNote,
+            quietAllUpRelayNote,
+            busyCwDownRelayNote,
+            busyCnDownRelayNote,
+            busyCnUDownRelayNote,
+            galaCnCeDownRelayNote,
+          ]) {
+            expect(note.visible).toBe(true);
+            expect(note.insideCard).toBe(true);
+            expect(note.noOverflow).toBe(true);
+            expect(note.fontPx).toBeGreaterThanOrEqual(12);
+          }
+
+          expect(busyAllUpRelayNote.text).toMatch(
+            /Busy:\s*2 Mbps each[\s\S]*12 Mbps cell fits 6\/wing[\s\S]*24 Mbps wing link \(12\/wing\)[\s\S]*48 Mbps shared fibre U \(24 shared\)[\s\S]*All wings on cell/i,
+          );
+          expect(busyAllUpRelayNote.text).not.toContain("10/10");
+
+          expect(busyCnDownRelayNote.text).toMatch(
+            /Busy:\s*2 Mbps each[\s\S]*12 Mbps cell fits 6\/wing[\s\S]*24 Mbps wing link \(12\/wing\)[\s\S]*48 Mbps shared fibre U \(24 shared\)[\s\S]*Active backup:\s*North rises 6\/10 to 10\/10/i,
+          );
+
+          expect(busyCwDownRelayNote.text).toMatch(/Busy:\s*2 Mbps each[\s\S]*Active backup:\s*West holds 6\/6/i);
+          expect(busyCwDownRelayNote.text).not.toContain("North rises");
+
+          expect(busyCnUDownRelayNote.text).toMatch(/Busy:\s*2 Mbps each[\s\S]*Backup unavailable:\s*North \(0\/10\)/i);
+          expect(busyCnUDownRelayNote.text).not.toContain("10/10");
+
+          expect(quietAllUpRelayNote.text).toMatch(
+            /Quiet:\s*1 Mbps each[\s\S]*12 Mbps cell fits 12\/wing[\s\S]*24 Mbps wing link \(24\/wing\)[\s\S]*48 Mbps shared fibre U \(48 shared\)[\s\S]*all 24 fit/i,
+          );
+          expect(quietAllUpRelayNote.text).not.toContain("2 Mbps");
+
+          expect(galaCnCeDownRelayNote.text).toMatch(
+            /Gala:\s*3 Mbps each[\s\S]*12 Mbps cell fits 4\/wing[\s\S]*24 Mbps wing link \(8\/wing\)[\s\S]*48 Mbps shared fibre U \(16 shared\)[\s\S]*North rises 4\/10 to 8\/10;\s*East rises 4\/8 to 8\/8/i,
+          );
+          expect(galaCnCeDownRelayNote.text).not.toContain("2 Mbps");
         }
       } finally {
         server.stop(true);
