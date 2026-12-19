@@ -6,7 +6,7 @@
       {
         "label": "Favor A (70/20)",
         "costs": "At base demand (80 A, 40 B): Island A 70/80 served (7/8 = 87.5%, 10 waiting, 0 unused), Island B 20/40 served (1/2 = 50.0%, 20 waiting, 0 unused); lower fraction 1/2 (50.0%), 90 total served, 30 waiting, 0 unused. Across B demand 20 to 80 it always fills all 90 seats with 0 unused seats, but its lower fraction drops from 7/8 (87.5% at 20 to 22) to 20/d_B (10/13 at 26, 20/27 at 27, 1/2 at 40, 5/12 at 48, 1/4 = 25.0% at 80).",
-        "follows": "Wins strictly for Island B demand 20 to 26 (where Island B's served share is still above 3/4, including 7/8 = 87.5% at 20 and 10/13 = 76.9% at 26). Loses to Balanced (60/30) starting at 27 (20/27 < 3/4) and drops to last place from 33 through 80 (tying Protect B (50/40) for second at 32 on lower fraction 5/8 and taking second via 90 vs 82 total served). A totals-only decoy breaking ties by larger Island A allocation wrongly picks Favor A (70/20) across the entire 20 to 80 range."
+        "follows": "Wins strictly for Island B demand 20 to 26 (at 20, Island B is served 20/20 = 100.0% while Island A and the lower fraction are 70/80 = 7/8 = 87.5%; at 26, Island B's served share and the lower fraction are 20/26 = 10/13 (~76.9%), still above 3/4). Loses to Balanced (60/30) starting at 27 (20/27 < 3/4) and drops to last place from 33 through 80 (tying Protect B (50/40) for second at 32 on lower fraction 5/8 and taking second via 90 vs 82 total served). A totals-only decoy breaking ties by larger Island A allocation picks Favor A (70/20) across the entire 20 to 80 range, which agrees at 20 to 26 and is wrong only from 27 to 80."
       },
       {
         "label": "Balanced (60/30)",
