@@ -6166,4 +6166,509 @@ document.documentElement.dataset.ready = "1";
     },
     45_000,
   );
+
+  test(
+    "separate closed-root pickers, a closed-root picker nested inside another picker, and key after destroy prove closed-root ownership and recorder teardown at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [aFirst, aSecond] = PICKER_A_CHOICES;
+      const [bFirst, bSecond] = PICKER_B_CHOICES;
+      const choicesAJson = JSON.stringify(PICKER_A_CHOICES).replace(/</g, "\\u003c");
+      const choicesBJson = JSON.stringify(PICKER_B_CHOICES).replace(/</g, "\\u003c");
+
+      type CaseName =
+        | "separate-focus-a"
+        | "separate-focus-b"
+        | "nested-focus-inner"
+        | "nested-focus-outer"
+        | "separate-after-destroy"
+        | "nested-after-destroy";
+      type ChoiceEvent = { id: string; label: string };
+      type FocusSnap = {
+        owner: "a" | "b" | "body" | "other";
+        activeIsShadowHost: boolean;
+        role: string | null;
+        choiceId: string | null;
+        choiceLabel: string | null;
+        ariaSelected: string | null;
+      };
+      type PickerSnap = {
+        stateFocusedId: string | null;
+        selectedOptionIds: string[];
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        focusEvents: ChoiceEvent[];
+        picks: ChoiceEvent[];
+        pickEvents: ChoiceEvent[];
+        status: string;
+        recordedId: string | null;
+        noticeCount: number;
+      };
+      type StepSnap = {
+        closedRootsHidden: boolean;
+        nestedInsideOuter: boolean | null;
+        activeFocus: FocusSnap;
+        pickerA: PickerSnap;
+        pickerB: PickerSnap;
+      };
+      type OutcomeSnap = {
+        closedRootsHidden: boolean;
+        nestedInsideOuter: boolean | null;
+        pickerA: PickerSnap;
+        pickerB: PickerSnap;
+      };
+      type OwnershipRow = {
+        width: number;
+        caseName: CaseName;
+        detachedOnDestroy: boolean | null;
+        reattachedDestroyedRoot: boolean | null;
+        before: StepSnap;
+        afterMove: StepSnap;
+        afterSecond: StepSnap | OutcomeSnap;
+        errors: string[];
+      };
+      type TrackerEntry = {
+        picks: ChoiceEvent[];
+        pickEvents: ChoiceEvent[];
+        focusEvents: ChoiceEvent[];
+        handle: {
+          getState: () => { focusedId: string | null; recordState: { status: string; id?: string; label?: string } };
+          destroy: () => void;
+        };
+      };
+      type FixtureHandle = {
+        kind: "separate" | "nested";
+        hostA: HTMLElement | null;
+        hostB: HTMLElement;
+        rootA: ShadowRoot | null;
+        rootB: ShadowRoot;
+        mountA: HTMLElement | null;
+        mountB: HTMLElement;
+        outerRoot: HTMLElement | null;
+        tracker: { a: TrackerEntry; b: TrackerEntry };
+      };
+
+      const separateHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px;display:grid;gap:14px}</style>
+</head><body>
+<div id="shadow-host-a"></div>
+<div id="shadow-host-b"></div>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const hostA = document.getElementById("shadow-host-a");
+const hostB = document.getElementById("shadow-host-b");
+const rootA = hostA.attachShadow({ mode: "closed" });
+const rootB = hostB.attachShadow({ mode: "closed" });
+const mountA = document.createElement("div");
+const mountB = document.createElement("div");
+rootA.append(mountA);
+rootB.append(mountB);
+const tracker = { a: null, b: null };
+function mountClosed(key, shadowHost, mountEl, choices) {
+  const rec = { picks: [], pickEvents: [], focusEvents: [], handle: null };
+  tracker[key] = rec;
+  shadowHost.addEventListener("cc-pick", (ev) => {
+    rec.pickEvents.push({ id: ev.detail.id, label: ev.detail.label });
+  });
+  rec.handle = mountAnswerPick(mountEl, {
+    choices,
+    focusedId: choices[0].id,
+    shortcutTarget: document,
+    commitOnOptionEnter: true,
+    onFocus(choice) { rec.focusEvents.push({ id: choice.id, label: choice.label }); },
+    onPick(choice) {
+      rec.picks.push({ id: choice.id, label: choice.label });
+      if (rec.handle) rec.handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+    },
+  });
+}
+mountClosed("a", hostA, mountA, ${choicesAJson});
+mountClosed("b", hostB, mountB, ${choicesBJson});
+window.__apShadowOwnership = { kind: "separate", hostA, hostB, rootA, rootB, mountA, mountB, outerRoot: null, tracker };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const nestedHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px;display:grid;gap:14px}</style>
+</head><body>
+<section id="outer-host" aria-label="Outer picker"></section>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const outerHost = document.getElementById("outer-host");
+const tracker = {
+  a: { picks: [], pickEvents: [], focusEvents: [], handle: null },
+  b: { picks: [], pickEvents: [], focusEvents: [], handle: null },
+};
+let outerRoot = null;
+outerHost.addEventListener("cc-pick", (ev) => {
+  if (outerRoot && ev.target === outerRoot) {
+    tracker.a.pickEvents.push({ id: ev.detail.id, label: ev.detail.label });
+  }
+});
+tracker.a.handle = mountAnswerPick(outerHost, {
+  choices: ${choicesAJson},
+  focusedId: ${JSON.stringify(aFirst.id)},
+  shortcutTarget: document,
+  commitOnOptionEnter: true,
+  onFocus(choice) { tracker.a.focusEvents.push({ id: choice.id, label: choice.label }); },
+  onPick(choice) {
+    tracker.a.picks.push({ id: choice.id, label: choice.label });
+    if (tracker.a.handle) tracker.a.handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+outerRoot = outerHost.querySelector("[data-cc-answer-pick]");
+const nestedHost = document.createElement("div");
+nestedHost.id = "nested-shadow-host";
+outerRoot.append(nestedHost);
+const innerShadow = nestedHost.attachShadow({ mode: "closed" });
+const innerMount = document.createElement("div");
+innerShadow.append(innerMount);
+nestedHost.addEventListener("cc-pick", (ev) => {
+  tracker.b.pickEvents.push({ id: ev.detail.id, label: ev.detail.label });
+});
+tracker.b.handle = mountAnswerPick(innerMount, {
+  choices: ${choicesBJson},
+  focusedId: ${JSON.stringify(bFirst.id)},
+  shortcutTarget: document,
+  commitOnOptionEnter: true,
+  onFocus(choice) { tracker.b.focusEvents.push({ id: choice.id, label: choice.label }); },
+  onPick(choice) {
+    tracker.b.picks.push({ id: choice.id, label: choice.label });
+    if (tracker.b.handle) tracker.b.handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apShadowOwnership = { kind: "nested", hostA: null, hostB: nestedHost, rootA: null, rootB: innerShadow, mountA: null, mountB: innerMount, outerRoot, tracker };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-closed-shadow-separate": separateHtml,
+        "/__test-closed-shadow-nested": nestedHtml,
+      });
+
+      const cases: ReadonlyArray<{ caseName: CaseName; route: string }> = [
+        { caseName: "separate-focus-a", route: "/__test-closed-shadow-separate" },
+        { caseName: "separate-focus-b", route: "/__test-closed-shadow-separate" },
+        { caseName: "nested-focus-inner", route: "/__test-closed-shadow-nested" },
+        { caseName: "nested-focus-outer", route: "/__test-closed-shadow-nested" },
+        { caseName: "separate-after-destroy", route: "/__test-closed-shadow-separate" },
+        { caseName: "nested-after-destroy", route: "/__test-closed-shadow-nested" },
+      ];
+
+      const optionFocus = (owner: "a" | "b", activeIsShadowHost: boolean, c: PickChoice): FocusSnap => ({
+        owner,
+        activeIsShadowHost,
+        role: "option",
+        choiceId: c.id,
+        choiceLabel: c.label,
+        ariaSelected: "true",
+      });
+      const idlePicker = (c: PickChoice, focusEvents: ChoiceEvent[] = []): PickerSnap => ({
+        stateFocusedId: c.id,
+        selectedOptionIds: [c.id],
+        commitTargetId: c.id,
+        commitTargetLabel: c.label,
+        focusEvents,
+        picks: [],
+        pickEvents: [],
+        status: "idle",
+        recordedId: null,
+        noticeCount: 0,
+      });
+      const recordedPicker = (c: PickChoice, focusEvents: ChoiceEvent[]): PickerSnap => ({
+        stateFocusedId: c.id,
+        selectedOptionIds: [],
+        commitTargetId: null,
+        commitTargetLabel: null,
+        focusEvents,
+        picks: [{ id: c.id, label: c.label }],
+        pickEvents: [{ id: c.id, label: c.label }],
+        status: "recorded",
+        recordedId: c.id,
+        noticeCount: 0,
+      });
+
+      try {
+        const rows: OwnershipRow[] = [];
+        for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            const readSnap = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<StepSnap> =>
+              p.evaluate(() => {
+                const fix = (window as unknown as { __apShadowOwnership: FixtureHandle }).__apShadowOwnership;
+                const readPicker = (container: ParentNode, rec: TrackerEntry): PickerSnap => {
+                  const st = rec.handle.getState();
+                  const commitEl = container.querySelector<HTMLElement>("[data-ap-commit]");
+                  return {
+                    stateFocusedId: st.focusedId,
+                    selectedOptionIds: Array.from(
+                      container.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'),
+                      (el) => el.dataset.apChoiceId ?? "",
+                    ),
+                    commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                    commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                    focusEvents: rec.focusEvents.slice(),
+                    picks: rec.picks.slice(),
+                    pickEvents: rec.pickEvents.slice(),
+                    status: st.recordState.status,
+                    recordedId: st.recordState.id ?? null,
+                    noticeCount: container.querySelectorAll("[data-ap-digit-notice]").length,
+                  };
+                };
+                const docActive = document.activeElement;
+                const rootAActive = fix.rootA ? fix.rootA.activeElement : null;
+                const rootBActive = fix.rootB.activeElement;
+                let owner: FocusSnap["owner"] = "other";
+                let activeIsShadowHost = false;
+                let active: Element | null = docActive;
+                if (fix.kind === "separate") {
+                  if (fix.hostA && docActive === fix.hostA && rootAActive instanceof Element && rootBActive === null) {
+                    owner = "a";
+                    activeIsShadowHost = true;
+                    active = rootAActive;
+                  } else if (docActive === fix.hostB && rootBActive instanceof Element && rootAActive === null) {
+                    owner = "b";
+                    activeIsShadowHost = true;
+                    active = rootBActive;
+                  } else if (docActive === document.body) {
+                    owner = "body";
+                  }
+                } else {
+                  if (docActive === fix.hostB && rootBActive instanceof Element) {
+                    owner = "b";
+                    activeIsShadowHost = true;
+                    active = rootBActive;
+                  } else if (fix.outerRoot && docActive instanceof Node && fix.outerRoot.contains(docActive) && rootBActive === null) {
+                    owner = "a";
+                    active = docActive instanceof Element ? docActive : null;
+                  } else if (docActive === document.body) {
+                    owner = "body";
+                  }
+                }
+                const activeOpt = active instanceof HTMLElement && active.getAttribute("role") === "option" ? active : null;
+                const containerA: ParentNode = fix.kind === "separate" ? fix.rootA! : fix.outerRoot!;
+                const closedRootsHidden =
+                  fix.kind === "separate"
+                    ? Boolean(
+                        fix.hostA &&
+                          fix.hostA.shadowRoot === null &&
+                          fix.rootA &&
+                          fix.rootA.mode === "closed" &&
+                          fix.rootA.host === fix.hostA &&
+                          fix.hostB.shadowRoot === null &&
+                          fix.rootB.mode === "closed" &&
+                          fix.rootB.host === fix.hostB,
+                      )
+                    : Boolean(fix.hostB.shadowRoot === null && fix.rootB.mode === "closed" && fix.rootB.host === fix.hostB);
+                return {
+                  closedRootsHidden,
+                  nestedInsideOuter: fix.kind === "nested" ? Boolean(fix.outerRoot && fix.outerRoot.contains(fix.hostB)) : null,
+                  activeFocus: {
+                    owner,
+                    activeIsShadowHost,
+                    role: active?.getAttribute("role") ?? null,
+                    choiceId: activeOpt ? (activeOpt.dataset.apChoiceId ?? null) : null,
+                    choiceLabel: activeOpt
+                      ? (activeOpt.querySelector(".cc-ap-opt-label")?.textContent ?? activeOpt.dataset.apChoiceLabel ?? null)
+                      : null,
+                    ariaSelected: activeOpt ? (activeOpt.getAttribute("aria-selected") ?? null) : null,
+                  },
+                  pickerA: readPicker(containerA, fix.tracker.a),
+                  pickerB: readPicker(fix.rootB, fix.tracker.b),
+                };
+              });
+
+            const focusOption = (p: Awaited<ReturnType<typeof context.newPage>>, which: "a" | "b", choiceId: string) =>
+              p.evaluate(
+                ({ which: targetWhich, choiceId: targetId }: { which: "a" | "b"; choiceId: string }) => {
+                  const fix = (window as unknown as { __apShadowOwnership: FixtureHandle }).__apShadowOwnership;
+                  const container: ParentNode =
+                    targetWhich === "b" ? fix.rootB : fix.kind === "separate" ? fix.rootA! : fix.outerRoot!;
+                  const opt = container.querySelector<HTMLElement>(`[role="option"][data-ap-choice-id="${targetId}"]`);
+                  if (!(opt instanceof HTMLElement)) throw new Error(`missing option ${targetWhich}:${targetId}`);
+                  opt.focus();
+                },
+                { which, choiceId },
+              );
+
+            for (const { caseName, route } of cases) {
+              const p = await context.newPage();
+              const errors: string[] = [];
+              p.on("pageerror", (err) => errors.push(err.message));
+              p.on("console", (msg) => {
+                if (msg.type() === "error") errors.push(msg.text());
+              });
+              try {
+                await p.goto(`${server.baseUrl}${route}`, { waitUntil: "load" });
+                await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                if (caseName === "separate-after-destroy" || caseName === "nested-after-destroy") {
+                  const destroyTarget: "a" | "b" = caseName === "separate-after-destroy" ? "a" : "b";
+                  const initialId = destroyTarget === "a" ? aFirst.id : bFirst.id;
+                  await focusOption(p, destroyTarget, initialId);
+                  await p.keyboard.press("ArrowDown");
+                  const whileAlive = await readSnap(p);
+                  const teardown = await p.evaluate((which: "a" | "b") => {
+                    const fix = (window as unknown as { __apShadowOwnership: FixtureHandle }).__apShadowOwnership;
+                    const shadowRoot = which === "a" ? fix.rootA! : fix.rootB;
+                    const mountEl = which === "a" ? fix.mountA! : fix.mountB;
+                    const destroyedRoot = shadowRoot.querySelector<HTMLElement>("[data-cc-answer-pick]");
+                    if (!(destroyedRoot instanceof HTMLElement)) throw new Error(`missing root for ${which}`);
+                    fix.tracker[which].handle.destroy();
+                    const detachedOnDestroy = !destroyedRoot.isConnected;
+                    mountEl.append(destroyedRoot);
+                    const reattachedDestroyedRoot = destroyedRoot.isConnected;
+                    const staleOpt = destroyedRoot.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+                    if (!(staleOpt instanceof HTMLElement)) throw new Error(`missing stale option for ${which}`);
+                    staleOpt.focus();
+                    return { detachedOnDestroy, reattachedDestroyedRoot };
+                  }, destroyTarget);
+                  const beforeDestroyKey = await readSnap(p);
+                  await p.keyboard.press("ArrowDown");
+                  const afterDestroyKey = await readSnap(p);
+                  rows.push({
+                    width: vp.width,
+                    caseName,
+                    detachedOnDestroy: teardown.detachedOnDestroy,
+                    reattachedDestroyedRoot: teardown.reattachedDestroyedRoot,
+                    before: whileAlive,
+                    afterMove: beforeDestroyKey,
+                    afterSecond: afterDestroyKey,
+                    errors,
+                  });
+                } else {
+                  const focusTarget: "a" | "b" =
+                    caseName === "separate-focus-a" || caseName === "nested-focus-outer" ? "a" : "b";
+                  await focusOption(p, focusTarget, focusTarget === "a" ? aFirst.id : bFirst.id);
+                  const before = await readSnap(p);
+                  await p.keyboard.press("ArrowDown");
+                  const afterMove = await readSnap(p);
+                  await p.keyboard.press("Enter");
+                  const afterEnterFull = await readSnap(p);
+                  const afterEnter: OutcomeSnap = {
+                    closedRootsHidden: afterEnterFull.closedRootsHidden,
+                    nestedInsideOuter: afterEnterFull.nestedInsideOuter,
+                    pickerA: afterEnterFull.pickerA,
+                    pickerB: afterEnterFull.pickerB,
+                  };
+                  rows.push({
+                    width: vp.width,
+                    caseName,
+                    detachedOnDestroy: null,
+                    reattachedDestroyedRoot: null,
+                    before,
+                    afterMove,
+                    afterSecond: afterEnter,
+                    errors,
+                  });
+                }
+              } finally {
+                await p.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of rows) {
+          console.log("[answer-pick closed-shadow-ownership]", JSON.stringify(row));
+        }
+
+        const aInit = idlePicker(aFirst);
+        const aMoved = idlePicker(aSecond, [{ id: aSecond.id, label: aSecond.label }]);
+        const aRec = recordedPicker(aSecond, [{ id: aSecond.id, label: aSecond.label }]);
+        const bInit = idlePicker(bFirst);
+        const bMoved = idlePicker(bSecond, [{ id: bSecond.id, label: bSecond.label }]);
+        const bRec = recordedPicker(bSecond, [{ id: bSecond.id, label: bSecond.label }]);
+
+        expect(rows.length).toBe(cases.length * 2);
+        expect(rows).toEqual(
+          rows.map((r): OwnershipRow => {
+            const nested =
+              r.caseName === "nested-focus-inner" ||
+              r.caseName === "nested-focus-outer" ||
+              r.caseName === "nested-after-destroy";
+            const nestedInsideOuter = nested ? true : null;
+            if (r.caseName === "separate-focus-a") {
+              return {
+                width: r.width,
+                caseName: r.caseName,
+                detachedOnDestroy: null,
+                reattachedDestroyedRoot: null,
+                before: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("a", true, aFirst), pickerA: aInit, pickerB: bInit },
+                afterMove: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("a", true, aSecond), pickerA: aMoved, pickerB: bInit },
+                afterSecond: { closedRootsHidden: true, nestedInsideOuter, pickerA: aRec, pickerB: bInit },
+                errors: [],
+              };
+            }
+            if (r.caseName === "separate-focus-b") {
+              return {
+                width: r.width,
+                caseName: r.caseName,
+                detachedOnDestroy: null,
+                reattachedDestroyedRoot: null,
+                before: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("b", true, bFirst), pickerA: aInit, pickerB: bInit },
+                afterMove: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("b", true, bSecond), pickerA: aInit, pickerB: bMoved },
+                afterSecond: { closedRootsHidden: true, nestedInsideOuter, pickerA: aInit, pickerB: bRec },
+                errors: [],
+              };
+            }
+            if (r.caseName === "nested-focus-inner") {
+              return {
+                width: r.width,
+                caseName: r.caseName,
+                detachedOnDestroy: null,
+                reattachedDestroyedRoot: null,
+                before: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("b", true, bFirst), pickerA: aInit, pickerB: bInit },
+                afterMove: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("b", true, bSecond), pickerA: aInit, pickerB: bMoved },
+                afterSecond: { closedRootsHidden: true, nestedInsideOuter, pickerA: aInit, pickerB: bRec },
+                errors: [],
+              };
+            }
+            if (r.caseName === "nested-focus-outer") {
+              return {
+                width: r.width,
+                caseName: r.caseName,
+                detachedOnDestroy: null,
+                reattachedDestroyedRoot: null,
+                before: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("a", false, aFirst), pickerA: aInit, pickerB: bInit },
+                afterMove: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("a", false, aSecond), pickerA: aMoved, pickerB: bInit },
+                afterSecond: { closedRootsHidden: true, nestedInsideOuter, pickerA: aRec, pickerB: bInit },
+                errors: [],
+              };
+            }
+            if (r.caseName === "separate-after-destroy") {
+              return {
+                width: r.width,
+                caseName: r.caseName,
+                detachedOnDestroy: true,
+                reattachedDestroyedRoot: true,
+                before: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("a", true, aSecond), pickerA: aMoved, pickerB: bInit },
+                afterMove: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("a", true, aSecond), pickerA: aMoved, pickerB: bInit },
+                afterSecond: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("b", true, bSecond), pickerA: aMoved, pickerB: bMoved },
+                errors: [],
+              };
+            }
+            return {
+              width: r.width,
+              caseName: r.caseName,
+              detachedOnDestroy: true,
+              reattachedDestroyedRoot: true,
+              before: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("b", true, bSecond), pickerA: aInit, pickerB: bMoved },
+              afterMove: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("b", true, bSecond), pickerA: aInit, pickerB: bMoved },
+              afterSecond: { closedRootsHidden: true, nestedInsideOuter, activeFocus: optionFocus("a", false, aSecond), pickerA: aMoved, pickerB: bMoved },
+              errors: [],
+            };
+          }),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
 });
