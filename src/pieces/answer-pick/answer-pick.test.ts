@@ -833,7 +833,7 @@ document.documentElement.dataset.ready = "1";
         c.id === "slot-5" ? { ...c, label: "Overnight rail 05" } : c,
       );
 
-      type ReentrantTrigger = "ignoredDigitText" | "countText" | "barTargetText" | "pickButtonText";
+      type ReentrantTrigger = "ignoredDigitText" | "countText" | "focusHintNote" | "barTargetText" | "pickButtonText";
 
       const buildFixtureHtml = (initial: PickChoice[], updated: PickChoice[], trigger: ReentrantTrigger) => {
         const initialJson = JSON.stringify(initial).replace(/</g, "\\u003c");
@@ -855,15 +855,25 @@ document.documentElement.dataset.ready = "1";
       }
       return shown + " of " + total;
     }`
-              : trigger === "barTargetText"
-                ? `barTargetText(choice) {
+              : trigger === "focusHintNote"
+                ? `focusHintNote(choiceCount, digitFocusAllowed) {
+      if (!updatedOnce && handle && handle.getState().ignoredDigits.length > 0) {
+        updatedOnce = true;
+        handle.setChoices(updatedChoices);
+      }
+      return digitFocusAllowed
+        ? "Arrow keys or 1-" + choiceCount + " focus only; activate the labeled Pick button to choose."
+        : choiceCount + " choices: no digit shortcuts. Use arrow keys, filter, or tap a choice, then activate the labeled Pick button.";
+    }`
+                : trigger === "barTargetText"
+                  ? `barTargetText(choice) {
       if (!updatedOnce && handle && handle.getState().ignoredDigits.length > 0) {
         updatedOnce = true;
         handle.setChoices(updatedChoices);
       }
       return "Focused: " + choice.label;
     }`
-                : `pickButtonText(choice, recordState) {
+                  : `pickButtonText(choice, recordState) {
       if (!updatedOnce && handle && handle.getState().ignoredDigits.length > 0) {
         updatedOnce = true;
         handle.setChoices(updatedChoices);
@@ -908,6 +918,8 @@ document.documentElement.dataset.ready = "1";
         "/__test-reentrant-notice-relabel": buildFixtureHtml(baseChoices, relabeledChoices, "ignoredDigitText"),
         "/__test-reentrant-count-remove": buildFixtureHtml(baseChoices, removedChoices, "countText"),
         "/__test-reentrant-count-relabel": buildFixtureHtml(baseChoices, relabeledChoices, "countText"),
+        "/__test-reentrant-hint-remove": buildFixtureHtml(baseChoices, removedChoices, "focusHintNote"),
+        "/__test-reentrant-hint-relabel": buildFixtureHtml(baseChoices, relabeledChoices, "focusHintNote"),
         "/__test-reentrant-bar-target-remove": buildFixtureHtml(baseChoices, removedChoices, "barTargetText"),
         "/__test-reentrant-bar-pick-relabel": buildFixtureHtml(baseChoices, relabeledChoices, "pickButtonText"),
       });
@@ -930,6 +942,7 @@ document.documentElement.dataset.ready = "1";
         commitTargetId: string | null;
         commitTargetLabel: string | null;
         countText: string | null;
+        hintNoteText: string | null;
         noticeCount: number;
         picks: Array<{ id: string; label: string }>;
         pickEvents: Array<{ id: string; label: string }>;
@@ -971,6 +984,18 @@ document.documentElement.dataset.ready = "1";
           expectedTarget: { id: "slot-5", label: "Overnight rail 05" },
         },
         {
+          name: "focusHintNote:focused-removal",
+          route: "/__test-reentrant-hint-remove",
+          expected: removedChoices.map(({ id, label }) => ({ id, label })),
+          expectedTarget: { id: "slot-1", label: "North route 01" },
+        },
+        {
+          name: "focusHintNote:same-id-relabel",
+          route: "/__test-reentrant-hint-relabel",
+          expected: relabeledChoices.map(({ id, label }) => ({ id, label })),
+          expectedTarget: { id: "slot-5", label: "Overnight rail 05" },
+        },
+        {
           name: "barTargetText:focused-removal",
           route: "/__test-reentrant-bar-target-remove",
           expected: removedChoices.map(({ id, label }) => ({ id, label })),
@@ -994,6 +1019,7 @@ document.documentElement.dataset.ready = "1";
           afterDigit: ReentrantSnapshot;
           afterEscape: ReentrantSnapshot;
           afterEnter: ReentrantSnapshot;
+          afterPickClick: ReentrantSnapshot;
           errors: string[];
         }> = [];
 
@@ -1059,6 +1085,7 @@ document.documentElement.dataset.ready = "1";
                       commitTargetLabel:
                         document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetLabel ?? null,
                       countText: document.querySelector<HTMLElement>("[data-ap-count]")?.textContent ?? null,
+                      hintNoteText: document.querySelector<HTMLElement>(".cc-ap-hint-note")?.textContent ?? null,
                       noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
                       picks: fix.picks.slice(),
                       pickEvents: fix.pickEvents.slice(),
@@ -1078,6 +1105,8 @@ document.documentElement.dataset.ready = "1";
                 const afterEscape = await readSnapshot();
                 await page.keyboard.press("Enter");
                 const afterEnter = await readSnapshot();
+                await page.locator("[data-ap-commit]").click();
+                const afterPickClick = await readSnapshot();
 
                 results.push({
                   width: vp.width,
@@ -1088,6 +1117,7 @@ document.documentElement.dataset.ready = "1";
                   afterDigit,
                   afterEscape,
                   afterEnter,
+                  afterPickClick,
                   errors,
                 });
               } finally {
@@ -1123,6 +1153,8 @@ document.documentElement.dataset.ready = "1";
           commitTargetId: "slot-5",
           commitTargetLabel: "Midday courier 05",
           countText: "11 of 11",
+          hintNoteText:
+            "11 choices: no digit shortcuts. Use arrow keys, filter, or tap a choice, then activate the labeled Pick button.",
           noticeCount: 0,
           picks: [],
           pickEvents: [],
@@ -1143,6 +1175,7 @@ document.documentElement.dataset.ready = "1";
             afterDigit: result.afterDigit,
             afterEscape: result.afterEscape,
             afterEnter: result.afterEnter,
+            afterPickClick: result.afterPickClick,
           })),
         ).toEqual(
           results.map((result) => {
@@ -1166,6 +1199,7 @@ document.documentElement.dataset.ready = "1";
               commitTargetId: result.expectedTarget.id,
               commitTargetLabel: result.expectedTarget.label,
               countText: `${result.expected.length} of ${result.expected.length}`,
+              hintNoteText: `${result.expected.length} choices: no digit shortcuts. Use arrow keys, filter, or tap a choice, then activate the labeled Pick button.`,
               noticeCount: 0,
               picks: [],
               pickEvents: [],
@@ -1173,6 +1207,30 @@ document.documentElement.dataset.ready = "1";
                 status: "idle",
                 id: null,
                 label: null,
+              },
+            };
+            const expectedAfterPick: ReentrantSnapshot = {
+              visibleOptions: [],
+              activeFocus: {
+                isBody: true,
+                role: null,
+                choiceId: null,
+                choiceLabel: null,
+              },
+              barCount: 0,
+              commitButtons: [],
+              barTargetTexts: [],
+              commitTargetId: null,
+              commitTargetLabel: null,
+              countText: `${result.expected.length} of ${result.expected.length}`,
+              hintNoteText: `${result.expected.length} choices: no digit shortcuts. Use arrow keys, filter, or tap a choice, then activate the labeled Pick button.`,
+              noticeCount: 0,
+              picks: [result.expectedTarget],
+              pickEvents: [result.expectedTarget],
+              recordState: {
+                status: "recorded",
+                id: result.expectedTarget.id,
+                label: result.expectedTarget.label,
               },
             };
             return {
@@ -1183,6 +1241,7 @@ document.documentElement.dataset.ready = "1";
               afterDigit: expectedAfter,
               afterEscape: expectedAfter,
               afterEnter: expectedAfter,
+              afterPickClick: expectedAfterPick,
             };
           }),
         );
