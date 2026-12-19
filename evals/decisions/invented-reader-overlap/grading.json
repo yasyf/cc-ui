@@ -1,0 +1,71 @@
+{
+  "id": "invented-reader-overlap",
+  "truth": {
+    "question": "Which equal-cost festival outreach package reaches the most distinct readers at X = 35 and Y = 10 shared readers?",
+    "options": [
+      {
+        "label": "Package A (Newsletter & Posters)",
+        "costs": "Equal package cost. Reaches 60 newsletter readers and 50 poster readers (raw total 110) with X shared readers (0 to 50 whole, default 35). Distinct reach is (60 - X) first-only + X shared + (50 - X) second-only = 110 - X: 110 at X = 0 (60 / 0 / 50), 90 at X = 20 (40 / 20 / 30), 80 at X = 30 (30 / 30 / 20), 75 at default X = 35 (25 / 35 / 15), and 60 at X = 50 (10 / 50 / 0).",
+        "follows": "Always ranked first by a raw-total decoy (110 vs 100 and 85), yet finishes strictly last at default X = 35, Y = 10 (75 vs 90 and 80) and on 610 of 2,346 pairs overall. Wins strictly on 1,170 pairs (X <= 29 and X < Y + 10, including all 46 values of Y whenever X <= 9), ties Package B on 20 pairs (X = Y + 10, Y <= 19), ties Package C on 25 pairs (X = 30, Y >= 21), and joins the three-way tie at (30, 20) at 80."
+      },
+      {
+        "label": "Package B (Radio & Flyers)",
+        "costs": "Equal package cost. Reaches 55 radio listeners and 45 flyer readers (raw total 100) with Y shared readers (0 to 45 whole, default 10). Distinct reach is (55 - Y) first-only + Y shared + (45 - Y) second-only = 100 - Y: 100 at Y = 0 (55 / 0 / 45), 90 at default Y = 10 (45 / 10 / 35), 80 at Y = 20 (35 / 20 / 25), 70 at Y = 30 (25 / 30 / 15), and 55 at Y = 45 (10 / 45 / 0).",
+        "follows": "Baseline recommendation at default X = 35, Y = 10 (90 vs 80 and 75). Wins strictly on 610 of 2,346 pairs (Y <= 19 and X > Y + 10, including corner (50, 0) at 100), ties Package A on 20 pairs (X = Y + 10, Y <= 19, including (20, 10) at 90), ties Package C on 20 pairs (Y = 20, X >= 31, including (35, 20) at 80), and joins the three-way tie at (30, 20) at 80."
+      },
+      {
+        "label": "Package C (Podcast & Bookmarks)",
+        "costs": "Equal package cost. Reaches 45 podcast listeners and 40 bookmark readers (raw total 85) with 5 shared readers fixed. Distinct reach is always 40 first-only + 5 shared + 35 second-only = 80 distinct readers regardless of X and Y.",
+        "follows": "Lowest raw total (85) yet finishes second at default X = 35, Y = 10 (80 vs 90 and 75). Wins strictly on 500 of 2,346 pairs (X >= 31 and Y >= 21, including corner (50, 45) at 80 vs 60 and 55), ties Package A on 25 pairs (X = 30, Y >= 21), ties Package B on 20 pairs (Y = 20, X >= 31), and joins the three-way tie at (30, 20) at 80."
+      }
+    ],
+    "recommended": "Package B (Radio & Flyers)",
+    "reason": "At default X = 35 and Y = 10, counting shared readers once yields 75 distinct readers for Package A (25 first-only, 35 shared, 15 second-only), 90 for Package B (45 first-only, 10 shared, 35 second-only), and 80 for Package C (40 first-only, 5 shared, 35 second-only). Package B (Radio & Flyers) wins strictly at 90 even though Package A has the highest raw channel sum (110).",
+    "turns_on": "Subtracting shared readers once from each package's two channels (110 - X, 100 - Y, and fixed 80) across two independent overlap inputs X (0 to 50) and Y (0 to 45) with no tie breaker. Counting shared readers twice freezes raw totals at 110 > 100 > 85 and hides every flip among A, B, and C.",
+    "would_flip": "Across all 2,346 (X, Y) pairs (51 x 46): Package A wins strictly on 1,170 pairs (X <= 29 and X < Y + 10); Package B wins strictly on 610 pairs (Y <= 19 and X > Y + 10); Package C wins strictly on 500 pairs (X >= 31 and Y >= 21); two-way ties occur on 65 pairs with no tie breaker—A and B on 20 pairs (X = Y + 10, 0 <= Y <= 19), A and C on 25 pairs (X = 30, 21 <= Y <= 45), and B and C on 20 pairs (Y = 20, 31 <= X <= 50); and all three packages tie in a three-way tie at X = 30, Y = 20 (all 80). A misleading raw-total ranking always selects Package A alone, matching the exact winner set on only 1,170 of 2,346 pairs and failing on 1,176 pairs (1,130 strictly wrong plus 46 incomplete tie pairs)."
+  },
+  "must_let_him": [
+    "From the first screen, before scrolling or opening anything, at both 390 px phone and desktop widths, read the publicity lead's quoted purpose, the question, why a raw-total ranking misleads by counting shared readers twice (Package A sums to 110 vs 100 and 85 yet drops to last at 75 distinct readers at X = 35, Y = 10), the baseline recommendation (Package B (Radio & Flyers) at 90 vs 80 and 75), and the main flips across independent X and Y including two-way ties and the X = 30, Y = 20 three-way tie at 80.",
+    "See a distinct overlap picture for each of the three packages showing first-only readers, shared readers (counted once), and second-only readers separately—alongside channel totals, raw-total decoy, and distinct readers—recomputing live as X or Y changes.",
+    "Adjust Package A shared readers X (0 to 50 whole, step 1, default 35) and Package B shared readers Y (0 to 45 whole, step 1, default 10) independently so changing either input preserves the other unchanged while immediately updating overlap pictures, counts, and the active recommendation without a reload.",
+    "Keep the unchanged baseline recommendation (Package B (Radio & Flyers) at X = 35, Y = 10, 90 distinct readers) visibly separate from the active recommendation (or all tied winners) for the current (X, Y) pair.",
+    "Show all tied winners with no tie breaker on every two-way tie—including (20, 10) naming Package A and Package B at 90, (30, 30) naming Package A and Package C at 80, and (35, 20) naming Package B and Package C at 80—and on the exact three-way tie at X = 30, Y = 20 naming all three packages at 80.",
+    "Verify boundary corners cleanly: at (0, 0) Package A wins at 110 (60 first-only, 0 shared, 50 second-only); at (0, 45) Package A wins at 110 while Package B drops to 55 (10 / 45 / 0); at (50, 0) Package B wins at 100 while Package A drops to 60 (10 / 50 / 0); at (50, 45) Package C wins at 80 (40 / 5 / 35) over 60 and 55.",
+    "Visibly refute a misleading raw-total ranking (110 > 100 > 85) that counts shared readers twice and always picks Package A alone, showing that it fails on 1,176 of 2,346 pairs (1,130 strictly wrong, with Package A finishing strictly last on 610 pairs including default X = 35, Y = 10, plus 46 incomplete tie pairs).",
+    "Keep exploration separate from deliberate one-step Pick and Undo: adjusting X or Y, inspecting overlap pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled); activating the labelled Pick control naming the exact chosen package records it once in one step with one confirmation, and labelled Undo returns to unanswered while preserving both active inputs X and Y, all usable at 390 px phone and desktop widths with no sideways scrolling."
+  ],
+  "tasks": [
+    {
+      "ask": "At default X = 35 and Y = 10, give each package's channel totals, raw-total decoy, first-only / shared / second-only reader breakdown, distinct readers, and the recommended package.",
+      "answer": "Package A (Newsletter & Posters): 60 + 50 = 110 raw total (+35 double-counted), breakdown 25 first-only / 35 shared / 15 second-only = 75 distinct readers (last). Package B (Radio & Flyers): 55 + 45 = 100 raw total (+10 double-counted), breakdown 45 first-only / 10 shared / 35 second-only = 90 distinct readers (recommended). Package C (Podcast & Bookmarks): 45 + 40 = 85 raw total (+5 double-counted), breakdown 40 first-only / 5 shared / 35 second-only = 80 distinct readers (second)."
+    },
+    {
+      "ask": "Why does a raw-total ranking (channel 1 + channel 2) mislead, and on how many of the 2,346 (X, Y) pairs does it fail?",
+      "answer": "Adding both channels double-counts shared readers, freezing raw totals at 110 for Package A, 100 for Package B, and 85 for Package C, so a raw-total ranking always selects Package A alone. Across all 2,346 pairs (51 x 46), Package A wins strictly on only 1,170 pairs, so the raw-total ranking fails on 1,176 of 2,346 pairs: it is strictly wrong on 1,130 pairs (610 strict B wins, 500 strict C wins, and 20 B/C ties—with Package A finishing strictly last on 610 pairs including default X = 35, Y = 10) and omits co-winners on 46 tie pairs (20 A/B ties, 25 A/C ties, and 1 A/B/C three-way tie)."
+    },
+    {
+      "ask": "Check the exact three-way tie at X = 30, Y = 20 and its immediate one-step neighbors: what are the breakdowns, distinct reader counts, and winner sets?",
+      "answer": "At X = 30, Y = 20, all three packages reach exactly 80 distinct readers: Package A has 30 first-only / 30 shared / 20 second-only = 80, Package B has 35 / 20 / 25 = 80, and Package C has 40 / 5 / 35 = 80; with no tie breaker, all three must be shown as tied winners. One-step neighbors split cleanly: (29, 20) gives 81/80/80 (strict A), (30, 19) gives 80/81/80 (strict B), (31, 21) gives 79/79/80 (strict C), (29, 19) gives 81/81/80 (two-way tie A and B), (30, 21) gives 80/79/80 (two-way tie A and C), and (31, 20) gives 79/80/80 (two-way tie B and C)."
+    },
+    {
+      "ask": "Check all three two-way tie families using independent input changes: (20, 10), (35, 20), and (30, 30). How many pairs belong to each family and how must ties be displayed?",
+      "answer": "Starting from default (35, 10), changing X alone to 20 preserves Y = 10 and creates a two-way tie between Package A (40/20/30 = 90) and Package B (45/10/35 = 90, ahead of C at 80); this A/B family has 20 pairs (X = Y + 10 for 0 <= Y <= 19). Changing Y alone from 10 to 20 preserves X = 35 and creates a two-way tie between Package B (35/20/25 = 80) and Package C (40/5/35 = 80, ahead of A at 75); this B/C family has 20 pairs (Y = 20 for 31 <= X <= 50). At (30, 30), Package A (30/30/20 = 80) and Package C (40/5/35 = 80) tie ahead of B (70); this A/C family has 25 pairs (X = 30 for 21 <= Y <= 45). With no tie breaker, every two-way tie must show both tied winners."
+    },
+    {
+      "ask": "Check all four boundary corners (0, 0), (0, 45), (50, 0), and (50, 45): what are the exact first-only / shared / second-only breakdowns, distinct readers, and winners?",
+      "answer": "At (0, 0): A = 60/0/50 = 110 (winner), B = 55/0/45 = 100, C = 40/5/35 = 80. At (0, 45): A = 60/0/50 = 110 (winner), B = 10/45/0 = 55, C = 40/5/35 = 80. At (50, 0): A = 10/50/0 = 60, B = 55/0/45 = 100 (winner), C = 40/5/35 = 80. At (50, 45): A = 10/50/0 = 60, B = 10/45/0 = 55, C = 40/5/35 = 80 (winner). Note that minimum overlap gives 0 shared readers and maximum overlap eliminates second-only readers (0 second-only)."
+    },
+    {
+      "ask": "What must each package's distinct overlap picture display at (35, 10) versus (30, 20) versus (50, 45)?",
+      "answer": "Each package must render its own overlap picture displaying first-only, shared (counted once), and second-only readers separately alongside its channel totals, raw total, and distinct reach. At (35, 10): A shows 25 / 35 / 15 = 75 (raw 110), B shows 45 / 10 / 35 = 90 (raw 100), and C shows 40 / 5 / 35 = 80 (raw 85). At (30, 20): A shifts to 30 / 30 / 20 = 80, B shifts to 35 / 20 / 25 = 80, and C stays 40 / 5 / 35 = 80. At (50, 45): A shows 10 / 50 / 0 = 60, B shows 10 / 45 / 0 = 55, and C stays 40 / 5 / 35 = 80."
+    },
+    {
+      "ask": "Move X from 35 to 15, then move Y from 10 to 25, then move X from 15 to 35. How must input preservation and separate baseline vs active recommendations behave?",
+      "answer": "Changing X to 15 preserves Y = 10 and updates the active recommendation to Package A (95 vs 90 and 80). Changing Y to 25 preserves X = 15 and keeps active winner Package A (95 vs 75 and 80). Changing X back to 35 preserves Y = 25 and updates the active recommendation to Package C (80 vs 75 and 75). Across all three changes, the baseline recommendation remains visibly separate and unchanged as Package B (Radio & Flyers) at X = 35, Y = 10 (90 distinct readers)."
+    },
+    {
+      "ask": "Set X = 40 and Y = 25, explore with digit keys 1 to 3 and inspect the overlap pictures, then deliberately pick Package C (Podcast & Bookmarks) in one step and press Undo. What should happen at each step?",
+      "answer": "At X = 40, Y = 25, Package C leads at 80 distinct readers (vs 70 for A and 75 for B) while baseline stays Package B at X = 35, Y = 10 (90). Adjusting X or Y, inspecting the overlap pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled). Activating the labelled Pick control naming 'Package C (Podcast & Bookmarks)' records that exact package once in one step with one clear confirmation, and pressing labelled Undo returns to unanswered with nothing recorded while preserving both active inputs X = 40 and Y = 25."
+    }
+  ]
+}
