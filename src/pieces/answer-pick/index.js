@@ -1205,7 +1205,7 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   function handleKeydown(ev) {
-    if (ev.isComposing) return;
+    if (ev.defaultPrevented || ev.isComposing) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
     const origin = eventOrigins.get(ev) || null;
     const owningRoot = (origin && origin.root) || findOwningPickerRoot(ev, path);

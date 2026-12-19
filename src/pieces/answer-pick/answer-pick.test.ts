@@ -2702,6 +2702,237 @@ document.documentElement.dataset.ready = "1";
   );
 
   test(
+    "cancelled Enter keydown on a focused option does not commit while an uncancelled control picks the second option at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [, secondChoice] = FOUR_FERRY_CHOICES;
+      const choicesJson = JSON.stringify(FOUR_FERRY_CHOICES).replace(/</g, "\\u003c");
+
+      const buildCancelledEnterHtml = (cancelEnter: boolean) => `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
+</head><body><main id="host"></main><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const captureEvents = [];
+const beforePickerEvents = [];
+const picks = [];
+const pickEvents = [];
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter") return;
+  if (${cancelEnter ? "true" : "false"}) ev.preventDefault();
+  captureEvents.push({ key: ev.key, cancelable: ev.cancelable, defaultPrevented: ev.defaultPrevented });
+}, true);
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter") return;
+  beforePickerEvents.push({
+    key: ev.key,
+    defaultPrevented: ev.defaultPrevented,
+    targetChoiceId: ev.target instanceof HTMLElement ? (ev.target.dataset.apChoiceId ?? null) : null,
+  });
+});
+host.addEventListener("cc-pick", (ev) => { pickEvents.push({ id: ev.detail.id, label: ev.detail.label }); });
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  focusedId: ${JSON.stringify(secondChoice.id)},
+  commitOnOptionEnter: true,
+  shortcutTarget: document,
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apCancelledEnter = { captureEvents, beforePickerEvents, picks, pickEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-cancelled-enter": buildCancelledEnterHtml(true),
+        "/__test-uncancelled-enter": buildCancelledEnterHtml(false),
+      });
+
+      type DomFocus = {
+        isBody: boolean;
+        inHost: boolean;
+        role: string | null;
+        choiceId: string | null;
+        ariaSelected: string | null;
+      };
+      type EnterOutcome = {
+        width: number;
+        mode: "cancelled" | "control";
+        beforeFocus: DomFocus;
+        afterFocus: DomFocus;
+        captureEvents: Array<{ key: string; cancelable: boolean; defaultPrevented: boolean }>;
+        beforePickerEvents: Array<{ key: string; defaultPrevented: boolean; targetChoiceId: string | null }>;
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        stateFocusedId: string | null;
+        status: string;
+        recordedId: string | null;
+        recordedLabel: string | null;
+        recordedBannerId: string | null;
+        commitTargetId: string | null;
+        errors: string[];
+      };
+
+      const cases: ReadonlyArray<{ mode: "cancelled" | "control"; route: string }> = [
+        { mode: "cancelled", route: "/__test-cancelled-enter" },
+        { mode: "control", route: "/__test-uncancelled-enter" },
+      ];
+
+      try {
+        const results: EnterOutcome[] = [];
+
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          for (const item of cases) {
+            const context = await browser.newContext({ viewport: vp });
+            const page = await context.newPage();
+            const errors: string[] = [];
+            page.on("pageerror", (err) => errors.push(err.message));
+            page.on("console", (msg) => {
+              if (msg.type() === "error") errors.push(msg.text());
+            });
+
+            const readFocus = (): Promise<DomFocus> =>
+              page.evaluate(() => {
+                const host = document.getElementById("host")!;
+                const active = document.activeElement;
+                return {
+                  isBody: active === document.body,
+                  inHost: Boolean(active instanceof Node && host.contains(active)),
+                  role: active?.getAttribute("role") ?? null,
+                  choiceId: active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
+                  ariaSelected: active?.getAttribute("aria-selected") ?? null,
+                };
+              });
+
+            try {
+              await page.goto(`${server.baseUrl}${item.route}`, { waitUntil: "load" });
+              await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+              await page.locator(`#host [data-ap-choice-id="${secondChoice.id}"]`).focus();
+              const beforeFocus = await readFocus();
+              await page.keyboard.press("Enter");
+              const afterFocus = await readFocus();
+              const stateSnapshot = await page.evaluate(() => {
+                const host = document.getElementById("host")!;
+                const fix = (
+                  window as unknown as {
+                    __apCancelledEnter: {
+                      captureEvents: Array<{ key: string; cancelable: boolean; defaultPrevented: boolean }>;
+                      beforePickerEvents: Array<{
+                        key: string;
+                        defaultPrevented: boolean;
+                        targetChoiceId: string | null;
+                      }>;
+                      picks: Array<{ id: string; label: string }>;
+                      pickEvents: Array<{ id: string; label: string }>;
+                      handle: {
+                        getState: () => {
+                          focusedId: string | null;
+                          recordState: { status: string; id?: string; label?: string };
+                        };
+                      };
+                    };
+                  }
+                ).__apCancelledEnter;
+                const st = fix.handle.getState();
+                const recordedEl = host.querySelector<HTMLElement>('[data-ap-state="recorded"]');
+                const commitEl = host.querySelector<HTMLElement>("[data-ap-commit]");
+                return {
+                  captureEvents: fix.captureEvents.slice(),
+                  beforePickerEvents: fix.beforePickerEvents.slice(),
+                  picks: fix.picks.slice(),
+                  pickEvents: fix.pickEvents.slice(),
+                  stateFocusedId: st.focusedId,
+                  status: st.recordState.status,
+                  recordedId: st.recordState.id ?? null,
+                  recordedLabel: st.recordState.label ?? null,
+                  recordedBannerId: recordedEl?.dataset.apRecordedId ?? null,
+                  commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                };
+              });
+              results.push({
+                width: vp.width,
+                mode: item.mode,
+                beforeFocus,
+                afterFocus,
+                ...stateSnapshot,
+                errors,
+              });
+            } finally {
+              await page.close();
+              await context.close();
+            }
+          }
+        }
+
+        for (const r of results) {
+          console.log("[answer-pick cancelled-enter]", JSON.stringify(r));
+        }
+
+        const focusedSecond: DomFocus = {
+          isBody: false,
+          inHost: true,
+          role: "option",
+          choiceId: secondChoice.id,
+          ariaSelected: "true",
+        };
+
+        expect(results.length).toBe(4);
+        expect(
+          results.map((r) => ({
+            width: r.width,
+            mode: r.mode,
+            errors: r.errors,
+            beforeFocus: r.beforeFocus,
+            afterFocus: r.mode === "cancelled" ? r.afterFocus : null,
+            captureEvents: r.captureEvents,
+            beforePickerEvents: r.beforePickerEvents,
+            picks: r.picks,
+            pickEvents: r.pickEvents,
+            stateFocusedId: r.stateFocusedId,
+            status: r.status,
+            recordedId: r.recordedId,
+            recordedLabel: r.recordedLabel,
+            recordedBannerId: r.recordedBannerId,
+            commitTargetId: r.commitTargetId,
+          })),
+        ).toEqual(
+          results.map((r) => {
+            const cancelled = r.mode === "cancelled";
+            return {
+              width: r.width,
+              mode: r.mode,
+              errors: [],
+              beforeFocus: focusedSecond,
+              afterFocus: cancelled ? focusedSecond : null,
+              captureEvents: [{ key: "Enter", cancelable: true, defaultPrevented: cancelled }],
+              beforePickerEvents: [{ key: "Enter", defaultPrevented: cancelled, targetChoiceId: secondChoice.id }],
+              picks: cancelled ? [] : [{ id: secondChoice.id, label: secondChoice.label }],
+              pickEvents: cancelled ? [] : [{ id: secondChoice.id, label: secondChoice.label }],
+              stateFocusedId: secondChoice.id,
+              status: cancelled ? "idle" : "recorded",
+              recordedId: cancelled ? null : secondChoice.id,
+              recordedLabel: cancelled ? null : secondChoice.label,
+              recordedBannerId: cancelled ? null : secondChoice.id,
+              commitTargetId: cancelled ? secondChoice.id : null,
+            };
+          }),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
+  test(
     "filterable picker with document shortcuts handles Space, Enter, and filter digits identically in light DOM and an own open shadow root at 390 and 1280",
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
