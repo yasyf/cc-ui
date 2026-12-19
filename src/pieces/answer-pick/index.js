@@ -551,6 +551,7 @@ function resolveCopy(overrides) {
 
 const mountedRoots = new WeakSet();
 const OUTSIDE_INTERACTIVE_SELECTOR = "button, a, summary, [role='tab'], [role='menuitem'], [role='option']";
+const OUTSIDE_DIGIT_EXCLUDED_SELECTOR = "button:not([role='tab']), a[href]:not([role='tab'])";
 
 function isEditableTarget(el) {
   if (!el || !(el instanceof Element)) return false;
@@ -560,6 +561,11 @@ function isEditableTarget(el) {
 function isInteractiveTarget(el) {
   if (!el || !(el instanceof Element)) return false;
   return Boolean(el.closest(OUTSIDE_INTERACTIVE_SELECTOR));
+}
+
+function isOutsideDigitExcludedTarget(el) {
+  if (!el || !(el instanceof Element)) return false;
+  return Boolean(el.closest(OUTSIDE_DIGIT_EXCLUDED_SELECTOR));
 }
 
 function findOwningPickerRoot(ev, path) {
@@ -1201,7 +1207,9 @@ export function mountAnswerPick(host, options = {}) {
     const inOwnRoot = Boolean(localTarget);
     if (!inOwnRoot) {
       if (pathMatches(ev, path, isEditableTarget)) return;
-      if (pathMatches(ev, path, isInteractiveTarget) && !/^[0-9]$/.test(ev.key)) return;
+      if (pathMatches(ev, path, isInteractiveTarget)) {
+        if (!/^[0-9]$/.test(ev.key) || pathMatches(ev, path, isOutsideDigitExcludedTarget)) return;
+      }
     }
     const inInput = inOwnRoot && isEditableTarget(localTarget);
 
