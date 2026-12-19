@@ -554,6 +554,8 @@ const eventOrigins = new WeakMap();
 const OUTSIDE_EDITOR_SELECTOR =
   "input, textarea, select, [contenteditable=''], [contenteditable='true' i], [contenteditable='plaintext-only' i], [role='textbox']";
 const OUTSIDE_INTERACTIVE_SELECTOR = "button, a, summary, [role='tab'], [role='menuitem'], [role='option']";
+const OUTSIDE_TAB_SELECTOR = "[role='tab']";
+const OUTSIDE_DIGIT_EXCLUDED_SELECTOR = "button, a[href]";
 
 function isEditableTarget(el) {
   if (!el || !(el instanceof Element)) return false;
@@ -568,6 +570,16 @@ function isOutsideEditorTarget(el) {
 function isInteractiveTarget(el) {
   if (!el || !(el instanceof Element)) return false;
   return Boolean(el.closest(OUTSIDE_INTERACTIVE_SELECTOR));
+}
+
+function isTabTarget(el) {
+  if (!el || !(el instanceof Element)) return false;
+  return Boolean(el.closest(OUTSIDE_TAB_SELECTOR));
+}
+
+function isOutsideDigitExcludedTarget(el) {
+  if (!el || !(el instanceof Element)) return false;
+  return Boolean(el.closest(OUTSIDE_DIGIT_EXCLUDED_SELECTOR));
 }
 
 function findOwningPickerRoot(ev, path) {
@@ -1221,7 +1233,14 @@ export function mountAnswerPick(host, options = {}) {
     const inOwnRoot = Boolean(localTarget);
     if (!inOwnRoot) {
       if (pathMatches(ev, path, isOutsideEditorTarget)) return;
-      if (pathMatches(ev, path, isInteractiveTarget) && !/^[0-9]$/.test(ev.key)) return;
+      if (pathMatches(ev, path, isInteractiveTarget)) {
+        if (
+          !/^[0-9]$/.test(ev.key) ||
+          (!pathMatches(ev, path, isTabTarget) && pathMatches(ev, path, isOutsideDigitExcludedTarget))
+        ) {
+          return;
+        }
+      }
     }
     const inInput = inOwnRoot && isEditableTarget(localTarget);
 
