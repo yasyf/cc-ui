@@ -2644,7 +2644,7 @@ function buildChoiceFitVariantHtml(
       "</style>",
       [
         "  .scenarios-table { table-layout: fixed; }",
-        '  .scenarios-table th:last-child, .scenarios-table td[data-col="best"] { width: 60px; max-width: 60px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+        '  .scenarios-table thead th:last-child, .scenarios-table td[data-col="best"] { width: 60px; max-width: 60px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
         "  @media (max-width: 560px) {",
         '    .scenarios-table td[data-col="best"] { display: block; width: 72px; max-width: 72px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
         '    .scenarios-table td[data-col="best"]::before { content: attr(data-label) ": "; }',
