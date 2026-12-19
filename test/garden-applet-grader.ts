@@ -902,7 +902,6 @@ export interface WinnerPictureStepResult {
 
 export interface PickClearanceTargetResult {
   target: string;
-  positionStatic: boolean;
   boundsOverlapPx: number;
   hitObscured: boolean;
   minPickGapPx: number | null;
@@ -940,7 +939,6 @@ export interface GardenClarityReport {
     passed: boolean;
   };
   pickClearance: {
-    positionStatic: boolean;
     choiceTitle: PickClearanceTargetResult;
     infeasibleLine: PickClearanceTargetResult;
     passed: boolean;
@@ -971,9 +969,6 @@ async function probeOptionPartAgainstPickBar(
         return r.width > 0 && r.height > 0 ? r : null;
       };
 
-      const barSlot = document.querySelector("#pick-host .cc-ap-bar-slot");
-      const positionStatic = Boolean(barSlot && getComputedStyle(barSlot).position === "static");
-
       const optEl = Array.from(document.querySelectorAll('#pick-host [role="option"]')).find(
         (el) => el.getAttribute("data-ap-choice-label") === label,
       );
@@ -981,7 +976,6 @@ async function probeOptionPartAgainstPickBar(
       if (!targetEl) {
         return {
           target: `${label} ${selector}`,
-          positionStatic,
           boundsOverlapPx: 0,
           hitObscured: true,
           minPickGapPx: null,
@@ -1000,7 +994,6 @@ async function probeOptionPartAgainstPickBar(
       if (!tRect) {
         return {
           target: `${label} ${selector}`,
-          positionStatic,
           boundsOverlapPx: 0,
           hitObscured: true,
           minPickGapPx: null,
@@ -1057,7 +1050,6 @@ async function probeOptionPartAgainstPickBar(
       const ok = roundedOverlap === 0 && !hitObscured && roundedGap !== null && roundedGap > 0;
       return {
         target: `${label} ${selector}`,
-        positionStatic,
         boundsOverlapPx: roundedOverlap,
         hitObscured,
         minPickGapPx: roundedGap,
@@ -1221,15 +1213,19 @@ export async function gradeGardenPlanClarity(page: Page, spec: GardenClaritySpec
   const explorerRegion = page.getByRole("region", { name: EXPLORER_REGION_NAME });
   let featureHintsOk = (await explorerRegion.count()) === 1 && (await explorerRegion.isVisible());
   if (featureHintsOk) {
-    for (const hint of spec.featureConstraintHints) {
-      const label = explorerRegion.locator("label").filter({
-        hasText: new RegExp(`^${escapeRegExp(hint.feature)}(?:\\s|\\(|$)`, "i"),
-      });
-      if ((await label.count()) !== 1 || !(await label.first().isVisible())) {
-        featureHintsOk = false;
-        break;
+    const labelLocators = explorerRegion.locator("label");
+    const labelCount = await labelLocators.count();
+    const visibleLabelTexts: string[] = [];
+    for (let i = 0; i < labelCount; i++) {
+      const label = labelLocators.nth(i);
+      if (await label.isVisible()) {
+        visibleLabelTexts.push(normalizeSpace(await label.innerText()));
       }
-      if (!hint.pattern.test(normalizeSpace(await label.first().innerText()))) {
+    }
+    for (const hint of spec.featureConstraintHints) {
+      const featurePrefix = new RegExp(`^${escapeRegExp(hint.feature)}(?:\\s|\\(|$)`, "i");
+      const matches = visibleLabelTexts.filter((text) => featurePrefix.test(text));
+      if (matches.length !== 1 || !hint.pattern.test(matches[0]!)) {
         featureHintsOk = false;
         break;
       }
@@ -1288,15 +1284,13 @@ export async function gradeGardenPlanClarity(page: Page, spec: GardenClaritySpec
     spec.pickClearanceTargets.infeasibleOptionLabel,
     ".cc-ap-opt-struck",
   );
-  const positionStatic = choiceTitleClearance.positionStatic && infeasibleLineClearance.positionStatic;
-  if (!positionStatic) reasons.push("pick-bar:not-static");
   if (!choiceTitleClearance.ok) {
     reasons.push(`pick-bar:covers-choice-title:${spec.pickClearanceTargets.choiceTitleLabel}`);
   }
   if (!infeasibleLineClearance.ok) {
     reasons.push(`pick-bar:covers-infeasible-line:${spec.pickClearanceTargets.infeasibleOptionLabel}`);
   }
-  const pickClearancePassed = positionStatic && choiceTitleClearance.ok && infeasibleLineClearance.ok;
+  const pickClearancePassed = choiceTitleClearance.ok && infeasibleLineClearance.ok;
 
   // 5. Phone/desktop 1-6 hint matches visible numbered badges inside options without overlapping labels
   const badgeEvidence = await measureChoiceBadges(page);
@@ -1343,7 +1337,6 @@ export async function gradeGardenPlanClarity(page: Page, spec: GardenClaritySpec
       passed: overBudgetPassed,
     },
     pickClearance: {
-      positionStatic,
       choiceTitle: choiceTitleClearance,
       infeasibleLine: infeasibleLineClearance,
       passed: pickClearancePassed,

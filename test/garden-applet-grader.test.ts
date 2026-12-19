@@ -19,7 +19,9 @@ import {
 type AppletVariant = "working" | "decoy";
 type ClarityFault =
   | "static-winner-picture"
-  | "missing-rules-constraints"
+  | "missing-rules-dependencies"
+  | "missing-rules-exclusions"
+  | "missing-explorer-hints"
   | "over-budget-called-legal"
   | "sticky-pick-bar"
   | "hidden-choice-badges";
@@ -290,10 +292,12 @@ function buildGardenAppletHtml(
     )
     .join("\n");
 
-  const showRulesConstraints = fault !== "missing-rules-constraints";
+  const showRulesDependencies = fault !== "missing-rules-dependencies";
+  const showRulesExclusions = fault !== "missing-rules-exclusions";
+  const showExplorerHints = fault !== "missing-explorer-hints";
   const featureCheckboxesHtml = decision.features
     .map((feat, idx) => {
-      const constraint = showRulesConstraints ? featureConstraintSummary(feat) : "";
+      const constraint = showExplorerHints ? featureConstraintSummary(feat) : "";
       const detail = constraint
         ? `${feat.hours} h, ${feat.welcome_points} pts · ${constraint}`
         : `${feat.hours} h, ${feat.welcome_points} pts`;
@@ -303,10 +307,12 @@ function buildGardenAppletHtml(
     })
     .join("\n");
 
-  const rulesConstraintsHtml = showRulesConstraints
-    ? `      <li><strong>Dependencies:</strong> ${escapeHtml(decision.rules.needs)}</li>
-      <li><strong>Exclusive resources:</strong> ${escapeHtml(decision.rules.exclusive)}</li>`
-    : "";
+  const rulesConstraintsHtml = [
+    showRulesDependencies ? `      <li><strong>Dependencies:</strong> ${escapeHtml(decision.rules.needs)}</li>` : "",
+    showRulesExclusions ? `      <li><strong>Exclusive resources:</strong> ${escapeHtml(decision.rules.exclusive)}</li>` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const pickBarCss = fault === "sticky-pick-bar" ? "" : "  #pick-host .cc-ap-bar-slot { position: static; }";
   const badgeCss =
@@ -1813,7 +1819,7 @@ function buildGardenClaritySpec(grading: GardenGradingSpec): GardenClaritySpec {
 
 function formatClaritySummary(name: string, report: GardenClarityReport): string {
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | winnerPic=${report.winnerPicture.passed}(early=${report.winnerPicture.earlyAboveOptions},first=${report.winnerPicture.firstScreenVisible},distinct=${report.winnerPicture.distinctSignatureCount}/${report.winnerPicture.steps.length}) | rules=${report.rules.passed} | overBudget=${report.overBudgetExplorer.passed}(calledLegal=${report.overBudgetExplorer.calledLegal}) | pickClear=${report.pickClearance.passed}(static=${report.pickClearance.positionStatic},titleGap=${report.pickClearance.choiceTitle.minPickGapPx ?? "n/a"}px,infGap=${report.pickClearance.infeasibleLine.minPickGapPx ?? "n/a"}px) | badges=${report.choiceBadges.visibleBadgeCount}/${report.choiceBadges.badges.length} | reasons=${reasons}`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | winnerPic=${report.winnerPicture.passed}(early=${report.winnerPicture.earlyAboveOptions},first=${report.winnerPicture.firstScreenVisible},distinct=${report.winnerPicture.distinctSignatureCount}/${report.winnerPicture.steps.length}) | rules=${report.rules.passed}(deps=${report.rules.dependenciesOk},excl=${report.rules.exclusionsOk},hints=${report.rules.featureHintsOk}) | overBudget=${report.overBudgetExplorer.passed}(calledLegal=${report.overBudgetExplorer.calledLegal}) | pickClear=${report.pickClearance.passed}(titleGap=${report.pickClearance.choiceTitle.minPickGapPx ?? "n/a"}px,titleOverlap=${report.pickClearance.choiceTitle.boundsOverlapPx}px,infGap=${report.pickClearance.infeasibleLine.minPickGapPx ?? "n/a"}px,infOverlap=${report.pickClearance.infeasibleLine.boundsOverlapPx}px) | badges=${report.choiceBadges.visibleBadgeCount}/${report.choiceBadges.badges.length} | reasons=${reasons}`;
 }
 
 describe("invented-garden-opening plan clarity and layout regressions", () => {
@@ -1842,12 +1848,16 @@ describe("invented-garden-opening plan clarity and layout regressions", () => {
           ],
         },
         {
-          route: "missing-rules-constraints",
-          expectedReasons: [
-            "rules:missing-dependencies",
-            "rules:missing-exclusions",
-            "rules:missing-explorer-constraints",
-          ],
+          route: "missing-rules-dependencies",
+          expectedReasons: ["rules:missing-dependencies"],
+        },
+        {
+          route: "missing-rules-exclusions",
+          expectedReasons: ["rules:missing-exclusions"],
+        },
+        {
+          route: "missing-explorer-hints",
+          expectedReasons: ["rules:missing-explorer-constraints"],
         },
         {
           route: "over-budget-called-legal",
@@ -1859,7 +1869,6 @@ describe("invented-garden-opening plan clarity and layout regressions", () => {
         {
           route: "sticky-pick-bar",
           expectedReasons: [
-            "pick-bar:not-static",
             "pick-bar:covers-choice-title:Kids' day",
             "pick-bar:covers-infeasible-line:Full opening",
           ],
@@ -1936,9 +1945,12 @@ describe("invented-garden-opening plan clarity and layout regressions", () => {
           expect(workingReport.overBudgetExplorer.dependenciesValidShown).toBe(true);
           expect(workingReport.overBudgetExplorer.unaffordableShown).toBe(true);
           expect(workingReport.pickClearance.passed).toBe(true);
-          expect(workingReport.pickClearance.positionStatic).toBe(true);
           expect(workingReport.pickClearance.choiceTitle.ok).toBe(true);
+          expect(workingReport.pickClearance.choiceTitle.boundsOverlapPx).toBe(0);
+          expect(workingReport.pickClearance.choiceTitle.hitObscured).toBe(false);
           expect(workingReport.pickClearance.infeasibleLine.ok).toBe(true);
+          expect(workingReport.pickClearance.infeasibleLine.boundsOverlapPx).toBe(0);
+          expect(workingReport.pickClearance.infeasibleLine.hitObscured).toBe(false);
           expect(workingReport.choiceBadges.passed).toBe(true);
           expect(workingReport.choiceBadges.hintVisible).toBe(true);
           expect(workingReport.choiceBadges.hintMentionsDigits).toBe(true);
