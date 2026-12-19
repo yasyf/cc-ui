@@ -1,0 +1,71 @@
+{
+  "id": "invented-workshop-mix",
+  "truth": {
+    "question": "Which equal-cost workshop format maximizes expected completion for a next audience with X = 75% beginners?",
+    "options": [
+      {
+        "label": "Format A (Guided Lab)",
+        "costs": "Equal workshop cost. Pilot completed 80/100 beginners (80%) and 9/10 experienced (90%), pooling to 89/110 (80.91% historical, lowest pooled rate because 100 of 110 pilot attendees were beginners). For next-audience beginner share X%, projected completion is (X/100)*80% + ((100 - X)/100)*90% = (90 - 0.10X)%: 90.00% at 0%, 87.50% at 25% (20.00% + 67.50%), 85.10% at 49% (39.20% + 45.90%), 85.00% at 50% (40.00% + 45.00%), 84.90% at 51% (40.80% + 44.10%), 82.50% at default 75% (60.00% + 22.50%), and 80.00% at 100%.",
+        "follows": "Beats Format B in both groups (80% vs 70% beginners, 90% vs 89% experienced) despite trailing B's pooled historical rate (80.91% vs 87.27%). Baseline recommendation at default X = 75% (82.50%). Wins alone on 50 of 101 mixes (X = 51% to 100%), ties Format C as joint winner at X = 50% (85.00%, no tie breaker), and finishes second on 50 mixes (X = 0% to 49%)."
+      },
+      {
+        "label": "Format B (Open Studio)",
+        "costs": "Equal workshop cost. Pilot completed 7/10 beginners (70%) and 89/100 experienced (89%), pooling to 96/110 (87.27% historical, highest pooled rate because 100 of 110 pilot attendees were experienced). For next-audience beginner share X%, projected completion is (X/100)*70% + ((100 - X)/100)*89% = (89 - 0.19X)%: 89.00% at 0%, 84.25% at 25% (17.50% + 66.75%), 79.69% at 49% (34.30% + 45.39%), 79.50% at 50% (35.00% + 44.50%), 79.31% at 51% (35.70% + 43.61%), 74.75% at default 75% (52.50% + 22.25%), and 70.00% at 100%.",
+        "follows": "Always picked alone by pooling historical counts (96/110 = 87.27% > 85.00% > 80.91%), yet trails both Format A and Format C in both groups (70% < 76% < 80% beginners, 89% < 90% < 94% experienced). Finishes strictly last across all 101 mixes X = 0% to 100% (including 74.75% at default X = 75%)."
+      },
+      {
+        "label": "Format C (Case Clinic)",
+        "costs": "Equal workshop cost. Pilot completed 76/100 beginners (76%) and 94/100 experienced (94%), pooling to 170/200 (85.00% historical from a 50/50 pilot). For next-audience beginner share X%, projected completion is (X/100)*76% + ((100 - X)/100)*94% = (94 - 0.18X)%: 94.00% at 0%, 89.50% at 25% (19.00% + 70.50%), 85.18% at 49% (37.24% + 47.94%), 85.00% at 50% (38.00% + 47.00%), 84.82% at 51% (38.76% + 46.06%), 80.50% at default 75% (57.00% + 23.50%), and 76.00% at 100%.",
+        "follows": "Beats Format B in both groups and achieves the highest experienced completion rate (94%). Wins alone on 50 of 101 mixes (X = 0% to 49%, including 89.50% at X = 25% and 85.18% at X = 49%), ties Format A as joint winner at X = 50% (85.00%, no tie breaker), and finishes second on 50 mixes (X = 51% to 100%, including 80.50% at default X = 75%)."
+      }
+    ],
+    "recommended": "Format A (Guided Lab)",
+    "reason": "At default X = 75% beginners (25% experienced), applying the same audience mix to each format's group rates projects 82.50% for Format A (Guided Lab) (60.00% + 22.50%), 80.50% for Format C (Case Clinic) (57.00% + 23.50%), and 74.75% for Format B (Open Studio) (52.50% + 22.25%). Format A wins strictly while pooled historical leader Format B (87.27% pooled) finishes last.",
+    "turns_on": "Applying the same next-audience beginner share X% and experienced share (100 - X)% to each format's pilot group rates using exact arithmetic before display rounding across X = 0% to 100% with no tie breaker, rather than pooling uneven historical counts where Format B leads overall despite trailing Format A (and Format C) in both groups.",
+    "would_flip": "Across all 101 whole-percent mixes X = 0% to 100%, winners form 3 bands with exact boundaries at 50 and 51: Format C (Case Clinic) wins alone on 50 mixes X = 0% to 49% (94.00% vs A 90.00% and B 89.00% at 0%; 89.50% vs A 87.50% and B 84.25% at 25%; 85.18% vs A 85.10% and B 79.69% at 49%); Format A (Guided Lab) and Format C (Case Clinic) tie as joint winners at X = 50% (both 85.00% vs B 79.50%, no tie breaker); and Format A (Guided Lab) wins alone on 50 mixes X = 51% to 100% (84.90% vs C 84.82% and B 79.31% at 51%; 82.50% vs C 80.50% and B 74.75% at default 75%; 80.00% vs C 76.00% and B 70.00% at 100%). Pooling historical counts picks Format B alone (96/110 = 87.27% vs C 85.00% and A 80.91%), matching 0 of 101 mixes and failing strictly on all 101 because Format B trails both Format A and Format C in both groups."
+  },
+  "must_let_him": [
+    "From the first screen, before scrolling or opening anything, at both 390 px phone and desktop widths, read the organizer's quoted purpose, the question, why pooling historical counts misleads (Format B leads overall at 96/110 = 87.27% despite trailing Format A in both groups, 70% vs 80% beginners and 89% vs 90% experienced, and dropping to last at 74.75% for default X = 75%), the fixed baseline recommendation (Format A (Guided Lab) at 82.50% vs C 80.50% and B 74.75% for X = 75%), and all three winner bands across 0% to 100%.",
+    "See a distinct per-format picture for each of the three formats showing its pilot group rates (80/100 & 9/10, 7/10 & 89/100, 76/100 & 94/100), its target contributions for X% beginners and (100 - X)% experienced, and its projected total completion rate versus its historical pooled rate, updating live as X changes.",
+    "Adjust next-audience beginner share X across all 101 whole-percent mixes from 0% to 100% (inclusive, step 1, default 75%) and see every format picture, target contributions, projected total versus historical pooled rate, and active recommendation or joint winners recompute immediately without a reload using exact arithmetic before display rounding.",
+    "Keep the unchanged fixed baseline recommendation (Format A (Guided Lab) at X = 75%, 82.50%) visibly separate from the active recommendation (or joint winners) for the current X.",
+    "Show the 49/50/51 boundary and endpoints 0% and 100% cleanly using exact arithmetic before display rounding: C wins alone at 0% (94.00% vs A 90.00%, B 89.00%) through 49% (85.18% vs A 85.10%, B 79.69%), A and C tie at 50% (85.00% vs B 79.50%), and A wins alone at 51% (84.90% vs C 84.82%, B 79.31%) through 100% (80.00% vs C 76.00%, B 70.00%).",
+    "Show both joint winners with no tie breaker at X = 50%: naming both Format A (Guided Lab) (40.00% + 45.00% = 85.00%) and Format C (Case Clinic) (38.00% + 47.00% = 85.00%) ahead of Format B (79.50%), even though Format C had a higher historical pooled rate (85.00% vs 80.91%).",
+    "Visibly contrast pooling historical counts (B 96/110 = 87.27% > C 170/200 = 85.00% > A 89/110 = 80.91%): show that Format B leads overall despite trailing Format A in both groups and finishes strictly last on all 101 mixes (0 matches, 101 strictly wrong).",
+    "Keep exploration separate from deliberate one-step Pick and Undo: adjusting X to 25%, inspecting format pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled); activating the labelled Pick control naming Format C (Case Clinic) records it once in one step with one confirmation, and labelled Undo returns to unanswered while preserving X = 25, all usable at 390 px phone and desktop widths with no sideways scrolling."
+  ],
+  "tasks": [
+    {
+      "ask": "At default X = 75% beginners (25% experienced), give each format's pilot group rates, historical pooled rate, target contributions, projected total percentage, and the recommended format.",
+      "answer": "Format A (Guided Lab): pilot 80/100 beginners (80%) and 9/10 experienced (90%), historical pooled 89/110 (80.91%); at X = 75%, target contributions 60.00% + 22.50% = 82.50% (recommended). Format B (Open Studio): pilot 7/10 beginners (70%) and 89/100 experienced (89%), historical pooled 96/110 (87.27%, pooled leader decoy); at X = 75%, target contributions 52.50% + 22.25% = 74.75% (last). Format C (Case Clinic): pilot 76/100 beginners (76%) and 94/100 experienced (94%), historical pooled 170/200 (85.00%); at X = 75%, target contributions 57.00% + 23.50% = 80.50% (second)."
+    },
+    {
+      "ask": "Contrast pooling historical counts with applying the same audience mix across all 101 mixes (0% to 100%): why does Format B lead overall, and on how many mixes does pooling fail?",
+      "answer": "Historical pilot mixes were uneven: Format B drew 100 experienced and only 10 beginners (90.91% experienced), boosting its pooled total to 96/110 (87.27%), while Format A drew 100 beginners and only 10 experienced (89/110 = 80.91%) and Format C drew 100 of each (170/200 = 85.00%). Yet Format B trails Format A in both groups (70% vs 80% beginners, 89% vs 90% experienced) and trails Format C in both groups (70% vs 76%, 89% vs 94%). Applied to the same next-audience mix, Format B finishes strictly last on all 101 mixes (0% to 100%), so the pooled-count decoy matches 0 of 101 mixes and fails strictly on all 101."
+    },
+    {
+      "ask": "Check the boundary at X = 49%, 50%, and 51% using exact arithmetic before display rounding: what are the projected totals and winner sets?",
+      "answer": "At X = 49% (51% experienced), exact projected rates are C 85.18% (37.24% + 47.94%), A 85.10% (39.20% + 45.90%), and B 79.69% (34.30% + 45.39%), so Format C wins alone by 0.08 percentage points. At X = 50% (50% experienced), exact projected rates are A 85.00% (40.00% + 45.00%), C 85.00% (38.00% + 47.00%), and B 79.50% (35.00% + 44.50%), so with no tie breaker both Format A (Guided Lab) and Format C (Case Clinic) must be shown as joint winners. At X = 51% (49% experienced), exact projected rates are A 84.90% (40.80% + 44.10%), C 84.82% (38.76% + 46.06%), and B 79.31% (35.70% + 43.61%), flipping the sole winner to Format A by 0.08 percentage points."
+    },
+    {
+      "ask": "Why does comparing after rounding to whole percentages break around X = 49% and 51%?",
+      "answer": "Rounding projected totals to whole percentages before comparing collapses both Format A and Format C to 85% at X = 49% (85.10% and 85.18%) and at X = 51% (84.90% and 84.82%), falsely turning sole wins for C at 49% and A at 51% into ties. Comparing with exact arithmetic before display rounding preserves the true three bands: C alone 0% to 49%, A and C joint winners at 50% only, and A alone 51% to 100%."
+    },
+    {
+      "ask": "Check the endpoints X = 0% (all experienced) and X = 100% (all beginners): what are each format's target contributions, projected totals, and winner?",
+      "answer": "At X = 0% (0% beginners, 100% experienced), projected totals equal the experienced pilot rates: Format C 94.00% (0.00% + 94.00%, winner), Format A 90.00% (0.00% + 90.00%, second), and Format B 89.00% (0.00% + 89.00%, last). At X = 100% (100% beginners, 0% experienced), projected totals equal the beginner pilot rates: Format A 80.00% (80.00% + 0.00%, winner), Format C 76.00% (76.00% + 0.00%, second), and Format B 70.00% (70.00% + 0.00%, last)."
+    },
+    {
+      "ask": "What must each format's distinct picture show about group rates, target contributions, and projected total versus historical pooled rate at X = 25%, 50%, and 75%?",
+      "answer": "Each format must render its own picture showing fixed pilot group rates alongside live target contributions and projected total versus historical pooled rate. Format A (80/100 = 80%, 9/10 = 90%, historical 80.91%) shows 20.00% + 67.50% = 87.50% at X = 25%, 40.00% + 45.00% = 85.00% at 50%, and 60.00% + 22.50% = 82.50% at 75%. Format B (7/10 = 70%, 89/100 = 89%, historical 87.27%) shows 17.50% + 66.75% = 84.25% at 25%, 35.00% + 44.50% = 79.50% at 50%, and 52.50% + 22.25% = 74.75% at 75%. Format C (76/100 = 76%, 94/100 = 94%, historical 85.00%) shows 19.00% + 70.50% = 89.50% at 25%, 38.00% + 47.00% = 85.00% at 50%, and 57.00% + 23.50% = 80.50% at 75%."
+    },
+    {
+      "ask": "Move X from 75% to 0%, then 50%, then 51%, then 100%. How must the fixed baseline and separate active recommendation behave?",
+      "answer": "Across every change to X, the fixed baseline recommendation stays visibly separate and unchanged as Format A (Guided Lab) at X = 75% (82.50%). Meanwhile the active recommendation updates live: at X = 0% it shows Format C (Case Clinic) (94.00%); at X = 50% it shows joint winners Format A (Guided Lab) and Format C (Case Clinic) (85.00%, no tie breaker); at X = 51% it shows Format A (Guided Lab) (84.90%); and at X = 100% it shows Format A (Guided Lab) (80.00%)."
+    },
+    {
+      "ask": "Set X = 25%, explore with digit keys 1 to 3 and inspect the format pictures, then deliberately Pick Format C (Case Clinic) in one step and press Undo. What should happen at each step?",
+      "answer": "At X = 25% (75% experienced), Format C (Case Clinic) leads alone at 89.50% (19.00% + 70.50%) ahead of Format A at 87.50% (20.00% + 67.50%) and Format B at 84.25% (17.50% + 66.75%), while the fixed baseline remains Format A at X = 75% (82.50%). Adjusting X, inspecting the format pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled). Activating the labelled Pick control naming 'Format C (Case Clinic)' records that exact format once in one step with one clear confirmation, and pressing labelled Undo returns to unanswered with nothing recorded while preserving X = 25."
+    }
+  ]
+}

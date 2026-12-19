@@ -26,6 +26,7 @@ const EXPECTED_IDS = [
   "invented-reader-overlap",
   "invented-shuttle-deadline",
   "invented-stage-setup",
+  "invented-workshop-mix",
 ];
 
 const PST_OFFSET_HOURS = 8;
@@ -79,8 +80,51 @@ function formatClockFrom22(minsSince22: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
+interface Ratio {
+  num: number;
+  den: number;
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x === 0 ? 1 : x;
+}
+
+function reduceRatio(num: number, den: number): Ratio {
+  const g = gcd(num, den);
+  return { num: num / g, den: den / g };
+}
+
+function mulRatios(a: Ratio, b: Ratio): Ratio {
+  return reduceRatio(a.num * b.num, a.den * b.den);
+}
+
+function addRatios(a: Ratio, b: Ratio): Ratio {
+  const g = gcd(a.den, b.den);
+  return reduceRatio(a.num * (b.den / g) + b.num * (a.den / g), (a.den / g) * b.den);
+}
+
+function compareRatios(a: Ratio, b: Ratio): number {
+  return a.num * b.den - b.num * a.den;
+}
+
+function formatRatio(r: Ratio): string {
+  return `${r.num}/${r.den}`;
+}
+
+function formatWholePct(r: Ratio): string {
+  expect((r.num * 100) % r.den).toBe(0);
+  return `${(r.num * 100) / r.den}%`;
+}
+
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the fourteen invented cases with author input separate from grading keys", () => {
+  test("loads exactly the fifteen invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -1760,10 +1804,6 @@ describe("invented-ferry-seats deciding calculations", () => {
     seats_b: number;
     summary: string;
   }
-  interface Ratio {
-    num: number;
-    den: number;
-  }
   const decision = ferryCase.input.decision as {
     ferry: {
       total_seats: number;
@@ -1791,30 +1831,6 @@ describe("invented-ferry-seats deciding calculations", () => {
   const islandA = ferry.islands.find((i) => i.id === "A")!;
   const islandB = ferry.islands.find((i) => i.id === "B")!;
   const demandA = islandA.base_requests;
-
-  function gcd(a: number, b: number): number {
-    let x = Math.abs(a);
-    let y = Math.abs(b);
-    while (y !== 0) {
-      const t = x % y;
-      x = y;
-      y = t;
-    }
-    return x === 0 ? 1 : x;
-  }
-
-  function reduceRatio(num: number, den: number): Ratio {
-    const g = gcd(num, den);
-    return { num: num / g, den: den / g };
-  }
-
-  function compareRatios(a: Ratio, b: Ratio): number {
-    return a.num * b.den - b.num * a.den;
-  }
-
-  function formatRatio(r: Ratio): string {
-    return `${r.num}/${r.den}`;
-  }
 
   function formatPct1(r: Ratio): string {
     return `${((r.num * 100) / r.den).toFixed(1)}%`;
@@ -2375,10 +2391,6 @@ describe("invented-parcel-mix deciding calculations", () => {
     fragile_trials: number;
     summary: string;
   }
-  interface Ratio {
-    num: number;
-    den: number;
-  }
   const decision = parcelCase.input.decision as {
     pilots: {
       equal_cost_options: boolean;
@@ -2402,44 +2414,6 @@ describe("invented-parcel-mix deciding calculations", () => {
       >;
     };
   };
-
-  function gcd(a: number, b: number): number {
-    let x = Math.abs(a);
-    let y = Math.abs(b);
-    while (y !== 0) {
-      const t = x % y;
-      x = y;
-      y = t;
-    }
-    return x === 0 ? 1 : x;
-  }
-
-  function reduceRatio(num: number, den: number): Ratio {
-    const g = gcd(num, den);
-    return { num: num / g, den: den / g };
-  }
-
-  function mulRatios(a: Ratio, b: Ratio): Ratio {
-    return reduceRatio(a.num * b.num, a.den * b.den);
-  }
-
-  function addRatios(a: Ratio, b: Ratio): Ratio {
-    const g = gcd(a.den, b.den);
-    return reduceRatio(a.num * (b.den / g) + b.num * (a.den / g), (a.den / g) * b.den);
-  }
-
-  function compareRatios(a: Ratio, b: Ratio): number {
-    return a.num * b.den - b.num * a.den;
-  }
-
-  function formatRatio(r: Ratio): string {
-    return `${r.num}/${r.den}`;
-  }
-
-  function formatWholePct(r: Ratio): string {
-    expect((r.num * 100) % r.den).toBe(0);
-    return `${(r.num * 100) / r.den}%`;
-  }
 
   function evaluateMethod(opt: ParcelOption, fragileSharePct: number) {
     const stdRate = reduceRatio(opt.standard_intact, opt.standard_trials);
@@ -3809,6 +3783,318 @@ describe("invented-market-stalls deciding calculations", () => {
       "guaranteed",
       "benchmark",
       "picture",
+      "joint winners",
+      "no tie breaker",
+      "baseline",
+      "active",
+      "preserving",
+      "Pick",
+      "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-workshop-mix deciding calculations", () => {
+  const workshopCase = loadDecisionCase("invented-workshop-mix");
+  interface WorkshopGroup {
+    id: "beginners" | "experienced";
+    label: string;
+  }
+  interface WorkshopOption {
+    id: string;
+    label: string;
+    beginner_completed: number;
+    beginner_attendees: number;
+    experienced_completed: number;
+    experienced_attendees: number;
+    summary: string;
+  }
+  const decision = workshopCase.input.decision as {
+    workshop: {
+      one_format_only: boolean;
+      equal_cost_options: boolean;
+      group_rates_hold: boolean;
+      tie_breaker: string | null;
+      base_beginner_share_pct: number;
+      groups: WorkshopGroup[];
+    };
+    options: WorkshopOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const FORMAT_A = "Format A (Guided Lab)";
+  const FORMAT_B = "Format B (Open Studio)";
+  const FORMAT_C = "Format C (Case Clinic)";
+
+  function formatExactPct2(r: Ratio): string {
+    expect((r.num * 10000) % r.den).toBe(0);
+    const bps = (r.num * 10000) / r.den;
+    return `${Math.floor(bps / 100)}.${String(bps % 100).padStart(2, "0")}%`;
+  }
+
+  function formatPct2(r: Ratio): string {
+    return `${((r.num * 100) / r.den).toFixed(2)}%`;
+  }
+
+  function evaluateFormat(opt: WorkshopOption, beginnerSharePct: number) {
+    const begRate = reduceRatio(opt.beginner_completed, opt.beginner_attendees);
+    const expRate = reduceRatio(opt.experienced_completed, opt.experienced_attendees);
+    const totalCompleted = opt.beginner_completed + opt.experienced_completed;
+    const totalAttendees = opt.beginner_attendees + opt.experienced_attendees;
+    const pooledRate = reduceRatio(totalCompleted, totalAttendees);
+    const begWeight = reduceRatio(beginnerSharePct, 100);
+    const expWeight = reduceRatio(100 - beginnerSharePct, 100);
+    const begContrib = mulRatios(begWeight, begRate);
+    const expContrib = mulRatios(expWeight, expRate);
+    const expectedRate = addRatios(begContrib, expContrib);
+    return {
+      label: opt.label,
+      begRate,
+      expRate,
+      totalCompleted,
+      totalAttendees,
+      pooledRate,
+      begContrib,
+      expContrib,
+      expectedRate,
+    };
+  }
+
+  function rankExpected(beginnerSharePct: number) {
+    const evaluated = decision.options.map((opt) => evaluateFormat(opt, beginnerSharePct));
+    const ordered = [...evaluated].sort((a, b) => compareRatios(b.expectedRate, a.expectedRate));
+    const best = ordered[0]!;
+    const winners = evaluated
+      .filter((e) => compareRatios(e.expectedRate, best.expectedRate) === 0)
+      .map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  function rankPooledDecoy(beginnerSharePct: number) {
+    const evaluated = decision.options.map((opt) => evaluateFormat(opt, beginnerSharePct));
+    const ordered = [...evaluated].sort((a, b) => compareRatios(b.pooledRate, a.pooledRate));
+    const best = ordered[0]!;
+    const winners = evaluated
+      .filter((e) => compareRatios(e.pooledRate, best.pooledRate) === 0)
+      .map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  test("validates schema, uneven historical groups, card rows, and default X = 75 vs pooled leader B", () => {
+    const rawGrading = JSON.parse(readFileSync(join(workshopCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.workshop).toEqual({
+      one_format_only: true,
+      equal_cost_options: true,
+      group_rates_hold: true,
+      tie_breaker: null,
+      base_beginner_share_pct: 75,
+      groups: [
+        { id: "beginners", label: "Beginners" },
+        { id: "experienced", label: "Experienced" },
+      ],
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(
+      decision.options.map((o) => [
+        o.beginner_completed,
+        o.beginner_attendees,
+        o.experienced_completed,
+        o.experienced_attendees,
+      ]),
+    ).toEqual([
+      [80, 100, 9, 10],
+      [7, 10, 89, 100],
+      [76, 100, 94, 100],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    expect(decision.changeable_inputs.map((c) => [c.id, c.base, c.range, c.step, c.presets])).toEqual([
+      ["next_beginner_share_pct", 75, [0, 100], 1, [0, 25, 49, 50, 51, 75, 100]],
+    ]);
+
+    const at75 = rankExpected(75);
+    const pooled75 = rankPooledDecoy(75);
+    const [evA, evB, evC] = at75.evaluated;
+
+    // Simpson's reversal: B leads pooled overall despite trailing A (and C) in both groups.
+    expect(compareRatios(evA!.begRate, evB!.begRate)).toBeGreaterThan(0);
+    expect(compareRatios(evA!.expRate, evB!.expRate)).toBeGreaterThan(0);
+    expect(compareRatios(evC!.begRate, evB!.begRate)).toBeGreaterThan(0);
+    expect(compareRatios(evC!.expRate, evB!.expRate)).toBeGreaterThan(0);
+    expect(at75.evaluated.map((e) => formatRatio(e.pooledRate))).toEqual(["89/110", "48/55", "17/20"]);
+    expect(at75.evaluated.map((e) => formatPct2(e.pooledRate))).toEqual(["80.91%", "87.27%", "85.00%"]);
+    expect(pooled75.ordered.map((e) => e.label)).toEqual([FORMAT_B, FORMAT_C, FORMAT_A]);
+    expect(pooled75.winners).toEqual([FORMAT_B]);
+
+    expect(at75.evaluated.map((e) => formatRatio(e.expectedRate))).toEqual(["33/40", "299/400", "161/200"]);
+    expect(at75.evaluated.map((e) => formatExactPct2(e.expectedRate))).toEqual(["82.50%", "74.75%", "80.50%"]);
+    expect(at75.ordered.map((e) => e.label)).toEqual([FORMAT_A, FORMAT_C, FORMAT_B]);
+    expect(at75.winners).toEqual([FORMAT_A]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, groupsText, pooledText, contribText, projectedText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const ev = at75.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        expect(groupsText).toBe(
+          `${opt.beginner_completed}/${opt.beginner_attendees} (${formatWholePct(ev.begRate)}) / ${opt.experienced_completed}/${opt.experienced_attendees} (${formatWholePct(ev.expRate)})`,
+        );
+        expect(pooledText).toBe(
+          compareRatios(ev.pooledRate, pooled75.best.pooledRate) === 0
+            ? `${ev.totalCompleted}/${ev.totalAttendees} (${formatPct2(ev.pooledRate)}, pooled leader)`
+            : `${ev.totalCompleted}/${ev.totalAttendees} (${formatPct2(ev.pooledRate)})`,
+        );
+        expect(contribText).toBe(`${formatExactPct2(ev.begContrib)} + ${formatExactPct2(ev.expContrib)}`);
+        expect(projectedText).toBe(formatExactPct2(ev.expectedRate));
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(workshopCase.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(workshopCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe(FORMAT_A);
+      expect(at75.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("independently checks all 101 mixes with exact arithmetic before display rounding, 49/50/51, endpoints, and pooled decoy", () => {
+    const counts: Record<string, number> = {
+      [FORMAT_C]: 0,
+      [`${FORMAT_A}|${FORMAT_C}`]: 0,
+      [FORMAT_A]: 0,
+    };
+    const switchXs: number[] = [];
+    let prevKey = "";
+    let totalMixes = 0;
+    let bLastCount = 0;
+    let pooledMatches = 0;
+    let pooledWrong = 0;
+
+    for (let x = 0; x <= 100; x++) {
+      totalMixes++;
+      const res = rankExpected(x);
+      const decoy = rankPooledDecoy(x);
+      const [evA, evB, evC] = res.evaluated;
+
+      for (const ev of res.evaluated) {
+        expect(compareRatios(addRatios(ev.begContrib, ev.expContrib), ev.expectedRate)).toBe(0);
+      }
+      expect(compareRatios(evA!.expectedRate, reduceRatio(9000 - 10 * x, 10000))).toBe(0);
+      expect(compareRatios(evB!.expectedRate, reduceRatio(8900 - 19 * x, 10000))).toBe(0);
+      expect(compareRatios(evC!.expectedRate, reduceRatio(9400 - 18 * x, 10000))).toBe(0);
+
+      const expectedWinners = x <= 49 ? [FORMAT_C] : x === 50 ? [FORMAT_A, FORMAT_C] : [FORMAT_A];
+      expect(res.winners).toEqual(expectedWinners);
+
+      if (
+        compareRatios(evB!.expectedRate, evA!.expectedRate) < 0 &&
+        compareRatios(evB!.expectedRate, evC!.expectedRate) < 0
+      ) {
+        bLastCount++;
+      }
+
+      const winnerKey = res.winners.join("|");
+      if (prevKey && winnerKey !== prevKey) switchXs.push(x);
+      prevKey = winnerKey;
+      counts[winnerKey] = (counts[winnerKey] ?? 0) + 1;
+
+      expect(decoy.winners).toEqual([FORMAT_B]);
+      if (decoy.winners.join("|") === winnerKey) {
+        pooledMatches++;
+      } else {
+        pooledWrong++;
+      }
+    }
+
+    expect(totalMixes).toBe(101);
+    expect(switchXs).toEqual([50, 51]);
+    expect(counts).toEqual({
+      [FORMAT_C]: 50,
+      [`${FORMAT_A}|${FORMAT_C}`]: 1,
+      [FORMAT_A]: 50,
+    });
+    expect(bLastCount).toBe(101);
+    expect(pooledMatches).toBe(0);
+    expect(pooledWrong).toBe(101);
+
+    // Whole-percent display rounding before comparison would falsely tie A and C at 49 and 51.
+    for (const x of [49, 51]) {
+      const [evA, , evC] = rankExpected(x).evaluated;
+      expect(Math.round((evA!.expectedRate.num * 100) / evA!.expectedRate.den)).toBe(85);
+      expect(Math.round((evC!.expectedRate.num * 100) / evC!.expectedRate.den)).toBe(85);
+      expect(compareRatios(evA!.expectedRate, evC!.expectedRate)).not.toBe(0);
+    }
+
+    const milestones: Array<[number, [string, string, string], [string, string, string], string[]]> = [
+      [0, ["9/10", "89/100", "47/50"], ["90.00%", "89.00%", "94.00%"], [FORMAT_C]],
+      [25, ["7/8", "337/400", "179/200"], ["87.50%", "84.25%", "89.50%"], [FORMAT_C]],
+      [49, ["851/1000", "7969/10000", "4259/5000"], ["85.10%", "79.69%", "85.18%"], [FORMAT_C]],
+      [50, ["17/20", "159/200", "17/20"], ["85.00%", "79.50%", "85.00%"], [FORMAT_A, FORMAT_C]],
+      [51, ["849/1000", "7931/10000", "4241/5000"], ["84.90%", "79.31%", "84.82%"], [FORMAT_A]],
+      [75, ["33/40", "299/400", "161/200"], ["82.50%", "74.75%", "80.50%"], [FORMAT_A]],
+      [100, ["4/5", "7/10", "19/25"], ["80.00%", "70.00%", "76.00%"], [FORMAT_A]],
+    ];
+    for (const [x, expectedRatios, expectedPcts, expectedWinners] of milestones) {
+      const res = rankExpected(x);
+      expect(res.evaluated.map((e) => formatRatio(e.expectedRate))).toEqual(expectedRatios);
+      expect(res.evaluated.map((e) => formatExactPct2(e.expectedRate))).toEqual(expectedPcts);
+      expect(res.winners).toEqual(expectedWinners);
+    }
+
+    const allTasksText = workshopCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = workshopCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+    for (const token of [
+      "82.50",
+      "74.75",
+      "80.50",
+      "87.27%",
+      "85.18%",
+      "85.10%",
+      "84.90%",
+      "84.82%",
+      "49",
+      "50",
+      "51",
+      "25",
+      "picture",
+      "contributions",
+      "historical",
+      "exact arithmetic",
       "joint winners",
       "no tie breaker",
       "baseline",
