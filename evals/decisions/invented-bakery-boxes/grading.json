@@ -1,0 +1,72 @@
+{
+  "id": "invented-bakery-boxes",
+  "truth": {
+    "question": "Which bakery minimizes actual spend on whole boxes of identical rolls for N = 17 people?",
+    "options": [
+      {
+        "label": "Small box (Clover Bakery)",
+        "costs": "6 rolls per whole box for $9 ($1.50/roll, highest unit price). Spend is ceil(N / 6) * $9: $9 for 1 to 6 (1 box, 6 rolls), $18 for 7 to 12 (2 boxes, 12 rolls), $27 for 13 to 18 (3 boxes, 18 rolls; at N = 17: 17 served, 1 extra), $36 for 19 to 24 (4 boxes, 24 rolls), $45 for 25 to 30 (5 boxes, 30 rolls), and $54 for 31 to 32 (6 boxes, 36 rolls).",
+        "follows": "Baseline recommendation at N = 17 ($27 vs $28 and $42) and strict winner on 14 of 32 headcounts: N = 1 to 6 ($9), 11 to 12 ($18), 17 to 18 ($27), and 21 to 24 ($36). Loses to Medium at 7 to 10 ($18 vs $14) and 19 to 20 ($36 vs $28), loses to Large at 13 to 16 ($27 vs $21) and 31 to 32 ($54 vs $42), and finishes last across 25 to 30 ($45 vs $42 and $42)."
+      },
+      {
+        "label": "Medium box (Hearth Bakery)",
+        "costs": "10 rolls per whole box for $14 ($1.40/roll). Spend is ceil(N / 10) * $14: $14 for 1 to 10 (1 box, 10 rolls), $28 for 11 to 20 (2 boxes, 20 rolls; at N = 17: 17 served, 3 extra; at N = 19: 19 served, 1 extra), $42 for 21 to 30 (3 boxes, 30 rolls; 5 to 0 extra across 25 to 30), and $56 for 31 to 32 (4 boxes, 40 rolls).",
+        "follows": "Finishes second at base N = 17 ($28, $1 behind Small). Wins strictly on 6 of 32 headcounts: N = 7 to 10 ($14) and 19 to 20 ($28). Ties Large box (Millstone Bakery) for first across all 6 headcounts N = 25 to 30 at $42 (no tie breaker despite 2 fewer extra rolls than Large), ties Large for second across 21 to 24 at $42, and finishes last at 11 to 16 ($28) and 31 to 32 ($56)."
+      },
+      {
+        "label": "Large box (Millstone Bakery)",
+        "costs": "16 rolls per whole box for $21 ($1.3125/roll, lowest unit price). Spend is ceil(N / 16) * $21: $21 for 1 to 16 (1 box, 16 rolls; at N = 16: 16 served, 0 extra) and $42 for 17 to 32 (2 boxes, 32 rolls; at N = 17: 17 served, 15 extra; at N = 25 to 30: 7 to 2 extra; at N = 32: 32 served, 0 extra).",
+        "follows": "Always ranked first by a prorated fractional-box decoy ($1.3125/roll, $22.3125 prorated at N = 17), yet wins strictly on only 6 of 32 headcounts: N = 13 to 16 ($21) and 31 to 32 ($42). Ties Medium box (Hearth Bakery) for first across N = 25 to 30 at $42, finishes strictly last on 14 headcounts (1 to 10 and 17 to 20, costing $15 over Small at 17 to 18 and $14 over Medium at 19 to 20), and ties Medium for last at 21 to 24 ($42 vs $36)."
+      }
+    ],
+    "recommended": "Small box (Clover Bakery)",
+    "reason": "At N = 17 people, buying whole boxes from one supplier costs $27 with Small box (Clover Bakery) (3 boxes = 18 rolls, 1 extra), $28 with Medium box (Hearth Bakery) (2 boxes = 20 rolls, 3 extra), and $42 with Large box (Millstone Bakery) (2 boxes = 32 rolls, 15 extra). Small box wins strictly even though it has the highest per-roll price ($1.50 vs $1.40 and $1.3125).",
+    "turns_on": "Indivisible whole-box step jumps (ceil(N / rolls_per_box) * price_usd) with valueless leftovers and no tie breaker. Whenever headcount crosses a box multiple (6, 10, 12, 16, 18, 20, 24, 30), that supplier jumps by a full box price ($9, $14, or $21), repeatedly overturning the unit-price order across 8 boundary switches in N = 1 to 32.",
+    "would_flip": "Across N = 1 to 32, winner sets switch at 8 boundaries (7, 11, 13, 17, 19, 21, 25, 31): Small box (Clover Bakery) wins strictly for 1 to 6 ($9), 11 to 12 ($18), 17 to 18 ($27), and 21 to 24 ($36); Medium box (Hearth Bakery) wins strictly for 7 to 10 ($14) and 19 to 20 ($28); Large box (Millstone Bakery) wins strictly for 13 to 16 ($21) and 31 to 32 ($42); and Medium box (Hearth Bakery) and Large box (Millstone Bakery) tie exactly at $42 across 25 to 30 (with Small at $45 and no tie breaker). A prorated fractional-box model always picks Large box alone, matching the exact winner set on only 6 of 32 headcounts (13 to 16 and 31 to 32) and failing on 26 of 32 (strictly wrong on 20, omitting co-winner Medium on the 6 tied values 25 to 30)."
+  },
+  "must_let_him": [
+    "From the first screen, before scrolling or opening anything, at both 390 px phone and desktop widths, read the office coordinator's quoted purpose, the question, why a prorated fractional-box model misleads (Large box costs $1.3125/roll yet jumps from $21 at N = 16 to $42 at N = 17 with 15 extra rolls), the baseline recommendation (Small box (Clover Bakery) at $27 vs $28 and $42 for N = 17), and the main flip ranges across 1 to 32 including N = 16, 17, 19, and the 25 to 30 tie.",
+    "See a distinct whole-box picture for each of the three bakeries showing whole boxes bought, served rolls, extra leftover rolls, and total actual cost, updating live as headcount N changes.",
+    "Adjust headcount N from 1 to 32 in whole people (step 1, including 1, 6, 7, 10, 11, 12, 13, 16, 17, 18, 19, 20, 21, 24, 25, 30, 31, and 32) and see all three whole-box pictures, box counts, served and extra rolls, actual spend, and active winner or exact tie recompute immediately without a reload.",
+    "Keep the unchanged baseline recommendation (Small box (Clover Bakery) at N = 17, $27) visibly separate from the active recommendation (or both tied winners across N = 25 to 30) for the current headcount N.",
+    "Show the dramatic boundary jump from N = 16 to N = 17: at 16, Large box (Millstone Bakery) wins at $21 (1 box, 16 served, 0 extra) vs Small $27 and Medium $28; at 17, Large jumps to $42 (2 boxes, 17 served, 15 extra) and Small box (Clover Bakery) wins at $27 (3 boxes, 1 extra) vs Medium $28 (2 boxes, 3 extra).",
+    "Show the subsequent jumps cleanly: at N = 19, Small jumps to $36 (4 boxes, 5 extra) so Medium box (Hearth Bakery) wins at $28 (2 boxes, 1 extra) vs Large $42; at N = 21, Medium jumps to $42 so Small wins at $36; at N = 31, both Small ($54) and Medium ($56) jump so Large wins at $42.",
+    "Show both tied winners across N = 25 to 30 naming Medium box (Hearth Bakery) and Large box (Millstone Bakery) at $42 (ahead of Small at $45), with no tie breaker even though Medium has 2 fewer leftover rolls (5 vs 7 extra at 25; 0 vs 2 extra at 30).",
+    "Visibly refute a misleading prorated fractional-box model: show that lowest unit price ($1.3125/roll, $22.3125 prorated at N = 17) always chooses Large box alone, matching the exact whole-box winner set on only 6 of 32 headcounts (13 to 16 and 31 to 32) and failing on 26 of 32.",
+    "Keep exploration separate from deliberate one-step Pick and Undo: adjusting N, inspecting whole-box pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled); activating the labelled Pick control naming the exact chosen bakery records it once in one step with one confirmation, and labelled Undo returns to unanswered while retaining active headcount N, all usable at 390 px phone and desktop widths with no sideways scrolling."
+  ],
+  "tasks": [
+    {
+      "ask": "At baseline N = 17 people, give each bakery's whole boxes needed, served and extra rolls, actual spend, prorated fractional-box decoy cost, and the recommended bakery.",
+      "answer": "Small box (Clover Bakery): 3 boxes = 18 rolls (17 served, 1 extra), actual spend $27 ($25.50 prorated at $1.50/roll) — recommended. Medium box (Hearth Bakery): 2 boxes = 20 rolls (17 served, 3 extra), actual spend $28 ($23.80 prorated at $1.40/roll) — second. Large box (Millstone Bakery): 2 boxes = 32 rolls (17 served, 15 extra), actual spend $42 ($22.3125 prorated at $1.3125/roll) — last."
+    },
+    {
+      "ask": "Why does a prorated fractional-box model (N * unit price) mislead, and on how many of the 32 headcounts from N = 1 to 32 does it fail?",
+      "answer": "Because $21/16 = $1.3125/roll < $14/10 = $1.40/roll < $9/6 = $1.50/roll, prorating fractional boxes always picks Large box (Millstone Bakery) alone for every N from 1 to 32. With indivisible whole boxes, Large wins strictly on only 6 of 32 headcounts (N = 13 to 16 and 31 to 32), so the prorated model fails on 26 of 32 headcounts: it is strictly wrong on 20 headcounts (1 to 12 and 17 to 24, finishing last on 14 of them and overpaying by $15 at N = 17 to 18) and omits co-winner Medium box (Hearth Bakery) on the 6 tied headcounts 25 to 30."
+    },
+    {
+      "ask": "Compare N = 16 and N = 17 across the Large box boundary jump: what changes in boxes, extra rolls, actual spend, and winner?",
+      "answer": "At N = 16, Large box (Millstone Bakery) needs 1 box (16 served, 0 extra) for $21 and wins strictly over Small box (3 boxes, 2 extra, $27) and Medium box (2 boxes, 4 extra, $28). Adding 1 person to N = 17 forces Large box into a second whole box (32 rolls: 17 served, 15 extra), jumping its cost by $21 to $42 (last), while Small stays at 3 boxes ($27, 1 extra) and becomes the strict winner ahead of Medium at 2 boxes ($28, 3 extra)."
+    },
+    {
+      "ask": "Check N = 18, N = 19, and N = 21: how do Small and Medium box jumps hand the lead back and forth?",
+      "answer": "At N = 18, Small box fills 3 exact boxes (18 served, 0 extra, $27) and wins ahead of Medium (2 boxes, 2 extra, $28) and Large (2 boxes, 14 extra, $42). At N = 19, Small jumps to 4 boxes (24 rolls, 5 extra, $36), handing the strict win to Medium box (Hearth Bakery) at $28 (2 boxes, 19 served, 1 extra) while Large stays last at $42 (13 extra). At N = 21, Medium jumps to 3 boxes ($42, 9 extra, tying Large's $42 with 11 extra for second), returning the strict win to Small box at $36 (4 boxes, 3 extra)."
+    },
+    {
+      "ask": "Check the exact tie band N = 25 to 30 (especially endpoints N = 25 and N = 30) and the jump at N = 31 to 32: who wins, what are the leftovers, and how must ties be displayed?",
+      "answer": "At N = 25, Small jumps to 5 boxes ($45, 5 extra), while Medium (3 boxes, 30 rolls, 5 extra) and Large (2 boxes, 32 rolls, 7 extra) tie for first at $42. Both stay tied at $42 through N = 30 (where Medium has 0 extra and Large has 2 extra, vs Small at $45 with 0 extra); because leftovers have no value and there is no tie breaker, both Medium box (Hearth Bakery) and Large box (Millstone Bakery) must be shown as tied winners across 25 to 30. At N = 31, Small jumps to 6 boxes ($54, 5 extra) and Medium jumps to 4 boxes ($56, 9 extra), leaving Large box (Millstone Bakery) the strict winner at $42 (2 boxes, 1 extra at 31 and 0 extra at 32)."
+    },
+    {
+      "ask": "Trace the early range N = 1 to 13 across its boundary switches (6 to 7, 10 to 11, and 12 to 13): what are the exact costs, leftovers, and winners?",
+      "answer": "For N = 1 to 6, every bakery needs 1 box so Small wins at $9 (5 to 0 extra) vs Medium $14 (9 to 4 extra) and Large $21 (15 to 10 extra). At N = 7, Small jumps to 2 boxes ($18, 5 extra) so Medium wins at $14 (1 box, 3 extra at 7 down to 0 extra at 10). At N = 11, Medium jumps to 2 boxes ($28, 9 extra) so Small regains the win at $18 (2 boxes, 1 extra at 11 and 0 extra at 12, beating Large at $21). At N = 13, Small jumps to 3 boxes ($27, 5 extra) so Large wins at $21 (1 box, 3 extra at 13 down to 0 extra at 16)."
+    },
+    {
+      "ask": "What must each bakery's distinct whole-box picture show at N = 17 versus N = 25 versus N = 32?",
+      "answer": "Each option must render its own whole-box picture displaying whole boxes bought, served rolls, extra leftover rolls, and total actual cost. At N = 17: Small shows 3 boxes (17 served, 1 extra, $27), Medium shows 2 boxes (17 served, 3 extra, $28), and Large shows 2 boxes (17 served, 15 extra, $42). At N = 25: Small shows 5 boxes (25 served, 5 extra, $45), Medium shows 3 boxes (25 served, 5 extra, $42), and Large shows 2 boxes (25 served, 7 extra, $42). At N = 32: Small shows 6 boxes (32 served, 4 extra, $54), Medium shows 4 boxes (32 served, 8 extra, $56), and Large shows 2 boxes (32 served, 0 extra, $42)."
+    },
+    {
+      "ask": "Move headcount N from 17 to 19 and 25, explore with digit keys 1 to 3 and inspect the whole-box pictures, then deliberately pick Medium box (Hearth Bakery) at N = 19 in one step and press Undo. What should happen at each step?",
+      "answer": "While N changes, the baseline recommendation remains visibly fixed as Small box (Clover Bakery) at N = 17 ($27), separate from the active recommendation (Medium box (Hearth Bakery) at $28 for N = 19; both tied winners Medium box (Hearth Bakery) and Large box (Millstone Bakery) at $42 for N = 25). Adjusting N, inspecting whole-box pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled). At N = 19, activating the labelled Pick control naming 'Medium box (Hearth Bakery)' records that exact option once in one step with one clear confirmation, and pressing labelled Undo returns to unanswered with nothing recorded while retaining N = 19."
+    }
+  ]
+}

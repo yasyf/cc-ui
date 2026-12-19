@@ -1,0 +1,131 @@
+{
+  "id": "invented-bakery-boxes",
+  "kind_of_decision": "Indivisible whole-box purchasing: choosing one bakery supplier to cover whole-person demand with whole boxes only when the lowest per-roll price loses repeatedly as demand crosses box boundaries",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the office breakfast, bakeries, box sizes, prices, rules and quoted line are made up for this case. No real person, company, place or decision is named.",
+    "drive": "Willow Street morning meeting: ordering identical fresh rolls from one local bakery in whole boxes to give each attendee one roll.",
+    "asked_on": "Sat Dec 19, 10:55 AM",
+    "why_now": "Three bakeries sell identical rolls in unlimited whole boxes only, and the order must go to one supplier: Small box (Clover Bakery) sells 6 rolls for $9 ($1.50/roll), Medium box (Hearth Bakery) sells 10 rolls for $14 ($1.40/roll), and Large box (Millstone Bakery) sells 16 rolls for $21 ($1.3125/roll). Today's headcount is N = 17 people (adjustable 1 to 32 in whole people), one roll each, with no value for leftover rolls and no tie breaker.",
+    "what_it_is_for": {
+      "quote": "Spend the least actual money to give every person one roll, paying for whole boxes rather than chasing the lowest per-roll sticker price.",
+      "who_and_when": "The office coordinator, in the meeting catering checklist (invented)."
+    },
+    "rules": {
+      "goal": "Minimize actual whole-box spend to cover N people (1 to 32 whole people, one roll each): boxes = ceil(N / rolls_per_box), total_rolls = boxes * rolls_per_box, extra_rolls = total_rolls - N, total_cost_usd = boxes * price_usd.",
+      "supplier_and_boxes": "Choose one bakery only (no mixing box sizes across suppliers). Unlimited whole boxes are available; fractional boxes cannot be bought.",
+      "leftovers_and_ties": "Leftover rolls have zero value and there is no tie breaker. Whenever two bakeries tie for the lowest actual spend, show all tied winners.",
+      "why_unit_price_misleads": "Prorating fractional boxes by unit price ($1.3125/roll for Large vs $1.40 for Medium and $1.50 for Small) always ranks Large first across every N from 1 to 32. Because boxes are indivisible, crossing 16 to 17 forces a second 16-roll box ($21 to $42) with 15 leftover rolls, reversing the order completely at N = 17: Small wins at $27 (3 boxes, 1 extra), Medium is second at $28 (2 boxes, 3 extra), and Large finishes last at $42 (2 boxes, 15 extra)."
+    },
+    "order": {
+      "one_supplier_only": true,
+      "whole_boxes_only": true,
+      "unlimited_boxes": true,
+      "rolls_per_person": 1,
+      "leftover_value_usd": 0,
+      "tie_breaker": null,
+      "base_people": 17
+    },
+    "options": [
+      {
+        "id": "small-box",
+        "label": "Small box (Clover Bakery)",
+        "bakery": "Clover Bakery",
+        "rolls_per_box": 6,
+        "price_usd": 9,
+        "summary": "6 rolls per box for $9 ($1.50/roll, highest unit price). At base N = 17, needs 3 boxes (18 rolls: 17 served, 1 extra) for $27 and wins strictly. Also wins for N = 1 to 6 ($9), 11 to 12 ($18), 17 to 18 ($27), and 21 to 24 ($36); jumps by $9 at N = 7, 13, 19, 25, and 31."
+      },
+      {
+        "id": "medium-box",
+        "label": "Medium box (Hearth Bakery)",
+        "bakery": "Hearth Bakery",
+        "rolls_per_box": 10,
+        "price_usd": 14,
+        "summary": "10 rolls per box for $14 ($1.40/roll). At base N = 17, needs 2 boxes (20 rolls: 17 served, 3 extra) for $28 (second). Wins strictly for N = 7 to 10 ($14) and 19 to 20 ($28), and ties Large box (Millstone Bakery) for first across N = 25 to 30 at $42 (3 boxes, 30 rolls); jumps by $14 at N = 11, 21, and 31."
+      },
+      {
+        "id": "large-box",
+        "label": "Large box (Millstone Bakery)",
+        "bakery": "Millstone Bakery",
+        "rolls_per_box": 16,
+        "price_usd": 21,
+        "summary": "16 rolls per box for $21 ($1.3125/roll, lowest unit price). Wins strictly only for N = 13 to 16 ($21) and 31 to 32 ($42), and ties Medium box (Hearth Bakery) across N = 25 to 30 at $42. Crossing 16 to 17 adds a second box ($21 to $42), leaving 15 extra rolls and last place at base N = 17."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "people_count",
+        "label": "People attending (N)",
+        "base": 17,
+        "range": [1, 32],
+        "step": 1,
+        "presets": [16, 17, 19, 25, 32],
+        "meaning": "Headcount N in whole people (1 to 32, step 1, one roll per person). Changing N immediately recomputes each bakery's whole boxes needed, served and extra rolls, actual spend, and active winner or exact tie."
+      }
+    ],
+    "card": {
+      "title": "Which bakery minimizes actual spend on whole boxes of identical rolls for N = 17 people?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Order identical rolls from one bakery only, unlimited whole boxes only: 6 for $9, 10 for $14, or 16 for $21. Cover N people with one roll each (N = 17 today, adjustable 1 to 32). Leftovers have zero value and there is no tie breaker: minimize actual spend and show all tied winners."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Box size & price",
+            "Unit price (decoy)",
+            "Boxes needed (N = 17)",
+            "Rolls (served + extra)",
+            "Actual spend (N = 17)"
+          ],
+          "rows": [
+            [
+              "Small box (Clover Bakery)",
+              "6 rolls / $9",
+              "$1.50/roll ($25.50 prorated)",
+              "3 boxes",
+              "18 (17 served, 1 extra)",
+              "$27"
+            ],
+            [
+              "Medium box (Hearth Bakery)",
+              "10 rolls / $14",
+              "$1.40/roll ($23.80 prorated)",
+              "2 boxes",
+              "20 (17 served, 3 extra)",
+              "$28"
+            ],
+            [
+              "Large box (Millstone Bakery)",
+              "16 rolls / $21",
+              "$1.3125/roll ($22.3125 prorated)",
+              "2 boxes",
+              "32 (17 served, 15 extra)",
+              "$42"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Small box (Clover Bakery)" },
+            { "label": "Medium box (Hearth Bakery)" },
+            { "label": "Large box (Millstone Bakery)" }
+          ],
+          "recommended": "Small box (Clover Bakery)",
+          "reason": "At N = 17 people, Large box (Millstone Bakery) must buy a second 16-roll box ($42, 15 extra rolls) despite its lowest per-roll price ($1.3125), so Small box (Clover Bakery) wins at $27 (3 boxes, 1 extra), edging out Medium box (Hearth Bakery) at $28 (2 boxes, 3 extra)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, show the office coordinator's quoted purpose, the question, why prorating fractional boxes by lowest unit price misleads (Large costs $1.3125/roll yet jumps from $21 at N = 16 to $42 at N = 17 with 15 extra rolls), the baseline recommendation (Small box (Clover Bakery) at $27 vs $28 and $42 for N = 17), and the key switches across 1 to 32: Large wins at 13 to 16 and 31 to 32, Small wins at 1 to 6, 11 to 12, 17 to 18, and 21 to 24, Medium wins at 7 to 10 and 19 to 20, and Medium and Large tie at $42 across 25 to 30.",
+      "must_fit": "390 px wide first with no sideways scrolling; every control reachable by keyboard and touch, with labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each bakery as its own distinct whole-box picture showing its whole boxes, served rolls, extra leftover rolls, and total actual cost (paired with box count and capacity), recomputed live as N changes from 1 to 32.",
+      "constraints": "Changing headcount N (1 to 32 in whole people, step 1, with quick presets for 16, 17, 19, 25, and 32) immediately updates all three whole-box pictures, box counts, served and extra rolls, actual spend, and active winner or exact tie without a reload. Clearly show boundary jumps—especially 16 to 17 (Large $21 to $42), 18 to 19 (Small $27 to $36, Medium wins at $28), 20 to 21 (Medium $28 to $42, Small wins at $36), 24 to 25 (Small $36 to $45, Medium and Large tie at $42), and 30 to 31 (Medium $42 to $56 and Small $45 to $54, Large wins at $42)—and show both tied winners across N = 25 to 30.",
+      "winner_and_labels": "Keep the unchanged baseline recommendation (Small box (Clover Bakery) at N = 17, $27) visibly separate from the active recommendation (or both tied winners across N = 25 to 30) for the current N, while preserving the three exact recordable option labels.",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo. Adjusting N, inspecting whole-box pictures, or pressing digits 1 to 3 (moving focus among the three choices) records nothing; Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen bakery records it once in one step with one clear confirmation, and a labelled Undo control returns to unanswered while retaining the active headcount N."
+    }
+  }
+}
