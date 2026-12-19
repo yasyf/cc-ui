@@ -778,6 +778,10 @@ function buildBakeryBoxesGradingSpec(gradingKey: DecisionGradingKey): BakeryBoxe
     makeScenario({ key: "n-1", peopleCount: 1 }),
     makeScenario({ key: "n-6", peopleCount: 6 }),
     makeScenario({ key: "n-7", peopleCount: 7 }),
+    makeScenario({ key: "n-10", peopleCount: 10 }),
+    makeScenario({ key: "n-11", peopleCount: 11 }),
+    makeScenario({ key: "n-12", peopleCount: 12 }),
+    makeScenario({ key: "n-13", peopleCount: 13 }),
     makeScenario({ key: "n-16", peopleCount: 16, viaPreset: true, withDynamicPictures: true }),
     makeScenario({ key: "n-18", peopleCount: 18 }),
     makeScenario({ key: "n-19", peopleCount: 19, viaPreset: true, withDynamicPictures: true }),
@@ -866,6 +870,9 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
         "scenario-winner-mismatch:n-1",
         "scenario-winner-mismatch:n-6",
         "scenario-winner-mismatch:n-7",
+        "scenario-winner-mismatch:n-10",
+        "scenario-winner-mismatch:n-11",
+        "scenario-winner-mismatch:n-12",
         "scenario-winner-mismatch:n-18",
         "scenario-winner-mismatch:n-19",
         "scenario-picture-mismatch:n-19:Medium box (Hearth Bakery)",
@@ -924,7 +931,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           expect(working.reasons).toEqual([]);
           expect(working.pictures.optionCount).toBe(3);
           expect(working.pictures.distinctPictureCount).toBe(3);
-          expect(working.scenarios.steps).toHaveLength(14);
+          expect(working.scenarios.steps).toHaveLength(18);
           expect(working.scenarios.tieAt25Ok).toBe(true);
           expect(working.scenarios.tieAt30Ok).toBe(true);
           expect(working.choices.steps).toHaveLength(1);
