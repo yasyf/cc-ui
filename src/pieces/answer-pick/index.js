@@ -552,7 +552,8 @@ function resolveCopy(overrides) {
 const mountedRoots = new WeakSet();
 const eventOrigins = new WeakMap();
 const OUTSIDE_INTERACTIVE_SELECTOR = "button, a, summary, [role='tab'], [role='menuitem'], [role='option']";
-const OUTSIDE_DIGIT_EXCLUDED_SELECTOR = "button:not([role='tab']), a[href]:not([role='tab'])";
+const OUTSIDE_TAB_SELECTOR = "[role='tab']";
+const OUTSIDE_DIGIT_EXCLUDED_SELECTOR = "button, a[href]";
 
 function isEditableTarget(el) {
   if (!el || !(el instanceof Element)) return false;
@@ -562,6 +563,11 @@ function isEditableTarget(el) {
 function isInteractiveTarget(el) {
   if (!el || !(el instanceof Element)) return false;
   return Boolean(el.closest(OUTSIDE_INTERACTIVE_SELECTOR));
+}
+
+function isTabTarget(el) {
+  if (!el || !(el instanceof Element)) return false;
+  return Boolean(el.closest(OUTSIDE_TAB_SELECTOR));
 }
 
 function isOutsideDigitExcludedTarget(el) {
@@ -1221,7 +1227,12 @@ export function mountAnswerPick(host, options = {}) {
     if (!inOwnRoot) {
       if (pathMatches(ev, path, isEditableTarget)) return;
       if (pathMatches(ev, path, isInteractiveTarget)) {
-        if (!/^[0-9]$/.test(ev.key) || pathMatches(ev, path, isOutsideDigitExcludedTarget)) return;
+        if (
+          !/^[0-9]$/.test(ev.key) ||
+          (!pathMatches(ev, path, isTabTarget) && pathMatches(ev, path, isOutsideDigitExcludedTarget))
+        ) {
+          return;
+        }
       }
     }
     const inInput = inOwnRoot && isEditableTarget(localTarget);

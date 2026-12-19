@@ -5670,4 +5670,250 @@ document.documentElement.dataset.ready = "1";
     },
     45_000,
   );
+
+  test(
+    "digit 3 allows outside tab buttons, tab links, no-href anchors, and open shadow tab hosts while excluding an unrelated open shadow button at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [aFirst, , aThird] = PICKER_A_CHOICES;
+      const choicesJson = JSON.stringify(PICKER_A_CHOICES).replace(/</g, "\\u003c");
+
+      type Mode = "tab-button" | "tab-link" | "no-href-anchor" | "shadow-tab-button" | "shadow-tab-link" | "shadow-unrelated-button";
+      type ChoiceEvent = { id: string; label: string };
+      type KeyTarget = { key: string; targetTag: string | null; targetId: string | null; targetRole: string | null; composedTag: string | null; composedId: string | null; composedHref: string | null; composedRole: string | null };
+      type FocusSnap = { docActiveTag: string | null; docActiveId: string | null; docActiveRole: string | null; inShadow: boolean; shadowHostId: string | null; shadowHostRole: string | null; activeTag: string | null; activeId: string | null; activeHref: string | null; activeRole: string | null; isBody: boolean; inPicker: boolean; choiceId: string | null; choiceLabel: string | null; ariaSelected: string | null };
+      type PickerSnap = { stateFocusedId: string | null; selectedOptionIds: string[]; commitTargetId: string | null; commitTargetLabel: string | null; focusEvents: ChoiceEvent[]; picks: ChoiceEvent[]; pickEvents: ChoiceEvent[]; status: string; recordedId: string | null; noticeCount: number };
+      type PageSnap = { keyTargets: KeyTarget[]; activeFocus: FocusSnap; picker: PickerSnap };
+      type Row = { width: number; mode: Mode; keyTargets: KeyTarget[]; beforeFocus: FocusSnap; afterFocus: FocusSnap; beforePicker: PickerSnap; afterPicker: PickerSnap; errors: string[] };
+
+      const html = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px;display:grid;gap:14px}#outside-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}</style>
+</head><body>
+<div id="outside-controls">
+  <button type="button" id="outside-tab-btn" role="tab" aria-selected="true">Summary tab</button>
+  <a id="outside-tab-link" href="#summary-panel" role="tab">Details tab</a>
+  <a id="outside-plain-anchor" tabindex="0">Reference note</a>
+  <div id="shadow-tab-btn-host" role="tab" aria-selected="true"></div>
+  <div id="shadow-tab-link-host" role="tab"></div>
+  <div id="shadow-unrelated-host"></div>
+</div>
+<main id="host"></main>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+function mountShadowControl(hostId, tag, id, label, href) {
+  const root = document.getElementById(hostId).attachShadow({ mode: "open" });
+  const el = document.createElement(tag);
+  if (tag === "button") el.type = "button";
+  el.id = id;
+  if (href) el.setAttribute("href", href);
+  el.textContent = label;
+  root.append(el);
+}
+mountShadowControl("shadow-tab-btn-host", "button", "shadow-tab-btn", "Wrapped tab button", null);
+mountShadowControl("shadow-tab-link-host", "a", "shadow-tab-link", "Wrapped tab link", "#wrapped-panel");
+mountShadowControl("shadow-unrelated-host", "button", "shadow-unrelated-btn", "Refresh panel", null);
+const host = document.getElementById("host");
+const keyEvents = [];
+const focusEvents = [];
+const picks = [];
+const pickEvents = [];
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "3") return;
+  const target = ev.target instanceof Element ? ev.target : null;
+  const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+  const first = path[0] instanceof Element ? path[0] : target;
+  keyEvents.push({
+    key: ev.key,
+    targetTag: target ? target.tagName : null,
+    targetId: target ? target.id || null : null,
+    targetRole: target ? target.getAttribute("role") : null,
+    composedTag: first ? first.tagName : null,
+    composedId: first ? first.id || null : null,
+    composedHref: first ? first.getAttribute("href") : null,
+    composedRole: first ? first.getAttribute("role") : null,
+  });
+}, true);
+host.addEventListener("cc-pick", (ev) => { pickEvents.push({ id: ev.detail.id, label: ev.detail.label }); });
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  focusedId: ${JSON.stringify(aFirst.id)},
+  digitFocus: true,
+  shortcutTarget: document,
+  onFocus(choice) { focusEvents.push({ id: choice.id, label: choice.label }); },
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apOutsideTabDigit = { keyEvents, focusEvents, picks, pickEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, { "/__test-outside-tab-digit": html });
+      const modes: ReadonlyArray<{ mode: Mode; hostId: string | null; targetId: string }> = [
+        { mode: "tab-button", hostId: null, targetId: "outside-tab-btn" },
+        { mode: "tab-link", hostId: null, targetId: "outside-tab-link" },
+        { mode: "no-href-anchor", hostId: null, targetId: "outside-plain-anchor" },
+        { mode: "shadow-tab-button", hostId: "shadow-tab-btn-host", targetId: "shadow-tab-btn" },
+        { mode: "shadow-tab-link", hostId: "shadow-tab-link-host", targetId: "shadow-tab-link" },
+        { mode: "shadow-unrelated-button", hostId: "shadow-unrelated-host", targetId: "shadow-unrelated-btn" },
+      ];
+      const idlePicker = (c: PickChoice, focusEvents: ChoiceEvent[] = []): PickerSnap => ({
+        stateFocusedId: c.id, selectedOptionIds: [c.id], commitTargetId: c.id, commitTargetLabel: c.label,
+        focusEvents, picks: [], pickEvents: [], status: "idle", recordedId: null, noticeCount: 0,
+      });
+      const optionFocus: FocusSnap = {
+        docActiveTag: "DIV", docActiveId: null, docActiveRole: "option", inShadow: false, shadowHostId: null, shadowHostRole: null,
+        activeTag: "DIV", activeId: null, activeHref: null, activeRole: "option", isBody: false, inPicker: true,
+        choiceId: aThird.id, choiceLabel: aThird.label, ariaSelected: "true",
+      };
+      const lightSpec = (tag: string, id: string, role: string | null, href: string | null = null) => ({
+        allow: true,
+        focus: { docActiveTag: tag, docActiveId: id, docActiveRole: role, inShadow: false, shadowHostId: null, shadowHostRole: null, activeTag: tag, activeId: id, activeHref: href, activeRole: role, isBody: false, inPicker: false, choiceId: null, choiceLabel: null, ariaSelected: null } as FocusSnap,
+        keyTarget: { key: "3", targetTag: tag, targetId: id, targetRole: role, composedTag: tag, composedId: id, composedHref: href, composedRole: role } as KeyTarget,
+      });
+      const shadowSpec = (allow: boolean, hostId: string, hostRole: string | null, innerTag: string, innerId: string, href: string | null = null) => ({
+        allow,
+        focus: { docActiveTag: "DIV", docActiveId: hostId, docActiveRole: hostRole, inShadow: true, shadowHostId: hostId, shadowHostRole: hostRole, activeTag: innerTag, activeId: innerId, activeHref: href, activeRole: null, isBody: false, inPicker: false, choiceId: null, choiceLabel: null, ariaSelected: null } as FocusSnap,
+        keyTarget: { key: "3", targetTag: "DIV", targetId: hostId, targetRole: hostRole, composedTag: innerTag, composedId: innerId, composedHref: href, composedRole: null } as KeyTarget,
+      });
+      const expectedByMode: Record<Mode, { allow: boolean; focus: FocusSnap; keyTarget: KeyTarget }> = {
+        "tab-button": lightSpec("BUTTON", "outside-tab-btn", "tab"),
+        "tab-link": lightSpec("A", "outside-tab-link", "tab", "#summary-panel"),
+        "no-href-anchor": lightSpec("A", "outside-plain-anchor", null),
+        "shadow-tab-button": shadowSpec(true, "shadow-tab-btn-host", "tab", "BUTTON", "shadow-tab-btn"),
+        "shadow-tab-link": shadowSpec(true, "shadow-tab-link-host", "tab", "A", "shadow-tab-link", "#wrapped-panel"),
+        "shadow-unrelated-button": shadowSpec(false, "shadow-unrelated-host", null, "BUTTON", "shadow-unrelated-btn"),
+      };
+      const untouchedPicker = idlePicker(aFirst);
+      const thirdFocusedPicker = idlePicker(aThird, [{ id: aThird.id, label: aThird.label }]);
+
+      try {
+        const rows: Row[] = [];
+        for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            const readSnapshot = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<PageSnap> =>
+              p.evaluate(() => {
+                const fix = (window as unknown as {
+                  __apOutsideTabDigit: {
+                    keyEvents: KeyTarget[]; focusEvents: ChoiceEvent[]; picks: ChoiceEvent[]; pickEvents: ChoiceEvent[];
+                    handle: { getState: () => { focusedId: string | null; recordState: { status: string; id?: string; label?: string } } };
+                  };
+                }).__apOutsideTabDigit;
+                const host = document.getElementById("host");
+                const pickerRoot = host?.querySelector<HTMLElement>('[data-cc-answer-pick="1"]') ?? null;
+                const docActive = document.activeElement;
+                let deepActive: Element | null = docActive;
+                let shadowHost: Element | null = null;
+                while (deepActive && deepActive.shadowRoot && deepActive.shadowRoot.activeElement) {
+                  shadowHost = deepActive;
+                  deepActive = deepActive.shadowRoot.activeElement;
+                }
+                const inPicker = Boolean(deepActive instanceof Node && pickerRoot && pickerRoot.contains(deepActive));
+                const activeOption = inPicker && deepActive instanceof HTMLElement && deepActive.getAttribute("role") === "option" ? deepActive : null;
+                const st = fix.handle.getState();
+                const commitEl = host?.querySelector<HTMLElement>("[data-ap-commit]") ?? null;
+                return {
+                  keyTargets: fix.keyEvents.slice(),
+                  activeFocus: {
+                    docActiveTag: docActive instanceof Element ? docActive.tagName : null,
+                    docActiveId: docActive instanceof Element ? docActive.id || null : null,
+                    docActiveRole: docActive instanceof Element ? docActive.getAttribute("role") : null,
+                    inShadow: Boolean(shadowHost),
+                    shadowHostId: shadowHost ? shadowHost.id || null : null,
+                    shadowHostRole: shadowHost ? shadowHost.getAttribute("role") : null,
+                    activeTag: deepActive instanceof Element ? deepActive.tagName : null,
+                    activeId: deepActive instanceof Element ? deepActive.id || null : null,
+                    activeHref: deepActive instanceof Element ? deepActive.getAttribute("href") : null,
+                    activeRole: deepActive instanceof Element ? deepActive.getAttribute("role") : null,
+                    isBody: docActive === document.body,
+                    inPicker,
+                    choiceId: activeOption ? (activeOption.dataset.apChoiceId ?? null) : null,
+                    choiceLabel: activeOption ? (activeOption.querySelector(".cc-ap-opt-label")?.textContent ?? activeOption.dataset.apChoiceLabel ?? null) : null,
+                    ariaSelected: activeOption ? (activeOption.getAttribute("aria-selected") ?? null) : null,
+                  },
+                  picker: {
+                    stateFocusedId: st.focusedId,
+                    selectedOptionIds: Array.from(host ? host.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]') : [], (el) => el.dataset.apChoiceId ?? ""),
+                    commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                    commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                    focusEvents: fix.focusEvents.slice(),
+                    picks: fix.picks.slice(),
+                    pickEvents: fix.pickEvents.slice(),
+                    status: st.recordState.status,
+                    recordedId: st.recordState.id ?? null,
+                    noticeCount: host ? host.querySelectorAll("[data-ap-digit-notice]").length : 0,
+                  },
+                };
+              });
+
+            for (const item of modes) {
+              const p = await context.newPage();
+              const errors: string[] = [];
+              p.on("pageerror", (err) => errors.push(err.message));
+              p.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+              try {
+                await p.goto(`${server.baseUrl}/__test-outside-tab-digit`, { waitUntil: "load" });
+                await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                if (item.hostId) {
+                  await p.evaluate(({ hostId, innerId }: { hostId: string; innerId: string }) => {
+                    const inner = document.getElementById(hostId)?.shadowRoot?.querySelector<HTMLElement>(`#${innerId}`);
+                    if (!(inner instanceof HTMLElement)) throw new Error(`missing shadow control ${hostId}/${innerId}`);
+                    inner.focus();
+                  }, { hostId: item.hostId, innerId: item.targetId });
+                } else {
+                  await p.locator(`#${item.targetId}`).focus();
+                }
+                const before = await readSnapshot(p);
+                await p.keyboard.press("3");
+                const after = await readSnapshot(p);
+                rows.push({
+                  width: vp.width,
+                  mode: item.mode,
+                  keyTargets: after.keyTargets,
+                  beforeFocus: before.activeFocus,
+                  afterFocus: after.activeFocus,
+                  beforePicker: before.picker,
+                  afterPicker: after.picker,
+                  errors,
+                });
+              } finally {
+                await p.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of rows) {
+          console.log("[answer-pick outside-tab-digit]", JSON.stringify(row));
+        }
+
+        expect(rows.length).toBe(12);
+        expect(rows).toEqual(
+          rows.map((r): Row => {
+            const spec = expectedByMode[r.mode];
+            return {
+              width: r.width,
+              mode: r.mode,
+              keyTargets: [spec.keyTarget],
+              beforeFocus: spec.focus,
+              afterFocus: spec.allow ? optionFocus : spec.focus,
+              beforePicker: untouchedPicker,
+              afterPicker: spec.allow ? thirdFocusedPicker : untouchedPicker,
+              errors: [],
+            };
+          }),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
 });
