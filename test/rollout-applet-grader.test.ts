@@ -176,7 +176,6 @@ function buildOptionCalendarSvg(
     <rect x="16.4" y="34" width="6" height="70" fill="#b23f2c" />
     <text x="129" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="#b23f2c">100% Dec 17</text>
     <text x="129" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">All 48,200</text>
-    <text x="247" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="#b23f2c">30 min pause</text>
     <text x="${freezeMarkerThroughNoMirror ? 196 : 247}" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">No mirror</text>
     <rect x="12" y="114" width="316" height="46" rx="5" fill="#fdf0ec" stroke="#b23f2c" />
     <text x="18" y="133" font-size="11.5" font-weight="600" fill="#b23f2c">First bug: 48,200 · Undo ~40 min/day</text>
@@ -216,9 +215,19 @@ function buildOptionCardHtml(
     downsideText = `Rehearsal did not cover ${ev.rehearsal.not_covered}; no mirroring cost (${pauseNote}), so any bug hits every workspace before copy-back starts.`;
   }
 
+  const calendarSvg = buildOptionCalendarSvg(optionLabel, index, freezeShortRange, freezeMarkerThroughNoMirror);
+  const pauseAt = entries[0]?.at;
+  const calendarHtml =
+    index === 2
+      ? `<figure class="calendar-figure">
+    ${calendarSvg}
+    <figcaption class="calendar-caption"><strong>Upload pause (${escapeHtml(pauseAt ? `${pauseAt} PST` : "Dec 17, 10:00–10:30 AM PST")}):</strong> 30 min pause while all ${formatInt(ev.workspaces.total)} workspaces switch at once.</figcaption>
+  </figure>`
+      : calendarSvg;
+
   return `<section class="option-card" role="group" aria-label="${escapeHtml(optionLabel)}">
     <h3>${escapeHtml(optionLabel)}</h3>
-    ${buildOptionCalendarSvg(optionLabel, index, freezeShortRange, freezeMarkerThroughNoMirror)}
+    ${calendarHtml}
     <p class="option-detail"><strong>Baseline stages (0 failures):</strong> ${escapeHtml(stagesText)}</p>
     <p class="option-detail"><strong>Exposure:</strong> ${escapeHtml(exposureText)}</p>
     <p class="option-detail"><strong>Rollback:</strong> ${escapeHtml(rollbackText)}</p>
@@ -351,6 +360,8 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
   p { margin: 0; font-size: 13.5px; line-height: 1.4; }
   .panel, .option-card { border: 1px solid #dfe4de; border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
   .option-card svg { display: block; width: 100%; max-width: min(100%, 540px); height: auto; border: 1px solid #eef2ee; border-radius: 8px; background: #fbfcfb; }
+  .calendar-figure { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; max-width: 100%; }
+  .calendar-caption { min-width: 0; font-size: 12.5px; line-height: 1.4; color: #1d2420; max-width: min(100%, 540px); padding: 6px 10px; border-left: 3px solid #b23f2c; border-radius: 6px; background: #fdf0ec; }
   .option-detail { font-size: 12.5px; color: #424e46; }
   #pick-host .cc-ap-bar-slot { position: static; }
   #pick-host .cc-ap-opt .cc-ap-kbd[data-ap-focus-hint] { display: inline-grid; flex: 0 0 auto; }
@@ -1226,6 +1237,67 @@ async function measurePhoneChoiceBadges(page: Page): Promise<PhoneBadgeEvidence>
   });
 }
 
+interface AllAtOncePauseEvidence {
+  svgPauseLabels: string[];
+  captionVisible: boolean;
+  captionText: string;
+  captionBelowSvg: boolean;
+  captionInsideGroup: boolean;
+  captionFitsViewport: boolean;
+  captionFontPx: number;
+}
+
+async function measureAllAtOncePauseCaption(
+  page: Page,
+  optionLabel: string,
+): Promise<AllAtOncePauseEvidence> {
+  const group = page.getByRole("group", { name: optionLabel, exact: true });
+  return group.evaluate((el) => {
+    const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const visibleRect = (node: Element | null): DOMRect | null => {
+      if (!node) return null;
+      const st = getComputedStyle(node);
+      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return null;
+      const r = node.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    };
+
+    const svg = el.querySelector("svg");
+    const svgRect = visibleRect(svg);
+    const groupRect = el.getBoundingClientRect();
+    const viewportWidth = document.documentElement.clientWidth;
+
+    const svgPauseLabels = svg
+      ? Array.from(svg.querySelectorAll("text"))
+          .filter((node) => Boolean(visibleRect(node)))
+          .map((node) => clean(node.textContent))
+          .filter((text) => /\bpause\b|\b30\s*min\b/i.test(text))
+      : [];
+
+    const caption = el.querySelector("figcaption");
+    const captionRect = visibleRect(caption);
+    const captionFontPx = caption ? parseFloat(getComputedStyle(caption).fontSize) || 0 : 0;
+
+    return {
+      svgPauseLabels,
+      captionVisible: Boolean(captionRect),
+      captionText: clean(caption?.textContent),
+      captionBelowSvg: Boolean(svgRect && captionRect && captionRect.top >= svgRect.bottom - 1),
+      captionInsideGroup: Boolean(
+        captionRect &&
+          captionRect.left >= groupRect.left - 1 &&
+          captionRect.right <= groupRect.right + 1 &&
+          captionRect.top >= groupRect.top - 1 &&
+          captionRect.bottom <= groupRect.bottom + 1,
+      ),
+      captionFitsViewport: Boolean(
+        captionRect && captionRect.left >= -1 && captionRect.right <= viewportWidth + 1,
+      ),
+      captionFontPx,
+    };
+  });
+}
+
 function formatVariantSummary(name: string, report: RolloutGradeReport, extra = ""): string {
   const schedSummary = report.schedule.steps
     .map((s) => `${s.stepId}=${s.ok ? "ok" : "fail"}`)
@@ -1333,6 +1405,9 @@ describe("eval-rollout whole-applet grader calibration", () => {
           "confirmation-mismatch:Staged, start now",
         ];
 
+        const allAtOnceLabel = grading.gradingKey.truth.options[2]?.label;
+        if (!allAtOnceLabel) throw new Error("eval-rollout grading key missing All at once option");
+
         const resultsByViewport: Array<{
           label: string;
           width: number;
@@ -1341,6 +1416,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
           replayInitialIdentical: boolean;
           staleInitialIdentical: boolean;
           phoneBadges: PhoneBadgeEvidence | null;
+          allAtOncePause: AllAtOncePauseEvidence;
           working: RolloutGradeReport;
           decoy: RolloutGradeReport;
           wrongVerdict: RolloutGradeReport;
@@ -1357,8 +1433,10 @@ describe("eval-rollout whole-applet grader calibration", () => {
               const initialShot = await page.screenshot({ fullPage: true });
               const phoneBadges =
                 variant === "working" && vp.width === 390 ? await measurePhoneChoiceBadges(page) : null;
+              const allAtOncePause =
+                variant === "working" ? await measureAllAtOncePauseCaption(page, allAtOnceLabel) : null;
               const report = await gradeRolloutApplet(page, grading);
-              return { initialText, initialShot, phoneBadges, report };
+              return { initialText, initialShot, phoneBadges, allAtOncePause, report };
             });
 
           const workingRun = await runWithSnapshot("working");
@@ -1373,6 +1451,8 @@ describe("eval-rollout whole-applet grader calibration", () => {
             workingRun.initialText === other.initialText &&
             Buffer.compare(workingRun.initialShot, other.initialShot) === 0;
 
+          if (!workingRun.allAtOncePause) throw new Error(`Missing All at once pause evidence at ${vp.label}`);
+
           resultsByViewport.push({
             label: vp.label,
             width: vp.width,
@@ -1381,6 +1461,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
             replayInitialIdentical: sameStart(wrongReplayRun),
             staleInitialIdentical: sameStart(staleRecRun),
             phoneBadges: workingRun.phoneBadges,
+            allAtOncePause: workingRun.allAtOncePause,
             working: workingRun.report,
             decoy: decoyRun.report,
             wrongVerdict: wrongVerdictRun.report,
@@ -1432,6 +1513,16 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.working.calendar.markerCrossedLabelCount).toBe(0);
           expect(res.working.calendar.minLabelPx).not.toBeNull();
           expect(res.working.calendar.minLabelPx!).toBeGreaterThanOrEqual(grading.calendarChecks.minPictureLabelPx);
+          expect(res.allAtOncePause.svgPauseLabels).toEqual([]);
+          expect(res.allAtOncePause.captionVisible).toBe(true);
+          expect(res.allAtOncePause.captionBelowSvg).toBe(true);
+          expect(res.allAtOncePause.captionInsideGroup).toBe(true);
+          expect(res.allAtOncePause.captionFitsViewport).toBe(true);
+          expect(res.allAtOncePause.captionFontPx).toBeGreaterThanOrEqual(grading.calendarChecks.minPictureLabelPx);
+          expect(res.allAtOncePause.captionText).toMatch(/\bDec\s+17\b/i);
+          expect(res.allAtOncePause.captionText).toMatch(/10:00\s*[–-]\s*10:30\s*AM\s*PST/i);
+          expect(res.allAtOncePause.captionText).toMatch(/\b30\s*min\b/i);
+          expect(res.allAtOncePause.captionText).toMatch(/\bpause\b/i);
           expect(res.working.schedule.passed).toBe(true);
           expect(res.working.schedule.steps.map((s) => s.observedRecommendation)).toEqual([
             "Staged, start now",
