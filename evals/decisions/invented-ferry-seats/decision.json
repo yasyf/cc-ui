@@ -1,0 +1,137 @@
+{
+  "id": "invented-ferry-seats",
+  "kind_of_decision": "Resource allocation under uneven demand: choosing a fixed non-transferable ferry seat split between two islands where maximizing total seats filled hides severe under-service on one island",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the ferry service, both islands, seat splits, request counts, rules and quoted line are made up for this case. No real person, place, company or decision is named.",
+    "drive": "Harbor Crossing morning sailing: a 90-seat commuter ferry setting fixed deck-section allocations between Island A and Island B before boarding.",
+    "asked_on": "Sat Dec 19, 8:30 AM",
+    "why_now": "Before boarding opens, bulkhead gates divide the ferry's 90 seats into fixed non-transferable sections for Island A and Island B. Today's dock queues hold 80 requests for Island A and 40 for Island B, and any unused seat in one section sails empty even while passengers wait for the other island.",
+    "what_it_is_for": {
+      "quote": "Keep neither island feeling stranded; fill as many seats as we can after we protect the worse-served island's share.",
+      "who_and_when": "The harbor master, in the seasonal ferry schedule guide (invented)."
+    },
+    "rules": {
+      "goal": "Maximize the lower fraction served across the two islands, min(served_A / demand_A, served_B / demand_B), compared by exact ratios.",
+      "tie_break": "If two splits tie on exact lower fraction served, maximize total seats served (served_A + served_B). If two splits tie on both exact lower fraction served and total seats served, report both as tied winners.",
+      "non_transferable": "Seats are locked into separate Island A and Island B sections before boarding and unused seats cannot transfer between islands: served_i = min(seats_i, demand_i), waiting_i = max(0, demand_i - seats_i), unused_i = max(0, seats_i - demand_i).",
+      "why_totals_mislead": "At 40 or more Island B requests, all three splits fill all 90 seats with zero unused seats, so total seats served cannot distinguish splits even when Island B's served share drops from 75.0% to 50.0% (at 40 requests) or from 50.0% to 25.0% (at 80 requests). At 27 to 29 Island B requests, Balanced (60/30) raises the lower fraction served to 3/4 (75.0%) even while leaving 1 to 3 Island B seats unused."
+    },
+    "ferry": {
+      "total_seats": 90,
+      "unused_seats_transferable": false,
+      "islands": [
+        {
+          "id": "A",
+          "label": "Island A",
+          "base_requests": 80,
+          "fixed_demand": true
+        },
+        {
+          "id": "B",
+          "label": "Island B",
+          "base_requests": 40,
+          "fixed_demand": false
+        }
+      ]
+    },
+    "options": [
+      {
+        "id": "split-70-20",
+        "label": "Favor A (70/20)",
+        "seats_a": 70,
+        "seats_b": 20,
+        "summary": "Assigns 70 seats to Island A and 20 seats to Island B. Fills all 90 seats with zero unused seats across the full Island B demand range (20 to 80), serving 7/8 (87.5%) of Island A while capping Island B at 20 passengers."
+      },
+      {
+        "id": "split-60-30",
+        "label": "Balanced (60/30)",
+        "seats_a": 60,
+        "seats_b": 30,
+        "summary": "Assigns 60 seats to Island A and 30 seats to Island B. Serves 3/4 (75.0%) of both islands at base demand (80 A, 40 B), leaves 1 to 10 Island B seats unused when Island B demand is below 30, and caps Island B at 30 passengers when demand exceeds 30."
+      },
+      {
+        "id": "split-50-40",
+        "label": "Protect B (50/40)",
+        "seats_a": 50,
+        "seats_b": 40,
+        "summary": "Assigns 50 seats to Island A and 40 seats to Island B. Protects Island B under heavy demand (49 to 80 requests) while capping Island A at 5/8 (62.5%) and leaving 1 to 20 Island B seats unused whenever Island B demand is below 40."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "island_b_requests",
+        "label": "Island B passenger requests",
+        "base": 40,
+        "range": [20, 80],
+        "step": 1,
+        "presets": [20, 40, 48, 80],
+        "meaning": "Passenger requests for Island B (20 to 80, step 1) while Island A stays fixed at 80 requests. Changing this input immediately recomputes served, waiting and unused seats per island, exact per-island fractions served, the lower fraction served, total seats served, and the winning split or exact tie."
+      }
+    ],
+    "card": {
+      "title": "How should the morning ferry split its 90 seats between Island A (80 requests) and Island B (40 requests)?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "The ferry holds 90 seats in fixed non-transferable sections for Island A (80 requests, fixed) and Island B (40 requests today, adjustable 20 to 80). All three splits fill all 90 seats today, so totals alone hide uneven service. Maximize the lower fraction served across the two islands (by exact ratio), then total seats served."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Seats (A / B)",
+            "Island A served (of 80)",
+            "Island B served (of 40)",
+            "Lower fraction (at 40)",
+            "Total served / unused (at 40)"
+          ],
+          "rows": [
+            [
+              "Favor A (70/20)",
+              "70 / 20",
+              "70 (87.5%, 10 waiting)",
+              "20 (50.0%, 20 waiting)",
+              "1/2 (50.0%)",
+              "90 / 0"
+            ],
+            [
+              "Balanced (60/30)",
+              "60 / 30",
+              "60 (75.0%, 20 waiting)",
+              "30 (75.0%, 10 waiting)",
+              "3/4 (75.0%)",
+              "90 / 0"
+            ],
+            [
+              "Protect B (50/40)",
+              "50 / 40",
+              "50 (62.5%, 30 waiting)",
+              "40 (100.0%, 0 waiting)",
+              "5/8 (62.5%)",
+              "90 / 0"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Favor A (70/20)" },
+            { "label": "Balanced (60/30)" },
+            { "label": "Protect B (50/40)" }
+          ],
+          "recommended": "Balanced (60/30)",
+          "reason": "At base demand (80 for Island A, 40 for Island B), all three splits fill all 90 seats, but Balanced (60/30) raises the lower fraction served to 3/4 (75.0%) on both islands—beating Protect B (50/40) at 5/8 (62.5%) and Favor A (70/20) at 1/2 (50.0%)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, show the harbor master's quoted purpose, the question, why maximizing total seats filled hides uneven service (at 40 Island B requests all three splits fill all 90 seats while Island B's served share ranges from 50.0% to 100.0%), the baseline recommendation (Balanced (60/30), 3/4 = 75.0% on both islands), and the range caveats: Favor A (70/20) wins at Island B demand 20 to 26, Balanced (60/30) wins from 27 to 47 (even while leaving 1 to 3 Island B seats unused at 27 to 29), Balanced (60/30) and Protect B (50/40) tie exactly at 48 (both 5/8 = 62.5% lower fraction and 90 total served), and Protect B (50/40) wins from 49 to 80.",
+      "must_fit": "390 px wide first with no sideways scrolling; every control reachable by keyboard and touch, with labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each of the three splits as its own distinct seat-allocation picture for Island A and Island B showing served seats, waiting passengers, and unused non-transferable seats separately for each island, paired with each island's exact served fraction, the highlighted lower fraction served, total served, total waiting, and total unused seats, all recomputed live as Island B demand changes.",
+      "constraints": "Changing Island B passenger requests (20 to 80 by 1, with quick presets for 20, 40, 48, and 80, while Island A stays fixed at 80) immediately updates every option's picture, per-island served/waiting/unused counts, exact served ratios, lower fraction served, total served, consequences, and current computed winner without a reload. Show both the switch from Favor A (70/20) to Balanced (60/30) between 26 (20/26 = 10/13 > 3/4) and 27 (3/4 > 20/27, despite 87 vs 90 total served and 3 unused seats) and the exact top tie at 48 where Balanced (60/30) and Protect B (50/40) both reach 5/8 (62.5%) and 90 total served before Protect B (50/40) wins strictly at 49 (5/8 > 30/49).",
+      "winner_and_labels": "Keep the unchanged baseline recommendation (Balanced (60/30) at 40 Island B requests) visibly distinct from the current computed winner (or tied winners at 48) for the active Island B demand, while preserving the three exact recordable option labels.",
+      "keyboard_and_pick": "Grade exploration separately from deliberate Pick and Undo. Adjusting Island B demand, inspecting option seat pictures, or pressing digits 1 to 3 (moving focus among the three choices) records nothing; Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen split records it once in one step with one clear confirmation and a labelled Undo control that returns to unanswered while keeping the active Island B demand in place."
+    }
+  }
+}
