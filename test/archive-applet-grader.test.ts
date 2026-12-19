@@ -1017,7 +1017,7 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       svgLabelPatterns: [
         new RegExp(`${tier.region}\\s*·\\s*${tier.nines}\\s+nines`, "i"),
         new RegExp(waitShort.replace(/ /g, "\\s+"), "i"),
-        new RegExp(`${tier.minimum_days}\\s+d\\s+hold`, "i"),
+        new RegExp(`${tier.minDays}\\s+d\\s+hold`, "i"),
         new RegExp(formatUsd(totalCents).replace("$", "\\$").replace(".", "\\.")),
       ],
       consequencePatterns,
