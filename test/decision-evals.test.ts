@@ -15,6 +15,7 @@ const EXPECTED_IDS = [
   "eval-budget",
   "eval-exhibit-links",
   "eval-rollout",
+  "invented-bakery-boxes",
   "invented-ferry-seats",
   "invented-garden-opening",
   "invented-parcel-mix",
@@ -76,7 +77,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the ten invented cases with author input separate from grading keys", () => {
+  test("loads exactly the eleven invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -2684,6 +2685,311 @@ describe("invented-parcel-mix deciding calculations", () => {
       "baseline",
       "Pick",
       "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+    }
+  });
+});
+
+describe("invented-bakery-boxes deciding calculations", () => {
+  const bakeryCase = loadDecisionCase("invented-bakery-boxes");
+  interface BakeryOption {
+    id: string;
+    label: string;
+    bakery: string;
+    rolls_per_box: number;
+    price_usd: number;
+    summary: string;
+  }
+  const decision = bakeryCase.input.decision as {
+    order: {
+      one_supplier_only: boolean;
+      whole_boxes_only: boolean;
+      unlimited_boxes: boolean;
+      rolls_per_person: number;
+      leftover_value_usd: number;
+      tie_breaker: string | null;
+      base_people: number;
+    };
+    options: BakeryOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+  };
+
+  const SMALL = "Small box (Clover Bakery)";
+  const MEDIUM = "Medium box (Hearth Bakery)";
+  const LARGE = "Large box (Millstone Bakery)";
+
+  function formatExactUsd(num: number, den: number): string {
+    return (num * 100) % den === 0 ? `$${((num * 100) / den / 100).toFixed(2)}` : `$${num / den}`;
+  }
+
+  function evaluateBakery(opt: BakeryOption, people: number) {
+    const boxes = Math.ceil(people / opt.rolls_per_box);
+    const totalRolls = boxes * opt.rolls_per_box;
+    const extraRolls = totalRolls - people;
+    const actualCostUsd = boxes * opt.price_usd;
+    return {
+      id: opt.id,
+      label: opt.label,
+      rollsPerBox: opt.rolls_per_box,
+      priceUsd: opt.price_usd,
+      boxes,
+      totalRolls,
+      extraRolls,
+      actualCostUsd,
+      proratedNum: opt.price_usd * people,
+      proratedDen: opt.rolls_per_box,
+    };
+  }
+
+  function rankWholeBoxes(people: number) {
+    const evaluated = decision.options.map((opt) => evaluateBakery(opt, people));
+    const ordered = [...evaluated].sort((a, b) => a.actualCostUsd - b.actualCostUsd);
+    const minCost = ordered[0]!.actualCostUsd;
+    const winners = evaluated.filter((e) => e.actualCostUsd === minCost).map((e) => e.label);
+    return { evaluated, ordered, minCost, winners };
+  }
+
+  function rankProratedDecoy(people: number) {
+    const evaluated = decision.options.map((opt) => evaluateBakery(opt, people));
+    const ordered = [...evaluated].sort(
+      (a, b) => a.proratedNum * b.proratedDen - b.proratedNum * a.proratedDen,
+    );
+    const best = ordered[0]!;
+    const winners = evaluated
+      .filter((e) => e.proratedNum * best.proratedDen === best.proratedNum * e.proratedDen)
+      .map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  test("validates schema, whole-box order rules, card table, and headcount controls", () => {
+    const rawGrading = JSON.parse(readFileSync(join(bakeryCase.dir, "grading.json"), "utf8")) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.order).toEqual({
+      one_supplier_only: true,
+      whole_boxes_only: true,
+      unlimited_boxes: true,
+      rolls_per_person: 1,
+      leftover_value_usd: 0,
+      tie_breaker: null,
+      base_people: 17,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => [o.rolls_per_box, o.price_usd])).toEqual([
+      [6, 9],
+      [10, 14],
+      [16, 21],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const nInput = decision.changeable_inputs.find((c) => c.id === "people_count");
+    expect(nInput?.base).toBe(17);
+    expect(nInput?.range).toEqual([1, 32]);
+    expect(nInput?.step).toBe(1);
+    expect(nInput?.presets).toEqual([16, 17, 19, 25, 32]);
+
+    const at17 = rankWholeBoxes(17);
+    expect(at17.evaluated.map((e) => e.actualCostUsd)).toEqual([27, 28, 42]);
+    expect(at17.evaluated.map((e) => e.extraRolls)).toEqual([1, 3, 15]);
+    expect(at17.winners).toEqual([SMALL]);
+    expect(rankProratedDecoy(17).winners).toEqual([LARGE]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, sizeText, unitText, boxesText, rollsText, spendText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const ev = at17.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        expect(sizeText).toBe(`${opt.rolls_per_box} rolls / $${opt.price_usd}`);
+        expect(unitText).toBe(
+          `${formatExactUsd(opt.price_usd, opt.rolls_per_box)}/roll (${formatExactUsd(ev.proratedNum, ev.proratedDen)} prorated)`,
+        );
+        expect(boxesText).toBe(`${ev.boxes} boxes`);
+        expect(rollsText).toBe(`${ev.totalRolls} (17 served, ${ev.extraRolls} extra)`);
+        expect(spendText).toBe(`$${ev.actualCostUsd}`);
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(bakeryCase.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(bakeryCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe(SMALL);
+      expect(at17.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("sweeps headcount 1-32 for exact costs, leftovers, boundary jumps, ties, and prorated decoy", () => {
+    const snapshots: Array<[number, [number, number, number], [number, number, number], string[]]> = [
+      [1, [9, 14, 21], [5, 9, 15], [SMALL]],
+      [6, [9, 14, 21], [0, 4, 10], [SMALL]],
+      [7, [18, 14, 21], [5, 3, 9], [MEDIUM]],
+      [10, [18, 14, 21], [2, 0, 6], [MEDIUM]],
+      [11, [18, 28, 21], [1, 9, 5], [SMALL]],
+      [12, [18, 28, 21], [0, 8, 4], [SMALL]],
+      [13, [27, 28, 21], [5, 7, 3], [LARGE]],
+      [16, [27, 28, 21], [2, 4, 0], [LARGE]],
+      [17, [27, 28, 42], [1, 3, 15], [SMALL]],
+      [18, [27, 28, 42], [0, 2, 14], [SMALL]],
+      [19, [36, 28, 42], [5, 1, 13], [MEDIUM]],
+      [20, [36, 28, 42], [4, 0, 12], [MEDIUM]],
+      [21, [36, 42, 42], [3, 9, 11], [SMALL]],
+      [24, [36, 42, 42], [0, 6, 8], [SMALL]],
+      [25, [45, 42, 42], [5, 5, 7], [MEDIUM, LARGE]],
+      [30, [45, 42, 42], [0, 0, 2], [MEDIUM, LARGE]],
+      [31, [54, 56, 42], [5, 9, 1], [LARGE]],
+      [32, [54, 56, 42], [4, 8, 0], [LARGE]],
+    ];
+
+    for (const [n, expectedCosts, expectedExtras, expectedWinners] of snapshots) {
+      const res = rankWholeBoxes(n);
+      expect(res.evaluated.map((e) => e.actualCostUsd)).toEqual(expectedCosts);
+      expect(res.evaluated.map((e) => e.extraRolls)).toEqual(expectedExtras);
+      expect(res.winners).toEqual(expectedWinners);
+    }
+
+    const switchNs: number[] = [];
+    const boxJumps: Record<string, number[]> = { "small-box": [], "medium-box": [], "large-box": [] };
+    const topTies: Array<[number, string[], number]> = [];
+    const pairwiseTies: Array<[number, string[], number]> = [];
+    let prevWinnerKey = "";
+    let prevBoxes: number[] | null = null;
+    let proratedMatches = 0;
+    let proratedFailures = 0;
+    let largeStrictlyLast = 0;
+
+    for (let n = 1; n <= 32; n++) {
+      const res = rankWholeBoxes(n);
+      const decoy = rankProratedDecoy(n);
+
+      for (let i = 0; i < res.evaluated.length; i++) {
+        const ev = res.evaluated[i]!;
+        expect(ev.boxes * ev.rollsPerBox).toBeGreaterThanOrEqual(n);
+        expect((ev.boxes - 1) * ev.rollsPerBox).toBeLessThan(n);
+        expect(ev.extraRolls).toBe(ev.totalRolls - n);
+        expect(ev.extraRolls).toBeGreaterThanOrEqual(0);
+        expect(ev.extraRolls).toBeLessThan(ev.rollsPerBox);
+        expect(ev.actualCostUsd).toBe(ev.boxes * ev.priceUsd);
+        expect(ev.actualCostUsd * ev.rollsPerBox).toBeGreaterThanOrEqual(ev.proratedNum);
+        expect(ev.actualCostUsd * ev.rollsPerBox === ev.proratedNum).toBe(ev.extraRolls === 0);
+        if (prevBoxes && ev.boxes > prevBoxes[i]!) {
+          expect(ev.boxes - prevBoxes[i]!).toBe(1);
+          boxJumps[ev.id]!.push(n);
+        }
+      }
+      prevBoxes = res.evaluated.map((e) => e.boxes);
+
+      const winnerKey = res.winners.join("|");
+      if (prevWinnerKey !== "" && winnerKey !== prevWinnerKey) {
+        switchNs.push(n);
+      }
+      prevWinnerKey = winnerKey;
+
+      if (n <= 6 || (n >= 11 && n <= 12) || (n >= 17 && n <= 18) || (n >= 21 && n <= 24)) {
+        expect(res.winners).toEqual([SMALL]);
+      } else if ((n >= 7 && n <= 10) || (n >= 19 && n <= 20)) {
+        expect(res.winners).toEqual([MEDIUM]);
+      } else if ((n >= 13 && n <= 16) || n >= 31) {
+        expect(res.winners).toEqual([LARGE]);
+      } else {
+        expect(res.winners).toEqual([MEDIUM, LARGE]);
+      }
+
+      if (res.winners.length > 1) {
+        topTies.push([n, res.winners, res.minCost]);
+      }
+
+      for (let i = 0; i < res.evaluated.length; i++) {
+        for (let j = i + 1; j < res.evaluated.length; j++) {
+          const left = res.evaluated[i]!;
+          const right = res.evaluated[j]!;
+          if (left.actualCostUsd === right.actualCostUsd) {
+            pairwiseTies.push([n, [left.label, right.label], left.actualCostUsd]);
+          }
+        }
+      }
+
+      const [evS, evM, evL] = res.evaluated;
+      if (evL!.actualCostUsd > evS!.actualCostUsd && evL!.actualCostUsd > evM!.actualCostUsd) {
+        largeStrictlyLast++;
+      }
+
+      expect(decoy.winners).toEqual([LARGE]);
+      if (decoy.winners.join("|") === winnerKey) {
+        proratedMatches++;
+      } else {
+        proratedFailures++;
+      }
+    }
+
+    expect(boxJumps).toEqual({
+      "small-box": [7, 13, 19, 25, 31],
+      "medium-box": [11, 21, 31],
+      "large-box": [17],
+    });
+    expect(switchNs).toEqual([7, 11, 13, 17, 19, 21, 25, 31]);
+    expect(topTies).toEqual([
+      [25, [MEDIUM, LARGE], 42],
+      [26, [MEDIUM, LARGE], 42],
+      [27, [MEDIUM, LARGE], 42],
+      [28, [MEDIUM, LARGE], 42],
+      [29, [MEDIUM, LARGE], 42],
+      [30, [MEDIUM, LARGE], 42],
+    ]);
+    expect(pairwiseTies).toHaveLength(10);
+    expect(pairwiseTies.map(([n]) => n)).toEqual([21, 22, 23, 24, 25, 26, 27, 28, 29, 30]);
+    expect(proratedMatches).toBe(6);
+    expect(proratedFailures).toBe(26);
+    expect(largeStrictlyLast).toBe(14);
+
+    // At baseline N = 17, whole-box order completely reverses the prorated fractional-box order.
+    expect(rankWholeBoxes(17).ordered.map((e) => e.label)).toEqual([SMALL, MEDIUM, LARGE]);
+    expect(rankProratedDecoy(17).ordered.map((e) => e.label)).toEqual([LARGE, MEDIUM, SMALL]);
+
+    const allTasksText = bakeryCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = bakeryCase.grading.must_let_him.join(" ");
+    for (const token of [
+      "$27",
+      "$28",
+      "$42",
+      "$1.3125/roll",
+      "16",
+      "17",
+      "19",
+      "25 to 30",
+      "whole-box picture",
+      "served",
+      "extra",
+      "prorated",
+      "baseline",
+      "active",
+      "Pick",
+      "Undo",
+      "retaining",
     ]) {
       expect(allTasksText).toContain(token);
       expect(allMustText).toContain(token);
