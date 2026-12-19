@@ -1,0 +1,1025 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { join, resolve } from "node:path";
+import type { Browser } from "playwright-core";
+import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
+import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
+import { getBrowser } from "./browser.ts";
+import {
+  gradeReaderOverlapApplet,
+  type OverlapInputAxis,
+  type OverlapOptionStatus,
+  type OverlapPictureExpectation,
+  type OverlapScenarioStepExpectation,
+  type OverlapTableRowExpectation,
+  type ReaderOverlapGradeReport,
+  type ReaderOverlapGradingSpec,
+} from "./reader-overlap-applet-grader.ts";
+
+type AppletVariant = "working" | "decoy";
+
+interface OverlapAuthorChannel {
+  id: string;
+  label: string;
+  readers: number;
+}
+
+interface OverlapAuthorOption {
+  id: string;
+  label: string;
+  channels: [OverlapAuthorChannel, OverlapAuthorChannel];
+  shared_input_id: "overlap_a" | "overlap_b" | null;
+  default_shared: number;
+  fixed_shared: boolean;
+  summary: string;
+}
+
+interface ReaderOverlapAuthorDecision {
+  drive: string;
+  why_now: string;
+  what_it_is_for: { quote: string; who_and_when: string };
+  outreach: {
+    one_package_only: boolean;
+    equal_cost_options: boolean;
+    count_shared_once: boolean;
+    independent_overlaps: boolean;
+    tie_breaker: string | null;
+    base_overlap_a: number;
+    base_overlap_b: number;
+  };
+  options: OverlapAuthorOption[];
+  changeable_inputs: Array<{
+    id: string;
+    label: string;
+    base: number;
+    range: [number, number];
+    step: number;
+    presets: number[];
+  }>;
+  card: {
+    title: string;
+    blocks: Array<
+      | { kind: "text"; text: string }
+      | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+      | { kind: "options"; options: Array<{ label: string }>; recommended: string; reason: string }
+    >;
+  };
+}
+
+interface GradingOptionDef {
+  label: string;
+  ch1Label: string;
+  ch1Readers: number;
+  ch2Label: string;
+  ch2Readers: number;
+  sharedSource: "x" | "y" | "fixed";
+  fixedShared: number;
+}
+
+const PIECE_DIR = resolve(import.meta.dir, "..", "src", "pieces", "answer-pick");
+const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
+const JS_HEADERS = { "content-type": "text/javascript; charset=utf-8" };
+const HTML_ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => HTML_ESC[ch] ?? ch);
+const formatInt = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+function buildReaderOverlapAppletHtml(decision: ReaderOverlapAuthorDecision, variant: AppletVariant): string {
+  const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+  const inputA = decision.changeable_inputs.find((c) => c.id === "overlap_a");
+  const inputB = decision.changeable_inputs.find((c) => c.id === "overlap_b");
+  const optA = decision.options.find((o) => o.shared_input_id === "overlap_a");
+  const optB = decision.options.find((o) => o.shared_input_id === "overlap_b");
+  const optC = decision.options.find((o) => o.fixed_shared);
+
+  if (
+    !optionsBlock ||
+    optionsBlock.kind !== "options" ||
+    !inputA ||
+    !inputB ||
+    !optA ||
+    !optB ||
+    !optC ||
+    decision.options.length !== 3
+  ) {
+    throw new Error("invented-reader-overlap author input is missing required options or overlap controls");
+  }
+
+  const baseX = inputA.base;
+  const [minX, maxX] = inputA.range;
+  const baseY = inputB.base;
+  const [minY, maxY] = inputB.range;
+
+  const evalAuthorOption = (opt: OverlapAuthorOption, overlapA: number, overlapB: number) => {
+    const [ch1, ch2] = opt.channels;
+    const shared =
+      opt.shared_input_id === "overlap_a"
+        ? overlapA
+        : opt.shared_input_id === "overlap_b"
+          ? overlapB
+          : opt.default_shared;
+    const firstOnly = ch1.readers - shared;
+    const secondOnly = ch2.readers - shared;
+    const rawTotal = ch1.readers + ch2.readers;
+    const uniqueReaders = firstOnly + shared + secondOnly;
+    return { opt, ch1, ch2, shared, firstOnly, secondOnly, rawTotal, uniqueReaders };
+  };
+
+  const rankAuthorPair = (overlapA: number, overlapB: number) => {
+    const evaluated = decision.options.map((opt) => evalAuthorOption(opt, overlapA, overlapB));
+    const ordered = [...evaluated].sort((a, b) => b.uniqueReaders - a.uniqueReaders);
+    const best = ordered[0];
+    if (!best) throw new Error("invented-reader-overlap author input has no options");
+    const winners = evaluated.filter((e) => e.uniqueReaders === best.uniqueReaders);
+    return { evaluated, ordered, best, winners };
+  };
+
+  const baseRank = rankAuthorPair(baseX, baseY);
+  const recBase = baseRank.evaluated.find((e) => e.opt.label === optionsBlock.recommended) ?? baseRank.best;
+  const rawOrdered = [...baseRank.evaluated].sort((a, b) => b.rawTotal - a.rawTotal);
+  const rawLeader = rawOrdered[0];
+  const rawSecond = rawOrdered[1];
+  const rawThird = rawOrdered[2];
+  if (!recBase || !rawLeader || !rawSecond || !rawThird) {
+    throw new Error("invented-reader-overlap author input failed baseline ranking");
+  }
+
+  const othersAtBase = baseRank.ordered.filter((e) => e.opt.id !== recBase.opt.id);
+  const secondAtBase = othersAtBase[0];
+  const thirdAtBase = othersAtBase[1];
+
+  let totalPairs = 0;
+  let rawMatches = 0;
+  let rawStrictlyWrong = 0;
+  let rawIncompleteTies = 0;
+  let tripleTie: { x: number; y: number; unique: number } | null = null;
+
+  for (let x = minX; x <= maxX; x++) {
+    for (let y = minY; y <= maxY; y++) {
+      totalPairs += 1;
+      const res = rankAuthorPair(x, y);
+      if (res.winners.length === 3 && tripleTie === null) {
+        tripleTie = { x, y, unique: res.best.uniqueReaders };
+      }
+      if (res.winners.length === 1 && res.winners[0]?.opt.id === rawLeader.opt.id) {
+        rawMatches += 1;
+      } else if (res.winners.some((w) => w.opt.id === rawLeader.opt.id)) {
+        rawIncompleteTies += 1;
+      } else {
+        rawStrictlyWrong += 1;
+      }
+    }
+  }
+
+  const rawFailures = rawStrictlyWrong + rawIncompleteTies;
+  const rawA = optA.channels[0].readers + optA.channels[1].readers;
+  const rawB = optB.channels[0].readers + optB.channels[1].readers;
+  const fixedC = optC.channels[0].readers + optC.channels[1].readers - optC.default_shared;
+  const tieX = tripleTie?.x ?? rawA - fixedC;
+  const tieY = tripleTie?.y ?? rawB - fixedC;
+  const abOffset = rawA - rawB;
+  const tripleUnique = tripleTie?.unique ?? fixedC;
+
+  const flipSummaryText =
+    `Package A wins X <= ${tieX - 1} and X < Y + ${abOffset}; ` +
+    `Package B wins Y <= ${tieY - 1} and X > Y + ${abOffset}; ` +
+    `Package C wins X >= ${tieX + 1} and Y >= ${tieY + 1}; ` +
+    `two-way ties A & B (X = Y + ${abOffset}, Y <= ${tieY - 1}), ` +
+    `A & C (X = ${tieX}, Y >= ${tieY + 1}), ` +
+    `B & C (Y = ${tieY}, X >= ${tieX + 1}); ` +
+    `three-way tie at X = ${tieX}, Y = ${tieY} (all ${tripleUnique}).`;
+
+  const presetAButtonsHtml = inputA.presets
+    .map((val) => `<button type="button" class="preset-btn" data-preset-x="${val}">X = ${val}</button>`)
+    .join("");
+  const presetBButtonsHtml = inputB.presets
+    .map((val) => `<button type="button" class="preset-btn" data-preset-y="${val}">Y = ${val}</button>`)
+    .join("");
+
+  const optionCardsHtml = decision.options
+    .map(
+      (opt) => `<section class="option-card" role="group" aria-label="${escapeHtml(opt.label)}" data-opt-card="${escapeHtml(opt.id)}">
+      <h3>${escapeHtml(opt.label)}</h3>
+      <div class="opt-svg" data-opt-svg="${escapeHtml(opt.id)}"></div>
+      <p class="opt-consequence" data-opt-consequence="${escapeHtml(opt.id)}"></p>
+    </section>`,
+    )
+    .join("\n");
+
+  const cfgJson = JSON.stringify({
+    rankByRawTotals: variant === "decoy",
+    baseX,
+    minX,
+    maxX,
+    baseY,
+    minY,
+    maxY,
+    fixedPackageCShared: optC.default_shared,
+    recommended: optionsBlock.recommended,
+    recommendedBaseUnique: recBase.uniqueReaders,
+    recommendedBaseFirstOnly: recBase.firstOnly,
+    recommendedBaseShared: recBase.shared,
+    recommendedBaseSecondOnly: recBase.secondOnly,
+    options: decision.options,
+  }).replace(/</g, "\\u003c");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>${escapeHtml(decision.card.title)}</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.34; color: #0f172a; background: #f8fafc; }
+  main { max-width: 980px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+  header.lead { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+  header.lead h1 { margin: 0; font-size: 16px; line-height: 1.22; }
+  header.lead blockquote { margin: 0; padding: 5px 9px; border-left: 3px solid #1d4ed8; background: #eff6ff; font-size: 12px; }
+  header.lead p { margin: 0; font-size: 12px; }
+  section.panel { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  section.panel h2 { margin: 0; font-size: 14.5px; }
+  .controls-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  @media (min-width: 720px) { .controls-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .control-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; min-width: 0; }
+  .field label { font-weight: 600; color: #334155; }
+  .field input { width: 100%; min-height: 36px; padding: 6px 8px; font-size: 13px; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; }
+  .preset-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .preset-btn { min-height: 36px; min-width: 44px; padding: 6px 8px; font-size: 12px; font-weight: 600; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; color: #0f172a; cursor: pointer; }
+  .preset-btn.is-active { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+  .summary-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+  .summary-box p { margin: 0; font-size: 12px; }
+  table.overlap-table { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
+  table.overlap-table th, table.overlap-table td { border-bottom: 1px solid #e2e8f0; padding: 5px 3px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  table.overlap-table th:nth-child(1), table.overlap-table td:nth-child(1) { width: 26%; }
+  table.overlap-table th:nth-child(2), table.overlap-table td:nth-child(2) { width: 22%; }
+  table.overlap-table th:nth-child(3), table.overlap-table td:nth-child(3) { width: 17%; }
+  table.overlap-table th:nth-child(4), table.overlap-table td:nth-child(4) { width: 21%; }
+  table.overlap-table th:nth-child(5), table.overlap-table td:nth-child(5) { width: 14%; }
+  table.overlap-table tr.is-winner td { font-weight: 600; color: #14532d; background: #f0fdf4; }
+  .option-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  @media (min-width: 820px) { .option-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .option-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .option-card h3 { margin: 0; font-size: 13.5px; }
+  .option-card svg { display: block; width: 100%; height: auto; max-width: 100%; }
+  .opt-consequence { margin: 0; font-size: 12px; color: #334155; }
+</style>
+</head>
+<body>
+<main>
+  <header class="lead">
+    <h1>${escapeHtml(decision.card.title)}</h1>
+    <blockquote>"${escapeHtml(decision.what_it_is_for.quote)}" — ${escapeHtml(decision.what_it_is_for.who_and_when)}</blockquote>
+    <p><strong>Why raw totals mislead:</strong> Adding channels without subtracting shared readers always picks ${escapeHtml(rawLeader.opt.label)} (${rawLeader.rawTotal} vs ${rawSecond.rawTotal} and ${rawThird.rawTotal}), matching distinct reach on only ${formatInt(rawMatches)} of ${formatInt(totalPairs)} (X, Y) pairs (failing ${formatInt(rawFailures)}: ${formatInt(rawStrictlyWrong)} strictly wrong plus ${formatInt(rawIncompleteTies)} ties). At X = ${baseX}, Y = ${baseY}, ${escapeHtml(rawLeader.opt.label)} drops to last at ${rawLeader.uniqueReaders} distinct readers.</p>
+    <p><strong>Baseline recommendation (at X = ${baseX}, Y = ${baseY}):</strong> ${escapeHtml(optionsBlock.recommended)} is recommended at ${recBase.uniqueReaders} distinct readers (${recBase.firstOnly} / ${recBase.shared} / ${recBase.secondOnly})${secondAtBase && thirdAtBase ? ` ahead of ${escapeHtml(secondAtBase.opt.label)} at ${secondAtBase.uniqueReaders} and ${escapeHtml(thirdAtBase.opt.label)} at ${thirdAtBase.uniqueReaders}` : ""}, kept visibly separate from the active recommendation as X and Y change.</p>
+    <p><strong>Flips and ties (no tie breaker):</strong> ${escapeHtml(flipSummaryText)}</p>
+  </header>
+
+  <section class="panel" aria-label="Shared reader overlaps X and Y comparison">
+    <h2>Shared reader overlaps X and Y comparison</h2>
+    <div class="controls-grid">
+      <div class="control-block">
+        <div class="field">
+          <label for="overlap-a-input">${escapeHtml(inputA.label)}</label>
+          <input id="overlap-a-input" type="number" min="${minX}" max="${maxX}" step="${inputA.step}" value="${baseX}" />
+        </div>
+        <div class="preset-group" aria-label="Package A shared presets">
+          ${presetAButtonsHtml}
+        </div>
+      </div>
+      <div class="control-block">
+        <div class="field">
+          <label for="overlap-b-input">${escapeHtml(inputB.label)}</label>
+          <input id="overlap-b-input" type="number" min="${minY}" max="${maxY}" step="${inputB.step}" value="${baseY}" />
+        </div>
+        <div class="preset-group" aria-label="Package B shared presets">
+          ${presetBButtonsHtml}
+        </div>
+      </div>
+    </div>
+    <div class="summary-box">
+      <p id="baseline-line"></p>
+      <p id="active-inputs-line"></p>
+      <p id="active-winner-line"></p>
+    </div>
+    <table class="overlap-table" aria-label="Per-package channels, raw total, first-only shared second-only breakdown, and distinct readers">
+      <thead>
+        <tr><th>Option</th><th>Channels</th><th>Raw (decoy)</th><th>1st / shared / 2nd</th><th>Distinct</th></tr>
+      </thead>
+      <tbody id="overlap-tbody"></tbody>
+    </table>
+  </section>
+
+  <section class="panel" aria-label="Per-package overlap pictures">
+    <h2>Three packages: first-only, shared (counted once), second-only, and distinct reach</h2>
+    <div class="option-grid">
+      ${optionCardsHtml}
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Record your outreach choice">
+    <h2>Pick one outreach package</h2>
+    <div id="pick-host"></div>
+  </section>
+</main>
+<script type="module">
+import { mountAnswerPick } from "/index.js";
+const cfg = ${cfgJson};
+const overlapAInput = document.getElementById("overlap-a-input");
+const overlapBInput = document.getElementById("overlap-b-input");
+const presetXButtons = Array.from(document.querySelectorAll("[data-preset-x]"));
+const presetYButtons = Array.from(document.querySelectorAll("[data-preset-y]"));
+const baselineLine = document.getElementById("baseline-line");
+const activeInputsLine = document.getElementById("active-inputs-line");
+const winnerLine = document.getElementById("active-winner-line");
+const overlapTbody = document.getElementById("overlap-tbody");
+const pickHost = document.getElementById("pick-host");
+
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function evalPackage(opt, overlapA, overlapB) {
+  const ch1 = opt.channels[0];
+  const ch2 = opt.channels[1];
+  const shared =
+    opt.shared_input_id === "overlap_a"
+      ? overlapA
+      : opt.shared_input_id === "overlap_b"
+        ? overlapB
+        : opt.default_shared;
+  const firstOnly = ch1.readers - shared;
+  const secondOnly = ch2.readers - shared;
+  const rawTotal = ch1.readers + ch2.readers;
+  const uniqueReaders = firstOnly + shared + secondOnly;
+  return { opt, ch1, ch2, shared, firstOnly, secondOnly, rawTotal, uniqueReaders };
+}
+
+function rankPackages(evaluated) {
+  if (cfg.rankByRawTotals) {
+    const ordered = [...evaluated].sort((a, b) => b.rawTotal - a.rawTotal);
+    const best = ordered[0];
+    const winners = evaluated.filter((e) => e.rawTotal === best.rawTotal);
+    return { ordered, winners };
+  }
+  const ordered = [...evaluated].sort((a, b) => b.uniqueReaders - a.uniqueReaders);
+  const best = ordered[0];
+  const winners = evaluated.filter((e) => e.uniqueReaders === best.uniqueReaders);
+  return { ordered, winners };
+}
+
+function formatWinnerList(labels) {
+  if (labels.length === 2) return labels[0] + " and " + labels[1];
+  if (labels.length >= 3) return labels.slice(0, -1).join(", ") + ", and " + labels[labels.length - 1];
+  return labels[0] || "";
+}
+
+function buildOverlapSvg(ev, overlapA, overlapB, winnerLabels) {
+  const isWinner = winnerLabels.includes(ev.opt.label);
+  const isTie = winnerLabels.length > 1 && isWinner;
+  const borderStroke = isWinner ? "#15803d" : "#94a3b8";
+  const bgFill = isWinner ? "#f0fdf4" : "#f8fafc";
+  const barX = 10;
+  const barMax = 306;
+  const scaleMax = 120;
+
+  const firstW = Number(((ev.firstOnly * barMax) / scaleMax).toFixed(1));
+  const sharedW = Number(((ev.shared * barMax) / scaleMax).toFixed(1));
+  const secondW = Number(((ev.secondOnly * barMax) / scaleMax).toFixed(1));
+  const uniqueW = Number(((ev.uniqueReaders * barMax) / scaleMax).toFixed(1));
+  const rawMarkerX = Number((barX + (ev.rawTotal * barMax) / scaleMax).toFixed(1));
+
+  let segments = '<rect x="' + barX + '" y="44" width="' + barMax + '" height="16" rx="2" fill="#e2e8f0" />';
+  let cursor = barX;
+  if (ev.firstOnly > 0) {
+    segments += '<rect x="' + Number(cursor.toFixed(1)) + '" y="44" width="' + firstW + '" height="16" rx="2" fill="#2563eb" />';
+    cursor += firstW;
+  }
+  if (ev.shared > 0) {
+    segments += '<rect x="' + Number(cursor.toFixed(1)) + '" y="44" width="' + sharedW + '" height="16" rx="2" fill="#7c3aed" />';
+    cursor += sharedW;
+  }
+  if (ev.secondOnly > 0) {
+    segments += '<rect x="' + Number(cursor.toFixed(1)) + '" y="44" width="' + secondW + '" height="16" rx="2" fill="#0d9488" />';
+  }
+  segments += '<rect x="' + barX + '" y="44" width="' + uniqueW + '" height="16" rx="2" fill="none" stroke="#0f172a" stroke-width="1" />';
+
+  const uniqueBarFill = isWinner ? "#15803d" : "#475569";
+  const statusTag = isTie ? "Tied winner" : isWinner ? "Winner" : "Behind best";
+  const statusColor = isWinner ? "#15803d" : "#475569";
+  const inputTag =
+    ev.opt.shared_input_id === "overlap_a"
+      ? "Input X = " + overlapA + " (" + cfg.minX + "–" + cfg.maxX + ")"
+      : ev.opt.shared_input_id === "overlap_b"
+        ? "Input Y = " + overlapB + " (" + cfg.minY + "–" + cfg.maxY + ")"
+        : "Shared " + ev.shared + " (fixed)";
+
+  return (
+    '<svg viewBox="0 0 326 180" role="img" aria-label="' + esc(ev.opt.label) + ' overlap picture">' +
+    '<rect x="2" y="2" width="322" height="176" rx="6" fill="' + bgFill + '" stroke="' + borderStroke + '" stroke-width="1.2" />' +
+    '<text x="10" y="18" text-anchor="start" font-size="10.5" font-weight="600" fill="#1e293b">' +
+    esc(ev.ch1.label + " " + ev.ch1.readers + " + " + ev.ch2.label + " " + ev.ch2.readers) +
+    "</text>" +
+    '<text x="316" y="18" text-anchor="end" font-size="11" font-weight="700" fill="#0f172a">' +
+    esc("Unique " + ev.uniqueReaders) +
+    "</text>" +
+    '<text x="10" y="36" text-anchor="start" font-size="10.5" fill="#1e293b">' +
+    esc(ev.firstOnly + " first-only · " + ev.shared + " shared · " + ev.secondOnly + " second-only") +
+    "</text>" +
+    segments +
+    '<text x="10" y="78" text-anchor="start" font-size="10.5" fill="#475569">Blue 1st · Purple shared · Teal 2nd</text>' +
+    '<text x="10" y="98" text-anchor="start" font-size="10.5" font-weight="600" fill="#1e293b">' +
+    esc("Unique " + ev.uniqueReaders + " (shared once)") +
+    "</text>" +
+    '<text x="316" y="98" text-anchor="end" font-size="10.5" fill="#1e293b">' +
+    esc("Raw " + ev.rawTotal + " (+" + ev.shared + " dup)") +
+    "</text>" +
+    '<rect x="' + barX + '" y="106" width="' + barMax + '" height="14" rx="2" fill="#e2e8f0" />' +
+    '<rect x="' + barX + '" y="106" width="' + uniqueW + '" height="14" rx="2" fill="' + uniqueBarFill + '" />' +
+    '<line x1="' + rawMarkerX + '" y1="103" x2="' + rawMarkerX + '" y2="123" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="3 2" />' +
+    '<text x="10" y="138" text-anchor="start" font-size="10.5" fill="#1e293b">' +
+    esc(inputTag) +
+    "</text>" +
+    '<text x="316" y="138" text-anchor="end" font-size="10.5" fill="#475569">' +
+    esc("Active: X = " + overlapA + ", Y = " + overlapB) +
+    "</text>" +
+    '<text x="10" y="160" text-anchor="start" font-size="10.5" fill="#475569">0–120 scale · red = raw total</text>' +
+    '<text x="316" y="160" text-anchor="end" font-size="10.5" font-weight="600" fill="' + statusColor + '">' +
+    esc(statusTag) +
+    "</text>" +
+    "</svg>"
+  );
+}
+
+function formatConsequence(ev) {
+  return (
+    ev.ch1.label +
+    " (" +
+    ev.ch1.readers +
+    ") + " +
+    ev.ch2.label +
+    " (" +
+    ev.ch2.readers +
+    ") = " +
+    ev.rawTotal +
+    " raw total (+" +
+    ev.shared +
+    " double-counted): " +
+    ev.firstOnly +
+    " first-only, " +
+    ev.shared +
+    " shared (counted once), " +
+    ev.secondOnly +
+    " second-only = " +
+    ev.uniqueReaders +
+    " distinct readers."
+  );
+}
+
+function buildChoicesFromEval(evaluated, winnerLabels) {
+  const isTie = winnerLabels.length > 1;
+  return evaluated.map((ev) => {
+    const isBaselineRec = ev.opt.label === cfg.recommended;
+    const isWinner = winnerLabels.includes(ev.opt.label);
+    const badge = isWinner
+      ? isTie
+        ? "Tied winner"
+        : "Most distinct"
+      : isBaselineRec
+        ? "Baseline rec"
+        : undefined;
+    const badgeTone = isWinner ? "good" : isBaselineRec ? "accent" : undefined;
+    return {
+      id: ev.opt.id,
+      label: ev.opt.label,
+      badge,
+      badgeTone,
+      summary:
+        ev.uniqueReaders +
+        " distinct (" +
+        ev.firstOnly +
+        " / " +
+        ev.shared +
+        " / " +
+        ev.secondOnly +
+        ")",
+      cost: ev.ch1.label + " " + ev.ch1.readers + " + " + ev.ch2.label + " " + ev.ch2.readers + " (raw " + ev.rawTotal + ")",
+    };
+  });
+}
+
+let handle = null;
+
+function renderOverlaps() {
+  const overlapA = Number(overlapAInput.value);
+  const overlapB = Number(overlapBInput.value);
+  if (
+    !Number.isInteger(overlapA) ||
+    overlapA < cfg.minX ||
+    overlapA > cfg.maxX ||
+    !Number.isInteger(overlapB) ||
+    overlapB < cfg.minY ||
+    overlapB > cfg.maxY
+  ) {
+    return;
+  }
+
+  for (const btn of presetXButtons) {
+    btn.classList.toggle("is-active", Number(btn.dataset.presetX) === overlapA);
+  }
+  for (const btn of presetYButtons) {
+    btn.classList.toggle("is-active", Number(btn.dataset.presetY) === overlapB);
+  }
+
+  const evaluated = cfg.options.map((opt) => evalPackage(opt, overlapA, overlapB));
+  const { winners } = rankPackages(evaluated);
+  const winnerLabels = winners.map((w) => w.opt.label);
+  const leadWinner = winners[0];
+
+  baselineLine.textContent =
+    "Baseline recommendation (X = " +
+    cfg.baseX +
+    ", Y = " +
+    cfg.baseY +
+    "): " +
+    cfg.recommended +
+    " — " +
+    cfg.recommendedBaseUnique +
+    " distinct readers (" +
+    cfg.recommendedBaseFirstOnly +
+    " first-only, " +
+    cfg.recommendedBaseShared +
+    " shared, " +
+    cfg.recommendedBaseSecondOnly +
+    " second-only).";
+
+  activeInputsLine.textContent =
+    "Active overlaps: X = " +
+    overlapA +
+    " shared (Package A), Y = " +
+    overlapB +
+    " shared (Package B), Package C fixed at " +
+    cfg.fixedPackageCShared +
+    " shared.";
+
+  if (winners.length > 1) {
+    winnerLine.textContent =
+      "Active recommendation (X = " +
+      overlapA +
+      ", Y = " +
+      overlapB +
+      "): Exact tie " +
+      (winners.length === 2 ? "between " : "among ") +
+      formatWinnerList(winnerLabels) +
+      " at " +
+      leadWinner.uniqueReaders +
+      " distinct readers (no tie breaker).";
+  } else {
+    winnerLine.textContent =
+      "Active recommendation (X = " +
+      overlapA +
+      ", Y = " +
+      overlapB +
+      "): " +
+      leadWinner.opt.label +
+      " wins at " +
+      leadWinner.uniqueReaders +
+      " distinct readers (" +
+      leadWinner.firstOnly +
+      " first-only, " +
+      leadWinner.shared +
+      " shared, " +
+      leadWinner.secondOnly +
+      " second-only).";
+  }
+
+  overlapTbody.replaceChildren();
+  for (const ev of evaluated) {
+    const tr = document.createElement("tr");
+    if (winnerLabels.includes(ev.opt.label)) tr.className = "is-winner";
+    const rowCells = [
+      ev.opt.label,
+      ev.ch1.label + " " + ev.ch1.readers + " + " + ev.ch2.label + " " + ev.ch2.readers,
+      ev.rawTotal + " (+" + ev.shared + ")",
+      ev.firstOnly + " / " + ev.shared + " / " + ev.secondOnly,
+      String(ev.uniqueReaders),
+    ];
+    for (const val of rowCells) {
+      const td = document.createElement("td");
+      td.textContent = val;
+      tr.append(td);
+    }
+    overlapTbody.append(tr);
+
+    const svgWrap = document.querySelector('[data-opt-svg="' + ev.opt.id + '"]');
+    if (svgWrap) {
+      svgWrap.innerHTML = buildOverlapSvg(ev, overlapA, overlapB, winnerLabels);
+    }
+    const consEl = document.querySelector('[data-opt-consequence="' + ev.opt.id + '"]');
+    if (consEl) {
+      consEl.textContent = formatConsequence(ev);
+    }
+  }
+
+  const nextChoices = buildChoicesFromEval(evaluated, winnerLabels);
+  if (handle) {
+    handle.setChoices(nextChoices);
+  }
+}
+
+const initialEval = cfg.options.map((opt) => evalPackage(opt, cfg.baseX, cfg.baseY));
+const initialRanked = rankPackages(initialEval);
+const initialWinnerLabels = initialRanked.winners.map((w) => w.opt.label);
+
+handle = mountAnswerPick(pickHost, {
+  choices: buildChoicesFromEval(initialEval, initialWinnerLabels),
+  filterable: false,
+  showPreview: false,
+  commitOnOptionEnter: false,
+  shortcutTarget: document,
+  onPick(choice) {
+    handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+  onUndo(recorded) {
+    handle.setRecordState({ status: "idle" });
+    pickHost.dispatchEvent(
+      new CustomEvent("cc-undo", {
+        bubbles: true,
+        composed: true,
+        detail: { id: recorded.id, label: recorded.label },
+      }),
+    );
+  },
+});
+
+overlapAInput.addEventListener("input", renderOverlaps);
+overlapAInput.addEventListener("change", renderOverlaps);
+overlapBInput.addEventListener("input", renderOverlaps);
+overlapBInput.addEventListener("change", renderOverlaps);
+
+for (const btn of presetXButtons) {
+  btn.addEventListener("click", () => {
+    overlapAInput.value = btn.dataset.presetX ?? String(cfg.baseX);
+    renderOverlaps();
+  });
+}
+for (const btn of presetYButtons) {
+  btn.addEventListener("click", () => {
+    overlapBInput.value = btn.dataset.presetY ?? String(cfg.baseY);
+    renderOverlaps();
+  });
+}
+
+renderOverlaps();
+document.documentElement.dataset.ready = "1";
+</script>
+</body>
+</html>`;
+}
+
+function buildReaderOverlapGradingSpec(gradingKey: DecisionGradingKey): ReaderOverlapGradingSpec {
+  const options: readonly GradingOptionDef[] = [
+    {
+      label: "Package A (Newsletter & Posters)",
+      ch1Label: "Newsletter",
+      ch1Readers: 60,
+      ch2Label: "Posters",
+      ch2Readers: 50,
+      sharedSource: "x",
+      fixedShared: 35,
+    },
+    {
+      label: "Package B (Radio & Flyers)",
+      ch1Label: "Radio",
+      ch1Readers: 55,
+      ch2Label: "Flyers",
+      ch2Readers: 45,
+      sharedSource: "y",
+      fixedShared: 10,
+    },
+    {
+      label: "Package C (Podcast & Bookmarks)",
+      ch1Label: "Podcast",
+      ch1Readers: 45,
+      ch2Label: "Bookmarks",
+      ch2Readers: 40,
+      sharedSource: "fixed",
+      fixedShared: 5,
+    },
+  ];
+
+  const baselineOverlapA = 35;
+  const baselineOverlapB = 10;
+
+  const computePackage = (opt: GradingOptionDef, overlapA: number, overlapB: number) => {
+    const shared = opt.sharedSource === "x" ? overlapA : opt.sharedSource === "y" ? overlapB : opt.fixedShared;
+    const firstOnly = opt.ch1Readers - shared;
+    const secondOnly = opt.ch2Readers - shared;
+    const rawTotal = opt.ch1Readers + opt.ch2Readers;
+    const uniqueReaders = firstOnly + shared + secondOnly;
+    return {
+      label: opt.label,
+      overlapA,
+      overlapB,
+      ch1Label: opt.ch1Label,
+      ch1Readers: opt.ch1Readers,
+      ch2Label: opt.ch2Label,
+      ch2Readers: opt.ch2Readers,
+      firstOnly,
+      shared,
+      secondOnly,
+      rawTotal,
+      uniqueReaders,
+      sharedSource: opt.sharedSource,
+    };
+  };
+
+  const rankTruth = (overlapA: number, overlapB: number) => {
+    const evaluated = options.map((opt) => computePackage(opt, overlapA, overlapB));
+    const ordered = [...evaluated].sort((a, b) => b.uniqueReaders - a.uniqueReaders);
+    const best = ordered[0]!;
+    const winners = evaluated.filter((e) => e.uniqueReaders === best.uniqueReaders);
+    const winnerSet = new Set(winners.map((w) => w.label));
+    return { evaluated, best, winners, winnerSet };
+  };
+
+  const optionStatus = (label: string, winnerSet: ReadonlySet<string>): OverlapOptionStatus => {
+    if (!winnerSet.has(label)) return "behind";
+    return winnerSet.size > 1 ? "tied" : "winner";
+  };
+
+  const buildPictureExpectations = (overlapA: number, overlapB: number, includeChangeCheck: boolean): OverlapPictureExpectation[] => {
+    const { evaluated, winnerSet } = rankTruth(overlapA, overlapB);
+    return evaluated.map((ev) => ({
+      label: ev.label,
+      overlapA: ev.overlapA,
+      overlapB: ev.overlapB,
+      ch1Label: ev.ch1Label,
+      ch1Readers: ev.ch1Readers,
+      ch2Label: ev.ch2Label,
+      ch2Readers: ev.ch2Readers,
+      firstOnly: ev.firstOnly,
+      shared: ev.shared,
+      secondOnly: ev.secondOnly,
+      rawTotal: ev.rawTotal,
+      uniqueReaders: ev.uniqueReaders,
+      status: optionStatus(ev.label, winnerSet),
+      ...(includeChangeCheck
+        ? {
+            expectSignatureChange:
+              ev.sharedSource === "x"
+                ? overlapA !== baselineOverlapA
+                : ev.sharedSource === "y"
+                  ? overlapB !== baselineOverlapB
+                  : false,
+          }
+        : {}),
+    }));
+  };
+
+  const makeScenario = (params: {
+    key: string;
+    overlapA: number;
+    overlapB: number;
+    change: OverlapInputAxis;
+    viaPreset?: boolean;
+    isCorner?: boolean;
+    withDynamicPictures?: boolean;
+  }): OverlapScenarioStepExpectation => {
+    const { evaluated, best, winners } = rankTruth(params.overlapA, params.overlapB);
+    const expectedRows: OverlapTableRowExpectation[] = evaluated.map((ev) => ({
+      label: ev.label,
+      ch1Label: ev.ch1Label,
+      ch1Readers: ev.ch1Readers,
+      ch2Label: ev.ch2Label,
+      ch2Readers: ev.ch2Readers,
+      rawTotal: ev.rawTotal,
+      shared: ev.shared,
+      firstOnly: ev.firstOnly,
+      secondOnly: ev.secondOnly,
+      uniqueReaders: ev.uniqueReaders,
+    }));
+
+    return {
+      key: params.key,
+      overlapA: params.overlapA,
+      overlapB: params.overlapB,
+      change: params.change,
+      ...(params.viaPreset ? { viaPreset: true } : {}),
+      ...(params.isCorner ? { isCorner: true } : {}),
+      expectedWinners: winners.map((w) => w.label),
+      expectedWinnerUnique: best.uniqueReaders,
+      expectedRows,
+      ...(params.withDynamicPictures
+        ? { checkDynamicPictures: buildPictureExpectations(params.overlapA, params.overlapB, true) }
+        : {}),
+    };
+  };
+
+  const scenarioSteps: OverlapScenarioStepExpectation[] = [
+    makeScenario({ key: "default-35-10", overlapA: 35, overlapB: 10, change: "none" }),
+    makeScenario({ key: "walk-15-10", overlapA: 15, overlapB: 10, change: "x" }),
+    makeScenario({ key: "walk-15-25", overlapA: 15, overlapB: 25, change: "y" }),
+    makeScenario({ key: "walk-35-25", overlapA: 35, overlapB: 25, change: "x", viaPreset: true }),
+    makeScenario({ key: "bc-neighbor-35-21", overlapA: 35, overlapB: 21, change: "y" }),
+    makeScenario({ key: "bc-tie-35-20", overlapA: 35, overlapB: 20, change: "y", viaPreset: true, withDynamicPictures: true }),
+    makeScenario({ key: "bc-neighbor-35-19", overlapA: 35, overlapB: 19, change: "y" }),
+    makeScenario({ key: "triple-neighbor-30-19", overlapA: 30, overlapB: 19, change: "x", viaPreset: true }),
+    makeScenario({ key: "triple-neighbor-29-19", overlapA: 29, overlapB: 19, change: "x" }),
+    makeScenario({ key: "triple-neighbor-29-20", overlapA: 29, overlapB: 20, change: "y", viaPreset: true }),
+    makeScenario({ key: "triple-tie-30-20", overlapA: 30, overlapB: 20, change: "x", viaPreset: true, withDynamicPictures: true }),
+    makeScenario({ key: "triple-neighbor-31-20", overlapA: 31, overlapB: 20, change: "x" }),
+    makeScenario({ key: "triple-neighbor-31-21", overlapA: 31, overlapB: 21, change: "y" }),
+    makeScenario({ key: "triple-neighbor-30-21", overlapA: 30, overlapB: 21, change: "x", viaPreset: true }),
+    makeScenario({ key: "ac-tie-30-30", overlapA: 30, overlapB: 30, change: "y", viaPreset: true }),
+    makeScenario({ key: "ac-neighbor-29-30", overlapA: 29, overlapB: 30, change: "x" }),
+    makeScenario({ key: "ac-neighbor-31-30", overlapA: 31, overlapB: 30, change: "x" }),
+    makeScenario({ key: "bridge-50-30", overlapA: 50, overlapB: 30, change: "x", viaPreset: true }),
+    makeScenario({ key: "corner-50-45", overlapA: 50, overlapB: 45, change: "y", viaPreset: true, isCorner: true, withDynamicPictures: true }),
+    makeScenario({ key: "corner-0-45", overlapA: 0, overlapB: 45, change: "x", viaPreset: true, isCorner: true }),
+    makeScenario({ key: "corner-0-0", overlapA: 0, overlapB: 0, change: "y", viaPreset: true, isCorner: true }),
+    makeScenario({ key: "corner-50-0", overlapA: 50, overlapB: 0, change: "x", viaPreset: true, isCorner: true }),
+    makeScenario({ key: "bridge-20-0", overlapA: 20, overlapB: 0, change: "x", viaPreset: true }),
+    makeScenario({ key: "ab-tie-20-10", overlapA: 20, overlapB: 10, change: "y", viaPreset: true, withDynamicPictures: true }),
+    makeScenario({ key: "ab-neighbor-19-10", overlapA: 19, overlapB: 10, change: "x" }),
+    makeScenario({ key: "ab-neighbor-21-10", overlapA: 21, overlapB: 10, change: "x" }),
+  ];
+
+  return {
+    gradingKey,
+    baselineOverlapA,
+    baselineOverlapB,
+    baselineUniqueReaders: 90,
+    fixedPackageCShared: 5,
+    pickTestOverlapA: 40,
+    pickTestOverlapB: 25,
+    pickTargetLabel: "Package C (Podcast & Bookmarks)",
+    leadChecks: {
+      heading:
+        /which\s+equal-cost\s+festival\s+outreach\s+package\s+reaches\s+the\s+most\s+distinct\s+readers[\s\S]*X\s*=\s*35[\s\S]*Y\s*=\s*10/i,
+      purpose:
+        /reach\s+the\s+most\s+distinct\s+readers[\s\S]*one\s+outreach\s+package[\s\S]*count\s+anyone\s+who\s+sees\s+both\s+channels\s+once,\s*not\s+twice[\s\S]*festival\s+publicity\s+lead/i,
+      stakes: [
+        /raw\s+totals\s+mislead[\s\S]*Package\s+A\s*\(Newsletter\s*&\s*Posters\)[\s\S]*110[\s\S]*100[\s\S]*85[\s\S]*1,?170\s+of\s+2,?346[\s\S]*1,?176[\s\S]*1,?130[\s\S]*46/i,
+        /X\s*=\s*35,\s*Y\s*=\s*10[\s\S]*Package\s+A\s*\(Newsletter\s*&\s*Posters\)[\s\S]*last[\s\S]*75\s+distinct\s+readers/i,
+        /Package\s+B\s*\(Radio\s*&\s*Flyers\)[\s\S]*90\s+distinct\s+readers[\s\S]*Package\s+C\s*\(Podcast\s*&\s*Bookmarks\)[\s\S]*80[\s\S]*Package\s+A\s*\(Newsletter\s*&\s*Posters\)[\s\S]*75/i,
+      ],
+      baselineDistinction:
+        /baseline\s+recommendation[\s\S]*X\s*=\s*35,\s*Y\s*=\s*10[\s\S]*90\s+distinct\s+readers[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
+      flipCaveat: [
+        /two-way\s+ties[\s\S]*X\s*=\s*Y\s*\+\s*10[\s\S]*X\s*=\s*30[\s\S]*Y\s*=\s*20/i,
+        /Package\s+C\s+wins\s+X\s*>=\s*31\s+and\s+Y\s*>=\s*21/i,
+        /three-way\s+tie[\s\S]*X\s*=\s*30,\s*Y\s*=\s*20[\s\S]*80/i,
+      ],
+    },
+    optionPictures: buildPictureExpectations(baselineOverlapA, baselineOverlapB, false),
+    minPictureLabelPx: 9.5,
+    presetOverlapA: [0, 20, 30, 35, 50],
+    presetOverlapB: [0, 10, 20, 30, 45],
+    scenarioSteps,
+  };
+}
+
+function formatVariantSummary(name: string, report: ReaderOverlapGradeReport): string {
+  const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | scenarios=${report.scenarios.passed}(indep=${report.scenarios.independentInputsOk},corners=${report.scenarios.cornersOk},tie2=${report.scenarios.twoWayTiesOk},tie3=${report.scenarios.tripleTieOk},flip=${report.scenarios.flipOk},dyn=${report.scenarios.dynamicPicturesOk}) | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepXY=${report.digits.bothInputsPreservedOk}) | choices=${report.choices.passed}(undoXY=${report.choices.bothInputsPreservedAfterUndoOk}) | reasons=${reasons}`;
+}
+
+describe("invented-reader-overlap whole-applet browser grader calibration", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 45_000);
+
+  test(
+    "passes working reader-overlap applet and rejects matched raw-total decoy for exact ranking errors at 390 touch and 1280 desktop",
+    async () => {
+      const authorDecision = loadDecisionInput("invented-reader-overlap").decision as unknown as ReaderOverlapAuthorDecision;
+      const grading = buildReaderOverlapGradingSpec(loadDecisionGrading("invented-reader-overlap"));
+
+      const htmlByVariant: Record<AppletVariant, string> = {
+        working: buildReaderOverlapAppletHtml(authorDecision, "working"),
+        decoy: buildReaderOverlapAppletHtml(authorDecision, "decoy"),
+      };
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as AppletVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      const expectedDecoyReasons = [
+        "picture:metrics-mismatch:Package A (Newsletter & Posters)",
+        "picture:metrics-mismatch:Package B (Radio & Flyers)",
+        "scenario-winner-mismatch:default-35-10",
+        "scenario-winner-mismatch:walk-35-25",
+        "scenario-winner-mismatch:bc-neighbor-35-21",
+        "scenario-tie-mismatch:bc-tie-35-20",
+        "scenario-picture-mismatch:bc-tie-35-20:Package A (Newsletter & Posters)",
+        "scenario-picture-mismatch:bc-tie-35-20:Package B (Radio & Flyers)",
+        "scenario-picture-mismatch:bc-tie-35-20:Package C (Podcast & Bookmarks)",
+        "scenario-winner-mismatch:bc-neighbor-35-19",
+        "scenario-winner-mismatch:triple-neighbor-30-19",
+        "scenario-tie-mismatch:triple-neighbor-29-19",
+        "scenario-tie-mismatch:triple-tie-30-20",
+        "scenario-picture-mismatch:triple-tie-30-20:Package A (Newsletter & Posters)",
+        "scenario-picture-mismatch:triple-tie-30-20:Package B (Radio & Flyers)",
+        "scenario-picture-mismatch:triple-tie-30-20:Package C (Podcast & Bookmarks)",
+        "scenario-tie-mismatch:triple-neighbor-31-20",
+        "scenario-winner-mismatch:triple-neighbor-31-21",
+        "scenario-tie-mismatch:triple-neighbor-30-21",
+        "scenario-tie-mismatch:ac-tie-30-30",
+        "scenario-winner-mismatch:ac-neighbor-31-30",
+        "scenario-winner-mismatch:bridge-50-30",
+        "scenario-winner-mismatch:corner-50-45",
+        "scenario-picture-mismatch:corner-50-45:Package A (Newsletter & Posters)",
+        "scenario-picture-mismatch:corner-50-45:Package C (Podcast & Bookmarks)",
+        "scenario-winner-mismatch:corner-50-0",
+        "scenario-winner-mismatch:bridge-20-0",
+        "scenario-tie-mismatch:ab-tie-20-10",
+        "scenario-picture-mismatch:ab-tie-20-10:Package A (Newsletter & Posters)",
+        "scenario-picture-mismatch:ab-tie-20-10:Package B (Radio & Flyers)",
+        "scenario-winner-mismatch:ab-neighbor-21-10",
+      ];
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const cases: readonly AppletVariant[] = ["working", "decoy"];
+        const allowedUrls = new Set([
+          `${base}/index.js`,
+          `${base}/core.js`,
+          `${base}/working`,
+          `${base}/decoy`,
+        ]);
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const runsByViewport = await runViewportCasesConcurrently({
+          browser,
+          viewports,
+          cases,
+          allowedUrls,
+          concurrencyPerViewport: 2,
+          caseUrl: (variant) => `${base}/${variant}`,
+          caseName: (variant) => variant,
+          grade: (page) => gradeReaderOverlapApplet(page, grading),
+        });
+
+        for (const { viewport, results } of runsByViewport) {
+          console.log(
+            [
+              `[reader-overlap-applet-grader] ${viewport.label}`,
+              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+            ].join("\n"),
+          );
+
+          const working = results.find((entry) => entry.item === "working")?.report;
+          const decoy = results.find((entry) => entry.item === "decoy")?.report;
+          expect(working).toBeDefined();
+          expect(decoy).toBeDefined();
+          if (!working || !decoy) continue;
+
+          expect(working.passed).toBe(true);
+          expect(working.reasons).toEqual([]);
+          expect(working.pictures.optionCount).toBe(3);
+          expect(working.pictures.distinctPictureCount).toBe(3);
+          expect(working.scenarios.steps).toHaveLength(26);
+          expect(working.scenarios.independentInputsOk).toBe(true);
+          expect(working.scenarios.cornersOk).toBe(true);
+          expect(working.scenarios.twoWayTiesOk).toBe(true);
+          expect(working.scenarios.tripleTieOk).toBe(true);
+          expect(working.choices.steps).toHaveLength(1);
+
+          expect(decoy.passed).toBe(false);
+          expect(decoy.hasHorizontalOverflow).toBe(false);
+          expect(decoy.lead.passed).toBe(true);
+          expect(decoy.pictures.geometryOk).toBe(true);
+          expect(decoy.pictures.distinctPictureCount).toBe(3);
+          expect(decoy.pictures.metricsOk).toBe(false);
+          expect(decoy.scenarios.independentInputsOk).toBe(true);
+          expect(decoy.scenarios.cornersOk).toBe(false);
+          expect(decoy.scenarios.twoWayTiesOk).toBe(false);
+          expect(decoy.scenarios.tripleTieOk).toBe(false);
+          expect(decoy.digits.passed).toBe(true);
+          expect(decoy.choices.passed).toBe(true);
+          expect(decoy.reasons).toEqual(expectedDecoyReasons);
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    120_000,
+  );
+});
