@@ -1143,10 +1143,9 @@ export function mountAnswerPick(host, options = {}) {
     apply({ type: "filter", query: filterInput.value });
   }
 
-  function resolveKeyTarget(ev) {
+  function resolveKeyTarget(ev, path) {
     const rawTarget = ev.target instanceof Element ? ev.target : null;
     if (rawTarget && root.contains(rawTarget)) return rawTarget;
-    const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
     if (Array.isArray(path)) {
       const rootIdx = path.indexOf(root);
       if (rootIdx >= 0) {
@@ -1155,17 +1154,41 @@ export function mountAnswerPick(host, options = {}) {
           if (node instanceof Element && root.contains(node)) return node;
         }
       }
+      for (let i = 0; i < path.length; i++) {
+        const node = path[i];
+        if (node instanceof Element) return node;
+      }
     }
     return rawTarget;
   }
 
+  function hasOtherPickerInPath(path, target, inOwnRoot) {
+    if (Array.isArray(path)) {
+      for (let i = 0; i < path.length; i++) {
+        const node = path[i];
+        if (node instanceof Element && node.getAttribute("data-cc-answer-pick") === "1" && node !== root) {
+          return true;
+        }
+      }
+    }
+    if (target && !inOwnRoot) {
+      const pickerRoot = target.closest("[data-cc-answer-pick]");
+      if (pickerRoot && pickerRoot !== root) return true;
+    }
+    return false;
+  }
+
   function handleKeydown(ev) {
     if (ev.isComposing) return;
-    const target = resolveKeyTarget(ev);
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
+    const target = resolveKeyTarget(ev, path);
+    const inOwnRoot = Boolean(target && root.contains(target));
     const inInput = isEditableTarget(target);
+    if (inInput && target !== filterInput) return;
+    if (hasOtherPickerInPath(path, target, inOwnRoot)) return;
     const outsideInteractive =
       Boolean(target) &&
-      !root.contains(target) &&
+      !inOwnRoot &&
       Boolean(target.closest("button, a, summary, [role='tab'], [role='menuitem'], [role='option']"));
 
     if (outsideInteractive && !/^[0-9]$/.test(ev.key)) {
@@ -1182,7 +1205,7 @@ export function mountAnswerPick(host, options = {}) {
     const targetOption = target && bodySlot.contains(target) ? target.closest("[data-ap-choice-id]") : null;
     const optionEl = targetOption instanceof HTMLElement && bodySlot.contains(targetOption) ? targetOption : null;
     let source = "host";
-    if (target && root.contains(target)) {
+    if (inOwnRoot) {
       if (target.closest("[data-ap-commit]")) source = "pick-button";
       else if (optionEl) source = "option";
       else if (target.closest("button, a, summary, [role='tab']")) source = "other-control";
