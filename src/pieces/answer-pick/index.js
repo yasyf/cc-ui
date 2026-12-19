@@ -1143,8 +1143,25 @@ export function mountAnswerPick(host, options = {}) {
     apply({ type: "filter", query: filterInput.value });
   }
 
+  function resolveKeyTarget(ev) {
+    const rawTarget = ev.target instanceof Element ? ev.target : null;
+    if (rawTarget && root.contains(rawTarget)) return rawTarget;
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
+    if (Array.isArray(path)) {
+      const rootIdx = path.indexOf(root);
+      if (rootIdx >= 0) {
+        for (let i = 0; i <= rootIdx; i++) {
+          const node = path[i];
+          if (node instanceof Element && root.contains(node)) return node;
+        }
+      }
+    }
+    return rawTarget;
+  }
+
   function handleKeydown(ev) {
-    const target = ev.target instanceof Element ? ev.target : null;
+    if (ev.isComposing) return;
+    const target = resolveKeyTarget(ev);
     const inInput = isEditableTarget(target);
     const outsideInteractive =
       Boolean(target) &&
@@ -1177,7 +1194,7 @@ export function mountAnswerPick(host, options = {}) {
       return;
     }
 
-    if (source === "option" && ev.key === " ") {
+    if (source === "option" && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === " ") {
       ev.preventDefault();
       return;
     }
@@ -1197,7 +1214,7 @@ export function mountAnswerPick(host, options = {}) {
 
     if (!isHandledKey) return;
 
-    if (inInput && ev.key === "Enter" && target === filterInput) {
+    if (inInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "Enter" && target === filterInput) {
       ev.preventDefault();
       const visible = getVisibleChoices(state, filterFn);
       if (visible.length > 0) {
@@ -1250,6 +1267,12 @@ export function mountAnswerPick(host, options = {}) {
       /^[0-9]$/.test(ev.key) &&
       res.state.ignoredDigits !== prevState.ignoredDigits &&
       res.state.ignoredDigits.length > 0;
+    const isMatchingDigitKey =
+      /^[0-9]$/.test(ev.key) &&
+      prevState.digitFocus &&
+      allowsDigitFocus(prevState.choices.length) &&
+      !prevState.filter.trim();
+    const isOptionNavKey = ev.key.startsWith("Arrow") || ev.key === "Home" || ev.key === "End";
     const isClearIgnoredEscape =
       ev.key === "Escape" &&
       !prevState.filter &&
@@ -1264,7 +1287,7 @@ export function mountAnswerPick(host, options = {}) {
       prevState.focusedId === optionChoiceId &&
       res.state.focusedId === optionChoiceId &&
       !res.effect &&
-      (isIgnoredDigitKey || isClearIgnoredEscape)
+      (isIgnoredDigitKey || isMatchingDigitKey || isOptionNavKey || isClearIgnoredEscape)
         ? optionChoiceId
         : null;
     render({ focusOption: moveDomFocus || focusAfterInput, preserveFocusId });
