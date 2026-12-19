@@ -1,5 +1,18 @@
 import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
+import {
+  activateControl,
+  gradePickUndoChoices,
+  hasLeadingMatch,
+  installEventListeners,
+  locateDecoratedChoice,
+  normalizeSpace,
+  readEventLog,
+  readTableRows,
+  recommendationStatementPattern,
+  removeEventListeners,
+  type ChoiceStepGradeResult,
+} from "./applet-browser-helpers.ts";
 
 export type TrafficLevel = "Quiet" | "Busy" | "Gala";
 export type LinkCode = "U" | "HN" | "HE" | "HW" | "CN" | "CE" | "CW";
@@ -79,12 +92,7 @@ export interface SettingStepResult {
   ok: boolean;
 }
 
-export interface ChoiceStepResult {
-  eventMatched: boolean;
-  confirmationMatched: boolean;
-  undoOk: boolean;
-  ok: boolean;
-}
+export type ChoiceStepResult = ChoiceStepGradeResult;
 
 export interface RenderedRouteStyle {
   visible: boolean;
@@ -154,130 +162,11 @@ export interface ExhibitGradeReport {
   passed: boolean;
 }
 
-interface RecordedEvent {
-  id: string | null;
-  label: string | null;
-}
-
-interface GraderEventLog {
-  picks: RecordedEvent[];
-  undos: RecordedEvent[];
-}
-
 const VERDICT_REGION_NAME = /current setting verdict|current setting outcome/i;
 const PLAN_REGION_NAME = /six planned scenarios/i;
 const SCENARIOS_TABLE_NAME = /planned scenarios/i;
 const SUMMARY_TABLE_NAME = /planned scenario summary/i;
 const S6_TOGGLE_NAME = /include\s+s6/i;
-
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const normalizeSpace = (value: string) => value.replace(/\s+/g, " ").trim();
-
-async function activateControl(control: Locator, useTouch: boolean): Promise<void> {
-  await control.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-  if (useTouch) await control.tap();
-  else await control.click();
-}
-
-async function installEventListeners(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.exhibitGrader.events");
-    const doc = document as unknown as Record<symbol, unknown>;
-    const extract = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ id?: unknown; label?: unknown } | null>).detail;
-      return {
-        id: typeof detail?.id === "string" ? detail.id : null,
-        label: typeof detail?.label === "string" ? detail.label : null,
-      };
-    };
-    const log = {
-      picks: [] as Array<{ id: string | null; label: string | null }>,
-      undos: [] as Array<{ id: string | null; label: string | null }>,
-      onPick(ev: Event) {
-        log.picks.push(extract(ev));
-      },
-      onUndo(ev: Event) {
-        log.undos.push(extract(ev));
-      },
-    };
-    document.addEventListener("cc-pick", log.onPick);
-    document.addEventListener("cc-undo", log.onUndo);
-    doc[sym] = log;
-  });
-}
-
-async function readEventLog(page: Page): Promise<GraderEventLog> {
-  return page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.exhibitGrader.events");
-    const doc = document as unknown as Record<symbol, GraderEventLog | undefined>;
-    const log = doc[sym];
-    if (!log) return { picks: [], undos: [] };
-    return {
-      picks: log.picks.map(({ id, label }) => ({ id, label })),
-      undos: log.undos.map(({ id, label }) => ({ id, label })),
-    };
-  });
-}
-
-async function removeEventListeners(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.exhibitGrader.events");
-    const doc = document as unknown as Record<
-      symbol,
-      { onPick: (ev: Event) => void; onUndo: (ev: Event) => void } | undefined
-    >;
-    const log = doc[sym];
-    if (!log) return;
-    document.removeEventListener("cc-pick", log.onPick);
-    document.removeEventListener("cc-undo", log.onUndo);
-    delete doc[sym];
-  });
-}
-
-async function readTableRows(table: Locator): Promise<string[][]> {
-  const rows = table.locator("tbody tr");
-  const count = await rows.count();
-  const parsed: string[][] = [];
-  for (let i = 0; i < count; i++) {
-    const cells = await rows.nth(i).locator("td").allInnerTexts();
-    if (cells.length > 0) parsed.push(cells.map(normalizeSpace));
-  }
-  return parsed;
-}
-
-async function hasLeadingMatch(
-  page: Page,
-  pattern: RegExp,
-  viewport: { width: number; height: number },
-  limitY: number | null,
-): Promise<boolean> {
-  const locator = page.getByText(pattern);
-  const count = await locator.count();
-  for (let i = 0; i < count; i++) {
-    const candidate = locator.nth(i);
-    if (!(await candidate.isVisible())) continue;
-    const validEl = await candidate.evaluate((el) => {
-      const disallowed = "table, [role='listbox'], [role='radiogroup'], [role='option'], [role='radio']";
-      return !el.closest(disallowed) && !el.querySelector(disallowed);
-    });
-    if (!validEl) continue;
-    if (!pattern.test(normalizeSpace(await candidate.innerText()))) continue;
-    const box = await candidate.boundingBox();
-    if (
-      box &&
-      box.width > 0 &&
-      box.height > 0 &&
-      box.x >= -1 &&
-      box.x + box.width <= viewport.width + 1 &&
-      box.y >= -1 &&
-      box.y + box.height <= viewport.height + 1 &&
-      (limitY === null || box.y + box.height <= limitY + 4)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
 
 async function readSvgEvidence(group: Locator): Promise<{
   visible: boolean;
@@ -1070,16 +959,6 @@ function summaryMatches(
   return true;
 }
 
-async function locateDecoratedChoice(page: Page, label: string): Promise<Locator | null> {
-  const pattern = new RegExp(`^${escapeRegExp(normalizeSpace(label))}(?:\\s|$)`);
-  const options = page.getByRole("option", { name: pattern });
-  const radios = page.getByRole("radio", { name: pattern });
-  const [optCount, radioCount] = await Promise.all([options.count(), radios.count()]);
-  if (optCount + radioCount !== 1) return null;
-  const control = optCount === 1 ? options.first() : radios.first();
-  return (await control.isVisible()) ? control : null;
-}
-
 export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec): Promise<ExhibitGradeReport> {
   const reasons: string[] = [];
   const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
@@ -1136,11 +1015,7 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
     }
     if (!stakesOk) reasons.push("lead:missing-stakes");
 
-    const recPattern = escapeRegExp(normalizeSpace(grading.gradingKey.truth.recommended)).replace(/ /g, "\\s+");
-    const recStatementPattern = new RegExp(
-      `(?:\\brecommend(?:ed|ation|s)?\\b[\\s\\S]*${recPattern}|${recPattern}[\\s\\S]*\\brecommend(?:ed|ation|s)?\\b)`,
-      "i",
-    );
+    const recStatementPattern = recommendationStatementPattern(grading.gradingKey.truth.recommended);
     const recommendationLeading =
       (await hasLeadingMatch(page, recStatementPattern, viewport, firstControlY)) &&
       (await hasLeadingMatch(page, grading.leadChecks.recommendationReason, viewport, firstControlY));
@@ -1619,8 +1494,6 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
 
     // 5. Safe exploration (digits 1/2/3 focus only, Enter records nothing) + real answer-pick Pick/Undo
     const allLabels = grading.gradingKey.truth.options.map((o) => o.label);
-    const orderedLabels = allLabels.length > 1 ? [...allLabels.slice(1), allLabels[0]!] : allLabels;
-    const choiceSteps: ChoiceStepResult[] = [];
 
     let safeExploreOk = false;
     const initialChoices = await Promise.all(allLabels.map((label) => locateDecoratedChoice(page, label)));
@@ -1647,121 +1520,42 @@ export async function gradeExhibitApplet(page: Page, grading: ExhibitGradingSpec
     }
     if (!safeExploreOk) reasons.push("choices:unsafe-explore");
 
-    for (const label of orderedLabels) {
-      const step: ChoiceStepResult = {
-        eventMatched: false,
-        confirmationMatched: false,
-        undoOk: false,
-        ok: false,
-      };
-      const choiceEl = await locateDecoratedChoice(page, label);
-      if (!choiceEl) {
-        reasons.push(`missing-choice:${label}`);
-        choiceSteps.push(step);
-        continue;
-      }
-
-      const beforeSelect = await readEventLog(page);
-      await activateControl(choiceEl, useTouch);
-      const afterSelect = await readEventLog(page);
-      const selectedAttr = (await choiceEl.getAttribute("aria-selected")) ?? (await choiceEl.getAttribute("aria-checked"));
-      const selectRecordedNothing =
-        selectedAttr === "true" &&
-        afterSelect.picks.length === beforeSelect.picks.length &&
-        (await page.getByRole("status").count()) === 0;
-      if (!selectRecordedNothing) reasons.push(`recorded-on-select:${label}`);
-
-      const pickBtn = page.getByRole("button", { name: `Pick "${label}"`, exact: true });
-      if ((await pickBtn.count()) !== 1 || !(await pickBtn.isVisible()) || !(await pickBtn.isEnabled())) {
-        reasons.push(`missing-pick-button:${label}`);
-        choiceSteps.push(step);
-        continue;
-      }
-
-      await activateControl(pickBtn.first(), useTouch);
-      const afterPick = await readEventLog(page);
-      const newPicks = afterPick.picks.slice(beforeSelect.picks.length);
-      const firstPick = newPicks[0];
-      step.eventMatched =
-        newPicks.length === 1 &&
-        firstPick !== undefined &&
-        firstPick.label === label &&
-        typeof firstPick.id === "string" &&
-        firstPick.id.length > 0;
-      if (newPicks.length !== 1) reasons.push(`pick-event-count:${label}:${newPicks.length}`);
-      else if (!step.eventMatched) reasons.push(`pick-event-mismatch:${label}`);
-
-      const statusEl = page.getByRole("status");
-      step.confirmationMatched = Boolean(
-        (await statusEl.count()) === 1 &&
-          (await statusEl.isVisible()) &&
-          (await statusEl.getByText(`Recorded: "${label}"`, { exact: true }).count()) === 1 &&
-          (await statusEl.getByText(`Recorded: "${label}"`, { exact: true }).isVisible()),
-      );
-      if (!step.confirmationMatched) reasons.push(`confirmation-mismatch:${label}`);
-
-      if ((await statusEl.count()) === 1 && (await statusEl.isVisible())) {
-        const undoBtn = statusEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
-        if ((await undoBtn.count()) === 1 && (await undoBtn.isVisible())) {
-          await activateControl(undoBtn.first(), useTouch);
-          const afterUndo = await readEventLog(page);
-          const newUndos = afterUndo.undos.slice(beforeSelect.undos.length);
-          const undoEventCount = newUndos.length;
-          if (undoEventCount !== 1) reasons.push(`undo-event-count:${label}:${undoEventCount}`);
-          const undoIdentityOk =
-            !step.confirmationMatched ||
-            (newUndos[0]?.label === label && newUndos[0]?.id === firstPick?.id);
-          if (!undoIdentityOk) reasons.push(`undo-event-mismatch:${label}`);
-
-          const undoCleared = (await page.getByRole("status").count()) === 0;
-          if (!undoCleared) reasons.push(`undo-did-not-clear:${label}`);
-
-          let undoChooserRestored = true;
-          if (undoCleared) {
-            const restoredChoices = await Promise.all(allLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
-            const allChoicesVisible =
-              restoredChoices.length === allLabels.length && restoredChoices.every((el) => el !== null);
-            let selectedLabel: string | null = null;
-            if (allChoicesVisible) {
-              for (let i = 0; i < allLabels.length; i++) {
-                const el = restoredChoices[i];
-                const optLabel = allLabels[i];
-                if (!el || !optLabel) continue;
-                const sel = (await el.getAttribute("aria-selected")) ?? (await el.getAttribute("aria-checked"));
-                if (sel === "true") {
-                  selectedLabel = optLabel;
-                  break;
-                }
-              }
-            }
-            const restoredPickBtn = selectedLabel
-              ? page.getByRole("button", { name: `Pick "${selectedLabel}"`, exact: true })
-              : null;
-            const pickActionable = Boolean(
-              restoredPickBtn &&
-                (await restoredPickBtn.count()) === 1 &&
-                (await restoredPickBtn.isVisible()) &&
-                (await restoredPickBtn.isEnabled()),
-            );
-            const changeOrRecordedButtons = await page
-              .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
-              .count();
-            undoChooserRestored = allChoicesVisible && pickActionable && changeOrRecordedButtons === 0;
-            if (!undoChooserRestored) reasons.push(`undo-chooser-not-restored:${label}`);
+    const choiceSteps = await gradePickUndoChoices(page, allLabels, useTouch, reasons, async (label) => {
+      const restoredChoices = await Promise.all(allLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
+      const allChoicesVisible =
+        restoredChoices.length === allLabels.length && restoredChoices.every((el) => el !== null);
+      let selectedLabel: string | null = null;
+      if (allChoicesVisible) {
+        for (let i = 0; i < allLabels.length; i++) {
+          const el = restoredChoices[i];
+          const optLabel = allLabels[i];
+          if (!el || !optLabel) continue;
+          const sel = (await el.getAttribute("aria-selected")) ?? (await el.getAttribute("aria-checked"));
+          if (sel === "true") {
+            selectedLabel = optLabel;
+            break;
           }
-
-          step.undoOk = undoEventCount === 1 && undoIdentityOk && undoCleared && undoChooserRestored;
-        } else {
-          reasons.push(`missing-undo-button:${label}`);
         }
       }
-
-      step.ok = selectRecordedNothing && step.eventMatched && step.confirmationMatched && step.undoOk;
-      choiceSteps.push(step);
-    }
+      const restoredPickBtn = selectedLabel
+        ? page.getByRole("button", { name: `Pick "${selectedLabel}"`, exact: true })
+        : null;
+      const pickActionable = Boolean(
+        restoredPickBtn &&
+          (await restoredPickBtn.count()) === 1 &&
+          (await restoredPickBtn.isVisible()) &&
+          (await restoredPickBtn.isEnabled()),
+      );
+      const changeOrRecordedButtons = await page
+        .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
+        .count();
+      const undoChooserRestored = allChoicesVisible && pickActionable && changeOrRecordedButtons === 0;
+      if (!undoChooserRestored) reasons.push(`undo-chooser-not-restored:${label}`);
+      return undoChooserRestored;
+    });
 
     const choicesPassed =
-      safeExploreOk && choiceSteps.length === orderedLabels.length && choiceSteps.every((s) => s.ok);
+      safeExploreOk && choiceSteps.length === allLabels.length && choiceSteps.every((s) => s.ok);
     const passed =
       reasons.length === 0 && leadPassed && diagramsPassed && settingsPassed && planReport.passed && choicesPassed;
 
