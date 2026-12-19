@@ -20,6 +20,7 @@ const EXPECTED_IDS = [
   "invented-photo-archive",
   "invented-print-cutover",
   "invented-quiet-hours",
+  "invented-stage-setup",
 ];
 
 const PST_OFFSET_HOURS = 8;
@@ -74,7 +75,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the eight invented cases with author input separate from grading keys", () => {
+  test("loads exactly the nine invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -2046,6 +2047,305 @@ describe("invented-ferry-seats deciding calculations", () => {
       "3 unused",
       "waiting",
       "unused",
+      "Pick",
+      "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+    }
+  });
+});
+
+describe("invented-stage-setup deciding calculations", () => {
+  const stageCase = loadDecisionCase("invented-stage-setup");
+  interface StageTrack {
+    id: "scenery" | "lights";
+    label: string;
+    base_min: number;
+    fixed: boolean;
+  }
+  interface StageOption {
+    id: string;
+    label: string;
+    scenery_cut_min: number;
+    lights_cut_min: number;
+    summary: string;
+  }
+  const decision = stageCase.input.decision as {
+    setup: {
+      rehearsal_min: number;
+      starts_together: boolean;
+      rehearsal_requires_both: boolean;
+      equal_cost_options: boolean;
+      tracks: StageTrack[];
+    };
+    options: StageOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+  };
+
+  const setup = decision.setup;
+  const sceneryTrack = setup.tracks.find((t) => t.id === "scenery")!;
+  const lightsTrack = setup.tracks.find((t) => t.id === "lights")!;
+  const sceneryBase = sceneryTrack.base_min;
+  const rehearsalMin = setup.rehearsal_min;
+
+  function evaluatePlan(opt: StageOption, lightsBase: number) {
+    const sceneryMin = sceneryBase - opt.scenery_cut_min;
+    const lightsMin = lightsBase - opt.lights_cut_min;
+    const joinMin = Math.max(sceneryMin, lightsMin);
+    const finishMin = joinMin + rehearsalMin;
+    const waitingMin = Math.abs(sceneryMin - lightsMin);
+    const bottleneck: "scenery" | "lights" | "both" =
+      sceneryMin > lightsMin ? "scenery" : lightsMin > sceneryMin ? "lights" : "both";
+    const waitingTrack: "scenery" | "lights" | "none" =
+      sceneryMin > lightsMin ? "lights" : lightsMin > sceneryMin ? "scenery" : "none";
+    const workSumMin = sceneryMin + lightsMin + rehearsalMin;
+    return {
+      label: opt.label,
+      sceneryMin,
+      lightsMin,
+      joinMin,
+      finishMin,
+      waitingMin,
+      bottleneck,
+      waitingTrack,
+      workSumMin,
+    };
+  }
+
+  function rankElapsed(lightsBase: number) {
+    const evaluated = decision.options.map((opt) => evaluatePlan(opt, lightsBase));
+    const minFinish = Math.min(...evaluated.map((e) => e.finishMin));
+    const winners = evaluated.filter((e) => e.finishMin === minFinish).map((e) => e.label);
+    return { evaluated, minFinish, winners };
+  }
+
+  function rankTotalsDecoy(lightsBase: number) {
+    const evaluated = decision.options.map((opt) => evaluatePlan(opt, lightsBase));
+    const minWork = Math.min(...evaluated.map((e) => e.workSumMin));
+    const winners = evaluated.filter((e) => e.workSumMin === minWork).map((e) => e.label);
+    return { evaluated, minWork, winners };
+  }
+
+  function formatBottleneckWait(ev: ReturnType<typeof evaluatePlan>): string {
+    if (ev.bottleneck === "both") return "Both critical (0 min wait)";
+    const cap = ev.bottleneck === "scenery" ? "Scenery" : "Lights";
+    return `${cap} (${ev.waitingTrack} waits ${ev.waitingMin} min)`;
+  }
+
+  test("validates schema, parallel setup rules, card rows, and lights duration controls", () => {
+    const rawGrading = JSON.parse(readFileSync(join(stageCase.dir, "grading.json"), "utf8")) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(rehearsalMin).toBe(5);
+    expect(setup.starts_together).toBe(true);
+    expect(setup.rehearsal_requires_both).toBe(true);
+    expect(setup.equal_cost_options).toBe(true);
+    expect(sceneryTrack.base_min).toBe(20);
+    expect(sceneryTrack.fixed).toBe(true);
+    expect(lightsTrack.base_min).toBe(16);
+    expect(lightsTrack.fixed).toBe(false);
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => [o.scenery_cut_min, o.lights_cut_min])).toEqual([
+      [8, 0],
+      [0, 8],
+      [3, 3],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const lInput = decision.changeable_inputs.find((c) => c.id === "lights_duration_min");
+    expect(lInput?.base).toBe(16);
+    expect(lInput?.range).toEqual([10, 30]);
+    expect(lInput?.step).toBe(1);
+    expect(lInput?.presets).toEqual([16, 17, 20, 23, 30]);
+
+    const at16 = rankElapsed(16);
+    expect(at16.evaluated.map((e) => e.finishMin)).toEqual([21, 25, 22]);
+    expect(at16.winners).toEqual(["Accelerate scenery (-8 min)"]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, durationsText, waitText, rehearsalText, finishText, decoyText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const ev = at16.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        expect(durationsText).toBe(`${ev.sceneryMin} min / ${ev.lightsMin} min`);
+        expect(waitText).toBe(formatBottleneckWait(ev));
+        expect(rehearsalText).toBe(`${ev.joinMin} to ${ev.finishMin} min`);
+        expect(finishText).toBe(`${ev.finishMin} min`);
+        expect(decoyText).toBe(`${ev.workSumMin} min`);
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(stageCase.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(stageCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe("Accelerate scenery (-8 min)");
+      expect(at16.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("independently sweeps L = 10-30, checks thresholds and neighbors, and catches totals-only decoy", () => {
+    const snapshots: Array<[number, [number, number, number], string[], [number, number, number]]> = [
+      [10, [17, 25, 22], ["Accelerate scenery (-8 min)"], [2, 18, 10]],
+      [12, [17, 25, 22], ["Accelerate scenery (-8 min)"], [0, 16, 8]],
+      [16, [21, 25, 22], ["Accelerate scenery (-8 min)"], [4, 12, 4]],
+      [17, [22, 25, 22], ["Accelerate scenery (-8 min)", "Split help (-3 min each)"], [5, 11, 3]],
+      [18, [23, 25, 22], ["Split help (-3 min each)"], [6, 10, 2]],
+      [19, [24, 25, 22], ["Split help (-3 min each)"], [7, 9, 1]],
+      [20, [25, 25, 22], ["Split help (-3 min each)"], [8, 8, 0]],
+      [21, [26, 25, 23], ["Split help (-3 min each)"], [9, 7, 1]],
+      [22, [27, 25, 24], ["Split help (-3 min each)"], [10, 6, 2]],
+      [23, [28, 25, 25], ["Accelerate lights (-8 min)", "Split help (-3 min each)"], [11, 5, 3]],
+      [24, [29, 25, 26], ["Accelerate lights (-8 min)"], [12, 4, 4]],
+      [28, [33, 25, 30], ["Accelerate lights (-8 min)"], [16, 0, 8]],
+      [30, [35, 27, 32], ["Accelerate lights (-8 min)"], [18, 2, 10]],
+    ];
+
+    for (const [lightsBase, expectedFinishes, expectedWinners, expectedWaits] of snapshots) {
+      const res = rankElapsed(lightsBase);
+      expect(res.evaluated.map((e) => e.finishMin)).toEqual(expectedFinishes);
+      expect(res.winners).toEqual(expectedWinners);
+      expect(res.evaluated.map((e) => e.waitingMin)).toEqual(expectedWaits);
+    }
+
+    const switchLs: number[] = [];
+    const topTies: Array<[number, string[], number]> = [];
+    const pairwiseTies: Array<[number, string[], number]> = [];
+    const zeroWaitPoints: Array<[number, string]> = [];
+    let prevWinnerKey = "";
+    let decoyExactMatches = 0;
+    let decoyExactFailures = 0;
+    let sceneryBiasFailures = 0;
+    let lightsBiasFailures = 0;
+
+    for (let lightsBase = 10; lightsBase <= 30; lightsBase++) {
+      const elapsed = rankElapsed(lightsBase);
+      const decoy = rankTotalsDecoy(lightsBase);
+
+      for (const ev of elapsed.evaluated) {
+        expect(ev.sceneryMin).toBeGreaterThan(0);
+        expect(ev.lightsMin).toBeGreaterThan(0);
+        expect(ev.joinMin).toBe(Math.max(ev.sceneryMin, ev.lightsMin));
+        expect(ev.finishMin).toBe(ev.joinMin + rehearsalMin);
+        expect(ev.waitingMin).toBe(ev.joinMin - Math.min(ev.sceneryMin, ev.lightsMin));
+        expect(ev.workSumMin - ev.finishMin).toBe(Math.min(ev.sceneryMin, ev.lightsMin));
+        if (ev.waitingMin === 0) {
+          expect(ev.bottleneck).toBe("both");
+          expect(ev.waitingTrack).toBe("none");
+          zeroWaitPoints.push([lightsBase, ev.label]);
+        }
+      }
+
+      const winnerKey = elapsed.winners.join("|");
+      if (prevWinnerKey !== "" && winnerKey !== prevWinnerKey) {
+        switchLs.push(lightsBase);
+      }
+      prevWinnerKey = winnerKey;
+
+      if (lightsBase <= 16) {
+        expect(elapsed.winners).toEqual(["Accelerate scenery (-8 min)"]);
+      } else if (lightsBase === 17) {
+        expect(elapsed.winners).toEqual(["Accelerate scenery (-8 min)", "Split help (-3 min each)"]);
+      } else if (lightsBase <= 22) {
+        expect(elapsed.winners).toEqual(["Split help (-3 min each)"]);
+      } else if (lightsBase === 23) {
+        expect(elapsed.winners).toEqual(["Accelerate lights (-8 min)", "Split help (-3 min each)"]);
+      } else {
+        expect(elapsed.winners).toEqual(["Accelerate lights (-8 min)"]);
+      }
+
+      if (elapsed.winners.length > 1) {
+        topTies.push([lightsBase, elapsed.winners, elapsed.minFinish]);
+      }
+
+      for (let i = 0; i < elapsed.evaluated.length; i++) {
+        for (let j = i + 1; j < elapsed.evaluated.length; j++) {
+          const left = elapsed.evaluated[i]!;
+          const right = elapsed.evaluated[j]!;
+          if (left.finishMin === right.finishMin) {
+            pairwiseTies.push([lightsBase, [left.label, right.label], left.finishMin]);
+          }
+        }
+      }
+
+      expect(decoy.winners).toEqual(["Accelerate scenery (-8 min)", "Accelerate lights (-8 min)"]);
+      expect(decoy.evaluated.map((e) => e.workSumMin)).toEqual([lightsBase + 17, lightsBase + 17, lightsBase + 19]);
+      if (decoy.winners.join("|") === winnerKey) {
+        decoyExactMatches++;
+      } else {
+        decoyExactFailures++;
+      }
+      if (winnerKey !== "Accelerate scenery (-8 min)") sceneryBiasFailures++;
+      if (winnerKey !== "Accelerate lights (-8 min)") lightsBiasFailures++;
+    }
+
+    expect(switchLs).toEqual([17, 18, 23, 24]);
+    expect(topTies).toEqual([
+      [17, ["Accelerate scenery (-8 min)", "Split help (-3 min each)"], 22],
+      [23, ["Accelerate lights (-8 min)", "Split help (-3 min each)"], 25],
+    ]);
+    expect(pairwiseTies).toEqual([
+      [17, ["Accelerate scenery (-8 min)", "Split help (-3 min each)"], 22],
+      [20, ["Accelerate scenery (-8 min)", "Accelerate lights (-8 min)"], 25],
+      [23, ["Accelerate lights (-8 min)", "Split help (-3 min each)"], 25],
+    ]);
+    expect(zeroWaitPoints).toEqual([
+      [12, "Accelerate scenery (-8 min)"],
+      [20, "Split help (-3 min each)"],
+      [28, "Accelerate lights (-8 min)"],
+    ]);
+    expect(decoyExactMatches).toBe(0);
+    expect(decoyExactFailures).toBe(21);
+    expect(sceneryBiasFailures).toBe(14);
+    expect(lightsBiasFailures).toBe(14);
+
+    // At L = 16 decoy ties Accelerate lights for first (33 min) when it finishes last (25 min);
+    // at L = 20 decoy puts Split help last (39 vs 37 min) when it finishes first by 3 min (22 vs 25).
+    const at16 = rankElapsed(16);
+    expect(at16.evaluated[1]!.finishMin).toBe(25);
+    expect(at16.evaluated[1]!.waitingMin).toBe(12);
+    const at20 = rankElapsed(20);
+    expect(at20.evaluated[2]!.finishMin).toBe(22);
+    expect(at20.evaluated[0]!.finishMin - at20.evaluated[2]!.finishMin).toBe(3);
+    expect(at20.evaluated[1]!.finishMin - at20.evaluated[2]!.finishMin).toBe(3);
+
+    const allTasksText = stageCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = stageCase.grading.must_let_him.join(" ");
+    for (const token of [
+      "21",
+      "25",
+      "22",
+      "17",
+      "20",
+      "23",
+      "bottleneck",
+      "waiting",
+      "rehearsal",
+      "baseline",
       "Pick",
       "Undo",
     ]) {

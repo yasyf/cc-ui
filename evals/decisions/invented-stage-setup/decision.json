@@ -1,0 +1,139 @@
+{
+  "id": "invented-stage-setup",
+  "kind_of_decision": "Parallel scheduling with a critical-path join: choosing where to place equal-cost extra crew during stage setup when saving more total work can still finish later",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the theater, stage tasks, setup durations, crew options, rules and quoted line are made up for this case. No real person, venue, company or decision is named.",
+    "drive": "Harbor Playhouse evening turnaround: setting scenery and stage lights in parallel before a fixed 5-minute cue rehearsal.",
+    "asked_on": "Sat Dec 19, 8:40 AM",
+    "why_now": "Scenery rigging (20 min, fixed) and lighting focus (L = 16 min today, adjustable 10 to 30 min) start together at minute 0. The fixed 5-minute cue rehearsal cannot start until BOTH tracks finish. One equal-cost extra crew package can cut scenery by 8 min, cut lights by 8 min, or split to cut both by 3 min each.",
+    "what_it_is_for": {
+      "quote": "Open the doors as early as possible by shortening whichever track actually holds up rehearsal, not by chasing total crew minutes saved.",
+      "who_and_when": "The stage manager, in the theater turnaround playbook (invented)."
+    },
+    "rules": {
+      "goal": "Minimize total elapsed finish time: max(scenery_min, lights_min) + rehearsal_min, where scenery and lights start together at minute 0 and the fixed 5-minute rehearsal begins only after both finish.",
+      "ties": "All three crew options have equal cost. Whenever two options achieve the same minimum elapsed finish time, show all tied winners.",
+      "waiting_and_bottleneck": "The longer parallel track is the bottleneck that sets when rehearsal starts; the shorter track waits max(0, bottleneck - shorter) minutes before rehearsal. When both parallel tracks take the same time, both are critical with 0 minutes waiting.",
+      "why_totals_mislead": "Adding parallel durations (scenery_min + lights_min + rehearsal_min) always ties both 8-minute single-track options (saving 8 work-minutes) and puts Split help (-3 min each) last (saving only 6 work-minutes). In elapsed time, speeding up a non-bottleneck track only adds idle waiting: at L = 16, Accelerate lights (-8 min) saves 0 elapsed minutes (25 min, last), and across L = 18 to 22 (peaking at L = 20: 22 vs 25 and 25 min), Split help (-3 min each) finishes earliest despite saving less total work."
+    },
+    "setup": {
+      "rehearsal_min": 5,
+      "starts_together": true,
+      "rehearsal_requires_both": true,
+      "equal_cost_options": true,
+      "tracks": [
+        {
+          "id": "scenery",
+          "label": "Scenery",
+          "base_min": 20,
+          "fixed": true
+        },
+        {
+          "id": "lights",
+          "label": "Lights",
+          "base_min": 16,
+          "fixed": false
+        }
+      ]
+    },
+    "options": [
+      {
+        "id": "accel-scenery",
+        "label": "Accelerate scenery (-8 min)",
+        "scenery_cut_min": 8,
+        "lights_cut_min": 0,
+        "summary": "Cuts scenery from 20 to 12 min while lights stays at L min (8 work-minutes saved). Wins strictly for L = 10 to 16 (21 min at L = 16), ties Split help at L = 17 (22 min), and loses once lights becomes the bottleneck."
+      },
+      {
+        "id": "accel-lights",
+        "label": "Accelerate lights (-8 min)",
+        "scenery_cut_min": 0,
+        "lights_cut_min": 8,
+        "summary": "Cuts lights from L to L - 8 min while scenery stays at 20 min (8 work-minutes saved). Stuck at 25 min through L = 28 because scenery holds up rehearsal (last at L = 16), ties Split help at L = 23 (25 min), and wins strictly for L = 24 to 30."
+      },
+      {
+        "id": "split-both",
+        "label": "Split help (-3 min each)",
+        "scenery_cut_min": 3,
+        "lights_cut_min": 3,
+        "summary": "Cuts scenery to 17 min and lights to L - 3 min (only 6 work-minutes saved). Ties Accelerate scenery at L = 17 (22 min), wins strictly across L = 18 to 22 (22 min vs 25 and 25 min at L = 20 with 0 waiting), and ties Accelerate lights at L = 23 (25 min)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "lights_duration_min",
+        "label": "Lights setup duration L (min)",
+        "base": 16,
+        "range": [10, 30],
+        "step": 1,
+        "presets": [16, 17, 20, 23, 30],
+        "meaning": "Base lights setup duration L in whole minutes (10 to 30, step 1) while scenery stays fixed at 20 min and rehearsal stays fixed at 5 min. Changing L immediately recomputes each option's scenery and lights durations, waiting time, bottleneck track, rehearsal window, elapsed finish time, and active winner or exact tie."
+      }
+    ],
+    "card": {
+      "title": "Where should the equal-cost extra crew go when scenery takes 20 min, lights takes L = 16 min in parallel, and a 5-min rehearsal waits for both?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Scenery (20 min, fixed) and lights (L = 16 min today, adjustable 10 to 30) start together at minute 0; a fixed 5-minute rehearsal starts only after BOTH finish. All three crew plans cost the same: cut scenery by 8 min, lights by 8 min, or both by 3 min each. Minimize elapsed finish time and show all tied winners."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Scenery / Lights (at L = 16)",
+            "Bottleneck / wait (at L = 16)",
+            "Rehearsal window",
+            "Finish time (at L = 16)",
+            "Work sum (decoy)"
+          ],
+          "rows": [
+            [
+              "Accelerate scenery (-8 min)",
+              "12 min / 16 min",
+              "Lights (scenery waits 4 min)",
+              "16 to 21 min",
+              "21 min",
+              "33 min"
+            ],
+            [
+              "Accelerate lights (-8 min)",
+              "20 min / 8 min",
+              "Scenery (lights waits 12 min)",
+              "20 to 25 min",
+              "25 min",
+              "33 min"
+            ],
+            [
+              "Split help (-3 min each)",
+              "17 min / 13 min",
+              "Scenery (lights waits 4 min)",
+              "17 to 22 min",
+              "22 min",
+              "35 min"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Accelerate scenery (-8 min)" },
+            { "label": "Accelerate lights (-8 min)" },
+            { "label": "Split help (-3 min each)" }
+          ],
+          "recommended": "Accelerate scenery (-8 min)",
+          "reason": "At base L = 16 min, Accelerate scenery (-8 min) finishes earliest at 21 min (rehearsal 16 to 21 min), ahead of Split help (-3 min each) at 22 min and Accelerate lights (-8 min) at 25 min."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, show the stage manager's quoted purpose, the question, why saving more total work can still finish later (at L = 16, Accelerate lights (-8 min) saves 8 work-minutes yet finishes last at 25 min; at L = 20, Split help (-3 min each) saves only 6 work-minutes yet wins at 22 min vs 25 and 25 min), the baseline recommendation (Accelerate scenery (-8 min) at 21 min for L = 16), and the flip caveats: Accelerate scenery wins for L = 10 to 16, ties Split help at L = 17 (22 min), Split help wins for L = 18 to 22, ties Accelerate lights at L = 23 (25 min), and Accelerate lights wins for L = 24 to 30.",
+      "must_fit": "390 px wide first with no sideways scrolling; every control reachable by keyboard and touch, with labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each of the three equal-cost options as its own distinct parallel timeline from minute 0 showing the Scenery bar, the Lights bar, any waiting gap on the earlier-finishing track before the join, the highlighted bottleneck track (or both critical at 0 waiting), and the fixed 5-minute Rehearsal block starting only after BOTH tracks finish, paired with exact finish time and work-minutes sum recomputed live as L changes.",
+      "constraints": "Changing lights setup duration L (10 to 30 whole minutes, step 1, with quick presets for 16, 17, 20, 23, and 30, while scenery stays 20 min and rehearsal stays 5 min) immediately updates all three parallel timelines, waiting gaps, bottleneck labels, rehearsal windows, elapsed finish times, and current winner or tied winners without a reload. Show both exact top ties—L = 17 (Accelerate scenery (-8 min) and Split help (-3 min each) tied at 22 min) and L = 23 (Accelerate lights (-8 min) and Split help (-3 min each) tied at 25 min)—naming all tied winners.",
+      "winner_and_labels": "Keep the unchanged baseline recommendation (Accelerate scenery (-8 min) at L = 16, 21 min) visibly separate from the updated recommendation (or all tied winners at L = 17 and L = 23) for the active L, while preserving the three exact recordable option labels.",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo. Adjusting L, inspecting parallel timelines, or pressing digits 1 to 3 (moving focus among the three choices) records nothing; Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen option records it once in one step with one clear confirmation, and a labelled Undo control returns to unanswered while retaining the active L."
+    }
+  }
+}
