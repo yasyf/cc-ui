@@ -1351,6 +1351,568 @@ document.documentElement.dataset.ready = "1";
     45_000,
   );
 
+  test(
+    "clearing a nonempty filter with Escape keeps option focus and filter Escape keeps input focus at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const sixTrailChoices: readonly [
+        PickChoice,
+        PickChoice,
+        PickChoice,
+        PickChoice,
+        PickChoice,
+        PickChoice,
+      ] = [
+        { id: "trail-1", label: "Birch creek path" },
+        { id: "trail-2", label: "Cedar ridge loop" },
+        { id: "trail-3", label: "Maple basin climb" },
+        { id: "trail-4", label: "Cedar overlook walk" },
+        { id: "trail-5", label: "Alder meadow bend" },
+        { id: "trail-6", label: "Spruce canyon pass" },
+      ];
+      const [, secondTrail, thirdTrail, fourthTrail] = sixTrailChoices;
+      const allTrailIds = sixTrailChoices.map((c) => c.id);
+      const subsetTrailIds = [secondTrail.id, fourthTrail.id];
+      const choicesJson = JSON.stringify(sixTrailChoices).replace(/</g, "\\u003c");
+
+      const filterFixtureHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
+</head><body><main id="host"></main><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const hostKeys = [];
+const picks = [];
+const pickEvents = [];
+host.addEventListener("cc-pick", (ev) => { pickEvents.push(ev.detail); });
+host.addEventListener("keydown", (ev) => {
+  if (ev.key === "ArrowDown" || ev.key === "Escape") hostKeys.push(ev.key);
+});
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  onPick(choice) {
+    picks.push(choice);
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apFilterEscape = { hostKeys, picks, pickEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-filter-escape": filterFixtureHtml,
+      });
+
+      type FilterEscapeSnapshot = {
+        isBody: boolean;
+        activeInHost: boolean;
+        activeIsFilter: boolean;
+        activeRole: string | null;
+        activeChoiceId: string | null;
+        activeChoiceLabel: string | null;
+        activeAriaSelected: string | null;
+        filterValue: string | null;
+        stateFilter: string;
+        visibleChoiceIds: string[];
+        countText: string | null;
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        hostKeys: string[];
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        status: string;
+      };
+
+      const filterFocused = (
+        query: string,
+        visibleChoiceIds: string[],
+        target: PickChoice,
+        hostKeys: string[],
+      ): FilterEscapeSnapshot => ({
+        isBody: false,
+        activeInHost: true,
+        activeIsFilter: true,
+        activeRole: null,
+        activeChoiceId: null,
+        activeChoiceLabel: null,
+        activeAriaSelected: null,
+        filterValue: query,
+        stateFilter: query,
+        visibleChoiceIds,
+        countText: `${visibleChoiceIds.length} of 6`,
+        commitTargetId: target.id,
+        commitTargetLabel: target.label,
+        hostKeys,
+        picks: [],
+        pickEvents: [],
+        status: "idle",
+      });
+
+      const optionFocused = (
+        query: string,
+        visibleChoiceIds: string[],
+        choice: PickChoice,
+        hostKeys: string[],
+      ): FilterEscapeSnapshot => ({
+        isBody: false,
+        activeInHost: true,
+        activeIsFilter: false,
+        activeRole: "option",
+        activeChoiceId: choice.id,
+        activeChoiceLabel: choice.label,
+        activeAriaSelected: "true",
+        filterValue: query,
+        stateFilter: query,
+        visibleChoiceIds,
+        countText: `${visibleChoiceIds.length} of 6`,
+        commitTargetId: choice.id,
+        commitTargetLabel: choice.label,
+        hostKeys,
+        picks: [],
+        pickEvents: [],
+        status: "idle",
+      });
+
+      try {
+        const optionRows: Array<{
+          width: number;
+          caseName: string;
+          afterFilter: FilterEscapeSnapshot;
+          afterArrowFromFilter: FilterEscapeSnapshot;
+          afterEscape: FilterEscapeSnapshot;
+          afterNextArrow: FilterEscapeSnapshot;
+          errors: string[];
+        }> = [];
+        const controlRows: Array<{
+          width: number;
+          caseName: string;
+          afterFilter: FilterEscapeSnapshot;
+          afterEscape: FilterEscapeSnapshot;
+          errors: string[];
+        }> = [];
+
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          const readSnapshot = (
+            p: Awaited<ReturnType<typeof context.newPage>>,
+          ): Promise<FilterEscapeSnapshot> =>
+            p.evaluate(() => {
+              const host = document.getElementById("host");
+              const active = document.activeElement;
+              const isOption = active instanceof HTMLElement && active.getAttribute("role") === "option";
+              const isFilter = active instanceof HTMLInputElement && active.dataset.apFilter === "1";
+              const filterEl = document.querySelector<HTMLInputElement>("[data-ap-filter]");
+              const commitEl = document.querySelector<HTMLElement>("[data-ap-commit]");
+              const fix = (
+                window as unknown as {
+                  __apFilterEscape: {
+                    hostKeys: string[];
+                    picks: Array<{ id: string; label: string }>;
+                    pickEvents: Array<{ id: string; label: string }>;
+                    handle: {
+                      getState: () => {
+                        filter: string;
+                        recordState: { status: string };
+                      };
+                    };
+                  };
+                }
+              ).__apFilterEscape;
+              const state = fix.handle.getState();
+              return {
+                isBody: active === document.body,
+                activeInHost: Boolean(host && active instanceof Node && host.contains(active)),
+                activeIsFilter: isFilter,
+                activeRole: active?.getAttribute("role") ?? null,
+                activeChoiceId: isOption ? (active.dataset.apChoiceId ?? null) : null,
+                activeChoiceLabel: isOption
+                  ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
+                  : null,
+                activeAriaSelected: isOption ? (active.getAttribute("aria-selected") ?? null) : null,
+                filterValue: filterEl ? filterEl.value : null,
+                stateFilter: state.filter,
+                visibleChoiceIds: Array.from(
+                  document.querySelectorAll<HTMLElement>("[data-ap-choice-id]"),
+                  (el) => el.dataset.apChoiceId ?? "",
+                ),
+                countText: document.querySelector<HTMLElement>("[data-ap-count]")?.textContent ?? null,
+                commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                hostKeys: fix.hostKeys.slice(),
+                picks: fix.picks.slice(),
+                pickEvents: fix.pickEvents.slice(),
+                status: state.recordState.status,
+              };
+            });
+
+          try {
+            const optionPage = await context.newPage();
+            const optionErrors: string[] = [];
+            optionPage.on("pageerror", (err) => optionErrors.push(err.message));
+            optionPage.on("console", (msg) => {
+              if (msg.type() === "error") optionErrors.push(msg.text());
+            });
+            try {
+              await optionPage.goto(`${server.baseUrl}/__test-filter-escape`, { waitUntil: "load" });
+              await optionPage.waitForFunction(() => document.documentElement.dataset.ready === "1");
+              await optionPage.click("[data-ap-filter]");
+              await optionPage.keyboard.type("cedar");
+              const afterFilter = await readSnapshot(optionPage);
+              await optionPage.keyboard.press("ArrowDown");
+              const afterArrowFromFilter = await readSnapshot(optionPage);
+              await optionPage.keyboard.press("Escape");
+              const afterEscape = await readSnapshot(optionPage);
+              await optionPage.keyboard.press("ArrowDown");
+              const afterNextArrow = await readSnapshot(optionPage);
+              optionRows.push({
+                width: vp.width,
+                caseName: "option-escape-after-filter",
+                afterFilter,
+                afterArrowFromFilter,
+                afterEscape,
+                afterNextArrow,
+                errors: optionErrors,
+              });
+            } finally {
+              await optionPage.close();
+            }
+
+            const controlPage = await context.newPage();
+            const controlErrors: string[] = [];
+            controlPage.on("pageerror", (err) => controlErrors.push(err.message));
+            controlPage.on("console", (msg) => {
+              if (msg.type() === "error") controlErrors.push(msg.text());
+            });
+            try {
+              await controlPage.goto(`${server.baseUrl}/__test-filter-escape`, { waitUntil: "load" });
+              await controlPage.waitForFunction(() => document.documentElement.dataset.ready === "1");
+              await controlPage.click("[data-ap-filter]");
+              await controlPage.keyboard.type("cedar");
+              const afterFilter = await readSnapshot(controlPage);
+              await controlPage.keyboard.press("Escape");
+              const afterEscape = await readSnapshot(controlPage);
+              controlRows.push({
+                width: vp.width,
+                caseName: "filter-input-escape-control",
+                afterFilter,
+                afterEscape,
+                errors: controlErrors,
+              });
+            } finally {
+              await controlPage.close();
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of optionRows) {
+          console.log("[answer-pick filter-escape]", JSON.stringify(row));
+        }
+        for (const row of controlRows) {
+          console.log("[answer-pick filter-escape-control]", JSON.stringify(row));
+        }
+
+        expect({ optionRows, controlRows }).toEqual({
+          optionRows: [390, 1280].map((width) => ({
+            width,
+            caseName: "option-escape-after-filter",
+            afterFilter: filterFocused("cedar", subsetTrailIds, secondTrail, []),
+            afterArrowFromFilter: optionFocused("cedar", subsetTrailIds, secondTrail, ["ArrowDown"]),
+            afterEscape: optionFocused("", allTrailIds, secondTrail, ["ArrowDown", "Escape"]),
+            afterNextArrow: optionFocused("", allTrailIds, thirdTrail, ["ArrowDown", "Escape", "ArrowDown"]),
+            errors: [],
+          })),
+          controlRows: [390, 1280].map((width) => ({
+            width,
+            caseName: "filter-input-escape-control",
+            afterFilter: filterFocused("cedar", subsetTrailIds, secondTrail, []),
+            afterEscape: filterFocused("", allTrailIds, secondTrail, ["Escape"]),
+            errors: [],
+          })),
+        });
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
+  test(
+    "pressing Enter with recording-only onInspect keeps option focus without stealing focus moved to an outside panel at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const fourBoothChoices: readonly [PickChoice, PickChoice, PickChoice, PickChoice] = [
+        { id: "booth-1", label: "East courtyard desk" },
+        { id: "booth-2", label: "North atrium alcove" },
+        { id: "booth-3", label: "South terrace bench" },
+        { id: "booth-4", label: "West gallery corner" },
+      ];
+      const [, secondBooth] = fourBoothChoices;
+      const choicesJson = JSON.stringify(fourBoothChoices).replace(/</g, "\\u003c");
+
+      const buildInspectHtml = (moveFocusOutside: boolean) => `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
+</head><body><main id="host"></main><aside id="outside-panel" tabindex="-1" aria-label="Inspection details"><p id="panel-copy"></p></aside><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const outsidePanel = document.getElementById("outside-panel");
+const panelCopy = document.getElementById("panel-copy");
+const enterEvents = [];
+const inspected = [];
+const picks = [];
+const pickEvents = [];
+host.addEventListener("cc-pick", (ev) => { pickEvents.push(ev.detail); });
+host.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    const opt = ev.target instanceof Element ? ev.target.closest("[data-ap-choice-id]") : null;
+    enterEvents.push(opt instanceof HTMLElement ? (opt.dataset.apChoiceId ?? null) : null);
+  }
+});
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  commitOnOptionEnter: true,
+  onPick(choice) {
+    picks.push(choice);
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+  onInspect(choice) {
+    inspected.push({ id: choice.id, label: choice.label });
+    if (${moveFocusOutside ? "true" : "false"}) {
+      panelCopy.textContent = choice.label;
+      outsidePanel.focus();
+    }
+  },
+});
+window.__apInspectEnter = { enterEvents, inspected, picks, pickEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-inspect-record": buildInspectHtml(false),
+        "/__test-inspect-move-focus": buildInspectHtml(true),
+      });
+
+      type InspectEnterSnapshot = {
+        isBody: boolean;
+        activeInHost: boolean;
+        activeId: string | null;
+        activeRole: string | null;
+        activeChoiceId: string | null;
+        activeChoiceLabel: string | null;
+        activeAriaSelected: string | null;
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        panelText: string;
+        enterEvents: Array<string | null>;
+        inspected: Array<{ id: string; label: string }>;
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        status: string;
+      };
+
+      const secondBoothRecord = { id: secondBooth.id, label: secondBooth.label };
+      const optionTwoFocused = (
+        enterEvents: Array<string | null>,
+        inspected: Array<{ id: string; label: string }>,
+      ): InspectEnterSnapshot => ({
+        isBody: false,
+        activeInHost: true,
+        activeId: null,
+        activeRole: "option",
+        activeChoiceId: secondBooth.id,
+        activeChoiceLabel: secondBooth.label,
+        activeAriaSelected: "true",
+        commitTargetId: secondBooth.id,
+        commitTargetLabel: secondBooth.label,
+        panelText: "",
+        enterEvents,
+        inspected,
+        picks: [],
+        pickEvents: [],
+        status: "idle",
+      });
+
+      try {
+        const recordRows: Array<{
+          width: number;
+          caseName: string;
+          afterClick: InspectEnterSnapshot;
+          afterFirstEnter: InspectEnterSnapshot;
+          afterSecondEnter: InspectEnterSnapshot;
+          errors: string[];
+        }> = [];
+        const controlRows: Array<{
+          width: number;
+          caseName: string;
+          afterClick: InspectEnterSnapshot;
+          afterEnter: InspectEnterSnapshot;
+          errors: string[];
+        }> = [];
+
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          const readSnapshot = (
+            p: Awaited<ReturnType<typeof context.newPage>>,
+          ): Promise<InspectEnterSnapshot> =>
+            p.evaluate(() => {
+              const host = document.getElementById("host");
+              const panelCopy = document.getElementById("panel-copy");
+              const active = document.activeElement;
+              const isOption = active instanceof HTMLElement && active.getAttribute("role") === "option";
+              const commitEl = document.querySelector<HTMLElement>("[data-ap-commit]");
+              const fix = (
+                window as unknown as {
+                  __apInspectEnter: {
+                    enterEvents: Array<string | null>;
+                    inspected: Array<{ id: string; label: string }>;
+                    picks: Array<{ id: string; label: string }>;
+                    pickEvents: Array<{ id: string; label: string }>;
+                    handle: { getState: () => { recordState: { status: string } } };
+                  };
+                }
+              ).__apInspectEnter;
+              return {
+                isBody: active === document.body,
+                activeInHost: Boolean(host && active instanceof Node && host.contains(active)),
+                activeId: active instanceof HTMLElement && active.id ? active.id : null,
+                activeRole: active?.getAttribute("role") ?? null,
+                activeChoiceId: isOption ? (active.dataset.apChoiceId ?? null) : null,
+                activeChoiceLabel: isOption
+                  ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
+                  : null,
+                activeAriaSelected: isOption ? (active.getAttribute("aria-selected") ?? null) : null,
+                commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                panelText: panelCopy?.textContent ?? "",
+                enterEvents: fix.enterEvents.slice(),
+                inspected: fix.inspected.slice(),
+                picks: fix.picks.slice(),
+                pickEvents: fix.pickEvents.slice(),
+                status: fix.handle.getState().recordState.status,
+              };
+            });
+
+          try {
+            const recordPage = await context.newPage();
+            const recordErrors: string[] = [];
+            recordPage.on("pageerror", (err) => recordErrors.push(err.message));
+            recordPage.on("console", (msg) => {
+              if (msg.type() === "error") recordErrors.push(msg.text());
+            });
+            try {
+              await recordPage.goto(`${server.baseUrl}/__test-inspect-record`, { waitUntil: "load" });
+              await recordPage.waitForFunction(() => document.documentElement.dataset.ready === "1");
+              await recordPage.click(`[data-ap-choice-id="${secondBooth.id}"]`);
+              const afterClick = await readSnapshot(recordPage);
+              await recordPage.keyboard.press("Enter");
+              const afterFirstEnter = await readSnapshot(recordPage);
+              await recordPage.keyboard.press("Enter");
+              const afterSecondEnter = await readSnapshot(recordPage);
+              recordRows.push({
+                width: vp.width,
+                caseName: "record-only-on-inspect-enter-twice",
+                afterClick,
+                afterFirstEnter,
+                afterSecondEnter,
+                errors: recordErrors,
+              });
+            } finally {
+              await recordPage.close();
+            }
+
+            const controlPage = await context.newPage();
+            const controlErrors: string[] = [];
+            controlPage.on("pageerror", (err) => controlErrors.push(err.message));
+            controlPage.on("console", (msg) => {
+              if (msg.type() === "error") controlErrors.push(msg.text());
+            });
+            try {
+              await controlPage.goto(`${server.baseUrl}/__test-inspect-move-focus`, { waitUntil: "load" });
+              await controlPage.waitForFunction(() => document.documentElement.dataset.ready === "1");
+              await controlPage.click(`[data-ap-choice-id="${secondBooth.id}"]`);
+              const afterClick = await readSnapshot(controlPage);
+              await controlPage.keyboard.press("Enter");
+              await controlPage.evaluate(
+                () =>
+                  new Promise<void>((resolveFrame) => {
+                    requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()));
+                  }),
+              );
+              const afterEnter = await readSnapshot(controlPage);
+              controlRows.push({
+                width: vp.width,
+                caseName: "on-inspect-moves-focus-outside-control",
+                afterClick,
+                afterEnter,
+                errors: controlErrors,
+              });
+            } finally {
+              await controlPage.close();
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of recordRows) {
+          console.log("[answer-pick inspect-enter]", JSON.stringify(row));
+        }
+        for (const row of controlRows) {
+          console.log("[answer-pick inspect-enter-control]", JSON.stringify(row));
+        }
+
+        expect({ recordRows, controlRows }).toEqual({
+          recordRows: [390, 1280].map((width) => ({
+            width,
+            caseName: "record-only-on-inspect-enter-twice",
+            afterClick: optionTwoFocused([], []),
+            afterFirstEnter: optionTwoFocused([secondBooth.id], [secondBoothRecord]),
+            afterSecondEnter: optionTwoFocused([secondBooth.id, secondBooth.id], [secondBoothRecord, secondBoothRecord]),
+            errors: [],
+          })),
+          controlRows: [390, 1280].map((width) => ({
+            width,
+            caseName: "on-inspect-moves-focus-outside-control",
+            afterClick: optionTwoFocused([], []),
+            afterEnter: {
+              isBody: false,
+              activeInHost: false,
+              activeId: "outside-panel",
+              activeRole: null,
+              activeChoiceId: null,
+              activeChoiceLabel: null,
+              activeAriaSelected: null,
+              commitTargetId: secondBooth.id,
+              commitTargetLabel: secondBooth.label,
+              panelText: secondBooth.label,
+              enterEvents: [secondBooth.id],
+              inspected: [secondBoothRecord],
+              picks: [],
+              pickEvents: [],
+              status: "idle",
+            },
+            errors: [],
+          })),
+        });
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
   const FOUR_FERRY_CHOICES: readonly [PickChoice, PickChoice, PickChoice, PickChoice] = [
     { id: "ferry-1", label: "Pier 1 morning ferry" },
     { id: "ferry-2", label: "Pier 2 harbor shuttle" },
