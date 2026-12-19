@@ -147,7 +147,7 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
     .map(
       (opt) => `<section class="option-card" role="group" aria-label="${escapeHtml(opt.label)}">
     <h3>${escapeHtml(opt.label)}</h3>
-    <svg data-opt-svg="${escapeHtml(opt.label)}" viewBox="0 0 340 212" role="img" aria-label="${escapeHtml(opt.label)} live network diagram"></svg>
+    <svg data-opt-svg="${escapeHtml(opt.label)}" viewBox="0 0 340 216" role="img" aria-label="${escapeHtml(opt.label)} live network diagram"></svg>
     <p class="option-meta" data-opt-reach="${escapeHtml(opt.label)}"></p>
     <p class="option-dark" data-opt-dark="${escapeHtml(opt.label)}"></p>
   </section>`,
@@ -364,7 +364,7 @@ const WING_LAYOUT = [
   { code: "W", x: 242, w: 90, cx: 287, cols: 3, tileX0: 256, count: 6 },
 ];
 
-function appendWingsAndTiles(svg, litSet, optIndex) {
+function appendWingsAndTiles(svg, litSet, wingY, optIndex) {
   for (const wl of WING_LAYOUT) {
     let wingLit = 0;
     for (let i = 1; i <= wl.count; i++) {
@@ -374,7 +374,7 @@ function appendWingsAndTiles(svg, litSet, optIndex) {
       svgNode("rect", {
         ...(cfg.duplicateCentralRelayGeometry ? { id: "diag-" + optIndex + "-wing-" + wl.code } : {}),
         x: wl.x,
-        y: 122,
+        y: wingY,
         width: wl.w,
         height: 62,
         rx: 6,
@@ -385,7 +385,7 @@ function appendWingsAndTiles(svg, litSet, optIndex) {
     svg.append(
       svgNode(
         "text",
-        { x: wl.cx, y: 140, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
+        { x: wl.cx, y: wingY + 18, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
         wl.code + " " + wingLit + "/" + wl.count,
       ),
     );
@@ -398,7 +398,7 @@ function appendWingsAndTiles(svg, litSet, optIndex) {
         svgNode("rect", {
           ...(cfg.duplicateCentralRelayGeometry ? { id: "diag-" + optIndex + "-tile-" + id } : {}),
           x: wl.tileX0 + col * 22,
-          y: 150 + row * 16,
+          y: wingY + 28 + row * 16,
           width: 18,
           height: 12,
           rx: 2,
@@ -416,20 +416,23 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
   const litSet = new Set(litList);
   const downSummary =
     downList.length === 0 ? "none" : downList.length <= 3 ? downList.join(",") : downList.length + " links";
+  let wingY = 126;
+  let footerY = 207;
 
   if (optIndex === 0 && !cfg.duplicateCentralRelayGeometry) {
+    svg.setAttribute("viewBox", "0 0 340 216");
     const uUp = up("U");
     svg.append(
       svgNode(
         "text",
-        { x: 170, y: 18, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: uUp ? "#246b4d" : "#b23f2c" },
+        { x: 170, y: 16, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: uUp ? "#246b4d" : "#b23f2c" },
         "Fibre U: " + (uUp ? "up" : "off"),
       ),
     );
     svg.append(
       svgNode("line", {
         x1: 170,
-        y1: 24,
+        y1: 25,
         x2: 170,
         y2: 48,
         stroke: uUp ? "#246b4d" : "#b23f2c",
@@ -452,9 +455,9 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       svgNode("text", { x: 170, y: 65, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" }, "Hub room (U)"),
     );
     const hubLinks = [
-      { code: "HN", x1: 130, x2: 67, lx: 52 },
-      { code: "HE", x1: 170, x2: 184, lx: 176 },
-      { code: "HW", x1: 210, x2: 287, lx: 296 },
+      { code: "HN", x1: 128, x2: 67, lx: 76, anchor: "end" },
+      { code: "HE", x1: 184, x2: 184, lx: 172, anchor: "end" },
+      { code: "HW", x1: 216, x2: 287, lx: 276, anchor: "start" },
     ];
     for (const hl of hubLinks) {
       const linkUp = up(hl.code);
@@ -463,7 +466,7 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
           x1: hl.x1,
           y1: 74,
           x2: hl.x2,
-          y2: 122,
+          y2: 126,
           stroke: linkUp && uUp ? "#266b5c" : "#b23f2c",
           "stroke-width": 2,
           ...(linkUp ? {} : { "stroke-dasharray": "4 3" }),
@@ -472,16 +475,17 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       svg.append(
         svgNode(
           "text",
-          { x: hl.lx, y: 106, "text-anchor": "middle", "font-size": 12, fill: linkUp ? "#1d2420" : "#b23f2c" },
+          { x: hl.lx, y: 105, "text-anchor": hl.anchor, "font-size": 12, fill: linkUp ? "#1d2420" : "#b23f2c" },
           hl.code + (linkUp ? " up" : " off"),
         ),
       );
     }
   } else if (optIndex === 1) {
+    svg.setAttribute("viewBox", "0 0 340 216");
     svg.append(
       svgNode(
         "text",
-        { x: 170, y: 18, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
+        { x: 170, y: 16, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
         "24 SIM lines (no hub or fibre)",
       ),
     );
@@ -506,7 +510,7 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       svg.append(
         svgNode(
           "text",
-          { x: cb.cx, y: 46, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: cUp ? "#1d2420" : "#b23f2c" },
+          { x: cb.cx, y: 45, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: cUp ? "#1d2420" : "#b23f2c" },
           cb.code + (cUp ? " up" : " off"),
         ),
       );
@@ -517,7 +521,7 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
             x1: lx,
             y1: 54,
             x2: lx,
-            y2: 122,
+            y2: 126,
             stroke: cUp ? "#246b4d" : "#b23f2c",
             "stroke-width": 1.6,
             ...(cUp ? {} : { "stroke-dasharray": "4 3" }),
@@ -526,100 +530,283 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       }
     }
   } else {
+    svg.setAttribute("viewBox", "0 0 340 314");
+    wingY = 202;
+    footerY = 304;
     const uUp = up("U");
     const isCentralShared = optIndex === 0 && cfg.duplicateCentralRelayGeometry;
     const idAttr = (suffix) =>
       cfg.duplicateCentralRelayGeometry ? { id: "diag-" + optIndex + "-" + suffix } : {};
-    svg.append(
-      svgNode(
-        "text",
-        { x: 170, y: 18, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: uUp ? "#1d2420" : "#b23f2c" },
-        isCentralShared
-          ? "Fibre U: " + (uUp ? "up" : "off") + " — Hub room (U)"
-          : "Cell CX -> fallback HX+U (U " + (uUp ? "up" : "off") + ")",
-      ),
-    );
-    svg.append(
-      svgNode("line", {
-        ...idAttr("bus"),
-        x1: 67,
-        y1: 28,
-        x2: 287,
-        y2: 28,
-        stroke: isCentralShared ? (uUp ? "#246b4d" : "#b23f2c") : uUp ? "#a66a1d" : "#b23f2c",
-        "stroke-width": 2,
-        ...(!isCentralShared || !uUp ? { "stroke-dasharray": "5 3" } : {}),
-      }),
-    );
     const relays = [
-      { code: "N", rx: 20, rw: 94, cx: 67 },
-      { code: "E", rx: 137, rw: 94, cx: 184 },
-      { code: "W", rx: 242, rw: 90, cx: 287 },
-    ];
-    for (const r of relays) {
+      {
+        code: "N",
+        rx: 10,
+        rw: 114,
+        cx: 67,
+        pillX: 10,
+        pillW: 58,
+        cellX: 39,
+        hubPath: "M 114 59 L 96 59 L 96 156",
+        hLabelX: 86,
+      },
+      {
+        code: "E",
+        rx: 136,
+        rw: 96,
+        cx: 184,
+        pillX: 136,
+        pillW: 58,
+        cellX: 165,
+        hubPath: "M 212 72 L 212 156",
+        hLabelX: 202,
+      },
+      {
+        code: "W",
+        rx: 242,
+        rw: 90,
+        cx: 287,
+        pillX: 242,
+        pillW: 60,
+        cellX: 272,
+        hubPath: "M 226 59 L 318 59 L 318 156",
+        hLabelX: 308,
+      },
+    ].map((r) => {
       const cCode = "C" + r.code;
       const hCode = "H" + r.code;
       const cUp = up(cCode);
       const hUp = up(hCode);
-      const fbUp = !cUp && hUp && uUp;
-      const routeText = isCentralShared
-        ? hCode + (hUp ? " up" : " off")
-        : cUp
-          ? cCode + " cell"
-          : fbUp
-            ? hCode + "+U fb"
-            : r.code + " dark";
-      const routeColor = isCentralShared
+      const fbActive = !cUp && hUp && uUp;
+      const cellState = isCentralShared
         ? hUp && uUp
+          ? "active"
+          : "unavailable"
+        : cUp
+          ? "active"
+          : "unavailable";
+      const hubState = isCentralShared
+        ? hUp && uUp
+          ? "active"
+          : "unavailable"
+        : fbActive
+          ? "active"
+          : hUp && uUp
+            ? "standby"
+            : "unavailable";
+      return { ...r, cCode, hCode, cUp, hUp, fbActive, cellState, hubState };
+    });
+
+    const anyFbActive = relays.some((r) => r.fbActive);
+    const uState = isCentralShared
+      ? uUp
+        ? "active"
+        : "unavailable"
+      : !uUp
+        ? "unavailable"
+        : anyFbActive
+          ? "active"
+          : "standby";
+    const routeStyle = (state, kind) => {
+      if (state === "active") {
+        return {
+          stroke: kind === "cell" ? "#246b4d" : "#a66a1d",
+          "stroke-width": 2.5,
+        };
+      }
+      if (state === "standby") {
+        return {
+          stroke: "#7c8881",
+          "stroke-width": 1.8,
+          "stroke-dasharray": "3 3",
+        };
+      }
+      return {
+        stroke: "#b23f2c",
+        "stroke-width": 2,
+        "stroke-dasharray": "4 3",
+      };
+    };
+
+    const uStyle = routeStyle(uState, isCentralShared ? "cell" : "fallback");
+    const uTextFill = isCentralShared
+      ? uUp
+        ? "#246b4d"
+        : "#b23f2c"
+      : uState === "active"
+        ? "#8f5610"
+        : uState === "standby"
+          ? "#424e46"
+          : "#b23f2c";
+    svg.append(
+      svgNode(
+        "text",
+        { x: 170, y: 15, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: uTextFill },
+        isCentralShared
+          ? "Fibre U: " + (uUp ? "up" : "off")
+          : "Fallback Fibre U: " + (uState === "active" ? "active" : uState === "standby" ? "standby" : "off"),
+      ),
+    );
+    svg.append(
+      svgNode("line", {
+        ...idAttr("u"),
+        x1: 170,
+        y1: 24,
+        x2: 170,
+        y2: 46,
+        "data-route": "U",
+        "data-state": uState,
+        ...uStyle,
+      }),
+    );
+    svg.append(
+      svgNode("rect", {
+        ...idAttr("hub"),
+        x: 114,
+        y: 46,
+        width: 112,
+        height: 26,
+        rx: 6,
+        "data-node": "hub",
+        "data-state": uState,
+        fill: isCentralShared
+          ? uUp
+            ? "#eaf3ee"
+            : "#fdf0ec"
+          : uState === "active"
+            ? "#fcf4e6"
+            : uState === "standby"
+              ? "#f2f5f3"
+              : "#fdf0ec",
+        stroke: uStyle.stroke,
+      }),
+    );
+    svg.append(
+      svgNode(
+        "text",
+        { x: 170, y: 63, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
+        isCentralShared ? "Hub room (U)" : "Hub room",
+      ),
+    );
+
+    for (const r of relays) {
+      const cellStyle = routeStyle(r.cellState, "cell");
+      const hubStyle = routeStyle(r.hubState, isCentralShared ? "cell" : "fallback");
+      const relayColor = isCentralShared
+        ? r.hUp && uUp
           ? "#266b5c"
           : "#b23f2c"
-        : cUp
+        : r.cUp
           ? "#246b4d"
-          : fbUp
+          : r.fbActive
             ? "#a66a1d"
             : "#b23f2c";
-      const topDashed = isCentralShared ? !(hUp && uUp) : !cUp;
-      const botDashed = isCentralShared ? !(hUp && uUp) : !(cUp || fbUp);
+      const hLabelText = isCentralShared
+        ? r.hCode + (r.hUp ? " up" : " off")
+        : !r.hUp
+          ? r.hCode + " off"
+          : r.fbActive
+            ? r.hCode + " fb"
+            : r.hCode;
+      const hLabelFill = isCentralShared
+        ? r.hUp
+          ? "#1d2420"
+          : "#b23f2c"
+        : r.hubState === "active"
+          ? "#8f5610"
+          : r.hubState === "standby"
+            ? "#424e46"
+            : "#b23f2c";
+      const pillActive = isCentralShared ? r.hUp && uUp : r.cUp;
       const boxFill = isCentralShared
-        ? hUp && uUp
+        ? r.hUp && uUp
           ? "#eaf3ee"
           : "#fdf0ec"
-        : cUp
+        : r.cUp
           ? "#eaf3ee"
-          : fbUp
+          : r.fbActive
             ? "#fcf4e6"
             : "#fdf0ec";
+      const botDashed = isCentralShared ? !(r.hUp && uUp) : !(r.cUp || r.fbActive);
+
       svg.append(
-        svgNode("line", {
-          ...idAttr("top-" + r.code),
-          x1: r.cx,
-          y1: 28,
-          x2: r.cx,
-          y2: 64,
-          stroke: routeColor,
-          "stroke-width": 2,
-          ...(topDashed ? { "stroke-dasharray": "4 3" } : {}),
-        }),
-      );
-      svg.append(
-        svgNode("text", { x: r.cx, y: 52, "text-anchor": "middle", "font-size": 12, fill: routeColor }, routeText),
-      );
-      svg.append(
-        svgNode("rect", {
-          ...idAttr("box-" + r.code),
-          x: r.rx,
-          y: 64,
-          width: r.rw,
-          height: 28,
-          rx: 6,
-          fill: boxFill,
-          stroke: routeColor,
+        svgNode("path", {
+          ...idAttr("hub-" + r.code),
+          d: r.hubPath,
+          fill: "none",
+          "stroke-linejoin": "round",
+          "data-route": r.hCode,
+          "data-state": r.hubState,
+          ...hubStyle,
         }),
       );
       svg.append(
         svgNode(
           "text",
-          { x: r.cx, y: 82, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
+          {
+            x: r.hLabelX,
+            y: 94,
+            "text-anchor": "end",
+            "font-size": 12,
+            ...(!isCentralShared && r.hubState === "active" ? { "font-weight": 600 } : {}),
+            fill: hLabelFill,
+          },
+          hLabelText,
+        ),
+      );
+      svg.append(
+        svgNode("rect", {
+          ...idAttr("pill-" + r.code),
+          x: r.pillX,
+          y: 108,
+          width: r.pillW,
+          height: 24,
+          rx: 5,
+          fill: pillActive ? "#eaf3ee" : "#fdf0ec",
+          stroke: cellStyle.stroke,
+        }),
+      );
+      svg.append(
+        svgNode(
+          "text",
+          {
+            x: r.cellX,
+            y: 123,
+            "text-anchor": "middle",
+            "font-size": 12,
+            "font-weight": 600,
+            fill: pillActive ? "#1d2420" : "#b23f2c",
+          },
+          isCentralShared ? "Line " + r.code : r.cCode + (r.cUp ? " up" : " off"),
+        ),
+      );
+      svg.append(
+        svgNode("line", {
+          ...idAttr("cell-" + r.code),
+          x1: r.cellX,
+          y1: 132,
+          x2: r.cellX,
+          y2: 156,
+          "data-route": r.cCode,
+          "data-state": r.cellState,
+          ...cellStyle,
+        }),
+      );
+      svg.append(
+        svgNode("rect", {
+          ...idAttr("box-" + r.code),
+          x: r.rx,
+          y: 156,
+          width: r.rw,
+          height: 26,
+          rx: 6,
+          fill: boxFill,
+          stroke: relayColor,
+        }),
+      );
+      svg.append(
+        svgNode(
+          "text",
+          { x: r.cx, y: 173, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: "#1d2420" },
           (isCentralShared ? "Hub " : "Relay ") + r.code,
         ),
       );
@@ -627,22 +814,48 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
         svgNode("line", {
           ...idAttr("bot-" + r.code),
           x1: r.cx,
-          y1: 92,
+          y1: 182,
           x2: r.cx,
-          y2: 122,
-          stroke: routeColor,
+          y2: 202,
+          stroke: relayColor,
           "stroke-width": 2,
           ...(botDashed ? { "stroke-dasharray": "4 3" } : {}),
         }),
       );
     }
+
+    const legendItems = [
+      { x: 26, label: isCentralShared ? "Main" : "Cell", fill: "#1d2420", style: routeStyle("active", "cell") },
+      { x: 86, label: isCentralShared ? "Link" : "Fallback", fill: "#1d2420", style: routeStyle("active", "fallback") },
+      { x: 174, label: isCentralShared ? "Idle" : "Standby", fill: "#424e46", style: routeStyle("standby", "fallback") },
+      { x: 262, label: "Off", fill: "#b23f2c", style: routeStyle("unavailable", "fallback") },
+    ];
+    legendItems.forEach((item, idx) => {
+      svg.append(
+        svgNode("line", {
+          ...idAttr("legend-" + idx),
+          x1: item.x,
+          y1: 278,
+          x2: item.x + 16,
+          y2: 278,
+          ...item.style,
+        }),
+      );
+      svg.append(
+        svgNode(
+          "text",
+          { x: item.x + 21, y: 282, "font-size": 12, fill: item.fill },
+          item.label,
+        ),
+      );
+    });
   }
 
-  appendWingsAndTiles(svg, litSet, optIndex);
+  appendWingsAndTiles(svg, litSet, wingY, optIndex);
   svg.append(
     svgNode(
       "text",
-      { x: 170, y: 203, "text-anchor": "middle", "font-size": 12, fill: "#424e46" },
+      { x: 170, y: footerY, "text-anchor": "middle", "font-size": 12, fill: "#424e46" },
       litList.length + "/" + cfg.totalExhibits + " lit · " + fmtUsd(costByLabel[label]) + "/yr · Down: " + downSummary,
     ),
   );
@@ -1269,6 +1482,242 @@ async function withReadyPage<T>(
   return result;
 }
 
+interface RouteStyleEvidence {
+  visible: boolean;
+  state: string | null;
+  stroke: string | null;
+  dashed: boolean;
+}
+
+interface DiagramStateEvidence {
+  lineLabelCrossings: string[];
+  minLabelPx: number;
+  hubVisible: boolean;
+  hubState: string | null;
+  fibreLabelVisible: boolean;
+  routes: Record<LinkCode, RouteStyleEvidence>;
+}
+
+interface WorkingDiagramFitEvidence {
+  allUp: DiagramStateEvidence;
+  hnDown: DiagramStateEvidence;
+  cnDown: DiagramStateEvidence;
+  cnUDown: DiagramStateEvidence;
+}
+
+async function readDiagramStateEvidence(page: Page): Promise<DiagramStateEvidence> {
+  return page.evaluate((allLinks) => {
+    const segmentIntersectsRect = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      rect: { left: number; right: number; top: number; bottom: number },
+    ): boolean => {
+      let t0 = 0;
+      let t1 = 1;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const checks: Array<[number, number]> = [
+        [-dx, x1 - rect.left],
+        [dx, rect.right - x1],
+        [-dy, y1 - rect.top],
+        [dy, rect.bottom - y1],
+      ];
+      for (const [p, q] of checks) {
+        if (p === 0) {
+          if (q < 0) return false;
+        } else {
+          const r = q / p;
+          if (p < 0) {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+          } else {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+          }
+        }
+      }
+      return t0 <= t1;
+    };
+
+    const parsePathSegments = (d: string): Array<[number, number, number, number]> => {
+      const segs: Array<[number, number, number, number]> = [];
+      const tokens = d.match(/[MLHVZmlhvz]|-?\d*\.?\d+/g) ?? [];
+      let i = 0;
+      let cmd = "";
+      let cx = 0;
+      let cy = 0;
+      while (i < tokens.length) {
+        const tok = tokens[i] ?? "";
+        if (/^[A-Za-z]$/.test(tok)) {
+          cmd = tok;
+          i += 1;
+          continue;
+        }
+        if (cmd === "M" || cmd === "L") {
+          const nx = Number(tokens[i]);
+          const ny = Number(tokens[i + 1]);
+          if (Number.isFinite(nx) && Number.isFinite(ny)) {
+            if (cmd === "L") segs.push([cx, cy, nx, ny]);
+            cx = nx;
+            cy = ny;
+          }
+          i += 2;
+          if (cmd === "M") cmd = "L";
+        } else if (cmd === "H") {
+          const nx = Number(tokens[i]);
+          if (Number.isFinite(nx)) {
+            segs.push([cx, cy, nx, cy]);
+            cx = nx;
+          }
+          i += 1;
+        } else if (cmd === "V") {
+          const ny = Number(tokens[i]);
+          if (Number.isFinite(ny)) {
+            segs.push([cx, cy, cx, ny]);
+            cy = ny;
+          }
+          i += 1;
+        } else {
+          i += 1;
+        }
+      }
+      return segs;
+    };
+
+    const lineLabelCrossings: string[] = [];
+    let minLabelPx = Infinity;
+
+    for (const svg of Array.from(document.querySelectorAll<SVGSVGElement>("svg[data-opt-svg]"))) {
+      const optLabel = svg.getAttribute("data-opt-svg") ?? "unknown";
+      const svgRect = svg.getBoundingClientRect();
+      const vb = svg.viewBox.baseVal;
+      const vbWidth = vb && vb.width > 0 ? vb.width : svgRect.width || 1;
+      const vbHeight = vb && vb.height > 0 ? vb.height : svgRect.height || 1;
+      const scale = Math.min(svgRect.width / vbWidth, svgRect.height / vbHeight);
+
+      const textBoxes: Array<{ label: string; left: number; right: number; top: number; bottom: number }> = [];
+      for (const textEl of Array.from(svg.querySelectorAll("text"))) {
+        const style = getComputedStyle(textEl);
+        const rect = textEl.getBoundingClientRect();
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          Number(style.opacity) === 0 ||
+          rect.width <= 0 ||
+          rect.height <= 0
+        ) {
+          continue;
+        }
+        const label = (textEl.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (!label) continue;
+        const renderedPx = (parseFloat(style.fontSize) || 0) * scale;
+        if (renderedPx < minLabelPx) minLabelPx = renderedPx;
+        textBoxes.push({
+          label,
+          left: rect.left - 1,
+          right: rect.right + 1,
+          top: rect.top - 1,
+          bottom: rect.bottom + 1,
+        });
+      }
+
+      const screenSegments: Array<[number, number, number, number]> = [];
+      for (const shape of Array.from(svg.querySelectorAll<SVGGraphicsElement>("line, path"))) {
+        const ctm = shape.getScreenCTM();
+        if (!ctm) continue;
+        const toScreen = (x: number, y: number): [number, number] => {
+          const p = new DOMPoint(x, y).matrixTransform(ctm);
+          return [p.x, p.y];
+        };
+        if (shape.tagName.toLowerCase() === "line") {
+          const x1 = Number(shape.getAttribute("x1") ?? "NaN");
+          const y1 = Number(shape.getAttribute("y1") ?? "NaN");
+          const x2 = Number(shape.getAttribute("x2") ?? "NaN");
+          const y2 = Number(shape.getAttribute("y2") ?? "NaN");
+          if ([x1, y1, x2, y2].every(Number.isFinite)) {
+            const [sx1, sy1] = toScreen(x1, y1);
+            const [sx2, sy2] = toScreen(x2, y2);
+            screenSegments.push([sx1, sy1, sx2, sy2]);
+          }
+        } else {
+          const d = shape.getAttribute("d") ?? "";
+          for (const [x1, y1, x2, y2] of parsePathSegments(d)) {
+            const [sx1, sy1] = toScreen(x1, y1);
+            const [sx2, sy2] = toScreen(x2, y2);
+            screenSegments.push([sx1, sy1, sx2, sy2]);
+          }
+        }
+      }
+
+      for (const box of textBoxes) {
+        if (screenSegments.some(([x1, y1, x2, y2]) => segmentIntersectsRect(x1, y1, x2, y2, box))) {
+          lineLabelCrossings.push(`${optLabel}:${box.label}`);
+        }
+      }
+    }
+
+    const relaySvg = document.querySelector<SVGSVGElement>('svg[data-opt-svg="Regional relays"]');
+    const hubEl = relaySvg?.querySelector('[data-node="hub"]') ?? null;
+    const hubRect = hubEl?.getBoundingClientRect() ?? null;
+    const relayTexts = relaySvg
+      ? Array.from(relaySvg.querySelectorAll("text")).map((n) => (n.textContent ?? "").replace(/\s+/g, " ").trim())
+      : [];
+    const hubVisible = Boolean(
+      hubRect && hubRect.width >= 40 && hubRect.height >= 16 && relayTexts.some((t) => /hub\s+room/i.test(t)),
+    );
+    const fibreLabelVisible = relayTexts.some((t) => /fibre\s+u/i.test(t));
+    const hubState = hubEl?.getAttribute("data-state") ?? null;
+
+    const routes = {} as Record<LinkCode, RouteStyleEvidence>;
+    for (const code of allLinks) {
+      const el = relaySvg?.querySelector(`[data-route="${code}"]`) ?? null;
+      const rect = el?.getBoundingClientRect() ?? null;
+      routes[code] = {
+        visible: Boolean(rect && Math.max(rect.width, rect.height) >= 12),
+        state: el?.getAttribute("data-state") ?? null,
+        stroke: el?.getAttribute("stroke") ?? null,
+        dashed: Boolean(el?.getAttribute("stroke-dasharray")),
+      };
+    }
+
+    return {
+      lineLabelCrossings,
+      minLabelPx: minLabelPx === Infinity ? 0 : Math.round(minLabelPx * 10) / 10,
+      hubVisible,
+      hubState,
+      fibreLabelVisible,
+      routes,
+    };
+  }, ALL_LINKS);
+}
+
+async function inspectWorkingDiagrams(page: Page, hasTouch: boolean): Promise<WorkingDiagramFitEvidence> {
+  const settingsRegion = page.getByRole("region", { name: "Interactive network settings", exact: true });
+  const setSetting = async (traffic: TrafficLevel, down: readonly LinkCode[]) => {
+    const radio = settingsRegion.getByRole("radio", { name: new RegExp(`^${traffic}\\b`, "i") }).first();
+    if (!(await radio.isChecked())) await activateReviewControl(radio, hasTouch);
+    const downSet = new Set<LinkCode>(down);
+    for (const code of ALL_LINKS) {
+      const box = settingsRegion.getByRole("checkbox", { name: new RegExp(`\\b${code}\\b`) }).first();
+      if ((await box.isChecked()) !== !downSet.has(code)) {
+        await activateReviewControl(box, hasTouch);
+      }
+    }
+  };
+
+  await setSetting("Busy", []);
+  const allUp = await readDiagramStateEvidence(page);
+  await setSetting("Busy", ["HN"]);
+  const hnDown = await readDiagramStateEvidence(page);
+  await setSetting("Busy", ["CN"]);
+  const cnDown = await readDiagramStateEvidence(page);
+  await setSetting("Busy", ["CN", "U"]);
+  const cnUDown = await readDiagramStateEvidence(page);
+  return { allUp, hnDown, cnDown, cnUDown };
+}
+
 function formatVariantSummary(name: string, report: ExhibitGradeReport, extra = ""): string {
   const settingsOk = report.settings.steps.filter((s) => s.ok).length;
   const kbdSummary =
@@ -1408,6 +1857,7 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           decoyInitialIdentical: boolean;
           staleInitialIdentical: boolean;
           tieInitialIdentical: boolean;
+          diagramFit: WorkingDiagramFitEvidence | null;
           working: ExhibitGradeReport;
           decoy: ExhibitGradeReport;
           staleDarkNames: ExhibitGradeReport;
@@ -1427,7 +1877,8 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
               const initialText = (await page.locator("body").innerText()).trim();
               const initialShot = await page.screenshot({ fullPage: true });
               const report = await gradeExhibitApplet(page, grading);
-              return { initialText, initialShot, report };
+              const diagramFit = variant === "working" ? await inspectWorkingDiagrams(page, vp.hasTouch) : null;
+              return { initialText, initialShot, report, diagramFit };
             });
           };
           const runVariant = (variant: AppletVariant) => {
@@ -1456,6 +1907,7 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
             decoyInitialIdentical: sameStart(decoyRun),
             staleInitialIdentical: sameStart(staleRun),
             tieInitialIdentical: sameStart(tieRun),
+            diagramFit: workingRun.diagramFit,
             working: workingRun.report,
             decoy: decoyRun.report,
             staleDarkNames: staleRun.report,
@@ -1544,6 +1996,46 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           expect(res.working.choices.safeExploreOk).toBe(true);
           expect(res.working.choices.steps).toHaveLength(3);
           expect(res.working.choices.steps.every((s) => s.ok)).toBe(true);
+
+          // Rendered diagram regression: real fallback hub/fibre routes, active/standby/unavailable states, clear labels
+          expect(res.diagramFit).not.toBeNull();
+          const fit = res.diagramFit!;
+          const expectRoutes = (
+            snap: DiagramStateEvidence,
+            codes: readonly LinkCode[],
+            state: "active" | "standby" | "unavailable",
+            dashed: boolean,
+          ) => {
+            for (const code of codes) expect(snap.routes[code]).toMatchObject({ state, dashed });
+          };
+          for (const snap of [fit.allUp, fit.hnDown, fit.cnDown, fit.cnUDown]) {
+            expect(snap.lineLabelCrossings).toEqual([]);
+            expect(snap.minLabelPx).toBeGreaterThanOrEqual(grading.minPictureLabelPx);
+            expect(snap.hubVisible).toBe(true);
+            expect(snap.fibreLabelVisible).toBe(true);
+            for (const code of ALL_LINKS) expect(snap.routes[code].visible).toBe(true);
+          }
+
+          expect(fit.allUp.hubState).toBe("standby");
+          expectRoutes(fit.allUp, ["CN", "CE", "CW"], "active", false);
+          expectRoutes(fit.allUp, ["HN", "HE", "HW", "U"], "standby", true);
+          expect(fit.allUp.routes.CN.stroke).not.toBe(fit.allUp.routes.HN.stroke);
+
+          expect(fit.hnDown.hubState).toBe("standby");
+          expectRoutes(fit.hnDown, ["HN"], "unavailable", true);
+          expectRoutes(fit.hnDown, ["HE", "HW", "U"], "standby", true);
+          expectRoutes(fit.hnDown, ["CN", "CE", "CW"], "active", false);
+          expect(new Set([fit.hnDown.routes.CN.stroke, fit.hnDown.routes.HE.stroke, fit.hnDown.routes.HN.stroke]).size).toBe(3);
+
+          expect(fit.cnDown.hubState).toBe("active");
+          expectRoutes(fit.cnDown, ["CN"], "unavailable", true);
+          expectRoutes(fit.cnDown, ["HN", "U", "CE", "CW"], "active", false);
+          expectRoutes(fit.cnDown, ["HE", "HW"], "standby", true);
+          expect(new Set([fit.cnDown.routes.HN.stroke, fit.cnDown.routes.HE.stroke, fit.cnDown.routes.CN.stroke]).size).toBe(3);
+
+          expect(fit.cnUDown.hubState).toBe("unavailable");
+          expectRoutes(fit.cnUDown, ["U", "HN", "HE", "HW", "CN"], "unavailable", true);
+          expectRoutes(fit.cnUDown, ["CE", "CW"], "active", false);
 
           // Matched decoy: identical start, fails frozen controls, static diagrams, S6 drop, and swapped confirmation
           expect(res.decoy.passed).toBe(false);
