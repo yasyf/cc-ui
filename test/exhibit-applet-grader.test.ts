@@ -10,6 +10,7 @@ import {
   type ExhibitGradeReport,
   type ExhibitGradingSpec,
   type LinkCode,
+  type RelayDiagramStateEvidence,
   type TrafficLevel,
 } from "./exhibit-applet-grader.ts";
 
@@ -22,7 +23,9 @@ type AppletVariant =
   | "hidden-dark-names"
   | "generic-tie-cost"
   | "pointer-only-toggles"
-  | "undo-no-chooser-return";
+  | "undo-no-chooser-return"
+  | "he-line-crossing"
+  | "stale-active-fallback";
 type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
 type WingCode = "N" | "E" | "W";
 
@@ -171,6 +174,8 @@ function buildExhibitAppletHtml(decision: EvalExhibitAuthorDecision, variant: Ap
     genericTieCostAtQuietAllUp: variant === "generic-tie-cost",
     pointerOnlyLinkToggles: variant === "pointer-only-toggles",
     brokenUndoChooserOnCentral: variant === "undo-no-chooser-return",
+    heLineCrossesLabel: variant === "he-line-crossing",
+    staleActiveFallbackOnCnDown: variant === "stale-active-fallback",
   }).replace(/</g, "\\u003c");
 
   return `<!doctype html>
@@ -456,7 +461,9 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
     );
     const hubLinks = [
       { code: "HN", x1: 128, x2: 67, lx: 76, anchor: "end" },
-      { code: "HE", x1: 184, x2: 184, lx: 172, anchor: "end" },
+      cfg.heLineCrossesLabel
+        ? { code: "HE", x1: 170, x2: 184, lx: 176, anchor: "middle" }
+        : { code: "HE", x1: 184, x2: 184, lx: 172, anchor: "end" },
       { code: "HW", x1: 216, x2: 287, lx: 276, anchor: "start" },
     ];
     for (const hl of hubLinks) {
@@ -627,7 +634,10 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
       };
     };
 
-    const uStyle = routeStyle(uState, isCentralShared ? "cell" : "fallback");
+    const hideActiveFallbackVisual =
+      cfg.staleActiveFallbackOnCnDown && !isCentralShared && !up("CN") && up("HN") && up("U");
+    const uVisualState = hideActiveFallbackVisual && uState === "active" ? "standby" : uState;
+    const uStyle = routeStyle(uVisualState, isCentralShared ? "cell" : "fallback");
     const uTextFill = isCentralShared
       ? uUp
         ? "#246b4d"
@@ -672,9 +682,9 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
           ? uUp
             ? "#eaf3ee"
             : "#fdf0ec"
-          : uState === "active"
+          : uVisualState === "active"
             ? "#fcf4e6"
-            : uState === "standby"
+            : uVisualState === "standby"
               ? "#f2f5f3"
               : "#fdf0ec",
         stroke: uStyle.stroke,
@@ -690,7 +700,9 @@ function drawDiagram(svg, optIndex, label, litList, downSet, downList) {
 
     for (const r of relays) {
       const cellStyle = routeStyle(r.cellState, "cell");
-      const hubStyle = routeStyle(r.hubState, isCentralShared ? "cell" : "fallback");
+      const hubVisualState =
+        hideActiveFallbackVisual && r.code === "N" && r.hubState === "active" ? "standby" : r.hubState;
+      const hubStyle = routeStyle(hubVisualState, isCentralShared ? "cell" : "fallback");
       const relayColor = isCentralShared
         ? r.hUp && uUp
           ? "#266b5c"
@@ -1104,6 +1116,7 @@ function buildHeldOutExhibitGrading(gradingKey: DecisionGradingKey): ExhibitGrad
         minExhibitTiles: 24,
       },
     ],
+    fallbackOptionLabel: optRelays,
     minPictureLabelPx: 11,
     liveCheckKeys: ["busy-u-down", "gala-cn-ce-down"],
     settingChecks: [
@@ -1366,7 +1379,10 @@ async function walkExhibitForReviewMedia(
   media: ReviewMediaCapture,
 ): Promise<void> {
   const centralLabel = optionLabels[0];
-  if (!centralLabel) throw new Error("Expected first option label for exhibit review walk");
+  const relayLabel = optionLabels[2];
+  if (!centralLabel || !relayLabel) {
+    throw new Error("Expected first and third option labels for exhibit review walk");
+  }
 
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(900);
@@ -1380,8 +1396,10 @@ async function walkExhibitForReviewMedia(
   const settingsRegion = page.getByRole("region", { name: "Interactive network settings", exact: true });
   const verdictRegion = settingsRegion.getByRole("region", { name: "Current setting verdict", exact: true });
   const hnBox = settingsRegion.getByRole("checkbox", { name: /\bHN\b/ });
+  const cnBox = settingsRegion.getByRole("checkbox", { name: /\bCN\b/ });
   const quietRadio = settingsRegion.getByRole("radio", { name: /^Quiet\b/i });
   const centralGroup = page.getByRole("group", { name: centralLabel, exact: true });
+  const relayGroup = page.getByRole("group", { name: relayLabel, exact: true });
 
   await settingsRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
   await page.waitForTimeout(800);
@@ -1401,6 +1419,19 @@ async function walkExhibitForReviewMedia(
   await page.waitForTimeout(400);
   await centralGroup.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
   await page.waitForTimeout(1100);
+
+  await activateReviewControl(cnBox, vp.hasTouch);
+  if (await cnBox.isChecked()) {
+    throw new Error("Expected CN link unchecked for Busy CN active fallback capture");
+  }
+  await relayGroup.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await page.waitForTimeout(1400);
+
+  await activateReviewControl(cnBox, vp.hasTouch);
+  if (!(await cnBox.isChecked())) {
+    throw new Error("Expected CN link restored before Quiet capture");
+  }
+  await page.waitForTimeout(400);
 
   await activateReviewControl(quietRadio, vp.hasTouch);
   await verdictRegion.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
@@ -1482,242 +1513,6 @@ async function withReadyPage<T>(
   return result;
 }
 
-interface RouteStyleEvidence {
-  visible: boolean;
-  state: string | null;
-  stroke: string | null;
-  dashed: boolean;
-}
-
-interface DiagramStateEvidence {
-  lineLabelCrossings: string[];
-  minLabelPx: number;
-  hubVisible: boolean;
-  hubState: string | null;
-  fibreLabelVisible: boolean;
-  routes: Record<LinkCode, RouteStyleEvidence>;
-}
-
-interface WorkingDiagramFitEvidence {
-  allUp: DiagramStateEvidence;
-  hnDown: DiagramStateEvidence;
-  cnDown: DiagramStateEvidence;
-  cnUDown: DiagramStateEvidence;
-}
-
-async function readDiagramStateEvidence(page: Page): Promise<DiagramStateEvidence> {
-  return page.evaluate((allLinks) => {
-    const segmentIntersectsRect = (
-      x1: number,
-      y1: number,
-      x2: number,
-      y2: number,
-      rect: { left: number; right: number; top: number; bottom: number },
-    ): boolean => {
-      let t0 = 0;
-      let t1 = 1;
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const checks: Array<[number, number]> = [
-        [-dx, x1 - rect.left],
-        [dx, rect.right - x1],
-        [-dy, y1 - rect.top],
-        [dy, rect.bottom - y1],
-      ];
-      for (const [p, q] of checks) {
-        if (p === 0) {
-          if (q < 0) return false;
-        } else {
-          const r = q / p;
-          if (p < 0) {
-            if (r > t1) return false;
-            if (r > t0) t0 = r;
-          } else {
-            if (r < t0) return false;
-            if (r < t1) t1 = r;
-          }
-        }
-      }
-      return t0 <= t1;
-    };
-
-    const parsePathSegments = (d: string): Array<[number, number, number, number]> => {
-      const segs: Array<[number, number, number, number]> = [];
-      const tokens = d.match(/[MLHVZmlhvz]|-?\d*\.?\d+/g) ?? [];
-      let i = 0;
-      let cmd = "";
-      let cx = 0;
-      let cy = 0;
-      while (i < tokens.length) {
-        const tok = tokens[i] ?? "";
-        if (/^[A-Za-z]$/.test(tok)) {
-          cmd = tok;
-          i += 1;
-          continue;
-        }
-        if (cmd === "M" || cmd === "L") {
-          const nx = Number(tokens[i]);
-          const ny = Number(tokens[i + 1]);
-          if (Number.isFinite(nx) && Number.isFinite(ny)) {
-            if (cmd === "L") segs.push([cx, cy, nx, ny]);
-            cx = nx;
-            cy = ny;
-          }
-          i += 2;
-          if (cmd === "M") cmd = "L";
-        } else if (cmd === "H") {
-          const nx = Number(tokens[i]);
-          if (Number.isFinite(nx)) {
-            segs.push([cx, cy, nx, cy]);
-            cx = nx;
-          }
-          i += 1;
-        } else if (cmd === "V") {
-          const ny = Number(tokens[i]);
-          if (Number.isFinite(ny)) {
-            segs.push([cx, cy, cx, ny]);
-            cy = ny;
-          }
-          i += 1;
-        } else {
-          i += 1;
-        }
-      }
-      return segs;
-    };
-
-    const lineLabelCrossings: string[] = [];
-    let minLabelPx = Infinity;
-
-    for (const svg of Array.from(document.querySelectorAll<SVGSVGElement>("svg[data-opt-svg]"))) {
-      const optLabel = svg.getAttribute("data-opt-svg") ?? "unknown";
-      const svgRect = svg.getBoundingClientRect();
-      const vb = svg.viewBox.baseVal;
-      const vbWidth = vb && vb.width > 0 ? vb.width : svgRect.width || 1;
-      const vbHeight = vb && vb.height > 0 ? vb.height : svgRect.height || 1;
-      const scale = Math.min(svgRect.width / vbWidth, svgRect.height / vbHeight);
-
-      const textBoxes: Array<{ label: string; left: number; right: number; top: number; bottom: number }> = [];
-      for (const textEl of Array.from(svg.querySelectorAll("text"))) {
-        const style = getComputedStyle(textEl);
-        const rect = textEl.getBoundingClientRect();
-        if (
-          style.display === "none" ||
-          style.visibility === "hidden" ||
-          Number(style.opacity) === 0 ||
-          rect.width <= 0 ||
-          rect.height <= 0
-        ) {
-          continue;
-        }
-        const label = (textEl.textContent ?? "").replace(/\s+/g, " ").trim();
-        if (!label) continue;
-        const renderedPx = (parseFloat(style.fontSize) || 0) * scale;
-        if (renderedPx < minLabelPx) minLabelPx = renderedPx;
-        textBoxes.push({
-          label,
-          left: rect.left - 1,
-          right: rect.right + 1,
-          top: rect.top - 1,
-          bottom: rect.bottom + 1,
-        });
-      }
-
-      const screenSegments: Array<[number, number, number, number]> = [];
-      for (const shape of Array.from(svg.querySelectorAll<SVGGraphicsElement>("line, path"))) {
-        const ctm = shape.getScreenCTM();
-        if (!ctm) continue;
-        const toScreen = (x: number, y: number): [number, number] => {
-          const p = new DOMPoint(x, y).matrixTransform(ctm);
-          return [p.x, p.y];
-        };
-        if (shape.tagName.toLowerCase() === "line") {
-          const x1 = Number(shape.getAttribute("x1") ?? "NaN");
-          const y1 = Number(shape.getAttribute("y1") ?? "NaN");
-          const x2 = Number(shape.getAttribute("x2") ?? "NaN");
-          const y2 = Number(shape.getAttribute("y2") ?? "NaN");
-          if ([x1, y1, x2, y2].every(Number.isFinite)) {
-            const [sx1, sy1] = toScreen(x1, y1);
-            const [sx2, sy2] = toScreen(x2, y2);
-            screenSegments.push([sx1, sy1, sx2, sy2]);
-          }
-        } else {
-          const d = shape.getAttribute("d") ?? "";
-          for (const [x1, y1, x2, y2] of parsePathSegments(d)) {
-            const [sx1, sy1] = toScreen(x1, y1);
-            const [sx2, sy2] = toScreen(x2, y2);
-            screenSegments.push([sx1, sy1, sx2, sy2]);
-          }
-        }
-      }
-
-      for (const box of textBoxes) {
-        if (screenSegments.some(([x1, y1, x2, y2]) => segmentIntersectsRect(x1, y1, x2, y2, box))) {
-          lineLabelCrossings.push(`${optLabel}:${box.label}`);
-        }
-      }
-    }
-
-    const relaySvg = document.querySelector<SVGSVGElement>('svg[data-opt-svg="Regional relays"]');
-    const hubEl = relaySvg?.querySelector('[data-node="hub"]') ?? null;
-    const hubRect = hubEl?.getBoundingClientRect() ?? null;
-    const relayTexts = relaySvg
-      ? Array.from(relaySvg.querySelectorAll("text")).map((n) => (n.textContent ?? "").replace(/\s+/g, " ").trim())
-      : [];
-    const hubVisible = Boolean(
-      hubRect && hubRect.width >= 40 && hubRect.height >= 16 && relayTexts.some((t) => /hub\s+room/i.test(t)),
-    );
-    const fibreLabelVisible = relayTexts.some((t) => /fibre\s+u/i.test(t));
-    const hubState = hubEl?.getAttribute("data-state") ?? null;
-
-    const routes = {} as Record<LinkCode, RouteStyleEvidence>;
-    for (const code of allLinks) {
-      const el = relaySvg?.querySelector(`[data-route="${code}"]`) ?? null;
-      const rect = el?.getBoundingClientRect() ?? null;
-      routes[code] = {
-        visible: Boolean(rect && Math.max(rect.width, rect.height) >= 12),
-        state: el?.getAttribute("data-state") ?? null,
-        stroke: el?.getAttribute("stroke") ?? null,
-        dashed: Boolean(el?.getAttribute("stroke-dasharray")),
-      };
-    }
-
-    return {
-      lineLabelCrossings,
-      minLabelPx: minLabelPx === Infinity ? 0 : Math.round(minLabelPx * 10) / 10,
-      hubVisible,
-      hubState,
-      fibreLabelVisible,
-      routes,
-    };
-  }, ALL_LINKS);
-}
-
-async function inspectWorkingDiagrams(page: Page, hasTouch: boolean): Promise<WorkingDiagramFitEvidence> {
-  const settingsRegion = page.getByRole("region", { name: "Interactive network settings", exact: true });
-  const setSetting = async (traffic: TrafficLevel, down: readonly LinkCode[]) => {
-    const radio = settingsRegion.getByRole("radio", { name: new RegExp(`^${traffic}\\b`, "i") }).first();
-    if (!(await radio.isChecked())) await activateReviewControl(radio, hasTouch);
-    const downSet = new Set<LinkCode>(down);
-    for (const code of ALL_LINKS) {
-      const box = settingsRegion.getByRole("checkbox", { name: new RegExp(`\\b${code}\\b`) }).first();
-      if ((await box.isChecked()) !== !downSet.has(code)) {
-        await activateReviewControl(box, hasTouch);
-      }
-    }
-  };
-
-  await setSetting("Busy", []);
-  const allUp = await readDiagramStateEvidence(page);
-  await setSetting("Busy", ["HN"]);
-  const hnDown = await readDiagramStateEvidence(page);
-  await setSetting("Busy", ["CN"]);
-  const cnDown = await readDiagramStateEvidence(page);
-  await setSetting("Busy", ["CN", "U"]);
-  const cnUDown = await readDiagramStateEvidence(page);
-  return { allUp, hnDown, cnDown, cnUDown };
-}
-
 function formatVariantSummary(name: string, report: ExhibitGradeReport, extra = ""): string {
   const settingsOk = report.settings.steps.filter((s) => s.ok).length;
   const kbdSummary =
@@ -1728,7 +1523,7 @@ function formatVariantSummary(name: string, report: ExhibitGradeReport, extra = 
         : "fail";
   const choiceSummary = `explore=${report.choices.safeExploreOk ? "ok" : "fail"} events=${report.choices.steps.filter((s) => s.eventMatched).length}/${report.choices.steps.length} confirm=${report.choices.steps.filter((s) => s.confirmationMatched).length}/${report.choices.steps.length} undo=${report.choices.steps.filter((s) => s.undoOk).length}/${report.choices.steps.length}`;
   const suffix = extra ? ` | ${extra}` : "";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | diagrams=${report.diagrams.distinctPictureCount}/${report.diagrams.optionCount}(live=${report.diagrams.liveUpdatedCount},min=${report.diagrams.minLabelPx ?? "n/a"}px) | settings=${settingsOk}/${report.settings.steps.length}(kbd=${kbdSummary}) | plan=${report.plan.passed ? "ok" : "fail"} | choices=[${choiceSummary}] | reasons=[${report.reasons.join(", ")}]`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | diagrams=${report.diagrams.distinctPictureCount}/${report.diagrams.optionCount}(live=${report.diagrams.liveUpdatedCount},min=${report.diagrams.minLabelPx ?? "n/a"}px,cross=${report.diagrams.lineCrossedLabelCount},fb=${report.diagrams.fallbackTransitionsOk ? "ok" : "fail"}) | settings=${settingsOk}/${report.settings.steps.length}(kbd=${kbdSummary}) | plan=${report.plan.passed ? "ok" : "fail"} | choices=[${choiceSummary}] | reasons=[${report.reasons.join(", ")}]`;
 }
 
 describe("eval-exhibit-links whole-applet grader calibration", () => {
@@ -1753,6 +1548,8 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
         "generic-tie-cost": buildExhibitAppletHtml(authorDecision, "generic-tie-cost"),
         "pointer-only-toggles": buildExhibitAppletHtml(authorDecision, "pointer-only-toggles"),
         "undo-no-chooser-return": buildExhibitAppletHtml(authorDecision, "undo-no-chooser-return"),
+        "he-line-crossing": buildExhibitAppletHtml(authorDecision, "he-line-crossing"),
+        "stale-active-fallback": buildExhibitAppletHtml(authorDecision, "stale-active-fallback"),
       };
 
       const server = Bun.serve({
@@ -1843,6 +1640,7 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           "diagram:static:Central dispatcher",
           "diagram:static:Direct connections",
           "diagram:static:Regional relays",
+          "diagram:fallback-route-mismatch:Regional relays",
           "plan:s6-drop-rows-mismatch",
           "plan:s6-drop-summary-mismatch",
           "plan:s6-drop-recommendation-mismatch",
@@ -1857,7 +1655,6 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           decoyInitialIdentical: boolean;
           staleInitialIdentical: boolean;
           tieInitialIdentical: boolean;
-          diagramFit: WorkingDiagramFitEvidence | null;
           working: ExhibitGradeReport;
           decoy: ExhibitGradeReport;
           staleDarkNames: ExhibitGradeReport;
@@ -1867,6 +1664,8 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           genericTieCost: ExhibitGradeReport;
           pointerOnlyToggles: ExhibitGradeReport | null;
           undoNoChooserReturn: ExhibitGradeReport;
+          heLineCrossing: ExhibitGradeReport;
+          staleActiveFallback: ExhibitGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -1877,8 +1676,7 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
               const initialText = (await page.locator("body").innerText()).trim();
               const initialShot = await page.screenshot({ fullPage: true });
               const report = await gradeExhibitApplet(page, grading);
-              const diagramFit = variant === "working" ? await inspectWorkingDiagrams(page, vp.hasTouch) : null;
-              return { initialText, initialShot, report, diagramFit };
+              return { initialText, initialShot, report };
             });
           };
           const runVariant = (variant: AppletVariant) => {
@@ -1896,6 +1694,8 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           const genericTieCost = await runVariant("generic-tie-cost");
           const pointerOnlyToggles = vp.hasTouch ? null : await runVariant("pointer-only-toggles");
           const undoNoChooserReturn = await runVariant("undo-no-chooser-return");
+          const heLineCrossing = await runVariant("he-line-crossing");
+          const staleActiveFallback = await runVariant("stale-active-fallback");
 
           const sameStart = (other: typeof workingRun) =>
             workingRun.initialText === other.initialText &&
@@ -1907,7 +1707,6 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
             decoyInitialIdentical: sameStart(decoyRun),
             staleInitialIdentical: sameStart(staleRun),
             tieInitialIdentical: sameStart(tieRun),
-            diagramFit: workingRun.diagramFit,
             working: workingRun.report,
             decoy: decoyRun.report,
             staleDarkNames: staleRun.report,
@@ -1917,6 +1716,8 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
             genericTieCost,
             pointerOnlyToggles,
             undoNoChooserReturn,
+            heLineCrossing,
+            staleActiveFallback,
           });
         }
 
@@ -1943,6 +1744,8 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
                 ? [formatVariantSummary("pointer-only-toggles", res.pointerOnlyToggles)]
                 : []),
               formatVariantSummary("undo-no-chooser-return", res.undoNoChooserReturn),
+              formatVariantSummary("he-line-crossing", res.heLineCrossing),
+              formatVariantSummary("stale-active-fallback", res.staleActiveFallback),
             ].join("\n"),
           );
         }
@@ -1997,45 +1800,57 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           expect(res.working.choices.steps).toHaveLength(3);
           expect(res.working.choices.steps.every((s) => s.ok)).toBe(true);
 
-          // Rendered diagram regression: real fallback hub/fibre routes, active/standby/unavailable states, clear labels
-          expect(res.diagramFit).not.toBeNull();
-          const fit = res.diagramFit!;
-          const expectRoutes = (
-            snap: DiagramStateEvidence,
+          // Rendered diagram regression: real visible paths and computed strokes/dashes across standby -> active -> unavailable
+          expect(res.working.diagrams.lineCrossedLabelCount).toBe(0);
+          expect(res.working.diagrams.fallbackTransitionsOk).toBe(true);
+          expect(res.working.diagrams.fallbackStates).not.toBeNull();
+          const fit = res.working.diagrams.fallbackStates!;
+          const expectComputedRoutes = (
+            snap: RelayDiagramStateEvidence,
             codes: readonly LinkCode[],
-            state: "active" | "standby" | "unavailable",
+            stroke: string,
             dashed: boolean,
           ) => {
-            for (const code of codes) expect(snap.routes[code]).toMatchObject({ state, dashed });
+            for (const code of codes) {
+              expect(snap.routes[code]).toMatchObject({ visible: true, stroke, dashed });
+            }
           };
           for (const snap of [fit.allUp, fit.hnDown, fit.cnDown, fit.cnUDown]) {
-            expect(snap.lineLabelCrossings).toEqual([]);
-            expect(snap.minLabelPx).toBeGreaterThanOrEqual(grading.minPictureLabelPx);
             expect(snap.hubVisible).toBe(true);
             expect(snap.fibreLabelVisible).toBe(true);
-            for (const code of ALL_LINKS) expect(snap.routes[code].visible).toBe(true);
+            for (const code of ALL_LINKS) {
+              expect(snap.routes[code].visible).toBe(true);
+              expect(snap.routes[code].length).toBeGreaterThanOrEqual(10);
+              expect(snap.routes[code].strokeWidth).toBeGreaterThan(0);
+            }
           }
 
-          expect(fit.allUp.hubState).toBe("standby");
-          expectRoutes(fit.allUp, ["CN", "CE", "CW"], "active", false);
-          expectRoutes(fit.allUp, ["HN", "HE", "HW", "U"], "standby", true);
-          expect(fit.allUp.routes.CN.stroke).not.toBe(fit.allUp.routes.HN.stroke);
+          const cellActiveStroke = fit.allUp.routes.CN.stroke!;
+          const standbyStroke = fit.allUp.routes.HN.stroke!;
+          const activeFallbackStroke = fit.cnDown.routes.HN.stroke!;
+          const unavailableStroke = fit.cnDown.routes.CN.stroke!;
+          expect(new Set([standbyStroke, activeFallbackStroke, unavailableStroke]).size).toBe(3);
+          expect(cellActiveStroke).not.toBe(standbyStroke);
+          expect(cellActiveStroke).not.toBe(unavailableStroke);
 
-          expect(fit.hnDown.hubState).toBe("standby");
-          expectRoutes(fit.hnDown, ["HN"], "unavailable", true);
-          expectRoutes(fit.hnDown, ["HE", "HW", "U"], "standby", true);
-          expectRoutes(fit.hnDown, ["CN", "CE", "CW"], "active", false);
-          expect(new Set([fit.hnDown.routes.CN.stroke, fit.hnDown.routes.HE.stroke, fit.hnDown.routes.HN.stroke]).size).toBe(3);
+          expect(fit.allUp.hubStroke).toBe(standbyStroke);
+          expectComputedRoutes(fit.allUp, ["CN", "CE", "CW"], cellActiveStroke, false);
+          expectComputedRoutes(fit.allUp, ["HN", "HE", "HW", "U"], standbyStroke, true);
 
-          expect(fit.cnDown.hubState).toBe("active");
-          expectRoutes(fit.cnDown, ["CN"], "unavailable", true);
-          expectRoutes(fit.cnDown, ["HN", "U", "CE", "CW"], "active", false);
-          expectRoutes(fit.cnDown, ["HE", "HW"], "standby", true);
-          expect(new Set([fit.cnDown.routes.HN.stroke, fit.cnDown.routes.HE.stroke, fit.cnDown.routes.CN.stroke]).size).toBe(3);
+          expect(fit.hnDown.hubStroke).toBe(standbyStroke);
+          expectComputedRoutes(fit.hnDown, ["HN"], unavailableStroke, true);
+          expectComputedRoutes(fit.hnDown, ["HE", "HW", "U"], standbyStroke, true);
+          expectComputedRoutes(fit.hnDown, ["CN", "CE", "CW"], cellActiveStroke, false);
 
-          expect(fit.cnUDown.hubState).toBe("unavailable");
-          expectRoutes(fit.cnUDown, ["U", "HN", "HE", "HW", "CN"], "unavailable", true);
-          expectRoutes(fit.cnUDown, ["CE", "CW"], "active", false);
+          expect(fit.cnDown.hubStroke).toBe(activeFallbackStroke);
+          expectComputedRoutes(fit.cnDown, ["CN"], unavailableStroke, true);
+          expectComputedRoutes(fit.cnDown, ["HN", "U"], activeFallbackStroke, false);
+          expectComputedRoutes(fit.cnDown, ["CE", "CW"], cellActiveStroke, false);
+          expectComputedRoutes(fit.cnDown, ["HE", "HW"], standbyStroke, true);
+
+          expect(fit.cnUDown.hubStroke).toBe(unavailableStroke);
+          expectComputedRoutes(fit.cnUDown, ["U", "HN", "HE", "HW", "CN"], unavailableStroke, true);
+          expectComputedRoutes(fit.cnUDown, ["CE", "CW"], cellActiveStroke, false);
 
           // Matched decoy: identical start, fails frozen controls, static diagrams, S6 drop, and swapped confirmation
           expect(res.decoy.passed).toBe(false);
@@ -2160,12 +1975,40 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
           });
           expect(res.undoNoChooserReturn.reasons).toEqual(["undo-chooser-not-restored:Central dispatcher"]);
 
+          // Isolated single-fault 6: HE up label crosses its connector line in Central dispatcher
+          expect(res.heLineCrossing.passed).toBe(false);
+          expect(res.heLineCrossing.lead.passed).toBe(true);
+          expect(res.heLineCrossing.diagrams.passed).toBe(false);
+          expect(res.heLineCrossing.diagrams.lineCrossedLabelCount).toBe(1);
+          expect(res.heLineCrossing.diagrams.fallbackTransitionsOk).toBe(true);
+          expect(res.heLineCrossing.settings.passed).toBe(true);
+          expect(res.heLineCrossing.plan.passed).toBe(true);
+          expect(res.heLineCrossing.choices.passed).toBe(true);
+          expect(res.heLineCrossing.reasons).toEqual(["diagram:line-crosses-label:Central dispatcher:1"]);
+
+          // Isolated single-fault 7: CN outage leaves rendered fallback paths dashed/standby despite active flags and reach
+          expect(res.staleActiveFallback.passed).toBe(false);
+          expect(res.staleActiveFallback.lead.passed).toBe(true);
+          expect(res.staleActiveFallback.diagrams.passed).toBe(false);
+          expect(res.staleActiveFallback.diagrams.lineCrossedLabelCount).toBe(0);
+          expect(res.staleActiveFallback.diagrams.fallbackTransitionsOk).toBe(false);
+          expect(res.staleActiveFallback.diagrams.fallbackStates?.cnDown.routes.HN.dashed).toBe(true);
+          expect(res.staleActiveFallback.diagrams.fallbackStates?.cnDown.routes.HN.stroke).toBe(
+            res.staleActiveFallback.diagrams.fallbackStates?.allUp.routes.HN.stroke,
+          );
+          expect(res.staleActiveFallback.settings.passed).toBe(true);
+          expect(res.staleActiveFallback.plan.passed).toBe(true);
+          expect(res.staleActiveFallback.choices.passed).toBe(true);
+          expect(res.staleActiveFallback.reasons).toEqual(["diagram:fallback-route-mismatch:Regional relays"]);
+
           const isolatedReasons = [
             ...res.duplicateGeometry.reasons,
             ...res.hiddenDarkNames.reasons,
             ...res.genericTieCost.reasons,
             ...(res.pointerOnlyToggles ? res.pointerOnlyToggles.reasons : []),
             ...res.undoNoChooserReturn.reasons,
+            ...res.heLineCrossing.reasons,
+            ...res.staleActiveFallback.reasons,
           ];
           expect(new Set(isolatedReasons).size).toBe(isolatedReasons.length);
         }
