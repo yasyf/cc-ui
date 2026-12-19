@@ -1193,7 +1193,7 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   function handleKeydown(ev) {
-    if (ev.isComposing) return;
+    if (ev.defaultPrevented || ev.isComposing) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
     const owningRoot = findOwningPickerRoot(ev, path);
     if (owningRoot && owningRoot !== root) return;
