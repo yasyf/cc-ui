@@ -1253,6 +1253,549 @@ document.documentElement.dataset.ready = "1";
   );
 
   test(
+    "plain option Space is cancelled without scrolling or picking under a contenteditable=true ancestor and a contenteditable=false island inside it at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const fourCanalChoices: readonly [PickChoice, PickChoice, PickChoice, PickChoice] = [
+        { id: "lock-1", label: "North lock gate" },
+        { id: "lock-2", label: "Mill basin gate" },
+        { id: "lock-3", label: "Stone weir gate" },
+        { id: "lock-4", label: "South quay gate" },
+      ];
+      const [, secondChoice] = fourCanalChoices;
+      const choicesJson = JSON.stringify(fourCanalChoices).replace(/</g, "\\u003c");
+
+      const buildEditableAncestorHtml = (withFalseIsland: boolean) => {
+        const wrapperHtml = withFalseIsland
+          ? `<div id="editable-ancestor" contenteditable="true"><div id="noneditable-island" contenteditable="false"><main id="host"></main></div></div>`
+          : `<div id="editable-ancestor" contenteditable="true"><main id="host"></main></div>`;
+        return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}.spacer{height:1800px}</style>
+</head><body>${wrapperHtml}<div class="spacer"></div><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const picks = [];
+const pickEvents = [];
+const focusEvents = [];
+const keyEvents = [];
+host.addEventListener("cc-pick", (ev) => { pickEvents.push({ id: ev.detail.id, label: ev.detail.label }); });
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  focusedId: ${JSON.stringify(secondChoice.id)},
+  digitFocus: true,
+  commitOnOptionEnter: true,
+  shortcutTarget: document,
+  onFocus(choice) { focusEvents.push({ id: choice.id, label: choice.label }); },
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.addEventListener("keydown", (ev) => {
+  const target = ev.target instanceof HTMLElement ? ev.target : null;
+  keyEvents.push({
+    key: ev.key,
+    code: ev.code,
+    defaultPrevented: ev.defaultPrevented,
+    targetRole: target ? target.getAttribute("role") : null,
+    targetChoiceId: target ? (target.dataset.apChoiceId ?? null) : null,
+  });
+});
+window.__apEditableAncestor = { picks, pickEvents, focusEvents, keyEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+      };
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-editable-ancestor-true": buildEditableAncestorHtml(false),
+        "/__test-editable-ancestor-island": buildEditableAncestorHtml(true),
+      });
+
+      type KeyRecord = {
+        key: string;
+        code: string;
+        defaultPrevented: boolean;
+        targetRole: string | null;
+        targetChoiceId: string | null;
+      };
+
+      type EditableAncestorSnapshot = {
+        ancestorEditableAttr: string | null;
+        islandEditableAttr: string | null;
+        isBody: boolean;
+        activeInOwnRoot: boolean;
+        activeUnderTrueAncestor: boolean;
+        activeIsContentEditable: boolean;
+        activeRole: string | null;
+        activeChoiceId: string | null;
+        activeChoiceLabel: string | null;
+        activeAriaSelected: string | null;
+        selectedOptionIds: string[];
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        windowY: number;
+        remainingScrollY: number;
+        noticeCount: number;
+        focusEvents: Array<{ id: string; label: string }>;
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        status: string;
+        recordedId: string | null;
+        recordedLabel: string | null;
+        keyEvents: KeyRecord[];
+      };
+
+      const variants = [
+        { name: "contenteditable-true-ancestor", route: "/__test-editable-ancestor-true", withFalseIsland: false },
+        { name: "contenteditable-false-island", route: "/__test-editable-ancestor-island", withFalseIsland: true },
+      ] as const;
+
+      try {
+        const rows: Array<{
+          width: number;
+          variant: string;
+          withFalseIsland: boolean;
+          canScrollDown: boolean;
+          spaceScrollDelta: number;
+          beforeSpace: EditableAncestorSnapshot;
+          afterSpace: EditableAncestorSnapshot;
+          errors: string[];
+        }> = [];
+
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            for (const variant of variants) {
+              const page = await context.newPage();
+              const errors: string[] = [];
+              page.on("pageerror", (err) => errors.push(err.message));
+              page.on("console", (msg) => {
+                if (msg.type() === "error") errors.push(msg.text());
+              });
+
+              const readSnapshot = (): Promise<EditableAncestorSnapshot> =>
+                page.evaluate(() => {
+                  const host = document.getElementById("host");
+                  const ancestor = document.getElementById("editable-ancestor");
+                  const island = document.getElementById("noneditable-island");
+                  const pickerRoot = host?.querySelector<HTMLElement>('[data-cc-answer-pick="1"]') ?? null;
+                  const active = document.activeElement;
+                  const activeOption =
+                    active instanceof HTMLElement && active.getAttribute("role") === "option" ? active : null;
+                  const commitEl = host?.querySelector<HTMLElement>("[data-ap-commit]") ?? null;
+                  const fix = (
+                    window as unknown as {
+                      __apEditableAncestor: {
+                        picks: Array<{ id: string; label: string }>;
+                        pickEvents: Array<{ id: string; label: string }>;
+                        focusEvents: Array<{ id: string; label: string }>;
+                        keyEvents: KeyRecord[];
+                        handle: {
+                          getState: () => {
+                            recordState: { status: string; id?: string; label?: string };
+                          };
+                        };
+                      };
+                    }
+                  ).__apEditableAncestor;
+                  const rs = fix.handle.getState().recordState;
+                  const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                  return {
+                    ancestorEditableAttr: ancestor?.getAttribute("contenteditable") ?? null,
+                    islandEditableAttr: island?.getAttribute("contenteditable") ?? null,
+                    isBody: active === document.body,
+                    activeInOwnRoot: Boolean(pickerRoot && active instanceof Node && pickerRoot.contains(active)),
+                    activeUnderTrueAncestor: Boolean(
+                      ancestor && active instanceof Element && active.closest("[contenteditable='true']") === ancestor,
+                    ),
+                    activeIsContentEditable: active instanceof HTMLElement ? active.isContentEditable : false,
+                    activeRole: active?.getAttribute("role") ?? null,
+                    activeChoiceId: activeOption ? (activeOption.dataset.apChoiceId ?? null) : null,
+                    activeChoiceLabel: activeOption
+                      ? (activeOption.querySelector(".cc-ap-opt-label")?.textContent ??
+                        activeOption.dataset.apChoiceLabel ??
+                        null)
+                      : null,
+                    activeAriaSelected: activeOption ? (activeOption.getAttribute("aria-selected") ?? null) : null,
+                    selectedOptionIds: host
+                      ? Array.from(
+                          host.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'),
+                          (el) => el.dataset.apChoiceId ?? "",
+                        )
+                      : [],
+                    commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                    commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                    windowY: Math.round(window.scrollY),
+                    remainingScrollY: Math.round(maxScrollY - window.scrollY),
+                    noticeCount: host ? host.querySelectorAll("[data-ap-digit-notice]").length : 0,
+                    focusEvents: fix.focusEvents.slice(),
+                    picks: fix.picks.slice(),
+                    pickEvents: fix.pickEvents.slice(),
+                    status: rs.status,
+                    recordedId: rs.id ?? null,
+                    recordedLabel: rs.label ?? null,
+                    keyEvents: fix.keyEvents.slice(),
+                  };
+                });
+
+              try {
+                await page.goto(`${server.baseUrl}${variant.route}`, { waitUntil: "load" });
+                await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                await page.click(`[data-ap-choice-id="${secondChoice.id}"]`);
+                const beforeSpace = await readSnapshot();
+                await page.keyboard.press("Space");
+                await page.evaluate(
+                  () =>
+                    new Promise<void>((resolveFrame) => {
+                      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolveFrame, 100)));
+                    }),
+                );
+                const afterSpace = await readSnapshot();
+                rows.push({
+                  width: vp.width,
+                  variant: variant.name,
+                  withFalseIsland: variant.withFalseIsland,
+                  canScrollDown: beforeSpace.remainingScrollY > 200,
+                  spaceScrollDelta: afterSpace.windowY - beforeSpace.windowY,
+                  beforeSpace,
+                  afterSpace,
+                  errors,
+                });
+              } finally {
+                await page.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of rows) {
+          console.log("[answer-pick editable-ancestor]", JSON.stringify(row));
+        }
+
+        const stripScroll = ({
+          windowY: _windowY,
+          remainingScrollY: _remainingScrollY,
+          ...rest
+        }: EditableAncestorSnapshot) => rest;
+
+        const expectedFocusedOption = (withFalseIsland: boolean, keyEvents: KeyRecord[]) => ({
+          ancestorEditableAttr: "true",
+          islandEditableAttr: withFalseIsland ? "false" : null,
+          isBody: false,
+          activeInOwnRoot: true,
+          activeUnderTrueAncestor: true,
+          activeIsContentEditable: !withFalseIsland,
+          activeRole: "option",
+          activeChoiceId: secondChoice.id,
+          activeChoiceLabel: secondChoice.label,
+          activeAriaSelected: "true",
+          selectedOptionIds: [secondChoice.id],
+          commitTargetId: secondChoice.id,
+          commitTargetLabel: secondChoice.label,
+          noticeCount: 0,
+          focusEvents: [],
+          picks: [],
+          pickEvents: [],
+          status: "idle",
+          recordedId: null,
+          recordedLabel: null,
+          keyEvents,
+        });
+
+        expect(rows.length).toBe(variants.length * 2);
+        expect(
+          rows.map((r) => ({
+            width: r.width,
+            variant: r.variant,
+            errors: r.errors,
+            canScrollDown: r.canScrollDown,
+            spaceScrollDelta: r.spaceScrollDelta,
+            beforeSpace: stripScroll(r.beforeSpace),
+            afterSpace: stripScroll(r.afterSpace),
+          })),
+        ).toEqual(
+          rows.map((r) => ({
+            width: r.width,
+            variant: r.variant,
+            errors: [],
+            canScrollDown: true,
+            spaceScrollDelta: 0,
+            beforeSpace: expectedFocusedOption(r.withFalseIsland, []),
+            afterSpace: expectedFocusedOption(r.withFalseIsland, [
+              {
+                key: " ",
+                code: "Space",
+                defaultPrevented: true,
+                targetRole: "option",
+                targetChoiceId: secondChoice.id,
+              },
+            ]),
+          })),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
+  test(
+    "picker wrapped in an arbitrary non-mounted element with data-cc-answer-pick=1 still handles digit 3 focus and opt-in Enter pick at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const fourCanalChoices: readonly [PickChoice, PickChoice, PickChoice, PickChoice] = [
+        { id: "lock-1", label: "North lock gate" },
+        { id: "lock-2", label: "Mill basin gate" },
+        { id: "lock-3", label: "Stone weir gate" },
+        { id: "lock-4", label: "South quay gate" },
+      ];
+      const [firstChoice, , thirdChoice] = fourCanalChoices;
+      const choicesJson = JSON.stringify(fourCanalChoices).replace(/</g, "\\u003c");
+
+      const outerMarkerHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
+</head><body>
+<div id="outer-marker" data-cc-answer-pick="1">
+  <main id="host"></main>
+</div>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const picks = [];
+const pickEvents = [];
+const focusEvents = [];
+host.addEventListener("cc-pick", (ev) => { pickEvents.push({ id: ev.detail.id, label: ev.detail.label }); });
+let handle = null;
+handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  focusedId: ${JSON.stringify(firstChoice.id)},
+  digitFocus: true,
+  commitOnOptionEnter: true,
+  shortcutTarget: document,
+  onFocus(choice) { focusEvents.push({ id: choice.id, label: choice.label }); },
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apOuterMarker = { picks, pickEvents, focusEvents, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-outer-marker": outerMarkerHtml,
+      });
+
+      type OuterMarkerSnapshot = {
+        wrapperHasMarker: boolean;
+        wrapperOutsidePickerRoot: boolean;
+        isBody: boolean;
+        activeInOwnRoot: boolean;
+        activeRole: string | null;
+        activeChoiceId: string | null;
+        activeChoiceLabel: string | null;
+        activeAriaSelected: string | null;
+        selectedOptionIds: string[];
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        noticeCount: number;
+        focusEvents: Array<{ id: string; label: string }>;
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        status: string;
+        recordedId: string | null;
+        recordedLabel: string | null;
+      };
+
+      try {
+        const rows: Array<{
+          width: number;
+          beforeDigit: OuterMarkerSnapshot;
+          afterDigit3: OuterMarkerSnapshot;
+          afterEnter: OuterMarkerSnapshot;
+          errors: string[];
+        }> = [];
+
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+
+          const readSnapshot = (): Promise<OuterMarkerSnapshot> =>
+            page.evaluate(() => {
+              const wrapper = document.getElementById("outer-marker");
+              const host = document.getElementById("host");
+              const pickerRoot = host?.querySelector<HTMLElement>('[data-cc-answer-pick="1"]') ?? null;
+              const active = document.activeElement;
+              const activeOption =
+                active instanceof HTMLElement && active.getAttribute("role") === "option" ? active : null;
+              const commitEl = host?.querySelector<HTMLElement>("[data-ap-commit]") ?? null;
+              const fix = (
+                window as unknown as {
+                  __apOuterMarker: {
+                    picks: Array<{ id: string; label: string }>;
+                    pickEvents: Array<{ id: string; label: string }>;
+                    focusEvents: Array<{ id: string; label: string }>;
+                    handle: {
+                      getState: () => {
+                        recordState: { status: string; id?: string; label?: string };
+                      };
+                    };
+                  };
+                }
+              ).__apOuterMarker;
+              const rs = fix.handle.getState().recordState;
+              return {
+                wrapperHasMarker: wrapper?.getAttribute("data-cc-answer-pick") === "1",
+                wrapperOutsidePickerRoot: Boolean(
+                  wrapper &&
+                    pickerRoot &&
+                    wrapper !== pickerRoot &&
+                    !pickerRoot.contains(wrapper) &&
+                    wrapper.contains(pickerRoot),
+                ),
+                isBody: active === document.body,
+                activeInOwnRoot: Boolean(pickerRoot && active instanceof Node && pickerRoot.contains(active)),
+                activeRole: active?.getAttribute("role") ?? null,
+                activeChoiceId: activeOption ? (activeOption.dataset.apChoiceId ?? null) : null,
+                activeChoiceLabel: activeOption
+                  ? (activeOption.querySelector(".cc-ap-opt-label")?.textContent ??
+                    activeOption.dataset.apChoiceLabel ??
+                    null)
+                  : null,
+                activeAriaSelected: activeOption ? (activeOption.getAttribute("aria-selected") ?? null) : null,
+                selectedOptionIds: host
+                  ? Array.from(
+                      host.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'),
+                      (el) => el.dataset.apChoiceId ?? "",
+                    )
+                  : [],
+                commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                noticeCount: host ? host.querySelectorAll("[data-ap-digit-notice]").length : 0,
+                focusEvents: fix.focusEvents.slice(),
+                picks: fix.picks.slice(),
+                pickEvents: fix.pickEvents.slice(),
+                status: rs.status,
+                recordedId: rs.id ?? null,
+                recordedLabel: rs.label ?? null,
+              };
+            });
+
+          try {
+            await page.goto(`${server.baseUrl}/__test-outer-marker`, { waitUntil: "load" });
+            await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+            await page.click(`[data-ap-choice-id="${firstChoice.id}"]`);
+            const beforeDigit = await readSnapshot();
+            await page.keyboard.press("3");
+            const afterDigit3 = await readSnapshot();
+            await page.keyboard.press("Enter");
+            const afterEnter = await readSnapshot();
+            rows.push({
+              width: vp.width,
+              beforeDigit,
+              afterDigit3,
+              afterEnter,
+              errors,
+            });
+          } finally {
+            await page.close();
+            await context.close();
+          }
+        }
+
+        for (const row of rows) {
+          console.log("[answer-pick outer-marker]", JSON.stringify(row));
+        }
+
+        const expectedIdleFocused = (
+          choice: PickChoice,
+          focusEvents: Array<{ id: string; label: string }>,
+        ): OuterMarkerSnapshot => ({
+          wrapperHasMarker: true,
+          wrapperOutsidePickerRoot: true,
+          isBody: false,
+          activeInOwnRoot: true,
+          activeRole: "option",
+          activeChoiceId: choice.id,
+          activeChoiceLabel: choice.label,
+          activeAriaSelected: "true",
+          selectedOptionIds: [choice.id],
+          commitTargetId: choice.id,
+          commitTargetLabel: choice.label,
+          noticeCount: 0,
+          focusEvents,
+          picks: [],
+          pickEvents: [],
+          status: "idle",
+          recordedId: null,
+          recordedLabel: null,
+        });
+
+        const thirdChoiceRecord = { id: thirdChoice.id, label: thirdChoice.label };
+        expect(rows.length).toBe(2);
+        expect(
+          rows.map((r) => ({
+            width: r.width,
+            errors: r.errors,
+            beforeDigit: r.beforeDigit,
+            afterDigit3: r.afterDigit3,
+            afterEnter: {
+              wrapperHasMarker: r.afterEnter.wrapperHasMarker,
+              wrapperOutsidePickerRoot: r.afterEnter.wrapperOutsidePickerRoot,
+              noticeCount: r.afterEnter.noticeCount,
+              focusEvents: r.afterEnter.focusEvents,
+              picks: r.afterEnter.picks,
+              pickEvents: r.afterEnter.pickEvents,
+              status: r.afterEnter.status,
+              recordedId: r.afterEnter.recordedId,
+              recordedLabel: r.afterEnter.recordedLabel,
+            },
+          })),
+        ).toEqual(
+          [390, 1280].map((width) => ({
+            width,
+            errors: [],
+            beforeDigit: expectedIdleFocused(firstChoice, []),
+            afterDigit3: expectedIdleFocused(thirdChoice, [thirdChoiceRecord]),
+            afterEnter: {
+              wrapperHasMarker: true,
+              wrapperOutsidePickerRoot: true,
+              noticeCount: 0,
+              focusEvents: [thirdChoiceRecord],
+              picks: [thirdChoiceRecord],
+              pickEvents: [thirdChoiceRecord],
+              status: "recorded",
+              recordedId: thirdChoice.id,
+              recordedLabel: thirdChoice.label,
+            },
+          })),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
+  test(
     "gallery renders all three decisions cleanly without overflow at 390x844, 1024x768, and 1440x900 with key and touch interactions",
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
