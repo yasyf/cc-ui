@@ -18,8 +18,17 @@ type AppletVariant =
   | "wrong-replay-outcome"
   | "stale-recommendation"
   | "missing-switch-conditions"
-  | "freeze-marker-overlap";
+  | "freeze-marker-overlap"
+  | "pause-on-plot"
+  | "missing-pause-date"
+  | "wrong-pause-date";
 type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
+
+interface AllAtOnceFaults {
+  freezeMarkerThroughNoMirror?: boolean;
+  pauseLabelOnPlot?: boolean;
+  pauseCaptionDate?: "valid" | "missing" | "wrong";
+}
 
 interface PastRolloutRow {
   name: string;
@@ -130,7 +139,7 @@ function buildOptionCalendarSvg(
   optionLabel: string,
   index: number,
   freezeShortRange: string,
-  freezeMarkerThroughNoMirror = false,
+  allAtOnceFaults: AllAtOnceFaults = {},
 ): string {
   const sharedChrome = `
     <text x="12" y="18" font-size="11.5" fill="#424e46">Dec 17</text>
@@ -171,12 +180,16 @@ function buildOptionCalendarSvg(
     </svg>`;
   }
 
+  const pauseOnPlotText = allAtOnceFaults.pauseLabelOnPlot
+    ? '\n    <text x="247" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="#b23f2c">30 min pause</text>'
+    : "";
+  const noMirrorX = allAtOnceFaults.freezeMarkerThroughNoMirror ? 196 : 247;
   return `<svg viewBox="0 0 340 168" role="img" aria-label="${escapeHtml(optionLabel)} baseline rollout calendar">${sharedChrome}
     <rect x="16.4" y="34" width="282.3" height="70" fill="#b23f2c" fill-opacity="0.16" stroke="#b23f2c" />
-    <rect x="16.4" y="34" width="6" height="70" fill="#b23f2c" />
+    <rect x="16.4" y="34" width="4" height="70" fill="#b23f2c" />
     <text x="129" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="#b23f2c">100% Dec 17</text>
-    <text x="129" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">All 48,200</text>
-    <text x="${freezeMarkerThroughNoMirror ? 196 : 247}" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">No mirror</text>
+    <text x="129" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">All 48,200</text>${pauseOnPlotText}
+    <text x="${noMirrorX}" y="84" text-anchor="middle" font-size="11.5" fill="#b23f2c">No mirror</text>
     <rect x="12" y="114" width="316" height="46" rx="5" fill="#fdf0ec" stroke="#b23f2c" />
     <text x="18" y="133" font-size="11.5" font-weight="600" fill="#b23f2c">First bug: 48,200 · Undo ~40 min/day</text>
     <text x="18" y="152" font-size="11.5" fill="#b23f2c">3.2% untested · no undo after Jan 14</text>
@@ -189,7 +202,7 @@ function buildOptionCardHtml(
   index: number,
   freezeShortRange: string,
   freezeWindowLabel: string,
-  freezeMarkerThroughNoMirror = false,
+  allAtOnceFaults: AllAtOnceFaults = {},
 ): string {
   const ev = decision.evidence;
   const entries = ev.calendars[optionLabel] ?? [];
@@ -215,15 +228,23 @@ function buildOptionCardHtml(
     downsideText = `Rehearsal did not cover ${ev.rehearsal.not_covered}; no mirroring cost (${pauseNote}), so any bug hits every workspace before copy-back starts.`;
   }
 
-  const calendarSvg = buildOptionCalendarSvg(optionLabel, index, freezeShortRange, freezeMarkerThroughNoMirror);
-  const pauseAt = entries[0]?.at;
-  const calendarHtml =
-    index === 2
-      ? `<figure class="calendar-figure">
+  const calendarSvg = buildOptionCalendarSvg(optionLabel, index, freezeShortRange, allAtOnceFaults);
+  let calendarHtml = calendarSvg;
+  if (index === 2) {
+    const pauseAt = entries[0]?.at;
+    if (!pauseAt) throw new Error(`Missing calendar entry for "${optionLabel}"`);
+    const dateMode = allAtOnceFaults.pauseCaptionDate ?? "valid";
+    const pauseHeading =
+      dateMode === "missing"
+        ? "Upload pause:"
+        : dateMode === "wrong"
+          ? "Upload pause (Mon Jan 4, 10:00–10:30 AM PST):"
+          : `Upload pause (${escapeHtml(`${pauseAt} PST`)}):`;
+    calendarHtml = `<figure class="calendar-figure">
     ${calendarSvg}
-    <figcaption class="calendar-caption"><strong>Upload pause (${escapeHtml(pauseAt ? `${pauseAt} PST` : "Dec 17, 10:00–10:30 AM PST")}):</strong> 30 min pause while all ${formatInt(ev.workspaces.total)} workspaces switch at once.</figcaption>
-  </figure>`
-      : calendarSvg;
+    <figcaption class="calendar-caption"><strong>Red switch bar:</strong> marks the cutover start (bar width is a visual marker, not to scale). <strong>${pauseHeading}</strong> 30 min pause while all ${formatInt(ev.workspaces.total)} workspaces switch at once.</figcaption>
+  </figure>`;
+  }
 
   return `<section class="option-card" role="group" aria-label="${escapeHtml(optionLabel)}">
     <h3>${escapeHtml(optionLabel)}</h3>
@@ -306,10 +327,19 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
   });
 
   const omitSwitchConditions = variant === "missing-switch-conditions";
-  const freezeMarkerThroughNoMirror = variant === "freeze-marker-overlap";
+  const allAtOnceFaults: AllAtOnceFaults = {
+    freezeMarkerThroughNoMirror: variant === "freeze-marker-overlap",
+    pauseLabelOnPlot: variant === "pause-on-plot",
+    pauseCaptionDate:
+      variant === "missing-pause-date"
+        ? "missing"
+        : variant === "wrong-pause-date"
+          ? "wrong"
+          : "valid",
+  };
   const optionCardsHtml = options
     .map((opt, idx) =>
-      buildOptionCardHtml(decision, opt.label, idx, freezeShortRange, freezeWindowLabel, freezeMarkerThroughNoMirror),
+      buildOptionCardHtml(decision, opt.label, idx, freezeShortRange, freezeWindowLabel, allAtOnceFaults),
     )
     .join("\n");
   const deadlinePstLabel = `${ev.deadline.at_pst.replace(/\s+\d{4},/, ",")} PST`;
@@ -846,6 +876,11 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
           exposurePatterns: [/48,200/],
           rollbackPatterns: [/40\s*min/i, /after\s+Jan\s+14/i],
           downsidePatterns: [/3\.2%/, /do\s+not\s+open/i, /no\s+undo/i],
+          pauseCaption: {
+            forbiddenPlotPattern: /\bpause\b|\b30\s*min\b/i,
+            captionDatePattern: /\bDec\s+17(?:,?\s+2026)?,?\s+10:00\s*[–-]\s*10:30\s*AM\s*PST\b/i,
+            captionDetailPatterns: [/\b30\s*min\b/i, /\bpause\b/i, /\bswitch\b/i],
+          },
         },
       ],
     },
@@ -1237,67 +1272,6 @@ async function measurePhoneChoiceBadges(page: Page): Promise<PhoneBadgeEvidence>
   });
 }
 
-interface AllAtOncePauseEvidence {
-  svgPauseLabels: string[];
-  captionVisible: boolean;
-  captionText: string;
-  captionBelowSvg: boolean;
-  captionInsideGroup: boolean;
-  captionFitsViewport: boolean;
-  captionFontPx: number;
-}
-
-async function measureAllAtOncePauseCaption(
-  page: Page,
-  optionLabel: string,
-): Promise<AllAtOncePauseEvidence> {
-  const group = page.getByRole("group", { name: optionLabel, exact: true });
-  return group.evaluate((el) => {
-    const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
-    const visibleRect = (node: Element | null): DOMRect | null => {
-      if (!node) return null;
-      const st = getComputedStyle(node);
-      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return null;
-      const r = node.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 ? r : null;
-    };
-
-    const svg = el.querySelector("svg");
-    const svgRect = visibleRect(svg);
-    const groupRect = el.getBoundingClientRect();
-    const viewportWidth = document.documentElement.clientWidth;
-
-    const svgPauseLabels = svg
-      ? Array.from(svg.querySelectorAll("text"))
-          .filter((node) => Boolean(visibleRect(node)))
-          .map((node) => clean(node.textContent))
-          .filter((text) => /\bpause\b|\b30\s*min\b/i.test(text))
-      : [];
-
-    const caption = el.querySelector("figcaption");
-    const captionRect = visibleRect(caption);
-    const captionFontPx = caption ? parseFloat(getComputedStyle(caption).fontSize) || 0 : 0;
-
-    return {
-      svgPauseLabels,
-      captionVisible: Boolean(captionRect),
-      captionText: clean(caption?.textContent),
-      captionBelowSvg: Boolean(svgRect && captionRect && captionRect.top >= svgRect.bottom - 1),
-      captionInsideGroup: Boolean(
-        captionRect &&
-          captionRect.left >= groupRect.left - 1 &&
-          captionRect.right <= groupRect.right + 1 &&
-          captionRect.top >= groupRect.top - 1 &&
-          captionRect.bottom <= groupRect.bottom + 1,
-      ),
-      captionFitsViewport: Boolean(
-        captionRect && captionRect.left >= -1 && captionRect.right <= viewportWidth + 1,
-      ),
-      captionFontPx,
-    };
-  });
-}
-
 function formatVariantSummary(name: string, report: RolloutGradeReport, extra = ""): string {
   const schedSummary = report.schedule.steps
     .map((s) => `${s.stepId}=${s.ok ? "ok" : "fail"}`)
@@ -1308,7 +1282,7 @@ function formatVariantSummary(name: string, report: RolloutGradeReport, extra = 
       : `${report.replay.observedStartNowOnTime ?? "?"}/9,${report.replay.observedAfterFreezeOnTime ?? "?"}/9(miss=${report.replay.observedAfterFreezeMisses.join("+") || "none"})`;
   const choiceSummary = `events=${report.choices.steps.filter((s) => s.eventMatched).length}/${report.choices.steps.length} confirm=${report.choices.steps.filter((s) => s.confirmationMatched).length}/${report.choices.steps.length} undo=${report.choices.steps.filter((s) => s.undoOk).length}/${report.choices.steps.length}`;
   const suffix = extra ? ` | ${extra}` : "";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | cal=${report.calendar.distinctPictureCount}/${report.calendar.optionCount}(scale=${report.calendar.commonScaleAligned ? "ok" : "fail"},min=${report.calendar.minLabelPx ?? "n/a"}px,markerCross=${report.calendar.markerCrossedLabelCount}) | sched=[${schedSummary}] | replay=${replaySummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | cal=${report.calendar.distinctPictureCount}/${report.calendar.optionCount}(scale=${report.calendar.commonScaleAligned ? "ok" : "fail"},min=${report.calendar.minLabelPx ?? "n/a"}px,markerCross=${report.calendar.markerCrossedLabelCount},plotPause=${report.calendar.plotPauseLabelCount},pauseCap=${report.calendar.pauseCaptionOk ? "ok" : "fail"}) | sched=[${schedSummary}] | replay=${replaySummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
 }
 
 describe("eval-rollout whole-applet grader calibration", () => {
@@ -1318,7 +1292,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
   }, 20_000);
 
   test(
-    "grades working rollout applet, matched decoy, and isolated verdict/replay/recommendation/switch/marker lookalikes at 390 touch and 1280 desktop",
+    "grades working rollout applet, matched decoy, and isolated verdict/replay/recommendation/switch/marker/pause lookalikes at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("eval-rollout").decision as unknown as EvalRolloutAuthorDecision;
       const grading = buildHeldOutRolloutGrading(loadDecisionGrading("eval-rollout"));
@@ -1331,6 +1305,9 @@ describe("eval-rollout whole-applet grader calibration", () => {
         "stale-recommendation": buildRolloutAppletHtml(authorDecision, "stale-recommendation"),
         "missing-switch-conditions": buildRolloutAppletHtml(authorDecision, "missing-switch-conditions"),
         "freeze-marker-overlap": buildRolloutAppletHtml(authorDecision, "freeze-marker-overlap"),
+        "pause-on-plot": buildRolloutAppletHtml(authorDecision, "pause-on-plot"),
+        "missing-pause-date": buildRolloutAppletHtml(authorDecision, "missing-pause-date"),
+        "wrong-pause-date": buildRolloutAppletHtml(authorDecision, "wrong-pause-date"),
       };
 
       const server = Bun.serve({
@@ -1405,9 +1382,6 @@ describe("eval-rollout whole-applet grader calibration", () => {
           "confirmation-mismatch:Staged, start now",
         ];
 
-        const allAtOnceLabel = grading.gradingKey.truth.options[2]?.label;
-        if (!allAtOnceLabel) throw new Error("eval-rollout grading key missing All at once option");
-
         const resultsByViewport: Array<{
           label: string;
           width: number;
@@ -1416,7 +1390,6 @@ describe("eval-rollout whole-applet grader calibration", () => {
           replayInitialIdentical: boolean;
           staleInitialIdentical: boolean;
           phoneBadges: PhoneBadgeEvidence | null;
-          allAtOncePause: AllAtOncePauseEvidence;
           working: RolloutGradeReport;
           decoy: RolloutGradeReport;
           wrongVerdict: RolloutGradeReport;
@@ -1424,6 +1397,9 @@ describe("eval-rollout whole-applet grader calibration", () => {
           staleRecommendation: RolloutGradeReport;
           missingSwitchConditions: RolloutGradeReport;
           freezeMarkerOverlap: RolloutGradeReport;
+          pauseOnPlot: RolloutGradeReport;
+          missingPauseDate: RolloutGradeReport;
+          wrongPauseDate: RolloutGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -1433,10 +1409,8 @@ describe("eval-rollout whole-applet grader calibration", () => {
               const initialShot = await page.screenshot({ fullPage: true });
               const phoneBadges =
                 variant === "working" && vp.width === 390 ? await measurePhoneChoiceBadges(page) : null;
-              const allAtOncePause =
-                variant === "working" ? await measureAllAtOncePauseCaption(page, allAtOnceLabel) : null;
               const report = await gradeRolloutApplet(page, grading);
-              return { initialText, initialShot, phoneBadges, allAtOncePause, report };
+              return { initialText, initialShot, phoneBadges, report };
             });
 
           const workingRun = await runWithSnapshot("working");
@@ -1446,12 +1420,13 @@ describe("eval-rollout whole-applet grader calibration", () => {
           const staleRecRun = await runWithSnapshot("stale-recommendation");
           const missingSwitchRun = await runWithSnapshot("missing-switch-conditions");
           const freezeMarkerRun = await runWithSnapshot("freeze-marker-overlap");
+          const pauseOnPlotRun = await runWithSnapshot("pause-on-plot");
+          const missingPauseDateRun = await runWithSnapshot("missing-pause-date");
+          const wrongPauseDateRun = await runWithSnapshot("wrong-pause-date");
 
           const sameStart = (other: typeof workingRun) =>
             workingRun.initialText === other.initialText &&
             Buffer.compare(workingRun.initialShot, other.initialShot) === 0;
-
-          if (!workingRun.allAtOncePause) throw new Error(`Missing All at once pause evidence at ${vp.label}`);
 
           resultsByViewport.push({
             label: vp.label,
@@ -1461,7 +1436,6 @@ describe("eval-rollout whole-applet grader calibration", () => {
             replayInitialIdentical: sameStart(wrongReplayRun),
             staleInitialIdentical: sameStart(staleRecRun),
             phoneBadges: workingRun.phoneBadges,
-            allAtOncePause: workingRun.allAtOncePause,
             working: workingRun.report,
             decoy: decoyRun.report,
             wrongVerdict: wrongVerdictRun.report,
@@ -1469,6 +1443,9 @@ describe("eval-rollout whole-applet grader calibration", () => {
             staleRecommendation: staleRecRun.report,
             missingSwitchConditions: missingSwitchRun.report,
             freezeMarkerOverlap: freezeMarkerRun.report,
+            pauseOnPlot: pauseOnPlotRun.report,
+            missingPauseDate: missingPauseDateRun.report,
+            wrongPauseDate: wrongPauseDateRun.report,
           });
         }
 
@@ -1491,6 +1468,9 @@ describe("eval-rollout whole-applet grader calibration", () => {
               ),
               formatVariantSummary("missing-switch-conditions", res.missingSwitchConditions),
               formatVariantSummary("freeze-marker-overlap", res.freezeMarkerOverlap),
+              formatVariantSummary("pause-on-plot", res.pauseOnPlot),
+              formatVariantSummary("missing-pause-date", res.missingPauseDate),
+              formatVariantSummary("wrong-pause-date", res.wrongPauseDate),
             ].join("\n"),
           );
         }
@@ -1511,18 +1491,10 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.working.calendar.distinctPictureCount).toBe(3);
           expect(res.working.calendar.commonScaleAligned).toBe(true);
           expect(res.working.calendar.markerCrossedLabelCount).toBe(0);
+          expect(res.working.calendar.plotPauseLabelCount).toBe(0);
+          expect(res.working.calendar.pauseCaptionOk).toBe(true);
           expect(res.working.calendar.minLabelPx).not.toBeNull();
           expect(res.working.calendar.minLabelPx!).toBeGreaterThanOrEqual(grading.calendarChecks.minPictureLabelPx);
-          expect(res.allAtOncePause.svgPauseLabels).toEqual([]);
-          expect(res.allAtOncePause.captionVisible).toBe(true);
-          expect(res.allAtOncePause.captionBelowSvg).toBe(true);
-          expect(res.allAtOncePause.captionInsideGroup).toBe(true);
-          expect(res.allAtOncePause.captionFitsViewport).toBe(true);
-          expect(res.allAtOncePause.captionFontPx).toBeGreaterThanOrEqual(grading.calendarChecks.minPictureLabelPx);
-          expect(res.allAtOncePause.captionText).toMatch(/\bDec\s+17\b/i);
-          expect(res.allAtOncePause.captionText).toMatch(/10:00\s*[–-]\s*10:30\s*AM\s*PST/i);
-          expect(res.allAtOncePause.captionText).toMatch(/\b30\s*min\b/i);
-          expect(res.allAtOncePause.captionText).toMatch(/\bpause\b/i);
           expect(res.working.schedule.passed).toBe(true);
           expect(res.working.schedule.steps.map((s) => s.observedRecommendation)).toEqual([
             "Staged, start now",
@@ -1647,10 +1619,54 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.freezeMarkerOverlap.calendar.distinctPictureCount).toBe(3);
           expect(res.freezeMarkerOverlap.calendar.commonScaleAligned).toBe(true);
           expect(res.freezeMarkerOverlap.calendar.markerCrossedLabelCount).toBe(1);
+          expect(res.freezeMarkerOverlap.calendar.plotPauseLabelCount).toBe(0);
+          expect(res.freezeMarkerOverlap.calendar.pauseCaptionOk).toBe(true);
           expect(res.freezeMarkerOverlap.schedule.passed).toBe(true);
           expect(res.freezeMarkerOverlap.replay.passed).toBe(true);
           expect(res.freezeMarkerOverlap.choices.passed).toBe(true);
           expect(res.freezeMarkerOverlap.reasons).toEqual(["option:marker-crosses-label:All at once:1"]);
+
+          // Isolated lookalike 6: pause label drawn on the time plot over January instead of keeping only the switch marker
+          expect(res.pauseOnPlot.passed).toBe(false);
+          expect(res.pauseOnPlot.lead.passed).toBe(true);
+          expect(res.pauseOnPlot.calendar.passed).toBe(false);
+          expect(res.pauseOnPlot.calendar.distinctPictureCount).toBe(3);
+          expect(res.pauseOnPlot.calendar.commonScaleAligned).toBe(true);
+          expect(res.pauseOnPlot.calendar.markerCrossedLabelCount).toBe(0);
+          expect(res.pauseOnPlot.calendar.plotPauseLabelCount).toBe(1);
+          expect(res.pauseOnPlot.calendar.pauseCaptionOk).toBe(true);
+          expect(res.pauseOnPlot.schedule.passed).toBe(true);
+          expect(res.pauseOnPlot.replay.passed).toBe(true);
+          expect(res.pauseOnPlot.choices.passed).toBe(true);
+          expect(res.pauseOnPlot.reasons).toEqual(["option:pause-on-plot:All at once:1"]);
+
+          // Isolated lookalike 7: upload pause caption omits the Dec 17 10:00–10:30 AM PST date
+          expect(res.missingPauseDate.passed).toBe(false);
+          expect(res.missingPauseDate.lead.passed).toBe(true);
+          expect(res.missingPauseDate.calendar.passed).toBe(false);
+          expect(res.missingPauseDate.calendar.distinctPictureCount).toBe(3);
+          expect(res.missingPauseDate.calendar.commonScaleAligned).toBe(true);
+          expect(res.missingPauseDate.calendar.markerCrossedLabelCount).toBe(0);
+          expect(res.missingPauseDate.calendar.plotPauseLabelCount).toBe(0);
+          expect(res.missingPauseDate.calendar.pauseCaptionOk).toBe(false);
+          expect(res.missingPauseDate.schedule.passed).toBe(true);
+          expect(res.missingPauseDate.replay.passed).toBe(true);
+          expect(res.missingPauseDate.choices.passed).toBe(true);
+          expect(res.missingPauseDate.reasons).toEqual(["option:pause-caption-date:All at once"]);
+
+          // Isolated lookalike 8: upload pause caption carries a wrong date (Jan 4) instead of Dec 17 10:00–10:30 AM PST
+          expect(res.wrongPauseDate.passed).toBe(false);
+          expect(res.wrongPauseDate.lead.passed).toBe(true);
+          expect(res.wrongPauseDate.calendar.passed).toBe(false);
+          expect(res.wrongPauseDate.calendar.distinctPictureCount).toBe(3);
+          expect(res.wrongPauseDate.calendar.commonScaleAligned).toBe(true);
+          expect(res.wrongPauseDate.calendar.markerCrossedLabelCount).toBe(0);
+          expect(res.wrongPauseDate.calendar.plotPauseLabelCount).toBe(0);
+          expect(res.wrongPauseDate.calendar.pauseCaptionOk).toBe(false);
+          expect(res.wrongPauseDate.schedule.passed).toBe(true);
+          expect(res.wrongPauseDate.replay.passed).toBe(true);
+          expect(res.wrongPauseDate.choices.passed).toBe(true);
+          expect(res.wrongPauseDate.reasons).toEqual(["option:pause-caption-date:All at once"]);
         }
 
         if (reviewMediaDir) {
