@@ -25,6 +25,64 @@ type ClarityFault =
   | "over-budget-called-legal"
   | "sticky-pick-bar"
   | "hidden-choice-badges";
+type IsolatedFault =
+  | "horizontal-overflow"
+  | "lead-missing-heading"
+  | "lead-missing-purpose"
+  | "lead-missing-stakes"
+  | "lead-recommendation-not-leading"
+  | "lead-missing-two-sided-flip"
+  | "policy-missing-tie-rule"
+  | "policy-missing-no-reserve-rule"
+  | "policy-missing-feasibility-policy"
+  | "picture-missing-group"
+  | "picture-missing-svg"
+  | "picture-overflow"
+  | "picture-label-too-small"
+  | "picture-label-clipped"
+  | "picture-label-overlap"
+  | "picture-labels-mismatch"
+  | "picture-consequences-mismatch"
+  | "pictures-duplicate"
+  | "signups-direct-hours-control"
+  | "signups-wrong-range"
+  | "signups-winner-mismatch"
+  | "signups-baseline-missing"
+  | "signups-unnamed-not-on-card-missing"
+  | "signups-unnamed-no-auto-submit-missing"
+  | "signups-tie-explanation-missing"
+  | "signups-shortfall-mismatch"
+  | "signups-infeasible-not-struck"
+  | "signups-recorded-during-explore"
+  | "explorer-missing-control"
+  | "explorer-dependency-refusal-missing"
+  | "explorer-exclusion-refusal-missing"
+  | "explorer-legal-mismatch"
+  | "explorer-recorded-during-explore"
+  | "choices-digit-explore-failed"
+  | "choices-enter-recorded"
+  | "infeasible-missing-struck-shortfall"
+  | "infeasible-missing-pick-warning"
+  | "infeasible-missing-confirmation-warning"
+  | "own-answer-missing-input"
+  | "own-answer-prefilled"
+  | "own-answer-silent-submit-empty"
+  | "own-answer-pick-disabled-after-text"
+  | "own-answer-confirmation-mismatch"
+  | "own-answer-undo-failed"
+  | "own-answer-undo-reset-sign-ups"
+  | "undo-reset-sign-ups"
+  | "choices-recorded-on-select"
+  | "choices-missing-pick-button"
+  | "choices-pick-event-count"
+  | "choices-pick-event-mismatch"
+  | "choices-confirmation-mismatch"
+  | "choices-missing-undo-button"
+  | "choices-undo-event-count"
+  | "choices-undo-event-mismatch"
+  | "choices-undo-did-not-clear"
+  | "choices-undo-chooser-not-restored";
+type GardenFault = ClarityFault | IsolatedFault;
 type FeatureNeed = string | { any_of: string[] };
 
 interface GardenAuthorFeature {
@@ -102,14 +160,32 @@ const HTML_ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => HTML_ESC[ch] ?? ch);
 const slugify = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-function buildSitePictureSvg(optionLabel: string, builtLabels: readonly string[]): string {
+function buildSitePictureSvg(
+  optionLabel: string,
+  builtLabels: readonly string[],
+  fault?: GardenFault,
+): string {
   const has = (name: string) => builtLabels.includes(name);
+  const isMarket = optionLabel === "Market day";
   const activeBox = (fill: string, stroke: string) => `fill="${fill}" stroke="${stroke}" stroke-width="1.4"`;
   const emptyBox = `fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 3"`;
+  const svgStyleAttr =
+    isMarket && fault === "picture-overflow"
+      ? ` style="width:1400px;max-width:none"`
+      : isMarket && fault === "picture-label-too-small"
+        ? ` style="width:255px;height:138px"`
+        : "";
+  const westFenceFontSize = isMarket && fault === "picture-label-too-small" ? "8" : "11";
+  const rainBarrelsY = isMarket && fault === "picture-label-overlap" ? "30" : "48";
+  const behindShedTextAttrs =
+    isMarket && fault === "picture-label-clipped"
+      ? `x="330" y="30" text-anchor="start"`
+      : `x="285" y="30" text-anchor="middle"`;
+  const marketTablesLabel = isMarket && fault === "picture-labels-mismatch" ? "South stalls" : "Market tables";
 
   const westRect = has("Rain barrels") ? activeBox("#dcfce7", "#15803d") : emptyBox;
   const westBody = has("Rain barrels")
-    ? `<text x="55" y="48" text-anchor="middle" font-size="11" font-weight="700" fill="#14532d">Rain barrels</text>
+    ? `<text x="55" y="${rainBarrelsY}" text-anchor="middle" font-size="11" font-weight="700" fill="#14532d">Rain barrels</text>
       <circle cx="31" cy="66" r="6" fill="#22c55e" stroke="#14532d" stroke-width="1" />
       <circle cx="47" cy="66" r="6" fill="#22c55e" stroke="#14532d" stroke-width="1" />
       <circle cx="63" cy="66" r="6" fill="#22c55e" stroke="#14532d" stroke-width="1" />
@@ -149,7 +225,7 @@ function buildSitePictureSvg(optionLabel: string, builtLabels: readonly string[]
       <rect x="26" y="144" width="48" height="16" rx="3" fill="#fde68a" stroke="#b45309" stroke-width="1" />
       <circle cx="96" cy="152" r="8" fill="#f59e0b" stroke="#78350f" stroke-width="1" />`
     : hasMarket
-      ? `<text x="67" y="130" text-anchor="middle" font-size="11" font-weight="700" fill="#1e3a8a">Market tables</text>
+      ? `<text x="67" y="130" text-anchor="middle" font-size="11" font-weight="700" fill="#1e3a8a">${marketTablesLabel}</text>
       <rect x="20" y="146" width="24" height="12" rx="2" fill="#93c5fd" stroke="#1d4ed8" stroke-width="1" />
       <rect x="52" y="146" width="24" height="12" rx="2" fill="#93c5fd" stroke="#1d4ed8" stroke-width="1" />
       <rect x="84" y="146" width="24" height="12" rx="2" fill="#93c5fd" stroke="#1d4ed8" stroke-width="1" />`
@@ -175,16 +251,16 @@ function buildSitePictureSvg(optionLabel: string, builtLabels: readonly string[]
         <rect x="262" y="144" width="36" height="18" rx="2" fill="#86efac" stroke="#15803d" stroke-width="1.2" />`
     : `<text x="280" y="138" text-anchor="middle" font-size="11" fill="#64748b">Entry gate</text>`;
 
-  return `<svg viewBox="0 0 340 184" role="img" aria-label="${escapeHtml(optionLabel)} garden lot plan">
+  return `<svg viewBox="0 0 340 184" role="img" aria-label="${escapeHtml(optionLabel)} garden lot plan"${svgStyleAttr}>
     <rect x="4" y="4" width="332" height="176" rx="8" fill="#f8faf8" stroke="#cbd5e1" stroke-width="1.2" />
     <rect x="10" y="12" width="90" height="70" rx="5" ${westRect} />
-    <text x="55" y="30" text-anchor="middle" font-size="11" font-weight="600" fill="#334155">West fence</text>
+    <text x="55" y="30" text-anchor="middle" font-size="${westFenceFontSize}" font-weight="600" fill="#334155">West fence</text>
     ${westBody}
     <rect x="108" y="12" width="124" height="70" rx="5" ${northRect} />
     <text x="170" y="30" text-anchor="middle" font-size="11" font-weight="600" fill="#334155">North side</text>
     ${northBody}
     <rect x="240" y="12" width="90" height="70" rx="5" ${behindRect} />
-    <text x="285" y="30" text-anchor="middle" font-size="11" font-weight="600" fill="#334155">Behind shed</text>
+    <text ${behindShedTextAttrs} font-size="11" font-weight="600" fill="#334155">Behind shed</text>
     ${behindBody}
     <rect x="10" y="92" width="114" height="80" rx="5" ${southRect} />
     <text x="67" y="110" text-anchor="middle" font-size="11" font-weight="600" fill="#334155">South lawn</text>
@@ -216,7 +292,7 @@ function featureConstraintSummary(feat: GardenAuthorFeature): string {
 function buildGardenAppletHtml(
   decision: GardenAuthorDecision,
   variant: AppletVariant,
-  fault?: ClarityFault,
+  fault?: GardenFault,
 ): string {
   const textBlock = decision.card.blocks.find((b) => b.kind === "text");
   const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
@@ -279,17 +355,31 @@ function buildGardenAppletHtml(
   const baselineOption = namedOptions.find((o) => o.label === optionsBlock.recommended);
   if (!baselineOption) throw new Error("Baseline recommended option not found in card table");
 
+  const marketOption = namedOptions.find((o) => o.label === "Market day");
   const optionCardsHtml = namedOptions
-    .map(
-      (opt) => `<section class="option-card" role="group" aria-label="${escapeHtml(opt.label)}" data-opt-card="${escapeHtml(opt.id)}">
+    .filter((opt) => !(fault === "picture-missing-group" && opt.label === "Market day"))
+    .map((opt) => {
+      const cardStyleAttr =
+        fault === "picture-overflow" && opt.label === "Market day" ? ` style="overflow:hidden"` : "";
+      const svgFeatures =
+        fault === "pictures-duplicate" && opt.label === "Beds only" && marketOption
+          ? marketOption.features
+          : opt.features;
+      const svgHtml =
+        fault === "picture-missing-svg" && opt.label === "Market day"
+          ? ""
+          : buildSitePictureSvg(opt.label, svgFeatures, fault);
+      const omissionText =
+        fault === "picture-consequences-mismatch" && opt.label === "Market day" ? "" : opt.omissionNote;
+      return `<section class="option-card" role="group" aria-label="${escapeHtml(opt.label)}" data-opt-card="${escapeHtml(opt.id)}"${cardStyleAttr}>
       <h3>${escapeHtml(opt.label)}</h3>
-      ${buildSitePictureSvg(opt.label, opt.features)}
+      ${svgHtml}
       <p class="opt-metrics"><strong>${opt.hours} hours · ${opt.points} welcome points</strong> — <span data-opt-fit="${escapeHtml(opt.id)}"></span></p>
       <p class="opt-builds">Builds: ${escapeHtml(opt.features.join(", "))}</p>
       <p class="opt-scene">${escapeHtml(opt.sceneSummary)}</p>
-      <p class="opt-tradeoff">${escapeHtml(opt.omissionNote)}</p>
-    </section>`,
-    )
+      <p class="opt-tradeoff">${escapeHtml(omissionText)}</p>
+    </section>`;
+    })
     .join("\n");
 
   const showRulesDependencies = fault !== "missing-rules-dependencies";
@@ -297,6 +387,7 @@ function buildGardenAppletHtml(
   const showExplorerHints = fault !== "missing-explorer-hints";
   const featureCheckboxesHtml = decision.features
     .map((feat, idx) => {
+      if (fault === "explorer-missing-control" && feat.label === "Seed library") return "";
       const constraint = showExplorerHints ? featureConstraintSummary(feat) : "";
       const detail = constraint
         ? `${feat.hours} h, ${feat.welcome_points} pts · ${constraint}`
@@ -305,14 +396,52 @@ function buildGardenAppletHtml(
         baselineOption.features.includes(feat.label) ? " checked" : ""
       } /> <span>${escapeHtml(feat.label)} (${escapeHtml(detail)})</span></label>`;
     })
+    .filter(Boolean)
     .join("\n");
 
-  const rulesConstraintsHtml = [
+  const rulesListItemsHtml = [
+    `      <li><strong>Goal:</strong> ${escapeHtml(decision.rules.goal)}</li>`,
     showRulesDependencies ? `      <li><strong>Dependencies:</strong> ${escapeHtml(decision.rules.needs)}</li>` : "",
     showRulesExclusions ? `      <li><strong>Exclusive resources:</strong> ${escapeHtml(decision.rules.exclusive)}</li>` : "",
+    fault !== "policy-missing-tie-rule" ? `      <li><strong>Tie rule:</strong> ${escapeHtml(decision.rules.ties)}</li>` : "",
+    fault !== "policy-missing-no-reserve-rule"
+      ? `      <li><strong>No-reserve rule:</strong> ${escapeHtml(decision.rules.no_reserve)}</li>`
+      : "",
+    fault !== "policy-missing-feasibility-policy"
+      ? `      <li><strong>Feasibility policy:</strong> ${escapeHtml(decision.rules.feasibility_policy)}</li>`
+      : "",
   ]
     .filter(Boolean)
     .join("\n");
+
+  const headingText = fault === "lead-missing-heading" ? "Linden Row opening notes" : decision.card.title;
+  const purposeHtml =
+    fault === "lead-missing-purpose"
+      ? "Opening plan summary — The committee chair, Nov 30 (invented)."
+      : `"${escapeHtml(decision.what_it_is_for.quote)}" — ${escapeHtml(decision.what_it_is_for.who_and_when)}`;
+  const stakesText =
+    fault === "lead-missing-stakes"
+      ? decision.why_now.replace(/Fri\s+Jan\s+8/gi, "the sign-up cutoff")
+      : decision.why_now;
+  const leadSummaryText =
+    fault === "lead-missing-two-sided-flip"
+      ? "10 volunteers have signed up (150 hours, at 15 hours each). Sign-ups can still change in whole volunteers (6 to 18) until Fri Jan 8."
+      : fault === "lead-missing-stakes"
+        ? textBlock.text.replace(/Fri\s+Jan\s+8/gi, "the sign-up cutoff")
+        : textBlock.text;
+  const leadRecommendationHtml =
+    fault === "lead-recommendation-not-leading"
+      ? `<p>${escapeHtml(leadSummaryText)}</p>`
+      : `<p><strong>Recommended:</strong> ${escapeHtml(optionsBlock.recommended)} (${baselineOption.points} pts, ${baselineOption.hours} h). ${escapeHtml(leadSummaryText)}</p>`;
+
+  const signUpsMaxAttr = fault === "signups-wrong-range" ? maxSignUps - 2 : maxSignUps;
+  const directHoursControlHtml =
+    fault === "signups-direct-hours-control"
+      ? `\n      <label>Direct hours <input type="number" aria-label="Direct volunteer hours" value="${baseSignUps * hoursEach}" /></label>`
+      : "";
+  const ownInputValueAttr = fault === "own-answer-prefilled" ? ' value="Rain barrels, Raised beds"' : "";
+  const overflowSpacerHtml =
+    fault === "horizontal-overflow" ? '\n<div style="width:1400px;height:1px" aria-hidden="true"></div>' : "";
 
   const pickBarCss = fault === "sticky-pick-bar" ? "" : "  #pick-host .cc-ap-bar-slot { position: static; }";
   const badgeCss =
@@ -322,6 +451,7 @@ function buildGardenAppletHtml(
 
   const cfgJson = JSON.stringify({
     decoy: variant === "decoy",
+    fault: fault ?? null,
     staticWinnerPicture: fault === "static-winner-picture",
     overBudgetCalledLegal: fault === "over-budget-called-legal",
     baseSignUps,
@@ -349,6 +479,43 @@ function buildGardenAppletHtml(
       requiredSignUps,
     })),
   }).replace(/</g, "\\u003c");
+
+  const signUpsPanelHtml = `<section class="panel" aria-label="Volunteer sign-ups and winning scope">
+    <h2>Volunteer sign-ups (${minSignUps} to ${maxSignUps}, step ${signUpInputSpec.step})</h2>
+    <div class="control-row">
+      <label for="sign-ups-input"><strong>${escapeHtml(signUpInputSpec.label)}</strong></label>
+      <input id="sign-ups-input" type="number" min="${minSignUps}" max="${signUpsMaxAttr}" step="${signUpInputSpec.step}" value="${baseSignUps}" />${directHoursControlHtml}
+      <span id="budget-readout"></span>
+    </div>
+    <div class="winner-stage">
+      <figure id="winner-picture" class="winner-picture" role="figure" aria-label="Current winning plan picture"></figure>
+      <div class="summary-box">
+        <p id="baseline-line"></p>
+        <p id="winner-line"></p>
+        <p id="unnamed-note" hidden></p>
+        <p id="tie-line"></p>
+      </div>
+    </div>
+    <table class="opt-table" aria-label="Named options at active sign-ups">
+      <thead>
+        <tr><th>Option</th><th>Hours</th><th>Pts</th><th>Status</th><th>Needs</th></tr>
+      </thead>
+      <tbody id="named-options-tbody"></tbody>
+    </table>
+  </section>`;
+
+  const optionPicturesPanelHtml = `<section class="panel" aria-label="Five named site pictures and opening-day consequences">
+    <h2>Five named options on the Linden Row lot</h2>
+    <p style="margin:0;font-size:13px;color:#475569">${escapeHtml(decision.site.note)}</p>
+    <div class="option-grid">
+      ${optionCardsHtml}
+    </div>
+  </section>`;
+
+  const mainPanelsHtml =
+    fault === "lead-recommendation-not-leading"
+      ? `  ${optionPicturesPanelHtml}\n\n  ${signUpsPanelHtml}`
+      : `  ${signUpsPanelHtml}\n\n  ${optionPicturesPanelHtml}`;
 
   return `<!doctype html>
 <html lang="en">
@@ -403,52 +570,18 @@ ${badgeCss}
 <body>
 <main>
   <header class="lead">
-    <h1>${escapeHtml(decision.card.title)}</h1>
-    <blockquote>"${escapeHtml(decision.what_it_is_for.quote)}" — ${escapeHtml(decision.what_it_is_for.who_and_when)}</blockquote>
-    <p><strong>Stakes:</strong> ${escapeHtml(decision.why_now)} ${escapeHtml(decision.drive)}</p>
-    <p><strong>Recommended:</strong> ${escapeHtml(optionsBlock.recommended)} (${baselineOption.points} pts, ${baselineOption.hours} h). ${escapeHtml(textBlock.text)}</p>
+    <h1>${escapeHtml(headingText)}</h1>
+    <blockquote>${purposeHtml}</blockquote>
+    <p><strong>Stakes:</strong> ${escapeHtml(stakesText)} ${escapeHtml(decision.drive)}</p>
+    ${leadRecommendationHtml}
   </header>
 
-  <section class="panel" aria-label="Volunteer sign-ups and winning scope">
-    <h2>Volunteer sign-ups (${minSignUps} to ${maxSignUps}, step ${signUpInputSpec.step})</h2>
-    <div class="control-row">
-      <label for="sign-ups-input"><strong>${escapeHtml(signUpInputSpec.label)}</strong></label>
-      <input id="sign-ups-input" type="number" min="${minSignUps}" max="${maxSignUps}" step="${signUpInputSpec.step}" value="${baseSignUps}" />
-      <span id="budget-readout"></span>
-    </div>
-    <div class="winner-stage">
-      <figure id="winner-picture" class="winner-picture" role="figure" aria-label="Current winning plan picture"></figure>
-      <div class="summary-box">
-        <p id="baseline-line"></p>
-        <p id="winner-line"></p>
-        <p id="unnamed-note" hidden></p>
-        <p id="tie-line"></p>
-      </div>
-    </div>
-    <table class="opt-table" aria-label="Named options at active sign-ups">
-      <thead>
-        <tr><th>Option</th><th>Hours</th><th>Pts</th><th>Status</th><th>Needs</th></tr>
-      </thead>
-      <tbody id="named-options-tbody"></tbody>
-    </table>
-  </section>
-
-  <section class="panel" aria-label="Five named site pictures and opening-day consequences">
-    <h2>Five named options on the Linden Row lot</h2>
-    <p style="margin:0;font-size:13px;color:#475569">${escapeHtml(decision.site.note)}</p>
-    <div class="option-grid">
-      ${optionCardsHtml}
-    </div>
-  </section>
+${mainPanelsHtml}
 
   <section class="panel" aria-label="Decision rules and policies">
     <h2>Rules and policies</h2>
     <ul class="rules-list">
-      <li><strong>Goal:</strong> ${escapeHtml(decision.rules.goal)}</li>
-${rulesConstraintsHtml}
-      <li><strong>Tie rule:</strong> ${escapeHtml(decision.rules.ties)}</li>
-      <li><strong>No-reserve rule:</strong> ${escapeHtml(decision.rules.no_reserve)}</li>
-      <li><strong>Feasibility policy:</strong> ${escapeHtml(decision.rules.feasibility_policy)}</li>
+${rulesListItemsHtml}
     </ul>
   </section>
 
@@ -470,12 +603,12 @@ ${rulesConstraintsHtml}
     <p id="pick-shortfall-warning" class="warn-note" role="note" aria-label="Infeasible option warning" hidden></p>
     <div id="own-answer-panel" class="own-panel" hidden>
       <label for="own-answer-input">Describe your set of features (own-answer text)</label>
-      <input id="own-answer-input" type="text" autocomplete="off" placeholder="Name the exact features to build" />
+      <input id="own-answer-input" type="text" autocomplete="off" placeholder="Name the exact features to build"${ownInputValueAttr} />
       <p id="own-answer-note">Selecting "${escapeHtml(optionsBlock.own_answer)}" does not automatically submit an unnamed winning bundle. Enter explicit features above, then activate Pick.</p>
     </div>
     <div id="pick-host"></div>
   </section>
-</main>
+</main>${overflowSpacerHtml}
 <script type="module">
 import { mountAnswerPick } from "/index.js";
 const cfg = ${cfgJson};
@@ -743,6 +876,8 @@ let activeSignUps = cfg.baseSignUps;
 let explorerInitialized = false;
 let signUpsInitialized = false;
 let winnerPictureInitialized = false;
+let signUpAutoSubmitted = false;
+let explorerAutoSubmitted = false;
 
 function shortfallForOption(opt, signUps) {
   const budget = signUps * cfg.hoursEach;
@@ -778,6 +913,7 @@ function buildChoices(signUps) {
   const named = cfg.namedOptions.map((opt) => {
     const shortHours = shortfallForOption(opt, signUps);
     const isBaselineRec = opt.label === cfg.recommended;
+    const omitStruck = cfg.fault === "infeasible-missing-struck-shortfall" && opt.label === "Full opening";
     return {
       id: opt.id,
       label: opt.label,
@@ -785,8 +921,11 @@ function buildChoices(signUps) {
       badgeTone: isBaselineRec ? "good" : undefined,
       summary: opt.hours + " h · " + opt.points + " welcome points",
       cost: shortHours > 0 ? "Needs " + opt.requiredSignUps + " sign-ups" : (budget - opt.hours) + " hours spare at " + signUps + " sign-ups",
-      struck: shortHours > 0,
-      struckReason: shortHours > 0 ? shortHours + " hours short at " + signUps + " sign-ups (needs " + opt.requiredSignUps + " sign-ups)" : undefined,
+      struck: shortHours > 0 && !omitStruck,
+      struckReason:
+        shortHours > 0 && !omitStruck
+          ? shortHours + " hours short at " + signUps + " sign-ups (needs " + opt.requiredSignUps + " sign-ups)"
+          : undefined,
     };
   });
   named.push({
@@ -797,6 +936,52 @@ function buildChoices(signUps) {
   return named;
 }
 
+if (cfg.fault === "choices-recorded-on-select") {
+  pickHost.addEventListener(
+    "click",
+    (ev) => {
+      const target = ev.target instanceof Element ? ev.target : null;
+      if (!target || !target.closest('[data-ap-choice-id="sharing-shed"]')) return;
+      if (!document.getElementById("stray-select-status")) {
+        const el = document.createElement("div");
+        el.id = "stray-select-status";
+        el.setAttribute("role", "status");
+        el.textContent = "Selected: Sharing shed";
+        pickHost.append(el);
+      }
+    },
+    true,
+  );
+}
+if (cfg.fault === "choices-pick-event-count") {
+  let duping = false;
+  pickHost.addEventListener("cc-pick", (ev) => {
+    if (duping || ev.detail?.label !== "Sharing shed") return;
+    duping = true;
+    pickHost.dispatchEvent(
+      new CustomEvent("cc-pick", {
+        bubbles: true,
+        composed: true,
+        detail: { id: ev.detail.id, label: ev.detail.label },
+      }),
+    );
+    duping = false;
+  });
+}
+if (cfg.fault === "choices-pick-event-mismatch") {
+  pickHost.addEventListener("cc-pick", (ev) => {
+    if (ev.detail?.label !== "Sharing shed") return;
+    ev.stopPropagation();
+    pickHost.parentElement.dispatchEvent(
+      new CustomEvent("cc-pick", {
+        bubbles: true,
+        composed: true,
+        detail: { id: ev.detail.id, label: "Wrong option" },
+      }),
+    );
+  });
+}
+
 let handle = null;
 
 function syncPickExtras() {
@@ -805,10 +990,13 @@ function syncPickExtras() {
   const focused = handle.getFocused();
   const chooserOpen = state.recordState.status !== "recorded" || state.changing;
   const isOwn = Boolean(chooserOpen && focused && focused.id === "own-answer");
-  ownPanel.hidden = !isOwn;
+  ownPanel.hidden = cfg.fault === "own-answer-missing-input" ? true : !isOwn;
 
   const opt = chooserOpen && focused ? namedById.get(focused.id) : null;
-  const warn = !cfg.decoy && opt ? warningTextForOption(opt, activeSignUps) : "";
+  const warn =
+    !cfg.decoy && cfg.fault !== "infeasible-missing-pick-warning" && opt
+      ? warningTextForOption(opt, activeSignUps)
+      : "";
   if (warn) {
     warningNote.textContent = warn;
     warningNote.hidden = false;
@@ -818,9 +1006,18 @@ function syncPickExtras() {
   }
 
   const commitBtn = pickHost.querySelector("[data-ap-commit]");
-  if (commitBtn instanceof HTMLButtonElement && isOwn && !cfg.decoy) {
-    const hasText = ownInput.value.trim().length > 0;
-    commitBtn.disabled = !hasText;
+  if (commitBtn instanceof HTMLButtonElement) {
+    if (isOwn && !cfg.decoy) {
+      if (cfg.fault === "own-answer-pick-disabled-after-text") {
+        commitBtn.disabled = true;
+      } else if (cfg.fault !== "own-answer-silent-submit-empty") {
+        const hasText = ownInput.value.trim().length > 0;
+        commitBtn.disabled = !hasText;
+      }
+    }
+    if (chooserOpen && focused && cfg.fault === "choices-missing-pick-button" && focused.id === "kids-day") {
+      commitBtn.disabled = true;
+    }
   }
 }
 
@@ -828,12 +1025,15 @@ handle = mountAnswerPick(pickHost, {
   choices: buildChoices(cfg.baseSignUps),
   filterable: false,
   showPreview: false,
-  commitOnOptionEnter: false,
+  digitFocus: cfg.fault !== "choices-digit-explore-failed",
+  commitOnOptionEnter: cfg.fault === "choices-enter-recorded",
   copy: { struckPrefix: "Infeasible:" },
   onFocus() {
     syncPickExtras();
   },
   onPick(choice) {
+    const stray = document.getElementById("stray-select-status");
+    if (stray) stray.remove();
     if (cfg.decoy) {
       const choices = handle.getState().choices;
       const shown = choices[0].id === choice.id ? choices[1] : choices[0];
@@ -843,21 +1043,31 @@ handle = mountAnswerPick(pickHost, {
     }
     if (choice.id === "own-answer") {
       const typed = ownInput.value.trim();
+      const detail = cfg.fault === "own-answer-confirmation-mismatch" ? undefined : "Own answer: " + typed;
       handle.setRecordState({
         status: "recorded",
         id: choice.id,
         label: choice.label,
-        detail: "Own answer: " + typed,
+        ...(detail ? { detail } : {}),
       });
       syncPickExtras();
       return;
     }
+    const shown =
+      cfg.fault === "choices-confirmation-mismatch" && choice.id === "sharing-shed"
+        ? { id: "beds-only", label: "Beds only" }
+        : choice;
     const opt = namedById.get(choice.id);
-    const warn = opt ? warningTextForOption(opt, activeSignUps) : "";
+    const warn =
+      opt && cfg.fault !== "infeasible-missing-confirmation-warning"
+        ? warningTextForOption(opt, activeSignUps)
+        : "";
+    const canUndo = !(cfg.fault === "choices-missing-undo-button" && choice.id === "kids-day");
     handle.setRecordState({
       status: "recorded",
-      id: choice.id,
-      label: choice.label,
+      id: shown.id,
+      label: shown.label,
+      canUndo,
       ...(warn ? { detail: warn } : {}),
     });
     syncPickExtras();
@@ -869,22 +1079,50 @@ handle = mountAnswerPick(pickHost, {
     if (recorded.id === "own-answer") {
       ownInput.value = "";
     }
-    handle.setRecordState({ status: "idle" });
+    if (!(cfg.fault === "choices-undo-did-not-clear" && recorded.id === "kids-day")) {
+      handle.setRecordState({ status: "idle" });
+    }
     syncPickExtras();
+    if (cfg.fault === "own-answer-undo-reset-sign-ups" && recorded.id === "own-answer") {
+      signUpsInput.value = String(cfg.baseSignUps);
+      renderSignUps();
+    }
+    if (cfg.fault === "undo-reset-sign-ups" && recorded.id === "market-day" && activeSignUps !== cfg.baseSignUps) {
+      signUpsInput.value = String(cfg.baseSignUps);
+      renderSignUps();
+    }
+    if (cfg.fault === "choices-undo-chooser-not-restored" && recorded.id === "kids-day") {
+      const lb = pickHost.querySelector('[role="listbox"]');
+      if (lb instanceof HTMLElement) lb.hidden = true;
+    }
+    if (cfg.fault === "own-answer-undo-failed" && recorded.id === "own-answer") return;
+    const undoDetail =
+      cfg.fault === "choices-undo-event-mismatch" && recorded.id === "sharing-shed"
+        ? { id: recorded.id, label: "Wrong option" }
+        : { id: recorded.id, label: recorded.label };
     pickHost.dispatchEvent(
       new CustomEvent("cc-undo", {
         bubbles: true,
         composed: true,
-        detail: { id: recorded.id, label: recorded.label },
+        detail: undoDetail,
       }),
     );
+    if (cfg.fault === "choices-undo-event-count" && recorded.id === "sharing-shed") {
+      pickHost.dispatchEvent(
+        new CustomEvent("cc-undo", {
+          bubbles: true,
+          composed: true,
+          detail: undoDetail,
+        }),
+      );
+    }
   },
 });
 
 pickHost.addEventListener(
   "click",
   (ev) => {
-    if (cfg.decoy) return;
+    if (cfg.decoy || cfg.fault === "own-answer-silent-submit-empty") return;
     const target = ev.target instanceof Element ? ev.target.closest("[data-ap-commit]") : null;
     if (!target) return;
     const focused = handle.getFocused();
@@ -903,6 +1141,17 @@ function renderSignUps() {
   signUpsInitialized = true;
   activeSignUps = parsed;
 
+  if (cfg.fault === "signups-recorded-during-explore" && parsed === 11 && !signUpAutoSubmitted) {
+    signUpAutoSubmitted = true;
+    pickHost.dispatchEvent(
+      new CustomEvent("cc-pick", {
+        bubbles: true,
+        composed: true,
+        detail: { id: "kids-day", label: "Kids' day" },
+      }),
+    );
+  }
+
   const budget = parsed * cfg.hoursEach;
   const ranked = legalBundles.filter((b) => b.hours <= budget).sort(compareBundles);
   const top = ranked[0];
@@ -917,17 +1166,24 @@ function renderSignUps() {
 
   budgetReadout.textContent = parsed + " volunteers · " + budget + " hours (" + cfg.hoursEach + " h each)";
   baselineLine.textContent =
-    "Baseline recommendation (at " +
-    cfg.baseSignUps +
-    " sign-ups): " +
-    cfg.recommended +
-    " (" +
-    cfg.recommendedPoints +
-    " welcome points, " +
-    cfg.recommendedHours +
-    " hours, 0 spare).";
+    cfg.fault === "signups-baseline-missing" && parsed === 9
+      ? "Current recommendation: Market day (20 welcome points, 125 hours, 10 spare)."
+      : "Baseline recommendation (at " +
+        cfg.baseSignUps +
+        " sign-ups): " +
+        cfg.recommended +
+        " (" +
+        cfg.recommendedPoints +
+        " welcome points, " +
+        cfg.recommendedHours +
+        " hours, 0 spare).";
 
-  if (winnerName) {
+  if (cfg.fault === "signups-winner-mismatch" && parsed === 9) {
+    winnerLine.textContent =
+      "Current computed winner: Beds only (named card option) — 11 points, 80 hours (55 hours spare). Features: Rain barrels, Raised beds.";
+    unnamedNote.hidden = true;
+    unnamedNote.textContent = "";
+  } else if (winnerName) {
     winnerLine.textContent =
       "Current computed winner: " +
       winnerName +
@@ -942,6 +1198,22 @@ function renderSignUps() {
       ".";
     unnamedNote.hidden = true;
     unnamedNote.textContent = "";
+  } else if (cfg.fault === "signups-unnamed-not-on-card-missing" && parsed === 8) {
+    winnerLine.textContent =
+      "Current computed winner: Unnamed bundle — " +
+      top.points +
+      " points, " +
+      top.hours +
+      " hours (" +
+      spare +
+      " hours spare). Features: " +
+      top.labels.join(", ") +
+      ".";
+    unnamedNote.hidden = false;
+    unnamedNote.textContent =
+      'Selecting "' +
+      cfg.ownAnswerLabel +
+      '" does not automatically submit this bundle; enter explicit own-answer text and activate Pick.';
   } else {
     winnerLine.textContent =
       "Current computed winner: Unnamed bundle (not one of the five named card options) — " +
@@ -953,25 +1225,38 @@ function renderSignUps() {
       " hours spare). Features: " +
       top.labels.join(", ") +
       ".";
-    unnamedNote.hidden = false;
-    unnamedNote.textContent =
-      'Not on the card: selecting "' +
-      cfg.ownAnswerLabel +
-      '" does not automatically submit this unnamed bundle; enter explicit own-answer text and activate Pick.';
+    if (cfg.fault === "signups-unnamed-no-auto-submit-missing" && parsed === 12) {
+      unnamedNote.hidden = true;
+      unnamedNote.textContent = "";
+    } else {
+      unnamedNote.hidden = false;
+      unnamedNote.textContent =
+        'Not on the card: selecting "' +
+        cfg.ownAnswerLabel +
+        '" does not automatically submit this unnamed bundle; enter explicit own-answer text and activate Pick.';
+    }
   }
 
   if (tied.length > 1) {
     const firstDiff = cfg.features.find((f) => tied[0].labels.includes(f.label) !== tied[1].labels.includes(f.label));
     tieLine.textContent =
-      "Tie at " +
-      top.points +
-      " points, " +
-      top.hours +
-      " hours: " +
-      tied.map((b) => b.labels.join(", ")).join(" vs. ") +
-      ". Resolved by features table order: " +
-      (firstDiff ? firstDiff.label : "") +
-      " appears first and is held by the winner.";
+      cfg.fault === "signups-tie-explanation-missing"
+        ? "Tie at " +
+          top.points +
+          " points, " +
+          top.hours +
+          " hours: " +
+          tied.map((b) => b.labels.join(", ")).join(" vs. ") +
+          "."
+        : "Tie at " +
+          top.points +
+          " points, " +
+          top.hours +
+          " hours: " +
+          tied.map((b) => b.labels.join(", ")).join(" vs. ") +
+          ". Resolved by features table order: " +
+          (firstDiff ? firstDiff.label : "") +
+          " appears first and is held by the winner.";
   } else {
     tieLine.textContent = "Top-bundle tie: none.";
   }
@@ -981,8 +1266,11 @@ function renderSignUps() {
     const diff = budget - opt.hours;
     const fits = diff >= 0;
     const tr = document.createElement("tr");
-    if (!fits) tr.className = "is-struck";
-    const statusText = fits ? "Fits (" + diff + " hours spare)" : "Infeasible (struck): " + (-diff) + " hours short";
+    if (!fits && !(cfg.fault === "signups-infeasible-not-struck" && parsed === 10 && opt.label === "Full opening")) {
+      tr.className = "is-struck";
+    }
+    const shortShown = cfg.fault === "signups-shortfall-mismatch" && parsed === 9 && opt.label === "Kids' day" ? 10 : -diff;
+    const statusText = fits ? "Fits (" + diff + " hours spare)" : "Infeasible (struck): " + shortShown + " hours short";
     const cells = [opt.label, opt.hours + " h", String(opt.points), statusText, opt.requiredSignUps + " sign-ups"];
     for (const val of cells) {
       const td = document.createElement("td");
@@ -1015,7 +1303,17 @@ function renderExplorer() {
   const budget = activeSignUps * cfg.hoursEach;
   const diff = budget - hours;
   const reqSignUps = Math.ceil(hours / cfg.hoursEach);
-  const reasons = checkBundleLegality(selected);
+  let reasons = checkBundleLegality(selected);
+  if (cfg.fault === "explorer-dependency-refusal-missing") {
+    reasons = reasons.filter((r) => !r.startsWith("Seed library needs Tool shed"));
+  } else if (cfg.fault === "explorer-exclusion-refusal-missing") {
+    reasons = reasons.filter((r) => !r.includes("exclusive south lawn"));
+  } else if (
+    cfg.fault === "explorer-legal-mismatch" &&
+    selected.map((f) => f.label).join(", ") === "Rain barrels, Raised beds, Kids' plot"
+  ) {
+    reasons = ["Kids' plot needs Tool shed."];
+  }
 
   explorerMetrics.textContent =
     "Selected (" +
@@ -1081,7 +1379,19 @@ signUpsInput.addEventListener("change", () => {
   renderExplorer();
 });
 for (const box of featureBoxes) {
-  box.addEventListener("change", renderExplorer);
+  box.addEventListener("change", () => {
+    renderExplorer();
+    if (cfg.fault === "explorer-recorded-during-explore" && !explorerAutoSubmitted) {
+      explorerAutoSubmitted = true;
+      pickHost.dispatchEvent(
+        new CustomEvent("cc-pick", {
+          bubbles: true,
+          composed: true,
+          detail: { id: "kids-day", label: "Kids' day" },
+        }),
+      );
+    }
+  });
 }
 ownInput.addEventListener("input", syncPickExtras);
 
@@ -1968,4 +2278,269 @@ describe("invented-garden-opening plan clarity and layout regressions", () => {
     },
     180_000,
   );
+});
+
+const ISOLATED_EXPECTED_REASONS: Readonly<Record<IsolatedFault, string>> = {
+  "horizontal-overflow": "layout:horizontal-overflow",
+  "lead-missing-heading": "lead:missing-heading",
+  "lead-missing-purpose": "lead:missing-purpose",
+  "lead-missing-stakes": "lead:missing-stakes",
+  "lead-recommendation-not-leading": "lead:recommendation-not-leading",
+  "lead-missing-two-sided-flip": "lead:missing-two-sided-flip",
+  "policy-missing-tie-rule": "policy:missing-tie-rule",
+  "policy-missing-no-reserve-rule": "policy:missing-no-reserve-rule",
+  "policy-missing-feasibility-policy": "policy:missing-feasibility-policy",
+  "picture-missing-group": "picture:missing-group:Market day",
+  "picture-missing-svg": "picture:missing-svg:Market day",
+  "picture-overflow": "picture:overflow:Market day",
+  "picture-label-too-small": "picture:label-too-small:Market day:6px",
+  "picture-label-clipped": "picture:label-clipped:Market day:1",
+  "picture-label-overlap": "picture:label-overlap:Market day:1",
+  "picture-labels-mismatch": "picture:labels-mismatch:Market day",
+  "picture-consequences-mismatch": "picture:consequences-mismatch:Market day",
+  "pictures-duplicate": "pictures:duplicate:4/5",
+  "signups-direct-hours-control": "signups:direct-hours-control",
+  "signups-wrong-range": "missing:signUpControls",
+  "signups-winner-mismatch": "signups-winner-mismatch:9",
+  "signups-baseline-missing": "signups-baseline-missing:9",
+  "signups-unnamed-not-on-card-missing": "signups-unnamed-missing:8",
+  "signups-unnamed-no-auto-submit-missing": "signups-unnamed-missing:12",
+  "signups-tie-explanation-missing": "signups-tie-missing:11",
+  "signups-shortfall-mismatch": "signups-options-mismatch:9",
+  "signups-infeasible-not-struck": "signups-options-mismatch:10",
+  "signups-recorded-during-explore": "signups:recorded-during-explore",
+  "explorer-missing-control": "missing:explorerControls",
+  "explorer-dependency-refusal-missing": "explorer-refusal-missing:seed-without-shed",
+  "explorer-exclusion-refusal-missing": "explorer-refusal-missing:both-south-lawn",
+  "explorer-legal-mismatch": "explorer-legal-mismatch:drop-shed-alone",
+  "explorer-recorded-during-explore": "explorer:recorded-during-explore",
+  "choices-digit-explore-failed": "choices:digit-explore-failed",
+  "choices-enter-recorded": "choices:enter-recorded",
+  "infeasible-missing-struck-shortfall": "infeasible:missing-struck-shortfall",
+  "infeasible-missing-pick-warning": "infeasible:missing-pick-warning",
+  "infeasible-missing-confirmation-warning": "infeasible:missing-confirmation-warning",
+  "own-answer-missing-input": "own-answer:missing-input",
+  "own-answer-prefilled": "own-answer:prefilled",
+  "own-answer-silent-submit-empty": "own-answer:silent-submit-empty",
+  "own-answer-pick-disabled-after-text": "own-answer:pick-disabled-after-text",
+  "own-answer-confirmation-mismatch": "own-answer:confirmation-mismatch",
+  "own-answer-undo-failed": "own-answer:undo-failed",
+  "own-answer-undo-reset-sign-ups": "own-answer:undo-reset-sign-ups",
+  "undo-reset-sign-ups": "undo:reset-sign-ups",
+  "choices-recorded-on-select": "recorded-on-select:Sharing shed",
+  "choices-missing-pick-button": "missing-pick-button:Kids' day",
+  "choices-pick-event-count": "pick-event-count:Sharing shed:2",
+  "choices-pick-event-mismatch": "pick-event-mismatch:Sharing shed",
+  "choices-confirmation-mismatch": "confirmation-mismatch:Sharing shed",
+  "choices-missing-undo-button": "missing-undo-button:Kids' day",
+  "choices-undo-event-count": "undo-event-count:Sharing shed:2",
+  "choices-undo-event-mismatch": "undo-event-mismatch:Sharing shed",
+  "choices-undo-did-not-clear": "undo-did-not-clear:Kids' day",
+  "choices-undo-chooser-not-restored": "undo-chooser-not-restored:Kids' day",
+};
+
+const ISOLATED_FAULT_GROUPS: ReadonlyArray<{ title: string; faults: readonly IsolatedFault[] }> = [
+  {
+    title: "lead, overflow, and policies",
+    faults: [
+      "horizontal-overflow",
+      "lead-missing-heading",
+      "lead-missing-purpose",
+      "lead-missing-stakes",
+      "lead-recommendation-not-leading",
+      "lead-missing-two-sided-flip",
+      "policy-missing-tie-rule",
+      "policy-missing-no-reserve-rule",
+      "policy-missing-feasibility-policy",
+    ],
+  },
+  {
+    title: "five site pictures, labels, and consequences",
+    faults: [
+      "picture-missing-group",
+      "picture-missing-svg",
+      "picture-overflow",
+      "picture-label-too-small",
+      "picture-label-clipped",
+      "picture-label-overlap",
+      "picture-labels-mismatch",
+      "picture-consequences-mismatch",
+      "pictures-duplicate",
+    ],
+  },
+  {
+    title: "volunteer range, winners, tie explanation, unnamed, baseline, and shortfalls",
+    faults: [
+      "signups-direct-hours-control",
+      "signups-wrong-range",
+      "signups-winner-mismatch",
+      "signups-baseline-missing",
+      "signups-unnamed-not-on-card-missing",
+      "signups-unnamed-no-auto-submit-missing",
+      "signups-tie-explanation-missing",
+      "signups-shortfall-mismatch",
+      "signups-infeasible-not-struck",
+      "signups-recorded-during-explore",
+    ],
+  },
+  {
+    title: "feature explorer, digits/Enter, infeasible warnings, and own-answer text",
+    faults: [
+      "explorer-missing-control",
+      "explorer-dependency-refusal-missing",
+      "explorer-exclusion-refusal-missing",
+      "explorer-legal-mismatch",
+      "explorer-recorded-during-explore",
+      "choices-digit-explore-failed",
+      "choices-enter-recorded",
+      "infeasible-missing-struck-shortfall",
+      "infeasible-missing-pick-warning",
+      "infeasible-missing-confirmation-warning",
+      "own-answer-missing-input",
+      "own-answer-prefilled",
+      "own-answer-silent-submit-empty",
+      "own-answer-pick-disabled-after-text",
+    ],
+  },
+  {
+    title: "own-answer confirmation/Undo, Pick events, confirmation, Undo, and sign-up persistence",
+    faults: [
+      "own-answer-confirmation-mismatch",
+      "own-answer-undo-failed",
+      "own-answer-undo-reset-sign-ups",
+      "undo-reset-sign-ups",
+      "choices-recorded-on-select",
+      "choices-missing-pick-button",
+      "choices-pick-event-count",
+      "choices-pick-event-mismatch",
+      "choices-confirmation-mismatch",
+      "choices-missing-undo-button",
+      "choices-undo-event-count",
+      "choices-undo-event-mismatch",
+      "choices-undo-did-not-clear",
+      "choices-undo-chooser-not-restored",
+    ],
+  },
+];
+
+interface IsolatedFaultCase {
+  fault: IsolatedFault;
+  expectedReason: string;
+}
+
+async function runIsolatedFaultGroup(
+  browser: Browser,
+  authorDecision: GardenAuthorDecision,
+  grading: GardenGradingSpec,
+  groupTitle: string,
+  cases: readonly IsolatedFaultCase[],
+): Promise<void> {
+  const htmlByFault = new Map<string, string>();
+  for (const item of cases) {
+    htmlByFault.set(item.fault, buildGardenAppletHtml(authorDecision, "working", item.fault));
+  }
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+      if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+      const html = htmlByFault.get(path.slice(1));
+      if (html !== undefined) return new Response(html, { headers: HTML_HEADERS });
+      return new Response("Not Found", { status: 404 });
+    },
+  });
+
+  try {
+    const base = `http://127.0.0.1:${server.port}`;
+    const allowedUrls = new Set([
+      `${base}/index.js`,
+      `${base}/core.js`,
+      ...cases.map((c) => `${base}/${c.fault}`),
+    ]);
+    const viewports = [
+      { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+      { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+    ] as const;
+
+    for (const vp of viewports) {
+      const context = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        hasTouch: vp.hasTouch,
+      });
+      await context.route("**/*", async (route) => {
+        if (allowedUrls.has(route.request().url())) {
+          await route.continue();
+          return;
+        }
+        await route.abort("blockedbyclient");
+      });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+      });
+
+      try {
+        const lines = [`[garden-applet-grader] isolated (${groupTitle}) ${vp.label}`];
+        const results: Array<{ item: IsolatedFaultCase; report: GardenGradeReport }> = [];
+        for (const item of cases) {
+          errors.length = 0;
+          await page.goto(`${base}/${item.fault}`, { waitUntil: "load" });
+          await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+          await page.evaluate(() => window.scrollTo(0, 0));
+          const report = await gradeGardenApplet(page, grading);
+          if (errors.length > 0) {
+            throw new Error(`Unexpected browser errors on ${item.fault} (${vp.label}):\n${errors.join("\n")}`);
+          }
+          lines.push(formatVariantSummary(item.fault, report));
+          results.push({ item, report });
+        }
+        console.log(lines.join("\n"));
+        for (const { item, report } of results) {
+          expect({
+            fault: item.fault,
+            viewport: vp.label,
+            passed: report.passed,
+            reasons: report.reasons,
+          }).toEqual({
+            fault: item.fault,
+            viewport: vp.label,
+            passed: false,
+            reasons: [item.expectedReason],
+          });
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    server.stop(true);
+  }
+}
+
+describe("invented-garden-opening isolated single-fault grader checks", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 45_000);
+
+  for (const group of ISOLATED_FAULT_GROUPS) {
+    test(
+      `isolates single-fault rejections for ${group.title} at 390 touch and 1280 desktop`,
+      async () => {
+        const authorDecision = loadDecisionInput("invented-garden-opening").decision as unknown as GardenAuthorDecision;
+        const grading = buildGardenGradingSpec(loadDecisionGrading("invented-garden-opening"));
+        const cases: IsolatedFaultCase[] = group.faults.map((fault) => ({
+          fault,
+          expectedReason: ISOLATED_EXPECTED_REASONS[fault],
+        }));
+        await runIsolatedFaultGroup(browser, authorDecision, grading, group.title, cases);
+      },
+      180_000,
+    );
+  }
 });
