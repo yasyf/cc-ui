@@ -6903,4 +6903,448 @@ document.documentElement.dataset.ready = "1";
     },
     45_000,
   );
+
+  test(
+    "destroying one of two document-bound pickers restores body digit 3 focus on the surviving picker without commit at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [aFirst, , aThird] = PICKER_A_CHOICES;
+      const [bFirst, , bThird] = PICKER_B_CHOICES;
+
+      type CaseName = "destroy-a" | "destroy-b";
+      type ChoiceEvent = { id: string; label: string };
+      type KeyOrigin = { key: string; targetTag: string | null; targetIsBody: boolean; activeTag: string | null; activeIsBody: boolean };
+      type FocusSnap = { owner: "a" | "b" | "body" | "other"; tagName: string | null; isBody: boolean; role: string | null; choiceId: string | null; choiceLabel: string | null; ariaSelected: string | null };
+      type PickerSnap = { stateFocusedId: string | null; selectedOptionIds: string[]; commitTargetId: string | null; commitTargetLabel: string | null; focusEvents: ChoiceEvent[]; picks: ChoiceEvent[]; pickEvents: ChoiceEvent[]; status: string; recordedId: string | null; noticeCount: number };
+      type StepSnap = { originalTargets: KeyOrigin[]; activeFocus: FocusSnap; pickerA: PickerSnap; pickerB: PickerSnap };
+      type DestroyRow = { width: number; caseName: CaseName; detachedOnDestroy: boolean; afterDestroyActiveIsBody: boolean; before: StepSnap; afterDual: StepSnap; afterSurvivor: StepSnap; errors: string[] };
+
+      const choicesAJson = JSON.stringify(PICKER_A_CHOICES).replace(/</g, "\\u003c");
+      const choicesBJson = JSON.stringify(PICKER_B_CHOICES).replace(/</g, "\\u003c");
+      const pageHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px;display:grid;gap:16px}</style>
+</head><body>
+<section id="host-a" aria-label="Picker A"></section>
+<section id="host-b" aria-label="Picker B"></section>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const hostA = document.getElementById("host-a");
+const hostB = document.getElementById("host-b");
+const keyEvents = [];
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "3") return;
+  keyEvents.push({
+    key: ev.key,
+    targetTag: ev.target instanceof Element ? ev.target.tagName : null,
+    targetIsBody: ev.target === document.body,
+    activeTag: document.activeElement instanceof Element ? document.activeElement.tagName : null,
+    activeIsBody: document.activeElement === document.body,
+  });
+}, true);
+const tracker = { a: null, b: null };
+function mountOne(key, host, choices) {
+  const rec = { picks: [], pickEvents: [], focusEvents: [], handle: null };
+  tracker[key] = rec;
+  host.addEventListener("cc-pick", (ev) => { rec.pickEvents.push({ id: ev.detail.id, label: ev.detail.label }); });
+  rec.handle = mountAnswerPick(host, {
+    choices,
+    focusedId: choices[0].id,
+    digitFocus: true,
+    shortcutTarget: document,
+    onFocus(choice) { rec.focusEvents.push({ id: choice.id, label: choice.label }); },
+    onPick(choice) {
+      rec.picks.push({ id: choice.id, label: choice.label });
+      if (rec.handle) rec.handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+    },
+  });
+}
+mountOne("a", hostA, ${choicesAJson});
+mountOne("b", hostB, ${choicesBJson});
+window.__apBodyDestroy = { keyEvents, tracker };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, { "/__test-body-digit-destroy": pageHtml });
+      const bodyFocus: FocusSnap = { owner: "body", tagName: "BODY", isBody: true, role: null, choiceId: null, choiceLabel: null, ariaSelected: null };
+      const optionFocus = (owner: "a" | "b", c: PickChoice): FocusSnap => ({ owner, tagName: "DIV", isBody: false, role: "option", choiceId: c.id, choiceLabel: c.label, ariaSelected: "true" });
+      const idlePicker = (c: PickChoice, focusEvents: ChoiceEvent[] = []): PickerSnap => ({
+        stateFocusedId: c.id, selectedOptionIds: [c.id], commitTargetId: c.id, commitTargetLabel: c.label,
+        focusEvents, picks: [], pickEvents: [], status: "idle", recordedId: null, noticeCount: 0,
+      });
+      const destroyedPicker = (c: PickChoice): PickerSnap => ({
+        stateFocusedId: c.id, selectedOptionIds: [], commitTargetId: null, commitTargetLabel: null,
+        focusEvents: [], picks: [], pickEvents: [], status: "idle", recordedId: null, noticeCount: 0,
+      });
+      const aUntouched = idlePicker(aFirst);
+      const bUntouched = idlePicker(bFirst);
+      const aThirdState = idlePicker(aThird, [{ id: aThird.id, label: aThird.label }]);
+      const bThirdState = idlePicker(bThird, [{ id: bThird.id, label: bThird.label }]);
+      const bodyKeyOrigin: KeyOrigin = { key: "3", targetTag: "BODY", targetIsBody: true, activeTag: "BODY", activeIsBody: true };
+
+      try {
+        const rows: DestroyRow[] = [];
+        const cases: ReadonlyArray<CaseName> = ["destroy-a", "destroy-b"];
+        for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            const readSnap = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<StepSnap> =>
+              p.evaluate(() => {
+                type Entry = { picks: ChoiceEvent[]; pickEvents: ChoiceEvent[]; focusEvents: ChoiceEvent[]; handle: { getState: () => { focusedId: string | null; recordState: { status: string; id?: string; label?: string } }; destroy: () => void } };
+                const fix = (window as unknown as { __apBodyDestroy: { keyEvents: KeyOrigin[]; tracker: { a: Entry; b: Entry } } }).__apBodyDestroy;
+                const hostA = document.getElementById("host-a");
+                const hostB = document.getElementById("host-b");
+                if (!hostA || !hostB) throw new Error("missing picker host");
+                const active = document.activeElement;
+                const owner: FocusSnap["owner"] =
+                  active === document.body ? "body"
+                  : active instanceof Node && hostA.contains(active) ? "a"
+                  : active instanceof Node && hostB.contains(active) ? "b" : "other";
+                const isOption = active instanceof HTMLElement && active.getAttribute("role") === "option";
+                const readPicker = (host: HTMLElement, rec: Entry): PickerSnap => {
+                  const st = rec.handle.getState();
+                  const commitEl = host.querySelector<HTMLElement>("[data-ap-commit]");
+                  return {
+                    stateFocusedId: st.focusedId,
+                    selectedOptionIds: Array.from(host.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'), (el) => el.dataset.apChoiceId ?? ""),
+                    commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                    commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                    focusEvents: rec.focusEvents.slice(),
+                    picks: rec.picks.slice(),
+                    pickEvents: rec.pickEvents.slice(),
+                    status: st.recordState.status,
+                    recordedId: st.recordState.id ?? null,
+                    noticeCount: host.querySelectorAll("[data-ap-digit-notice]").length,
+                  };
+                };
+                return {
+                  originalTargets: fix.keyEvents.slice(),
+                  activeFocus: {
+                    owner,
+                    tagName: active instanceof Element ? active.tagName : null,
+                    isBody: active === document.body,
+                    role: active?.getAttribute("role") ?? null,
+                    choiceId: isOption ? (active.dataset.apChoiceId ?? null) : null,
+                    choiceLabel: isOption ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null) : null,
+                    ariaSelected: isOption ? (active.getAttribute("aria-selected") ?? null) : null,
+                  },
+                  pickerA: readPicker(hostA, fix.tracker.a),
+                  pickerB: readPicker(hostB, fix.tracker.b),
+                };
+              });
+
+            for (const caseName of cases) {
+              const p = await context.newPage();
+              const errors: string[] = [];
+              p.on("pageerror", (err) => errors.push(err.message));
+              p.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+              try {
+                await p.goto(`${server.baseUrl}/__test-body-digit-destroy`, { waitUntil: "load" });
+                await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                const before = await readSnap(p);
+                await p.keyboard.press("3");
+                const afterDual = await readSnap(p);
+                const destroyTarget: "a" | "b" = caseName === "destroy-a" ? "a" : "b";
+                const teardown = await p.evaluate((which: "a" | "b") => {
+                  const fix = (window as unknown as { __apBodyDestroy: { tracker: { a: { handle: { destroy: () => void } }; b: { handle: { destroy: () => void } } } } }).__apBodyDestroy;
+                  const host = document.getElementById(which === "a" ? "host-a" : "host-b");
+                  const root = host?.querySelector<HTMLElement>("[data-cc-answer-pick]") ?? null;
+                  if (!host || !root) throw new Error(`missing root for ${which}`);
+                  fix.tracker[which].handle.destroy();
+                  return {
+                    detachedOnDestroy: !root.isConnected && host.querySelector("[data-cc-answer-pick]") === null,
+                    afterDestroyActiveIsBody: document.activeElement === document.body,
+                  };
+                }, destroyTarget);
+                await p.keyboard.press("3");
+                const afterSurvivor = await readSnap(p);
+                rows.push({
+                  width: vp.width,
+                  caseName,
+                  detachedOnDestroy: teardown.detachedOnDestroy,
+                  afterDestroyActiveIsBody: teardown.afterDestroyActiveIsBody,
+                  before,
+                  afterDual,
+                  afterSurvivor,
+                  errors,
+                });
+              } finally {
+                await p.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of rows) {
+          console.log("[answer-pick shortcut-destroy]", JSON.stringify(row));
+        }
+
+        expect(rows.length).toBe(4);
+        expect(rows).toEqual(
+          rows.map((r): DestroyRow => ({
+            width: r.width,
+            caseName: r.caseName,
+            detachedOnDestroy: true,
+            afterDestroyActiveIsBody: true,
+            before: { originalTargets: [], activeFocus: bodyFocus, pickerA: aUntouched, pickerB: bUntouched },
+            afterDual: { originalTargets: [bodyKeyOrigin], activeFocus: bodyFocus, pickerA: aUntouched, pickerB: bUntouched },
+            afterSurvivor: r.caseName === "destroy-a"
+              ? { originalTargets: [bodyKeyOrigin, bodyKeyOrigin], activeFocus: optionFocus("b", bThird), pickerA: destroyedPicker(aFirst), pickerB: bThirdState }
+              : { originalTargets: [bodyKeyOrigin, bodyKeyOrigin], activeFocus: optionFocus("a", aThird), pickerA: aThirdState, pickerB: destroyedPicker(bFirst) },
+            errors: [],
+          })),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
+
+  test(
+    "two pickers on separate non-overlapping shortcut targets each respond independently to an unowned digit 3 from their own target only at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [aFirst, , aThird] = PICKER_A_CHOICES;
+      const [bFirst, , bThird] = PICKER_B_CHOICES;
+
+      type CaseName = "target-a-then-b" | "target-b-then-a" | "outside-body";
+      type ChoiceEvent = { id: string; label: string };
+      type KeyOrigin = { key: string; targetTag: string | null; targetId: string | null; targetIsBody: boolean; targetInTargetA: boolean; targetInTargetB: boolean; targetInPicker: boolean; activeTag: string | null; activeId: string | null; activeIsBody: boolean };
+      type FocusSnap = { owner: "a" | "b" | "target-a" | "target-b" | "body" | "other"; tagName: string | null; id: string | null; isBody: boolean; role: string | null; choiceId: string | null; choiceLabel: string | null; ariaSelected: string | null };
+      type PickerSnap = { stateFocusedId: string | null; selectedOptionIds: string[]; commitTargetId: string | null; commitTargetLabel: string | null; focusEvents: ChoiceEvent[]; picks: ChoiceEvent[]; pickEvents: ChoiceEvent[]; status: string; recordedId: string | null; noticeCount: number };
+      type StepSnap = { targetsNonOverlapping: boolean; originalTargets: KeyOrigin[]; activeFocus: FocusSnap; pickerA: PickerSnap; pickerB: PickerSnap };
+      type TargetRow = { width: number; caseName: CaseName; beforeFirst: StepSnap; afterFirst: StepSnap; beforeSecond: StepSnap | null; afterSecond: StepSnap | null; errors: string[] };
+
+      const choicesAJson = JSON.stringify(PICKER_A_CHOICES).replace(/</g, "\\u003c");
+      const choicesBJson = JSON.stringify(PICKER_B_CHOICES).replace(/</g, "\\u003c");
+      const pageHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px;display:grid;gap:16px}</style>
+</head><body>
+<section id="target-a" aria-label="Target A">
+  <div id="unowned-a" tabindex="-1">Region A note</div>
+  <div id="host-a" aria-label="Picker A"></div>
+</section>
+<section id="target-b" aria-label="Target B">
+  <div id="unowned-b" tabindex="-1">Region B note</div>
+  <div id="host-b" aria-label="Picker B"></div>
+</section>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const targetA = document.getElementById("target-a");
+const targetB = document.getElementById("target-b");
+const hostA = document.getElementById("host-a");
+const hostB = document.getElementById("host-b");
+const keyEvents = [];
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "3") return;
+  const target = ev.target instanceof Element ? ev.target : null;
+  const active = document.activeElement instanceof Element ? document.activeElement : null;
+  keyEvents.push({
+    key: ev.key,
+    targetTag: target ? target.tagName : null,
+    targetId: target && target.id ? target.id : null,
+    targetIsBody: target === document.body,
+    targetInTargetA: Boolean(target && targetA && targetA.contains(target)),
+    targetInTargetB: Boolean(target && targetB && targetB.contains(target)),
+    targetInPicker: Boolean(target && target.closest("[data-cc-answer-pick]")),
+    activeTag: active ? active.tagName : null,
+    activeId: active && active.id ? active.id : null,
+    activeIsBody: active === document.body,
+  });
+}, true);
+const tracker = { a: null, b: null };
+function mountOne(key, host, shortcutTarget, choices) {
+  const rec = { picks: [], pickEvents: [], focusEvents: [], handle: null };
+  tracker[key] = rec;
+  host.addEventListener("cc-pick", (ev) => { rec.pickEvents.push({ id: ev.detail.id, label: ev.detail.label }); });
+  rec.handle = mountAnswerPick(host, {
+    choices,
+    focusedId: choices[0].id,
+    digitFocus: true,
+    shortcutTarget,
+    onFocus(choice) { rec.focusEvents.push({ id: choice.id, label: choice.label }); },
+    onPick(choice) {
+      rec.picks.push({ id: choice.id, label: choice.label });
+      if (rec.handle) rec.handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+    },
+  });
+}
+mountOne("a", hostA, targetA, ${choicesAJson});
+mountOne("b", hostB, targetB, ${choicesBJson});
+window.__apSeparateTargets = { keyEvents, tracker };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, { "/__test-separate-shortcut-targets": pageHtml });
+      const bodyFocus: FocusSnap = { owner: "body", tagName: "BODY", id: null, isBody: true, role: null, choiceId: null, choiceLabel: null, ariaSelected: null };
+      const unownedFocus = (owner: "target-a" | "target-b", id: "unowned-a" | "unowned-b"): FocusSnap => ({ owner, tagName: "DIV", id, isBody: false, role: null, choiceId: null, choiceLabel: null, ariaSelected: null });
+      const optionFocus = (owner: "a" | "b", c: PickChoice): FocusSnap => ({ owner, tagName: "DIV", id: null, isBody: false, role: "option", choiceId: c.id, choiceLabel: c.label, ariaSelected: "true" });
+      const idlePicker = (c: PickChoice, focusEvents: ChoiceEvent[] = []): PickerSnap => ({
+        stateFocusedId: c.id, selectedOptionIds: [c.id], commitTargetId: c.id, commitTargetLabel: c.label,
+        focusEvents, picks: [], pickEvents: [], status: "idle", recordedId: null, noticeCount: 0,
+      });
+      const aUntouched = idlePicker(aFirst);
+      const bUntouched = idlePicker(bFirst);
+      const aThirdState = idlePicker(aThird, [{ id: aThird.id, label: aThird.label }]);
+      const bThirdState = idlePicker(bThird, [{ id: bThird.id, label: bThird.label }]);
+      const originA: KeyOrigin = { key: "3", targetTag: "DIV", targetId: "unowned-a", targetIsBody: false, targetInTargetA: true, targetInTargetB: false, targetInPicker: false, activeTag: "DIV", activeId: "unowned-a", activeIsBody: false };
+      const originB: KeyOrigin = { key: "3", targetTag: "DIV", targetId: "unowned-b", targetIsBody: false, targetInTargetA: false, targetInTargetB: true, targetInPicker: false, activeTag: "DIV", activeId: "unowned-b", activeIsBody: false };
+      const originBody: KeyOrigin = { key: "3", targetTag: "BODY", targetId: null, targetIsBody: true, targetInTargetA: false, targetInTargetB: false, targetInPicker: false, activeTag: "BODY", activeId: null, activeIsBody: true };
+
+      try {
+        const rows: TargetRow[] = [];
+        const cases: ReadonlyArray<CaseName> = ["target-a-then-b", "target-b-then-a", "outside-body"];
+        for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            const readSnap = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<StepSnap> =>
+              p.evaluate(() => {
+                type Entry = { picks: ChoiceEvent[]; pickEvents: ChoiceEvent[]; focusEvents: ChoiceEvent[]; handle: { getState: () => { focusedId: string | null; recordState: { status: string; id?: string; label?: string } } } };
+                const fix = (window as unknown as { __apSeparateTargets: { keyEvents: KeyOrigin[]; tracker: { a: Entry; b: Entry } } }).__apSeparateTargets;
+                const targetA = document.getElementById("target-a");
+                const targetB = document.getElementById("target-b");
+                const unownedA = document.getElementById("unowned-a");
+                const unownedB = document.getElementById("unowned-b");
+                const hostA = document.getElementById("host-a");
+                const hostB = document.getElementById("host-b");
+                if (!targetA || !targetB || !unownedA || !unownedB || !hostA || !hostB) throw new Error("missing separate-target fixture elements");
+                const active = document.activeElement;
+                const owner: FocusSnap["owner"] =
+                  active === document.body ? "body"
+                  : active instanceof Node && hostA.contains(active) ? "a"
+                  : active instanceof Node && hostB.contains(active) ? "b"
+                  : active === unownedA ? "target-a"
+                  : active === unownedB ? "target-b" : "other";
+                const isOption = active instanceof HTMLElement && active.getAttribute("role") === "option";
+                const readPicker = (host: HTMLElement, rec: Entry): PickerSnap => {
+                  const st = rec.handle.getState();
+                  const commitEl = host.querySelector<HTMLElement>("[data-ap-commit]");
+                  return {
+                    stateFocusedId: st.focusedId,
+                    selectedOptionIds: Array.from(host.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'), (el) => el.dataset.apChoiceId ?? ""),
+                    commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                    commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                    focusEvents: rec.focusEvents.slice(),
+                    picks: rec.picks.slice(),
+                    pickEvents: rec.pickEvents.slice(),
+                    status: st.recordState.status,
+                    recordedId: st.recordState.id ?? null,
+                    noticeCount: host.querySelectorAll("[data-ap-digit-notice]").length,
+                  };
+                };
+                return {
+                  targetsNonOverlapping:
+                    targetA !== targetB && !targetA.contains(targetB) && !targetB.contains(targetA) &&
+                    targetA.contains(hostA) && targetA.contains(unownedA) && !hostA.contains(unownedA) &&
+                    targetB.contains(hostB) && targetB.contains(unownedB) && !hostB.contains(unownedB),
+                  originalTargets: fix.keyEvents.slice(),
+                  activeFocus: {
+                    owner,
+                    tagName: active instanceof Element ? active.tagName : null,
+                    id: active instanceof Element && active.id ? active.id : null,
+                    isBody: active === document.body,
+                    role: active?.getAttribute("role") ?? null,
+                    choiceId: isOption ? (active.dataset.apChoiceId ?? null) : null,
+                    choiceLabel: isOption ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null) : null,
+                    ariaSelected: isOption ? (active.getAttribute("aria-selected") ?? null) : null,
+                  },
+                  pickerA: readPicker(hostA, fix.tracker.a),
+                  pickerB: readPicker(hostB, fix.tracker.b),
+                };
+              });
+
+            const focusEl = (p: Awaited<ReturnType<typeof context.newPage>>, id: "unowned-a" | "unowned-b") =>
+              p.evaluate((elId: string) => {
+                const el = document.getElementById(elId);
+                if (!(el instanceof HTMLElement)) throw new Error(`missing element ${elId}`);
+                el.focus();
+              }, id);
+
+            for (const caseName of cases) {
+              const p = await context.newPage();
+              const errors: string[] = [];
+              p.on("pageerror", (err) => errors.push(err.message));
+              p.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+              try {
+                await p.goto(`${server.baseUrl}/__test-separate-shortcut-targets`, { waitUntil: "load" });
+                await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                if (caseName === "outside-body") {
+                  const beforeFirst = await readSnap(p);
+                  await p.keyboard.press("3");
+                  const afterFirst = await readSnap(p);
+                  rows.push({ width: vp.width, caseName, beforeFirst, afterFirst, beforeSecond: null, afterSecond: null, errors });
+                } else {
+                  const firstId: "unowned-a" | "unowned-b" = caseName === "target-a-then-b" ? "unowned-a" : "unowned-b";
+                  const secondId: "unowned-a" | "unowned-b" = caseName === "target-a-then-b" ? "unowned-b" : "unowned-a";
+                  await focusEl(p, firstId);
+                  const beforeFirst = await readSnap(p);
+                  await p.keyboard.press("3");
+                  const afterFirst = await readSnap(p);
+                  await focusEl(p, secondId);
+                  const beforeSecond = await readSnap(p);
+                  await p.keyboard.press("3");
+                  const afterSecond = await readSnap(p);
+                  rows.push({ width: vp.width, caseName, beforeFirst, afterFirst, beforeSecond, afterSecond, errors });
+                }
+              } finally {
+                await p.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const row of rows) {
+          console.log("[answer-pick separate-targets]", JSON.stringify(row));
+        }
+
+        expect(rows.length).toBe(6);
+        expect(rows).toEqual(
+          rows.map((r): TargetRow => {
+            if (r.caseName === "outside-body") {
+              return {
+                width: r.width,
+                caseName: r.caseName,
+                beforeFirst: { targetsNonOverlapping: true, originalTargets: [], activeFocus: bodyFocus, pickerA: aUntouched, pickerB: bUntouched },
+                afterFirst: { targetsNonOverlapping: true, originalTargets: [originBody], activeFocus: bodyFocus, pickerA: aUntouched, pickerB: bUntouched },
+                beforeSecond: null,
+                afterSecond: null,
+                errors: [],
+              };
+            }
+            if (r.caseName === "target-a-then-b") {
+              return {
+                width: r.width,
+                caseName: r.caseName,
+                beforeFirst: { targetsNonOverlapping: true, originalTargets: [], activeFocus: unownedFocus("target-a", "unowned-a"), pickerA: aUntouched, pickerB: bUntouched },
+                afterFirst: { targetsNonOverlapping: true, originalTargets: [originA], activeFocus: optionFocus("a", aThird), pickerA: aThirdState, pickerB: bUntouched },
+                beforeSecond: { targetsNonOverlapping: true, originalTargets: [originA], activeFocus: unownedFocus("target-b", "unowned-b"), pickerA: aThirdState, pickerB: bUntouched },
+                afterSecond: { targetsNonOverlapping: true, originalTargets: [originA, originB], activeFocus: optionFocus("b", bThird), pickerA: aThirdState, pickerB: bThirdState },
+                errors: [],
+              };
+            }
+            return {
+              width: r.width,
+              caseName: r.caseName,
+              beforeFirst: { targetsNonOverlapping: true, originalTargets: [], activeFocus: unownedFocus("target-b", "unowned-b"), pickerA: aUntouched, pickerB: bUntouched },
+              afterFirst: { targetsNonOverlapping: true, originalTargets: [originB], activeFocus: optionFocus("b", bThird), pickerA: aUntouched, pickerB: bThirdState },
+              beforeSecond: { targetsNonOverlapping: true, originalTargets: [originB], activeFocus: unownedFocus("target-a", "unowned-a"), pickerA: aUntouched, pickerB: bThirdState },
+              afterSecond: { targetsNonOverlapping: true, originalTargets: [originB, originA], activeFocus: optionFocus("a", aThird), pickerA: aThirdState, pickerB: bThirdState },
+              errors: [],
+            };
+          }),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
 });
