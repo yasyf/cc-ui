@@ -1160,6 +1160,7 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   function handleKeydown(ev) {
+    if (ev.isComposing) return;
     const target = resolveKeyTarget(ev);
     const inInput = isEditableTarget(target);
     const outsideInteractive =
@@ -1193,7 +1194,7 @@ export function mountAnswerPick(host, options = {}) {
       return;
     }
 
-    if (source === "option" && ev.key === " ") {
+    if (source === "option" && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === " ") {
       ev.preventDefault();
       return;
     }
@@ -1213,7 +1214,7 @@ export function mountAnswerPick(host, options = {}) {
 
     if (!isHandledKey) return;
 
-    if (inInput && ev.key === "Enter" && target === filterInput) {
+    if (inInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "Enter" && target === filterInput) {
       ev.preventDefault();
       const visible = getVisibleChoices(state, filterFn);
       if (visible.length > 0) {
