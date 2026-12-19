@@ -1,4 +1,4 @@
-import type { Locator, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 
 export interface RecordedEvent {
   id: string | null;
@@ -391,4 +391,127 @@ export async function gradePickUndoChoices(
   }
 
   return choiceSteps;
+}
+
+export interface IsolatedViewportSpec {
+  readonly label: string;
+  readonly width: number;
+  readonly height: number;
+  readonly hasTouch: boolean;
+}
+
+export async function runViewportCasesConcurrently<TCase, TReport>(options: {
+  browser: Browser;
+  viewports: readonly IsolatedViewportSpec[];
+  cases: readonly TCase[];
+  allowedUrls: ReadonlySet<string>;
+  concurrencyPerViewport: number;
+  caseUrl: (item: TCase) => string;
+  caseName: (item: TCase) => string;
+  grade: (page: Page, item: TCase) => Promise<TReport>;
+}): Promise<Array<{ viewport: IsolatedViewportSpec; results: Array<{ item: TCase; report: TReport }> }>> {
+  if (options.cases.length === 0) {
+    return options.viewports.map((viewport) => ({ viewport, results: [] }));
+  }
+  const workerCount = Math.max(1, Math.min(Math.floor(options.concurrencyPerViewport), options.cases.length));
+  let aborted = false;
+
+  const settledViewports = await Promise.allSettled(
+    options.viewports.map(async (viewport) => {
+      const reports: Array<TReport | undefined> = new Array(options.cases.length);
+      let nextIndex = 0;
+
+      const settledWorkers = await Promise.allSettled(
+        Array.from({ length: workerCount }, async () => {
+          let context: Awaited<ReturnType<Browser["newContext"]>> | null = null;
+          try {
+            context = await options.browser.newContext({
+              viewport: { width: viewport.width, height: viewport.height },
+              hasTouch: viewport.hasTouch,
+            });
+            await context.route("**/*", async (route) => {
+              if (options.allowedUrls.has(route.request().url())) {
+                await route.continue();
+                return;
+              }
+              await route.abort("blockedbyclient");
+            });
+
+            while (!aborted) {
+              const idx = nextIndex;
+              if (idx >= options.cases.length) break;
+              nextIndex += 1;
+              const item = options.cases[idx];
+              if (item === undefined) break;
+
+              const page = await context.newPage();
+              const errors: string[] = [];
+              page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+              page.on("console", (msg) => {
+                if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+              });
+
+              let caseFailed = false;
+              try {
+                await page.goto(options.caseUrl(item), { waitUntil: "load" });
+                await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                await page.evaluate(() => window.scrollTo(0, 0));
+                const report = await options.grade(page, item);
+                if (errors.length > 0) {
+                  throw new Error(
+                    `Unexpected browser errors on ${options.caseName(item)} (${viewport.label}):\n${errors.join("\n")}`,
+                  );
+                }
+                reports[idx] = report;
+              } catch (err) {
+                caseFailed = true;
+                throw err;
+              } finally {
+                if (!page.isClosed()) {
+                  await page.close().catch((closeErr) => {
+                    if (!caseFailed) throw closeErr;
+                  });
+                }
+              }
+            }
+          } catch (err) {
+            aborted = true;
+            throw err;
+          } finally {
+            if (context) {
+              await context.close().catch((closeErr) => {
+                if (!aborted) throw closeErr;
+              });
+            }
+          }
+        }),
+      );
+
+      const rejectedWorker = settledWorkers.find(
+        (entry): entry is PromiseRejectedResult => entry.status === "rejected",
+      );
+      if (rejectedWorker) throw rejectedWorker.reason;
+
+      const results: Array<{ item: TCase; report: TReport }> = [];
+      for (let i = 0; i < options.cases.length; i += 1) {
+        const item = options.cases[i];
+        const report = reports[i];
+        if (item === undefined || report === undefined) {
+          throw new Error(`Missing grade report at index ${i} (${viewport.label})`);
+        }
+        results.push({ item, report });
+      }
+      return { viewport, results };
+    }),
+  );
+
+  const rejectedViewport = settledViewports.find(
+    (entry): entry is PromiseRejectedResult => entry.status === "rejected",
+  );
+  if (rejectedViewport) throw rejectedViewport.reason;
+
+  return settledViewports.map((entry) => {
+    if (entry.status !== "fulfilled") throw entry.reason;
+    return entry.value;
+  });
 }

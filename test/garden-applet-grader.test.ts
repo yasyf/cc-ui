@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import {
   gradeGardenApplet,
   gradeGardenPlanClarity,
@@ -2466,49 +2467,22 @@ async function runIsolatedFaultGroup(
       { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
     ] as const;
 
-    const runsByViewport = await Promise.all(
-      viewports.map(async (vp) => {
-        const context = await browser.newContext({
-          viewport: { width: vp.width, height: vp.height },
-          hasTouch: vp.hasTouch,
-        });
-        try {
-          await context.route("**/*", async (route) => {
-            if (allowedUrls.has(route.request().url())) {
-              await route.continue();
-              return;
-            }
-            await route.abort("blockedbyclient");
-          });
-          const page = await context.newPage();
-          const errors: string[] = [];
-          page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
-          page.on("console", (msg) => {
-            if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
-          });
+    const runsByViewport = await runViewportCasesConcurrently({
+      browser,
+      viewports,
+      cases,
+      allowedUrls,
+      concurrencyPerViewport: 2,
+      caseUrl: (item) => `${base}/${item.fault}`,
+      caseName: (item) => item.fault,
+      grade: (page) => gradeGardenApplet(page, grading),
+    });
 
-          const lines = [`[garden-applet-grader] isolated (${groupTitle}) ${vp.label}`];
-          const results: Array<{ item: IsolatedFaultCase; report: GardenGradeReport }> = [];
-          for (const item of cases) {
-            errors.length = 0;
-            await page.goto(`${base}/${item.fault}`, { waitUntil: "load" });
-            await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
-            await page.evaluate(() => window.scrollTo(0, 0));
-            const report = await gradeGardenApplet(page, grading);
-            if (errors.length > 0) {
-              throw new Error(`Unexpected browser errors on ${item.fault} (${vp.label}):\n${errors.join("\n")}`);
-            }
-            lines.push(formatVariantSummary(item.fault, report));
-            results.push({ item, report });
-          }
-          return { vp, lines, results };
-        } finally {
-          await context.close();
-        }
-      }),
-    );
-
-    for (const { vp, lines, results } of runsByViewport) {
+    for (const { viewport: vp, results } of runsByViewport) {
+      const lines = [
+        `[garden-applet-grader] isolated (${groupTitle}) ${vp.label}`,
+        ...results.map(({ item, report }) => formatVariantSummary(item.fault, report)),
+      ];
       console.log(lines.join("\n"));
       for (const { item, report } of results) {
         expect({
