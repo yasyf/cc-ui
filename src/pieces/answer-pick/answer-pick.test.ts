@@ -1674,6 +1674,119 @@ document.documentElement.dataset.ready = "1";
         { name: "own-open-shadow-root", route: "/__test-embedded-shadow", inShadow: true },
       ];
 
+      type GuardCaseSpec = {
+        name: string;
+        targetKind: "filter" | "option";
+        key: "Enter" | " ";
+        code: "Enter" | "Space";
+        isComposing: boolean;
+        ctrlKey: boolean;
+        metaKey: boolean;
+        altKey: boolean;
+      };
+
+      type GuardEventObservation = {
+        key: string;
+        code: string;
+        bubbles: boolean;
+        cancelable: boolean;
+        composed: boolean;
+        isComposing: boolean;
+        ctrlKey: boolean;
+        metaKey: boolean;
+        altKey: boolean;
+        defaultPrevented: boolean;
+        dispatchResult: boolean;
+      };
+
+      type GuardObservation = {
+        width: number;
+        variant: string;
+        inShadow: boolean;
+        spec: GuardCaseSpec;
+        beforeScrollPositive: boolean;
+        beforeOptionOffscreen: boolean;
+        canScrollDown: boolean;
+        before: EmbeddedSnapshot;
+        event: GuardEventObservation;
+        after: EmbeddedSnapshot;
+        scrollDelta: number;
+        errors: string[];
+      };
+
+      const guardSpecs: readonly GuardCaseSpec[] = [
+        {
+          name: "filter-composing-enter",
+          targetKind: "filter",
+          key: "Enter",
+          code: "Enter",
+          isComposing: true,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+        },
+        {
+          name: "filter-ctrl-enter",
+          targetKind: "filter",
+          key: "Enter",
+          code: "Enter",
+          isComposing: false,
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+        },
+        {
+          name: "filter-meta-enter",
+          targetKind: "filter",
+          key: "Enter",
+          code: "Enter",
+          isComposing: false,
+          ctrlKey: false,
+          metaKey: true,
+          altKey: false,
+        },
+        {
+          name: "filter-alt-enter",
+          targetKind: "filter",
+          key: "Enter",
+          code: "Enter",
+          isComposing: false,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: true,
+        },
+        {
+          name: "option-ctrl-space",
+          targetKind: "option",
+          key: " ",
+          code: "Space",
+          isComposing: false,
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+        },
+        {
+          name: "option-meta-space",
+          targetKind: "option",
+          key: " ",
+          code: "Space",
+          isComposing: false,
+          ctrlKey: false,
+          metaKey: true,
+          altKey: false,
+        },
+        {
+          name: "option-alt-space",
+          targetKind: "option",
+          key: " ",
+          code: "Space",
+          isComposing: false,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: true,
+        },
+      ];
+
       try {
         const results: Array<{
           width: number;
@@ -1686,6 +1799,7 @@ document.documentElement.dataset.ready = "1";
           afterFilterType: EmbeddedSnapshot;
           errors: string[];
         }> = [];
+        const guardResults: GuardObservation[] = [];
 
         for (const vp of [
           { width: 390, height: 844 },
@@ -1805,8 +1919,107 @@ document.documentElement.dataset.ready = "1";
                 }
               };
 
+              const runGuardCases = async (): Promise<GuardObservation[]> => {
+                const guardPage = await context.newPage();
+                let caseErrors: string[] = [];
+                guardPage.on("pageerror", (err) => caseErrors.push(err.message));
+                guardPage.on("console", (msg) => {
+                  if (msg.type() === "error") caseErrors.push(msg.text());
+                });
+                const observations: GuardObservation[] = [];
+                try {
+                  for (const spec of guardSpecs) {
+                    caseErrors = [];
+                    await guardPage.goto(`${server.baseUrl}${variant.route}`, { waitUntil: "load" });
+                    await guardPage.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                    if (spec.targetKind === "filter") {
+                      await guardPage.click("[data-ap-filter]");
+                      await guardPage.keyboard.type("2");
+                    } else {
+                      await guardPage.click(`[data-ap-choice-id="${secondChoice.id}"]`);
+                    }
+                    const beforeOptionOffscreen = await guardPage.evaluate((choiceId) => {
+                      const fix = (window as unknown as { __apEmbedded: { inShadow: boolean } }).__apEmbedded;
+                      const root: Document | ShadowRoot = fix.inShadow
+                        ? document.getElementById("shadow-host")!.shadowRoot!
+                        : document;
+                      const opt = root.querySelector<HTMLElement>(`[data-ap-choice-id="${choiceId}"]`);
+                      if (!opt) return false;
+                      const rect = opt.getBoundingClientRect();
+                      window.scrollTo(0, Math.ceil(window.scrollY + rect.bottom + 80));
+                      const afterRect = opt.getBoundingClientRect();
+                      return afterRect.bottom <= 0 || afterRect.top >= window.innerHeight;
+                    }, secondChoice.id);
+                    const before = await readSnapshot(guardPage);
+                    const event = await guardPage.evaluate((s) => {
+                      const fix = (window as unknown as { __apEmbedded: { inShadow: boolean } }).__apEmbedded;
+                      const shadowHost = fix.inShadow ? document.getElementById("shadow-host") : null;
+                      const root: Document | ShadowRoot = fix.inShadow ? shadowHost!.shadowRoot! : document;
+                      const active = fix.inShadow
+                        ? document.activeElement === shadowHost
+                          ? root.activeElement
+                          : document.activeElement
+                        : document.activeElement;
+                      if (!(active instanceof HTMLElement)) {
+                        throw new Error(`missing active element for ${s.name}`);
+                      }
+                      const ev = new KeyboardEvent("keydown", {
+                        key: s.key,
+                        code: s.code,
+                        bubbles: true,
+                        cancelable: true,
+                        composed: true,
+                        isComposing: s.isComposing,
+                        ctrlKey: s.ctrlKey,
+                        metaKey: s.metaKey,
+                        altKey: s.altKey,
+                      });
+                      const dispatchResult = active.dispatchEvent(ev);
+                      return {
+                        key: ev.key,
+                        code: ev.code,
+                        bubbles: ev.bubbles,
+                        cancelable: ev.cancelable,
+                        composed: ev.composed,
+                        isComposing: ev.isComposing,
+                        ctrlKey: ev.ctrlKey,
+                        metaKey: ev.metaKey,
+                        altKey: ev.altKey,
+                        defaultPrevented: ev.defaultPrevented,
+                        dispatchResult,
+                      };
+                    }, spec);
+                    await guardPage.evaluate(
+                      () =>
+                        new Promise<void>((resolveFrame) => {
+                          requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()));
+                        }),
+                    );
+                    const after = await readSnapshot(guardPage);
+                    observations.push({
+                      width: vp.width,
+                      variant: variant.name,
+                      inShadow: variant.inShadow,
+                      spec,
+                      beforeScrollPositive: before.windowY > 0,
+                      beforeOptionOffscreen,
+                      canScrollDown: before.remainingScrollY > 200,
+                      before,
+                      event,
+                      after,
+                      scrollDelta: after.windowY - before.windowY,
+                      errors: caseErrors.slice(),
+                    });
+                  }
+                } finally {
+                  await guardPage.close();
+                }
+                return observations;
+              };
+
               const optionRun = await runOptionSpaceEnter();
               const filterRun = await runFilterType();
+              const guardRun = await runGuardCases();
 
               results.push({
                 width: vp.width,
@@ -1819,6 +2032,7 @@ document.documentElement.dataset.ready = "1";
                 afterFilterType: filterRun.afterFilterType,
                 errors,
               });
+              guardResults.push(...guardRun);
             }
           } finally {
             await context.close();
@@ -1827,6 +2041,9 @@ document.documentElement.dataset.ready = "1";
 
         for (const result of results) {
           console.log("[answer-pick embedded]", JSON.stringify(result));
+        }
+        for (const guardResult of guardResults) {
+          console.log("[answer-pick embedded-guards]", JSON.stringify(guardResult));
         }
 
         const expectedIdleBase = (inShadow: boolean) => ({
@@ -1915,6 +2132,55 @@ document.documentElement.dataset.ready = "1";
             beforeFilterType: expectedFilter(r.inShadow, "", allChoiceIds, firstChoice),
             afterFilterType: expectedFilter(r.inShadow, "2", [secondChoice.id], secondChoice),
           })),
+        );
+
+        expect(guardResults.length).toBe(variants.length * 2 * guardSpecs.length);
+        expect(
+          guardResults.map((r) => ({
+            width: r.width,
+            variant: r.variant,
+            caseName: r.spec.name,
+            errors: r.errors,
+            beforeScrollPositive: r.beforeScrollPositive,
+            beforeOptionOffscreen: r.beforeOptionOffscreen,
+            canScrollDown: r.canScrollDown,
+            before: stripScroll(r.before),
+            event: r.event,
+            after: stripScroll(r.after),
+            scrollDelta: r.scrollDelta,
+          })),
+        ).toEqual(
+          guardResults.map((r) => {
+            const expectedState =
+              r.spec.targetKind === "filter"
+                ? expectedFilter(r.inShadow, "2", [secondChoice.id], secondChoice)
+                : expectedOption2(r.inShadow);
+            return {
+              width: r.width,
+              variant: r.variant,
+              caseName: r.spec.name,
+              errors: [],
+              beforeScrollPositive: true,
+              beforeOptionOffscreen: true,
+              canScrollDown: true,
+              before: expectedState,
+              event: {
+                key: r.spec.key,
+                code: r.spec.code,
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                isComposing: r.spec.isComposing,
+                ctrlKey: r.spec.ctrlKey,
+                metaKey: r.spec.metaKey,
+                altKey: r.spec.altKey,
+                defaultPrevented: false,
+                dispatchResult: true,
+              },
+              after: expectedState,
+              scrollDelta: 0,
+            };
+          }),
         );
       } finally {
         server.stop();
