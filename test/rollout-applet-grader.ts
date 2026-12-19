@@ -22,6 +22,7 @@ export interface RolloutScheduleCheck {
 export interface RolloutPauseCaptionExpectation {
   forbiddenPlotPattern: RegExp;
   captionDatePattern: RegExp;
+  captionSwitchMarkerPatterns: readonly RegExp[];
   captionDetailPatterns: readonly RegExp[];
 }
 
@@ -842,6 +843,16 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
           pauseSpec.captionDetailPatterns.every((p) => p.test(caption.text));
         const captionDateOk =
           caption.visible && pauseSpec.captionDatePattern.test(caption.text);
+        const captionSegments = caption.text
+          .split(/(?<=[.!?;])\s+/)
+          .map(normalizeSpace)
+          .filter(Boolean);
+        const captionSwitchMarkerOk =
+          caption.visible &&
+          pauseSpec.captionSwitchMarkerPatterns.length > 0 &&
+          captionSegments.some((seg) =>
+            pauseSpec.captionSwitchMarkerPatterns.every((p) => p.test(seg)),
+          );
 
         if (!captionPlacementOk) {
           reasons.push(`option:missing-pause-caption:${optSpec.label}`);
@@ -855,6 +866,11 @@ export async function gradeRolloutApplet(page: Page, grading: RolloutGradingSpec
           }
           if (!captionDateOk) {
             reasons.push(`option:pause-caption-date:${optSpec.label}`);
+            pauseCaptionOk = false;
+            optionPauseOk = false;
+          }
+          if (!captionSwitchMarkerOk) {
+            reasons.push(`option:pause-caption-switch-marker:${optSpec.label}`);
             pauseCaptionOk = false;
             optionPauseOk = false;
           }
