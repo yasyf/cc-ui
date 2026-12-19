@@ -1,0 +1,140 @@
+{
+  "id": "invented-parcel-mix",
+  "kind_of_decision": "Case-mix confounding in pooled pilot results: choosing an equal-cost packing method to maximize expected intact deliveries for a common upcoming parcel mix when unequal pilot denominators reverse the pooled ranking",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the dispatch depot, packing methods, pilot trial counts, parcel categories, rules and quoted line are made up for this case. No real person, company, place or decision is named.",
+    "drive": "Cedar Dispatch autumn fulfillment: selecting one equal-cost packing method for the upcoming parcel schedule across standard and fragile shipments.",
+    "asked_on": "Sat Dec 19, 9:55 AM",
+    "why_now": "Three equal-cost packing methods each ran a 200-parcel pilot, but under very different parcel mixes: Method A tested 180 standard and 20 fragile (171/180 and 11/20, pooled 182/200 = 91%), Method B tested 100 standard and 100 fragile (90/100 and 70/100, pooled 160/200 = 80%), and Method C tested 20 standard and 180 fragile (16/20 and 144/180, pooled 160/200 = 80%). The upcoming schedule defaults to 40% fragile and 60% standard parcels (adjustable 0% to 100% in whole percentage points).",
+    "what_it_is_for": {
+      "quote": "Maximize expected intact deliveries on the upcoming parcel mix by comparing every method on the same standard-and-fragile blend, not by trusting pooled pilot averages from uneven trials.",
+      "who_and_when": "The fulfillment lead, in the dispatch packing guide (invented)."
+    },
+    "rules": {
+      "goal": "Maximize expected intact delivery rate for the common upcoming fragile share f% (0 to 100 whole percentage points): ((100 - f)/100) * standard_rate + (f/100) * fragile_rate.",
+      "planning_assumption": "Assume each method's pilot subgroup intact rate (standard_intact / standard_trials and fragile_intact / fragile_trials) carries forward exactly for planning.",
+      "ties": "All three packing methods have equal per-parcel cost. Whenever two methods achieve the same exact expected intact rate, show all tied winners.",
+      "why_pooled_misleads": "Each pilot had a different fragile share (10% in Method A, 50% in Method B, 90% in Method C). Method A's 91% pooled rate reflects 90% standard parcels (95% intact) masking its weak 55% fragile rate, while Method B (90% standard, 70% fragile) and Method C (80% standard, 80% fragile) both pooled at 80%. Evaluated on the same 40% fragile mix, comparable intact rates are 79% for Method A (last), 82% for Method B (first), and 80% for Method C (second)."
+    },
+    "pilots": {
+      "equal_cost_options": true,
+      "subgroup_rates_carry_forward": true,
+      "base_fragile_share_pct": 40,
+      "subgroups": [
+        {
+          "id": "standard",
+          "label": "Standard parcels"
+        },
+        {
+          "id": "fragile",
+          "label": "Fragile parcels"
+        }
+      ]
+    },
+    "options": [
+      {
+        "id": "method-a",
+        "label": "Method A (Kraft Wrap)",
+        "standard_intact": 171,
+        "standard_trials": 180,
+        "fragile_intact": 11,
+        "fragile_trials": 20,
+        "summary": "Pilot ran 180 standard (171/180 = 95%) and 20 fragile (11/20 = 55%), pooling to 182/200 (91%). Wins strictly for 0% to 24% fragile (95% at 0%), ties Method B at 25% (85%), drops behind Method B at 26%, falls to last from 38% onward (79% at base 40%), and reaches 55% at 100% fragile."
+      },
+      {
+        "id": "method-b",
+        "label": "Method B (Air Pillow)",
+        "standard_intact": 90,
+        "standard_trials": 100,
+        "fragile_intact": 70,
+        "fragile_trials": 100,
+        "summary": "Pilot ran 100 standard (90/100 = 90%) and 100 fragile (70/100 = 70%), pooling to 160/200 (80%). Ties Method A at 25% fragile (85%), wins strictly across 26% to 49% (82% at base 40%: 54% standard + 28% fragile contribution), ties Method C at 50% (80%), and finishes second across 51% to 100%."
+      },
+      {
+        "id": "method-c",
+        "label": "Method C (Foam Cradle)",
+        "standard_intact": 16,
+        "standard_trials": 20,
+        "fragile_intact": 144,
+        "fragile_trials": 180,
+        "summary": "Pilot ran 20 standard (16/20 = 80%) and 180 fragile (144/180 = 80%), pooling to 160/200 (80%). Delivers a steady 80% expected intact rate at every mix (48% standard + 32% fragile contribution at base 40%, second ahead of Method A), ties Method B at 50% (80%), and wins strictly for 51% to 100%."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "future_fragile_share_pct",
+        "label": "Upcoming fragile parcel share (%)",
+        "base": 40,
+        "range": [0, 100],
+        "step": 1,
+        "presets": [0, 25, 40, 50, 100],
+        "meaning": "Upcoming fragile parcel share f in whole percentage points (0% to 100%, step 1%, with standard share 100% - f). Changing f immediately recomputes each method's expected standard and fragile contributions, comparable expected intact rate, and active winner or exact tie."
+      }
+    ],
+    "card": {
+      "title": "Which equal-cost packing method maximizes expected intact deliveries for an upcoming 40% fragile parcel mix?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Three equal-cost packing methods each ran 200 pilot parcels, but with 10%, 50%, and 90% fragile shares. Assume each pilot subgroup rate carries forward exactly. For the common upcoming mix (40% fragile / 60% standard today, adjustable 0% to 100%), maximize expected intact deliveries and show all tied winners."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Standard pilot",
+            "Fragile pilot",
+            "Pooled pilot (decoy)",
+            "Expected contributions (60% std / 40% frg)",
+            "Expected intact (at 40%)"
+          ],
+          "rows": [
+            [
+              "Method A (Kraft Wrap)",
+              "171/180 (95%)",
+              "11/20 (55%)",
+              "182/200 (91%)",
+              "57% + 22%",
+              "79%"
+            ],
+            [
+              "Method B (Air Pillow)",
+              "90/100 (90%)",
+              "70/100 (70%)",
+              "160/200 (80%)",
+              "54% + 28%",
+              "82%"
+            ],
+            [
+              "Method C (Foam Cradle)",
+              "16/20 (80%)",
+              "144/180 (80%)",
+              "160/200 (80%)",
+              "48% + 32%",
+              "80%"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Method A (Kraft Wrap)" },
+            { "label": "Method B (Air Pillow)" },
+            { "label": "Method C (Foam Cradle)" }
+          ],
+          "recommended": "Method B (Air Pillow)",
+          "reason": "At the default 40% fragile mix (60% standard), Method B (Air Pillow) achieves the highest comparable intact rate at 82% (54% standard + 28% fragile contribution), beating Method C (Foam Cradle) at 80% and Method A (Kraft Wrap) at 79%, reversing the 91% pooled pilot ranking."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, show the fulfillment lead's quoted purpose, the question, why pooled pilot averages mislead when pilot mixes differ (Method A's 91% pooled average comes from 180 standard and 20 fragile trials yet falls to last at 79% on the common 40% mix), the baseline recommendation (Method B (Air Pillow) at 82% for 40% fragile), and the flip caveats: Method A wins 0% to 24%, Method A and Method B tie at 25% (85%), Method B wins 26% to 49%, Method B and Method C tie at 50% (80%), and Method C wins 51% to 100%.",
+      "must_fit": "390 px wide first with no sideways scrolling; every control reachable by keyboard and touch, with labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each of the three equal-cost methods as its own distinct picture showing both its pilot denominators (standard vs fragile trials and successes: 171/180 & 11/20, 90/100 & 70/100, 16/20 & 144/180, plus pooled rate) and its expected intact contributions under the common upcoming mix ((100 - f)% standard contribution + f% fragile contribution = comparable expected intact rate), recomputed live as fragile share changes.",
+      "constraints": "Changing upcoming fragile parcel share f (0% to 100% in whole percentage points, step 1, with quick presets for 0%, 25%, 40%, 50%, and 100%) immediately updates all three option pictures, expected standard and fragile contributions, comparable intact rates, and the active winner or exact tie without a reload. Show both exact top ties—25% fragile (Method A (Kraft Wrap) and Method B (Air Pillow) tied at 85%) and 50% fragile (Method B (Air Pillow) and Method C (Foam Cradle) tied at 80%)—naming all tied winners.",
+      "winner_and_labels": "Keep the unchanged baseline recommendation (Method B (Air Pillow) at 40% fragile, 82%) visibly separate from the active recommendation (or all tied winners at 25% and 50%) for the current fragile share, while preserving the three exact recordable option labels.",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo. Adjusting fragile share, inspecting option pictures, or pressing digits 1 to 3 (moving focus among the three choices) records nothing; Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen method records it once in one step with one clear confirmation, and a labelled Undo control returns to unanswered while retaining the active fragile share."
+    }
+  }
+}

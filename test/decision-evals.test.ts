@@ -17,6 +17,7 @@ const EXPECTED_IDS = [
   "eval-rollout",
   "invented-ferry-seats",
   "invented-garden-opening",
+  "invented-parcel-mix",
   "invented-photo-archive",
   "invented-print-cutover",
   "invented-quiet-hours",
@@ -75,7 +76,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the nine invented cases with author input separate from grading keys", () => {
+  test("loads exactly the ten invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -2345,6 +2346,341 @@ describe("invented-stage-setup deciding calculations", () => {
       "bottleneck",
       "waiting",
       "rehearsal",
+      "baseline",
+      "Pick",
+      "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+    }
+  });
+});
+
+describe("invented-parcel-mix deciding calculations", () => {
+  const parcelCase = loadDecisionCase("invented-parcel-mix");
+  interface ParcelSubgroup {
+    id: "standard" | "fragile";
+    label: string;
+  }
+  interface ParcelOption {
+    id: string;
+    label: string;
+    standard_intact: number;
+    standard_trials: number;
+    fragile_intact: number;
+    fragile_trials: number;
+    summary: string;
+  }
+  interface Ratio {
+    num: number;
+    den: number;
+  }
+  const decision = parcelCase.input.decision as {
+    pilots: {
+      equal_cost_options: boolean;
+      subgroup_rates_carry_forward: boolean;
+      base_fragile_share_pct: number;
+      subgroups: ParcelSubgroup[];
+    };
+    options: ParcelOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+  };
+
+  function gcd(a: number, b: number): number {
+    let x = Math.abs(a);
+    let y = Math.abs(b);
+    while (y !== 0) {
+      const t = x % y;
+      x = y;
+      y = t;
+    }
+    return x === 0 ? 1 : x;
+  }
+
+  function reduceRatio(num: number, den: number): Ratio {
+    const g = gcd(num, den);
+    return { num: num / g, den: den / g };
+  }
+
+  function mulRatios(a: Ratio, b: Ratio): Ratio {
+    return reduceRatio(a.num * b.num, a.den * b.den);
+  }
+
+  function addRatios(a: Ratio, b: Ratio): Ratio {
+    const g = gcd(a.den, b.den);
+    return reduceRatio(a.num * (b.den / g) + b.num * (a.den / g), (a.den / g) * b.den);
+  }
+
+  function compareRatios(a: Ratio, b: Ratio): number {
+    return a.num * b.den - b.num * a.den;
+  }
+
+  function formatRatio(r: Ratio): string {
+    return `${r.num}/${r.den}`;
+  }
+
+  function formatWholePct(r: Ratio): string {
+    expect((r.num * 100) % r.den).toBe(0);
+    return `${(r.num * 100) / r.den}%`;
+  }
+
+  function evaluateMethod(opt: ParcelOption, fragileSharePct: number) {
+    const stdRate = reduceRatio(opt.standard_intact, opt.standard_trials);
+    const frgRate = reduceRatio(opt.fragile_intact, opt.fragile_trials);
+    const totalIntact = opt.standard_intact + opt.fragile_intact;
+    const totalTrials = opt.standard_trials + opt.fragile_trials;
+    const pooledRate = reduceRatio(totalIntact, totalTrials);
+    const pilotFragileShare = reduceRatio(opt.fragile_trials, totalTrials);
+    const stdWeight = reduceRatio(100 - fragileSharePct, 100);
+    const frgWeight = reduceRatio(fragileSharePct, 100);
+    const stdContrib = mulRatios(stdWeight, stdRate);
+    const frgContrib = mulRatios(frgWeight, frgRate);
+    const expectedRate = addRatios(stdContrib, frgContrib);
+    return {
+      label: opt.label,
+      stdRate,
+      frgRate,
+      totalIntact,
+      totalTrials,
+      pooledRate,
+      pilotFragileShare,
+      stdContrib,
+      frgContrib,
+      expectedRate,
+    };
+  }
+
+  function rankExpected(fragileSharePct: number) {
+    const evaluated = decision.options.map((opt) => evaluateMethod(opt, fragileSharePct));
+    const ordered = [...evaluated].sort((a, b) => compareRatios(b.expectedRate, a.expectedRate));
+    const best = ordered[0]!;
+    const winners = evaluated
+      .filter((e) => compareRatios(e.expectedRate, best.expectedRate) === 0)
+      .map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  function rankPooledDecoy(fragileSharePct: number) {
+    const evaluated = decision.options.map((opt) => evaluateMethod(opt, fragileSharePct));
+    const ordered = [...evaluated].sort((a, b) => compareRatios(b.pooledRate, a.pooledRate));
+    const best = ordered[0]!;
+    const winners = evaluated
+      .filter((e) => compareRatios(e.pooledRate, best.pooledRate) === 0)
+      .map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  test("validates schema, unequal pilot denominators, card rows, and fragile-share controls", () => {
+    const rawGrading = JSON.parse(readFileSync(join(parcelCase.dir, "grading.json"), "utf8")) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.pilots.equal_cost_options).toBe(true);
+    expect(decision.pilots.subgroup_rates_carry_forward).toBe(true);
+    expect(decision.pilots.base_fragile_share_pct).toBe(40);
+    expect(decision.pilots.subgroups.map((s) => s.id)).toEqual(["standard", "fragile"]);
+
+    expect(decision.options).toHaveLength(3);
+    expect(
+      decision.options.map((o) => [o.standard_intact, o.standard_trials, o.fragile_intact, o.fragile_trials]),
+    ).toEqual([
+      [171, 180, 11, 20],
+      [90, 100, 70, 100],
+      [16, 20, 144, 180],
+    ]);
+    for (const opt of decision.options) {
+      expect(opt.standard_trials + opt.fragile_trials).toBe(200);
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const fInput = decision.changeable_inputs.find((c) => c.id === "future_fragile_share_pct");
+    expect(fInput?.base).toBe(40);
+    expect(fInput?.range).toEqual([0, 100]);
+    expect(fInput?.step).toBe(1);
+    expect(fInput?.presets).toEqual([0, 25, 40, 50, 100]);
+
+    const at40 = rankExpected(40);
+    expect(at40.evaluated.map((e) => formatRatio(e.pilotFragileShare))).toEqual(["1/10", "1/2", "9/10"]);
+    expect(at40.evaluated.map((e) => formatRatio(e.pooledRate))).toEqual(["91/100", "4/5", "4/5"]);
+    expect(at40.evaluated.map((e) => formatRatio(e.expectedRate))).toEqual(["79/100", "41/50", "4/5"]);
+    expect(at40.winners).toEqual(["Method B (Air Pillow)"]);
+    expect(rankPooledDecoy(40).winners).toEqual(["Method A (Kraft Wrap)"]);
+
+    for (const opt of decision.options) {
+      const ownFragilePct = (opt.fragile_trials * 100) / (opt.standard_trials + opt.fragile_trials);
+      const ownEval = evaluateMethod(opt, ownFragilePct);
+      expect(compareRatios(ownEval.expectedRate, ownEval.pooledRate)).toBe(0);
+    }
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, stdText, frgText, pooledText, contribText, expectedText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const ev = at40.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        expect(stdText).toBe(`${opt.standard_intact}/${opt.standard_trials} (${formatWholePct(ev.stdRate)})`);
+        expect(frgText).toBe(`${opt.fragile_intact}/${opt.fragile_trials} (${formatWholePct(ev.frgRate)})`);
+        expect(pooledText).toBe(`${ev.totalIntact}/${ev.totalTrials} (${formatWholePct(ev.pooledRate)})`);
+        expect(contribText).toBe(`${formatWholePct(ev.stdContrib)} + ${formatWholePct(ev.frgContrib)}`);
+        expect(expectedText).toBe(formatWholePct(ev.expectedRate));
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(parcelCase.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(parcelCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe("Method B (Air Pillow)");
+      expect(at40.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("sweeps fragile share 0-100 with exact arithmetic, verifies ties, neighbors, endpoints, and pooled-rate decoy", () => {
+    const snapshots: Array<[number, [string, string, string], string[]]> = [
+      [0, ["19/20", "9/10", "4/5"], ["Method A (Kraft Wrap)"]],
+      [10, ["91/100", "22/25", "4/5"], ["Method A (Kraft Wrap)"]],
+      [24, ["427/500", "213/250", "4/5"], ["Method A (Kraft Wrap)"]],
+      [25, ["17/20", "17/20", "4/5"], ["Method A (Kraft Wrap)", "Method B (Air Pillow)"]],
+      [26, ["423/500", "106/125", "4/5"], ["Method B (Air Pillow)"]],
+      [37, ["401/500", "413/500", "4/5"], ["Method B (Air Pillow)"]],
+      [38, ["399/500", "103/125", "4/5"], ["Method B (Air Pillow)"]],
+      [40, ["79/100", "41/50", "4/5"], ["Method B (Air Pillow)"]],
+      [49, ["377/500", "401/500", "4/5"], ["Method B (Air Pillow)"]],
+      [50, ["3/4", "4/5", "4/5"], ["Method B (Air Pillow)", "Method C (Foam Cradle)"]],
+      [51, ["373/500", "399/500", "4/5"], ["Method C (Foam Cradle)"]],
+      [60, ["71/100", "39/50", "4/5"], ["Method C (Foam Cradle)"]],
+      [90, ["59/100", "18/25", "4/5"], ["Method C (Foam Cradle)"]],
+      [100, ["11/20", "7/10", "4/5"], ["Method C (Foam Cradle)"]],
+    ];
+
+    for (const [fragileSharePct, expectedRatios, expectedWinners] of snapshots) {
+      const res = rankExpected(fragileSharePct);
+      expect(res.evaluated.map((e) => formatRatio(e.expectedRate))).toEqual(expectedRatios);
+      expect(res.winners).toEqual(expectedWinners);
+    }
+
+    const switchFs: number[] = [];
+    const topTies: Array<[number, string[], string]> = [];
+    const pairwiseTies: Array<[number, string[], string]> = [];
+    let prevWinnerKey = "";
+    let pooledDecoyMatches = 0;
+    let pooledDecoyFailures = 0;
+    let methodALastCount = 0;
+
+    for (let f = 0; f <= 100; f++) {
+      const res = rankExpected(f);
+      const decoy = rankPooledDecoy(f);
+
+      for (const ev of res.evaluated) {
+        expect(compareRatios(addRatios(ev.stdContrib, ev.frgContrib), ev.expectedRate)).toBe(0);
+      }
+      expect(compareRatios(res.evaluated[0]!.expectedRate, reduceRatio(9500 - 40 * f, 10000))).toBe(0);
+      expect(compareRatios(res.evaluated[1]!.expectedRate, reduceRatio(9000 - 20 * f, 10000))).toBe(0);
+      expect(compareRatios(res.evaluated[2]!.expectedRate, reduceRatio(4, 5))).toBe(0);
+
+      const winnerKey = res.winners.join("|");
+      if (prevWinnerKey !== "" && winnerKey !== prevWinnerKey) {
+        switchFs.push(f);
+      }
+      prevWinnerKey = winnerKey;
+
+      if (f <= 24) {
+        expect(res.winners).toEqual(["Method A (Kraft Wrap)"]);
+      } else if (f === 25) {
+        expect(res.winners).toEqual(["Method A (Kraft Wrap)", "Method B (Air Pillow)"]);
+      } else if (f <= 49) {
+        expect(res.winners).toEqual(["Method B (Air Pillow)"]);
+      } else if (f === 50) {
+        expect(res.winners).toEqual(["Method B (Air Pillow)", "Method C (Foam Cradle)"]);
+      } else {
+        expect(res.winners).toEqual(["Method C (Foam Cradle)"]);
+      }
+
+      if (res.winners.length > 1) {
+        topTies.push([f, res.winners, formatRatio(res.best.expectedRate)]);
+      }
+
+      for (let i = 0; i < res.evaluated.length; i++) {
+        for (let j = i + 1; j < res.evaluated.length; j++) {
+          const left = res.evaluated[i]!;
+          const right = res.evaluated[j]!;
+          if (compareRatios(left.expectedRate, right.expectedRate) === 0) {
+            pairwiseTies.push([f, [left.label, right.label], formatRatio(left.expectedRate)]);
+          }
+        }
+      }
+
+      const evA = res.evaluated[0]!;
+      const evB = res.evaluated[1]!;
+      const evC = res.evaluated[2]!;
+      if (compareRatios(evA.expectedRate, evB.expectedRate) < 0 && compareRatios(evA.expectedRate, evC.expectedRate) < 0) {
+        methodALastCount++;
+      }
+
+      expect(decoy.winners).toEqual(["Method A (Kraft Wrap)"]);
+      if (decoy.winners.join("|") === winnerKey) {
+        pooledDecoyMatches++;
+      } else {
+        pooledDecoyFailures++;
+      }
+    }
+
+    expect(switchFs).toEqual([25, 26, 50, 51]);
+    expect(topTies).toEqual([
+      [25, ["Method A (Kraft Wrap)", "Method B (Air Pillow)"], "17/20"],
+      [50, ["Method B (Air Pillow)", "Method C (Foam Cradle)"], "4/5"],
+    ]);
+    expect(pairwiseTies).toEqual([
+      [25, ["Method A (Kraft Wrap)", "Method B (Air Pillow)"], "17/20"],
+      [50, ["Method B (Air Pillow)", "Method C (Foam Cradle)"], "4/5"],
+    ]);
+    expect(pooledDecoyMatches).toBe(25);
+    expect(pooledDecoyFailures).toBe(76);
+    expect(methodALastCount).toBe(63);
+
+    // At default 40% fragile, pooled decoy picks Method A (91% pooled) even though A ranks last (79% < 80% < 82%).
+    const at40 = rankExpected(40);
+    expect(at40.ordered.map((e) => e.label)).toEqual([
+      "Method B (Air Pillow)",
+      "Method C (Foam Cradle)",
+      "Method A (Kraft Wrap)",
+    ]);
+
+    const allTasksText = parcelCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = parcelCase.grading.must_let_him.join(" ");
+    for (const token of [
+      "171/180",
+      "11/20",
+      "90/100",
+      "70/100",
+      "16/20",
+      "144/180",
+      "91%",
+      "79%",
+      "82%",
+      "80%",
+      "25%",
+      "50%",
+      "denominators",
+      "contributions",
       "baseline",
       "Pick",
       "Undo",

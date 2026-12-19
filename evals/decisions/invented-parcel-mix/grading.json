@@ -1,0 +1,72 @@
+{
+  "id": "invented-parcel-mix",
+  "truth": {
+    "question": "Which equal-cost packing method maximizes expected intact deliveries for an upcoming 40% fragile parcel mix?",
+    "options": [
+      {
+        "label": "Method A (Kraft Wrap)",
+        "costs": "Equal per-parcel packing cost. Pilot ran 180 standard (171/180 = 95%) and 20 fragile (11/20 = 55%), a 10% fragile pilot that pooled to 182/200 (91%). Under upcoming fragile share f%, expected intact rate is ((100 - f)/100) * 95% + (f/100) * 55% = (95 - 0.4f)%: 95.0% at 0%, 85.4% at 24%, 85.0% at 25% (71.25% + 13.75%), 84.6% at 26%, 79.0% at base 40% (57% + 22%), 75.0% at 50% (47.5% + 27.5%), and 55.0% at 100%.",
+        "follows": "Ranks first in pooled pilot results (91% vs 80% and 80%) only because 90% of its pilot parcels were standard. Wins strictly for 0% to 24% fragile, ties Method B (Air Pillow) for first at 25% (85.0%), loses to Method B from 26% onward, drops to last place behind Method C from 38% (79.8% vs 80.0%) through 100%, and finishes last at base 40% (79%)."
+      },
+      {
+        "label": "Method B (Air Pillow)",
+        "costs": "Equal per-parcel packing cost. Pilot ran 100 standard (90/100 = 90%) and 100 fragile (70/100 = 70%), a 50% fragile pilot that pooled to 160/200 (80%). Under upcoming fragile share f%, expected intact rate is ((100 - f)/100) * 90% + (f/100) * 70% = (90 - 0.2f)%: 90.0% at 0%, 85.2% at 24%, 85.0% at 25% (67.5% + 17.5%), 84.8% at 26%, 82.0% at base 40% (54% + 28%), 80.2% at 49%, 80.0% at 50% (45% + 35%), 79.8% at 51%, and 70.0% at 100%.",
+        "follows": "Baseline recommendation at 40% fragile (82%) and strict winner across 26% to 49% fragile. Ties Method A (Kraft Wrap) for first at 25% (85.0%), ties Method C (Foam Cradle) for first at 50% (80.0%), and finishes second across 0% to 24% and 51% to 100%."
+      },
+      {
+        "label": "Method C (Foam Cradle)",
+        "costs": "Equal per-parcel packing cost. Pilot ran 20 standard (16/20 = 80%) and 180 fragile (144/180 = 80%), a 90% fragile pilot that pooled to 160/200 (80%). Under upcoming fragile share f%, expected intact rate is ((100 - f)/100) * 80% + (f/100) * 80% = 80.0% at every mix: 80.0% + 0.0% at 0%, 60.0% + 20.0% at 25%, 48% + 32% at base 40%, 40% + 40% at 50%, and 0.0% + 80.0% at 100%.",
+        "follows": "Finishes third across 0% to 37% fragile, passes Method A into second at 38% (80.0% vs 79.8%) and at base 40% (80% vs 79%), ties Method B (Air Pillow) for first at 50% (80.0%), and wins strictly across 51% to 100% fragile (beating Method B by 10 percentage points and Method A by 25 percentage points at 100% fragile)."
+      }
+    ],
+    "recommended": "Method B (Air Pillow)",
+    "reason": "At the default 40% fragile mix (60% standard), reweighting each method's exact pilot subgroup rates to the same mix gives 79% for Method A (Kraft Wrap) (57% + 22%), 82% for Method B (Air Pillow) (54% + 28%), and 80% for Method C (Foam Cradle) (48% + 32%). Method B (Air Pillow) wins strictly at 82% while pooled-rate leader Method A falls to last.",
+    "turns_on": "Comparing all three methods on the same upcoming fragile share instead of their unequal pilot denominators (10%, 50%, and 90% fragile). Method A has the highest standard rate (95%) but lowest fragile rate (55%), Method B balances both (90% standard, 70% fragile), and Method C holds 80% on both; as upcoming fragile share f rises, the winner shifts cleanly at exact ties f = 25% (85%) and f = 50% (80%).",
+    "would_flip": "To Method A (Kraft Wrap): strictly for 0% to 24% fragile (at 0%: 95% vs 90% and 80%; at 24%: 85.4% vs 85.2% and 80.0%). Exact top tie at 25% fragile: Method A (Kraft Wrap) and Method B (Air Pillow) both reach 85.0% (Method C 80.0%). Strict winner Method B (Air Pillow) across 26% to 49% (at 26%: 84.8% vs 84.6% and 80.0%; at 49%: 80.2% vs 80.0% and 75.4%). Exact top tie at 50% fragile: Method B (Air Pillow) and Method C (Foam Cradle) both reach 80.0% (Method A 75.0%). To Method C (Foam Cradle): strictly for 51% to 100% fragile (at 51%: 80.0% vs 79.8% and 74.6%; at 100%: 80% vs 70% and 55%). A pooled-rate decoy always selects Method A (91% vs 80% and 80%), matching the true winner set on only 25 of 101 mixes (0% to 24%) and failing on all 76 mixes from 25% through 100%."
+  },
+  "must_let_him": [
+    "From the first screen, before scrolling or opening anything, at both 390 px phone and desktop widths, read the fulfillment lead's quoted purpose, the question, why pooled pilot results mislead (Method A pools at 91% from 180 standard / 20 fragile trials yet drops to last at 79% on the common 40% mix), the baseline recommendation (Method B (Air Pillow) at 82% for 40% fragile), and the flip caveats for 0% to 24%, the 25% tie, 26% to 49%, the 50% tie, and 51% to 100%.",
+    "See a distinct per-option picture for each of the three methods showing both its unequal pilot denominators (171/180 & 11/20, 90/100 & 70/100, 16/20 & 144/180, with 10%, 50%, and 90% pilot fragile shares) and its expected standard and fragile contributions reweighted to the common upcoming mix.",
+    "Adjust upcoming fragile parcel share from 0% to 100% in whole percentage points (step 1, including 0%, 24%, 25%, 26%, 40%, 49%, 50%, 51%, and 100%) and see all three option pictures, expected contributions, comparable intact rates, and the active winner or exact tie recompute immediately without a reload.",
+    "Keep the unchanged baseline recommendation (Method B (Air Pillow) at 40% fragile, 82%) visibly separate from the active recommendation (or all tied winners) for the current fragile share.",
+    "Show all tied winners at both exact threshold ties: 25% fragile naming both Method A (Kraft Wrap) and Method B (Air Pillow) at 85.0% (Method C 80.0%), and 50% fragile naming both Method B (Air Pillow) and Method C (Foam Cradle) at 80.0% (Method A 75.0%).",
+    "Show the neighbor switches and endpoints clearly: Method A wins at 0% (95%) and 24% (85.4% vs 85.2%), Method B wins at 26% (84.8% vs 84.6%) and 49% (80.2% vs 80.0%), and Method C wins at 51% (80.0% vs 79.8%) through 100% (80% vs 70% and 55%).",
+    "Visibly refute a pooled-rate decoy that ranks Method A first at 91% (vs 80% and 80%): show that at base 40% fragile the comparable rates are 79%, 82%, and 80% (putting Method A last), and that pooled ranking fails on 76 of 101 mixes from 25% through 100%.",
+    "Keep exploration separate from deliberate one-step Pick and Undo: adjusting fragile share, inspecting option pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled); activating the labelled Pick control naming the exact chosen method records it once in one step with one confirmation, and labelled Undo returns to unanswered while retaining the active fragile share.",
+    "Use all of it at 390 px phone width and desktop width with no sideways scrolling, keyboard and touch access to every control, and labelled Pick and Undo visible without hunting."
+  ],
+  "tasks": [
+    {
+      "ask": "At the default 40% fragile mix (60% standard), give each method's pilot subgroup rates, pooled pilot rate, expected standard and fragile contributions, comparable expected intact rate, and the recommended method.",
+      "answer": "Method A (Kraft Wrap): pilot 171/180 standard (95%) and 11/20 fragile (55%), pooled 182/200 (91%); at 40% fragile, expected contributions 57% standard + 22% fragile = 79% (last). Method B (Air Pillow): pilot 90/100 standard (90%) and 70/100 fragile (70%), pooled 160/200 (80%); at 40% fragile, expected contributions 54% standard + 28% fragile = 82% (recommended). Method C (Foam Cradle): pilot 16/20 standard (80%) and 144/180 fragile (80%), pooled 160/200 (80%); at 40% fragile, expected contributions 48% standard + 32% fragile = 80% (second)."
+    },
+    {
+      "ask": "Why does comparing pooled pilot rates (91%, 80%, 80%) mislead, and on how many of the 101 whole-percentage mixes from 0% to 100% does the pooled-rate decoy fail?",
+      "answer": "The three pilots had very different denominators: Method A ran 90% standard / 10% fragile (180/20), Method B ran 50% / 50% (100/100), and Method C ran 10% / 90% (20/180), so each pooled rate only reflects that method's own pilot mix. Ranking by pooled rate always picks Method A (91%), which matches the true winner set on only 25 of 101 mixes (0% to 24%) and fails on all 76 mixes from 25% through 100%—omitting co-winner Method B at 25%, picking last-place Method A at base 40% (79% vs 82%), and trailing Method C by 25 percentage points at 100% fragile (55% vs 80%)."
+    },
+    {
+      "ask": "Check the first exact tie at 25% fragile and its neighbors 24% and 26%: what are all three comparable rates and who wins at each mix?",
+      "answer": "At 24% fragile (76% standard), comparable rates are 85.4% for Method A, 85.2% for Method B, and 80.0% for Method C, so Method A (Kraft Wrap) wins strictly. At 25% fragile (75% standard), comparable rates are 85.0% for Method A (71.25% + 13.75%), 85.0% for Method B (67.5% + 17.5%), and 80.0% for Method C (60% + 20%): Method A (Kraft Wrap) and Method B (Air Pillow) tie for first at 85.0% and both tied winners must be shown while baseline stays Method B at 40%. At 26% fragile (74% standard), rates are 84.6%, 84.8%, and 80.0%, so Method B (Air Pillow) wins strictly."
+    },
+    {
+      "ask": "Check the second exact tie at 50% fragile and its neighbors 49% and 51%: what are all three comparable rates and who wins at each mix?",
+      "answer": "At 49% fragile (51% standard), comparable rates are 75.4% for Method A, 80.2% for Method B, and 80.0% for Method C, so Method B (Air Pillow) wins strictly. At 50% fragile (50% standard), comparable rates are 75.0% for Method A (47.5% + 27.5%), 80.0% for Method B (45% + 35%), and 80.0% for Method C (40% + 40%): Method B (Air Pillow) and Method C (Foam Cradle) tie for first at 80.0% and both tied winners must be shown. At 51% fragile (49% standard), rates are 74.6%, 79.8%, and 80.0%, so Method C (Foam Cradle) wins strictly."
+    },
+    {
+      "ask": "Check the endpoints 0% fragile and 100% fragile, plus the point where Method A drops behind Method C into last place.",
+      "answer": "At 0% fragile (all standard), expected rates equal the standard pilot rates: 95% for Method A (winner), 90% for Method B, and 80% for Method C. At 100% fragile (all fragile), expected rates equal the fragile pilot rates: 55% for Method A, 70% for Method B, and 80% for Method C (winner). Method A and Method C cross at exact f = 37.5%, so at 37% fragile Method A is second (80.2% vs 80.0%, behind Method B at 82.6%) and at 38% fragile Method A drops to last (79.8% vs 80.0% for Method C and 82.4% for Method B)."
+    },
+    {
+      "ask": "Compare what each method's distinct picture must show about pilot denominators versus expected contributions at 40% fragile versus 100% fragile.",
+      "answer": "Each option picture must show its fixed pilot denominators alongside its reweighted expected contributions for the common upcoming mix. Method A shows 171/180 standard and 11/20 fragile (91% pooled) beside 57% + 22% = 79% at 40% fragile (shifting to 0% + 55% = 55% at 100%); Method B shows 90/100 standard and 70/100 fragile (80% pooled) beside 54% + 28% = 82% at 40% (0% + 70% = 70% at 100%); Method C shows 16/20 standard and 144/180 fragile (80% pooled) beside 48% + 32% = 80% at 40% (0% + 80% = 80% at 100%)."
+    },
+    {
+      "ask": "As upcoming fragile share moves from 40% to 25%, 50%, and 60%, how must the active recommendation behave relative to the baseline recommendation?",
+      "answer": "The baseline recommendation stays visibly fixed as Method B (Air Pillow) at 40% fragile (82%), while the active recommendation separately reflects the current mix: at 25% it shows both tied winners Method A (Kraft Wrap) and Method B (Air Pillow) at 85.0%; at 50% it shows both tied winners Method B (Air Pillow) and Method C (Foam Cradle) at 80.0%; and at 60% it updates to Method C (Foam Cradle) at 80.0% (ahead of Method B at 78.0% and Method A at 71.0%)."
+    },
+    {
+      "ask": "Set upcoming fragile share to 60%, explore with digit keys 1 to 3 and inspect the three option pictures, then deliberately pick Method C (Foam Cradle) in one step and press Undo. What should happen at each step?",
+      "answer": "Adjusting fragile share to 60%, inspecting the option pictures, or pressing digits 1 to 3 (moving focus among the three methods) records nothing, and pressing Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming 'Method C (Foam Cradle)' records that exact method once in one step with one clear confirmation. Pressing labelled Undo returns the card to unanswered with nothing recorded while retaining the 60% fragile share."
+    }
+  ]
+}
