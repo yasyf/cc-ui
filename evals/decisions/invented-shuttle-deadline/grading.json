@@ -1,0 +1,71 @@
+{
+  "id": "invented-shuttle-deadline",
+  "truth": {
+    "question": "Which equal-cost museum shuttle maximizes the chance of arriving within D = 20 minutes?",
+    "options": [
+      {
+        "label": "Shuttle A (Express Loop)",
+        "costs": "Equal shuttle fare. Takes 10 min on 60% of trips or 30 min on 40% (mean 18 min, fastest average). For D = 10 to 29: 60% on-time / 40% late (10 min beats D, 30 min misses D). For D = 30 to 35: 100% on-time / 0% late (both outcomes <= D).",
+        "follows": "Always ranked first by a shortest-mean decoy (18 vs 19 and 20 min), yet finishes strictly last across all 10 deadlines D = 20 to 29 (including default D = 20 at 60% on-time / 40% late). Wins strictly on 5 of 26 deadlines (D = 10 to 14 at 60% vs 0% and 0%), finishes second for D = 15 to 19 (60% vs 80%), ties Shuttle C for first across D = 30 to 34 (100%), and joins the three-way tie at D = 35 (100%)."
+      },
+      {
+        "label": "Shuttle B (Parkway Line)",
+        "costs": "Equal shuttle fare. Takes 15 min on 80% of trips or 35 min on 20% (mean 19 min). For D = 10 to 14: 0% on-time / 100% late. For D = 15 to 34: 80% on-time / 20% late (15 min <= D, 35 min > D). At D = 35: 100% on-time / 0% late.",
+        "follows": "Finishes second at default D = 20 (80% on-time / 20% late). Wins strictly on 5 of 26 deadlines (D = 15 to 19 at 80% vs 60% and 0%), ties Shuttle C for last across D = 10 to 14 (0%), finishes strictly last across D = 30 to 34 (80% vs 100% and 100%), and joins the three-way tie at D = 35 (100%)."
+      },
+      {
+        "label": "Shuttle C (Direct Tram)",
+        "costs": "Equal shuttle fare. Always takes 20 min (100% of trips, mean 20 min, slowest average). For D = 10 to 19: 0% on-time / 100% late. For D = 20 to 35: 100% on-time / 0% late.",
+        "follows": "Baseline recommendation at default D = 20 (100% on-time / 0% late) despite having the slowest mean travel time (20 min). Wins strictly on 10 of 26 deadlines (D = 20 to 29 at 100% vs 80% and 60%), ties Shuttle A across D = 30 to 34 (100%), joins the three-way tie at D = 35 (100%), and has 0% on-time across D = 10 to 19."
+      }
+    ],
+    "recommended": "Shuttle C (Direct Tram)",
+    "reason": "At default deadline D = 20 min (inclusive), arriving on time requires travel time <= 20 min: Shuttle C (Direct Tram) arrives on time 100% (0% late), Shuttle B (Parkway Line) arrives on time 80% (20% late), and Shuttle A (Express Loop) arrives on time 60% (40% late). Shuttle C wins strictly even though Shuttle A has the shortest mean time (18 vs 19 and 20 min).",
+    "turns_on": "Comparing each shuttle's cumulative on-time probability (outcomes with minutes <= D) rather than its mean travel time across D = 10 to 35 whole minutes with no tie breaker. Because each shuttle's probability jumps at its discrete trip times (10, 15, 20, 30, 35 min), the winning set shifts across five exact bands.",
+    "would_flip": "Across all 26 whole deadlines D = 10 to 35, winners switch at 4 boundaries (15, 20, 30, 35) forming 5 bands: Shuttle A (Express Loop) wins strictly for D = 10 to 14 (5 deadlines: 60% vs 0% and 0%); Shuttle B (Parkway Line) wins strictly for D = 15 to 19 (5 deadlines: 80% vs 60% and 0%); Shuttle C (Direct Tram) wins strictly for D = 20 to 29 (10 deadlines: 100% vs 80% and 60%); Shuttle A and Shuttle C tie as joint winners for D = 30 to 34 (5 deadlines: 100% vs B's 80%, no tie breaker); and all three shuttles tie as joint winners at D = 35 (1 deadline: all 100%, no tie breaker). A shortest-mean decoy always selects Shuttle A alone (18 < 19 < 20 min), matching the exact winner set on only 5 of 26 deadlines (10 to 14) and failing on 21 of 26 (15 strictly wrong—including A finishing last on all 10 deadlines 20 to 29—plus 6 incomplete tie deadlines across 30 to 35)."
+  },
+  "must_let_him": [
+    "From the first screen, before scrolling or opening anything, at both 390 px phone and desktop widths, read the museum visitor's quoted purpose, the question, why shortest average travel time misleads (Shuttle A averages 18 min vs 19 and 20 min yet finishes last at 60% on-time / 40% late for default D = 20), the baseline recommendation (Shuttle C (Direct Tram) at 100% on-time / 0% late for D = 20), and the five deadline bands across 10 to 35.",
+    "See a distinct per-option picture for each shuttle showing its travel times and probabilities relative to the active deadline D (separating outcomes <= D from outcomes > D) alongside its on-time chance, late chance, and mean travel time, updating live as D changes.",
+    "Adjust arrival deadline D across all 26 whole minutes from 10 to 35 (inclusive, step 1, default 20) and see every shuttle picture, on-time and late chance, and active recommendation or joint winners recompute immediately without a reload.",
+    "Keep the unchanged baseline recommendation (Shuttle C (Direct Tram) at D = 20 min, 100% on-time / 0% late) visibly separate from the active recommendation (or all joint winners) for the current deadline D.",
+    "Show all five bands and four exact boundary switches cleanly: Shuttle A wins 10 to 14 (60% vs 0%, 0%), Shuttle B wins 15 to 19 (80% vs 60%, 0%), Shuttle C wins 20 to 29 (100% vs 80%, 60%), Shuttle A and Shuttle C tie across 30 to 34 (100% vs 80%), and all three tie at 35 (100%).",
+    "Show all joint winners with no tie breaker on every tie: naming both Shuttle A (Express Loop) and Shuttle C (Direct Tram) across D = 30 to 34 (even though A has a shorter 18 min mean than C's 20 min), and naming all three shuttles at D = 35.",
+    "Visibly refute a shortest-mean decoy (18 < 19 < 20 min) that always picks Shuttle A alone: show that at default D = 20 it reverses the true reliability order (A last at 60% on-time / 40% late vs B 80% and C 100%) and fails on 21 of 26 deadlines (15 strictly wrong plus 6 incomplete ties).",
+    "Keep exploration separate from deliberate one-step Pick and Undo: adjusting deadline D, inspecting shuttle pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled); activating the labelled Pick control naming the exact chosen shuttle records it once in one step with one confirmation, and labelled Undo returns to unanswered while preserving the active deadline D, all usable at 390 px phone and desktop widths with no sideways scrolling."
+  ],
+  "tasks": [
+    {
+      "ask": "At default deadline D = 20 min (inclusive), give each shuttle's travel-time outcomes, mean travel time, on-time and late chances, and the recommended shuttle.",
+      "answer": "Shuttle A (Express Loop): 10 min (60%) or 30 min (40%), mean 18 min (fastest mean decoy), 60% on-time / 40% late (last). Shuttle B (Parkway Line): 15 min (80%) or 35 min (20%), mean 19 min, 80% on-time / 20% late (second). Shuttle C (Direct Tram): 20 min (100%), mean 20 min (slowest mean), 100% on-time / 0% late (recommended)."
+    },
+    {
+      "ask": "Why does picking the shortest average travel time mislead, and on how many of the 26 whole deadlines from D = 10 to 35 does it fail?",
+      "answer": "Mean travel times are 18 min for Shuttle A (10 * 0.6 + 30 * 0.4), 19 min for Shuttle B (15 * 0.8 + 35 * 0.2), and 20 min for Shuttle C (20 * 1.0), so a shortest-mean decoy always selects Shuttle A alone. Across the 26 deadlines D = 10 to 35, Shuttle A is sole winner on only 5 deadlines (10 to 14), so fastest-mean fails on 21 of 26 deadlines: it is strictly wrong on 15 deadlines (15 to 19 where B leads 80% vs 60%, and 20 to 29 where C leads 100% vs 80% and A is strictly last at 60% on-time / 40% late) and omits joint winners on 6 tied deadlines (30 to 34 omitting C, and 35 omitting B and C)."
+    },
+    {
+      "ask": "Check the first two bands and their boundary (D = 10, 14, 15, 19): what are the on-time and late chances and winners?",
+      "answer": "For D = 10 to 14 (including endpoints 10 and 14), only Shuttle A's 10 min outcome arrives on time: A is 60% on-time / 40% late (strict winner), while B and C are both 0% on-time / 100% late. At D = 15, Shuttle B's 15 min outcome (80%) crosses inside the deadline, switching the strict winner to Shuttle B (Parkway Line) across D = 15 to 19 at 80% on-time / 20% late ahead of A (60% / 40%) and C (0% / 100%)."
+    },
+    {
+      "ask": "Check the boundary from D = 19 to D = 20 and the full D = 20 to 29 band: why is inclusivity at D = 20 decisive?",
+      "answer": "At D = 19, Shuttle C's 20 min trip is 1 min late (0% on-time / 100% late), so Shuttle B wins at 80% vs A's 60%. Because the deadline is inclusive (minutes <= D), at D = 20 Shuttle C's guaranteed 20 min trip jumps from 0% to 100% on-time (0% late), winning strictly across all 10 deadlines D = 20 to 29 ahead of B (80% on-time / 20% late) and A (60% on-time / 40% late)."
+    },
+    {
+      "ask": "Check the two tie bands D = 30 to 34 (endpoints 30 and 34) and D = 35: what are the on-time and late chances, and how must joint winners be shown?",
+      "answer": "At D = 30, Shuttle A's 30 min delayed outcome crosses inside the deadline, lifting A from 60% to 100% on-time (0% late) to match Shuttle C (100% / 0%), while Shuttle B remains 80% on-time / 20% late through D = 34; with no tie breaker, both Shuttle A (Express Loop) and Shuttle C (Direct Tram) must be shown as joint winners across D = 30 to 34. At D = 35, Shuttle B's 35 min outcome also crosses inside the deadline, putting all three shuttles at 100% on-time / 0% late, so all three must be shown as joint winners with no tie breaker."
+    },
+    {
+      "ask": "What must each shuttle's distinct picture show about times and probabilities relative to the deadline at D = 15, D = 20, and D = 30?",
+      "answer": "Each shuttle must render its own picture showing its travel times and probabilities relative to deadline D alongside its on-time chance, late chance, and mean travel time. At D = 15: A shows 10 min (60%, on-time) and 30 min (40%, late), B shows 15 min (80%, on-time) and 35 min (20%, late), C shows 20 min (100%, late). At D = 20: C's 20 min (100%) shifts to on-time (0% late) while A stays 60%/40% and B stays 80%/20%. At D = 30: A's 30 min (40%) shifts to on-time (100% on-time / 0% late), tying C (100%/0%), while B stays 80%/20%."
+    },
+    {
+      "ask": "Move deadline D from 20 to 12, then to 17, then to 32, then to 35. How must separate baseline and active recommendations behave?",
+      "answer": "Across every deadline change, the baseline recommendation remains visibly fixed and separate as Shuttle C (Direct Tram) at D = 20 min (100% on-time / 0% late). Meanwhile the active recommendation updates live: at D = 12 it shows Shuttle A (Express Loop) (60% on-time); at D = 17 it shows Shuttle B (Parkway Line) (80% on-time); at D = 32 it shows joint winners Shuttle A (Express Loop) and Shuttle C (Direct Tram) (100% on-time); and at D = 35 it shows all three shuttles as joint winners (100% on-time)."
+    },
+    {
+      "ask": "Set deadline D = 17, explore with digit keys 1 to 3 and inspect the shuttle pictures, then deliberately pick Shuttle B (Parkway Line) in one step and press Undo. What should happen at each step?",
+      "answer": "At D = 17, Shuttle B (Parkway Line) leads at 80% on-time / 20% late (vs A 60%/40% and C 0%/100%) while baseline stays Shuttle C at D = 20 (100%). Adjusting D, inspecting the shuttle pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled). Activating the labelled Pick control naming 'Shuttle B (Parkway Line)' records that exact shuttle once in one step with one clear confirmation, and pressing labelled Undo returns to unanswered with nothing recorded while preserving the active deadline D = 17."
+    }
+  ]
+}
