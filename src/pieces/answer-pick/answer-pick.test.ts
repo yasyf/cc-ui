@@ -255,7 +255,7 @@ describe("answer-pick pure decision rules", () => {
   });
 });
 
-function startRepoFileServer(repoRoot: string) {
+function startRepoFileServer(repoRoot: string, inlineRoutes?: Record<string, string>) {
   const mime: Record<string, string> = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -267,6 +267,10 @@ function startRepoFileServer(repoRoot: string) {
     port: 0,
     fetch(req) {
       const pathname = decodeURIComponent(new URL(req.url).pathname);
+      const inlineHtml = inlineRoutes?.[pathname];
+      if (inlineHtml !== undefined) {
+        return new Response(inlineHtml, { headers: { "content-type": "text/html; charset=utf-8" } });
+      }
       const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
       const target = normalize(join(repoRoot, rel));
       if (!target.startsWith(repoRoot) || !existsSync(target)) {
@@ -398,7 +402,28 @@ describe("answer-pick gallery and browser regression", () => {
     "eleven-option digit, Enter, and Escape sequences preserve DOM focus on the focused option at 390 and 1280 without refocusing",
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
-      const server = startRepoFileServer(repoRoot);
+      const choicesJson = JSON.stringify(ELEVEN_CHOICES).replace(/</g, "\\u003c");
+      const fixtureHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
+</head><body><main id="host"></main><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const choices = ${choicesJson};
+const picks = [];
+const handle = mountAnswerPick(document.getElementById("host"), {
+  choices,
+  commitOnOptionEnter: true,
+  shortcutTarget: document,
+  onPick(choice) {
+    picks.push(choice);
+    handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apFixture = { choices, picks, handle };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+      const server = startRepoFileServer(repoRoot, { "/__test-commit-on-enter": fixtureHtml });
 
       try {
         for (const vp of [
@@ -414,12 +439,21 @@ describe("answer-pick gallery and browser regression", () => {
           });
 
           try {
-            await page.goto(`${server.baseUrl}/src/pieces/answer-pick/index.html`, { waitUntil: "load" });
-            await page.waitForFunction(() => document.documentElement.dataset.galleryState === "ready");
+            await page.goto(`${server.baseUrl}/__test-commit-on-enter`, { waitUntil: "load" });
+            await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
 
             const readFocus = () =>
               page.evaluate(() => {
                 const active = document.activeElement;
+                const fix = (
+                  window as unknown as {
+                    __apFixture: {
+                      picks: Array<{ id: string; label: string }>;
+                      handle: { getState: () => { recordState: { status: string; id?: string } } };
+                    };
+                  }
+                ).__apFixture;
+                const rs = fix.handle.getState().recordState;
                 return {
                   isBody: active === document.body,
                   role: active?.getAttribute("role") ?? null,
@@ -427,18 +461,25 @@ describe("answer-pick gallery and browser regression", () => {
                   ariaSelected: active?.getAttribute("aria-selected") ?? null,
                   commitTarget: document.querySelector<HTMLElement>("[data-ap-commit]")?.dataset.apTargetId ?? null,
                   noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
+                  pickCount: fix.picks.length,
+                  status: rs.status,
+                  recordedId: rs.id ?? null,
                 };
               });
 
-            await page.click('[data-ap-choice-id="proxy-cache"]');
+            await page.click('[data-ap-choice-id="opt-5"]');
             expect(await readFocus()).toEqual({
               isBody: false,
               role: "option",
-              choiceId: "proxy-cache",
+              choiceId: "opt-5",
               ariaSelected: "true",
-              commitTarget: "proxy-cache",
+              commitTarget: "opt-5",
               noticeCount: 0,
+              pickCount: 0,
+              status: "idle",
+              recordedId: null,
             });
+            const beforeScrollY = await page.evaluate(() => window.scrollY);
 
             for (const seq of [
               ["1", "0", "Enter", "Escape"],
@@ -449,15 +490,66 @@ describe("answer-pick gallery and browser regression", () => {
                 expect(await readFocus()).toEqual({
                   isBody: false,
                   role: "option",
-                  choiceId: "proxy-cache",
+                  choiceId: "opt-5",
                   ariaSelected: "true",
-                  commitTarget: "proxy-cache",
+                  commitTarget: "opt-5",
                   noticeCount: key === "Escape" ? 0 : 1,
+                  pickCount: 0,
+                  status: "idle",
+                  recordedId: null,
                 });
-                expect(await page.textContent("[data-telemetry-count]")).toBe("0");
-                expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+                expect(await page.evaluate(() => window.scrollY)).toBe(beforeScrollY);
               }
             }
+
+            // Once Escape clears ignored digits, Enter on the still-focused option submits under commitOnOptionEnter
+            await page.keyboard.press("Enter");
+            expect(await readFocus()).toEqual({
+              isBody: true,
+              role: null,
+              choiceId: null,
+              ariaSelected: null,
+              commitTarget: null,
+              noticeCount: 0,
+              pickCount: 1,
+              status: "recorded",
+              recordedId: "opt-5",
+            });
+
+            // Host setChoices redraw replacing the focused choice must not focus the replacement
+            await page.evaluate(() => {
+              const fix = (
+                window as unknown as {
+                  __apFixture: {
+                    handle: { setRecordState: (rs: { status: "idle" }) => void };
+                  };
+                }
+              ).__apFixture;
+              fix.handle.setRecordState({ status: "idle" });
+            });
+            await page.click('[data-ap-choice-id="opt-5"]');
+            await page.evaluate(() => {
+              const fix = (
+                window as unknown as {
+                  __apFixture: {
+                    choices: Array<{ id: string; label: string }>;
+                    handle: { setChoices: (choices: Array<{ id: string; label: string }>) => void };
+                  };
+                }
+              ).__apFixture;
+              fix.handle.setChoices(fix.choices.filter((c) => c.id !== "opt-5"));
+            });
+            expect(await readFocus()).toEqual({
+              isBody: true,
+              role: null,
+              choiceId: null,
+              ariaSelected: null,
+              commitTarget: "opt-1",
+              noticeCount: 0,
+              pickCount: 1,
+              status: "idle",
+              recordedId: null,
+            });
 
             expect(errors).toEqual([]);
           } finally {

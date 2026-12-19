@@ -790,15 +790,8 @@ export function mountAnswerPick(host, options = {}) {
     hintNoteEl.textContent = copy.focusHintNote(state.choices.length, digitFocusAllowed);
   }
 
-  function renderBody(visible, focused, { focusOption } = {}) {
+  function renderBody(visible, focused, { focusOption, preserveFocusId } = {}) {
     const chooserOpen = showList && isChooserOpen(state);
-    const rootNode = root.getRootNode ? root.getRootNode() : document;
-    const activeEl = rootNode && "activeElement" in rootNode ? rootNode.activeElement : document.activeElement;
-    const activeOpt =
-      activeEl instanceof Element && bodySlot.contains(activeEl)
-        ? activeEl.closest("[data-ap-choice-id]")
-        : null;
-    const hadOptionFocus = Boolean(activeOpt && bodySlot.contains(activeOpt));
     bodySlot.replaceChildren();
     bodySlot.hidden = !chooserOpen;
     if (!chooserOpen) return;
@@ -968,8 +961,15 @@ export function mountAnswerPick(host, options = {}) {
 
     bodySlot.append(container);
 
-    if ((focusOption || hadOptionFocus) && focused) {
-      const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(focused.id)}"]`);
+    const focusId = focusOption
+      ? focused
+        ? focused.id
+        : null
+      : preserveFocusId && focused && focused.id === preserveFocusId
+        ? preserveFocusId
+        : null;
+    if (focusId) {
+      const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(focusId)}"]`);
       if (el instanceof HTMLElement) {
         el.focus({ preventScroll: !focusOption });
         if (focusOption && typeof el.scrollIntoView === "function") {
@@ -1125,10 +1125,12 @@ export function mountAnswerPick(host, options = {}) {
       return;
     }
 
+    const targetOption = target && bodySlot.contains(target) ? target.closest("[data-ap-choice-id]") : null;
+    const optionEl = targetOption instanceof HTMLElement && bodySlot.contains(targetOption) ? targetOption : null;
     let source = "host";
     if (target && root.contains(target)) {
       if (target.closest("[data-ap-commit]")) source = "pick-button";
-      else if (target.closest("[data-ap-choice-id]")) source = "option";
+      else if (optionEl) source = "option";
       else if (target.closest("button, a, summary, [role='tab']")) source = "other-control";
     }
 
@@ -1203,7 +1205,32 @@ export function mountAnswerPick(host, options = {}) {
       (Boolean(res.effect && res.effect.moveDomFocus) ||
         (res.effect && (res.effect.type === "focus" || res.effect.type === "change")));
     const focusAfterInput = inInput && Boolean(res.effect && res.effect.moveDomFocus);
-    render({ focusOption: moveDomFocus || focusAfterInput });
+    const optionChoiceId = source === "option" && optionEl ? optionEl.dataset.apChoiceId || null : null;
+    const rootNode = root.getRootNode ? root.getRootNode() : document;
+    const activeEl = rootNode && "activeElement" in rootNode ? rootNode.activeElement : document.activeElement;
+    const optionIsActive = Boolean(optionEl && activeEl instanceof Element && optionEl.contains(activeEl));
+    const isIgnoredDigitKey =
+      /^[0-9]$/.test(ev.key) &&
+      res.state.ignoredDigits !== prevState.ignoredDigits &&
+      res.state.ignoredDigits.length > 0;
+    const isClearIgnoredEscape =
+      ev.key === "Escape" &&
+      !prevState.filter &&
+      prevState.ignoredDigits.length > 0 &&
+      res.state.ignoredDigits.length === 0;
+    const preserveFocusId =
+      !inInput &&
+      showList &&
+      source === "option" &&
+      optionIsActive &&
+      Boolean(optionChoiceId) &&
+      prevState.focusedId === optionChoiceId &&
+      res.state.focusedId === optionChoiceId &&
+      !res.effect &&
+      (isIgnoredDigitKey || isClearIgnoredEscape)
+        ? optionChoiceId
+        : null;
+    render({ focusOption: moveDomFocus || focusAfterInput, preserveFocusId });
     if (res.effect) dispatchEffect(res.effect);
   }
 
