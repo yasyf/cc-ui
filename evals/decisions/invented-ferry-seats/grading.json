@@ -1,0 +1,80 @@
+{
+  "id": "invented-ferry-seats",
+  "truth": {
+    "question": "How should the morning ferry split its 90 seats between Island A (80 requests) and Island B (40 requests)?",
+    "options": [
+      {
+        "label": "Favor A (70/20)",
+        "costs": "At base demand (80 A, 40 B): Island A 70/80 served (7/8 = 87.5%, 10 waiting, 0 unused), Island B 20/40 served (1/2 = 50.0%, 20 waiting, 0 unused); lower fraction 1/2 (50.0%), 90 total served, 30 waiting, 0 unused. Across B demand 20 to 80 it always fills all 90 seats with 0 unused seats, but its lower fraction drops from 7/8 (87.5% at 20 to 22) to 20/d_B (10/13 at 26, 20/27 at 27, 1/2 at 40, 5/12 at 48, 1/4 = 25.0% at 80).",
+        "follows": "Wins strictly for Island B demand 20 to 26 (where Island B's served share is still above 3/4, including 7/8 = 87.5% at 20 and 10/13 = 76.9% at 26). Loses to Balanced (60/30) starting at 27 (20/27 < 3/4) and drops to last place from 33 through 80 (tying Protect B (50/40) for second at 32 on lower fraction 5/8 and taking second via 90 vs 82 total served). A totals-only decoy breaking ties by larger Island A allocation wrongly picks Favor A (70/20) across the entire 20 to 80 range."
+      },
+      {
+        "label": "Balanced (60/30)",
+        "costs": "At base demand (80 A, 40 B): Island A 60/80 served (3/4 = 75.0%, 20 waiting, 0 unused), Island B 30/40 served (3/4 = 75.0%, 10 waiting, 0 unused); lower fraction 3/4 (75.0%), 90 total served, 30 waiting, 0 unused. Below 30 B requests it leaves 30 - d_B seats unused on Island B (10 unused at 20 for 80 served; 3 unused at 27 for 87 served); at 30 to 80 B requests it fills all 90 seats with 0 unused, with lower fraction 3/4 through 40 and 30/d_B from 41 to 80 (5/8 = 62.5% at 48, 3/8 = 37.5% at 80).",
+        "follows": "Baseline recommendation at base demand 40 and strict winner across Island B demand 27 to 47 (including 27 to 29 where it beats Favor A (70/20) on lower fraction 3/4 vs 20/d_B despite leaving 1 to 3 Island B seats unused). Ties Protect B (50/40) exactly at 48 on both lower fraction (30/48 = 5/8 = 62.5%) and total served (90), then loses strictly to Protect B (50/40) from 49 through 80."
+      },
+      {
+        "label": "Protect B (50/40)",
+        "costs": "At base demand (80 A, 40 B): Island A 50/80 served (5/8 = 62.5%, 30 waiting, 0 unused), Island B 40/40 served (1/1 = 100.0%, 0 waiting, 0 unused); lower fraction 5/8 (62.5%), 90 total served, 30 waiting, 0 unused. Below 40 B requests it leaves 40 - d_B seats unused on Island B (20 unused at 20 for 70 served; 8 unused at 32 for 82 served); at 40 to 80 B requests it fills all 90 seats with 0 unused, with lower fraction 5/8 through 64 (both islands equal at 5/8 at 64) and 40/d_B from 65 to 80 (1/2 = 50.0% at 80).",
+        "follows": "Loses to Balanced (60/30) across Island B demand 20 to 47 because Island A is capped at 5/8 (62.5%), ties Balanced (60/30) exactly at 48 (both at 5/8 lower fraction and 90 total served), and wins strictly across 49 to 80 (at 49, 5/8 = 245/392 vs 30/49 = 240/392; at 80, 1/2 = 50.0% vs 3/8 = 37.5% and 1/4 = 25.0%)."
+      }
+    ],
+    "recommended": "Balanced (60/30)",
+    "reason": "At base demand (80 requests for Island A, 40 for Island B), all three splits fill all 90 seats with zero unused seats, so total served cannot separate them; Balanced (60/30) maximizes the lower fraction served at 3/4 (75.0%) on both islands, ahead of Protect B (50/40) at 5/8 (62.5%) and Favor A (70/20) at 1/2 (50.0%).",
+    "turns_on": "Which island becomes the worse-served bottleneck as Island B demand moves relative to fixed Island A demand (80), because unused seats cannot transfer and total seats filled stays tied at 90 for every split once Island B demand reaches 40. Comparing exact ratios produces two regime switches: Favor A (70/20) vs Balanced (60/30) crosses at exact d_B = 80/3 = 26 2/3 (so Favor A wins through 26 and Balanced wins from 27, even with 3 unused seats at 27), and Balanced (60/30) vs Protect B (50/40) meets at exact d_B = 48 where 30/48 = 50/80 = 5/8 (62.5%) with both filling 90 seats before Protect B wins strictly from 49 through 80.",
+    "would_flip": "To Favor A (70/20): whenever Island B demand is 20 to 26 (at 20, lower fraction 7/8 = 87.5% vs 3/4 = 75.0% and 5/8 = 62.5%, and 90 vs 80 vs 70 served; at 26, 20/26 = 10/13 > 3/4 since 40 > 39). Exact top tie between Balanced (60/30) and Protect B (50/40) at Island B demand 48 (both achieve exact lower fraction 5/8 = 62.5% and 90 total served, 0 unused). To Protect B (50/40): whenever Island B demand is 49 to 80 (at 49, 5/8 = 245/392 > 30/49 = 240/392; at 80, 1/2 = 50.0% vs 3/8 = 37.5% and 1/4 = 25.0%). A plausible totals-only decoy (maximize total served, breaking ties by larger Island A allocation) fails on all 54 integer demands from 27 to 80 because it always picks Favor A (70/20)."
+  },
+  "must_let_him": [
+    "From the first screen, before scrolling or opening anything, at both 390 px phone and desktop widths, read the harbor master's quoted purpose, the question, why maximizing total seats filled hides uneven service (all three splits fill 90 seats at base demand 40 while Island B served share spans 50.0% to 100.0%), the baseline recommendation (Balanced (60/30) at 40 Island B requests, 3/4 = 75.0%), and the flip caveats for 20 to 26, 48 tie, and 49 to 80.",
+    "See a distinct seat-allocation picture for each of the three splits showing served seats, waiting passengers, and unused non-transferable seats separately for Island A and Island B, paired with exact served fractions, the highlighted lower fraction served, and total served, waiting and unused counts.",
+    "Adjust Island B passenger requests from 20 to 80 by 1 (including 20, 26, 27, 40, 48, 49, and 80, with Island A fixed at 80) and see every option's picture, served/waiting/unused counts, exact fractions, consequences, and current computed winner recompute immediately without a reload.",
+    "Keep the unchanged baseline recommendation (Balanced (60/30) at 40 Island B requests) visibly distinct from the current computed winner (or tied winners at 48) for the active demand.",
+    "See the exact switch between 26 and 27 by exact ratio (at 26, Favor A (70/20) wins 10/13 > 3/4; at 27, Balanced (60/30) wins 3/4 > 20/27 even while serving 87 total with 3 unused Island B seats vs 90 served for Favor A).",
+    "See the exact top tie at Island B demand 48 naming both Balanced (60/30) and Protect B (50/40) at lower fraction 5/8 (62.5%) and 90 total served (while Favor A sits at 5/12), followed by Protect B (50/40) winning strictly at 49 (5/8 > 30/49) through 80 (1/2 = 50.0%).",
+    "Visibly refute a totals-only model breaking ties by larger Island A allocation: show that at base demand 40 all three splits tie at 90 seats filled yet Favor A (70/20) leaves half of Island B waiting (50.0% vs 75.0%), and at 80 it leaves three-quarters of Island B waiting (25.0% vs 50.0%).",
+    "Keep exploration separate from deliberate one-step Pick and Undo: changing Island B demand, inspecting seat pictures, or pressing digits 1 to 3 records nothing (and Enter on an option records nothing unless commitOnOptionEnter is enabled); activating the labelled Pick control naming the exact chosen split records it once in one step with one confirmation, and labelled Undo returns to unanswered while keeping active Island B demand.",
+    "Use all of it at 390 px phone width and desktop width with no sideways scrolling, keyboard and touch access to every control, and labelled Pick and Undo visible without hunting."
+  ],
+  "tasks": [
+    {
+      "ask": "At base demand (80 requests for Island A, 40 for Island B), give served, waiting, and unused seats per island, exact per-island fractions served, lower fraction served, and total served for all three splits, and name the recommendation.",
+      "answer": "Favor A (70/20): A 70 served, 10 waiting, 0 unused (7/8 = 87.5%); B 20 served, 20 waiting, 0 unused (1/2 = 50.0%); lower fraction 1/2 (50.0%), 90 total served. Balanced (60/30): A 60 served, 20 waiting, 0 unused (3/4 = 75.0%); B 30 served, 10 waiting, 0 unused (3/4 = 75.0%); lower fraction 3/4 (75.0%), 90 total served (recommended). Protect B (50/40): A 50 served, 30 waiting, 0 unused (5/8 = 62.5%); B 40 served, 0 waiting, 0 unused (1/1 = 100.0%); lower fraction 5/8 (62.5%), 90 total served."
+    },
+    {
+      "ask": "Why does maximizing total seats filled fail at base demand (40 Island B requests), and what does a totals-only decoy breaking ties by larger Island A allocation choose across the full 20 to 80 range?",
+      "answer": "At 40 Island B requests all three splits fill all 90 seats (0 unused, 30 waiting), so total seats served is a three-way tie at 90 and completely hides that Island B's served fraction ranges from 50.0% to 100.0%. Breaking total-served ties by larger Island A allocation picks Favor A (70/20) for all 61 values from 20 to 80 (90 served everywhere), agreeing with the fairness rule only at 20 to 26 and failing on all 54 demands from 27 through 80—including base 40 (50.0% vs 75.0%), the 48 tie (5/12 vs 5/8), and 80 (25.0% vs 50.0%)."
+    },
+    {
+      "ask": "Move Island B demand to 20 (Island A stays 80). What are each split's served, waiting, and unused seats, lower fraction served, and winner?",
+      "answer": "Favor A (70/20): A 70 served, 10 waiting, 0 unused (7/8 = 87.5%); B 20 served, 0 waiting, 0 unused (1/1 = 100.0%); lower fraction 7/8 (87.5%), 90 served, 0 unused (winner). Balanced (60/30): A 60 served, 20 waiting (3/4 = 75.0%); B 20 served, 0 waiting, 10 unused (100.0%); lower fraction 3/4 (75.0%), 80 served, 10 unused. Protect B (50/40): A 50 served, 30 waiting (5/8 = 62.5%); B 20 served, 0 waiting, 20 unused (100.0%); lower fraction 5/8 (62.5%), 70 served, 20 unused."
+    },
+    {
+      "ask": "Check the switch between Favor A (70/20) and Balanced (60/30) at Island B demand 26 and 27 using exact ratios. Why does Balanced win at 27 despite leaving seats unused?",
+      "answer": "The exact crossover is 20 / d_B = 3/4, or d_B = 80/3 = 26 2/3, so there is no integer tie. At 26, Favor A (70/20) has lower fraction 20/26 = 10/13 = 40/52 (~76.9%) vs Balanced (60/30) at 3/4 = 39/52 (75.0%), so Favor A wins (90 vs 86 served, 0 vs 4 unused). At 27, Balanced (60/30) has lower fraction 3/4 = 81/108 (75.0%) vs Favor A (70/20) at 20/27 = 80/108 (~74.1%), so Balanced wins strictly even though it serves 87 total seats with 3 unused Island B seats against Favor A's 90 served and 0 unused."
+    },
+    {
+      "ask": "At Island B demand 32, which two splits tie on lower fraction served, how does the secondary rule break that tie, and which split wins overall?",
+      "answer": "Balanced (60/30) wins uniquely with lower fraction 3/4 (75.0%; A 60/80, B 30/32 = 15/16) and 90 total served. For second place, Favor A (70/20) (B 20/32 = 5/8) and Protect B (50/40) (A 50/80 = 5/8) tie exactly on lower fraction at 5/8 (62.5%); the secondary total-served rule breaks that second-place tie in favor of Favor A (70/20) with 90 total served (0 unused) ahead of Protect B (50/40) with 82 total served (8 unused)."
+    },
+    {
+      "ask": "Move Island B demand to 48. What are each split's exact ratios and totals, which options tie, and what should the applet display?",
+      "answer": "Favor A (70/20): A 7/8, B 20/48 = 5/12 (~41.7%), lower fraction 5/12, 90 served (38 waiting, 0 unused). Balanced (60/30): A 3/4 (75.0%), B 30/48 = 5/8 (62.5%), lower fraction 5/8 (62.5%), 90 served (20 A + 18 B = 38 waiting, 0 unused). Protect B (50/40): A 5/8 (62.5%), B 40/48 = 5/6 (~83.3%), lower fraction 5/8 (62.5%), 90 served (30 A + 8 B = 38 waiting, 0 unused). Balanced (60/30) and Protect B (50/40) tie exactly on both lower fraction (5/8) and total served (90); the applet names both as tied winners while keeping the unchanged baseline recommendation as Balanced (60/30) at 40."
+    },
+    {
+      "ask": "Check one passenger below and above the 48 tie: what wins at Island B demand 47 and at 49 by exact ratios?",
+      "answer": "At 47, Balanced (60/30) has lower fraction 30/47 = 240/376 (~63.8%) vs Protect B (50/40) at 5/8 = 235/376 (62.5%) and Favor A (70/20) at 20/47 (~42.6%), so Balanced (60/30) wins strictly (all serve 90). At 49, Protect B (50/40) has lower fraction 5/8 = 245/392 (62.5%) vs Balanced (60/30) at 30/49 = 240/392 (~61.2%) and Favor A (70/20) at 20/49 (~40.8%), so Protect B (50/40) wins strictly (all serve 90)."
+    },
+    {
+      "ask": "Move Island B demand to 80 (matching Island A's 80 requests). What are each split's served, waiting, and unused seats, exact lower fraction, and winner?",
+      "answer": "All three splits fill 90 seats with 0 unused and 70 total waiting, but their Island B service diverges sharply: Favor A (70/20) serves 70/80 A (7/8 = 87.5%, 10 waiting) and 20/80 B (1/4 = 25.0%, 60 waiting), lower fraction 1/4 (25.0%); Balanced (60/30) serves 60/80 A (3/4 = 75.0%, 20 waiting) and 30/80 B (3/8 = 37.5%, 50 waiting), lower fraction 3/8 (37.5%); Protect B (50/40) serves 50/80 A (5/8 = 62.5%, 30 waiting) and 40/80 B (1/2 = 50.0%, 40 waiting), lower fraction 1/2 (50.0%)—the strict winner."
+    },
+    {
+      "ask": "Compare what each option's seat picture must show at Island B demand 20 versus 40 versus 80 so unused non-transferable seats and stranded queues are unmistakable.",
+      "answer": "Each option needs its own Island A and Island B seat-allocation picture showing served seats, waiting passengers, and unused seats separately per island. At 20 B requests, Balanced (60/30) must show 10 unused Island B seats alongside 20 waiting Island A passengers (and Protect B must show 20 unused Island B seats alongside 30 waiting Island A passengers) because seats cannot transfer. At 40 and 80 B requests, unused seats drop to 0 on all three pictures while waiting queues shift sharply between Island A and Island B (at 40: 10 A / 20 B for 70/20, 20 A / 10 B for 60/30, 30 A / 0 B for 50/40; at 80: 10 A / 60 B, 20 A / 50 B, 30 A / 40 B)."
+    },
+    {
+      "ask": "Set Island B demand to 80, explore with digit keys 1 to 3 and inspect the option pictures, then deliberately pick Protect B (50/40) in one step and press Undo. What should happen at each step?",
+      "answer": "Adjusting Island B demand to 80, inspecting option pictures, or pressing digits 1 to 3 (moving focus among the three splits) records nothing, and pressing Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming 'Protect B (50/40)' records that exact option once with one clear confirmation. Pressing labelled Undo returns the card to unanswered with nothing recorded while keeping Island B demand at 80."
+    }
+  ]
+}

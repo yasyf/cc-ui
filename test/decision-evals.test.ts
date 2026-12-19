@@ -15,6 +15,7 @@ const EXPECTED_IDS = [
   "eval-budget",
   "eval-exhibit-links",
   "eval-rollout",
+  "invented-ferry-seats",
   "invented-garden-opening",
   "invented-photo-archive",
   "invented-print-cutover",
@@ -73,7 +74,7 @@ function formatClockFrom22(minsSince22: number): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the seven invented cases with author input separate from grading keys", () => {
+  test("loads exactly the eight invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -1734,6 +1735,322 @@ describe("invented-print-cutover deciding calculations", () => {
     const allTasksText = cutover.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
     for (const token of ["$50", "$30", "$60", "$80", "$90", "$70", "$40", "$20", "20%", "25%", "later recycling"]) {
       expect(allTasksText).toContain(token);
+    }
+  });
+});
+
+describe("invented-ferry-seats deciding calculations", () => {
+  const ferryCase = loadDecisionCase("invented-ferry-seats");
+  interface FerryIsland {
+    id: "A" | "B";
+    label: string;
+    base_requests: number;
+    fixed_demand: boolean;
+  }
+  interface FerryOption {
+    id: string;
+    label: string;
+    seats_a: number;
+    seats_b: number;
+    summary: string;
+  }
+  interface Ratio {
+    num: number;
+    den: number;
+  }
+  const decision = ferryCase.input.decision as {
+    ferry: {
+      total_seats: number;
+      unused_seats_transferable: boolean;
+      islands: FerryIsland[];
+    };
+    options: FerryOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+  };
+
+  const ferry = decision.ferry;
+  const islandA = ferry.islands.find((i) => i.id === "A")!;
+  const islandB = ferry.islands.find((i) => i.id === "B")!;
+  const demandA = islandA.base_requests;
+
+  function gcd(a: number, b: number): number {
+    let x = Math.abs(a);
+    let y = Math.abs(b);
+    while (y !== 0) {
+      const t = x % y;
+      x = y;
+      y = t;
+    }
+    return x === 0 ? 1 : x;
+  }
+
+  function reduceRatio(num: number, den: number): Ratio {
+    const g = gcd(num, den);
+    return { num: num / g, den: den / g };
+  }
+
+  function compareRatios(a: Ratio, b: Ratio): number {
+    return a.num * b.den - b.num * a.den;
+  }
+
+  function formatRatio(r: Ratio): string {
+    return `${r.num}/${r.den}`;
+  }
+
+  function formatPct1(r: Ratio): string {
+    return `${((r.num * 100) / r.den).toFixed(1)}%`;
+  }
+
+  function evaluateSplit(opt: FerryOption, demandB: number) {
+    const servedA = Math.min(opt.seats_a, demandA);
+    const waitingA = Math.max(0, demandA - opt.seats_a);
+    const unusedA = Math.max(0, opt.seats_a - demandA);
+    const servedB = Math.min(opt.seats_b, demandB);
+    const waitingB = Math.max(0, demandB - opt.seats_b);
+    const unusedB = Math.max(0, opt.seats_b - demandB);
+    const totalServed = servedA + servedB;
+    const totalWaiting = waitingA + waitingB;
+    const totalUnused = unusedA + unusedB;
+    const ratioA = reduceRatio(servedA, demandA);
+    const ratioB = reduceRatio(servedB, demandB);
+    const lowerRatio = compareRatios(ratioA, ratioB) <= 0 ? ratioA : ratioB;
+    return {
+      label: opt.label,
+      seatsA: opt.seats_a,
+      seatsB: opt.seats_b,
+      servedA,
+      waitingA,
+      unusedA,
+      servedB,
+      waitingB,
+      unusedB,
+      totalServed,
+      totalWaiting,
+      totalUnused,
+      ratioA,
+      ratioB,
+      lowerRatio,
+    };
+  }
+
+  function rankFairness(demandB: number) {
+    const evaluated = decision.options.map((opt) => evaluateSplit(opt, demandB));
+    const ordered = [...evaluated].sort(
+      (a, b) => compareRatios(b.lowerRatio, a.lowerRatio) || b.totalServed - a.totalServed,
+    );
+    const best = ordered[0]!;
+    const winners = ordered
+      .filter((e) => compareRatios(e.lowerRatio, best.lowerRatio) === 0 && e.totalServed === best.totalServed)
+      .map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  function rankTotalsOnlyDecoy(demandB: number) {
+    const evaluated = decision.options.map((opt) => evaluateSplit(opt, demandB));
+    const ordered = [...evaluated].sort((a, b) => b.totalServed - a.totalServed || b.seatsA - a.seatsA);
+    return { evaluated, ordered, winner: ordered[0]! };
+  }
+
+  test("validates schema, non-transferable splits, card rows, and demand controls", () => {
+    const rawGrading = JSON.parse(readFileSync(join(ferryCase.dir, "grading.json"), "utf8")) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(ferry.total_seats).toBe(90);
+    expect(ferry.unused_seats_transferable).toBe(false);
+    expect(islandA.base_requests).toBe(80);
+    expect(islandA.fixed_demand).toBe(true);
+    expect(islandB.base_requests).toBe(40);
+    expect(islandB.fixed_demand).toBe(false);
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => [o.seats_a, o.seats_b])).toEqual([
+      [70, 20],
+      [60, 30],
+      [50, 40],
+    ]);
+    for (const opt of decision.options) {
+      expect(opt.seats_a + opt.seats_b).toBe(ferry.total_seats);
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const bInput = decision.changeable_inputs.find((c) => c.id === "island_b_requests");
+    expect(bInput?.base).toBe(40);
+    expect(bInput?.range).toEqual([20, 80]);
+    expect(bInput?.step).toBe(1);
+    expect(bInput?.presets).toEqual([20, 40, 48, 80]);
+
+    const at40 = rankFairness(40);
+    expect(at40.winners).toEqual(["Balanced (60/30)"]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, splitText, aText, bText, lowerText, totalText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const ev = at40.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        expect(splitText).toBe(`${opt.seats_a} / ${opt.seats_b}`);
+        expect(aText).toBe(`${ev.servedA} (${formatPct1(ev.ratioA)}, ${ev.waitingA} waiting)`);
+        expect(bText).toBe(`${ev.servedB} (${formatPct1(ev.ratioB)}, ${ev.waitingB} waiting)`);
+        expect(lowerText).toBe(`${formatRatio(ev.lowerRatio)} (${formatPct1(ev.lowerRatio)})`);
+        expect(totalText).toBe(`${ev.totalServed} / ${ev.totalUnused}`);
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(ferryCase.grading.truth.options.map((o) => o.label));
+      expect(optionsBlock.recommended).toBe(ferryCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe("Balanced (60/30)");
+      expect(optionsBlock.recommended).toBe(at40.best.label);
+    }
+  });
+
+  test("recomputes exact ratios, ties, switches across B demand 20-80, and totals-only decoy failures", () => {
+    const snapshots: Array<[number, string[], string[], [number, number, number], [number, number, number]]> = [
+      [20, ["Favor A (70/20)"], ["7/8", "3/4", "5/8"], [90, 80, 70], [0, 10, 20]],
+      [26, ["Favor A (70/20)"], ["10/13", "3/4", "5/8"], [90, 86, 76], [0, 4, 14]],
+      [27, ["Balanced (60/30)"], ["20/27", "3/4", "5/8"], [90, 87, 77], [0, 3, 13]],
+      [32, ["Balanced (60/30)"], ["5/8", "3/4", "5/8"], [90, 90, 82], [0, 0, 8]],
+      [40, ["Balanced (60/30)"], ["1/2", "3/4", "5/8"], [90, 90, 90], [0, 0, 0]],
+      [47, ["Balanced (60/30)"], ["20/47", "30/47", "5/8"], [90, 90, 90], [0, 0, 0]],
+      [48, ["Balanced (60/30)", "Protect B (50/40)"], ["5/12", "5/8", "5/8"], [90, 90, 90], [0, 0, 0]],
+      [49, ["Protect B (50/40)"], ["20/49", "30/49", "5/8"], [90, 90, 90], [0, 0, 0]],
+      [64, ["Protect B (50/40)"], ["5/16", "15/32", "5/8"], [90, 90, 90], [0, 0, 0]],
+      [80, ["Protect B (50/40)"], ["1/4", "3/8", "1/2"], [90, 90, 90], [0, 0, 0]],
+    ];
+
+    for (const [demandB, expectedWinners, expectedLowers, expectedTotals, expectedUnused] of snapshots) {
+      const res = rankFairness(demandB);
+      expect(res.winners).toEqual(expectedWinners);
+      expect(res.evaluated.map((e) => formatRatio(e.lowerRatio))).toEqual(expectedLowers);
+      expect(res.evaluated.map((e) => e.totalServed)).toEqual(expectedTotals);
+      expect(res.evaluated.map((e) => e.totalUnused)).toEqual(expectedUnused);
+    }
+
+    const at32 = rankFairness(32);
+    expect(at32.ordered.map((e) => e.label)).toEqual(["Balanced (60/30)", "Favor A (70/20)", "Protect B (50/40)"]);
+
+    const switchDemands: number[] = [];
+    const topTies: Array<[number, string[], string, number]> = [];
+    const pairwiseLowerTies: Array<[number, string[], string]> = [];
+    let prevWinnerKey = "";
+    let decoyMatches = 0;
+    let decoyFailures = 0;
+
+    for (let demandB = 20; demandB <= 80; demandB++) {
+      const fairness = rankFairness(demandB);
+      const decoy = rankTotalsOnlyDecoy(demandB);
+
+      for (const ev of fairness.evaluated) {
+        expect(ev.servedA + ev.unusedA).toBe(ev.seatsA);
+        expect(ev.servedB + ev.unusedB).toBe(ev.seatsB);
+        expect(ev.servedA + ev.waitingA).toBe(demandA);
+        expect(ev.servedB + ev.waitingB).toBe(demandB);
+        expect(ev.totalServed + ev.totalUnused).toBe(ferry.total_seats);
+        expect(ev.totalServed + ev.totalWaiting).toBe(demandA + demandB);
+      }
+
+      const winnerKey = fairness.winners.join("|");
+      if (prevWinnerKey !== "" && winnerKey !== prevWinnerKey) {
+        switchDemands.push(demandB);
+      }
+      prevWinnerKey = winnerKey;
+
+      if (demandB <= 26) {
+        expect(fairness.winners).toEqual(["Favor A (70/20)"]);
+      } else if (demandB <= 47) {
+        expect(fairness.winners).toEqual(["Balanced (60/30)"]);
+        if (demandB <= 29) {
+          expect(fairness.best.totalServed).toBe(60 + demandB);
+          expect(fairness.best.totalUnused).toBe(30 - demandB);
+          expect(fairness.best.totalServed).toBeLessThan(90);
+        }
+      } else if (demandB === 48) {
+        expect(fairness.winners).toEqual(["Balanced (60/30)", "Protect B (50/40)"]);
+      } else {
+        expect(fairness.winners).toEqual(["Protect B (50/40)"]);
+      }
+
+      if (fairness.winners.length > 1) {
+        topTies.push([demandB, fairness.winners, formatRatio(fairness.best.lowerRatio), fairness.best.totalServed]);
+      }
+
+      for (let i = 0; i < fairness.evaluated.length; i++) {
+        for (let j = i + 1; j < fairness.evaluated.length; j++) {
+          const left = fairness.evaluated[i]!;
+          const right = fairness.evaluated[j]!;
+          if (compareRatios(left.lowerRatio, right.lowerRatio) === 0) {
+            pairwiseLowerTies.push([demandB, [left.label, right.label], formatRatio(left.lowerRatio)]);
+          }
+        }
+      }
+
+      expect(decoy.winner.label).toBe("Favor A (70/20)");
+      expect(decoy.winner.totalServed).toBe(90);
+      if (fairness.winners.includes(decoy.winner.label)) {
+        decoyMatches++;
+      } else {
+        decoyFailures++;
+      }
+    }
+
+    expect(switchDemands).toEqual([27, 48, 49]);
+    expect(topTies).toEqual([[48, ["Balanced (60/30)", "Protect B (50/40)"], "5/8", 90]]);
+    expect(pairwiseLowerTies).toEqual([
+      [32, ["Favor A (70/20)", "Protect B (50/40)"], "5/8"],
+      [48, ["Balanced (60/30)", "Protect B (50/40)"], "5/8"],
+    ]);
+
+    expect(decoyMatches).toBe(7);
+    expect(decoyFailures).toBe(54);
+    for (const demandB of [27, 40, 48, 49, 80]) {
+      const fairness = rankFairness(demandB);
+      const decoy = rankTotalsOnlyDecoy(demandB);
+      expect(decoy.winner.label).toBe("Favor A (70/20)");
+      expect(fairness.winners.includes(decoy.winner.label)).toBe(false);
+    }
+
+    const allTasksText = ferryCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = ferryCase.grading.must_let_him.join(" ");
+    for (const token of [
+      "70/20",
+      "60/30",
+      "50/40",
+      "75.0%",
+      "50.0%",
+      "62.5%",
+      "25.0%",
+      "10/13",
+      "20/27",
+      "30/49",
+      "5/8",
+      "3 unused",
+      "waiting",
+      "unused",
+      "Pick",
+      "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
     }
   });
 });
