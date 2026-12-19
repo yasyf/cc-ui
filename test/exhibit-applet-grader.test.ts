@@ -2846,12 +2846,12 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
           expect(quietAllUpRelayNote.text).toMatch(
             /Quiet:\s*1 Mbps each[\s\S]*12 Mbps cell fits 12\/wing[\s\S]*24 Mbps wing link \(24\/wing\)[\s\S]*48 Mbps shared fibre U \(48 shared\)[\s\S]*all 24 fit/i,
           );
-          expect(quietAllUpRelayNote.text).not.toContain("2 Mbps");
+          expect(quietAllUpRelayNote.text).not.toMatch(/\b2 Mbps each\b/i);
 
           expect(galaCnCeDownRelayNote.text).toMatch(
             /Gala:\s*3 Mbps each[\s\S]*12 Mbps cell fits 4\/wing[\s\S]*24 Mbps wing link \(8\/wing\)[\s\S]*48 Mbps shared fibre U \(16 shared\)[\s\S]*North rises 4\/10 to 8\/10;\s*East rises 4\/8 to 8\/8/i,
           );
-          expect(galaCnCeDownRelayNote.text).not.toContain("2 Mbps");
+          expect(galaCnCeDownRelayNote.text).not.toMatch(/\b2 Mbps each\b/i);
         }
       } finally {
         server.stop(true);
