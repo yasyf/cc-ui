@@ -52,13 +52,51 @@ export interface ArchiveScenarioStepExpectation {
   maxRestoreWait: RestoreWaitLabel;
   minNines: DurabilityLabel;
   regionRule: RegionRuleLabel;
-  budgetCapUsd: number | null;
   expectedWinners: readonly string[];
   expectedWinnerCents: number | null;
   expectedFittingCount: number;
   expectedCrossingGb?: number;
   expectedRows: readonly ArchiveTierRowExpectation[];
   checkDynamicCard?: ArchiveDynamicCardExpectation;
+}
+
+export interface OptionKeyFocusFailure {
+  sequence: string;
+  key: string;
+  actualFocus: string;
+  expectedFocus: string;
+  selectedOption: string | null;
+  pickTarget: string | null;
+  expectedPickTarget: string;
+}
+
+export interface ArchiveNoFitCardExpectation {
+  label: string;
+  expectedCents: number;
+  svgFailPatterns: readonly RegExp[];
+  consequenceFailPatterns: readonly RegExp[];
+}
+
+export interface ArchiveNoFitSpec {
+  restoredGb: number;
+  purgedGb: number;
+  maxRestoreWait: RestoreWaitLabel;
+  minNines: DurabilityLabel;
+  regionRule: RegionRuleLabel;
+  expectedRows: readonly ArchiveTierRowExpectation[];
+  expectedCards: readonly ArchiveNoFitCardExpectation[];
+}
+
+export interface ArchiveNoFitReport {
+  hasHorizontalOverflow: boolean;
+  controlsReady: boolean;
+  winnerNoFitOk: boolean;
+  tableExclusionsOk: boolean;
+  cardExclusionsOk: boolean;
+  choiceExclusionsOk: boolean;
+  exploredSafelyOk: boolean;
+  reasons: string[];
+  passed: boolean;
 }
 
 export interface ArchiveGradingSpec {
@@ -121,13 +159,13 @@ export interface ArchiveGradeReport {
     tieChecksOk: boolean;
     purgeFlipsOk: boolean;
     movingCrossingOk: boolean;
-    noFitOk: boolean;
     dynamicPicturesOk: boolean;
     passed: boolean;
   };
   digits: {
     hostOk: boolean;
     optionOk: boolean;
+    optionKeyFailures: OptionKeyFocusFailure[];
     passed: boolean;
   };
   choices: {
@@ -145,7 +183,6 @@ const PURGED_INPUT_NAME = /purged\s+gb\s+a\s+month/i;
 const WAIT_SELECT_NAME = /longest\s+restore\s+wait\s+allowed/i;
 const NINES_SELECT_NAME = /durability\s+needed/i;
 const REGION_SELECT_NAME = /where\s+data\s+may\s+live/i;
-const BUDGET_CAP_INPUT_NAME = /optional\s+monthly\s+budget\s+cap|budget\s+cap/i;
 const DIGIT_NOTICE_PATTERN = /digits\s+are\s+disabled\s+for\s+11\s+choices/i;
 const NUMBER_PREFIX_PATTERN = /^\s*\d+[\s.):-]/;
 
@@ -218,6 +255,100 @@ async function hasVisibleDigitNotice(page: Page): Promise<boolean> {
 async function hasRecordedStatus(page: Page): Promise<boolean> {
   const recorded = page.getByRole("status").filter({ hasText: /Recorded:/i });
   return (await recorded.count()) > 0;
+}
+
+async function readDomFocusEvidence(
+  page: Page,
+  expectedLabel: string,
+): Promise<{ matchesExpectedOption: boolean; actualFocus: string }> {
+  return page.evaluate((expected) => {
+    const active = document.activeElement;
+    if (!active) return { matchesExpectedOption: false, actualFocus: "none" };
+    if (active === document.body) return { matchesExpectedOption: false, actualFocus: "document.body" };
+    if (active === document.documentElement) {
+      return { matchesExpectedOption: false, actualFocus: "document.documentElement" };
+    }
+    const tag = active.tagName.toLowerCase();
+    const role = active.getAttribute("role");
+    const choiceLabel = active.getAttribute("data-ap-choice-label");
+    if (role === "option") {
+      const labelEl = active.querySelector(".cc-ap-opt-label");
+      const label = choiceLabel ?? (labelEl?.textContent ?? active.textContent ?? "").replace(/\s+/g, " ").trim();
+      return {
+        matchesExpectedOption: label === expected,
+        actualFocus: `${tag}[role="option"]("${label}")`,
+      };
+    }
+    const id = active.id ? `#${active.id}` : "";
+    const roleAttr = role ? `[role="${role}"]` : "";
+    const text = (active.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 48);
+    const labelPart = text ? `("${text}")` : "";
+    return {
+      matchesExpectedOption: false,
+      actualFocus: `${tag}${id}${roleAttr}${labelPart}`,
+    };
+  }, expectedLabel);
+}
+
+function verifyTierTableRows(tableRows: string[][], expectedRows: readonly ArchiveTierRowExpectation[]): boolean {
+  if (tableRows.length !== expectedRows.length) return false;
+  for (let i = 0; i < expectedRows.length; i++) {
+    const expRow = expectedRows[i];
+    const cells = tableRows[i];
+    if (!expRow || !cells) return false;
+    const rowLabel = cells[0] ?? "";
+    const rowCents = parseUsdCents(cells[1] ?? "");
+    const rowStatus = cells[2] ?? "";
+    if (rowLabel !== expRow.label || rowCents !== expRow.cents) return false;
+    if (expRow.fits) {
+      if (!/\bfits\b/i.test(rowStatus) || /\bexcluded\b|\bfails\b/i.test(rowStatus)) return false;
+    } else {
+      const markedExcluded = /\bexcluded\b|\bfails\b/i.test(rowStatus);
+      const reasonsOk = expRow.exclusionPatterns.every((pat) => pat.test(rowStatus));
+      if (!markedExcluded || !reasonsOk) return false;
+    }
+  }
+  return true;
+}
+
+async function locatePricingControls(page: Page) {
+  const pricingRegion = page.getByRole("region", { name: PRICING_REGION_NAME });
+  const restoredInput = page.getByRole("spinbutton", { name: RESTORED_INPUT_NAME });
+  const purgedInput = page.getByRole("spinbutton", { name: PURGED_INPUT_NAME });
+  const waitSelect = page.getByRole("combobox", { name: WAIT_SELECT_NAME });
+  const ninesSelect = page.getByRole("combobox", { name: NINES_SELECT_NAME });
+  const regionSelect = page.getByRole("combobox", { name: REGION_SELECT_NAME });
+
+  const controlsReady =
+    (await pricingRegion.count()) === 1 &&
+    (await pricingRegion.isVisible()) &&
+    (await pricingRegion.locator("input, select").count()) === 5 &&
+    (await restoredInput.count()) === 1 &&
+    (await restoredInput.isVisible()) &&
+    (await restoredInput.getAttribute("min")) === "0" &&
+    (await restoredInput.getAttribute("max")) === "10000" &&
+    (await restoredInput.getAttribute("step")) === "100" &&
+    (await purgedInput.count()) === 1 &&
+    (await purgedInput.isVisible()) &&
+    (await purgedInput.getAttribute("min")) === "0" &&
+    (await purgedInput.getAttribute("max")) === "10000" &&
+    (await purgedInput.getAttribute("step")) === "100" &&
+    (await waitSelect.count()) === 1 &&
+    (await waitSelect.isVisible()) &&
+    (await ninesSelect.count()) === 1 &&
+    (await ninesSelect.isVisible()) &&
+    (await regionSelect.count()) === 1 &&
+    (await regionSelect.isVisible());
+
+  return {
+    pricingRegion,
+    restoredInput,
+    purgedInput,
+    waitSelect,
+    ninesSelect,
+    regionSelect,
+    controlsReady,
+  };
 }
 
 export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec): Promise<ArchiveGradeReport> {
@@ -385,42 +516,21 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
     }
     const picturesPassed = allPicturesOk && distinctPictureCount === optionCount && noNumberPrefixesOk;
 
-    // 3. Interactive usage, limits, purge flips, moving crossing, ties, exclusions, no-fit, and dynamic pictures
-    const pricingRegion = page.getByRole("region", { name: PRICING_REGION_NAME });
-    const restoredInput = page.getByRole("spinbutton", { name: RESTORED_INPUT_NAME });
-    const purgedInput = page.getByRole("spinbutton", { name: PURGED_INPUT_NAME });
-    const waitSelect = page.getByRole("combobox", { name: WAIT_SELECT_NAME });
-    const ninesSelect = page.getByRole("combobox", { name: NINES_SELECT_NAME });
-    const regionSelect = page.getByRole("combobox", { name: REGION_SELECT_NAME });
-    const budgetCapInput = page.getByRole("spinbutton", { name: BUDGET_CAP_INPUT_NAME });
-
-    const controlsReady =
-      (await pricingRegion.count()) === 1 &&
-      (await pricingRegion.isVisible()) &&
-      (await restoredInput.count()) === 1 &&
-      (await restoredInput.isVisible()) &&
-      (await restoredInput.getAttribute("min")) === "0" &&
-      (await restoredInput.getAttribute("max")) === "10000" &&
-      (await restoredInput.getAttribute("step")) === "100" &&
-      (await purgedInput.count()) === 1 &&
-      (await purgedInput.isVisible()) &&
-      (await purgedInput.getAttribute("min")) === "0" &&
-      (await purgedInput.getAttribute("max")) === "10000" &&
-      (await purgedInput.getAttribute("step")) === "100" &&
-      (await waitSelect.count()) === 1 &&
-      (await waitSelect.isVisible()) &&
-      (await ninesSelect.count()) === 1 &&
-      (await ninesSelect.isVisible()) &&
-      (await regionSelect.count()) === 1 &&
-      (await regionSelect.isVisible()) &&
-      (await budgetCapInput.count()) === 1 &&
-      (await budgetCapInput.isVisible());
+    // 3. Interactive usage, limits, purge flips, moving crossing, ties, exclusions, and dynamic pictures
+    const {
+      pricingRegion,
+      restoredInput,
+      purgedInput,
+      waitSelect,
+      ninesSelect,
+      regionSelect,
+      controlsReady,
+    } = await locatePricingControls(page);
 
     const scenarioSteps: ArchiveScenarioStepResult[] = [];
     let tieChecksOk = true;
     let purgeFlipsOk = true;
     let movingCrossingOk = true;
-    let noFitOk = true;
     let dynamicPicturesOk = true;
 
     if (!controlsReady) {
@@ -428,7 +538,6 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
       tieChecksOk = false;
       purgeFlipsOk = false;
       movingCrossingOk = false;
-      noFitOk = false;
       dynamicPicturesOk = false;
     } else {
       const beforeScenarios = await readEventLog(page);
@@ -444,7 +553,6 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
         await setSelectByLabel(waitSelect, step.maxRestoreWait);
         await setSelectByLabel(ninesSelect, step.minNines);
         await setSelectByLabel(regionSelect, step.regionRule);
-        await setNumberInput(budgetCapInput, step.budgetCapUsd === null ? "" : String(step.budgetCapUsd));
 
         const rawRegionText = await pricingRegion.innerText();
         const regionLines = rawRegionText
@@ -463,7 +571,6 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
         if (step.expectedWinners.length === 0) {
           stepWinnerOk = /\bno\s+tier\s+fits\b/i.test(winnerLine) && fitCountMatches;
           if (!stepWinnerOk) {
-            noFitOk = false;
             reasons.push(`scenario-no-fit-missing:${step.key}`);
           }
         } else {
@@ -498,36 +605,9 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
         }
 
         const tableRows = await readTableRows(pricingRegion);
-        let stepTableOk = tableRows.length === step.expectedRows.length;
-        if (stepTableOk) {
-          for (let i = 0; i < step.expectedRows.length; i++) {
-            const expRow = step.expectedRows[i]!;
-            const cells = tableRows[i]!;
-            const rowLabel = cells[0] ?? "";
-            const rowCents = parseUsdCents(cells[1] ?? "");
-            const rowStatus = cells[2] ?? "";
-            if (rowLabel !== expRow.label || rowCents !== expRow.cents) {
-              stepTableOk = false;
-              break;
-            }
-            if (expRow.fits) {
-              if (!/\bfits\b/i.test(rowStatus) || /\bexcluded\b|\bfails\b/i.test(rowStatus)) {
-                stepTableOk = false;
-                break;
-              }
-            } else {
-              const markedExcluded = /\bexcluded\b|\bfails\b/i.test(rowStatus);
-              const reasonsOk = expRow.exclusionPatterns.every((pat) => pat.test(rowStatus));
-              if (!markedExcluded || !reasonsOk) {
-                stepTableOk = false;
-                break;
-              }
-            }
-          }
-        }
+        const stepTableOk = verifyTierTableRows(tableRows, step.expectedRows);
         if (!stepTableOk) {
           if (step.key.startsWith("purge-")) purgeFlipsOk = false;
-          if (step.expectedWinners.length === 0) noFitOk = false;
           reasons.push(`scenario-table-mismatch:${step.key}`);
         }
 
@@ -575,7 +655,6 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
       await setSelectByLabel(waitSelect, "60 seconds");
       await setSelectByLabel(ninesSelect, "11 nines");
       await setSelectByLabel(regionSelect, "EU only");
-      await setNumberInput(budgetCapInput, "");
 
       const afterScenarios = await readEventLog(page);
       if (afterScenarios.picks.length !== beforeScenarios.picks.length || (await page.getByRole("status").count()) > 0) {
@@ -590,7 +669,6 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
       tieChecksOk &&
       purgeFlipsOk &&
       movingCrossingOk &&
-      noFitOk &&
       dynamicPicturesOk;
 
     // 4. Disabled digit sequences (1,0,Enter and 1,1,Enter) on HOST and OPTIONS without changing focus/target
@@ -598,6 +676,7 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
     const expectedPickLabel = `Pick "${anchorLabel}"`;
     let hostDigitsOk = false;
     let optionDigitsOk = false;
+    const optionKeyFailures: OptionKeyFocusFailure[] = [];
 
     const anchorChoice = await locateDecoratedChoice(page, anchorLabel);
     if (!anchorChoice) {
@@ -641,7 +720,8 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
           if (await hasVisibleDigitNotice(page)) hostEscapeFailed = true;
           const afterEscLabel = await readSelectedOptionLabel(page);
           const afterEscPick = await readPickButtonText(page);
-          if (afterEscLabel !== anchorLabel || afterEscPick !== expectedPickLabel) {
+          const afterEscIsBody = await page.evaluate(() => document.activeElement === document.body);
+          if (afterEscLabel !== anchorLabel || afterEscPick !== expectedPickLabel || !afterEscIsBody) {
             hostChangedFocusOrTarget = true;
           }
         }
@@ -659,7 +739,7 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
       if (hostEscapeFailed) reasons.push("digits:host-escape-did-not-dismiss");
       hostDigitsOk = !hostChangedFocusOrTarget && !hostRecorded && !hostMissingNotice && !hostEscapeFailed;
 
-      // 4b. Option typing (focus directly on non-first option, not on Pick button)
+      // 4b. Option typing (actual DOM focus directly on non-first option, not on Pick button or body)
       const anchorForOption = await locateDecoratedChoice(page, anchorLabel);
       if (!anchorForOption) {
         reasons.push(`digits:missing-anchor-option:${anchorLabel}`);
@@ -673,54 +753,59 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
         let optRecorded = false;
         let optMissingNotice = false;
         let optEscapeFailed = false;
+        const expectedFocusDesc = `option("${anchorLabel}")`;
+
+        const checkOptionKeyFocus = async (sequence: string, key: string): Promise<void> => {
+          const [focusEv, selLabel, pickText] = await Promise.all([
+            readDomFocusEvidence(page, anchorLabel),
+            readSelectedOptionLabel(page),
+            readPickButtonText(page),
+          ]);
+          if (!focusEv.matchesExpectedOption || selLabel !== anchorLabel || pickText !== expectedPickLabel) {
+            optChangedFocusOrTarget = true;
+            optionKeyFailures.push({
+              sequence,
+              key,
+              actualFocus: focusEv.actualFocus,
+              expectedFocus: expectedFocusDesc,
+              selectedOption: selLabel,
+              pickTarget: pickText,
+              expectedPickTarget: expectedPickLabel,
+            });
+          }
+        };
+
+        await checkOptionKeyFocus("initial", "focus");
 
         await page.keyboard.press("Enter");
         const afterBareEnter = await readEventLog(page);
         if (afterBareEnter.picks.length !== beforeOpt.picks.length || (await hasRecordedStatus(page))) {
           optEnterCommitted = true;
         }
+        await checkOptionKeyFocus("bare-enter", "Enter");
 
-        for (const seq of [
-          ["1", "0", "Enter"],
-          ["1", "1", "Enter"],
-        ]) {
-          const freshAnchor = await locateDecoratedChoice(page, anchorLabel);
-          if (freshAnchor) await freshAnchor.focus();
-          for (const key of seq) {
+        const optionSequences: ReadonlyArray<{ name: string; keys: readonly string[] }> = [
+          { name: "10+Enter", keys: ["1", "0", "Enter"] },
+          { name: "11+Enter", keys: ["1", "1", "Enter"] },
+        ];
+
+        for (const seq of optionSequences) {
+          for (const key of seq.keys) {
             await page.keyboard.press(key);
+            await checkOptionKeyFocus(seq.name, key);
           }
           const afterSeq = await readEventLog(page);
           if (afterSeq.picks.length !== beforeOpt.picks.length || (await hasRecordedStatus(page))) {
             optRecorded = true;
           }
-          const selLabel = await readSelectedOptionLabel(page);
-          const pickText = await readPickButtonText(page);
-          const activeJumpedWrong = await page.evaluate((expected) => {
-            const active = document.activeElement;
-            if (!active || active === document.body) return false;
-            if (active.matches("[data-ap-commit]")) return true;
-            if (active.matches('[role="option"]')) {
-              const lbl = active.getAttribute("data-ap-choice-label") ?? "";
-              return lbl !== expected;
-            }
-            return false;
-          }, anchorLabel);
-          if (selLabel !== anchorLabel || pickText !== expectedPickLabel || activeJumpedWrong) {
-            optChangedFocusOrTarget = true;
-          }
 
           const noticeVisible = await hasVisibleDigitNotice(page);
           if (!noticeVisible) {
             optMissingNotice = true;
-          } else {
-            await page.keyboard.press("Escape");
-            if (await hasVisibleDigitNotice(page)) optEscapeFailed = true;
-            const afterEscLabel = await readSelectedOptionLabel(page);
-            const afterEscPick = await readPickButtonText(page);
-            if (afterEscLabel !== anchorLabel || afterEscPick !== expectedPickLabel) {
-              optChangedFocusOrTarget = true;
-            }
           }
+          await page.keyboard.press("Escape");
+          if (noticeVisible && (await hasVisibleDigitNotice(page))) optEscapeFailed = true;
+          await checkOptionKeyFocus(seq.name, "Escape");
         }
 
         if (optEnterCommitted) reasons.push("digits:option-enter-committed");
@@ -864,13 +949,13 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
         tieChecksOk,
         purgeFlipsOk,
         movingCrossingOk,
-        noFitOk,
         dynamicPicturesOk,
         passed: scenariosPassed,
       },
       digits: {
         hostOk: hostDigitsOk,
         optionOk: optionDigitsOk,
+        optionKeyFailures,
         passed: digitsPassed,
       },
       choices: {
@@ -878,6 +963,128 @@ export async function gradeArchiveApplet(page: Page, grading: ArchiveGradingSpec
         steps: choiceSteps,
         passed: choicesPassed,
       },
+      reasons,
+      passed,
+    };
+  } finally {
+    await removeEventListeners(page);
+  }
+}
+
+export async function gradeArchiveNoFit(page: Page, spec: ArchiveNoFitSpec): Promise<ArchiveNoFitReport> {
+  const reasons: string[] = [];
+  const hasHorizontalOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+  );
+  if (hasHorizontalOverflow) reasons.push("layout:horizontal-overflow");
+
+  await installEventListeners(page);
+  try {
+    const {
+      pricingRegion,
+      restoredInput,
+      purgedInput,
+      waitSelect,
+      ninesSelect,
+      regionSelect,
+      controlsReady,
+    } = await locatePricingControls(page);
+
+    let winnerNoFitOk = false;
+    let tableExclusionsOk = false;
+    let cardExclusionsOk = false;
+    let choiceExclusionsOk = false;
+    let exploredSafelyOk = false;
+
+    if (!controlsReady) {
+      reasons.push("missing:pricingControls");
+    } else {
+      const before = await readEventLog(page);
+      await setNumberInput(restoredInput, String(spec.restoredGb));
+      await setNumberInput(purgedInput, String(spec.purgedGb));
+      await setSelectByLabel(waitSelect, spec.maxRestoreWait);
+      await setSelectByLabel(ninesSelect, spec.minNines);
+      await setSelectByLabel(regionSelect, spec.regionRule);
+
+      const rawRegionText = await pricingRegion.innerText();
+      const regionLines = rawRegionText
+        .split(/\r?\n/)
+        .map(normalizeSpace)
+        .filter(Boolean);
+      const winnerLine = regionLines.find((line) => /^Current\s+computed\s+cheapest/i.test(line)) ?? "";
+      const zeroCountPattern = new RegExp(`\\b0\\s+of\\s+${spec.expectedRows.length}\\b`, "i");
+      winnerNoFitOk = /\bno\s+tier\s+fits\b/i.test(winnerLine) && zeroCountPattern.test(winnerLine);
+      if (!winnerNoFitOk) reasons.push("no-fit:missing-winner-notice");
+
+      const tableRows = await readTableRows(pricingRegion);
+      tableExclusionsOk = verifyTierTableRows(tableRows, spec.expectedRows);
+      if (!tableExclusionsOk) reasons.push("no-fit:table-exclusions-mismatch");
+
+      cardExclusionsOk = true;
+      for (const card of spec.expectedCards) {
+        const group = page.getByRole("group", { name: card.label, exact: true });
+        if ((await group.count()) !== 1 || !(await group.isVisible())) {
+          cardExclusionsOk = false;
+          break;
+        }
+        const pic = await readSvgLabelEvidence(group);
+        const groupText = normalizeSpace(await group.innerText());
+        const usdText = formatUsdFromCents(card.expectedCents);
+        const svgOk =
+          pic.visible &&
+          Boolean(pic.signature) &&
+          pic.clippedLabelCount === 0 &&
+          pic.overlappingLabelCount === 0 &&
+          card.svgFailPatterns.every((pat) => pat.test(pic.visibleLabelText));
+        const textOk =
+          groupText.includes(usdText) && card.consequenceFailPatterns.every((pat) => pat.test(groupText));
+        if (!svgOk || !textOk) {
+          cardExclusionsOk = false;
+          break;
+        }
+      }
+      if (!cardExclusionsOk) reasons.push("no-fit:card-exclusions-mismatch");
+
+      choiceExclusionsOk = true;
+      for (const row of spec.expectedRows) {
+        const choiceEl = await locateDecoratedChoice(page, row.label);
+        if (!choiceEl) {
+          choiceExclusionsOk = false;
+          break;
+        }
+        const choiceText = normalizeSpace(await choiceEl.innerText());
+        const hasExcluded = /\bexcluded\b/i.test(choiceText);
+        const matchesReasons = row.exclusionPatterns.every((pat) => pat.test(choiceText));
+        if (!hasExcluded || !matchesReasons) {
+          choiceExclusionsOk = false;
+          break;
+        }
+      }
+      if (!choiceExclusionsOk) reasons.push("no-fit:choice-exclusions-mismatch");
+
+      const after = await readEventLog(page);
+      exploredSafelyOk =
+        after.picks.length === before.picks.length && (await page.getByRole("status").count()) === 0;
+      if (!exploredSafelyOk) reasons.push("no-fit:recorded-during-explore");
+    }
+
+    const passed =
+      reasons.length === 0 &&
+      controlsReady &&
+      winnerNoFitOk &&
+      tableExclusionsOk &&
+      cardExclusionsOk &&
+      choiceExclusionsOk &&
+      exploredSafelyOk;
+
+    return {
+      hasHorizontalOverflow,
+      controlsReady,
+      winnerNoFitOk,
+      tableExclusionsOk,
+      cardExclusionsOk,
+      choiceExclusionsOk,
+      exploredSafelyOk,
       reasons,
       passed,
     };

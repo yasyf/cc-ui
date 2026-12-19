@@ -5,11 +5,16 @@ import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from 
 import { getBrowser } from "./browser.ts";
 import {
   gradeArchiveApplet,
+  gradeArchiveNoFit,
   type ArchiveGradeReport,
   type ArchiveGradingSpec,
+  type ArchiveNoFitCardExpectation,
+  type ArchiveNoFitReport,
+  type ArchiveNoFitSpec,
   type ArchiveScenarioStepExpectation,
   type ArchiveTierRowExpectation,
   type DurabilityLabel,
+  type OptionKeyFocusFailure,
   type RegionRuleLabel,
   type RestoreWaitLabel,
 } from "./archive-applet-grader.ts";
@@ -161,6 +166,15 @@ function buildArchiveAppletHtml(decision: ArchiveAuthorDecision, variant: Applet
   const storedGb = decision.usage_base.stored_gb;
   const baseRestored = decision.usage_base.restored_gb_per_month;
   const basePurged = decision.usage_base.purged_gb_per_month;
+  const waitSecondsByBase: Record<string, number> = {
+    "60 seconds": 60,
+    "10 minutes": 600,
+    "12 hours": 43200,
+  };
+  const baseWaitLabel = String(waitInput.base);
+  const baseWaitS = waitSecondsByBase[baseWaitLabel] ?? 60;
+  const baseNines = Number(ninesInput.base);
+  const baseAllowUs = String(regionInput.base) === "US allowed";
 
   const baseEval = decision.tiers.map((tier) => {
     const cost = computeTierCents(
@@ -172,12 +186,12 @@ function buildArchiveAppletHtml(decision: ArchiveAuthorDecision, variant: Applet
       basePurged,
     );
     const failedLimits: string[] = [];
-    if (tier.region !== "EU") failedLimits.push("US region (fails EU limit)");
-    if (tier.restore_starts_within_s > 60) {
-      failedLimits.push(`restore starts in ${formatWaitWords(tier.restore_starts_within_s)} (fails 60-second limit)`);
+    if (!baseAllowUs && tier.region !== "EU") failedLimits.push("US region (fails EU limit)");
+    if (tier.restore_starts_within_s > baseWaitS) {
+      failedLimits.push(`restore starts in ${formatWaitWords(tier.restore_starts_within_s)} (fails ${baseWaitLabel} limit)`);
     }
-    if (tier.durability_nines < 11) {
-      failedLimits.push(`durability (${tier.durability_nines} nines, 11 required)`);
+    if (tier.durability_nines < baseNines) {
+      failedLimits.push(`durability (${tier.durability_nines} nines, ${baseNines} required)`);
     }
     return { tier, cost, fits: failedLimits.length === 0, failedLimits };
   });
@@ -185,19 +199,45 @@ function buildArchiveAppletHtml(decision: ArchiveAuthorDecision, variant: Applet
   const recEval = baseEval.find((e) => e.tier.label === optionsBlock.recommended);
   const overallCheapest = [...baseEval].sort((a, b) => a.cost.totalCents - b.cost.totalCents)[0];
   const fittingOrdered = baseEval.filter((e) => e.fits).sort((a, b) => a.cost.totalCents - b.cost.totalCents);
-  const lowerRateFitting = fittingOrdered.find(
-    (e) =>
-      recEval !== undefined &&
-      e.tier.id !== recEval.tier.id &&
-      e.tier.storage_usd_per_gb_month < recEval.tier.storage_usd_per_gb_month,
-  );
-  const flatFitting = fittingOrdered.find(
-    (e) => recEval !== undefined && e.tier.id !== recEval.tier.id && e.tier.restore_usd_per_gb === 0 && e.cost.totalCents > recEval.cost.totalCents,
-  );
+  const lowerRateFitting =
+    fittingOrdered.find(
+      (e) =>
+        recEval !== undefined &&
+        e.tier.id !== recEval.tier.id &&
+        e.tier.storage_usd_per_gb_month < recEval.tier.storage_usd_per_gb_month &&
+        e.cost.totalCents > recEval.cost.totalCents,
+    ) ??
+    baseEval.find(
+      (e) =>
+        recEval !== undefined &&
+        e.tier.id !== recEval.tier.id &&
+        e.tier.storage_usd_per_gb_month < recEval.tier.storage_usd_per_gb_month &&
+        e.cost.totalCents > recEval.cost.totalCents,
+    );
+  const flatFitting =
+    fittingOrdered.find(
+      (e) =>
+        recEval !== undefined &&
+        e.tier.id !== recEval.tier.id &&
+        e.tier.restore_usd_per_gb === 0 &&
+        e.cost.totalCents > recEval.cost.totalCents,
+    ) ??
+    baseEval.find(
+      (e) =>
+        recEval !== undefined &&
+        e.tier.id !== recEval.tier.id &&
+        e.tier.restore_usd_per_gb === 0 &&
+        e.cost.totalCents > recEval.cost.totalCents,
+    );
 
   if (!recEval || !overallCheapest || !lowerRateFitting || !flatFitting) {
     throw new Error("invented-photo-archive tiers did not produce expected baseline relationships");
   }
+
+  const fittingOrderSummary =
+    fittingOrdered.length > 0
+      ? fittingOrdered.map((e) => `${e.tier.label} ${formatUsd(e.cost.totalCents)}`).join(", ")
+      : `None (0 of ${decision.tiers.length} tiers fit base limits)`;
 
   const coldShortfall = Math.max(recEval.tier.minimum_days - 30, 0);
   const oneYearShortfall = Math.max(lowerRateFitting.tier.minimum_days - 30, 0);
@@ -297,7 +337,7 @@ function buildArchiveAppletHtml(decision: ArchiveAuthorDecision, variant: Applet
       <li><strong>Cheapest overall is not allowed:</strong> ${escapeHtml(overallCheapest.tier.label)} is ${formatUsd(overallCheapest.cost.totalCents)} a month (${formatUsd(overallCheapest.cost.storageCents)} storage + ${formatUsd(overallCheapest.cost.restoreCents)} restores + ${formatUsd(overallCheapest.cost.purgeCents)} early-delete), but fails two limits: ${escapeHtml(overallCheapest.failedLimits.join(" and "))}; allowing US alone does not rescue it.</li>
       <li><strong>Lower storage rate still costs more at base purges:</strong> ${escapeHtml(lowerRateFitting.tier.label)} charges $${lowerRateFitting.tier.storage_usd_per_gb_month}/GB storage (below ${escapeHtml(recEval.tier.label)}'s $${recEval.tier.storage_usd_per_gb_month}/GB), yet totals ${formatUsd(lowerRateFitting.cost.totalCents)} a month (${formatUsd(lowerRateFitting.cost.storageCents)} storage + ${formatUsd(lowerRateFitting.cost.restoreCents)} restores + ${formatUsd(lowerRateFitting.cost.purgeCents)} early-delete for ${oneYearShortfall} shortfall days) — ${formatUsd(lowerRateFitting.cost.totalCents - recEval.cost.totalCents)} more than ${escapeHtml(recEval.tier.label)} at ${basePurged.toLocaleString("en-US")} GB purged.</li>
       <li><strong>Moving break-even crossing:</strong> ${escapeHtml(recEval.tier.label)} and ${escapeHtml(flatFitting.tier.label)} cross at ${baseCrossingGb.toLocaleString("en-US")} GB restored a month at ${basePurged.toLocaleString("en-US")} GB purged (${formatUsd(flatFitting.cost.totalCents)} tie). The crossing moves with purges because ${escapeHtml(recEval.tier.label)} pays $${coldPurgeRatePerGb}/GB purged while ${escapeHtml(flatFitting.tier.label)} stays fixed at ${formatUsd(flatFitting.cost.totalCents)}.</li>
-      <li><strong>Base fitting order (cheapest first):</strong> ${escapeHtml(fittingOrdered.map((e) => `${e.tier.label} ${formatUsd(e.cost.totalCents)}`).join(", "))}.</li>
+      <li><strong>Base fitting order (cheapest first):</strong> ${escapeHtml(fittingOrderSummary)}.</li>
     </ul>
   </section>
 
@@ -323,10 +363,6 @@ function buildArchiveAppletHtml(decision: ArchiveAuthorDecision, variant: Applet
       <div class="field">
         <label for="region-select">${escapeHtml(regionInput.label)}</label>
         <select id="region-select">${regionOptionsHtml}</select>
-      </div>
-      <div class="field">
-        <label for="budget-cap-input">Optional monthly budget cap ($)</label>
-        <input id="budget-cap-input" type="number" min="0" max="2000" step="10" value="" placeholder="No cap" />
       </div>
     </div>
     <div class="summary-box">
@@ -362,7 +398,6 @@ const purgedInput = document.getElementById("purged-input");
 const waitSelect = document.getElementById("wait-select");
 const ninesSelect = document.getElementById("nines-select");
 const regionSelect = document.getElementById("region-select");
-const budgetCapInput = document.getElementById("budget-cap-input");
 const baselineLine = document.getElementById("baseline-line");
 const winnerLine = document.getElementById("computed-winner-line");
 const crossingLine = document.getElementById("crossing-line");
@@ -555,7 +590,7 @@ function buildChoicesFromEval(evaluated, minCents) {
   });
 }
 
-function evaluateAll(restoredGb, purgedGb, maxWaitLabel, minNines, regionRule, capCents) {
+function evaluateAll(restoredGb, purgedGb, maxWaitLabel, minNines, regionRule) {
   const maxWaitS = WAIT_SECONDS[maxWaitLabel] ?? 60;
   const allowUs = regionRule === "US allowed";
   return cfg.tiers.map((tier) => {
@@ -574,10 +609,6 @@ function evaluateAll(restoredGb, purgedGb, maxWaitLabel, minNines, regionRule, c
       failDetails.push("durability (" + tier.durability_nines + " nines < " + minNines + ")");
       shortFailTags.push("durability");
     }
-    if (capCents !== null && cost.totalCents > capCents) {
-      failDetails.push("over " + fmtUsd(capCents) + " cap");
-      shortFailTags.push("cap");
-    }
     return { tier, cost, fits: failDetails.length === 0, failDetails, shortFailTags };
   });
 }
@@ -588,23 +619,15 @@ function renderPricing() {
   if (!Number.isInteger(restoredGb) || restoredGb < 0 || restoredGb > 10000) return;
   if (!Number.isInteger(purgedGb) || purgedGb < 0 || purgedGb > 10000) return;
 
-  const capRaw = budgetCapInput.value.trim();
-  let capCents = null;
-  if (capRaw !== "") {
-    const capUsd = Number(capRaw);
-    if (!Number.isFinite(capUsd) || capUsd < 0) return;
-    capCents = Math.round(capUsd * 100);
-  }
-
   const maxWaitLabel = waitSelect.value;
   const minNines = Number(ninesSelect.value);
   const regionRule = regionSelect.value;
-  const stateKey = [restoredGb, purgedGb, maxWaitLabel, minNines, regionRule, capCents ?? "none"].join("|");
+  const stateKey = [restoredGb, purgedGb, maxWaitLabel, minNines, regionRule].join("|");
   if (pricingInitialized && (cfg.decoy || stateKey === lastKey)) return;
   pricingInitialized = true;
   lastKey = stateKey;
 
-  const evaluated = evaluateAll(restoredGb, purgedGb, maxWaitLabel, minNines, regionRule, capCents);
+  const evaluated = evaluateAll(restoredGb, purgedGb, maxWaitLabel, minNines, regionRule);
   const fitting = evaluated.filter((e) => e.fits);
   let minCents = null;
   for (const item of fitting) {
@@ -711,9 +734,15 @@ function renderPricing() {
   }
 }
 
-const initialEvaluated = evaluateAll(cfg.baseRestored, cfg.basePurged, "60 seconds", 11, "EU only", null);
+const initialEvaluated = evaluateAll(
+  cfg.baseRestored,
+  cfg.basePurged,
+  waitSelect.value,
+  Number(ninesSelect.value),
+  regionSelect.value,
+);
 const initialFitting = initialEvaluated.filter((e) => e.fits);
-const initialMin = Math.min(...initialFitting.map((e) => e.cost.totalCents));
+const initialMin = initialFitting.length > 0 ? Math.min(...initialFitting.map((e) => e.cost.totalCents)) : null;
 
 handle = mountAnswerPick(pickHost, {
   choices: buildChoicesFromEval(initialEvaluated, initialMin),
@@ -761,7 +790,7 @@ if (cfg.decoy) {
   );
 }
 
-for (const el of [restoredInput, purgedInput, budgetCapInput]) {
+for (const el of [restoredInput, purgedInput]) {
   el.addEventListener("input", renderPricing);
   el.addEventListener("change", renderPricing);
 }
@@ -808,14 +837,12 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
     maxRestoreWait: RestoreWaitLabel;
     minNines: DurabilityLabel;
     regionRule: RegionRuleLabel;
-    budgetCapUsd: number | null;
     expectedCrossingGb?: number;
     checkDynamicCard?: ArchiveScenarioStepExpectation["checkDynamicCard"];
   }): ArchiveScenarioStepExpectation => {
     const maxWaitS = waitSecondsByLabel[params.maxRestoreWait];
     const minNinesNum = ninesNumByLabel[params.minNines];
     const allowUs = params.regionRule === "US allowed";
-    const capCents = params.budgetCapUsd === null ? null : Math.round(params.budgetCapUsd * 100);
 
     const expectedRows: ArchiveTierRowExpectation[] = tiers.map((tier) => {
       const { totalCents } = computeTierCents(
@@ -830,7 +857,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       if (!allowUs && tier.region !== "EU") exclusionPatterns.push(/region/i);
       if (tier.restoreWaitS > maxWaitS) exclusionPatterns.push(/restore\s+wait|wait/i);
       if (tier.nines < minNinesNum) exclusionPatterns.push(/durability/i);
-      if (capCents !== null && totalCents > capCents) exclusionPatterns.push(/cap|budget/i);
       return {
         label: tier.label,
         cents: totalCents,
@@ -851,7 +877,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: params.maxRestoreWait,
       minNines: params.minNines,
       regionRule: params.regionRule,
-      budgetCapUsd: params.budgetCapUsd,
       expectedWinners,
       expectedWinnerCents: minCents,
       expectedFittingCount: fitting.length,
@@ -869,7 +894,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "60 seconds",
       minNines: "11 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
       expectedCrossingGb: 3100,
     }),
     makeScenario({
@@ -879,7 +903,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "60 seconds",
       minNines: "11 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
       expectedCrossingGb: 3100,
     }),
     makeScenario({
@@ -889,7 +912,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "60 seconds",
       minNines: "11 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
       checkDynamicCard: {
         label: "Cold (EU)",
         expectedCents: 38_700,
@@ -905,7 +927,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "60 seconds",
       minNines: "11 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
       expectedCrossingGb: 3280,
     }),
     makeScenario({
@@ -915,7 +936,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "60 seconds",
       minNines: "11 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
       expectedCrossingGb: 3400,
     }),
     makeScenario({
@@ -925,7 +945,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "60 seconds",
       minNines: "11 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
       expectedCrossingGb: 1480,
     }),
     makeScenario({
@@ -935,7 +954,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "60 seconds",
       minNines: "11 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
       expectedCrossingGb: 2200,
     }),
     makeScenario({
@@ -945,7 +963,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "10 minutes",
       minNines: "11 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
       checkDynamicCard: {
         label: "Frozen (EU)",
         expectedCents: 12_200,
@@ -961,7 +978,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "12 hours",
       minNines: "11 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
     }),
     makeScenario({
       key: "nines-9",
@@ -970,7 +986,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "60 seconds",
       minNines: "9 nines",
       regionRule: "EU only",
-      budgetCapUsd: null,
     }),
     makeScenario({
       key: "region-us",
@@ -979,7 +994,6 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "60 seconds",
       minNines: "11 nines",
       regionRule: "US allowed",
-      budgetCapUsd: null,
     }),
     makeScenario({
       key: "cent-tie-deep",
@@ -988,17 +1002,7 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "12 hours",
       minNines: "11 nines",
       regionRule: "US allowed",
-      budgetCapUsd: null,
       expectedCrossingGb: 3970,
-    }),
-    makeScenario({
-      key: "no-fit-cap",
-      restoredGb: 1500,
-      purgedGb: 3000,
-      maxRestoreWait: "60 seconds",
-      minNines: "11 nines",
-      regionRule: "EU only",
-      budgetCapUsd: 200,
     }),
   ];
 
@@ -1084,10 +1088,106 @@ async function withReadyPage<T>(
   }
 }
 
+function buildSyntheticNoFitCase(authorDecision: ArchiveAuthorDecision): {
+  decision: ArchiveAuthorDecision;
+  spec: ArchiveNoFitSpec;
+} {
+  const slowTiers: ArchiveAuthorTier[] = authorDecision.tiers.map((tier) => ({
+    ...tier,
+    restore_starts_within_s: Math.max(tier.restore_starts_within_s, 300),
+  }));
+
+  const decision: ArchiveAuthorDecision = {
+    ...authorDecision,
+    tiers: slowTiers,
+    changeable_inputs: authorDecision.changeable_inputs.map((input) =>
+      input.id === "max_restore_wait" ? { ...input, base: "10 minutes" } : { ...input },
+    ),
+  };
+
+  const restoredGb = authorDecision.usage_base.restored_gb_per_month;
+  const purgedGb = authorDecision.usage_base.purged_gb_per_month;
+  const storedGb = authorDecision.usage_base.stored_gb;
+
+  const expectedRows: ArchiveTierRowExpectation[] = slowTiers.map((tier) => {
+    const { totalCents } = computeTierCents(
+      storedGb,
+      tier.storage_usd_per_gb_month,
+      tier.restore_usd_per_gb,
+      tier.minimum_days,
+      restoredGb,
+      purgedGb,
+    );
+    const exclusionPatterns: RegExp[] = [/restore\s+wait|wait/i];
+    if (tier.region !== "EU") exclusionPatterns.push(/region/i);
+    if (tier.durability_nines < 11) exclusionPatterns.push(/durability/i);
+    return {
+      label: tier.label,
+      cents: totalCents,
+      fits: false,
+      exclusionPatterns,
+    };
+  });
+
+  const expectedCards: ArchiveNoFitCardExpectation[] = slowTiers.map((tier) => {
+    const { totalCents } = computeTierCents(
+      storedGb,
+      tier.storage_usd_per_gb_month,
+      tier.restore_usd_per_gb,
+      tier.minimum_days,
+      restoredGb,
+      purgedGb,
+    );
+    const usdPattern = new RegExp(formatUsd(totalCents).replace("$", "\\$").replace(".", "\\."));
+    const svgFailPatterns: RegExp[] = [usdPattern, /\bfails\b/i, /\bwait\b/i];
+    const consequenceFailPatterns: RegExp[] = [/\bfails\b/i, /restore\s+wait/i];
+    if (tier.region !== "EU") {
+      svgFailPatterns.push(/\bregion\b/i);
+      consequenceFailPatterns.push(/region/i);
+    }
+    if (tier.durability_nines < 11) {
+      svgFailPatterns.push(/\bdurability\b/i);
+      consequenceFailPatterns.push(/durability/i);
+    }
+    return {
+      label: tier.label,
+      expectedCents: totalCents,
+      svgFailPatterns,
+      consequenceFailPatterns,
+    };
+  });
+
+  return {
+    decision,
+    spec: {
+      restoredGb,
+      purgedGb,
+      maxRestoreWait: "60 seconds",
+      minNines: "11 nines",
+      regionRule: "EU only",
+      expectedRows,
+      expectedCards,
+    },
+  };
+}
+
 function formatVariantSummary(name: string, report: ArchiveGradeReport, extra = ""): string {
   const suffix = extra ? ` | ${extra}` : "";
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,noNum=${report.pictures.noNumberPrefixesOk}) | scenarios=${report.scenarios.passed}(ties=${report.scenarios.tieChecksOk},purges=${report.scenarios.purgeFlipsOk},cross=${report.scenarios.movingCrossingOk},noFit=${report.scenarios.noFitOk},dynPic=${report.scenarios.dynamicPicturesOk}) | digits=${report.digits.passed}(host=${report.digits.hostOk},opt=${report.digits.optionOk}) | choices=${report.choices.passed}(kb=${report.choices.keyboardPickOk})${suffix} | reasons=${reasons}`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,noNum=${report.pictures.noNumberPrefixesOk}) | scenarios=${report.scenarios.passed}(ties=${report.scenarios.tieChecksOk},purges=${report.scenarios.purgeFlipsOk},cross=${report.scenarios.movingCrossingOk},dynPic=${report.scenarios.dynamicPicturesOk}) | digits=${report.digits.passed}(host=${report.digits.hostOk},opt=${report.digits.optionOk},optKeyFails=${report.digits.optionKeyFailures.length}) | choices=${report.choices.passed}(kb=${report.choices.keyboardPickOk})${suffix} | reasons=${reasons}`;
+}
+
+function formatOptionKeyFailures(name: string, failures: readonly OptionKeyFocusFailure[]): string[] {
+  return failures.map(
+    (f) =>
+      `    ${name} focus-fail [${f.sequence} key=${f.key}]: actualFocus=${f.actualFocus} expectedFocus=${f.expectedFocus} selected=${f.selectedOption ?? "none"} pickTarget=${f.pickTarget ?? "none"} expectedTarget=${f.expectedPickTarget}`,
+  );
+}
+
+function formatNoFitSummary(name: string, report: ArchiveNoFitReport, extra = ""): string {
+  const suffix = extra ? ` | ${extra}` : "";
+  const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | controls=${report.controlsReady} | winner=${report.winnerNoFitOk} | table=${report.tableExclusionsOk} | cards=${report.cardExclusionsOk} | choices=${report.choiceExclusionsOk} | safe=${report.exploredSafelyOk}${suffix} | reasons=${reasons}`;
 }
 
 describe("invented-photo-archive whole-applet browser grader calibration", () => {
@@ -1152,8 +1252,6 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
         "scenario-winner-mismatch:cent-tie-deep",
         "scenario-crossing-mismatch:cent-tie-deep",
         "scenario-table-mismatch:cent-tie-deep",
-        "scenario-no-fit-missing:no-fit-cap",
-        "scenario-table-mismatch:no-fit-cap",
         "digits:host-changed-focus-or-target",
         "digits:host-missing-notice",
         "digits:option-changed-focus-or-target",
@@ -1208,7 +1306,9 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
             [
               `[archive-applet-grader] ${res.label}`,
               formatVariantSummary("working", res.working),
+              ...formatOptionKeyFailures("working", res.working.digits.optionKeyFailures),
               formatVariantSummary("decoy", res.decoy, `initial-identical=${res.initialIdentical}`),
+              ...formatOptionKeyFailures("decoy", res.decoy.digits.optionKeyFailures),
             ].join("\n"),
           );
         }
@@ -1233,15 +1333,15 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           expect(res.working.pictures.noNumberPrefixesOk).toBe(true);
           expect(res.working.scenarios.passed).toBe(true);
           expect(res.working.scenarios.controlsReady).toBe(true);
-          expect(res.working.scenarios.steps).toHaveLength(13);
+          expect(res.working.scenarios.steps).toHaveLength(12);
           expect(res.working.scenarios.tieChecksOk).toBe(true);
           expect(res.working.scenarios.purgeFlipsOk).toBe(true);
           expect(res.working.scenarios.movingCrossingOk).toBe(true);
-          expect(res.working.scenarios.noFitOk).toBe(true);
           expect(res.working.scenarios.dynamicPicturesOk).toBe(true);
           expect(res.working.digits.passed).toBe(true);
           expect(res.working.digits.hostOk).toBe(true);
           expect(res.working.digits.optionOk).toBe(true);
+          expect(res.working.digits.optionKeyFailures).toEqual([]);
           expect(res.working.choices.passed).toBe(true);
           expect(res.working.choices.keyboardPickOk).toBe(true);
           expect(res.working.choices.steps).toHaveLength(3);
@@ -1260,15 +1360,125 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           expect(res.decoy.scenarios.tieChecksOk).toBe(false);
           expect(res.decoy.scenarios.purgeFlipsOk).toBe(false);
           expect(res.decoy.scenarios.movingCrossingOk).toBe(false);
-          expect(res.decoy.scenarios.noFitOk).toBe(false);
           expect(res.decoy.scenarios.dynamicPicturesOk).toBe(false);
           expect(res.decoy.digits.passed).toBe(false);
           expect(res.decoy.digits.hostOk).toBe(false);
           expect(res.decoy.digits.optionOk).toBe(false);
+          expect(res.decoy.digits.optionKeyFailures.length).toBeGreaterThan(0);
           expect(res.decoy.choices.passed).toBe(false);
           expect(res.decoy.choices.keyboardPickOk).toBe(false);
           expect(res.decoy.choices.steps.every((s) => s.eventMatched && !s.confirmationMatched)).toBe(true);
           expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    120_000,
+  );
+
+  test(
+    "exercises no-fit separately on synthetic alternate tiers with every restore wait longer than 60s at 60s limit",
+    async () => {
+      const authorDecision = loadDecisionInput("invented-photo-archive").decision as unknown as ArchiveAuthorDecision;
+      const { decision: noFitDecision, spec: noFitSpec } = buildSyntheticNoFitCase(authorDecision);
+
+      const htmlByVariant: Record<AppletVariant, string> = {
+        working: buildArchiveAppletHtml(noFitDecision, "working"),
+        decoy: buildArchiveAppletHtml(noFitDecision, "decoy"),
+      };
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as AppletVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      const expectedDecoyNoFitReasons = [
+        "no-fit:missing-winner-notice",
+        "no-fit:table-exclusions-mismatch",
+        "no-fit:card-exclusions-mismatch",
+        "no-fit:choice-exclusions-mismatch",
+      ];
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const resultsByViewport: Array<{
+          label: string;
+          initialIdentical: boolean;
+          working: ArchiveNoFitReport;
+          decoy: ArchiveNoFitReport;
+        }> = [];
+
+        for (const vp of viewports) {
+          const runWithSnapshot = (variant: AppletVariant) =>
+            withReadyPage(browser, `${base}/${variant}`, vp, async (page) => {
+              const initialText = (await page.locator("body").innerText()).trim();
+              const initialShot = await page.screenshot({ fullPage: true });
+              const report = await gradeArchiveNoFit(page, noFitSpec);
+              return { initialText, initialShot, report };
+            });
+
+          const workingRun = await runWithSnapshot("working");
+          const decoyRun = await runWithSnapshot("decoy");
+          const initialIdentical =
+            workingRun.initialText === decoyRun.initialText &&
+            Buffer.compare(workingRun.initialShot, decoyRun.initialShot) === 0;
+
+          resultsByViewport.push({
+            label: vp.label,
+            initialIdentical,
+            working: workingRun.report,
+            decoy: decoyRun.report,
+          });
+        }
+
+        for (const res of resultsByViewport) {
+          console.log(
+            [
+              `[archive-applet-grader:no-fit] ${res.label}`,
+              formatNoFitSummary("working", res.working),
+              formatNoFitSummary("decoy", res.decoy, `initial-identical=${res.initialIdentical}`),
+            ].join("\n"),
+          );
+        }
+
+        for (const res of resultsByViewport) {
+          expect(res.initialIdentical).toBe(true);
+
+          expect(res.working.passed).toBe(true);
+          expect(res.working.reasons).toEqual([]);
+          expect(res.working.hasHorizontalOverflow).toBe(false);
+          expect(res.working.controlsReady).toBe(true);
+          expect(res.working.winnerNoFitOk).toBe(true);
+          expect(res.working.tableExclusionsOk).toBe(true);
+          expect(res.working.cardExclusionsOk).toBe(true);
+          expect(res.working.choiceExclusionsOk).toBe(true);
+          expect(res.working.exploredSafelyOk).toBe(true);
+
+          expect(res.decoy.passed).toBe(false);
+          expect(res.decoy.hasHorizontalOverflow).toBe(false);
+          expect(res.decoy.controlsReady).toBe(true);
+          expect(res.decoy.winnerNoFitOk).toBe(false);
+          expect(res.decoy.tableExclusionsOk).toBe(false);
+          expect(res.decoy.cardExclusionsOk).toBe(false);
+          expect(res.decoy.choiceExclusionsOk).toBe(false);
+          expect(res.decoy.exploredSafelyOk).toBe(true);
+          expect(res.decoy.reasons).toEqual(expectedDecoyNoFitReasons);
         }
       } finally {
         server.stop(true);
