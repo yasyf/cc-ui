@@ -4034,4 +4034,403 @@ document.documentElement.dataset.ready = "1";
     },
     45_000,
   );
+
+  test(
+    "filterable picker inside a closed shadow root compares document shortcuts against default local binding for filter digit, option Space, and opt-in option Enter at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const [firstChoice, secondChoice] = FOUR_FERRY_CHOICES;
+      const allChoiceIds = FOUR_FERRY_CHOICES.map((c) => c.id);
+      const choicesJson = JSON.stringify(FOUR_FERRY_CHOICES).replace(/</g, "\\u003c");
+
+      type ClosedShadowBinding = "local" | "document";
+      type ClosedShadowCaseName = "filter-digit-2" | "option-space" | "option-enter";
+      type ClosedShadowKeyEvent = { key: string; defaultPrevented: boolean };
+      type ClosedShadowSnapshot = {
+        binding: ClosedShadowBinding;
+        closedRootHidden: boolean;
+        activeIsShadowHost: boolean;
+        isBody: boolean;
+        activeInOwnRoot: boolean;
+        activeRole: string | null;
+        activeChoiceId: string | null;
+        activeChoiceLabel: string | null;
+        activeAriaSelected: string | null;
+        activeIsFilter: boolean;
+        filterValue: string | null;
+        stateFilter: string;
+        visibleChoiceIds: string[];
+        countText: string | null;
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        windowY: number;
+        remainingScrollY: number;
+        noticeCount: number;
+        picks: Array<{ id: string; label: string }>;
+        pickEvents: Array<{ id: string; label: string }>;
+        status: string;
+        recordedId: string | null;
+        recordedLabel: string | null;
+        keyEvents: ClosedShadowKeyEvent[];
+      };
+
+      const buildClosedShadowHtml = (binding: ClosedShadowBinding) => {
+        const shortcutLine = binding === "document" ? "\n  shortcutTarget: document," : "";
+        return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}.spacer{height:1800px}</style>
+</head><body><div id="shadow-host"></div><div class="spacer"></div><script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const outerHost = document.getElementById("shadow-host");
+const closedRoot = outerHost.attachShadow({ mode: "closed" });
+const mountEl = document.createElement("div");
+closedRoot.append(mountEl);
+const picks = [];
+const pickEvents = [];
+const keyEvents = [];
+outerHost.addEventListener("cc-pick", (ev) => {
+  pickEvents.push({ id: ev.detail.id, label: ev.detail.label });
+});
+let handle = null;
+handle = mountAnswerPick(mountEl, {
+  choices: ${choicesJson},
+  filterable: true,
+  commitOnOptionEnter: true,${shortcutLine}
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    if (handle) handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.addEventListener("keydown", (ev) => {
+  keyEvents.push({ key: ev.key, defaultPrevented: ev.defaultPrevented });
+});
+window.__apClosedShadow = {
+  binding: ${JSON.stringify(binding)},
+  closedRoot,
+  picks,
+  pickEvents,
+  keyEvents,
+  handle,
+};
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+      };
+
+      const server = startRepoFileServer(repoRoot, {
+        "/__test-closed-shadow-local": buildClosedShadowHtml("local"),
+        "/__test-closed-shadow-document": buildClosedShadowHtml("document"),
+      });
+
+      const variants: ReadonlyArray<{ name: string; binding: ClosedShadowBinding; route: string }> = [
+        { name: "closed-local-control", binding: "local", route: "/__test-closed-shadow-local" },
+        { name: "closed-document-binding", binding: "document", route: "/__test-closed-shadow-document" },
+      ];
+      const cases: readonly ClosedShadowCaseName[] = ["filter-digit-2", "option-space", "option-enter"];
+
+      try {
+        const results: Array<{
+          width: number;
+          variant: string;
+          binding: ClosedShadowBinding;
+          caseName: ClosedShadowCaseName;
+          before: ClosedShadowSnapshot;
+          after: ClosedShadowSnapshot;
+          errors: string[];
+        }> = [];
+
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            const readSnapshot = (p: Awaited<ReturnType<typeof context.newPage>>): Promise<ClosedShadowSnapshot> =>
+              p.evaluate(() => {
+                const fix = (
+                  window as unknown as {
+                    __apClosedShadow: {
+                      binding: ClosedShadowBinding;
+                      closedRoot: ShadowRoot;
+                      picks: Array<{ id: string; label: string }>;
+                      pickEvents: Array<{ id: string; label: string }>;
+                      keyEvents: ClosedShadowKeyEvent[];
+                      handle: {
+                        getState: () => {
+                          filter: string;
+                          recordState: { status: string; id?: string; label?: string };
+                        };
+                      };
+                    };
+                  }
+                ).__apClosedShadow;
+                const shadowHost = document.getElementById("shadow-host");
+                const root = fix.closedRoot;
+                const pickerRoot = root.querySelector("[data-cc-answer-pick]");
+                const activeIsShadowHost = Boolean(shadowHost && document.activeElement === shadowHost);
+                const active = activeIsShadowHost ? root.activeElement : document.activeElement;
+                const isOption = active instanceof HTMLElement && active.getAttribute("role") === "option";
+                const isFilter = active instanceof HTMLInputElement && active.dataset.apFilter === "1";
+                const filterEl = root.querySelector<HTMLInputElement>("[data-ap-filter]");
+                const commitEl = root.querySelector<HTMLElement>("[data-ap-commit]");
+                const state = fix.handle.getState();
+                const rs = state.recordState;
+                const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                return {
+                  binding: fix.binding,
+                  closedRootHidden: Boolean(
+                    shadowHost && shadowHost.shadowRoot === null && root.mode === "closed" && root.host === shadowHost,
+                  ),
+                  activeIsShadowHost,
+                  isBody: active === document.body,
+                  activeInOwnRoot: Boolean(pickerRoot && active instanceof Node && pickerRoot.contains(active)),
+                  activeRole: active?.getAttribute("role") ?? null,
+                  activeChoiceId: isOption ? (active.dataset.apChoiceId ?? null) : null,
+                  activeChoiceLabel: isOption
+                    ? (active.querySelector(".cc-ap-opt-label")?.textContent ?? active.dataset.apChoiceLabel ?? null)
+                    : null,
+                  activeAriaSelected: isOption ? (active.getAttribute("aria-selected") ?? null) : null,
+                  activeIsFilter: isFilter,
+                  filterValue: filterEl ? filterEl.value : null,
+                  stateFilter: state.filter,
+                  visibleChoiceIds: Array.from(
+                    root.querySelectorAll<HTMLElement>("[data-ap-choice-id]"),
+                    (el) => el.dataset.apChoiceId ?? "",
+                  ),
+                  countText: root.querySelector<HTMLElement>("[data-ap-count]")?.textContent ?? null,
+                  commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                  commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                  windowY: Math.round(window.scrollY),
+                  remainingScrollY: Math.round(maxScrollY - window.scrollY),
+                  noticeCount: root.querySelectorAll("[data-ap-digit-notice]").length,
+                  picks: fix.picks.slice(),
+                  pickEvents: fix.pickEvents.slice(),
+                  status: rs.status,
+                  recordedId: rs.id ?? null,
+                  recordedLabel: rs.label ?? null,
+                  keyEvents: fix.keyEvents.slice(),
+                };
+              });
+
+            for (const variant of variants) {
+              for (const caseName of cases) {
+                const page = await context.newPage();
+                const errors: string[] = [];
+                page.on("pageerror", (err) => errors.push(err.message));
+                page.on("console", (msg) => {
+                  if (msg.type() === "error") errors.push(msg.text());
+                });
+                try {
+                  await page.goto(`${server.baseUrl}${variant.route}`, { waitUntil: "load" });
+                  await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+                  if (caseName === "filter-digit-2") {
+                    await page.evaluate(() => {
+                      const fix = (window as unknown as { __apClosedShadow: { closedRoot: ShadowRoot } }).__apClosedShadow;
+                      const input = fix.closedRoot.querySelector<HTMLInputElement>("[data-ap-filter]");
+                      if (!(input instanceof HTMLInputElement)) throw new Error("missing closed-root filter input");
+                      input.focus();
+                    });
+                  } else {
+                    await page.evaluate((choiceId) => {
+                      const fix = (window as unknown as { __apClosedShadow: { closedRoot: ShadowRoot } }).__apClosedShadow;
+                      const opt = fix.closedRoot.querySelector<HTMLElement>(`[data-ap-choice-id="${choiceId}"]`);
+                      if (!(opt instanceof HTMLElement)) throw new Error(`missing closed-root option ${choiceId}`);
+                      opt.click();
+                    }, secondChoice.id);
+                  }
+                  const before = await readSnapshot(page);
+                  if (caseName === "filter-digit-2") {
+                    await page.keyboard.type("2");
+                  } else if (caseName === "option-space") {
+                    await page.keyboard.press("Space");
+                    await page.evaluate(
+                      () =>
+                        new Promise<void>((resolveFrame) => {
+                          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolveFrame, 100)));
+                        }),
+                    );
+                  } else {
+                    await page.keyboard.press("Enter");
+                  }
+                  const after = await readSnapshot(page);
+                  results.push({
+                    width: vp.width,
+                    variant: variant.name,
+                    binding: variant.binding,
+                    caseName,
+                    before,
+                    after,
+                    errors,
+                  });
+                } finally {
+                  await page.close();
+                }
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+
+        for (const r of results) {
+          console.log(
+            "[answer-pick closed-shadow]",
+            JSON.stringify({
+              width: r.width,
+              variant: r.variant,
+              binding: r.binding,
+              caseName: r.caseName,
+              errors: r.errors,
+              closedRootHidden: r.before.closedRootHidden && r.after.closedRootHidden,
+              beforeFocus: {
+                activeIsShadowHost: r.before.activeIsShadowHost,
+                activeInOwnRoot: r.before.activeInOwnRoot,
+                activeIsFilter: r.before.activeIsFilter,
+                activeRole: r.before.activeRole,
+                activeChoiceId: r.before.activeChoiceId,
+              },
+              afterFocus: {
+                activeIsShadowHost: r.after.activeIsShadowHost,
+                activeInOwnRoot: r.after.activeInOwnRoot,
+                activeIsFilter: r.after.activeIsFilter,
+                activeRole: r.after.activeRole,
+                activeChoiceId: r.after.activeChoiceId,
+              },
+              keyEvents: r.after.keyEvents,
+              canScrollDown: r.before.remainingScrollY > 200,
+              scrollDelta: r.after.windowY - r.before.windowY,
+              filterValue: r.after.filterValue,
+              stateFilter: r.after.stateFilter,
+              visibleChoiceIds: r.after.visibleChoiceIds,
+              commitTargetId: r.after.commitTargetId,
+              picks: r.after.picks,
+              pickEvents: r.after.pickEvents,
+              status: r.after.status,
+              recordedId: r.after.recordedId,
+            }),
+          );
+        }
+
+        const expectedIdleBase = (binding: ClosedShadowBinding) => ({
+          binding,
+          closedRootHidden: true,
+          activeIsShadowHost: true,
+          isBody: false,
+          activeInOwnRoot: true,
+          noticeCount: 0,
+          picks: [],
+          pickEvents: [],
+          status: "idle",
+          recordedId: null,
+          recordedLabel: null,
+        });
+
+        const expectedOption2 = (binding: ClosedShadowBinding, keyEvents: ClosedShadowKeyEvent[]) => ({
+          ...expectedIdleBase(binding),
+          activeRole: "option",
+          activeChoiceId: secondChoice.id,
+          activeChoiceLabel: secondChoice.label,
+          activeAriaSelected: "true",
+          activeIsFilter: false,
+          filterValue: "",
+          stateFilter: "",
+          visibleChoiceIds: allChoiceIds,
+          countText: "4 of 4",
+          commitTargetId: secondChoice.id,
+          commitTargetLabel: secondChoice.label,
+          keyEvents,
+        });
+
+        const expectedFilter = (
+          binding: ClosedShadowBinding,
+          query: string,
+          visible: string[],
+          target: PickChoice,
+          keyEvents: ClosedShadowKeyEvent[],
+        ) => ({
+          ...expectedIdleBase(binding),
+          activeRole: null,
+          activeChoiceId: null,
+          activeChoiceLabel: null,
+          activeAriaSelected: null,
+          activeIsFilter: true,
+          filterValue: query,
+          stateFilter: query,
+          visibleChoiceIds: visible,
+          countText: `${visible.length} of 4`,
+          commitTargetId: target.id,
+          commitTargetLabel: target.label,
+          keyEvents,
+        });
+
+        const stripScroll = ({
+          windowY: _windowY,
+          remainingScrollY: _remainingScrollY,
+          ...rest
+        }: ClosedShadowSnapshot) => rest;
+
+        expect(results.length).toBe(variants.length * cases.length * 2);
+        expect(
+          results.map((r) => ({
+            width: r.width,
+            variant: r.variant,
+            caseName: r.caseName,
+            errors: r.errors,
+            before: stripScroll(r.before),
+            spaceScroll:
+              r.caseName === "option-space"
+                ? { canScrollDown: r.before.remainingScrollY > 200, scrollDelta: r.after.windowY - r.before.windowY }
+                : null,
+            after:
+              r.caseName === "option-enter"
+                ? {
+                    binding: r.after.binding,
+                    closedRootHidden: r.after.closedRootHidden,
+                    keyEvents: r.after.keyEvents,
+                    picks: r.after.picks,
+                    pickEvents: r.after.pickEvents,
+                    status: r.after.status,
+                    recordedId: r.after.recordedId,
+                    recordedLabel: r.after.recordedLabel,
+                    noticeCount: r.after.noticeCount,
+                  }
+                : stripScroll(r.after),
+          })),
+        ).toEqual(
+          results.map((r) => ({
+            width: r.width,
+            variant: r.variant,
+            caseName: r.caseName,
+            errors: [],
+            before:
+              r.caseName === "filter-digit-2"
+                ? expectedFilter(r.binding, "", allChoiceIds, firstChoice, [])
+                : expectedOption2(r.binding, []),
+            spaceScroll: r.caseName === "option-space" ? { canScrollDown: true, scrollDelta: 0 } : null,
+            after:
+              r.caseName === "filter-digit-2"
+                ? expectedFilter(r.binding, "2", [secondChoice.id], secondChoice, [
+                    { key: "2", defaultPrevented: false },
+                  ])
+                : r.caseName === "option-space"
+                  ? expectedOption2(r.binding, [{ key: " ", defaultPrevented: true }])
+                  : {
+                      binding: r.binding,
+                      closedRootHidden: true,
+                      keyEvents: [{ key: "Enter", defaultPrevented: true }],
+                      picks: [{ id: secondChoice.id, label: secondChoice.label }],
+                      pickEvents: [{ id: secondChoice.id, label: secondChoice.label }],
+                      status: "recorded",
+                      recordedId: secondChoice.id,
+                      recordedLabel: secondChoice.label,
+                      noticeCount: 0,
+                    },
+          })),
+        );
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
 });
