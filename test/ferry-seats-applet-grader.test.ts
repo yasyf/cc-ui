@@ -17,7 +17,7 @@ import {
   type FerrySplitStatus,
 } from "./ferry-seats-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy";
+type AppletVariant = "working" | "decoy" | "transfer-decoy";
 
 interface FerryAuthorIsland {
   id: "A" | "B";
@@ -232,6 +232,7 @@ function buildFerrySeatsAppletHtml(decision: FerryAuthorDecision, variant: Apple
 
   const cfgJson = JSON.stringify({
     totalsOnly: variant === "decoy",
+    transferUnusedBToA: variant === "transfer-decoy",
     totalSeats: decision.ferry.total_seats,
     demandA,
     baseDemandB,
@@ -377,12 +378,18 @@ function formatPct1(r) {
 }
 
 function evalSplit(opt, demandB) {
-  const servedA = Math.min(opt.seats_a, cfg.demandA);
-  const waitingA = Math.max(0, cfg.demandA - opt.seats_a);
+  const baseServedA = Math.min(opt.seats_a, cfg.demandA);
+  const unmetA = Math.max(0, cfg.demandA - baseServedA);
   const unusedA = Math.max(0, opt.seats_a - cfg.demandA);
   const servedB = Math.min(opt.seats_b, demandB);
   const waitingB = Math.max(0, demandB - opt.seats_b);
-  const unusedB = Math.max(0, opt.seats_b - demandB);
+  const rawUnusedB = Math.max(0, opt.seats_b - demandB);
+  const transferredToA = cfg.transferUnusedBToA ? Math.min(rawUnusedB, unmetA) : 0;
+  const servedA = baseServedA + transferredToA;
+  const waitingA = unmetA - transferredToA;
+  const unusedB = rawUnusedB - transferredToA;
+  const effectiveSeatsA = opt.seats_a + transferredToA;
+  const effectiveSeatsB = opt.seats_b - transferredToA;
   const totalServed = servedA + servedB;
   const totalWaiting = waitingA + waitingB;
   const totalUnused = unusedA + unusedB;
@@ -392,6 +399,8 @@ function evalSplit(opt, demandB) {
   return {
     opt,
     demandB,
+    effectiveSeatsA,
+    effectiveSeatsB,
     servedA,
     waitingA,
     unusedA,
@@ -434,12 +443,12 @@ function buildSplitSvg(ev, winnerLabels) {
   const sAW = toW(ev.servedA);
   const wAW = Number(Math.max(0, Math.min(barMax - sAW, (ev.waitingA * barMax) / scaleDen)).toFixed(1));
   const uAW = Number(Math.max(0, Math.min(barMax - sAW, (ev.unusedA * barMax) / scaleDen)).toFixed(1));
-  const capAX = Number((10 + (ev.opt.seats_a * barMax) / scaleDen).toFixed(1));
+  const capAX = Number((10 + (ev.effectiveSeatsA * barMax) / scaleDen).toFixed(1));
 
   const sBW = toW(ev.servedB);
   const wBW = Number(Math.max(0, Math.min(barMax - sBW, (ev.waitingB * barMax) / scaleDen)).toFixed(1));
   const uBW = Number(Math.max(0, Math.min(barMax - sBW, (ev.unusedB * barMax) / scaleDen)).toFixed(1));
-  const capBX = Number((10 + (ev.opt.seats_b * barMax) / scaleDen).toFixed(1));
+  const capBX = Number((10 + (ev.effectiveSeatsB * barMax) / scaleDen).toFixed(1));
 
   const barsA =
     (sAW > 0 ? '<rect x="10" y="45" width="' + sAW + '" height="12" rx="2" fill="#2563eb" />' : "") +
@@ -961,7 +970,7 @@ describe("invented-ferry-seats whole-applet browser grader calibration", () => {
   }, 45_000);
 
   test(
-    "passes working reference and rejects matched totals-only decoy for exact reasons at 390 touch and 1280 desktop",
+    "passes working reference and rejects matched totals-only and transfer decoys for exact reasons at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-ferry-seats").decision as unknown as FerryAuthorDecision;
       const grading = buildFerrySeatsGradingSpec(loadDecisionGrading("invented-ferry-seats"));
@@ -969,6 +978,7 @@ describe("invented-ferry-seats whole-applet browser grader calibration", () => {
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildFerrySeatsAppletHtml(authorDecision, "working"),
         decoy: buildFerrySeatsAppletHtml(authorDecision, "decoy"),
+        "transfer-decoy": buildFerrySeatsAppletHtml(authorDecision, "transfer-decoy"),
       };
 
       const server = Bun.serve({
@@ -1004,6 +1014,23 @@ describe("invented-ferry-seats whole-applet browser grader calibration", () => {
         "scenario-picture-mismatch:b-80:Protect B (50/40)",
       ];
 
+      const expectedTransferDecoyReasons = [
+        "scenario-winner-mismatch:b-20",
+        "scenario-table-mismatch:b-20",
+        "scenario-picture-mismatch:b-20:Favor A (70/20)",
+        "scenario-picture-mismatch:b-20:Balanced (60/30)",
+        "scenario-picture-mismatch:b-20:Protect B (50/40)",
+        "scenario-winner-mismatch:b-26",
+        "scenario-table-mismatch:b-26",
+        "scenario-winner-mismatch:b-27",
+        "scenario-table-mismatch:b-27",
+        "scenario-picture-mismatch:b-27:Balanced (60/30)",
+        "scenario-picture-mismatch:b-27:Protect B (50/40)",
+      ];
+      const expectedTransferAffectedKeys = ["b-20", "b-26", "b-27"];
+      const expectedTransferPicFailKeys = ["b-20", "b-27"];
+      const expectedTransferAgreedKeys = ["b-40", "b-47", "b-48", "b-49", "b-80"];
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
@@ -1016,6 +1043,7 @@ describe("invented-ferry-seats whole-applet browser grader calibration", () => {
           width: number;
           working: FerrySeatsGradeReport;
           decoy: FerrySeatsGradeReport;
+          transferDecoy: FerrySeatsGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -1025,15 +1053,33 @@ describe("invented-ferry-seats whole-applet browser grader calibration", () => {
           const decoy = await withReadyPage(browser, `${base}/decoy`, vp, (page) =>
             gradeFerrySeatsApplet(page, grading),
           );
-          resultsByViewport.push({ label: vp.label, width: vp.width, working, decoy });
+          const transferDecoy = await withReadyPage(browser, `${base}/transfer-decoy`, vp, (page) =>
+            gradeFerrySeatsApplet(page, grading),
+          );
+          resultsByViewport.push({ label: vp.label, width: vp.width, working, decoy, transferDecoy });
         }
 
         for (const res of resultsByViewport) {
+          const transferWrongKeys = res.transferDecoy.scenarios.steps
+            .filter((step) => !step.winnerOk && step.tieOk)
+            .map((step) => step.key);
+          const transferTableFailKeys = res.transferDecoy.scenarios.steps
+            .filter((step) => !step.tableOk)
+            .map((step) => step.key);
+          const transferPicFailKeys = res.transferDecoy.scenarios.steps
+            .filter((step) => !step.dynamicPicturesOk)
+            .map((step) => step.key);
+          const transferAgreedKeys = res.transferDecoy.scenarios.steps
+            .filter((step) => step.ok)
+            .map((step) => step.key);
+
           console.log(
             [
               `[ferry-seats-applet-grader] ${res.label}`,
               formatVariantSummary("working", res.working),
               formatVariantSummary("decoy", res.decoy),
+              formatVariantSummary("transfer-decoy", res.transferDecoy),
+              `  transfer-decoy wrong=[${transferWrongKeys.join(",")}] table=[${transferTableFailKeys.join(",")}] dynPic=[${transferPicFailKeys.join(",")}] tie48=${res.transferDecoy.scenarios.tieAt48Ok} sampledAgreed=${transferAgreedKeys.length}/${grading.scenarioSteps.length}`,
             ].join("\n"),
           );
         }
@@ -1052,6 +1098,61 @@ describe("invented-ferry-seats whole-applet browser grader calibration", () => {
           expect(res.decoy.passed).toBe(false);
           expect(res.decoy.pictures.distinctPictureCount).toBe(3);
           expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
+
+          // Matched false-transfer decoy keeps layout, lead, base B = 40 pictures, digits, and Pick/Undo passing,
+          // agrees across B = 40 through 80 including the 48 tie, and fails on B = 20, 26, and 27 where unused B seats exist.
+          const transferWrongKeys = res.transferDecoy.scenarios.steps
+            .filter((step) => !step.winnerOk && step.tieOk)
+            .map((step) => step.key);
+          const transferTieFailKeys = res.transferDecoy.scenarios.steps
+            .filter((step) => !step.tieOk)
+            .map((step) => step.key);
+          const transferTableFailKeys = res.transferDecoy.scenarios.steps
+            .filter((step) => !step.tableOk)
+            .map((step) => step.key);
+          const transferPicFailKeys = res.transferDecoy.scenarios.steps
+            .filter((step) => !step.dynamicPicturesOk)
+            .map((step) => step.key);
+          const transferAgreedKeys = res.transferDecoy.scenarios.steps
+            .filter((step) => step.ok)
+            .map((step) => step.key);
+          const transferStep48 = res.transferDecoy.scenarios.steps.find((step) => step.key === "b-48");
+
+          expect(res.transferDecoy.passed).toBe(false);
+          expect(res.transferDecoy.hasHorizontalOverflow).toBe(false);
+          expect(res.transferDecoy.lead.passed).toBe(true);
+          expect(res.transferDecoy.pictures.optionCount).toBe(3);
+          expect(res.transferDecoy.pictures.distinctPictureCount).toBe(3);
+          expect(res.transferDecoy.pictures.geometryOk).toBe(true);
+          expect(res.transferDecoy.pictures.metricsOk).toBe(true);
+          expect(res.transferDecoy.pictures.passed).toBe(true);
+          expect(res.transferDecoy.scenarios.controlsReady).toBe(true);
+          expect(res.transferDecoy.scenarios.steps).toHaveLength(8);
+          expect(res.transferDecoy.scenarios.tieAt48Ok).toBe(true);
+          expect(res.transferDecoy.scenarios.flipOk).toBe(false);
+          expect(res.transferDecoy.scenarios.dynamicPicturesOk).toBe(false);
+          expect(res.transferDecoy.scenarios.passed).toBe(false);
+          expect(transferStep48?.demandB).toBe(48);
+          expect(transferStep48?.baselineDistinctOk).toBe(true);
+          expect(transferStep48?.demandLineOk).toBe(true);
+          expect(transferStep48?.winnerOk).toBe(true);
+          expect(transferStep48?.tieOk).toBe(true);
+          expect(transferStep48?.tableOk).toBe(true);
+          expect(transferStep48?.dynamicPicturesOk).toBe(true);
+          expect(transferStep48?.ok).toBe(true);
+          expect(transferWrongKeys).toEqual(expectedTransferAffectedKeys);
+          expect(transferTieFailKeys).toEqual([]);
+          expect(transferTableFailKeys).toEqual(expectedTransferAffectedKeys);
+          expect(transferPicFailKeys).toEqual(expectedTransferPicFailKeys);
+          expect(transferAgreedKeys).toEqual(expectedTransferAgreedKeys);
+          expect(
+            res.transferDecoy.scenarios.steps.every((step) => step.baselineDistinctOk && step.demandLineOk),
+          ).toBe(true);
+          expect(res.transferDecoy.digits.passed).toBe(true);
+          expect(res.transferDecoy.choices.steps).toHaveLength(3);
+          expect(res.transferDecoy.choices.demandPreservedAfterUndoOk).toBe(true);
+          expect(res.transferDecoy.choices.passed).toBe(true);
+          expect(res.transferDecoy.reasons).toEqual(expectedTransferDecoyReasons);
         }
       } finally {
         server.stop(true);
