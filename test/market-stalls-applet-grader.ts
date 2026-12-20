@@ -844,8 +844,23 @@ export async function gradeMarketStallsApplet(
         let stepWinnerOk = false;
         let stepTieOk = true;
         if (step.expectedWinners.length > 1) {
-          stepTieOk = matchedWinner;
-          stepWinnerOk = matchedWinner;
+          const winnerRows = region.locator("table tbody tr.is-winner");
+          const winnerRowCount = await winnerRows.count();
+          const markedWinnerLabels: string[] = [];
+          let markedRowsReadable = true;
+          for (let i = 0; i < winnerRowCount; i++) {
+            const row = winnerRows.nth(i);
+            if (!(await row.isVisible())) continue;
+            const firstCell = row.locator("td, th").first();
+            if ((await firstCell.count()) !== 1 || !(await firstCell.isVisible())) {
+              markedRowsReadable = false;
+              break;
+            }
+            markedWinnerLabels.push(normalizeSpace(await firstCell.innerText()));
+          }
+          const markedRowsOk = markedRowsReadable && sameStringSet(markedWinnerLabels, step.expectedWinners);
+          stepTieOk = matchedWinner && markedRowsOk;
+          stepWinnerOk = stepTieOk;
           if (!stepTieOk) {
             incompleteTieRainProfits.push(step.rainProfitC);
             if (step.rainProfitC === 120) tieAt120Ok = false;

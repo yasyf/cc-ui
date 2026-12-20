@@ -16,7 +16,7 @@ import {
   type MarketStallsGradingSpec,
 } from "./market-stalls-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "tie-decoy";
+type AppletVariant = "working" | "decoy" | "tie-decoy" | "tie-row-decoy";
 
 interface MarketStallAuthorOption {
   id: string;
@@ -210,6 +210,7 @@ function buildMarketStallsAppletHtml(
   const cfgJson = JSON.stringify({
     rankByGuaranteedMin: variant === "decoy",
     breakTiesToFirst: variant === "tie-decoy",
+    markFirstTiedRowOnly: variant === "tie-row-decoy",
     rainInputId: rainInput.id,
     baseX,
     minX,
@@ -600,10 +601,12 @@ function renderRainProfit() {
       ").";
   }
 
+  const tableWinnerLabels =
+    cfg.markFirstTiedRowOnly && winnerLabels.length > 1 ? winnerLabels.slice(0, 1) : winnerLabels;
   marketTbody.replaceChildren();
   for (const ev of evaluated) {
     const tr = document.createElement("tr");
-    if (winnerLabels.includes(ev.opt.label)) tr.className = "is-winner";
+    if (tableWinnerLabels.includes(ev.opt.label)) tr.className = "is-winner";
     const rowCells = [
       ev.opt.label,
       "$" + ev.sunProfit + " / $" + ev.rainProfit,
@@ -873,7 +876,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
   }, 45_000);
 
   test(
-    "passes working market-stalls applet and rejects matched guaranteed-min and tie-breaking decoys for exact ranking errors at 390 touch and 1280 desktop",
+    "passes working market-stalls applet and rejects matched guaranteed-min, tie-breaking, and tie-row decoys for exact errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-market-stalls")
         .decision as unknown as MarketStallsAuthorDecision;
@@ -883,6 +886,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
         working: buildMarketStallsAppletHtml(authorDecision, "working"),
         decoy: buildMarketStallsAppletHtml(authorDecision, "decoy"),
         "tie-decoy": buildMarketStallsAppletHtml(authorDecision, "tie-decoy"),
+        "tie-row-decoy": buildMarketStallsAppletHtml(authorDecision, "tie-row-decoy"),
       };
 
       const server = Bun.serve({
@@ -936,16 +940,21 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
         "scenario-picture-mismatch:x-120:Stall C (Indoor Hall)",
       ];
       const expectedTieAgreedRainProfits = Array.from({ length: 81 }, (_, i) => i + 60).filter((x) => x !== 120);
+      const expectedTieRowDecoyReasons = ["scenario-tie-mismatch:x-120"];
+      const expectedTieRowAgreedKeys = grading.scenarioSteps
+        .map((step) => step.key)
+        .filter((key) => key !== "x-120");
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy", "tie-decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "tie-decoy", "tie-row-decoy"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
           `${base}/tie-decoy`,
+          `${base}/tie-row-decoy`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -967,6 +976,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           const working = results.find((entry) => entry.item === "working")?.report;
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const tieDecoy = results.find((entry) => entry.item === "tie-decoy")?.report;
+          const tieRowDecoy = results.find((entry) => entry.item === "tie-row-decoy")?.report;
           const tieWrong = tieDecoy
             ? [...tieDecoy.scenarios.strictWrongRainProfits].sort((a, b) => a - b)
             : [];
@@ -997,7 +1007,8 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
           expect(tieDecoy).toBeDefined();
-          if (!working || !decoy || !tieDecoy) continue;
+          expect(tieRowDecoy).toBeDefined();
+          if (!working || !decoy || !tieDecoy || !tieRowDecoy) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1092,6 +1103,42 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           expect(tieDecoy.choices.activeRecommendationAfterUndoOk).toBe(true);
           expect(tieDecoy.choices.passed).toBe(true);
           expect(tieDecoy.reasons).toEqual(expectedTieDecoyReasons);
+
+          expect(tieRowDecoy.passed).toBe(false);
+          expect(tieRowDecoy.hasHorizontalOverflow).toBe(false);
+          expect(tieRowDecoy.lead.passed).toBe(true);
+          expect(tieRowDecoy.pictures.passed).toBe(true);
+          expect(tieRowDecoy.scenarios.controlsReady).toBe(true);
+          expect(tieRowDecoy.scenarios.steps).toHaveLength(81);
+          expect(tieRowDecoy.scenarios.sweptRainProfitCount).toBe(81);
+          expect(tieRowDecoy.scenarios.fixedBaselinePreservedOk).toBe(true);
+          expect(tieRowDecoy.scenarios.baselineActiveWalkOk).toBe(false);
+          expect(tieRowDecoy.scenarios.rainTieAt60Ok).toBe(true);
+          expect(tieRowDecoy.scenarios.switch79To81Ok).toBe(true);
+          expect(tieRowDecoy.scenarios.bandBoundary119To121Ok).toBe(false);
+          expect(tieRowDecoy.scenarios.bandSwitchesOk).toBe(true);
+          expect(tieRowDecoy.scenarios.tieAt120Ok).toBe(false);
+          expect(tieRowDecoy.scenarios.dynamicPicturesOk).toBe(true);
+          expect(tieRowDecoy.scenarios.strictWrongRainProfits).toEqual([]);
+          expect(tieRowDecoy.scenarios.incompleteTieRainProfits).toEqual([120]);
+          expect(tieRowDecoy.scenarios.passed).toBe(false);
+          expect(tieRowDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key)).toEqual(
+            expectedTieRowAgreedKeys,
+          );
+          expect(tieRowDecoy.scenarios.steps.filter((step) => !step.tieOk).map((step) => step.key)).toEqual(["x-120"]);
+          expect(
+            tieRowDecoy.scenarios.steps.every(
+              (step) =>
+                step.baselineDistinctOk &&
+                step.activeBenchmarksLineOk &&
+                step.tableOk &&
+                step.dynamicPicturesOk,
+            ),
+          ).toBe(true);
+          expect(tieRowDecoy.inspect.passed).toBe(true);
+          expect(tieRowDecoy.digits.passed).toBe(true);
+          expect(tieRowDecoy.choices.passed).toBe(true);
+          expect(tieRowDecoy.reasons).toEqual(expectedTieRowDecoyReasons);
         }
       } finally {
         server.stop(true);
