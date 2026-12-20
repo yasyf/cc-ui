@@ -623,6 +623,37 @@ function winnerLineMatches(
   return sameStringSet(foundOptions, expectedWinners) && !hasTieWord && worstOk;
 }
 
+async function hasExactSingleMarkedWinnerRow(region: Locator, expectedWinner: string): Promise<boolean> {
+  if (!expectedWinner) return false;
+  return region.evaluate((root, expected) => {
+    const isShown = (el: Element): boolean => {
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") {
+        return false;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+        if (Number(getComputedStyle(cur).opacity) === 0) return false;
+        if (cur === root) break;
+      }
+      return true;
+    };
+
+    const markedLabels: string[] = [];
+    for (const row of Array.from(root.querySelectorAll("table tbody tr.is-winner"))) {
+      if (!isShown(row)) continue;
+      const firstCell = row.querySelector("td, th");
+      if (!firstCell || !isShown(firstCell)) return false;
+      const label = (firstCell instanceof HTMLElement ? firstCell.innerText : firstCell.textContent ?? "")
+        .replace(/\s+/g, " ")
+        .trim();
+      markedLabels.push(label);
+    }
+    return markedLabels.length === 1 && markedLabels[0] === expected;
+  }, expectedWinner);
+}
+
 export async function gradeMarketStallsApplet(
   page: Page,
   grading: MarketStallsGradingSpec,
@@ -867,7 +898,8 @@ export async function gradeMarketStallsApplet(
             reasons.push(`scenario-tie-mismatch:${step.key}`);
           }
         } else {
-          stepWinnerOk = matchedWinner;
+          const expectedWinner = step.expectedWinners[0] ?? "";
+          stepWinnerOk = matchedWinner && (await hasExactSingleMarkedWinnerRow(region, expectedWinner));
           if (!stepWinnerOk) {
             strictWrongRainProfits.push(step.rainProfitC);
             bandSwitchesOk = false;
