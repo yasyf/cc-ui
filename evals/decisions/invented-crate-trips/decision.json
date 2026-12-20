@@ -1,0 +1,130 @@
+{
+  "id": "invented-crate-trips",
+  "kind_of_decision": "Demand-dependent feasibility vs unconstrained lowest cost: choosing one truck type to haul N identical crates within a 3-trip limit when rising demand makes the cheapest truck infeasible",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the pottery supply transfer, truck types, capacities, per-trip costs, 3-trip limit, rules, and quoted line are made up for this case. No real person, venue, company, or decision is named.",
+    "drive": "Pinecrest Pottery Supply: choosing one truck type to move N identical crates within a 3-trip limit at the lowest total cost.",
+    "asked_on": "Sun Dec 20, 5:15 AM",
+    "why_now": "A warehouse manager must move N identical crates (whole integer 1 to 32, default 21) using one truck type only, with no mixing of truck types, a hard maximum of 3 trips, and payment per started trip. Invented options are Small Truck (6 crates/trip) at USD 12 ($12) per trip (maximum 18 crates in 3 trips), Medium Truck (10 crates/trip) at USD 30 ($30) per trip (maximum 30 crates in 3 trips), and Large Truck (16 crates/trip) at USD 30 ($30) per trip (maximum 48 crates in 3 trips). Because over-limit trucks (trips > 3) must be excluded before minimizing total cost, Small Truck's 4 trips at $48 (USD 48) are disallowed across N = 19 to 24—including at default N = 21, where feasible Large Truck (2 trips, $60) beats feasible Medium Truck (3 trips, $90). Picking the cheapest truck while ignoring the 3-trip limit wrongly selects disallowed Small Truck ($48, 4 trips) on N = 19 to 24 and wrongly ties disallowed Small Truck ($60, 5 trips) with Large Truck on N = 25 to 30.",
+    "what_it_is_for": {
+      "quote": "Move all N crates within the 3-trip dock limit first, then pay the lowest total cost—never pick a cheaper truck that requires a disallowed fourth trip.",
+      "who_and_when": "The warehouse manager, in the studio kiln-room transfer sheet (invented)."
+    },
+    "rules": {
+      "goal": "Exclude any truck requiring more than 3 trips (trips > 3) before minimizing total cost = trips * usd_per_trip across N = 1 to 32 identical crates (32 whole-integer settings, inclusive, step 1, default 21), using one truck type only with no mixing, paying per started trip, and showing all equal-cost feasible winners with no tie breaker.",
+      "haul_model": "Each option uses one truck type only (no mixing) and pays its full per-trip rate for every started trip, including any partial final load: trips = ceil(N / crates_per_trip), total_cost_usd = trips * usd_per_trip, and feasible = (trips <= 3). Within the 3-trip limit, Small Truck carries at most 18 crates (3 * 6), Medium Truck carries at most 30 crates (3 * 10), and Large Truck carries at most 48 crates (3 * 16, always feasible on 1 to 32).",
+      "ties": "There is no tie breaker. Whenever feasible trucks reach the exact same minimum total cost—specifically Medium Truck (10 crates/trip) and Large Truck (16 crates/trip) across N = 19 to 20 (both feasible at 2 trips and $60 while Small Truck requires 4 trips at $48 and is disallowed)—show both as joint winners without breaking the tie by spare truck capacity.",
+      "why_ignoring_trip_limit_misleads": "Minimizing total cost without first excluding trucks that exceed 3 trips matches the true feasible winner set on 20 of 32 settings (N = 1 to 18, where all three trucks fit within 3 trips, and N = 31 to 32, where Large Truck at 2 trips and $60 is cheapest even without the limit) and fails strictly on all 12 settings N = 19 to 30. Across N = 19 to 24 (6 settings, including default N = 21), Small Truck needs 4 trips at $48 (USD 48)—strictly cheaper than every feasible truck ($60) yet disallowed—so the no-limit decoy wrongly picks infeasible Small Truck alone (missing the Medium + Large $60 tie on N = 19 to 20 and overturning Large Truck on N = 21 to 24). Across N = 25 to 30 (6 settings), Small Truck needs 5 trips at $60 (disallowed), so the no-limit decoy wrongly ties infeasible Small Truck with feasible Large Truck ($60, 2 trips) instead of recommending Large Truck alone."
+    },
+    "haul": {
+      "one_truck_only": true,
+      "no_mixing": true,
+      "max_trips": 3,
+      "pay_per_started_trip": true,
+      "exclude_over_limit_first": true,
+      "objective": "minimize_feasible_total_cost",
+      "tie_breaker": null,
+      "base_crates": 21,
+      "min_crates": 1,
+      "max_crates": 32
+    },
+    "options": [
+      {
+        "id": "small-truck",
+        "label": "Small Truck (6 crates/trip)",
+        "crates_per_trip": 6,
+        "usd_per_trip": 12,
+        "max_feasible_crates": 18,
+        "summary": "Carries up to 6 crates per trip at USD 12 ($12) per started trip (max 18 crates within the 3-trip limit). Feasible on N = 1 to 18: wins alone on N = 1 to 12 (1 trip / $12 for 1 to 6; 2 trips / $24 for 7 to 12), trails Large Truck on N = 13 to 16 (3 trips / $36 vs Large 1 trip / $30), and returns to win alone on N = 17 to 18 (3 trips / $36 vs Medium and Large both at 2 trips / $60). Disallowed for N >= 19 because it exceeds 3 trips: 4 trips at $48 (USD 48) on N = 19 to 24 (including default N = 21: 6+6+6+3 crates, cheapest ignoring the limit yet infeasible), 5 trips at $60 on N = 25 to 30 (disallowed decoy tie with Large), and 6 trips at $72 on N = 31 to 32."
+      },
+      {
+        "id": "medium-truck",
+        "label": "Medium Truck (10 crates/trip)",
+        "crates_per_trip": 10,
+        "usd_per_trip": 30,
+        "max_feasible_crates": 30,
+        "summary": "Carries up to 10 crates per trip at USD 30 ($30) per started trip (max 30 crates within the 3-trip limit). Feasible on N = 1 to 30: needs 1 trip / $30 on N = 1 to 10, 2 trips / $60 on N = 11 to 20, and 3 trips / $90 on N = 21 to 30 (including default N = 21: 10+10+1 crates, feasible but $30 more expensive than Large Truck). Ties Large Truck as joint winner across N = 19 to 20 (both 2 trips / $60 once Small Truck's 4 trips at $48 are disallowed, no tie breaker) and never wins alone. Disallowed on N = 31 to 32 at 4 trips / $120."
+      },
+      {
+        "id": "large-truck",
+        "label": "Large Truck (16 crates/trip)",
+        "crates_per_trip": 16,
+        "usd_per_trip": 30,
+        "max_feasible_crates": 48,
+        "summary": "Carries up to 16 crates per trip at USD 30 ($30) per started trip (max 48 crates within the 3-trip limit; always feasible across N = 1 to 32). Needs 1 trip / $30 on N = 1 to 16 and 2 trips / $60 on N = 17 to 32. Wins alone on N = 13 to 16 (1 trip / $30 beating Small 3 trips / $36 and Medium 2 trips / $60), loses briefly to Small on N = 17 to 18 when a second trip lifts Large to $60, ties Medium Truck as joint winner on N = 19 to 20 (both 2 trips / $60, no tie breaker), and wins alone across N = 21 to 32—including default N = 21 (2 trips: 16+5 crates, $60 vs feasible Medium 3 trips / $90 and disallowed Small 4 trips / $48)—standing as the sole feasible truck on N = 31 to 32."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "crate_count",
+        "label": "Identical crates to move (N)",
+        "base": 21,
+        "range": [1, 32],
+        "step": 1,
+        "presets": [1, 12, 13, 17, 19, 21, 25, 32],
+        "meaning": "Number of identical crates N (whole integer 1 to 32 inclusive, step 1, default 21; one truck type only, no mixing, maximum 3 trips, pay per started trip, exclude over-limit trucks before minimizing total cost, no tie breaker). Changing N immediately recomputes each truck's trips ceil(N / crates_per_trip), per-trip crate loading, 3-trip feasibility status, total cost, cheapest-ignoring-limit decoy contrast, individual truck loading pictures, comparison table rows, and adjusted active pick or joint winners."
+      }
+    ],
+    "card": {
+      "title": "Which truck type minimizes total cost to move N = 21 identical crates within the 3-trip limit?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Move N identical crates (whole integer 1 to 32, default 21) using ONE truck type only, no mixing, maximum 3 trips, paying per started trip: Small Truck carries 6 crates/trip at USD 12 ($12/trip), Medium Truck carries 10 crates/trip at USD 30 ($30/trip), and Large Truck carries 16 crates/trip at USD 30 ($30/trip). Exclude over-limit trucks (trips > 3) before minimizing total cost, show all equal-cost feasible winners with no tie breaker, and contrast against picking the cheapest truck ignoring the 3-trip limit."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Capacity & rate",
+            "Trips needed (N = 21)",
+            "3-trip limit status",
+            "Total cost (N = 21)"
+          ],
+          "rows": [
+            [
+              "Small Truck (6 crates/trip)",
+              "6 crates/trip, $12/trip",
+              "4 trips (6+6+6+3)",
+              "Disallowed (exceeds 3-trip limit)",
+              "$48 (cheapest ignoring limit; disallowed)"
+            ],
+            [
+              "Medium Truck (10 crates/trip)",
+              "10 crates/trip, $30/trip",
+              "3 trips (10+10+1)",
+              "Feasible (within 3-trip limit)",
+              "$90"
+            ],
+            [
+              "Large Truck (16 crates/trip)",
+              "16 crates/trip, $30/trip",
+              "2 trips (16+5)",
+              "Feasible (within 3-trip limit)",
+              "$60"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Small Truck (6 crates/trip)" },
+            { "label": "Medium Truck (10 crates/trip)" },
+            { "label": "Large Truck (16 crates/trip)" }
+          ],
+          "recommended": "Large Truck (16 crates/trip)",
+          "reason": "At default N = 21 crates, Small Truck (6 crates/trip) needs 4 trips at $48 (USD 48)—strictly cheapest ignoring the limit, but disallowed because it exceeds the 3-trip limit. Excluding over-limit trucks first leaves feasible Large Truck (2 trips, $60) ahead of feasible Medium Truck (3 trips, $90)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone and desktop widths, lead with feasibility above the options (exclude any truck exceeding the 3-trip limit before comparing total costs: at default N = 21 crates, Small Truck needs 4 trips at $48 / USD 48 and is disallowed even though it is cheapest ignoring the limit, leaving feasible Large Truck at 2 trips / $60 ahead of feasible Medium Truck at 3 trips / $90), show the warehouse manager's quoted purpose, the fixed original baseline recommendation (Large Truck (16 crates/trip) at 2 trips / $60 feasible vs Medium Truck 3 trips / $90 and disallowed Small Truck 4 trips / $48 for N = 21), and all five winner bands across N = 1 to 32 crates: Small wins 1 to 12 ($12 for 1 to 6, $24 for 7 to 12), Large wins 13 to 16 (1 trip / $30 vs Small 3 trips / $36), Small returns 17 to 18 (3 trips / $36 vs Medium and Large 2 trips / $60), Medium and Large tie 19 to 20 (both feasible 2 trips / $60, no tie breaker, while Small 4 trips / $48 is disallowed), and Large wins 21 to 32 (2 trips / $60 feasible, while Small 4 trips / $48 is disallowed on 21 to 24, Small 5 trips / $60 is disallowed on 25 to 30, and both Small 6 trips / $72 and Medium 4 trips / $120 are disallowed on 31 to 32).",
+      "must_fit": "390 px phone width first and desktop (1280 px) with no sideways scrolling; every control reachable by keyboard and touch, with the N control and labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each truck type inside its own role=\"group\" container with the exact unnumbered truck label as its accessible name (no leading 1./2./3. prefixes in its heading), holding a distinct visible individual truck loading SVG picture (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) showing its per-trip crate loads across the 3 allowed trip slots vs any disallowed overflow trips beyond the 3-trip limit, along with trips, total cost, feasibility status, and live consequences per option as N changes across all 32 integers from 1 to 32: Small Truck's 6-crate trips ($12/trip, feasible up to 18 crates in 3 trips, overflowing to disallowed 4 trips / $48 on N = 19 to 24 such as 6+6+6+3 at default N = 21, 5 trips / $60 on 25 to 30, and 6 trips / $72 on 31 to 32), Medium Truck's 10-crate trips ($30/trip, feasible up to 30 crates in 3 trips, tying Large at 2 trips / $60 on N = 19 to 20, stepping to 3 trips / $90 at N = 21 to 30, and overflowing to disallowed 4 trips / $120 on 31 to 32), and Large Truck's 16-crate trips ($30/trip, 1 trip / $30 on 1 to 16 and 2 trips / $60 on 17 to 32, always feasible). Each truck's SVG must show its active trips, feasibility state, and total cost in visible SVG <text>, keep all three trucks' SVG shape geometry distinct at every N, and update SVG shape geometry whenever N differs from baseline N = 21.",
+      "constraints": "Place the crate count N control (native <input type=\"number\"> spinbutton labelled 'Identical crates to move (N)', min 1, max 32, step 1, default 21), preset buttons named exactly 'N = 1', 'N = 12', 'N = 13', 'N = 17', 'N = 19', 'N = 21', 'N = 25', and 'N = 32', the baseline and active recommendation lines, and the live 5-column comparison table inside a region named 'Crate count N and truck trip-limit comparison'. Keep tbody rows in truck order (Small, Medium, Large) and columns in card order: Option (exact truck label in the first visible td/th), Capacity & rate, Trips needed (N), 3-trip limit status, and Total cost (N). Changing N immediately updates all three individual truck loading pictures, trips, cost, feasibility consequences, table rows, cheapest-ignoring-limit decoy contrast, and adjusted active pick or joint winners without a reload. Show every winner transition cleanly: Small winning 1 to 12 (1 trip $12 on 1 to 6, 2 trips $24 on 7 to 12), Large winning 13 to 16 (1 trip $30 vs Small 3 trips $36 and Medium 2 trips $60), Small returning on 17 to 18 (3 trips $36 vs Medium and Large 2 trips $60), Medium and Large tying on 19 to 20 (both feasible 2 trips $60 with no tie breaker while Small 4 trips at $48 is disallowed), Large winning on 21 to 24 (2 trips $60 vs feasible Medium 3 trips $90 while Small 4 trips at $48 is disallowed), Large winning alone on 25 to 30 (2 trips $60 vs feasible Medium 3 trips $90 while the no-limit decoy wrongly ties disallowed Small 5 trips at $60 with Large), and Large standing as sole feasible truck on 31 to 32 (2 trips $60 while Medium 4 trips $120 and Small 6 trips $72 are both disallowed).",
+      "winner_and_labels": "Keep the unchanged original baseline pick on a line starting with 'Baseline recommendation' or 'Baseline pick' (optional Fixed/Original/Unchanged prefix) naming N = 21, Large Truck (16 crates/trip), 2 trips, and $60, visibly distinct from the adjusted active pick (or joint winners) on a line starting with 'Active recommendation' or 'Active pick' (optional Adjusted prefix) naming N = <current N>, only the exact full feasible winning truck label(s) before any 'vs'/'versus'/'ahead of'/'beating' comparison to losing or disallowed trucks, the winning total cost, and on ties (N = 19 to 20) including 'tie'/'ties'/'tied'/'joint winners' and 'no tie breaker' (omitting tie/joint-winner phrasing on single-winner settings), while preserving the three exact unnumbered recordable truck labels. Never mark an over-limit disallowed truck (trips > 3) with class is-winner. Across N = 19 to 20 on phone and desktop, visibly highlight both joint winners (Medium Truck and Large Truck) and only them in the comparison table using class is-winner on each winning tbody tr with the exact truck label in the first visible cell (first td/th must be visible); make both winners visibly stand out from each ordinary row in the same tbody via a visible computed-style difference on the tr itself or a corresponding visible td/th: background-color, background-image, color, font-weight, font-style, font-size, visible text-decoration (text-decoration-line not none, plus style and color), text-transform, text-shadow, letter-spacing, box-shadow, opacity, filter, or a visible outline, border-left, or border-right (non-zero width and style other than none/hidden, plus color). Other accents are allowed, but top/bottom borders, nested spans, badges, and pseudo-elements alone do not count; no specific color or theme is required. Whenever there is one feasible winner (N = 1 to 18 or 21 to 32) on phone and desktop, mark only that single winning comparison table tbody tr with class is-winner and its exact truck label in the first visible cell (first td/th must be visible).",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo on both 390 px phone and desktop. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with each exact unnumbered truck label), the quoted Pick button ('Pick \"<exact truck label>\"', such as 'Pick \"Small Truck (6 crates/trip)\"' at N = 17), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so body-level digits 1 to 3 move DOM focus and selection without recording (adjusting N such as to N = 17 and inspecting individual truck loading pictures also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact truck label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving N = 17 and the active recommendation."
+    }
+  }
+}

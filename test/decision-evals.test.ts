@@ -17,6 +17,7 @@ const EXPECTED_IDS = [
   "eval-rollout",
   "invented-assembly-throughput",
   "invented-bakery-boxes",
+  "invented-crate-trips",
   "invented-ferry-seats",
   "invented-garden-opening",
   "invented-market-stalls",
@@ -127,7 +128,7 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the eighteen invented cases with author input separate from grading keys", () => {
+  test("loads exactly the nineteen invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -5266,6 +5267,330 @@ describe("invented-assembly-throughput deciding calculations", () => {
       "Pick",
       "Undo",
       "Line C Station 2 time x and throughput comparison",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-crate-trips deciding calculations", () => {
+  const crateCase = loadDecisionCase("invented-crate-trips");
+  interface TruckOption {
+    id: string;
+    label: string;
+    crates_per_trip: number;
+    usd_per_trip: number;
+    max_feasible_crates: number;
+    summary: string;
+  }
+  const decision = crateCase.input.decision as {
+    haul: {
+      one_truck_only: boolean;
+      no_mixing: boolean;
+      max_trips: number;
+      pay_per_started_trip: boolean;
+      exclude_over_limit_first: boolean;
+      objective: string;
+      tie_breaker: string | null;
+      base_crates: number;
+      min_crates: number;
+      max_crates: number;
+    };
+    options: TruckOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const SMALL = "Small Truck (6 crates/trip)";
+  const MEDIUM = "Medium Truck (10 crates/trip)";
+  const LARGE = "Large Truck (16 crates/trip)";
+  const MAX_TRIPS = 3;
+
+  function ceilDiv(n: number, cap: number): number {
+    return Math.floor((n + cap - 1) / cap);
+  }
+
+  function formatLoadSplit(n: number, cap: number): string {
+    const loads = Array.from({ length: Math.floor(n / cap) }, () => cap);
+    const rem = n % cap;
+    if (rem > 0) loads.push(rem);
+    return loads.join("+");
+  }
+
+  // Independent exact integer oracle derived solely from Small (6/$12), Medium (10/$30), Large (16/$30), max 3 trips.
+  function oracleCrateSetting(n: number) {
+    const entries = [
+      { label: SMALL, cap: 6, rate: 12 },
+      { label: MEDIUM, cap: 10, rate: 30 },
+      { label: LARGE, cap: 16, rate: 30 },
+    ].map((t) => {
+      const trips = ceilDiv(n, t.cap);
+      return {
+        label: t.label,
+        trips,
+        feasible: trips <= MAX_TRIPS,
+        totalCost: trips * t.rate,
+      };
+    });
+
+    const feasibleEntries = entries.filter((e) => e.feasible);
+    const minFeasibleCost = Math.min(...feasibleEntries.map((e) => e.totalCost));
+    const trueWinners = feasibleEntries.filter((e) => e.totalCost === minFeasibleCost).map((e) => e.label);
+
+    const minUnconstrainedCost = Math.min(...entries.map((e) => e.totalCost));
+    const decoyWinners = entries.filter((e) => e.totalCost === minUnconstrainedCost).map((e) => e.label);
+
+    return { entries, feasibleCount: feasibleEntries.length, trueWinners, decoyWinners };
+  }
+
+  function evaluateAuthored(n: number) {
+    const evaluated = decision.options.map((opt) => {
+      const trips = ceilDiv(n, opt.crates_per_trip);
+      return {
+        label: opt.label,
+        trips,
+        feasible: trips <= decision.haul.max_trips,
+        totalCost: trips * opt.usd_per_trip,
+      };
+    });
+    const feasible = evaluated.filter((e) => e.feasible);
+    const bestFeasibleCost = Math.min(...feasible.map((e) => e.totalCost));
+    const winners = feasible.filter((e) => e.totalCost === bestFeasibleCost).map((e) => e.label);
+    const bestDecoyCost = Math.min(...evaluated.map((e) => e.totalCost));
+    const decoyWinners = evaluated.filter((e) => e.totalCost === bestDecoyCost).map((e) => e.label);
+    return { evaluated, winners, decoyWinners };
+  }
+
+  test("validates authored haul rules, options, card rows, and default N = 21 feasibility exclusion", () => {
+    const rawGrading = JSON.parse(readFileSync(join(crateCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.haul).toEqual({
+      one_truck_only: true,
+      no_mixing: true,
+      max_trips: 3,
+      pay_per_started_trip: true,
+      exclude_over_limit_first: true,
+      objective: "minimize_feasible_total_cost",
+      tie_breaker: null,
+      base_crates: 21,
+      min_crates: 1,
+      max_crates: 32,
+    });
+
+    expect(decision.options.map((o) => [o.label, o.crates_per_trip, o.usd_per_trip, o.max_feasible_crates])).toEqual([
+      [SMALL, 6, 12, 18],
+      [MEDIUM, 10, 30, 30],
+      [LARGE, 16, 30, 48],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    expect(decision.changeable_inputs.map((c) => [c.id, c.base, c.range, c.step, c.presets])).toEqual([
+      ["crate_count", 21, [1, 32], 1, [1, 12, 13, 17, 19, 21, 25, 32]],
+    ]);
+
+    const at21 = evaluateAuthored(21);
+    expect(at21.evaluated.map((e) => [e.trips, e.feasible, e.totalCost])).toEqual([
+      [4, false, 48],
+      [3, true, 90],
+      [2, true, 60],
+    ]);
+    expect(at21.winners).toEqual([LARGE]);
+    expect(at21.decoyWinners).toEqual([SMALL]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, specText, tripsText, statusText, costText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const ev = at21.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        expect(specText).toBe(`${opt.crates_per_trip} crates/trip, $${opt.usd_per_trip}/trip`);
+        expect(tripsText).toBe(`${ev.trips} trips (${formatLoadSplit(21, opt.crates_per_trip)})`);
+        expect(statusText).toBe(
+          ev.feasible ? "Feasible (within 3-trip limit)" : "Disallowed (exceeds 3-trip limit)",
+        );
+        expect(costText).toBe(
+          !ev.feasible && at21.decoyWinners.includes(opt.label)
+            ? `$${ev.totalCost} (cheapest ignoring limit; disallowed)`
+            : `$${ev.totalCost}`,
+        );
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        crateCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(crateCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe(crateCase.grading.truth.recommended);
+      expect(at21.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("independently verifies all 32 settings, bands, 19..24 disallowed Small $48 trap, decoy, and key alignment", () => {
+    const counts: Record<string, number> = {
+      [SMALL]: 0,
+      [`${MEDIUM}|${LARGE}`]: 0,
+      [LARGE]: 0,
+    };
+    const switchNs: number[] = [];
+    let prevKey = "";
+    let decoyMatches = 0;
+    let decoySoleInfeasible = 0;
+    let decoyTieWithInfeasible = 0;
+    let smallDisallowed48Count = 0;
+
+    for (let n = 1; n <= 32; n++) {
+      const oracle = oracleCrateSetting(n);
+      const authored = evaluateAuthored(n);
+
+      expect(authored.evaluated).toEqual(oracle.entries);
+      expect(authored.winners).toEqual(oracle.trueWinners);
+      expect(authored.decoyWinners).toEqual(oracle.decoyWinners);
+
+      const expectedFeasibleCount = n <= 18 ? 3 : n <= 30 ? 2 : 1;
+      expect(oracle.feasibleCount).toBe(expectedFeasibleCount);
+
+      const expectedWinners =
+        n <= 12
+          ? [SMALL]
+          : n <= 16
+            ? [LARGE]
+            : n <= 18
+              ? [SMALL]
+              : n <= 20
+                ? [MEDIUM, LARGE]
+                : [LARGE];
+      expect(authored.winners).toEqual(expectedWinners);
+
+      const expectedDecoy =
+        n <= 12
+          ? [SMALL]
+          : n <= 16
+            ? [LARGE]
+            : n <= 24
+              ? [SMALL]
+              : n <= 30
+                ? [SMALL, LARGE]
+                : [LARGE];
+      expect(authored.decoyWinners).toEqual(expectedDecoy);
+
+      const smallEntry = oracle.entries[0]!;
+      const mediumEntry = oracle.entries[1]!;
+      const isSmallDisallowed48 = !smallEntry.feasible && smallEntry.trips === 4 && smallEntry.totalCost === 48;
+      expect(isSmallDisallowed48).toBe(n >= 19 && n <= 24);
+      if (isSmallDisallowed48) smallDisallowed48Count++;
+      expect(!mediumEntry.feasible && mediumEntry.trips === 4 && mediumEntry.totalCost === 120).toBe(n >= 31);
+
+      const winnerKey = authored.winners.join("|");
+      if (prevKey && winnerKey !== prevKey) switchNs.push(n);
+      prevKey = winnerKey;
+      counts[winnerKey] = (counts[winnerKey] ?? 0) + 1;
+
+      if (authored.decoyWinners.join("|") === winnerKey) {
+        decoyMatches++;
+      } else if (authored.decoyWinners.length === 1) {
+        expect(authored.decoyWinners).toEqual([SMALL]);
+        expect(smallEntry.feasible).toBe(false);
+        decoySoleInfeasible++;
+      } else {
+        expect(authored.decoyWinners).toEqual([SMALL, LARGE]);
+        expect(smallEntry.feasible).toBe(false);
+        decoyTieWithInfeasible++;
+      }
+    }
+
+    expect(switchNs).toEqual([13, 17, 19, 21]);
+    expect(counts).toEqual({
+      [SMALL]: 14,
+      [`${MEDIUM}|${LARGE}`]: 2,
+      [LARGE]: 16,
+    });
+    expect(smallDisallowed48Count).toBe(6);
+    expect(decoyMatches).toBe(20);
+    expect(decoySoleInfeasible).toBe(6);
+    expect(decoyTieWithInfeasible).toBe(6);
+
+    const allTruthText = [
+      crateCase.grading.truth.question,
+      crateCase.grading.truth.recommended,
+      crateCase.grading.truth.reason,
+      crateCase.grading.truth.turns_on,
+      crateCase.grading.truth.would_flip,
+      ...crateCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = crateCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = crateCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      "$12",
+      "$24",
+      "$30",
+      "$36",
+      "$48",
+      "$60",
+      "$72",
+      "$90",
+      "$120",
+      "3-trip",
+      "disallowed",
+      "joint winners",
+      "no tie breaker",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "desktop",
+      "feasibility",
+      "loading",
+      "picture",
+      "consequences",
+      "Baseline",
+      "Active",
+      "is-winner",
+      "shortcutTarget: document",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "preserving",
+      "Pick",
+      "Undo",
+      "Crate count N and truck trip-limit comparison",
     ]) {
       expect(allTasksText).toContain(token);
       expect(allMustText).toContain(token);
