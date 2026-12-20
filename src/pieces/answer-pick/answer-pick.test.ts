@@ -1854,11 +1854,14 @@ document.documentElement.dataset.ready = "1";
 
       try {
         for (const vp of [
-          { width: 390, height: 844 },
-          { width: 1024, height: 768 },
-          { width: 1440, height: 900 },
+          { width: 390, height: 844, hasTouch: true },
+          { width: 1024, height: 768, hasTouch: false },
+          { width: 1440, height: 900, hasTouch: false },
         ]) {
-          const context = await browser.newContext({ viewport: vp });
+          const context = await browser.newContext({
+            viewport: { width: vp.width, height: vp.height },
+            hasTouch: vp.hasTouch,
+          });
           const page = await context.newPage();
           const errors: string[] = [];
           page.on("pageerror", (err) => errors.push(err.message));
@@ -1908,11 +1911,88 @@ document.documentElement.dataset.ready = "1";
           expect(d2Check.recordedId).toBe("probe-two");
           expect(d2Check.commitDisabled).toBe(true);
 
-          // Focus a different policy and confirm change
-          await page.click('[data-ap-choice-id="two-region-quorum"]');
+          // Focus a different policy and confirm change (touch taps at 390, mouse clicks on desktop)
+          const beforeD2Pick = await page.evaluate(() => {
+            const sym = Symbol.for("cc.ui.galleryPickEvents");
+            const doc = document as unknown as Record<
+              symbol,
+              Array<{ id: string | null; label: string | null }> | undefined
+            >;
+            let events = doc[sym];
+            if (!events) {
+              events = [];
+              const log = events;
+              document.addEventListener("cc-pick", (ev) => {
+                const detail = (ev as CustomEvent<{ id?: unknown; label?: unknown } | null>).detail;
+                log.push({
+                  id: typeof detail?.id === "string" ? detail.id : null,
+                  label: typeof detail?.label === "string" ? detail.label : null,
+                });
+              });
+              doc[sym] = events;
+            }
+            return {
+              pickEventsCount: events.length,
+              telemetryCount: Number(document.querySelector("[data-telemetry-count]")?.textContent ?? "NaN"),
+              telemetryLast: document.querySelector("[data-telemetry-last]")?.textContent ?? null,
+            };
+          });
+          expect(Number.isInteger(beforeD2Pick.telemetryCount)).toBe(true);
+
+          const readD2PickDelta = () =>
+            page.evaluate((startCount) => {
+              const doc = document as unknown as Record<
+                symbol,
+                Array<{ id: string | null; label: string | null }> | undefined
+              >;
+              const events = doc[Symbol.for("cc.ui.galleryPickEvents")] ?? [];
+              return {
+                newPickEvents: events.slice(startCount),
+                telemetryCount: Number(document.querySelector("[data-telemetry-count]")?.textContent ?? "NaN"),
+                telemetryLast: document.querySelector("[data-telemetry-last]")?.textContent ?? null,
+                telemetryStatus: document.querySelector("[data-telemetry-status]")?.textContent ?? null,
+              };
+            }, beforeD2Pick.pickEventsCount);
+
+          const quorumChoice = page.locator('[data-ap-choice-id="two-region-quorum"]');
+          const commitButton = page.locator("[data-ap-commit]");
+          if (vp.hasTouch) {
+            await quorumChoice.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+            await quorumChoice.tap();
+          } else {
+            await quorumChoice.click();
+          }
           expect(await page.isDisabled("[data-ap-commit]")).toBe(false);
-          await page.click("[data-ap-commit]");
+          expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("two-region-quorum");
+          const afterExplore = await readD2PickDelta();
+          expect(afterExplore.newPickEvents).toEqual([]);
+          expect(afterExplore.telemetryCount - beforeD2Pick.telemetryCount).toBe(0);
+          expect(afterExplore.telemetryLast).toBe(beforeD2Pick.telemetryLast);
+          expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("probe-two");
+
+          if (vp.hasTouch) {
+            await commitButton.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+            await commitButton.tap();
+          } else {
+            await commitButton.click();
+          }
+          const afterCommit = await readD2PickDelta();
+          expect(afterCommit.newPickEvents).toEqual([{ id: "two-region-quorum", label: "Two-region quorum page" }]);
+          expect(afterCommit.telemetryCount - beforeD2Pick.telemetryCount).toBe(1);
+          expect(afterCommit.telemetryLast).toBe('two-region-quorum ("Two-region quorum page")');
+          expect(afterCommit.telemetryStatus).toBe("recorded");
+          expect(await page.isVisible('[data-ap-state="recorded"]')).toBe(true);
           expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("two-region-quorum");
+          expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-label")).toBe(
+            "Two-region quorum page",
+          );
+          expect(await page.textContent('[data-ap-state="recorded"] .cc-ap-status-head')).toBe(
+            'Recorded: "Two-region quorum page"',
+          );
+          expect(await page.isVisible('[data-result-panel="alerting"] .result-badge.is-recorded')).toBe(true);
+          expect(await page.textContent('[data-result-panel="alerting"] .result-badge.is-recorded')).toBe(
+            "Active recorded policy · id: two-region-quorum",
+          );
 
           // Decision 3: 4 choices (<=9 focus-only digits + refusal simulation)
           await page.click('[data-decision-tab="rollout"]');
