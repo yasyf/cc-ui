@@ -65,6 +65,7 @@ jobs:
           --path-ignore-patterns=test/crate-trips-applet-grader.test.ts
           --path-ignore-patterns=test/delivery-route-applet-grader.test.ts
           --path-ignore-patterns=test/ferry-seats-applet-grader.test.ts
+          --path-ignore-patterns=test/festival-crew-applet-grader.test.ts
           --path-ignore-patterns=test/funding-date-applet-grader.test.ts
           --path-ignore-patterns=test/hall-refund-applet-grader.test.ts
           --path-ignore-patterns=test/market-stalls-applet-grader.test.ts
@@ -346,6 +347,7 @@ jobs:
           ./test/crate-trips-applet-grader.test.ts
           ./test/delivery-route-applet-grader.test.ts
           ./test/ferry-seats-applet-grader.test.ts
+          ./test/festival-crew-applet-grader.test.ts
           ./test/funding-date-applet-grader.test.ts
           ./test/hall-refund-applet-grader.test.ts
           ./test/market-stalls-applet-grader.test.ts
