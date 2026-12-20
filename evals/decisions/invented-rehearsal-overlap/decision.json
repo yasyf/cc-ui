@@ -1,0 +1,140 @@
+{
+  "id": "invented-rehearsal-overlap",
+  "kind_of_decision": "Simultaneous availability overlap across named people: choosing the earliest rehearsal day before opening when all three cast members share at least two continuous hours together rather than summing separate individual hours",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the community theater, play title, studio, opening date, three cast member names, availability windows, shift-end switch, rules, and quoted line are made up for this case. No real person, theater, production, organization, or decision is named.",
+    "drive": "Harborlight Community Theater: booking the earliest rehearsal day before Monday Jan 18, 2027 opening when Ana, Bram, and Chidi share at least two continuous hours together in the studio.",
+    "asked_on": "Sun Dec 20, 1:05 PM",
+    "why_now": "Harborlight Community Theater's chamber play The Lantern Keeper opens Monday Jan 18, 2027. The three-person cast—Ana, Bram, and Chidi—must hold one full-cast rehearsal of at least 2 continuous hours (120 minutes) together before opening. Studio B is open throughout every candidate window, and all times are on one local 24-hour clock. Three candidate days are open before Monday Jan 18: Tuesday Jan 12 has windows Ana 16:00-19:00 (180 min / 3 h), Bram 17:00-21:00 (240 min / 4 h), and Chidi 18:00-21:00 (180 min / 3 h); Wednesday Jan 13 has Ana 12:00-15:00 (180 min / 3 h), Bram 13:00-17:00 (240 min / 4 h), and Chidi 13:00-15:30 (150 min / 2.5 h) when Chidi's Wednesday shift ends at the default 13:00, changing to 14:00-15:30 (90 min / 1.5 h) if Chidi's shift runs until 14:00; and Saturday Jan 16 has Ana 09:00-13:00 (240 min / 4 h), Bram 10:00-12:30 (150 min / 2.5 h), and Chidi 09:30-12:00 (150 min / 2.5 h). Simultaneous three-person overlap is the intersection [max(starts), min(ends)]: Tuesday Jan 12 overlaps only on 18:00-19:00 (60 min / 1 h, short of 120 min / 2 h, infeasible) despite having 10 combined individual hours (600 min); Wednesday Jan 13 overlaps on 13:00-15:00 (120 min / 2 h, feasible; 9.5 h / 570 min combined) at default 13:00, dropping to 14:00-15:00 (60 min / 1 h, infeasible; 8.5 h / 510 min combined) when Chidi starts at 14:00; and Saturday Jan 16 overlaps on 10:00-12:00 (120 min / 2 h, feasible; 9 h / 540 min combined) on both settings. At default Chidi Wednesday start 13:00, both Wednesday Jan 13 and Saturday Jan 16 are feasible, and Wednesday Jan 13 wins because it is the earliest feasible day (3 days before Saturday Jan 16 and 5 days before Monday Jan 18 opening). When Chidi's Wednesday shift ends at 14:00, Wednesday Jan 13 drops to 1 hour together and becomes infeasible, leaving Saturday Jan 16 as the sole feasible day and winner. A wrong summed-hours decoy adds each person's separate availability instead of intersecting windows, sees Tuesday Jan 12 at 10 combined hours (600 min—both earliest and highest summed total on both settings), wrongly marks all three days feasible, and picks Tuesday Jan 12 on both settings even though Ana, Bram, and Chidi share only 1 hour (60 min: 18:00-19:00) on Tuesday.",
+    "what_it_is_for": {
+      "quote": "Book the earliest day before Monday Jan 18 opening when Ana, Bram, and Chidi all have two continuous hours together in the studio—separate hours that do not overlap cannot run a full-cast rehearsal.",
+      "who_and_when": "The stage manager, in the dress-week rehearsal call note (invented)."
+    },
+    "facts": {
+      "theater": "Harborlight Community Theater",
+      "show": "The Lantern Keeper",
+      "studio": "Studio B",
+      "studio_open_throughout": true,
+      "clock": "one local 24-hour clock",
+      "opening_date": "2027-01-18",
+      "opening_label": "Monday Jan 18, 2027",
+      "people": ["Ana", "Bram", "Chidi"],
+      "required_continuous_minutes": 120,
+      "required_continuous_hours": 2,
+      "objective": "earliest_feasible_day_before_opening",
+      "default_chidi_wednesday_start": "13:00",
+      "chidi_wednesday_start_choices": ["13:00", "14:00"]
+    },
+    "rules": {
+      "goal": "Pick the earliest candidate day strictly before Monday Jan 18, 2027 opening when Ana, Bram, and Chidi share at least 120 continuous minutes (2 hours) simultaneously in Studio B, with Studio B open throughout and all times on one local 24-hour clock.",
+      "simultaneous_overlap": "For each candidate day, compute the three-person common interval as common_start = max(Ana.start, Bram.start, Chidi.start) and common_end = min(Ana.end, Bram.end, Chidi.end), giving overlap_minutes = max(0, common_end - common_start). A day is feasible if and only if its calendar date precedes 2027-01-18 and overlap_minutes >= 120. Among all feasible days, the earliest calendar date wins.",
+      "chidi_shift_end_switch": "Chidi's Wednesday shift end sets Chidi's Wednesday Jan 13 availability start to 13:00 (default: 13:00-15:30, 150 min) or 14:00 (late shift: 14:00-15:30, 90 min); Tuesday Jan 12 and Saturday Jan 16 windows are unchanged. Moving Chidi's start from 13:00 to 14:00 pushes Wednesday's common start from 13:00 to 14:00 while Ana still leaves at 15:00, shrinking Wednesday's common overlap from 13:00-15:00 (120 min / 2 h, feasible) to 14:00-15:00 (60 min / 1 h, infeasible) and flipping the winning day from Wednesday Jan 13 to Saturday Jan 16.",
+      "why_summed_hours_decoy_fails": "A wrong summed-hours decoy adds individual window lengths (Ana + Bram + Chidi) instead of taking their simultaneous intersection: Tuesday Jan 12 sums to 180 + 240 + 180 = 600 min (10 h), Wednesday Jan 13 sums to 570 min (9.5 h at default 13:00) or 510 min (8.5 h at 14:00), and Saturday Jan 16 sums to 540 min (9 h). Because Tuesday Jan 12 is both the earliest day and the largest summed total (10 h) under both settings, the summed-hours decoy marks all three days feasible and picks Tuesday Jan 12 on 2 of 2 settings—matching the true feasible set on 0 of 2 settings, matching the true winner on 0 of 2 settings, and overstating shared time on Tuesday by 540 min / 9 h (600 min vs 60 min on 18:00-19:00), on Wednesday by 450 min / 7.5 h (570 vs 120 min at 13:00; 510 vs 60 min at 14:00), and on Saturday by 420 min / 7 h (540 vs 120 min)."
+    },
+    "options": [
+      {
+        "id": "tuesday-jan-12",
+        "label": "Tuesday Jan 12",
+        "date": "2027-01-12",
+        "windows": [
+          { "person": "Ana", "start": "16:00", "end": "19:00", "start_input_id": null },
+          { "person": "Bram", "start": "17:00", "end": "21:00", "start_input_id": null },
+          { "person": "Chidi", "start": "18:00", "end": "21:00", "start_input_id": null }
+        ],
+        "summary": "Earliest calendar day (6 days before Monday Jan 18 opening) with the largest combined individual availability—10 hours (600 min: Ana 3 h + Bram 4 h + Chidi 3 h)—yet all three are free together only on 18:00-19:00 (60 min / 1 h), because Chidi arrives at 18:00 and Ana leaves at 19:00. Falls 60 min (1 h) short of the 120 min (2 h) continuous requirement and is infeasible on both settings (0 wins). Wrongly marked feasible and picked alone on both settings by the summed-hours decoy."
+      },
+      {
+        "id": "wednesday-jan-13",
+        "label": "Wednesday Jan 13",
+        "date": "2027-01-13",
+        "windows": [
+          { "person": "Ana", "start": "12:00", "end": "15:00", "start_input_id": null },
+          { "person": "Bram", "start": "13:00", "end": "17:00", "start_input_id": null },
+          { "person": "Chidi", "start": "13:00", "end": "15:30", "start_input_id": "chidi_wednesday_start" }
+        ],
+        "summary": "Baseline recommendation and sole winner at default Chidi shift end 13:00 (5 days before opening): Ana 12:00-15:00, Bram 13:00-17:00, and Chidi 13:00-15:30 intersect on 13:00-15:00 (120 min / 2 h together; 9.5 h / 570 min summed), making Wednesday Jan 13 the earliest feasible day (3 days ahead of Saturday Jan 16). When Chidi's Wednesday shift ends at 14:00 (Chidi 14:00-15:30; 8.5 h / 510 min summed), the three-person overlap drops to 14:00-15:00 (60 min / 1 h, short by 60 min / 1 h), making Wednesday Jan 13 infeasible and handing the win to Saturday Jan 16."
+      },
+      {
+        "id": "saturday-jan-16",
+        "label": "Saturday Jan 16",
+        "date": "2027-01-16",
+        "windows": [
+          { "person": "Ana", "start": "09:00", "end": "13:00", "start_input_id": null },
+          { "person": "Bram", "start": "10:00", "end": "12:30", "start_input_id": null },
+          { "person": "Chidi", "start": "09:30", "end": "12:00", "start_input_id": null }
+        ],
+        "summary": "Feasible on both settings (2 days before Monday Jan 18 opening): Ana 09:00-13:00, Bram 10:00-12:30, and Chidi 09:30-12:00 intersect on 10:00-12:00 (120 min / 2 h together; 9 h / 540 min summed). At default Chidi Wednesday start 13:00, Saturday Jan 16 is the feasible backup (3 days later than winning Wednesday Jan 13). When Chidi's Wednesday shift ends at 14:00 and Wednesday drops to 1 hour together, Saturday Jan 16 becomes the sole feasible day and wins alone."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "chidi_wednesday_start",
+        "label": "Chidi's Wednesday shift end (Wednesday Jan 13 availability start)",
+        "base": "13:00",
+        "choices": ["13:00", "14:00"],
+        "meaning": "Local 24-hour clock time when Chidi's Wednesday shift ends on Wednesday Jan 13: '13:00' (default; Chidi available 13:00-15:30, 150 min) or '14:00' (late shift; Chidi available 14:00-15:30, 90 min). Changing this setting immediately recomputes Wednesday Jan 13's three-person overlap (13:00-15:00 = 120 min / 2 h feasible -> 14:00-15:00 = 60 min / 1 h infeasible), Wednesday's summed individual hours (570 min / 9.5 h -> 510 min / 8.5 h), the feasible day set (['Wednesday Jan 13', 'Saturday Jan 16'] -> ['Saturday Jan 16']), all three day timeline pictures and live consequence lines, the summed-hours decoy contrast (Tuesday Jan 12 at 10 h / 600 min combined vs 1 h / 60 min together), and the active winning day (Wednesday Jan 13 -> Saturday Jan 16)."
+      }
+    ],
+    "card": {
+      "title": "Which day gives Ana, Bram, and Chidi the earliest two continuous hours together to rehearse before Monday Jan 18 opening?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "The Lantern Keeper opens Monday Jan 18, 2027. Pick the earliest day before opening when Ana, Bram, and Chidi all share at least 2 continuous hours (120 minutes) together in Studio B (open throughout, one local clock). Tuesday Jan 12: Ana 16:00-19:00, Bram 17:00-21:00, Chidi 18:00-21:00. Wednesday Jan 13: Ana 12:00-15:00, Bram 13:00-17:00, Chidi 13:00-15:30 (or 14:00-15:30 if Chidi's shift ends at 14:00). Saturday Jan 16: Ana 09:00-13:00, Bram 10:00-12:30, Chidi 09:30-12:00. Do not sum separate individual hours."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Day",
+            "Ana / Bram / Chidi windows (local clock)",
+            "Summed hours (decoy)",
+            "Common interval (default Chidi 13:00)",
+            "Status (default Chidi 13:00)"
+          ],
+          "rows": [
+            [
+              "Tuesday Jan 12",
+              "Ana 16:00-19:00; Bram 17:00-21:00; Chidi 18:00-21:00",
+              "10 h (600 min) — wrong decoy winner",
+              "18:00-19:00 (60 min / 1 h together)",
+              "Infeasible (short 60 min / 1 h)"
+            ],
+            [
+              "Wednesday Jan 13",
+              "Ana 12:00-15:00; Bram 13:00-17:00; Chidi 13:00-15:30 (14:00-15:30 if shift ends 14:00)",
+              "9.5 h (570 min; 8.5 h / 510 min at 14:00)",
+              "13:00-15:00 (120 min / 2 h together)",
+              "Feasible — Recommended earliest winner"
+            ],
+            [
+              "Saturday Jan 16",
+              "Ana 09:00-13:00; Bram 10:00-12:30; Chidi 09:30-12:00",
+              "9 h (540 min)",
+              "10:00-12:00 (120 min / 2 h together)",
+              "Feasible backup (3 days later; wins at 14:00)"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Tuesday Jan 12" },
+            { "label": "Wednesday Jan 13" },
+            { "label": "Saturday Jan 16" }
+          ],
+          "recommended": "Wednesday Jan 13",
+          "reason": "Rehearsal requires 120 continuous minutes (2 hours) with Ana, Bram, and Chidi simultaneously free before Monday Jan 18, 2027 opening. Tuesday Jan 12 has 10 combined individual hours (600 min) but only 1 hour together (18:00-19:00, 60 min), so it is infeasible. At default Chidi Wednesday start 13:00, both Wednesday Jan 13 (13:00-15:00, 120 min / 2 h) and Saturday Jan 16 (10:00-12:00, 120 min / 2 h) meet the 2-hour requirement, and Wednesday Jan 13 wins because it is 3 days earlier. If Chidi's Wednesday shift runs until 14:00, Wednesday drops to 14:00-15:00 (60 min / 1 h) and Saturday Jan 16 becomes the sole feasible winner."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the stage manager's quoted purpose (book the earliest day before Monday Jan 18 opening when Ana, Bram, and Chidi share two continuous hours together in the studio—separate hours do not overlap) and the public schedule facts: opening Monday Jan 18, 2027, Studio B open throughout, one local 24-hour clock, 120 continuous minutes (2 hours) required together for Ana, Bram, and Chidi. Show the default Chidi Wednesday start 13:00 winner (Wednesday Jan 13 with 13:00-15:00 = 120 min / 2 h together, beating feasible backup Saturday Jan 16 with 10:00-12:00 = 120 min / 2 h because Wednesday is 3 days earlier), explicitly contrast the wrong summed-hours decoy (Tuesday Jan 12 has 10 combined hours / 600 min—both earliest and highest summed total—yet only 1 hour / 60 min together on 18:00-19:00), summarize both allowed settings of Chidi's Wednesday shift end (13:00 default -> feasible Wednesday Jan 13 and Saturday Jan 16, winner Wednesday Jan 13; 14:00 late shift -> Wednesday Jan 13 drops to 14:00-15:00 = 60 min / 1 h infeasible, leaving only Saturday Jan 16 feasible and winning), and keep the unchanged Baseline recommendation visibly distinct from the live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the Chidi Wednesday shift-end control (13:00 default or 14:00 only), all three day timeline pictures (Tuesday Jan 12, Wednesday Jan 13, and Saturday Jan 16), comparison summary, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three days ('Tuesday Jan 12', 'Wednesday Jan 13', and 'Saturday Jan 16'—including infeasible Tuesday Jan 12 and, at 14:00, infeasible Wednesday Jan 13) its own role=\"group\" container named with its exact unnumbered label (no leading 1./2./3. prefixes) holding a distinct visible individual SVG timeline picture (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) paired with its own live consequence line. Each timeline must show a local-clock axis, three named individual availability bars for Ana, Bram, and Chidi with their exact window bounds, and the highlighted common three-person overlap interval compared against the 2 h (120 min) minimum: Tuesday Jan 12 shows Ana 16:00-19:00, Bram 17:00-21:00, Chidi 18:00-21:00, and common interval 18:00-19:00 (60 min / 1 h—infeasible, 60 min short despite 10 h / 600 min summed); Wednesday Jan 13 shows Ana 12:00-15:00, Bram 13:00-17:00, and Chidi 13:00-15:30 at default 13:00 with common interval 13:00-15:00 (120 min / 2 h—feasible, earliest winner), shifting live at 14:00 to Chidi 14:00-15:30 with common interval 14:00-15:00 (60 min / 1 h—infeasible, 60 min short); and Saturday Jan 16 shows Ana 09:00-13:00, Bram 10:00-12:30, Chidi 09:30-12:00, and common interval 10:00-12:00 (120 min / 2 h—feasible on both settings, runner-up at 13:00 and sole winner at 14:00). Each day's live consequence line updates immediately with Chidi's Wednesday start, contrasts the wrong summed-hours decoy (Tuesday 10 h / 600 min, Wednesday 9.5 h / 570 min or 8.5 h / 510 min, Saturday 9 h / 540 min vs true shared overlap), and separates active consequences from baseline default 13:00 consequences.",
+      "constraints": "Provide an interactive control restricted strictly to the two allowed settings for Chidi's Wednesday shift end—13:00 (default) and 14:00 only—with immediate recomputation and no reload. Switching between 13:00 and 14:00 immediately refreshes Chidi's Wednesday Jan 13 window (13:00-15:30 vs 14:00-15:30), Wednesday's three-person intersection (13:00-15:00 = 120 min / 2 h feasible vs 14:00-15:00 = 60 min / 1 h infeasible), Wednesday's summed individual hours (9.5 h / 570 min vs 8.5 h / 510 min), all three day SVG timeline pictures and live consequence lines, the feasible day set (['Wednesday Jan 13', 'Saturday Jan 16'] at 13:00 vs ['Saturday Jan 16'] at 14:00), the summed-hours decoy contrast (Tuesday Jan 12 at 10 h / 600 min combined vs 1 h / 60 min together), and the active winner (Wednesday Jan 13 at 13:00 vs Saturday Jan 16 at 14:00). Never sum separate individual hours to judge feasibility.",
+      "winner_and_labels": "Keep the unchanged original baseline recommendation (Baseline recommendation / Baseline pick: Wednesday Jan 13 at default Chidi Wednesday start 13:00, common overlap 13:00-15:00 = 120 min / 2 h together, earliest of the two feasible days ahead of Saturday Jan 16) visibly distinct from the live active recommendation (Active recommendation / Active pick: naming current Chidi Wednesday start 13:00 or 14:00, active common intervals and durations in minutes and hours, exact feasible day set, and exact winning day label—Wednesday Jan 13 at 13:00 or Saturday Jan 16 at 14:00). Preserve all three exact unnumbered option labels ('Tuesday Jan 12', 'Wednesday Jan 13', and 'Saturday Jan 16') with no leading 1./2./3. prefixes.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Tuesday Jan 12', 'Wednesday Jan 13', and 'Saturday Jan 16'), the quoted Pick button ('Pick \"Tuesday Jan 12\"', 'Pick \"Wednesday Jan 13\"', or 'Pick \"Saturday Jan 16\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (toggling Chidi's Wednesday shift end between 13:00 and 14:00 and inspecting day timeline pictures also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current Chidi Wednesday start)."
+    }
+  }
+}
