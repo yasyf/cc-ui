@@ -715,16 +715,16 @@ function buildPrintCutoverGradingSpec(gradingKey: DecisionGradingKey): PrintCuto
       purpose: /keep\s+changeover\s+costs\s+low[\s\S]*last\s+clean\s+way\s+back[\s\S]*new\s+plates\s+turn\s+out\s+flawed/i,
       stakes: [
         /acid-wash\s+reclaim\s+tank[\s\S]*stripped\s+permanently/i,
-        /\$200(?!\d|[.,]\d)[\s\S]*replacement\s+set/i,
+        /\$200\b(?![.,]\d)[\s\S]*replacement\s+set/i,
         /\$0\s+extra/i,
       ],
-      baselineDistinction: /baseline\s+recommendation[\s\S]*\$30(?!\d|[.,]\d)[\s\S]*distinct\s+from\s+the\s+current\s+computed\s+winner/i,
+      baselineDistinction: /baseline\s+recommendation[\s\S]*\$30\b(?![.,]\d)[\s\S]*distinct\s+from\s+the\s+current\s+computed\s+winner/i,
       flipCaveat: [
-        /p\s*=\s*20%[\s\S]*\$60(?!\d|[.,]\d)[\s\S]*later\s+recycling/i,
-        /p\s*=\s*25%[\s\S]*\$60(?!\d|[.,]\d)[\s\S]*\$70(?!\d|[.,]\d)/i,
+        /p\s*=\s*20%[\s\S]*\$60\b(?![.,]\d)[\s\S]*later\s+recycling/i,
+        /p\s*=\s*25%[\s\S]*\$60\b(?![.,]\d)[\s\S]*\$70\b(?![.,]\d)/i,
       ],
     },
-    dominanceChecks: [/strictly\s+dominated[\s\S]*\$20(?!\d|[.,]\d)/i],
+    dominanceChecks: [/strictly\s+dominated[\s\S]*\$20\b(?![.,]\d)/i],
     optionTimelines,
     minTimelineLabelPx: 9.5,
     presetPcts: [5, 20, 25],
@@ -888,6 +888,7 @@ describeNumericLeadChecks("print-cutover", () => {
   const f1 = patternAt(grading.leadChecks.flipCaveat, 1, "flipCaveat");
   return [
     { label: "stakes[1]", token: "$200", nearMiss: "$200.50", check: patternAt(grading.leadChecks.stakes, 1, "stakes"), validText: stakes1Text },
+    { label: "stakes[1]", token: "$200", nearMiss: "$200k", check: patternAt(grading.leadChecks.stakes, 1, "stakes"), validText: stakes1Text },
     { label: "baselineDistinction", token: "$30", nearMiss: "$30.50", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
     { label: "flipCaveat[0]", token: "$60", nearMiss: "$60.50", check: patternAt(grading.leadChecks.flipCaveat, 0, "flipCaveat"), validText: flip0Text },
     { label: "flipCaveat[1]", token: "$60", nearMiss: "$60.50", check: f1, validText: flip1Text },

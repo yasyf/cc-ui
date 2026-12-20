@@ -567,7 +567,7 @@ export function baselineLineMatches(
   baselineLatePct: number,
 ): boolean {
   const recPat = new RegExp(
-    `^Baseline\\s+recommendation\\s*\\(D\\s*=\\s*${baselineDeadlineMin}\\s+min\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*(?<![\\d.,])${baselineOnTimePct}%\\s+on-time\\s*\\/\\s*${baselineLatePct}%\\s+late\\b`,
+    `^Baseline\\s+recommendation\\s*\\(D\\s*=\\s*${baselineDeadlineMin}\\s+min\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*(?<![\\d.,])\\b${baselineOnTimePct}%\\s+on-time\\s*\\/\\s*${baselineLatePct}%\\s+late\\b`,
     "i",
   );
   return recPat.test(baselineLine);

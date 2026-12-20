@@ -508,7 +508,7 @@ export function baselineLineMatches(
   baselineCostUsd: number,
 ): boolean {
   const recPat = new RegExp(
-    `^Baseline\\s+recommendation\\s*\\(N\\s*=\\s*${baselinePeopleCount}\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*\\$${baselineCostUsd}(?!\\d|[.,]\\d)`,
+    `^Baseline\\s+recommendation\\s*\\(N\\s*=\\s*${baselinePeopleCount}\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*\\$${baselineCostUsd}\\b(?![.,]\\d)`,
     "i",
   );
   return recPat.test(baselineLine);

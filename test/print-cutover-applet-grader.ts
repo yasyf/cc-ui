@@ -215,7 +215,7 @@ export function buildBaselineLinePattern(
   grading: Pick<PrintCutoverGradingSpec, "baselineRecommendedUsd" | "gradingKey">,
 ): RegExp {
   return new RegExp(
-    `Baseline\\s+recommendation[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*\\$${grading.baselineRecommendedUsd}(?!\\d|[.,]\\d)`,
+    `Baseline\\s+recommendation[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*\\$${grading.baselineRecommendedUsd}\\b(?![.,]\\d)`,
     "i",
   );
 }

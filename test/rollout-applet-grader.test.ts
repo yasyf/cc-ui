@@ -845,8 +845,8 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
           alternative: optAllAtOnce,
           conditionPatterns: [
             /(?:before|earlier\s+than)\s+(?:Tue(?:sday)?,?\s+)?Jan\s+12(?:,?\s+2027)?,?\s+10(?::00)?\s*AM(?:\s*PST)?\b/i,
-            /(?<![\d.,])3(?:\+|\s+or\s+more)?\s*(?:median(?:\s+fix)?\s+)?(?:stage\s+)?(?:failures?|fix(?:\s+cycles?)?)\b/i,
-            /(?<![\d.,])2(?:\+|\s+or\s+more)?\s*(?:at\s+the\s+)?slowest\b/i,
+            /(?<![\d.,])\b3(?:\+|\s+or\s+more)?\s*(?:median(?:\s+fix)?\s+)?(?:stage\s+)?(?:failures?|fix(?:\s+cycles?)?)\b/i,
+            /(?<![\d.,])\b2(?:\+|\s+or\s+more)?\s*(?:at\s+the\s+)?slowest\b/i,
           ],
         },
         {

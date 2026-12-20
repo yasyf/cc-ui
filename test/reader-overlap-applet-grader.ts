@@ -512,7 +512,7 @@ export function baselineLineMatches(
   baselineUniqueReaders: number,
 ): boolean {
   const recPat = new RegExp(
-    `^Baseline\\s+recommendation\\s*\\(X\\s*=\\s*${baselineOverlapA},\\s*Y\\s*=\\s*${baselineOverlapB}\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*(?<![\\d.,])${baselineUniqueReaders}\\s+distinct\\s+readers\\b`,
+    `^Baseline\\s+recommendation\\s*\\(X\\s*=\\s*${baselineOverlapA},\\s*Y\\s*=\\s*${baselineOverlapB}\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*(?<![\\d.,])\\b${baselineUniqueReaders}\\s+distinct\\s+readers\\b`,
     "i",
   );
   return recPat.test(baselineLine);
