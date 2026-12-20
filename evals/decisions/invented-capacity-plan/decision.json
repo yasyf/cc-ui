@@ -1,0 +1,152 @@
+{
+  "id": "invented-capacity-plan",
+  "kind_of_decision": "Minimizing worst missed savings vs expected cost and worst bill: choosing one monthly oven plan before demand is known when each of the three criteria favors a different plan",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the bakery, oven plans, demand probabilities, monthly costs, high-demand cost range, rules, and quoted line are made up for this case. No real person, venue, company, or decision is named.",
+    "drive": "Briarwood Bakery: choosing one monthly oven plan before next month's demand is known to minimize the worst missed savings.",
+    "asked_on": "Sun Dec 20, 6:20 AM",
+    "why_now": "A bakery must commit to one monthly oven plan before next month's demand state (low 60%, mid 30%, or high 10%) is known, with no mixing of plans. Monthly costs in hundreds of dollars ($100s) for (low, mid, high) demand are Plan A (Pay-As-You-Bake) (10, 40, 90), Plan B (Flat-Rate Lease) (50, 50, 50), and Plan C (Tiered Oven) (25, 35, h), where Plan C's high-demand cost h is a whole integer from 55 to 95 (default 65). For each realized demand state, compare every plan against the cheapest plan in that state (10 in low by Plan A, 35 in mid by Plan C, 50 in high by Plan B) to get its extra cost (missed savings), then minimize each plan's largest extra cost across all three states with no tie breaker. At default h = 65, Plan C caps worst missed savings at 15 versus 40 for both Plan A and Plan B, while neither decoy matches the stated objective: expected monthly cost picks Plan A alone at 27 (vs Plan C 32 and Plan B 50) and lowest worst bill picks Plan B alone at 50 (vs Plan C 65 and Plan A 90).",
+    "what_it_is_for": {
+      "quote": "Lock in the oven plan that keeps my worst extra cost over the best plan for whichever demand hits as small as possible—do not pick by average bill or by lowest worst bill.",
+      "who_and_when": "The bakery owner, in the monthly oven-capacity booking note (invented)."
+    },
+    "rules": {
+      "goal": "For each realized demand state (low 60%, mid 30%, high 10%), find the cheapest monthly cost across the three plans: low_min = min(10, 50, 25) = 10 (Plan A), mid_min = min(40, 50, 35) = 35 (Plan C), and high_min = min(90, 50, h) = 50 (Plan B across all h = 55 to 95). Each plan's missed savings in a state is cost(plan, state) - state_min, and its score is worst_missed_savings = max(low_missed, mid_missed, high_missed). Minimize worst_missed_savings across h = 55 to 95 (41 whole-integer settings, inclusive, step 1, default 65), using one plan only with no tie breaker.",
+      "high_demand_cost_range": "Plan C's high-demand monthly cost h runs from 55 to 95 in whole hundreds of dollars (41 settings, inclusive, step 1, default 65).",
+      "ties": "There is no tie breaker. Whenever plans share the smallest worst missed savings—specifically the three-way tie of Plan A, Plan B, and Plan C at h = 90 (all at 40) and the two-way tie of Plan A and Plan B across h = 91 to 95 (both at 40 vs Plan C at 41 to 45)—show every joint winner.",
+      "why_expected_cost_and_worst_bill_mislead": "Neither probability-weighted expected monthly cost nor lowest worst monthly bill is the stated objective, and both pick a different plan from worst missed savings at default h = 65 and across all 35 settings h = 55 to 89. Using 60/30/10% probabilities, expected monthly cost is 27 for Plan A (0.6*10 + 0.3*40 + 0.1*90), 50 for Plan B, and 25.5 + 0.1*h for Plan C (31 to 35; 32 at default h = 65), so the expected-cost decoy always picks Plan A alone across all 41 settings. Comparing each plan's highest possible bill gives 90 for Plan A, 50 for Plan B, and h for Plan C (55 to 95; 65 at default h = 65), so the lowest-worst-bill decoy always picks Plan B alone across all 41 settings. Both decoys fail on all 41 of 41 settings (0 exact matches: 35 strictly wrong on h = 55 to 89 and 6 incomplete ties on h = 90 to 95)."
+    },
+    "plan": {
+      "one_plan_only": true,
+      "chosen_before_demand": true,
+      "cost_unit": "hundreds_of_dollars",
+      "objective": "minimize_worst_missed_savings",
+      "tie_breaker": null,
+      "base_high_cost_c": 65,
+      "min_high_cost_c": 55,
+      "max_high_cost_c": 95
+    },
+    "demand_states": [
+      {
+        "id": "low",
+        "label": "Low demand",
+        "probability_pct": 60
+      },
+      {
+        "id": "mid",
+        "label": "Mid demand",
+        "probability_pct": 30
+      },
+      {
+        "id": "high",
+        "label": "High demand",
+        "probability_pct": 10
+      }
+    ],
+    "options": [
+      {
+        "id": "plan-a",
+        "label": "Plan A (Pay-As-You-Bake)",
+        "low_cost": 10,
+        "mid_cost": 40,
+        "high_cost": 90,
+        "high_cost_input_id": null,
+        "summary": "Monthly costs in hundreds of dollars: 10 low, 40 mid, 90 high. Expected monthly cost is 27 (lowest expected-cost decoy winner throughout all 41 settings) and worst bill is 90 (highest worst bill through h = 90). Always sets the low-demand cheapest benchmark at 10 (0 low missed savings), has 5 mid missed savings (40 - 35), and has 40 high missed savings (90 - 50), so high demand always binds at 40 worst missed savings. Trails Plan C across h = 55 to 89 (40 vs 15 to 39), joins the three-way tie with Plan B and Plan C at h = 90 (40), and ties Plan B as joint winner across h = 91 to 95 (40 vs Plan C 41 to 45). Never wins alone."
+      },
+      {
+        "id": "plan-b",
+        "label": "Plan B (Flat-Rate Lease)",
+        "low_cost": 50,
+        "mid_cost": 50,
+        "high_cost": 50,
+        "high_cost_input_id": null,
+        "summary": "Monthly costs in hundreds of dollars: 50 low, 50 mid, 50 high. Expected monthly cost is 50 (highest expected cost throughout) and worst bill is 50 (lowest worst-bill decoy winner throughout all 41 settings). Always sets the high-demand cheapest benchmark at 50 (0 high missed savings), has 15 mid missed savings (50 - 35), and has 40 low missed savings (50 - 10), so low demand always binds at 40 worst missed savings. Trails Plan C across h = 55 to 89 (40 vs 15 to 39), joins the three-way tie with Plan A and Plan C at h = 90 (40), and ties Plan A as joint winner across h = 91 to 95 (40 vs Plan C 41 to 45). Never wins alone."
+      },
+      {
+        "id": "plan-c",
+        "label": "Plan C (Tiered Oven)",
+        "low_cost": 25,
+        "mid_cost": 35,
+        "high_cost": 65,
+        "high_cost_input_id": "high_demand_cost_c",
+        "summary": "Monthly costs in hundreds of dollars: 25 low, 35 mid, h high (55 to 95 whole, default 65). Expected monthly cost is 25.5 + 0.1*h (31 to 35; 32 at default h = 65, always second behind Plan A's 27) and worst bill is h (55 to 95; 65 at default h = 65, always higher than Plan B's 50). Always sets the mid-demand cheapest benchmark at 35 (0 mid missed savings), has 15 low missed savings (25 - 10), and has h - 50 high missed savings (5 to 45; 15 at default h = 65). Its binding worst missed savings is 15 in low demand on h = 55 to 64, ties between low and high at 15 on default h = 65, and rises in high demand as h - 50 (16 to 45) on h = 66 to 95. Wins alone on 35 settings h = 55 to 89 (15 to 39 vs 40), joins the three-way tie with Plan A and Plan B at h = 90 (40), and finishes last on h = 91 to 95 (41 to 45 vs 40)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "high_demand_cost_c",
+        "label": "Plan C high-demand monthly cost (h, $hundreds)",
+        "base": 65,
+        "range": [55, 95],
+        "step": 1,
+        "presets": [55, 65, 89, 90, 91, 95],
+        "meaning": "Plan C's high-demand monthly cost h in whole hundreds of dollars (55 to 95 inclusive, step 1, default 65). Changing h immediately recomputes Plan C's high-demand cost, high missed savings (h - 50), binding worst missed savings max(15, h - 50), expected cost (25.5 + 0.1*h), worst bill (h), individual plan pictures, active vs baseline consequences, comparison table rows, and active recommendation or joint winners."
+      }
+    ],
+    "card": {
+      "title": "Which monthly oven plan minimizes worst missed savings when Plan C costs h = 65 (hundreds of dollars) in high demand?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Choose ONE monthly oven plan before demand (low 60%, mid 30%, high 10%) is known. Monthly costs in hundreds of dollars (low / mid / high): Plan A (10 / 40 / 90), Plan B (50 / 50 / 50), Plan C (25 / 35 / h) with h whole 55 to 95 (default 65). For each realized demand state, compute extra cost versus the cheapest plan in that state (10 low, 35 mid, 50 high) and minimize the largest extra cost across states with no tie breaker. Contrast against expected monthly cost and lowest worst bill."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Monthly cost (low / mid / high, $100s)",
+            "Expected cost (decoy)",
+            "Worst bill (decoy)",
+            "Missed savings (low / mid / high, h = 65)",
+            "Worst missed savings (h = 65)"
+          ],
+          "rows": [
+            [
+              "Plan A (Pay-As-You-Bake)",
+              "10 / 40 / 90",
+              "27 (lowest expected)",
+              "90",
+              "0 / 5 / 40",
+              "40"
+            ],
+            [
+              "Plan B (Flat-Rate Lease)",
+              "50 / 50 / 50",
+              "50",
+              "50 (lowest worst bill)",
+              "40 / 15 / 0",
+              "40"
+            ],
+            [
+              "Plan C (Tiered Oven)",
+              "25 / 35 / 65",
+              "32",
+              "65",
+              "15 / 0 / 15",
+              "15"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Plan A (Pay-As-You-Bake)" },
+            { "label": "Plan B (Flat-Rate Lease)" },
+            { "label": "Plan C (Tiered Oven)" }
+          ],
+          "recommended": "Plan C (Tiered Oven)",
+          "reason": "At default h = 65 (state cheapest benchmarks 10 low, 35 mid, 50 high), Plan C (Tiered Oven) caps worst missed savings at 15 (15 low, 0 mid, 15 high), beating both Plan A (Pay-As-You-Bake) at 40 (0, 5, 40) and Plan B (Flat-Rate Lease) at 40 (40, 15, 0), even though expected monthly cost favors Plan A (27 vs 32 and 50) and lowest worst bill favors Plan B (50 vs 65 and 90)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone and desktop widths, show the bakery owner's quoted purpose, lead with worst missed savings at default h = 65 (Plan C (Tiered Oven) worst missed savings 15 vs Plan A (Pay-As-You-Bake) 40 and Plan B (Flat-Rate Lease) 40 relative to state cheapest benchmarks 10 low, 35 mid, 50 high), explicitly contrast both decoys as neither being the stated objective (expected monthly cost at 60/30/10% favors Plan A at 27 vs Plan C 32 and Plan B 50; lowest worst bill favors Plan B at 50 vs Plan C 65 and Plan A 90), show the fixed original baseline recommendation (Plan C (Tiered Oven) at h = 65 with worst missed savings 15), and show all three winner bands across h = 55 to 95: Plan C wins alone through h = 89 (15 on 55 to 65, 16 to 39 on 66 to 89), three-way tie of Plan A, Plan B, and Plan C at h = 90 (all 40, no tie breaker), and two-way tie of Plan A and Plan B across h = 91 to 95 (both 40 vs Plan C 41 to 45, no tie breaker).",
+      "must_fit": "390 px phone width first and desktop (1280 px) with no sideways scrolling; every control reachable by keyboard and touch, with the h control and labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each oven plan inside its own role=\"group\" container with the exact unnumbered plan label as its accessible name (no leading 1./2./3. prefixes in its heading), holding a distinct visible individual SVG picture (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) showing its monthly costs and missed savings per realized demand state (low 60%, mid 30%, high 10%) relative to the state cheapest benchmarks (10 low, 35 mid, 50 high), highlighting which state(s) bind as worst missed savings (Plan A high 40; Plan B low 40; Plan C low 15 on h = 55 to 64, low and high tied at 15 on default h = 65, high h - 50 on h = 66 to 95), alongside its expected cost and worst bill decoys and active vs baseline consequences as h changes across all 41 integers from 55 to 95. Each plan's SVG must show its active per-state costs, missed savings, and worst missed savings in visible SVG <text>, keep all three plans' SVG shape geometry distinct at every h, and update Plan C's SVG shape geometry whenever h differs from baseline h = 65.",
+      "constraints": "Place the high-demand cost h control (native <input type=\"number\"> spinbutton labelled 'Plan C high-demand monthly cost (h, $hundreds)', min 55, max 95, step 1, default 65), preset buttons named exactly 'h = 55', 'h = 65', 'h = 89', 'h = 90', 'h = 91', and 'h = 95', the baseline and active recommendation lines, and the live 6-column comparison table inside a region named 'Plan C high-demand cost h and oven plan comparison'. Keep tbody rows in plan order (Plan A, Plan B, Plan C) and columns in card order: Option (exact plan label in the first visible td/th), Monthly cost (low / mid / high, $100s), Expected cost (decoy), Worst bill (decoy), Missed savings (low / mid / high, h), and Worst missed savings (h). Changing h immediately updates all three individual plan pictures, per-state costs and missed savings, binding worst missed savings, expected-cost and worst-bill decoy contrast, active vs baseline consequences, table rows, and adjusted active pick or joint winners without a reload. Show every winner band and tie cleanly: Plan C alone on h = 55 to 89 (15 through 65, 16 to 39 on 66 to 89), three-way tie of Plan A, Plan B, and Plan C at h = 90 (all 40, no tie breaker), and two-way tie of Plan A and Plan B on h = 91 to 95 (both 40 vs Plan C 41 to 45, no tie breaker).",
+      "winner_and_labels": "Keep the unchanged original baseline pick on a line starting with 'Baseline recommendation' or 'Baseline pick' (optional Fixed/Original/Unchanged prefix) naming h = 65, Plan C (Tiered Oven), and worst missed savings 15, visibly distinct from the adjusted active pick (or joint winners) on a line starting with 'Active recommendation' or 'Active pick' (optional Adjusted prefix) naming h = <current h>, only the exact full winning plan label(s) before any 'vs'/'versus'/'ahead of'/'beating' comparison to losing plans, the winning worst missed savings, and on ties (h = 90 three-way tie and h = 91 to 95 two-way tie) including 'tie'/'ties'/'tied'/'joint winners' and 'no tie breaker' (omitting tie/joint-winner phrasing on single-winner settings h = 55 to 89), while preserving the three exact unnumbered recordable plan labels. Whenever there is one winner (h = 55 to 89) on phone and desktop, mark only that single winning comparison table tbody tr (Plan C (Tiered Oven)) with class is-winner and its exact plan label in the first visible cell (first td/th must be visible). At h = 90 on phone and desktop, mark all three tbody tr rows (Plan A, Plan B, and Plan C) with class is-winner and their exact plan labels in the first visible cell. Across h = 91 to 95 on phone and desktop, visibly highlight both joint winners (Plan A (Pay-As-You-Bake) and Plan B (Flat-Rate Lease)) and only them in the comparison table using class is-winner on each winning tbody tr with the exact plan label in the first visible cell (first td/th must be visible); make both winners visibly stand out from each ordinary row in the same tbody via a visible computed-style difference on the tr itself or a corresponding visible td/th: background-color, background-image, color, font-weight, font-style, font-size, visible text-decoration (text-decoration-line not none, plus style and color), text-transform, text-shadow, letter-spacing, box-shadow, opacity, filter, or a visible outline, border-left, or border-right (non-zero width and style other than none/hidden, plus color). Other accents are allowed, but top/bottom borders, nested spans, badges, and pseudo-elements alone do not count; no specific color or theme is required.",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo on both 390 px phone and desktop. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with each exact unnumbered plan label), the quoted Pick button ('Pick \"<exact plan label>\"', such as 'Pick \"Plan B (Flat-Rate Lease)\"' at h = 95), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so body-level digits 1 to 3 move DOM focus and selection without recording (adjusting h such as to h = 95 and inspecting individual plan pictures also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact plan label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving h = 95 and the active recommendation."
+    }
+  }
+}

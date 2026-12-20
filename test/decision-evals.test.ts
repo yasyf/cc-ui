@@ -17,6 +17,7 @@ const EXPECTED_IDS = [
   "eval-rollout",
   "invented-assembly-throughput",
   "invented-bakery-boxes",
+  "invented-capacity-plan",
   "invented-crate-trips",
   "invented-ferry-seats",
   "invented-garden-opening",
@@ -128,7 +129,7 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the nineteen invented cases with author input separate from grading keys", () => {
+  test("loads exactly the twenty invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -5591,6 +5592,338 @@ describe("invented-crate-trips deciding calculations", () => {
       "Pick",
       "Undo",
       "Crate count N and truck trip-limit comparison",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-capacity-plan deciding calculations", () => {
+  const capacityCase = loadDecisionCase("invented-capacity-plan");
+  interface DemandState {
+    id: "low" | "mid" | "high";
+    label: string;
+    probability_pct: number;
+  }
+  interface PlanOption {
+    id: string;
+    label: string;
+    low_cost: number;
+    mid_cost: number;
+    high_cost: number;
+    high_cost_input_id: "high_demand_cost_c" | null;
+    summary: string;
+  }
+  type BindingState = "low" | "mid" | "high" | "low+high";
+  const decision = capacityCase.input.decision as {
+    plan: {
+      one_plan_only: boolean;
+      chosen_before_demand: boolean;
+      cost_unit: string;
+      objective: string;
+      tie_breaker: string | null;
+      base_high_cost_c: number;
+      min_high_cost_c: number;
+      max_high_cost_c: number;
+    };
+    demand_states: DemandState[];
+    options: PlanOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const PLAN_A = "Plan A (Pay-As-You-Bake)";
+  const PLAN_B = "Plan B (Flat-Rate Lease)";
+  const PLAN_C = "Plan C (Tiered Oven)";
+
+  function bindingState(low: number, mid: number, high: number): BindingState {
+    const worst = Math.max(low, mid, high);
+    if (low === worst && high === worst && mid < worst) return "low+high";
+    if (low === worst) return "low";
+    if (mid === worst) return "mid";
+    return "high";
+  }
+
+  function evaluateAuthored(h: number) {
+    const lowW = decision.demand_states.find((s) => s.id === "low")?.probability_pct ?? -1;
+    const midW = decision.demand_states.find((s) => s.id === "mid")?.probability_pct ?? -1;
+    const highW = decision.demand_states.find((s) => s.id === "high")?.probability_pct ?? -1;
+    const plans = decision.options.map((opt) => ({
+      label: opt.label,
+      low: opt.low_cost,
+      mid: opt.mid_cost,
+      high: opt.high_cost_input_id === "high_demand_cost_c" ? h : opt.high_cost,
+    }));
+    const lowMin = Math.min(...plans.map((p) => p.low));
+    const midMin = Math.min(...plans.map((p) => p.mid));
+    const highMin = Math.min(...plans.map((p) => p.high));
+
+    const evaluated = plans.map((p) => {
+      const lowMissed = p.low - lowMin;
+      const midMissed = p.mid - midMin;
+      const highMissed = p.high - highMin;
+      const worstMissed = Math.max(lowMissed, midMissed, highMissed);
+      const expectedHundredths = lowW * p.low + midW * p.mid + highW * p.high;
+      const worstBill = Math.max(p.low, p.mid, p.high);
+      return {
+        ...p,
+        lowMissed,
+        midMissed,
+        highMissed,
+        worstMissed,
+        binding: bindingState(lowMissed, midMissed, highMissed),
+        expectedHundredths,
+        worstBill,
+      };
+    });
+
+    const minWorstMissed = Math.min(...evaluated.map((e) => e.worstMissed));
+    const minExpected = Math.min(...evaluated.map((e) => e.expectedHundredths));
+    const minWorstBill = Math.min(...evaluated.map((e) => e.worstBill));
+
+    return {
+      benchmarks: [lowMin, midMin, highMin] as [number, number, number],
+      evaluated,
+      regretWinners: evaluated.filter((e) => e.worstMissed === minWorstMissed).map((e) => e.label),
+      expectedWinners: evaluated.filter((e) => e.expectedHundredths === minExpected).map((e) => e.label),
+      worstBillWinners: evaluated.filter((e) => e.worstBill === minWorstBill).map((e) => e.label),
+    };
+  }
+
+  test("validates authored plan rules, options, card rows, and default h = 65 three-way criterion split", () => {
+    const rawGrading = JSON.parse(readFileSync(join(capacityCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.plan).toEqual({
+      one_plan_only: true,
+      chosen_before_demand: true,
+      cost_unit: "hundreds_of_dollars",
+      objective: "minimize_worst_missed_savings",
+      tie_breaker: null,
+      base_high_cost_c: 65,
+      min_high_cost_c: 55,
+      max_high_cost_c: 95,
+    });
+
+    expect(decision.demand_states.map((s) => [s.id, s.probability_pct])).toEqual([
+      ["low", 60],
+      ["mid", 30],
+      ["high", 10],
+    ]);
+    expect(decision.demand_states.reduce((sum, s) => sum + s.probability_pct, 0)).toBe(100);
+
+    expect(decision.options.map((o) => [o.label, o.low_cost, o.mid_cost, o.high_cost, o.high_cost_input_id])).toEqual([
+      [PLAN_A, 10, 40, 90, null],
+      [PLAN_B, 50, 50, 50, null],
+      [PLAN_C, 25, 35, 65, "high_demand_cost_c"],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    expect(decision.changeable_inputs.map((c) => [c.id, c.base, c.range, c.step, c.presets])).toEqual([
+      ["high_demand_cost_c", 65, [55, 95], 1, [55, 65, 89, 90, 91, 95]],
+    ]);
+
+    const at65 = evaluateAuthored(65);
+    expect(at65.benchmarks).toEqual([10, 35, 50]);
+    expect(
+      at65.evaluated.map((e) => [
+        e.lowMissed,
+        e.midMissed,
+        e.highMissed,
+        e.worstMissed,
+        e.expectedHundredths,
+        e.worstBill,
+      ]),
+    ).toEqual([
+      [0, 5, 40, 40, 2700, 90],
+      [40, 15, 0, 40, 5000, 50],
+      [15, 0, 15, 15, 3200, 65],
+    ]);
+    expect(at65.regretWinners).toEqual([PLAN_C]);
+    expect(at65.expectedWinners).toEqual([PLAN_A]);
+    expect(at65.worstBillWinners).toEqual([PLAN_B]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, costsText, expectedText, worstBillText, missedText, worstMissedText] = tableBlock.rows[i]!;
+        const ev = at65.evaluated[i]!;
+        expect(ev.expectedHundredths % 100).toBe(0);
+        const expectedWhole = ev.expectedHundredths / 100;
+        expect(optLabel).toBe(ev.label);
+        expect(costsText).toBe(`${ev.low} / ${ev.mid} / ${ev.high}`);
+        expect(expectedText).toBe(
+          at65.expectedWinners.includes(ev.label) ? `${expectedWhole} (lowest expected)` : `${expectedWhole}`,
+        );
+        expect(worstBillText).toBe(
+          at65.worstBillWinners.includes(ev.label) ? `${ev.worstBill} (lowest worst bill)` : `${ev.worstBill}`,
+        );
+        expect(missedText).toBe(`${ev.lowMissed} / ${ev.midMissed} / ${ev.highMissed}`);
+        expect(worstMissedText).toBe(`${ev.worstMissed}`);
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        capacityCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(capacityCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe(capacityCase.grading.truth.recommended);
+      expect(at65.regretWinners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("independently verifies all 41 integer settings, binding switch, ties, both decoys, and key alignment", () => {
+    const counts: Record<string, number> = {
+      [PLAN_C]: 0,
+      [`${PLAN_A}|${PLAN_B}|${PLAN_C}`]: 0,
+      [`${PLAN_A}|${PLAN_B}`]: 0,
+    };
+    const switchHs: number[] = [];
+    let prevKey = "";
+    let threeWaySplitCount = 0;
+    let expectedWrong = 0;
+    let expectedIncompleteTie = 0;
+    let worstBillWrong = 0;
+    let worstBillIncompleteTie = 0;
+
+    for (let h = 55; h <= 95; h++) {
+      const res = evaluateAuthored(h);
+
+      expect(res.benchmarks).toEqual([10, 35, 50]);
+
+      const [evA, evB, evC] = res.evaluated;
+      expect([evA!.lowMissed, evA!.midMissed, evA!.highMissed, evA!.worstMissed]).toEqual([0, 5, 40, 40]);
+      expect(evA!.binding).toBe("high");
+      expect(evA!.expectedHundredths).toBe(2700);
+      expect(evA!.worstBill).toBe(90);
+
+      expect([evB!.lowMissed, evB!.midMissed, evB!.highMissed, evB!.worstMissed]).toEqual([40, 15, 0, 40]);
+      expect(evB!.binding).toBe("low");
+      expect(evB!.expectedHundredths).toBe(5000);
+      expect(evB!.worstBill).toBe(50);
+
+      expect([evC!.lowMissed, evC!.midMissed, evC!.highMissed]).toEqual([15, 0, h - 50]);
+      expect(evC!.worstMissed).toBe(Math.max(15, h - 50));
+      expect(evC!.binding).toBe(h < 65 ? "low" : h === 65 ? "low+high" : "high");
+      expect(evC!.expectedHundredths).toBe(2550 + 10 * h);
+      expect(evC!.worstBill).toBe(h);
+
+      const expectedRegret = h <= 89 ? [PLAN_C] : h === 90 ? [PLAN_A, PLAN_B, PLAN_C] : [PLAN_A, PLAN_B];
+      expect(res.regretWinners).toEqual(expectedRegret);
+      expect(res.expectedWinners).toEqual([PLAN_A]);
+      expect(res.worstBillWinners).toEqual([PLAN_B]);
+
+      const winnerKey = res.regretWinners.join("|");
+      if (prevKey && winnerKey !== prevKey) switchHs.push(h);
+      prevKey = winnerKey;
+      counts[winnerKey] = (counts[winnerKey] ?? 0) + 1;
+
+      if (res.regretWinners.length === 1) {
+        expect(new Set([res.regretWinners[0], res.expectedWinners[0], res.worstBillWinners[0]]).size).toBe(3);
+        threeWaySplitCount++;
+        expectedWrong++;
+        worstBillWrong++;
+      } else {
+        expect(res.regretWinners).toContain(PLAN_A);
+        expect(res.regretWinners).toContain(PLAN_B);
+        expectedIncompleteTie++;
+        worstBillIncompleteTie++;
+      }
+    }
+
+    expect(switchHs).toEqual([90, 91]);
+    expect(counts).toEqual({
+      [PLAN_C]: 35,
+      [`${PLAN_A}|${PLAN_B}|${PLAN_C}`]: 1,
+      [`${PLAN_A}|${PLAN_B}`]: 5,
+    });
+    expect(threeWaySplitCount).toBe(35);
+    expect(expectedWrong).toBe(35);
+    expect(expectedIncompleteTie).toBe(6);
+    expect(worstBillWrong).toBe(35);
+    expect(worstBillIncompleteTie).toBe(6);
+
+    const allTruthText = [
+      capacityCase.grading.truth.question,
+      capacityCase.grading.truth.recommended,
+      capacityCase.grading.truth.reason,
+      capacityCase.grading.truth.turns_on,
+      capacityCase.grading.truth.would_flip,
+      ...capacityCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = capacityCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = capacityCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      "15",
+      "27",
+      "40",
+      "50",
+      "55",
+      "65",
+      "89",
+      "90",
+      "91",
+      "95",
+      "worst missed savings",
+      "expected",
+      "worst bill",
+      "three-way tie",
+      "joint winners",
+      "no tie breaker",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "desktop",
+      "picture",
+      "consequences",
+      "Baseline",
+      "Active",
+      "is-winner",
+      "shortcutTarget: document",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "preserving",
+      "Pick",
+      "Undo",
+      "Plan C high-demand cost h and oven plan comparison",
     ]) {
       expect(allTasksText).toContain(token);
       expect(allMustText).toContain(token);
