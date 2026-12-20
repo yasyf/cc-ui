@@ -193,8 +193,9 @@ export function parseUsdToRatio(text: string): Ratio | null {
 
 function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
+  const setA = new Set(a);
   const setB = new Set(b);
-  return a.every((item) => setB.has(item));
+  return setA.size === setB.size && a.every((item) => setB.has(item));
 }
 
 function statusMatchesSvg(visibleLabelText: string, expected: BakeryOptionStatus): boolean {
@@ -719,7 +720,22 @@ export async function gradeBakeryBoxesApplet(
         let stepWinnerOk = false;
         let stepTieOk = true;
         if (step.expectedWinners.length > 1) {
-          stepTieOk = sameStringSet(foundOptions, step.expectedWinners) && hasTieWord && costMatched;
+          const winnerRows = region.locator("table tbody tr.is-winner");
+          const winnerRowCount = await winnerRows.count();
+          const markedWinnerLabels: string[] = [];
+          let markedRowsReadable = true;
+          for (let i = 0; i < winnerRowCount; i++) {
+            const row = winnerRows.nth(i);
+            if (!(await row.isVisible())) continue;
+            const firstCell = row.locator("td, th").first();
+            if ((await firstCell.count()) !== 1 || !(await firstCell.isVisible())) {
+              markedRowsReadable = false;
+              break;
+            }
+            markedWinnerLabels.push(normalizeSpace(await firstCell.innerText()));
+          }
+          const markedRowsOk = markedRowsReadable && sameStringSet(markedWinnerLabels, step.expectedWinners);
+          stepTieOk = sameStringSet(foundOptions, step.expectedWinners) && hasTieWord && costMatched && markedRowsOk;
           stepWinnerOk = stepTieOk;
           if (!stepTieOk) {
             if (step.peopleCount === 25) tieAt25Ok = false;
