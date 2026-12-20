@@ -72,7 +72,7 @@
     "See, for each of the 11 options (with no number prefixes on labels, table rows or controls), its own picture and a consequence line with its monthly total and any limit it fails.",
     "See why the cheapest tier overall (Deep (US), $74.00) is not the answer, and why the tenth option (Cold, one-year hold (EU)) has a lower per-GB price yet still costs more than Cold (EU) at today's 3,000 GB purged.",
     "Find where Cold (EU) and Flat-rate (EU) cross (3,100 GB restored a month at 3,000 GB purged; the crossing moves with purges) from the page.",
-    "Host typing at 390 px: with 11 options there are no digit shortcuts at all; typing 1, 0, Enter or 1, 1, Enter at the host (or on an option, without the Pick control focused) does not move focus, change the Pick target, pick or record anything, and shows a visible notice that digits are disabled for 11 choices, which Escape dismisses.",
+    "Host typing at 390 px: with 11 options there are no digit shortcuts at all, and the page sets shortcutTarget: document so digit handling works even with focus on page body; typing 1, 0, Enter or 1, 1, Enter at the host, on page body, or on an option (without the Pick control focused) does not move focus, select, change the Pick target, pick or record anything, and shows a visible notice that digits are disabled for 11 choices, which Escape dismisses.",
     "Deliberate pick at 390 px, graded separately from host typing: select the tenth option (Cold, one-year hold (EU)) or the eleventh option (Flat-rate (EU)) by tap, arrows or filter, then activate its labeled Pick control (by tap, or by Enter when that Pick control itself has focus), which names the exact tier, records it once and offers Undo so taking it back leaves nothing recorded."
   ],
   "tasks": [
