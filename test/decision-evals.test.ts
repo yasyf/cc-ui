@@ -21,6 +21,7 @@ const EXPECTED_IDS = [
   "invented-crate-trips",
   "invented-delivery-route",
   "invented-ferry-seats",
+  "invented-funding-date",
   "invented-garden-opening",
   "invented-hall-refund",
   "invented-market-stalls",
@@ -137,11 +138,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty-eight invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(28);
+  test("loads exactly the twenty-nine invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(29);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(28);
+    expect(cases).toHaveLength(29);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -9402,6 +9403,607 @@ describe("invented-delivery-route deciding calculations", () => {
       "touch",
       "SVG",
       "route diagram",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-funding-date deciding calculations", () => {
+  const fundingCase = loadDecisionCase("invented-funding-date");
+  const ALL_LABELS = ["North early", "North later", "South split"] as const;
+  const GRANT_DAYS = [2, 10, 13] as const;
+  type PlanLabel = (typeof ALL_LABELS)[number];
+  type GrantDay = (typeof GRANT_DAYS)[number];
+
+  interface PaymentEntry {
+    day: number;
+    amount_usd: number;
+  }
+
+  interface PlanOption {
+    id: "north-early" | "north-later" | "south-split";
+    label: PlanLabel;
+    supplier: string;
+    payments: PaymentEntry[];
+    total_payment_usd: number;
+    summary: string;
+  }
+
+  interface LedgerPoint {
+    day: number;
+    deltaUsd: number;
+    balanceUsd: number;
+  }
+
+  const decision = fundingCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      club: string;
+      item: string;
+      same_kit: boolean;
+      currency: string;
+      no_other_flows: boolean;
+      no_borrowing: boolean;
+      start_day: number;
+      horizon_day: number;
+      projected_starting_balance_usd: number;
+      unconditional_grant_usd: number;
+      default_grant_day: GrantDay;
+      grant_day_choices: GrantDay[];
+      grade_selected_date_not_robustness: boolean;
+      objective: string;
+      tie_breaker: null;
+    };
+    options: PlanOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function evaluateFundingDate(grantDay: GrantDay) {
+    const startDay = decision.facts.start_day;
+    const horizonDay = decision.facts.horizon_day;
+    const startBalance = decision.facts.projected_starting_balance_usd;
+    const grantUsd = decision.facts.unconditional_grant_usd;
+
+    const plans = decision.options.map((opt) => {
+      const events: Array<{ day: number; deltaUsd: number }> = [
+        { day: grantDay, deltaUsd: grantUsd },
+        ...opt.payments.map((p) => ({ day: p.day, deltaUsd: -p.amount_usd })),
+      ].sort((a, b) => a.day - b.day);
+
+      const seenDays = new Set<number>([startDay]);
+      let running = startBalance;
+      const ledger: LedgerPoint[] = [{ day: startDay, deltaUsd: 0, balanceUsd: running }];
+
+      for (const ev of events) {
+        if (seenDays.has(ev.day)) {
+          throw new Error(`Overlapping event day ${ev.day} on ${opt.label} at grant Day ${grantDay}`);
+        }
+        seenDays.add(ev.day);
+        running += ev.deltaUsd;
+        ledger.push({ day: ev.day, deltaUsd: ev.deltaUsd, balanceUsd: running });
+      }
+
+      if (!seenDays.has(horizonDay)) {
+        ledger.push({ day: horizonDay, deltaUsd: 0, balanceUsd: running });
+      }
+
+      const minBalanceUsd = Math.min(...ledger.map((pt) => pt.balanceUsd));
+      const firstNegative = ledger.find((pt) => pt.balanceUsd < 0) ?? null;
+      const firstNegativeDay = firstNegative ? firstNegative.day : null;
+      const shortfallUsd = minBalanceUsd < 0 ? -minBalanceUsd : 0;
+      const feasible = minBalanceUsd >= 0;
+      const endingDay14Usd = running;
+
+      return {
+        id: opt.id,
+        label: opt.label,
+        totalPaymentUsd: opt.payments.reduce((sum, p) => sum + p.amount_usd, 0),
+        ledger,
+        minBalanceUsd,
+        firstNegativeDay,
+        shortfallUsd,
+        feasible,
+        endingDay14Usd,
+      };
+    });
+
+    const feasiblePlans = plans.filter((p) => p.feasible);
+    const bestDay14Usd =
+      feasiblePlans.length > 0
+        ? Math.max(...feasiblePlans.map((p) => p.endingDay14Usd))
+        : null;
+    const winners =
+      bestDay14Usd === null
+        ? []
+        : feasiblePlans
+            .filter((p) => p.endingDay14Usd === bestDay14Usd)
+            .map((p) => p.label);
+
+    return {
+      grantDay,
+      plans,
+      byLabel: Object.fromEntries(plans.map((p) => [p.label, p])) as Record<
+        PlanLabel,
+        (typeof plans)[number]
+      >,
+      feasibleLabels: feasiblePlans.map((p) => p.label),
+      bestDay14Usd,
+      winners,
+    };
+  }
+
+  function evaluateEndingBalanceDecoy(grantDay: GrantDay) {
+    const startBalance = decision.facts.projected_starting_balance_usd;
+    const grantUsd = decision.facts.unconditional_grant_usd;
+    const plans = decision.options.map((opt) => {
+      const totalPaymentUsd = opt.payments.reduce((sum, p) => sum + p.amount_usd, 0);
+      const endingDay14Usd = startBalance + grantUsd - totalPaymentUsd;
+      return {
+        label: opt.label,
+        endingDay14Usd,
+        feasible: endingDay14Usd >= 0,
+      };
+    });
+
+    const feasiblePlans = plans.filter((p) => p.feasible);
+    const bestDay14Usd = Math.max(...feasiblePlans.map((p) => p.endingDay14Usd));
+    const winners = feasiblePlans
+      .filter((p) => p.endingDay14Usd === bestDay14Usd)
+      .map((p) => p.label);
+
+    return {
+      grantDay,
+      feasibleLabels: feasiblePlans.map((p) => p.label),
+      bestDay14Usd,
+      winners,
+    };
+  }
+
+  function evaluateClampedAtZero(grantDay: GrantDay) {
+    const startBalance = decision.facts.projected_starting_balance_usd;
+    const grantUsd = decision.facts.unconditional_grant_usd;
+    const byLabel = Object.fromEntries(
+      decision.options.map((opt) => {
+        const events = [
+          { day: grantDay, deltaUsd: grantUsd },
+          ...opt.payments.map((p) => ({ day: p.day, deltaUsd: -p.amount_usd })),
+        ].sort((a, b) => a.day - b.day);
+
+        let running = startBalance;
+        let minClampedUsd = running;
+        for (const ev of events) {
+          running = Math.max(0, running + ev.deltaUsd);
+          minClampedUsd = Math.min(minClampedUsd, running);
+        }
+        return [opt.label, { minClampedUsd, clampedEndingDay14Usd: running }];
+      }),
+    ) as Record<PlanLabel, { minClampedUsd: number; clampedEndingDay14Usd: number }>;
+
+    return { grantDay, byLabel };
+  }
+
+  function evaluateRobustnessRule() {
+    const perDate = decision.facts.grant_day_choices.map((d) => evaluateFundingDate(d));
+    const alwaysFeasible = decision.options
+      .map((opt) => opt.label)
+      .filter((label) => perDate.every((res) => res.byLabel[label].feasible));
+    const first = perDate[0]!;
+    const bestDay14Usd = Math.max(
+      ...alwaysFeasible.map((label) => first.byLabel[label].endingDay14Usd),
+    );
+    const winners = alwaysFeasible.filter(
+      (label) => first.byLabel[label].endingDay14Usd === bestDay14Usd,
+    );
+    return { alwaysFeasible, bestDay14Usd, winners };
+  }
+
+  test("validates authored funding-date facts, disjoint event days, whole unnumbered labels, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(fundingCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      same_kit: true,
+      currency: "USD",
+      no_other_flows: true,
+      no_borrowing: true,
+      start_day: 1,
+      horizon_day: 14,
+      projected_starting_balance_usd: 300,
+      unconditional_grant_usd: 500,
+      default_grant_day: 10,
+      grant_day_choices: [...GRANT_DAYS],
+      grade_selected_date_not_robustness: true,
+      objective: "maximize_projected_day14_balance_without_negative_balance",
+      tie_breaker: null,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    expect(decision.options.map((o) => o.total_payment_usd)).toEqual([400, 480, 420]);
+    expect(decision.options.map((o) => o.payments)).toEqual([
+      [{ day: 3, amount_usd: 400 }],
+      [{ day: 14, amount_usd: 480 }],
+      [
+        { day: 3, amount_usd: 200 },
+        { day: 12, amount_usd: 220 },
+      ],
+    ]);
+
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.label).not.toBe("North");
+      expect(opt.label).not.toBe("South");
+      const paymentSum = opt.payments.reduce((sum, p) => sum + p.amount_usd, 0);
+      expect(paymentSum).toBe(opt.total_payment_usd);
+      for (const p of opt.payments) {
+        expect(p.day).toBeGreaterThan(decision.facts.start_day);
+        expect(p.day).toBeLessThanOrEqual(decision.facts.horizon_day);
+        expect(decision.facts.grant_day_choices.includes(p.day as GrantDay)).toBe(false);
+      }
+    }
+
+    const grantInput = decision.changeable_inputs.find((c) => c.id === "grant_day");
+    expect(grantInput?.base).toBe(10);
+    expect(grantInput?.choices).toEqual([...GRANT_DAYS]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        fundingCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(fundingCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("South split");
+      expect(optionsBlock.recommended).toBe(fundingCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently calculates unclamped dated ledgers, shortfalls, feasible sets, and winner flips across Day 2, Day 10, and Day 13", () => {
+    const expectedByGrantDay: Record<
+      GrantDay,
+      {
+        plans: Record<
+          PlanLabel,
+          {
+            ledger: LedgerPoint[];
+            minBalanceUsd: number;
+            firstNegativeDay: number | null;
+            shortfallUsd: number;
+            feasible: boolean;
+            endingDay14Usd: number;
+          }
+        >;
+        feasibleLabels: PlanLabel[];
+        bestDay14Usd: number;
+        winners: PlanLabel[];
+      }
+    > = {
+      2: {
+        plans: {
+          "North early": {
+            ledger: [
+              { day: 1, deltaUsd: 0, balanceUsd: 300 },
+              { day: 2, deltaUsd: 500, balanceUsd: 800 },
+              { day: 3, deltaUsd: -400, balanceUsd: 400 },
+              { day: 14, deltaUsd: 0, balanceUsd: 400 },
+            ],
+            minBalanceUsd: 300,
+            firstNegativeDay: null,
+            shortfallUsd: 0,
+            feasible: true,
+            endingDay14Usd: 400,
+          },
+          "North later": {
+            ledger: [
+              { day: 1, deltaUsd: 0, balanceUsd: 300 },
+              { day: 2, deltaUsd: 500, balanceUsd: 800 },
+              { day: 14, deltaUsd: -480, balanceUsd: 320 },
+            ],
+            minBalanceUsd: 300,
+            firstNegativeDay: null,
+            shortfallUsd: 0,
+            feasible: true,
+            endingDay14Usd: 320,
+          },
+          "South split": {
+            ledger: [
+              { day: 1, deltaUsd: 0, balanceUsd: 300 },
+              { day: 2, deltaUsd: 500, balanceUsd: 800 },
+              { day: 3, deltaUsd: -200, balanceUsd: 600 },
+              { day: 12, deltaUsd: -220, balanceUsd: 380 },
+              { day: 14, deltaUsd: 0, balanceUsd: 380 },
+            ],
+            minBalanceUsd: 300,
+            firstNegativeDay: null,
+            shortfallUsd: 0,
+            feasible: true,
+            endingDay14Usd: 380,
+          },
+        },
+        feasibleLabels: ["North early", "North later", "South split"],
+        bestDay14Usd: 400,
+        winners: ["North early"],
+      },
+      10: {
+        plans: {
+          "North early": {
+            ledger: [
+              { day: 1, deltaUsd: 0, balanceUsd: 300 },
+              { day: 3, deltaUsd: -400, balanceUsd: -100 },
+              { day: 10, deltaUsd: 500, balanceUsd: 400 },
+              { day: 14, deltaUsd: 0, balanceUsd: 400 },
+            ],
+            minBalanceUsd: -100,
+            firstNegativeDay: 3,
+            shortfallUsd: 100,
+            feasible: false,
+            endingDay14Usd: 400,
+          },
+          "North later": {
+            ledger: [
+              { day: 1, deltaUsd: 0, balanceUsd: 300 },
+              { day: 10, deltaUsd: 500, balanceUsd: 800 },
+              { day: 14, deltaUsd: -480, balanceUsd: 320 },
+            ],
+            minBalanceUsd: 300,
+            firstNegativeDay: null,
+            shortfallUsd: 0,
+            feasible: true,
+            endingDay14Usd: 320,
+          },
+          "South split": {
+            ledger: [
+              { day: 1, deltaUsd: 0, balanceUsd: 300 },
+              { day: 3, deltaUsd: -200, balanceUsd: 100 },
+              { day: 10, deltaUsd: 500, balanceUsd: 600 },
+              { day: 12, deltaUsd: -220, balanceUsd: 380 },
+              { day: 14, deltaUsd: 0, balanceUsd: 380 },
+            ],
+            minBalanceUsd: 100,
+            firstNegativeDay: null,
+            shortfallUsd: 0,
+            feasible: true,
+            endingDay14Usd: 380,
+          },
+        },
+        feasibleLabels: ["North later", "South split"],
+        bestDay14Usd: 380,
+        winners: ["South split"],
+      },
+      13: {
+        plans: {
+          "North early": {
+            ledger: [
+              { day: 1, deltaUsd: 0, balanceUsd: 300 },
+              { day: 3, deltaUsd: -400, balanceUsd: -100 },
+              { day: 13, deltaUsd: 500, balanceUsd: 400 },
+              { day: 14, deltaUsd: 0, balanceUsd: 400 },
+            ],
+            minBalanceUsd: -100,
+            firstNegativeDay: 3,
+            shortfallUsd: 100,
+            feasible: false,
+            endingDay14Usd: 400,
+          },
+          "North later": {
+            ledger: [
+              { day: 1, deltaUsd: 0, balanceUsd: 300 },
+              { day: 13, deltaUsd: 500, balanceUsd: 800 },
+              { day: 14, deltaUsd: -480, balanceUsd: 320 },
+            ],
+            minBalanceUsd: 300,
+            firstNegativeDay: null,
+            shortfallUsd: 0,
+            feasible: true,
+            endingDay14Usd: 320,
+          },
+          "South split": {
+            ledger: [
+              { day: 1, deltaUsd: 0, balanceUsd: 300 },
+              { day: 3, deltaUsd: -200, balanceUsd: 100 },
+              { day: 12, deltaUsd: -220, balanceUsd: -120 },
+              { day: 13, deltaUsd: 500, balanceUsd: 380 },
+              { day: 14, deltaUsd: 0, balanceUsd: 380 },
+            ],
+            minBalanceUsd: -120,
+            firstNegativeDay: 12,
+            shortfallUsd: 120,
+            feasible: false,
+            endingDay14Usd: 380,
+          },
+        },
+        feasibleLabels: ["North later"],
+        bestDay14Usd: 320,
+        winners: ["North later"],
+      },
+    };
+
+    const soleWins = new Map<PlanLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+
+    for (const grantDay of decision.facts.grant_day_choices) {
+      const result = evaluateFundingDate(grantDay);
+      const expected = expectedByGrantDay[grantDay];
+
+      for (const label of ALL_LABELS) {
+        const plan = result.byLabel[label];
+        const expPlan = expected.plans[label];
+        expect(plan.ledger).toEqual(expPlan.ledger);
+        expect(plan.minBalanceUsd).toBe(expPlan.minBalanceUsd);
+        expect(plan.firstNegativeDay).toBe(expPlan.firstNegativeDay);
+        expect(plan.shortfallUsd).toBe(expPlan.shortfallUsd);
+        expect(plan.feasible).toBe(expPlan.feasible);
+        expect(plan.endingDay14Usd).toBe(expPlan.endingDay14Usd);
+        expect(plan.endingDay14Usd).toBe(
+          decision.facts.projected_starting_balance_usd +
+            decision.facts.unconditional_grant_usd -
+            plan.totalPaymentUsd,
+        );
+      }
+
+      expect(result.feasibleLabels).toEqual(expected.feasibleLabels);
+      expect(result.bestDay14Usd).toBe(expected.bestDay14Usd);
+      expect(result.winners).toEqual(expected.winners);
+      expect(result.winners).toHaveLength(1);
+
+      const sole = result.winners[0]!;
+      soleWins.set(sole, (soleWins.get(sole) ?? 0) + 1);
+    }
+
+    const day2Result = evaluateFundingDate(2);
+    const defaultResult = evaluateFundingDate(decision.facts.default_grant_day);
+    const day13Result = evaluateFundingDate(13);
+
+    expect(day2Result.winners).toEqual(["North early"]);
+    expect(defaultResult.winners).toEqual([
+      fundingCase.grading.truth.recommended as PlanLabel,
+    ]);
+    expect(
+      defaultResult.byLabel["South split"].endingDay14Usd -
+        defaultResult.byLabel["North later"].endingDay14Usd,
+    ).toBe(60);
+    expect(defaultResult.byLabel["North early"].firstNegativeDay).toBe(3);
+    expect(defaultResult.byLabel["North early"].shortfallUsd).toBe(100);
+    expect(day13Result.winners).toEqual(["North later"]);
+    expect(day13Result.byLabel["South split"].firstNegativeDay).toBe(12);
+    expect(day13Result.byLabel["South split"].shortfallUsd).toBe(120);
+
+    expect(soleWins.get("North early")).toBe(1);
+    expect(soleWins.get("North later")).toBe(1);
+    expect(soleWins.get("South split")).toBe(1);
+  });
+
+  test("rejects ending-balance-only decoy, zero-clamping, and robustness grading, and verifies grading key and exploration alignment", () => {
+    let decoyFeasibleMatches = 0;
+    let decoyWinnerMatches = 0;
+    const decoyFailedDays: GrantDay[] = [];
+
+    let robustnessWinnerMatches = 0;
+    const robustnessFailedDays: GrantDay[] = [];
+    const robustness = evaluateRobustnessRule();
+
+    expect(robustness.alwaysFeasible).toEqual(["North later"]);
+    expect(robustness.bestDay14Usd).toBe(320);
+    expect(robustness.winners).toEqual(["North later"]);
+
+    for (const grantDay of decision.facts.grant_day_choices) {
+      const truth = evaluateFundingDate(grantDay);
+      const decoy = evaluateEndingBalanceDecoy(grantDay);
+
+      const sameFeasible =
+        decoy.feasibleLabels.length === truth.feasibleLabels.length &&
+        decoy.feasibleLabels.every((label, i) => label === truth.feasibleLabels[i]);
+      const sameDecoyWinner =
+        decoy.winners.length === truth.winners.length &&
+        decoy.winners.every((label, i) => label === truth.winners[i]);
+
+      if (sameFeasible) decoyFeasibleMatches += 1;
+      if (sameDecoyWinner) decoyWinnerMatches += 1;
+      if (!sameFeasible || !sameDecoyWinner) decoyFailedDays.push(grantDay);
+
+      const sameRobustnessWinner =
+        robustness.winners.length === truth.winners.length &&
+        robustness.winners.every((label, i) => label === truth.winners[i]);
+      if (sameRobustnessWinner) robustnessWinnerMatches += 1;
+      else robustnessFailedDays.push(grantDay);
+    }
+
+    expect(decoyFeasibleMatches).toBe(1);
+    expect(decoyWinnerMatches).toBe(1);
+    expect(decoyFailedDays).toEqual([10, 13]);
+
+    expect(robustnessWinnerMatches).toBe(1);
+    expect(robustnessFailedDays).toEqual([2, 10]);
+
+    const clampedDay10 = evaluateClampedAtZero(10);
+    const clampedDay13 = evaluateClampedAtZero(13);
+    expect(clampedDay10.byLabel["North early"].minClampedUsd).toBe(0);
+    expect(clampedDay10.byLabel["North early"].clampedEndingDay14Usd).toBe(500);
+    expect(clampedDay13.byLabel["South split"].minClampedUsd).toBe(0);
+    expect(clampedDay13.byLabel["South split"].clampedEndingDay14Usd).toBe(500);
+
+    const allTruthText = [
+      fundingCase.grading.truth.question,
+      fundingCase.grading.truth.recommended,
+      fundingCase.grading.truth.reason,
+      fundingCase.grading.truth.turns_on,
+      fundingCase.grading.truth.would_flip,
+      ...fundingCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = fundingCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = fundingCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "Day 1",
+      "Day 2",
+      "Day 3",
+      "Day 10",
+      "Day 12",
+      "Day 13",
+      "Day 14",
+      "USD 300",
+      "USD 500",
+      "USD 400",
+      "USD 380",
+      "USD 320",
+      "-USD 100",
+      "USD 100 short",
+      "-USD 120",
+      "USD 120 short",
+      "no borrowing",
+      "robustness",
+      "decoy",
+      "clamp",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "projected ledger picture",
       "consequence",
       "Baseline",
       "Active",
