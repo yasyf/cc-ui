@@ -19,6 +19,7 @@ import {
   gradeSignupSwitchApplet,
   matchesExpectedAmbiguous,
   matchesOption3OnConsequence,
+  matchesPreservedUndoState,
   type NarrowingFilter,
   type NarrowingOutcomeSnapshot,
   type SignupSwitchGradeReport,
@@ -1027,5 +1028,56 @@ describe("invented-signup-switch grader helper checks", () => {
         pat.test("Misses households that signed up online; never guaranteed."),
       ),
     ).toBe(true);
+  });
+
+  test("requires nondefault parallel+merged matches 7 and 8 for preserved Undo state and rejects reset to all eight", () => {
+    const grading = buildSignupSwitchGradingSpec(loadDecisionGrading("invented-signup-switch"));
+    const parallelMerged = grading.narrowingSteps.find((step) => step.key === "parallel-merged");
+    expect(parallelMerged).toBeDefined();
+    if (!parallelMerged) return;
+
+    const baseOutcome: NarrowingOutcomeSnapshot = {
+      reportedCount: 2,
+      matchedLabels: [SIGNUP_OPT_7, SIGNUP_OPT_8],
+      ambiguousLabels: [],
+      zeroMatchReported: false,
+      baselineText: `Unchanged baseline recommendation: ${SIGNUP_OPT_7}.`,
+      guaranteedLabels: [SIGNUP_OPT_7],
+      guaranteedText: "1 guaranteed setup.",
+    };
+
+    expect(
+      matchesPreservedUndoState(false, baseOutcome, parallelMerged, grading.optionLabels, grading),
+    ).toBe(true);
+    expect(
+      matchesPreservedUndoState(
+        false,
+        { ...baseOutcome, ambiguousLabels: [SIGNUP_OPT_8] },
+        parallelMerged,
+        grading.optionLabels,
+        grading,
+      ),
+    ).toBe(true);
+    expect(
+      matchesPreservedUndoState(
+        false,
+        { ...baseOutcome, reportedCount: grading.optionLabels.length, matchedLabels: [...grading.optionLabels] },
+        parallelMerged,
+        grading.optionLabels,
+        grading,
+      ),
+    ).toBe(false);
+    expect(
+      matchesPreservedUndoState(
+        false,
+        { ...baseOutcome, reportedCount: 1, matchedLabels: [SIGNUP_OPT_7] },
+        parallelMerged,
+        grading.optionLabels,
+        grading,
+      ),
+    ).toBe(false);
+    expect(
+      matchesPreservedUndoState(true, baseOutcome, parallelMerged, grading.optionLabels, grading),
+    ).toBe(false);
   });
 });

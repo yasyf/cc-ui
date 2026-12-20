@@ -208,6 +208,31 @@ function baselineTextMatchesFixed(text: string, recommended: string, option3: st
   return normalized.includes(recommended) && !normalized.includes(option3);
 }
 
+export function matchesPreservedUndoState(
+  typist: boolean | null,
+  snap: NarrowingOutcomeSnapshot,
+  step: Pick<SignupNarrowingStepExpectation, "expectedMatched" | "expectedAmbiguous" | "optionalAmbiguous">,
+  optionLabels: readonly string[],
+  grading: Pick<SignupSwitchGradingSpec, "gradingKey" | "typistCheck">,
+): boolean {
+  return (
+    typist === false &&
+    step.expectedMatched.length !== optionLabels.length &&
+    snap.reportedCount === step.expectedMatched.length &&
+    snap.reportedCount !== optionLabels.length &&
+    sameStringSet(snap.matchedLabels, step.expectedMatched) &&
+    !sameStringSet(snap.matchedLabels, optionLabels) &&
+    matchesExpectedAmbiguous(snap.ambiguousLabels, snap.matchedLabels, step) &&
+    !snap.zeroMatchReported &&
+    sameStringSet(snap.guaranteedLabels, grading.typistCheck.baselineGuaranteed) &&
+    baselineTextMatchesFixed(
+      snap.baselineText,
+      grading.gradingKey.truth.recommended,
+      grading.typistCheck.option3Label,
+    )
+  );
+}
+
 function locatePickButton(page: Page, label: string): Locator {
   return page.getByRole("button", { name: new RegExp(`^Pick\\s+"?${escapeRegExp(label)}"?$`) });
 }
@@ -886,9 +911,28 @@ export async function gradeSignupSwitchApplet(
     if (!enterNoRecordOk) reasons.push("digits:enter-recorded");
     const digitsPassed = noNumberPrefixesOk && focusSequenceOk && enterNoRecordOk;
 
-    // 6. One deliberate Pick 7 and Undo preserving exploration state and all eight choices
+    // 6. Apply parallel+merged narrowing, then one deliberate Pick 7 and Undo preserving it alongside all eight choices
+    const undoNarrowStep = grading.narrowingSteps.find((step) => step.key === "parallel-merged");
+    if (!undoNarrowStep) {
+      throw new Error("signup-switch grading spec is missing the parallel-merged narrowing step");
+    }
+
+    const beforeUndoNarrow = await readEventLog(page);
+    await adapter.applyNarrowing(page, undoNarrowStep.query, useTouch);
+    const afterUndoNarrow = await readEventLog(page);
+    const undoNarrowNoRecordOk =
+      afterUndoNarrow.picks.length === beforeUndoNarrow.picks.length && !(await hasAnswerConfirmation(page));
+    const allChoicesBeforePick = await allChoicesVisible(page, optionLabels);
+    const typistBefore = await adapter.readMondayTypist(page);
+    const snapBefore = await adapter.readOutcome(page);
+    const stateBeforeOk =
+      undoNarrowNoRecordOk &&
+      allChoicesBeforePick &&
+      matchesPreservedUndoState(typistBefore, snapBefore, undoNarrowStep, optionLabels, grading);
+
     let restoredChooserOk = true;
-    let statePreservedOk = true;
+    let statePreservedOk = stateBeforeOk;
+    if (!stateBeforeOk) reasons.push("undo:state-not-preserved");
 
     const choiceStep = await gradeSinglePickUndo(page, grading.pickTargetLabel, useTouch, reasons, async () => {
       const allVisible = await allChoicesVisible(page, optionLabels);
@@ -900,12 +944,15 @@ export async function gradeSignupSwitchApplet(
 
       const typistAfter = await adapter.readMondayTypist(page);
       const snapAfter = await adapter.readOutcome(page);
-      statePreservedOk =
-        typistAfter === false &&
-        snapAfter.reportedCount === optionLabels.length &&
-        sameStringSet(snapAfter.matchedLabels, optionLabels) &&
-        sameStringSet(snapAfter.guaranteedLabels, grading.typistCheck.baselineGuaranteed);
-      if (!statePreservedOk) reasons.push("undo:state-not-preserved");
+      const stateAfterOk = matchesPreservedUndoState(
+        typistAfter,
+        snapAfter,
+        undoNarrowStep,
+        optionLabels,
+        grading,
+      );
+      statePreservedOk = stateBeforeOk && stateAfterOk;
+      if (!statePreservedOk && stateBeforeOk) reasons.push("undo:state-not-preserved");
 
       return restoredChooserOk && statePreservedOk;
     });
