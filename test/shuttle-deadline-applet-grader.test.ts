@@ -976,5 +976,6 @@ describeNumericLeadChecks("shuttle-deadline", () => {
     { label: "stakes[2]", token: "40%", nearMiss: "140%", check: s2, validText: baselineLead },
     { label: "baselineDistinction", token: "100%", nearMiss: "1100%", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
     { label: "baselineLineMatches", token: "100%", nearMiss: "1.100%", check: checkBaselineLine, validText: baselineLineText },
+    { label: "baselineLineMatches", token: "100%", nearMiss: "v100%", check: checkBaselineLine, validText: baselineLineText },
   ];
 });

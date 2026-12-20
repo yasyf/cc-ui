@@ -1000,5 +1000,6 @@ describeNumericLeadChecks("bakery-boxes", () => {
     { label: "flipCaveat[2]", token: "31–32", nearMiss: "31–320", check: f2, validText: flipText },
     { label: "flipCaveat[3]", token: "25–30", nearMiss: "25–300", check: f3, validText: flipText },
     { label: "baselineLineMatches", token: "$27", nearMiss: "$27.50", check: checkBaselineLine, validText: baselineLineText },
+    { label: "baselineLineMatches", token: "$27", nearMiss: "$27k", check: checkBaselineLine, validText: baselineLineText },
   ];
 });

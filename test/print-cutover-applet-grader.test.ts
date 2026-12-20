@@ -890,10 +890,16 @@ describeNumericLeadChecks("print-cutover", () => {
     { label: "stakes[1]", token: "$200", nearMiss: "$200.50", check: patternAt(grading.leadChecks.stakes, 1, "stakes"), validText: stakes1Text },
     { label: "stakes[1]", token: "$200", nearMiss: "$200k", check: patternAt(grading.leadChecks.stakes, 1, "stakes"), validText: stakes1Text },
     { label: "baselineDistinction", token: "$30", nearMiss: "$30.50", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "baselineDistinction", token: "$30", nearMiss: "$30k", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
     { label: "flipCaveat[0]", token: "$60", nearMiss: "$60.50", check: patternAt(grading.leadChecks.flipCaveat, 0, "flipCaveat"), validText: flip0Text },
+    { label: "flipCaveat[0]", token: "$60", nearMiss: "$60k", check: patternAt(grading.leadChecks.flipCaveat, 0, "flipCaveat"), validText: flip0Text },
     { label: "flipCaveat[1]", token: "$60", nearMiss: "$60.50", check: f1, validText: flip1Text },
+    { label: "flipCaveat[1]", token: "$60", nearMiss: "$60k", check: f1, validText: flip1Text },
     { label: "flipCaveat[1]", token: "$70", nearMiss: "$70.50", check: f1, validText: flip1Text },
+    { label: "flipCaveat[1]", token: "$70", nearMiss: "$70k", check: f1, validText: flip1Text },
     { label: "dominanceChecks[0]", token: "$20", nearMiss: "$20.50", check: patternAt(grading.dominanceChecks, 0, "dominanceChecks"), validText: dominanceText },
+    { label: "dominanceChecks[0]", token: "$20", nearMiss: "$20k", check: patternAt(grading.dominanceChecks, 0, "dominanceChecks"), validText: dominanceText },
     { label: "baselineLinePattern", token: "$30", nearMiss: "$30.50", check: baselineLinePat, validText: baselineLineText },
+    { label: "baselineLinePattern", token: "$30", nearMiss: "$30k", check: baselineLinePat, validText: baselineLineText },
   ];
 });

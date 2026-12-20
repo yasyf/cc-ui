@@ -1767,9 +1767,23 @@ describeNumericLeadChecks("rollout", () => {
       validText: switchText,
     },
     {
+      label: "switchConditions[0].conditionPatterns[1]",
+      token: "3+ median failures",
+      nearMiss: "v3+ median failures",
+      check: patternAt(allAtOncePatterns, 1, "switchConditions[0].conditionPatterns"),
+      validText: switchText,
+    },
+    {
       label: "switchConditions[0].conditionPatterns[2]",
       token: "2+ slowest",
       nearMiss: "1.2+ slowest",
+      check: patternAt(allAtOncePatterns, 2, "switchConditions[0].conditionPatterns"),
+      validText: switchText,
+    },
+    {
+      label: "switchConditions[0].conditionPatterns[2]",
+      token: "2+ slowest",
+      nearMiss: "v2+ slowest",
       check: patternAt(allAtOncePatterns, 2, "switchConditions[0].conditionPatterns"),
       validText: switchText,
     },

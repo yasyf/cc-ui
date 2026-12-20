@@ -1080,5 +1080,6 @@ describeNumericLeadChecks("reader-overlap", () => {
     { label: "flipCaveat[2]", token: "Y = 20", nearMiss: "Y = 200", check: f2, validText: flip2Text },
     { label: "flipCaveat[2]", token: "80", nearMiss: "180", check: f2, validText: flip2Text },
     { label: "baselineLineMatches", token: "90 distinct readers", nearMiss: "1.90 distinct readers", check: checkBaselineLine, validText: baselineLineText },
+    { label: "baselineLineMatches", token: "90 distinct readers", nearMiss: "v90 distinct readers", check: checkBaselineLine, validText: baselineLineText },
   ];
 });
