@@ -330,7 +330,7 @@ describe("eval-budget rendered controls and scenario rows", () => {
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "phone 390 and desktop select real answer-pick options, scope Pick outside ceiling, and verify full scenario rows",

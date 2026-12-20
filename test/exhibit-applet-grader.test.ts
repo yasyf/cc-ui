@@ -1720,7 +1720,7 @@ describe("eval-exhibit-links whole-applet grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "grades working exhibit applet, matched decoy, and isolated dark-name/tie-winner lookalikes at 390 touch and 1280 desktop",
@@ -2436,7 +2436,7 @@ describe("eval-exhibit-links planned scenarios S1 tie note", () => {
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "explains S1 Central dispatcher tie next to S1 before S2 at 390 and 1280 and rejects after-table or missing notes",
@@ -3178,7 +3178,7 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "grades reference and rejects four single-fault choice and layout variants independently at 390 touch and 1280 desktop",

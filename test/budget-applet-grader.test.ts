@@ -924,7 +924,7 @@ describe("eval-budget whole-applet grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "grades working applet, matched decoy, and missing/duplicate ceiling scopes at 390 touch and 1280 desktop",

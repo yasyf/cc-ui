@@ -96,7 +96,7 @@ async function runGardenProbe(browser: Browser, html: string) {
 
 describe("invented-garden-opening tie-break control calibration", () => {
   let browser: Browser;
-  beforeAll(async () => { browser = await getBrowser(); }, 20_000);
+  beforeAll(async () => { browser = await getBrowser(); }, 45_000);
   test("same probe passes Seed library tie winner at 11 sign-ups and rejects wrong tied bundle", async () => {
     const decision = loadDecisionInput("invented-garden-opening").decision as unknown as GardenDecision;
     const working = await runGardenProbe(browser, buildGardenViewHtml(decision, false));
