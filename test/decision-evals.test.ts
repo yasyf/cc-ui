@@ -9156,9 +9156,9 @@ describe("invented-delivery-route deciding calculations", () => {
       for (let i = 0; i < opt.segments.length; i++) {
         const segId = opt.segments[i]!;
         const seg = bySeg.get(segId)!;
-        expect(seg.from).toBe(opt.nodes[i]);
-        expect(seg.to).toBe(opt.nodes[i + 1]);
-        expect(seg.minutes).toBe(opt.leg_minutes[i]);
+        expect(opt.nodes[i]).toBe(seg.from);
+        expect(opt.nodes[i + 1]).toBe(seg.to);
+        expect(opt.leg_minutes[i]).toBe(seg.minutes);
         sum += seg.minutes;
         usageCount.set(segId, (usageCount.get(segId) ?? 0) + 1);
       }
