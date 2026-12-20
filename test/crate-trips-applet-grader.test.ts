@@ -1390,11 +1390,14 @@ describe("crate-trips authored phrasing and non-wording checks", () => {
     expect(feasibilityTextMatches("Allowed, not within 3-trip limit", false)).toBe(false);
 
     const validLargeSvg = "16/trip · USD 30 per started trip 2 trips · $60 Feasible (<=3 trips) Loads: 16+5";
+    const comparisonLargeSvg =
+      "2 trips: 16+5 crates, $60 feasible vs feasible Medium 3 trips / $90 and disallowed Small 4 trips / $48";
     const legendLargeSvg =
       "3 allowed trip slots vs any disallowed overflow trips 2 trips · $60 Feasible (<=3 trips) Trip 1 load: 16 crates Trip 2 load: 5 crates";
     const legendSmallSvg =
       "3 allowed trip slots vs any disallowed overflow trips 4 trips · $48 Disallowed (>3 trips) Trip 1 load: 6 Trip 2 load: 6 Trip 3 load: 6 Trip 4 load: 3";
     expect(verifyPictureMetrics(validLargeSvg, picLarge21)).toBe(true);
+    expect(verifyPictureMetrics(comparisonLargeSvg, picLarge21)).toBe(true);
     expect(verifyPictureMetrics(legendLargeSvg, picLarge21)).toBe(true);
     expect(verifyPictureMetrics(legendSmallSvg, picSmall21)).toBe(true);
     expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) load: 16 crates", picLarge21)).toBe(true);
@@ -1405,6 +1408,7 @@ describe("crate-trips authored phrasing and non-wording checks", () => {
     expect(verifyPictureMetrics("1 trip · $30 Feasible (<=3 trips) Loads: 12", picLarge13)).toBe(false);
     expect(verifyPictureMetrics("1 trip · $30 Feasible (<=3 trips) Load: 12", picLarge13)).toBe(false);
     expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) Loads: 16", picLarge21)).toBe(false);
+    expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) Trip 1 load: 15 Trip 2 load: 5", picLarge21)).toBe(false);
     expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) Trip 1 load: 16 Trip 2 load: 4", picLarge21)).toBe(false);
     expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) load: 16 crates load: 16 crates", picLarge21)).toBe(false);
     expect(
@@ -1445,6 +1449,7 @@ describe("crate-trips authored phrasing and non-wording checks", () => {
 
     // SVG-only and short-caption consequences pass; contradictory own facts in either caption or SVG fail.
     expect(verifyPictureConsequence("", picLarge21, validLargeSvg)).toBe(true);
+    expect(verifyPictureConsequence("", picLarge21, comparisonLargeSvg)).toBe(true);
     expect(verifyPictureConsequence("", picLarge21, legendLargeSvg)).toBe(true);
     expect(verifyPictureConsequence("", picSmall21, legendSmallSvg)).toBe(true);
     expect(verifyPictureConsequence("Within 3-trip limit; $30 cheaper than Medium.", picLarge21, validLargeSvg)).toBe(true);

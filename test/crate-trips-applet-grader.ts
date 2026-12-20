@@ -195,6 +195,21 @@ const FEASIBLE_PATTERN =
   /\b(?:feasible|allowed|within\s+(?:the\s+)?3(?:[- ]trip(?:\s+(?:dock\s+)?limit)?|\s+trips))\b|(?:<=|≤)\s*3(?:[- ]trip(?:\s+(?:dock\s+)?limit)?|\s+trips)\b/i;
 const TIE_WORD_PATTERN = /\b(?:tie[sd]?(?!\s*[- ]?breaker)|joint\s+winners?)\b/i;
 const ANY_ANSWER_CONFIRMATION_PATTERN = /\bRecorded:\s*"[^"]+"/;
+const NEUTRAL_SLOT_LEGEND_PATTERN =
+  /\b(?:3\s+)?allowed\s+(?:trip\s+)?slots?\s+(?:vs\.?|versus)\s+(?:(?:(?:any|no|0)\s+)?(?:disallowed\s+)?overflow\s+(?:slots?|zone|trips)|(?:any|no|0)\s+(?:disallowed\s+)?overflow\s+trip)\b/gi;
+const LOAD_VALUE_END = String.raw`(?!\d|[.,]\d|\s*(?:\/|×|\*|x\b|trips\b|trip\b(?!\s+#?\d+\b)|crates?\s*\/))`;
+const INDEXED_LOAD_LABEL_PATTERN = new RegExp(
+  String.raw`(?:\b(?:trip|slot)\s+#?\d+(?:\s*[:\-–—·(]\s*|\s+))?\bloads?\s*[:=]\s*\d+(?:\s*\+\s*\d+)*${LOAD_VALUE_END}`,
+  "gi",
+);
+const PLURAL_LOADS_PATTERN = new RegExp(
+  String.raw`\bloads\s*[:=]\s*(\d+(?:\s*\+\s*\d+)*)${LOAD_VALUE_END}`,
+  "gi",
+);
+const SINGULAR_LOAD_PATTERN = new RegExp(
+  String.raw`(?:\b(?:trip|slot)\s+#?(\d+)(?:\s*[:\-–—·(]\s*|\s+))?\bload\s*[:=]\s*(\d+(?:\s*\+\s*\d+)*)${LOAD_VALUE_END}`,
+  "gi",
+);
 
 function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
@@ -204,6 +219,7 @@ function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
 
 function stripOptionComparisons(text: string): string {
   return text
+    .replace(NEUTRAL_SLOT_LEGEND_PATTERN, " ")
     .split(/(?<!\bvs\.)(?<=[.!?])\s+/i)
     .map((sentence) => {
       const withoutInline = sentence.replace(INLINE_TRUCK_COMPARISON_DELTA, " ");
@@ -241,6 +257,7 @@ function extractTotalCostsUsd(text: string): number[] {
 
 function extractActiveTripCounts(text: string): number[] {
   const cleaned = text
+    .replace(INDEXED_LOAD_LABEL_PATTERN, " ")
     .replace(/\b(?:max(?:imum)?|up\s+to)\s+\d+\s+crates?\s+in\s+3\s+trips?\b/gi, " ")
     .replace(
       /\b(?:max(?:imum)?|limit|within|exceed(?:s|ing)?|more\s+than|over|under|at\s+most|up\s+to|beyond|above)\s+(?:the\s+)?3\s+trips?\b/gi,
@@ -267,9 +284,7 @@ function explicitLoadSplitsMatch(text: string, expectedLoadSplit: string): boole
     const split = match[1]?.replace(/\s+/g, "");
     if (split !== undefined && split !== expectedLoadSplit) return false;
   }
-  for (const match of text.matchAll(
-    /\bloads\s*[:=]\s*(\d+(?:\s*\+\s*\d+)*)(?!\d|[.,]\d|\s*(?:\/|×|\*|x\b|trips?\b|crates?\s*\/))/gi,
-  )) {
+  for (const match of text.matchAll(PLURAL_LOADS_PATTERN)) {
     const split = match[1]?.replace(/\s+/g, "");
     if (split !== undefined && split !== expectedLoadSplit) return false;
   }
@@ -280,9 +295,7 @@ function explicitLoadSplitsMatch(text: string, expectedLoadSplit: string): boole
   }
   let sawPositiveLoad = false;
   let unindexedZeroCount = 0;
-  for (const match of text.matchAll(
-    /(?:\b(?:trip|slot)\s+#?(\d+)(?:\s*[:\-–—·(]\s*|\s+))?\bload\s*[:=]\s*(\d+(?:\s*\+\s*\d+)*)(?!\d|[.,]\d|\s*(?:\/|×|\*|x\b|trips?\b|crates?\s*\/))/gi,
-  )) {
+  for (const match of text.matchAll(SINGULAR_LOAD_PATTERN)) {
     const rawIndex = match[1];
     const split = match[2]?.replace(/\s+/g, "");
     if (split === undefined) continue;
@@ -340,11 +353,7 @@ interface OptionFactsCheck {
   loadSplitsOk: boolean;
 }
 
-function inspectOptionFacts(
-  text: string,
-  exp: CrateTruckExpectation,
-  stripComparisons: boolean,
-): OptionFactsCheck {
+function inspectOptionFacts(text: string, exp: CrateTruckExpectation): OptionFactsCheck {
   const normalized = normalizeSpace(text);
   if (!normalized) {
     return {
@@ -357,7 +366,7 @@ function inspectOptionFacts(
       loadSplitsOk: true,
     };
   }
-  const ownClause = stripComparisons ? stripOptionComparisons(normalized) : normalized;
+  const ownClause = stripOptionComparisons(normalized);
   const trips = extractActiveTripCounts(ownClause);
   const { hasFeasible, hasDisallowed } = classifyFeasibility(ownClause);
   const hasFeasibility = hasFeasible || hasDisallowed;
@@ -376,7 +385,7 @@ function inspectOptionFacts(
 }
 
 export function verifyPictureMetrics(visibleLabelText: string, exp: CrateTruckExpectation): boolean {
-  const facts = inspectOptionFacts(visibleLabelText, exp, false);
+  const facts = inspectOptionFacts(visibleLabelText, exp);
   return (
     facts.hasTrips &&
     facts.tripsOk &&
@@ -393,8 +402,8 @@ export function verifyPictureConsequence(
   exp: CrateTruckExpectation,
   svgVisibleLabelText = "",
 ): boolean {
-  const captionFacts = inspectOptionFacts(consequenceText, exp, true);
-  const svgFacts = inspectOptionFacts(svgVisibleLabelText, exp, false);
+  const captionFacts = inspectOptionFacts(consequenceText, exp);
+  const svgFacts = inspectOptionFacts(svgVisibleLabelText, exp);
   if (
     !captionFacts.tripsOk ||
     !captionFacts.feasibilityOk ||
