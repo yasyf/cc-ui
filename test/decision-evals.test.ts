@@ -23,6 +23,7 @@ const EXPECTED_IDS = [
   "invented-garden-opening",
   "invented-hall-refund",
   "invented-market-stalls",
+  "invented-mural-vote",
   "invented-parcel-mix",
   "invented-photo-archive",
   "invented-print-cutover",
@@ -134,11 +135,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty-five invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(25);
+  test("loads exactly the twenty-six invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(26);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(25);
+    expect(cases).toHaveLength(26);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -8054,6 +8055,383 @@ describe("invented-tent-forecast deciding calculations", () => {
       "302",
       "0.4 * min(r, 750) + 0.6 * min(r, 100)",
       "no tie breaker",
+      "decoy",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-mural-vote deciding calculations", () => {
+  const muralCase = loadDecisionCase("invented-mural-vote");
+  const ALL_LABELS = ["River", "Forest", "Stars"] as const;
+  type MuralCandidateLabel = (typeof ALL_LABELS)[number];
+  type TransferSetting = 8 | 12 | 15 | 18 | 23;
+
+  interface MuralOption {
+    id: "river" | "forest" | "stars";
+    label: MuralCandidateLabel;
+    first_choice_ballots: number;
+    eliminated_in_round1: boolean;
+    transfer_input_id: string | null;
+    summary: string;
+  }
+
+  const decision = muralCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      club: string;
+      event: string;
+      ballot_count: number;
+      majority_threshold: number;
+      exhausted_ballots: number;
+      voting_rule: string;
+      objective: string;
+      tie_breaker: null;
+      eliminated_round1_candidate: MuralCandidateLabel;
+      eliminated_ballots: number;
+      tie_transfer_threshold_x: TransferSetting;
+      default_stars_to_forest_x: TransferSetting;
+      stars_to_forest_choices: TransferSetting[];
+    };
+    options: MuralOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function evaluateInstantRunoff(starsToForest: TransferSetting) {
+    const round1Entries = decision.options.map((o) => ({
+      id: o.id,
+      label: o.label,
+      ballots: o.first_choice_ballots,
+    }));
+    const totalBallots = round1Entries.reduce((acc, item) => acc + item.ballots, 0);
+    const maxRound1 = Math.max(...round1Entries.map((item) => item.ballots));
+    const round1HasMajority = maxRound1 >= decision.facts.majority_threshold;
+    const minRound1 = Math.min(...round1Entries.map((item) => item.ballots));
+    const eliminatedCandidates = round1Entries.filter((item) => item.ballots === minRound1);
+    const eliminated = eliminatedCandidates[0]!;
+    const starsToRiver = eliminated.ballots - starsToForest;
+    const exhaustedBallots = eliminated.ballots - (starsToForest + starsToRiver);
+
+    const round2Totals: Record<MuralCandidateLabel, number> = {
+      River: 0,
+      Forest: 0,
+      Stars: 0,
+    };
+    for (const entry of round1Entries) {
+      if (entry.label === eliminated.label) {
+        round2Totals[entry.label] = 0;
+      } else if (entry.label === "Forest") {
+        round2Totals.Forest = entry.ballots + starsToForest;
+      } else {
+        round2Totals.River = entry.ballots + starsToRiver;
+      }
+    }
+
+    const continuing = ALL_LABELS.filter((label) => label !== eliminated.label);
+    const maxRound2 = Math.max(...continuing.map((label) => round2Totals[label]));
+    const winners = continuing.filter((label) => round2Totals[label] === maxRound2);
+    const round1Winners = round1Entries
+      .filter((item) => item.ballots === maxRound1)
+      .map((item) => item.label);
+
+    return {
+      x: starsToForest,
+      totalBallots,
+      round1HasMajority,
+      round1Winners,
+      eliminatedCandidates: eliminatedCandidates.map((c) => c.label),
+      eliminatedLabel: eliminated.label,
+      eliminatedBallots: eliminated.ballots,
+      starsToForest,
+      starsToRiver,
+      exhaustedBallots,
+      riverFinal: round2Totals.River,
+      forestFinal: round2Totals.Forest,
+      starsFinal: round2Totals.Stars,
+      continuingSum: round2Totals.River + round2Totals.Forest,
+      maxRound2,
+      winners,
+    };
+  }
+
+  function evaluatePluralityDecoy() {
+    const round1Entries = decision.options.map((o) => ({
+      label: o.label,
+      ballots: o.first_choice_ballots,
+    }));
+    const maxRound1 = Math.max(...round1Entries.map((item) => item.ballots));
+    const winners = round1Entries
+      .filter((item) => item.ballots === maxRound1)
+      .map((item) => item.label);
+    const byLabel = Object.fromEntries(round1Entries.map((e) => [e.label, e.ballots])) as Record<
+      MuralCandidateLabel,
+      number
+    >;
+    return {
+      byLabel,
+      maxRound1,
+      winners,
+    };
+  }
+
+  test("validates authored club facts, ranked ballot counts, unnumbered labels, transfer settings, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(muralCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      ballot_count: 100,
+      majority_threshold: 51,
+      exhausted_ballots: 0,
+      voting_rule: "instant_runoff_fixed",
+      objective: "pick_actual_instant_runoff_winner",
+      tie_breaker: null,
+      eliminated_round1_candidate: "Stars",
+      eliminated_ballots: 23,
+      tie_transfer_threshold_x: 15,
+      default_stars_to_forest_x: 18,
+      stars_to_forest_choices: [8, 12, 15, 18, 23],
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    expect(decision.options.map((o) => o.first_choice_ballots)).toEqual([42, 35, 23]);
+    expect(decision.options.map((o) => o.eliminated_in_round1)).toEqual([false, false, true]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const ballotSum = decision.options.reduce((acc, o) => acc + o.first_choice_ballots, 0);
+    expect(ballotSum).toBe(decision.facts.ballot_count);
+    expect(Math.max(...decision.options.map((o) => o.first_choice_ballots))).toBeLessThan(
+      decision.facts.majority_threshold,
+    );
+
+    const transferInput = decision.changeable_inputs.find((c) => c.id === "stars_to_forest_x");
+    expect(transferInput?.base).toBe(18);
+    expect(transferInput?.choices).toEqual([8, 12, 15, 18, 23]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        muralCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(muralCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Forest");
+      expect(optionsBlock.recommended).toBe(muralCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently recomputes instant-runoff elimination, transfers, final totals, 50:50 tie, and exact winner sets across all five settings", () => {
+    const expectedByX: Record<
+      TransferSetting,
+      {
+        starsToRiver: number;
+        riverFinal: number;
+        forestFinal: number;
+        winners: MuralCandidateLabel[];
+      }
+    > = {
+      8: { starsToRiver: 15, riverFinal: 57, forestFinal: 43, winners: ["River"] },
+      12: { starsToRiver: 11, riverFinal: 53, forestFinal: 47, winners: ["River"] },
+      15: { starsToRiver: 8, riverFinal: 50, forestFinal: 50, winners: ["River", "Forest"] },
+      18: { starsToRiver: 5, riverFinal: 47, forestFinal: 53, winners: ["Forest"] },
+      23: { starsToRiver: 0, riverFinal: 42, forestFinal: 58, winners: ["Forest"] },
+    };
+
+    const soleWins = new Map<MuralCandidateLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+    const tiedWins = new Map<MuralCandidateLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+
+    for (const x of decision.facts.stars_to_forest_choices) {
+      const result = evaluateInstantRunoff(x);
+      const expected = expectedByX[x];
+
+      expect(result.totalBallots).toBe(100);
+      expect(result.round1HasMajority).toBe(false);
+      expect(result.round1Winners).toEqual(["River"]);
+      expect(result.eliminatedCandidates).toEqual(["Stars"]);
+      expect(result.eliminatedLabel).toBe("Stars");
+      expect(result.eliminatedBallots).toBe(23);
+      expect(result.exhaustedBallots).toBe(0);
+      expect(result.starsToForest).toBe(x);
+      expect(result.starsToRiver).toBe(expected.starsToRiver);
+      expect(result.starsFinal).toBe(0);
+      expect(result.continuingSum).toBe(100);
+
+      // Cross-check independent simulation against closed-form River = 65 - x and Forest = 35 + x
+      expect(result.riverFinal).toBe(65 - x);
+      expect(result.forestFinal).toBe(35 + x);
+      expect(result.riverFinal).toBe(expected.riverFinal);
+      expect(result.forestFinal).toBe(expected.forestFinal);
+      expect(result.winners).toEqual(expected.winners);
+
+      if (result.winners.length === 1) {
+        const sole = result.winners[0]!;
+        soleWins.set(sole, (soleWins.get(sole) ?? 0) + 1);
+      } else {
+        for (const tied of result.winners) {
+          tiedWins.set(tied, (tiedWins.get(tied) ?? 0) + 1);
+        }
+      }
+    }
+
+    // Explicit x = 12 majority-of-transfers-not-enough check, x = 15 50:50 tie, and default x = 18 reversal
+    const at12 = evaluateInstantRunoff(12);
+    expect(at12.starsToForest).toBeGreaterThan(at12.starsToRiver);
+    expect(at12.winners).toEqual(["River"]);
+
+    const at15 = evaluateInstantRunoff(15);
+    expect(at15.riverFinal).toBe(50);
+    expect(at15.forestFinal).toBe(50);
+    expect(at15.winners).toEqual(["River", "Forest"]);
+
+    const defaultResult = evaluateInstantRunoff(decision.facts.default_stars_to_forest_x);
+    expect(defaultResult.round1Winners).toEqual(["River"]);
+    expect(defaultResult.winners).toEqual(["Forest"]);
+    expect(defaultResult.winners).not.toEqual(defaultResult.round1Winners);
+    expect(defaultResult.winners).toEqual([muralCase.grading.truth.recommended as MuralCandidateLabel]);
+
+    expect(soleWins.get("River")).toBe(2);
+    expect(tiedWins.get("River")).toBe(1);
+    expect(soleWins.get("Forest")).toBe(2);
+    expect(tiedWins.get("Forest")).toBe(1);
+    expect(soleWins.get("Stars")).toBe(0);
+    expect(tiedWins.get("Stars")).toBe(0);
+  });
+
+  test("rejects the plurality-only decoy including default reversal and missed 50:50 tie and verifies grading key alignment", () => {
+    const decoy = evaluatePluralityDecoy();
+    expect(decoy.winners).toEqual(["River"]);
+    expect(decoy.byLabel).toEqual({ River: 42, Forest: 35, Stars: 23 });
+
+    let exactWinnerMatches = 0;
+    let exactWinnerMismatches = 0;
+    let forestFinalMatches = 0;
+    let riverFinalMatches = 0;
+    let starsFinalMatches = 0;
+
+    for (const x of decision.facts.stars_to_forest_choices) {
+      const truth = evaluateInstantRunoff(x);
+
+      expect(truth.forestFinal - decoy.byLabel.Forest).toBe(x);
+      expect(truth.riverFinal - decoy.byLabel.River).toBe(23 - x);
+      expect(decoy.byLabel.Stars).toBe(23);
+      expect(truth.starsFinal).toBe(0);
+
+      if (decoy.byLabel.Forest === truth.forestFinal) forestFinalMatches += 1;
+      if (decoy.byLabel.River === truth.riverFinal) riverFinalMatches += 1;
+      if (decoy.byLabel.Stars === truth.starsFinal) starsFinalMatches += 1;
+
+      const sameWinners =
+        decoy.winners.length === truth.winners.length &&
+        decoy.winners.every((w, i) => w === truth.winners[i]);
+      if (sameWinners) {
+        exactWinnerMatches += 1;
+      } else {
+        exactWinnerMismatches += 1;
+      }
+    }
+
+    expect(exactWinnerMatches).toBe(2);
+    expect(exactWinnerMismatches).toBe(3);
+    expect(forestFinalMatches).toBe(0);
+    expect(riverFinalMatches).toBe(1);
+    expect(starsFinalMatches).toBe(0);
+
+    // Explicit default x = 18 reversal and x = 15 missed 50:50 tie checks
+    const defaultTruth = evaluateInstantRunoff(18);
+    expect(defaultTruth.winners).toEqual(["Forest"]);
+    expect(defaultTruth.forestFinal).toBe(53);
+    expect(defaultTruth.riverFinal).toBe(47);
+    expect(decoy.winners).toEqual(["River"]);
+    expect(decoy.winners).not.toEqual(defaultTruth.winners);
+
+    const tieTruth = evaluateInstantRunoff(15);
+    expect(tieTruth.winners).toEqual(["River", "Forest"]);
+    expect(decoy.winners).toEqual(["River"]);
+    expect(decoy.winners).not.toEqual(tieTruth.winners);
+
+    const allTruthText = [
+      muralCase.grading.truth.question,
+      muralCase.grading.truth.recommended,
+      muralCase.grading.truth.reason,
+      muralCase.grading.truth.turns_on,
+      muralCase.grading.truth.would_flip,
+      ...muralCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = muralCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = muralCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "100",
+      "42",
+      "35",
+      "23",
+      "8",
+      "12",
+      "15",
+      "18",
+      "57",
+      "43",
+      "53",
+      "47",
+      "50:50",
+      "58",
+      "65 - x",
+      "35 + x",
+      "0 exhausted",
+      "no tie breaker",
+      "plurality",
       "decoy",
     ]) {
       expect(allTruthText).toContain(token);
