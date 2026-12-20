@@ -113,9 +113,9 @@ function gcd(a: number, b: number): number {
   return x;
 }
 
-function formatRate2(cycleMin: number): string {
-  const hundredths = Math.floor((6000 * 2 + cycleMin) / (2 * cycleMin));
-  return `${Math.floor(hundredths / 100)}.${String(hundredths % 100).padStart(2, "0")}`;
+function formatRate1(cycleMin: number): string {
+  const tenths = Math.floor((600 * 2 + cycleMin) / (2 * cycleMin));
+  return `${Math.floor(tenths / 10)}.${tenths % 10}`;
 }
 
 function formatReducedRatio(cycleMin: number): string {
@@ -203,8 +203,8 @@ function buildAssemblyThroughputAppletHtml(decision: AssemblyAuthorDecision, var
     const rangeText = band.start === band.end ? `${band.start}` : `${band.start}–${band.end}`;
     const rateText =
       band.minCycleMin === band.maxCycleMin
-        ? `${formatRate2(band.minCycleMin)} kits/hr`
-        : `${formatRate2(band.minCycleMin)}–${formatRate2(band.maxCycleMin)} kits/hr`;
+        ? `${formatRate1(band.minCycleMin)} kits/hr`
+        : `${formatRate1(band.minCycleMin)}–${formatRate1(band.maxCycleMin)} kits/hr`;
     if (band.winnerLabels.length === 1) {
       return `${shortLabel(band.winnerLabels[0] ?? "")} wins ${rangeText} (${rateText})`;
     }
@@ -300,8 +300,8 @@ function buildAssemblyThroughputAppletHtml(decision: AssemblyAuthorDecision, var
   <header class="lead">
     <h1>${escapeHtml(decision.card.title)}</h1>
     <blockquote>"${escapeHtml(decision.what_it_is_for.quote)}" — ${escapeHtml(decision.what_it_is_for.who_and_when)}</blockquote>
-    <p><strong>Why bottleneck cycle time beats first-kit latency:</strong> Separate workers run Station 1 and Station 2 concurrently with unlimited buffers and demand and no downtime, so steady-state throughput after warmup is exact 60/max(Station 1, Station 2) kits/hr before rounding: at default x = ${baseX} min, balanced Line B finishes a kit every ${recBase.cycleMin} min for ${formatRate2(recBase.cycleMin)} kits/hr, beating Line C at ${lineCBase.cycleMin} min / ${formatReducedRatio(lineCBase.cycleMin)} ≈ ${formatRate2(lineCBase.cycleMin)} kits/hr and Line A at ${lineABase.cycleMin} min / ${formatRate2(lineABase.cycleMin)} kits/hr, whereas minimizing first-kit time Station 1 + Station 2 ranks A ${lineABase.firstKitMin} min &gt; C ${lineCBase.firstKitMin} min &gt; B ${lineBBase.firstKitMin} min and reverses the default winner to strictly-last Line A.</p>
-    <p><strong>Baseline recommendation (at x = ${baseX} min):</strong> ${escapeHtml(optionsBlock.recommended)} is recommended at ${recBase.cycleMin} min bottleneck / ${formatRate2(recBase.cycleMin)} kits/hr${secondAtBase && thirdAtBase ? ` ahead of ${escapeHtml(secondAtBase.line.label)} at ${secondAtBase.cycleMin} min / ${formatReducedRatio(secondAtBase.cycleMin)} ≈ ${formatRate2(secondAtBase.cycleMin)} kits/hr and ${escapeHtml(thirdAtBase.line.label)} at ${thirdAtBase.cycleMin} min / ${formatRate2(thirdAtBase.cycleMin)} kits/hr` : ""}.</p>
+    <p><strong>Why bottleneck cycle time beats first-kit latency:</strong> Separate workers run Station 1 and Station 2 concurrently with unlimited buffers and demand and no downtime, so steady-state throughput after warmup is exact 60/max(Station 1, Station 2) kits/hr before rounding: at default x = ${baseX} min, balanced Line B finishes a kit every ${recBase.cycleMin} min for ${formatRate1(recBase.cycleMin)} kits/hr, beating Line C at ${lineCBase.cycleMin} min / ${formatReducedRatio(lineCBase.cycleMin)} ≈ ${formatRate1(lineCBase.cycleMin)} kits/hr and Line A at ${lineABase.cycleMin} min / ${formatRate1(lineABase.cycleMin)} kits/hr, whereas minimizing first-kit time Station 1 + Station 2 ranks A ${lineABase.firstKitMin} min &gt; C ${lineCBase.firstKitMin} min &gt; B ${lineBBase.firstKitMin} min and reverses the default winner to strictly-last Line A.</p>
+    <p><strong>Baseline recommendation (at x = ${baseX} min):</strong> ${escapeHtml(optionsBlock.recommended)} is recommended at ${recBase.cycleMin} min bottleneck / ${formatRate1(recBase.cycleMin)} kits/hr${secondAtBase && thirdAtBase ? ` ahead of ${escapeHtml(secondAtBase.line.label)} at ${secondAtBase.cycleMin} min / ${formatReducedRatio(secondAtBase.cycleMin)} ≈ ${formatRate1(secondAtBase.cycleMin)} kits/hr and ${escapeHtml(thirdAtBase.line.label)} at ${thirdAtBase.cycleMin} min / ${formatRate1(thirdAtBase.cycleMin)} kits/hr` : ""}.</p>
     <p><strong>Three winner bands (x = ${minX}–${maxX} min, no tie breaker):</strong> ${escapeHtml(bandClauses.join("; "))}.</p>
   </header>
 
@@ -615,7 +615,7 @@ function renderThroughput() {
     " — " +
     cfg.recommendedBaseCycleMin +
     " min bottleneck, " +
-    formatRate2(cfg.recommendedBaseCycleMin) +
+    formatRate1(cfg.recommendedBaseCycleMin) +
     " kits/hr (vs " +
     cfg.secondBaseLabel +
     " " +
@@ -847,16 +847,16 @@ function buildAssemblyThroughputGradingSpec(gradingKey: DecisionGradingKey): Ass
       purpose:
         /maximize\s+finished\s+craft\s+kits\s+per\s+hour[\s\S]*bottleneck\s+station[\s\S]*fastest\s+single\s+kit[\s\S]*slowest\s+line[\s\S]*workshop\s+coordinator/i,
       stakes: [
-        /bottleneck\s+cycle[\s\S]*?(?<![\d.,])60\/max\s*\(\s*Station\s+1\s*,\s*Station\s+2\s*\)[\s\S]*?x\s*=\s*(?<![\d.,])7(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])6(?!\d|[.,]\d)\s*min[\s\S]*?(?<![\d.,])10(?:\.00)?(?!\d|[.,]\d)\s*kits\/hr/i,
+        /bottleneck\s+cycle[\s\S]*?(?<![\d.,])60\/max\s*\(\s*Station\s+1\s*,\s*Station\s+2\s*\)[\s\S]*?x\s*=\s*(?<![\d.,])7(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])6(?!\d|[.,]\d)\s*min[\s\S]*?(?<![\d.,])10(?:\.00?)?(?!\d|[.,]\d)\s*kits\/hr/i,
         /first-kit\s+time[\s\S]*?(?<![\d.,])10(?!\d|[.,]\d)\s*min[\s\S]*?(?<![\d.,])11(?!\d|[.,]\d)\s*min[\s\S]*?(?<![\d.,])12(?!\d|[.,]\d)\s*min[\s\S]*?revers[\s\S]*?Line\s+A/i,
-        /Line\s+B\s*\(Balanced\s+Stations\)[\s\S]*?(?<![\d.,])10(?:\.00)?(?!\d|[.,]\d)\s*kits\/hr[\s\S]*?Line\s+C(?:\s*\(Adjustable\s+Pack\))?[\s\S]*?(?<![\d.,])60\/7(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])8\.57(?!\d|[.,]\d)\s*kits\/hr[\s\S]*?Line\s+A(?:\s*\(Fast\s+Prep,\s*Slow\s+Pack\))?[\s\S]*?(?<![\d.,])7\.50(?!\d|[.,]\d)\s*kits\/hr/i,
+        /Line\s+B\s*\(Balanced\s+Stations\)[\s\S]*?(?<![\d.,])10(?:\.00?)?(?!\d|[.,]\d)\s*kits\/hr[\s\S]*?Line\s+C(?:\s*\(Adjustable\s+Pack\))?[\s\S]*?(?<![\d.,])60\/7(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])8\.(?:57|6)(?!\d|[.,]\d)\s*kits\/hr[\s\S]*?Line\s+A(?:\s*\(Fast\s+Prep,\s*Slow\s+Pack\))?[\s\S]*?(?<![\d.,])7\.50?(?!\d|[.,]\d)\s*kits\/hr/i,
       ],
       baselineDistinction:
-        /(?:fixed\s+|original\s+|unchanged\s+)*baseline\s+(?:recommendation|pick)[\s\S]*?(?:x\s*=\s*(?<![\d.,])7(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])10(?:\.00)?(?!\d|[.,]\d)\s*kits\/hr|(?<![\d.,])10(?:\.00)?(?!\d|[.,]\d)\s*kits\/hr[\s\S]*?x\s*=\s*(?<![\d.,])7(?!\d|[.,]\d))/i,
+        /(?:fixed\s+|original\s+|unchanged\s+)*baseline\s+(?:recommendation|pick)[\s\S]*?(?:x\s*=\s*(?<![\d.,])7(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])10(?:\.00?)?(?!\d|[.,]\d)\s*kits\/hr|(?<![\d.,])10(?:\.00?)?(?!\d|[.,]\d)\s*kits\/hr[\s\S]*?x\s*=\s*(?<![\d.,])7(?!\d|[.,]\d))/i,
       bands: [
         /(?:three|3)\s+winner\s+bands[\s\S]*x\s*=\s*(?<![\d.,])4(?!\d|[.,]\d)(?:\s*(?:[–-]|to)\s*)(?<![\d.,])12(?!\d|[.,]\d)/i,
         /Line\s+C(?:\s*\(Adjustable\s+Pack\))?(?:\s+(?:wins|alone(?:\s+for)?|leads))?\s*(?:x\s*=\s*)?(?<![\d.,])4(?!\d|[.,]\d)(?:\s*(?:[–-]|to)\s*)(?<![\d.,])5(?!\d|[.,]\d)/i,
-        /(?:joint\s+winners\s+)?Line\s+B(?:\s*\(Balanced\s+Stations\))?\s*(?:&|and)\s*Line\s+C(?:\s*\(Adjustable\s+Pack\))?[^;\n]{0,30}?(?:at|x\s*=)\s*(?<![\d.,])6(?!\d|[.,]\d)[^;\n]{0,40}?(?<![\d.,])10(?:\.00)?(?!\d|[.,]\d)\s*kits\/hr/i,
+        /(?:joint\s+winners\s+)?Line\s+B(?:\s*\(Balanced\s+Stations\))?\s*(?:&|and)\s*Line\s+C(?:\s*\(Adjustable\s+Pack\))?[^;\n]{0,30}?(?:at|x\s*=)\s*(?<![\d.,])6(?!\d|[.,]\d)[^;\n]{0,40}?(?<![\d.,])10(?:\.00?)?(?!\d|[.,]\d)\s*kits\/hr/i,
         /Line\s+B(?:\s*\(Balanced\s+Stations\))?(?:\s+(?:wins|alone(?:\s+for)?|leads))?\s*(?:x\s*=\s*)?(?<![\d.,])7(?!\d|[.,]\d)(?:\s*(?:[–-]|to)\s*)(?<![\d.,])12(?!\d|[.,]\d)/i,
         /\bno\s+tie\s+breaker\b/i,
       ],
@@ -1493,6 +1493,50 @@ describe("assembly-throughput authored phrasing and non-wording checks", () => {
         x6Step.expectedWinnerCycleMin,
       ),
     ).toBe(true);
+  });
+
+  test("accepts consistent one-decimal lead rates and rejects wrong rounding, whole-number nonintegers, and partial matches", () => {
+    const oneDecimalStakes =
+      "Why bottleneck cycle time beats first-kit latency: steady-state throughput is 60/max(Station 1, Station 2) kits/hr: at default x = 7 min, balanced Line B finishes a kit every 6 min for 10.0 kits/hr, beating Line C at 7 min / 60/7 ≈ 8.6 kits/hr and Line A at 8 min / 7.5 kits/hr, whereas minimizing first-kit time ranks A 10 min > C 11 min > B 12 min and reverses the default winner to Line A.";
+    const oneDecimalBaseline =
+      "Baseline recommendation (at x = 7 min): Line B (Balanced Stations) is recommended at 6 min bottleneck / 10.0 kits/hr ahead of Line C (Adjustable Pack) at 7 min / 60/7 ≈ 8.6 kits/hr and Line A (Fast Prep, Slow Pack) at 8 min / 7.5 kits/hr.";
+    const oneDecimalReversedBaseline =
+      "Original baseline pick: Line B (Balanced Stations) at 6 min bottleneck, 10.0 kits/hr for x = 7.";
+    const oneDecimalBands =
+      "Three winner bands (x = 4–12 min, no tie breaker): Line C wins 4–5 (15.0–12.0 kits/hr); Line B & Line C tie at 6 (10.0 kits/hr); Line B wins 7–12 (10.0 kits/hr).";
+
+    const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+    const s2 = patternAt(grading.leadChecks.stakes, 2, "stakes");
+    const b2 = patternAt(grading.leadChecks.bands, 2, "bands");
+
+    expect(s0.test(oneDecimalStakes)).toBe(true);
+    expect(s0.test(oneDecimalStakes.replace("10.0 kits/hr", "10 kits/hr"))).toBe(true);
+    expect(s2.test(oneDecimalBaseline)).toBe(true);
+    expect(grading.leadChecks.baselineDistinction.test(oneDecimalBaseline)).toBe(true);
+    expect(grading.leadChecks.baselineDistinction.test(oneDecimalReversedBaseline)).toBe(true);
+    for (const pat of grading.leadChecks.bands) {
+      expect(pat.test(oneDecimalBands)).toBe(true);
+    }
+
+    for (const bad10 of ["10.1", "10.01", "9.9", "110.0", "10.000"]) {
+      expect(s0.test(oneDecimalStakes.replace("10.0 kits/hr", `${bad10} kits/hr`))).toBe(false);
+      expect(s2.test(oneDecimalBaseline.replace("10.0 kits/hr", `${bad10} kits/hr`))).toBe(false);
+      expect(
+        grading.leadChecks.baselineDistinction.test(oneDecimalBaseline.replace("10.0 kits/hr", `${bad10} kits/hr`)),
+      ).toBe(false);
+      expect(
+        grading.leadChecks.baselineDistinction.test(
+          oneDecimalReversedBaseline.replace("10.0 kits/hr", `${bad10} kits/hr`),
+        ),
+      ).toBe(false);
+      expect(b2.test(oneDecimalBands.replace("at 6 (10.0 kits/hr)", `at 6 (${bad10} kits/hr)`))).toBe(false);
+    }
+    for (const bad60Over7 of ["8.5", "8.7", "8.60", "8.571", "9", "8", "18.6"]) {
+      expect(s2.test(oneDecimalBaseline.replace("8.6 kits/hr", `${bad60Over7} kits/hr`))).toBe(false);
+    }
+    for (const bad75 of ["7.4", "7.6", "7.51", "7.500", "8", "7", "17.5"]) {
+      expect(s2.test(oneDecimalBaseline.replace("7.5 kits/hr", `${bad75} kits/hr`))).toBe(false);
+    }
   });
 
   test("rejects non-wording winner, picture, and consequence errors with identical wording", () => {
