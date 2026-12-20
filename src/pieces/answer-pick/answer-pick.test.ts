@@ -377,8 +377,22 @@ describe("answer-pick gallery and browser regression", () => {
           "Scheduled maintenance window",
         );
 
-        // Explore a replacement while changing, then cancel with real Escape (no filter or ignored digits)
-        await page.click('[data-ap-action="change"]');
+        // Open Change via the advertised c shortcut, explore a replacement, then cancel with real Escape
+        expect(await page.isVisible('[data-ap-action="change"]')).toBe(true);
+        expect(await page.textContent('[data-ap-action="change"] kbd')).toBe("c");
+        expect(await page.locator("[data-ap-list], [data-ap-commit]").count()).toBe(0);
+        await page.keyboard.press("c");
+        expect(await page.isVisible("[data-ap-list]")).toBe(true);
+        expect(await page.isVisible("[data-ap-commit]")).toBe(true);
+        expect(await page.isVisible('[data-ap-action="cancel-change"]')).toBe(true);
+        expect(await page.locator('[data-ap-action="change"]').count()).toBe(0);
+        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("maintenance-window");
+        expect(await page.isDisabled("[data-ap-commit]")).toBe(true);
+        expect(
+          await page.evaluate(() => document.activeElement?.getAttribute("data-ap-choice-id")),
+        ).toBe("maintenance-window");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("1");
+        expect(await page.textContent("[data-telemetry-status]")).toBe("recorded");
         await page.click('[data-ap-action="clear-filter"]');
         await page.click('[data-ap-choice-id="defer-renewal"]');
         expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("defer-renewal");
