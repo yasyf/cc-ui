@@ -23,7 +23,7 @@ import {
   type WorkshopTableRowExpectation,
 } from "./workshop-mix-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy";
+type AppletVariant = "working" | "decoy" | "rounded-decoy";
 
 interface WorkshopAuthorOption {
   id: string;
@@ -216,6 +216,7 @@ function buildWorkshopMixAppletHtml(decision: WorkshopAuthorDecision, variant: A
 
   const cfgJson = JSON.stringify({
     rankByPooled: variant === "decoy",
+    rankByRounded: variant === "rounded-decoy",
     baseX,
     minX,
     maxX,
@@ -417,6 +418,14 @@ function rankFormats(evaluated) {
     const ordered = [...evaluated].sort((a, b) => compareRatios(b.pooledRate, a.pooledRate));
     const best = ordered[0];
     const winners = evaluated.filter((e) => compareRatios(e.pooledRate, best.pooledRate) === 0);
+    return { ordered, winners };
+  }
+  if (cfg.rankByRounded) {
+    const ordered = [...evaluated].sort(
+      (a, b) => wholeRoundedPct(b.expectedRate) - wholeRoundedPct(a.expectedRate),
+    );
+    const bestRounded = wholeRoundedPct(ordered[0].expectedRate);
+    const winners = evaluated.filter((e) => wholeRoundedPct(e.expectedRate) === bestRounded);
     return { ordered, winners };
   }
   const ordered = [...evaluated].sort((a, b) => compareRatios(b.expectedRate, a.expectedRate));
@@ -950,6 +959,24 @@ function buildExpectedDecoyReasons(grading: WorkshopMixGradingSpec): string[] {
   return expected;
 }
 
+function buildExpectedRoundedDecoyReasons(
+  grading: WorkshopMixGradingSpec,
+  affectedMixes: ReadonlySet<number>,
+): string[] {
+  const expected: string[] = [];
+  for (const step of grading.scenarioSteps) {
+    if (!affectedMixes.has(step.beginnerSharePct)) continue;
+    expected.push(`scenario-winner-mismatch:${step.key}`);
+    if (step.checkDynamicPictures) {
+      expected.push(
+        `scenario-picture-mismatch:${step.key}:Format A (Guided Lab)`,
+        `scenario-picture-mismatch:${step.key}:Format C (Case Clinic)`,
+      );
+    }
+  }
+  return expected;
+}
+
 function formatReasonSummary(reasons: readonly string[]): string {
   if (reasons.length === 0) return "none";
   if (reasons.length <= 8) return reasons.join(", ");
@@ -976,7 +1003,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
   }, 45_000);
 
   test(
-    "passes working workshop-mix applet and rejects matched pooled-rate decoy for exact ranking errors at 390 touch and 1280 desktop",
+    "passes working workshop-mix applet and rejects matched pooled-rate and rounded-ranking decoys for exact ranking errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-workshop-mix")
         .decision as unknown as WorkshopAuthorDecision;
@@ -985,6 +1012,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildWorkshopMixAppletHtml(authorDecision, "working"),
         decoy: buildWorkshopMixAppletHtml(authorDecision, "decoy"),
+        "rounded-decoy": buildWorkshopMixAppletHtml(authorDecision, "rounded-decoy"),
       };
 
       const server = Bun.serve({
@@ -1005,15 +1033,21 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
       const all101Mixes = Array.from({ length: 101 }, (_, i) => i);
       const nonTieMixes = all101Mixes.filter((x) => x !== 50);
       const expectedDecoyReasons = buildExpectedDecoyReasons(grading);
+      const expectedRoundedFalseTieMixes: readonly number[] = [42, 43, 44, 45, 48, 49, 51, 52, 56, 57, 58];
+      const expectedRoundedDecoyReasons = buildExpectedRoundedDecoyReasons(
+        grading,
+        new Set(expectedRoundedFalseTieMixes),
+      );
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "rounded-decoy"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
+          `${base}/rounded-decoy`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -1032,18 +1066,25 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
         });
 
         for (const { viewport, results } of runsByViewport) {
+          const working = results.find((entry) => entry.item === "working")?.report;
+          const decoy = results.find((entry) => entry.item === "decoy")?.report;
+          const roundedDecoy = results.find((entry) => entry.item === "rounded-decoy")?.report;
+          const roundedFalseTieMixes = roundedDecoy
+            ? [...roundedDecoy.scenarios.strictWrongMixes].sort((a, b) => a - b)
+            : [];
+
           console.log(
             [
               `[workshop-mix-applet-grader] ${viewport.label}`,
               ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              `  rounded-decoy falseTies=[${roundedFalseTieMixes.join(",")}]`,
             ].join("\n"),
           );
 
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const decoy = results.find((entry) => entry.item === "decoy")?.report;
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
-          if (!working || !decoy) continue;
+          expect(roundedDecoy).toBeDefined();
+          if (!working || !decoy || !roundedDecoy) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1096,6 +1137,45 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           expect(decoy.choices.activeRecommendationAfterUndoOk).toBe(false);
           expect(decoy.choices.passed).toBe(false);
           expect(decoy.reasons).toEqual(expectedDecoyReasons);
+
+          const roundedStep49 = roundedDecoy.scenarios.steps.find((step) => step.beginnerSharePct === 49);
+          const roundedStep50 = roundedDecoy.scenarios.steps.find((step) => step.beginnerSharePct === 50);
+          const roundedStep51 = roundedDecoy.scenarios.steps.find((step) => step.beginnerSharePct === 51);
+          expect(roundedDecoy.passed).toBe(false);
+          expect(roundedDecoy.hasHorizontalOverflow).toBe(false);
+          expect(roundedDecoy.lead.passed).toBe(true);
+          expect(roundedDecoy.pictures.geometryOk).toBe(true);
+          expect(roundedDecoy.pictures.distinctPictureCount).toBe(3);
+          expect(roundedDecoy.pictures.metricsOk).toBe(true);
+          expect(roundedDecoy.pictures.passed).toBe(true);
+          expect(roundedDecoy.scenarios.sweptMixCount).toBe(101);
+          expect(roundedDecoy.scenarios.fixedBaselinePreservedOk).toBe(true);
+          expect(roundedDecoy.scenarios.baselineActiveWalkOk).toBe(false);
+          expect(roundedDecoy.scenarios.endpointsOk).toBe(true);
+          expect(roundedDecoy.scenarios.falseRoundedTie49Ok).toBe(false);
+          expect(roundedDecoy.scenarios.trueTie50Ok).toBe(true);
+          expect(roundedDecoy.scenarios.falseRoundedTie51Ok).toBe(false);
+          expect(roundedDecoy.scenarios.bandSwitchesOk).toBe(false);
+          expect(roundedDecoy.scenarios.dynamicPicturesOk).toBe(false);
+          expect(roundedStep49?.winnerOk).toBe(false);
+          expect(roundedStep49?.dynamicPicturesOk).toBe(false);
+          expect(roundedStep49?.tableOk).toBe(true);
+          expect(roundedStep50?.ok).toBe(true);
+          expect(roundedStep50?.tieOk).toBe(true);
+          expect(roundedStep50?.dynamicPicturesOk).toBe(true);
+          expect(roundedStep51?.winnerOk).toBe(false);
+          expect(roundedStep51?.dynamicPicturesOk).toBe(false);
+          expect(roundedStep51?.tableOk).toBe(true);
+          expect(roundedFalseTieMixes).toEqual([...expectedRoundedFalseTieMixes]);
+          expect(roundedDecoy.scenarios.wrongTieMixes).toEqual([]);
+          expect(roundedDecoy.scenarios.strictlyLastRecommendedMixes).toEqual([]);
+          expect(roundedDecoy.inspect.passed).toBe(true);
+          expect(roundedDecoy.digits.passed).toBe(true);
+          expect(roundedDecoy.choices.steps).toHaveLength(1);
+          expect(roundedDecoy.choices.passed).toBe(true);
+          expect(roundedDecoy.choices.mixPreservedAfterUndoOk).toBe(true);
+          expect(roundedDecoy.choices.activeRecommendationAfterUndoOk).toBe(true);
+          expect(roundedDecoy.reasons).toEqual(expectedRoundedDecoyReasons);
         }
       } finally {
         server.stop(true);
