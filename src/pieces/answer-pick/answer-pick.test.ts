@@ -377,9 +377,31 @@ describe("answer-pick gallery and browser regression", () => {
           "Scheduled maintenance window",
         );
 
-        // Change and deliberately choose option 11 via pointer exploration + deliberate Pick tap
+        // Explore a replacement while changing, then cancel with real Escape (no filter or ignored digits)
         await page.click('[data-ap-action="change"]');
         await page.click('[data-ap-action="clear-filter"]');
+        await page.click('[data-ap-choice-id="defer-renewal"]');
+        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("defer-renewal");
+        expect(await page.inputValue("[data-ap-filter]")).toBe("");
+        expect(await page.textContent("[data-telemetry-digits]")).toBe("0");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("1");
+        await page.keyboard.press("Escape");
+        expect(await page.locator("[data-ap-list], [data-ap-commit]").count()).toBe(0);
+        expect(await page.isVisible('[data-ap-action="change"]')).toBe(true);
+        expect(await page.isVisible('[data-ap-state="recorded"]')).toBe(true);
+        expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("maintenance-window");
+        expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-label")).toBe(
+          "Scheduled maintenance window",
+        );
+        expect(await page.textContent('[data-ap-state="recorded"] .cc-ap-status-head')).toContain(
+          "Scheduled maintenance window",
+        );
+        expect(await page.textContent("[data-telemetry-count]")).toBe("1");
+        expect(await page.textContent("[data-telemetry-status]")).toBe("recorded");
+
+        // Change and deliberately choose option 11 via pointer exploration + deliberate Pick tap
+        await page.click('[data-ap-action="change"]');
+        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("maintenance-window");
         await page.click('[data-ap-choice-id="defer-renewal"]');
         expect(await page.textContent("[data-telemetry-count]")).toBe("1");
         await page.click("[data-ap-commit]");
