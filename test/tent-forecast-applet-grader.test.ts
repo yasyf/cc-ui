@@ -16,6 +16,8 @@ import {
   TENT_OPT_BOOK_NOW,
   TENT_OPT_WAIT,
   buildTentForecastGradingSpec,
+  explicitBranchExpectedCostValues,
+  explicitExpectedCostValues,
   gradeTentForecastApplet,
   matchesActiveWinners,
   matchesFixedBaseline,
@@ -39,7 +41,8 @@ type AppletVariant =
   | "certain-rush-payment"
   | "missed-tie"
   | "missing-decoy-contrast"
-  | "wrong-recorded-pick";
+  | "wrong-recorded-pick"
+  | "swapped-branch-total-cost";
 
 interface ForecastBranchInput {
   id: ForecastBranchId;
@@ -339,11 +342,15 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
   }
 
   function renderOptionSvg(ev, rushRate) {
+    const swapBranchTotal =
+      variant === "swapped-branch-total-cost" && ev.opt.id === "wait-forecast" && rushRate === 800;
+    const rainShownUsd = swapBranchTotal ? ev.expectedCostUsd : ev.rain.costUsd;
+    const totalShownUsd = swapBranchTotal ? ev.rain.costUsd : ev.expectedCostUsd;
     const trackX = 18;
     const trackW = 304;
     const maxScale = 800;
     const barW = (cost) => Math.max(8, Math.round((Math.min(cost, maxScale) / maxScale) * trackW * 10) / 10);
-    const expBarW = Math.max(8, Math.round((Math.min(ev.expectedCostUsd, maxScale) / maxScale) * 320 * 10) / 10);
+    const expBarW = Math.max(8, Math.round((Math.min(totalShownUsd, maxScale) / maxScale) * 320 * 10) / 10);
     const rushMarkerX = Math.round((trackX + (rushRate / maxScale) * trackW) * 10) / 10;
 
     const rainStyle = styleForAction(ev.rain.action);
@@ -366,7 +373,7 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
             ? "Certain rush: pay $" + rushRate + " -> branch $" + ev.rain.costUsd
             : ev.rain.action === "book-rush"
               ? "Book rush ($" + rushRate + " < $" + rainBranch.no_tent_expected_loss_usd + ") -> branch $" + ev.rain.costUsd
-              : "Skip booking ($" + rushRate + " > $" + rainBranch.no_tent_expected_loss_usd + ") -> branch $" + ev.rain.costUsd;
+              : "Skip: rain branch expected cost USD " + rainShownUsd;
 
     const dryDetail =
       ev.opt.id === "book-now"
@@ -384,7 +391,9 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
           ? "0.4*$" + rainBranch.no_tent_expected_loss_usd + " + 0.6*$" + dryBranch.no_tent_expected_loss_usd + " = $" + ev.expectedCostUsd + " · " + facts.unconditional_rain_pct + "% rain (r = " + rushRate + ")"
           : variant === "certain-rush-payment"
             ? "Certain rush: E = $" + ev.expectedCostUsd + " on both branches"
-            : "0.4*$" + ev.rain.costUsd + " + 0.6*$" + ev.dry.costUsd + " = $" + ev.expectedCostUsd + " (decoy $" + rushRate + ")";
+            : ev.rain.action === "skip-booking"
+              ? "Total expected cost USD " + totalShownUsd + " (decoy $" + rushRate + ")"
+              : "0.4*$" + ev.rain.costUsd + " + 0.6*$" + ev.dry.costUsd + " = $" + ev.expectedCostUsd + " (decoy $" + rushRate + ")";
 
     const rushMarkers =
       ev.opt.id === "wait-forecast"
@@ -396,7 +405,7 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
       '<svg viewBox="0 0 340 192" role="img" aria-label="Forecast branch outcomes for ' + ev.opt.label + '">',
       '<rect x="1" y="1" width="338" height="190" rx="8" fill="#fbfcfb" stroke="#e2e7e2" />',
       '<text x="10" y="18" font-size="11" font-weight="600" font-family="sans-serif" fill="#1b221e">' +
-        ev.opt.label + " · E = $" + ev.expectedCostUsd + "</text>",
+        ev.opt.label + " · E = $" + totalShownUsd + "</text>",
       '<text x="330" y="18" text-anchor="end" font-size="10.5" font-weight="700" font-family="sans-serif" fill="' +
         rainStyle.stroke + '">' + headerRight + "</text>",
 
@@ -405,9 +414,9 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
       '<text x="18" y="43" font-size="10.5" font-family="sans-serif" fill="#1b221e">Rain ' +
         rainBranch.probability_pct + "% (" + rainBranch.actual_rain_pct + "% rain -> $" + rainBranch.no_tent_expected_loss_usd + " loss)</text>",
       '<text data-branch-cost-label="rain-forecast" x="322" y="43" text-anchor="end" font-size="10.5" font-weight="600" font-family="sans-serif" fill="' +
-        rainStyle.stroke + '">' + rainStyle.shortWord + " $" + ev.rain.costUsd + "</text>",
+        rainStyle.stroke + '">' + rainStyle.shortWord + " $" + rainShownUsd + "</text>",
       '<rect x="' + trackX + '" y="51" width="' + trackW + '" height="10" rx="3" fill="#ffffff" stroke="#dce2dc" stroke-width="1" />',
-      '<rect x="' + trackX + '" y="51" width="' + barW(ev.rain.costUsd) + '" height="10" rx="3" fill="' +
+      '<rect x="' + trackX + '" y="51" width="' + barW(rainShownUsd) + '" height="10" rx="3" fill="' +
         rainStyle.barFill + '" />',
       '<text x="18" y="77" font-size="10.5" font-family="sans-serif" fill="#2c3731">' + rainDetail + "</text>",
 
@@ -499,11 +508,16 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
       const consEl = document.querySelector('[data-option-consequence="' + ev.opt.id + '"]');
       if (!card || !statusEl || !svgEl || !consEl) continue;
 
+      const swapBranchTotal =
+        variant === "swapped-branch-total-cost" && ev.opt.id === "wait-forecast" && activeRushRate === 800;
+      const rainShownUsd = swapBranchTotal ? ev.expectedCostUsd : ev.rain.costUsd;
+      const totalShownUsd = swapBranchTotal ? ev.rain.costUsd : ev.expectedCostUsd;
+
       const isWinner = winnerIds.has(ev.opt.id);
       card.classList.toggle("is-winner", isWinner);
 
       statusEl.className = "badge " + (isWinner ? (isTie ? "tie" : "good") : "");
-      statusEl.textContent = isWinner ? (isTie ? "Joint winner · USD " + ev.expectedCostUsd : "Winner · USD " + ev.expectedCostUsd) : "USD " + ev.expectedCostUsd;
+      statusEl.textContent = isWinner ? (isTie ? "Joint winner · USD " + totalShownUsd : "Winner · USD " + totalShownUsd) : "USD " + totalShownUsd;
 
       svgEl.innerHTML = renderOptionSvg(ev, activeRushRate);
 
@@ -551,26 +565,41 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
           ". " +
           baseNote;
       } else {
-        const capNote =
-          ev.rain.action === "skip-booking" && ev.dry.action === "skip-booking"
-            ? " (skips both branches, capped at Never book; decoy USD " + activeRushRate + ")"
-            : " (decoy USD " + activeRushRate + ")";
-        consEl.textContent =
-          "At r = USD " +
-          activeRushRate +
-          ": rain " +
-          actionLabel(ev.rain.action) +
-          " (USD " +
-          ev.rain.costUsd +
-          "), dry " +
-          actionLabel(ev.dry.action) +
-          " (USD " +
-          ev.dry.costUsd +
-          ") -> expected cost USD " +
-          ev.expectedCostUsd +
-          capNote +
-          ". " +
-          baseNote;
+        const skipsBoth = ev.rain.action === "skip-booking" && ev.dry.action === "skip-booking";
+        const capNote = skipsBoth
+          ? " (skips both branches, capped at Never book; decoy USD " + activeRushRate + ")"
+          : " (decoy USD " + activeRushRate + ")";
+        consEl.textContent = skipsBoth
+          ? "At r = USD " +
+            activeRushRate +
+            ": rain " +
+            actionLabel(ev.rain.action) +
+            " (rain branch expected cost USD " +
+            rainShownUsd +
+            "), dry " +
+            actionLabel(ev.dry.action) +
+            " (USD " +
+            ev.dry.costUsd +
+            ") -> total expected cost USD " +
+            totalShownUsd +
+            capNote +
+            ". " +
+            baseNote
+          : "At r = USD " +
+            activeRushRate +
+            ": rain " +
+            actionLabel(ev.rain.action) +
+            " (USD " +
+            ev.rain.costUsd +
+            "), dry " +
+            actionLabel(ev.dry.action) +
+            " (USD " +
+            ev.dry.costUsd +
+            ") -> expected cost USD " +
+            ev.expectedCostUsd +
+            capNote +
+            ". " +
+            baseNote;
       }
     }
   }
@@ -701,7 +730,11 @@ function createReferenceTentForecastAdapter(): TentForecastPageAdapter {
           const card = document.querySelector(`[data-option-card="${id}"]`);
           const consequenceText = norm(document.querySelector(`[data-option-consequence="${id}"]`)?.textContent);
           const svg = card?.querySelector("svg") ?? null;
-          const expectedMatch = consequenceText.match(/expected\s+cost\s+(?:USD\s*|\$)(\d+)/i);
+          const expectedMatches = Array.from(
+            consequenceText.matchAll(/expected\s+cost\s+(?:USD\s*|\$)(\d+)/gi),
+          ).filter((m) => !/\bbranch(?:'s)?(?:\s*[-:]\s*|\s+)$/i.test(consequenceText.slice(0, m.index ?? 0)));
+          const firstExpected = expectedMatches.length === 1 ? expectedMatches[0]?.[1] : undefined;
+          const expectedCostUsd = firstExpected !== undefined ? Number(firstExpected) : null;
 
           let isWinner = false;
           if (card) {
@@ -728,7 +761,7 @@ function createReferenceTentForecastAdapter(): TentForecastPageAdapter {
 
           options[id] = {
             id,
-            expectedCostUsd: expectedMatch?.[1] !== undefined ? Number(expectedMatch[1]) : null,
+            expectedCostUsd,
             isWinner,
             branches,
             consequenceText,
@@ -785,7 +818,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
   }, 45_000);
 
   test(
-    "passes working tent-forecast applet built from decision.json and rejects certain-rush-payment, missed-tie, missing-decoy-contrast, and wrong-recorded-pick variants at 390 touch and 1280 desktop",
+    "passes working tent-forecast applet built from decision.json and rejects certain-rush-payment, missed-tie, missing-decoy-contrast, wrong-recorded-pick, and swapped-branch-total-cost variants at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-tent-forecast")
         .decision as unknown as TentAuthorDecision;
@@ -798,6 +831,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
         "missed-tie": buildTentForecastAppletHtml(authorDecision, "missed-tie"),
         "missing-decoy-contrast": buildTentForecastAppletHtml(authorDecision, "missing-decoy-contrast"),
         "wrong-recorded-pick": buildTentForecastAppletHtml(authorDecision, "wrong-recorded-pick"),
+        "swapped-branch-total-cost": buildTentForecastAppletHtml(authorDecision, "swapped-branch-total-cost"),
       };
 
       const server = Bun.serve({
@@ -838,6 +872,11 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
       const expectedMissedTieReasons = ["state:winner:r-600"];
       const expectedMissingContrastReasons = ["lead:missing-decoy-contrast"];
       const expectedWrongPickReasons = [`confirmation-mismatch:${TENT_OPT_BOOK_NOW}`];
+      const expectedSwappedBranchTotalReasons = [
+        "state:actions-costs:r-800",
+        "state:svg:r-800",
+        "state:consequences:r-800",
+      ];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
@@ -847,6 +886,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           "missed-tie",
           "missing-decoy-contrast",
           "wrong-recorded-pick",
+          "swapped-branch-total-cost",
         ];
         const allowedUrls = new Set([
           `${base}/index.js`,
@@ -893,6 +933,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           const missedTie = results.find((entry) => entry.item === "missed-tie")?.report.report;
           const missingContrast = results.find((entry) => entry.item === "missing-decoy-contrast")?.report.report;
           const wrongPick = results.find((entry) => entry.item === "wrong-recorded-pick")?.report.report;
+          const swappedBranchTotal = results.find((entry) => entry.item === "swapped-branch-total-cost")?.report.report;
 
           expect(workingRun).toBeDefined();
           expect(working).toBeDefined();
@@ -900,7 +941,18 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(missedTie).toBeDefined();
           expect(missingContrast).toBeDefined();
           expect(wrongPick).toBeDefined();
-          if (!workingRun || !working || !certainRush || !missedTie || !missingContrast || !wrongPick) continue;
+          expect(swappedBranchTotal).toBeDefined();
+          if (
+            !workingRun ||
+            !working ||
+            !certainRush ||
+            !missedTie ||
+            !missingContrast ||
+            !wrongPick ||
+            !swappedBranchTotal
+          ) {
+            continue;
+          }
 
           // Unrelated live role="status" active readout stays present and visible.
           expect(workingRun.unrelatedStatusCount).toBe(1);
@@ -951,6 +1003,9 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(stepByKey.get("r-800")?.waitExpectedCostUsd).toBe(360);
           expect(stepByKey.get("r-800")?.waitRainAction).toBe("skip-booking");
           expect(stepByKey.get("r-800")?.waitDryAction).toBe("skip-booking");
+          expect(stepByKey.get("r-800")?.actionsCostsOk).toBe(true);
+          expect(stepByKey.get("r-800")?.svgOk).toBe(true);
+          expect(stepByKey.get("r-800")?.consequencesOk).toBe(true);
 
           expect(stepByKey.get("r-450-return")?.activeWinners).toEqual([TENT_OPT_WAIT]);
           expect(stepByKey.get("r-450-return")?.waitExpectedCostUsd).toBe(240);
@@ -1012,6 +1067,25 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(wrongPick.choices.step.confirmationMatched).toBe(false);
           expect(wrongPick.choices.step.ok).toBe(false);
           expect(wrongPick.reasons).toEqual(expectedWrongPickReasons);
+
+          // 6. Isolated known-bad: swapping rain branch expected cost (750) and total expected cost (360) at r = 800
+          expect(swappedBranchTotal.passed).toBe(false);
+          expect(swappedBranchTotal.hasHorizontalOverflow).toBe(false);
+          expect(swappedBranchTotal.lead.passed).toBe(true);
+          expect(swappedBranchTotal.pictures.passed).toBe(true);
+          expect(swappedBranchTotal.rates.passed).toBe(false);
+          expect(swappedBranchTotal.rates.tieAt600Ok).toBe(true);
+          expect(swappedBranchTotal.rates.skipBothAt800Ok).toBe(false);
+          expect(swappedBranchTotal.rates.reversibleOk).toBe(true);
+          expect(swappedBranchTotal.rates.steps.filter((s) => !s.ok).map((s) => s.key)).toEqual(["r-800"]);
+          const swapped800 = swappedBranchTotal.rates.steps.find((s) => s.key === "r-800");
+          expect(swapped800?.actionsCostsOk).toBe(false);
+          expect(swapped800?.svgOk).toBe(false);
+          expect(swapped800?.consequencesOk).toBe(false);
+          expect(swapped800?.winnerOk).toBe(true);
+          expect(swappedBranchTotal.digits.passed).toBe(true);
+          expect(swappedBranchTotal.choices.passed).toBe(true);
+          expect(swappedBranchTotal.reasons).toEqual(expectedSwappedBranchTotalReasons);
         }
       } finally {
         server.stop(true);
@@ -1059,6 +1133,41 @@ describe("invented-tent-forecast grader helper checks", () => {
         800,
       ),
     ).toBe(true);
+    const working800Explicit =
+      "At r = USD 800: rain skip booking (rain branch expected cost USD 750), dry skip booking (USD 100) -> total expected cost USD 360 (decoy USD 800).";
+    expect(explicitExpectedCostValues(working800Explicit)).toEqual([360]);
+    expect(explicitBranchExpectedCostValues(working800Explicit)).toEqual([
+      { branch: "rain-forecast", value: 750 },
+    ]);
+    expect(matchesOptionConsequence(working800Explicit, step800.options["wait-forecast"], 800)).toBe(true);
+    expect(
+      matchesOptionConsequence(
+        "At r = USD 800: rain skip booking (branch expected cost USD 750), dry skip booking (USD 100) -> total expected cost USD 360 (decoy USD 800).",
+        step800.options["wait-forecast"],
+        800,
+      ),
+    ).toBe(true);
+    expect(
+      matchesOptionConsequence(
+        "At r = USD 800: rain skip booking (rain branch expected cost USD 360), dry skip booking (USD 100) -> total expected cost USD 750 (decoy USD 800).",
+        step800.options["wait-forecast"],
+        800,
+      ),
+    ).toBe(false);
+    expect(
+      matchesOptionConsequence(
+        "At r = USD 800: rain skip booking (rain branch expected cost USD 360), dry skip booking (USD 100) -> total expected cost USD 360 (decoy USD 800).",
+        step800.options["wait-forecast"],
+        800,
+      ),
+    ).toBe(false);
+    expect(
+      matchesOptionConsequence(
+        "At r = USD 800: rain skip booking (expected cost USD 750), dry skip booking (USD 100) -> total expected cost USD 360 (decoy USD 800).",
+        step800.options["wait-forecast"],
+        800,
+      ),
+    ).toBe(false);
     expect(
       matchesOptionConsequence(
         "At r = USD 800: rain book rush (USD 800), dry skip booking (USD 100) -> expected cost USD 380.",
@@ -1112,6 +1221,20 @@ describe("invented-tent-forecast grader helper checks", () => {
     expect(
       matchesOptionSvgNumericLabels(
         "Wait for forecast · E = $360 SKIP BOTH Rain 40% (75% rain -> $750 loss) Skip $750 Dry 60% (10% rain -> $100 loss) Skip $100",
+        step800.options["wait-forecast"],
+        800,
+      ),
+    ).toBe(false);
+    expect(
+      matchesOptionSvgNumericLabels(
+        "Wait for forecast · E = $360 SKIP BOTH Rain 40% (75% rain -> $750 loss) Skip $750 Skip: rain branch expected cost USD 750 Dry 60% (10% rain -> $100 loss) Skip $100 Skip booking ($100 < $800) -> branch $100 Total expected cost USD 360 (decoy $800)",
+        step800.options["wait-forecast"],
+        800,
+      ),
+    ).toBe(true);
+    expect(
+      matchesOptionSvgNumericLabels(
+        "Wait for forecast · E = $750 SKIP BOTH Rain 40% (75% rain -> $750 loss) Skip $360 Skip: rain branch expected cost USD 360 Dry 60% (10% rain -> $100 loss) Skip $100 Skip booking ($100 < $800) -> branch $100 Total expected cost USD 750 (decoy $800)",
         step800.options["wait-forecast"],
         800,
       ),

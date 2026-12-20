@@ -244,24 +244,113 @@ function hasNumberToken(text: string, value: number): boolean {
   return new RegExp(`(?<![\\d.])${token}${NUMERIC_END}`).test(text);
 }
 
-export function explicitExpectedCostValues(text: string): number[] {
+const NON_OPTION_CONTEXT_BEFORE = /\b(?:decoy|wrong|instead\s+of|baseline)\b/i;
+const BRANCH_LABEL_BEFORE =
+  /(?:^|[^\w-])(?:(rain|dry)(?:[-\s]+forecast)?[-\s]+)?branch(?:'s)?(?:\s*[-:]\s*|\s+)$/i;
+
+export interface ExplicitBranchExpectedCost {
+  branch: ForecastBranchId | null;
+  value: number;
+}
+
+interface ParsedExpectedCosts {
+  totals: number[];
+  branches: ExplicitBranchExpectedCost[];
+}
+
+function toForecastBranchId(raw: string | undefined): ForecastBranchId | null {
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  if (lower === "rain") return "rain-forecast";
+  if (lower === "dry") return "dry-forecast";
+  return null;
+}
+
+function parseExplicitExpectedCosts(text: string): ParsedExpectedCosts {
   const normalized = normalizeSpace(text);
-  const values: number[] = [];
-  const patterns = [
-    /\bexpected\s+cost(?:\s*(?:[:=]|\bis\b))?\s*(?:USD\s*|\$)(\d+(?:\.\d+)?)(?!\d|[.,]\d)/gi,
-    /(?<![\d.,])(?:USD\s*|\$)(\d+(?:\.\d+)?)(?!\d|[.,]\d)\s+expected\s+cost\b/gi,
-    /\bE\s*=\s*(?:USD\s*|\$)(\d+(?:\.\d+)?)(?!\d|[.,]\d)/g,
-  ];
-  for (const pat of patterns) {
-    for (const match of normalized.matchAll(pat)) {
-      const idx = match.index ?? 0;
-      const before = normalized.slice(Math.max(0, idx - 36), idx);
-      if (/\b(?:decoy|wrong|instead\s+of|baseline)\b/i.test(before)) continue;
-      const num = Number(match[1]);
-      if (Number.isFinite(num)) values.push(num);
+  const totals: number[] = [];
+  const branches: ExplicitBranchExpectedCost[] = [];
+
+  const recordIfNotExcluded = (
+    effectiveStart: number,
+    numText: string | undefined,
+    branchMatch: RegExpMatchArray | null,
+  ) => {
+    const before = normalized.slice(Math.max(0, effectiveStart - 36), effectiveStart);
+    if (NON_OPTION_CONTEXT_BEFORE.test(before)) return;
+    const num = Number(numText);
+    if (!Number.isFinite(num)) return;
+    if (branchMatch) {
+      branches.push({ branch: toForecastBranchId(branchMatch[1]), value: num });
+    } else {
+      totals.push(num);
+    }
+  };
+
+  const labelFirst =
+    /\bexpected\s+cost(?:\s*(?:[:=]|\bis\b))?\s*(?:USD\s*|\$)(\d+(?:\.\d+)?)(?!\d|[.,]\d)/gi;
+  for (const match of normalized.matchAll(labelFirst)) {
+    const idx = match.index ?? 0;
+    const prefix = normalized.slice(0, idx);
+    const branchMatch = prefix.match(BRANCH_LABEL_BEFORE);
+    const effectiveStart = branchMatch ? idx - (branchMatch[0]?.length ?? 0) : idx;
+    recordIfNotExcluded(effectiveStart, match[1], branchMatch);
+  }
+
+  const valueFirst =
+    /(?<![\d.,])(?:USD\s*|\$)(\d+(?:\.\d+)?)(?!\d|[.,]\d)\s+(?:(total|overall|option)\s+)?expected\s+cost\b(?!\s*(?:[:=]|\bis\b)?\s*(?:USD\s*|\$)\d)/gi;
+  for (const match of normalized.matchAll(valueFirst)) {
+    const idx = match.index ?? 0;
+    const hasTotalModifier = match[2] !== undefined;
+    const prefix = normalized.slice(0, idx);
+    const branchMatch = hasTotalModifier ? null : prefix.match(BRANCH_LABEL_BEFORE);
+    const effectiveStart = branchMatch ? idx - (branchMatch[0]?.length ?? 0) : idx;
+    recordIfNotExcluded(effectiveStart, match[1], branchMatch);
+  }
+
+  const valueFirstBranch =
+    /(?<![\d.,])(?:USD\s*|\$)(\d+(?:\.\d+)?)(?!\d|[.,]\d)\s+(?:(rain|dry)(?:[-\s]+forecast)?[-\s]+)?branch\s+expected\s+cost\b(?!\s*(?:[:=]|\bis\b)?\s*(?:USD\s*|\$)\d)/gi;
+  for (const match of normalized.matchAll(valueFirstBranch)) {
+    const idx = match.index ?? 0;
+    const before = normalized.slice(Math.max(0, idx - 36), idx);
+    if (NON_OPTION_CONTEXT_BEFORE.test(before)) continue;
+    const num = Number(match[1]);
+    if (Number.isFinite(num)) {
+      branches.push({ branch: toForecastBranchId(match[2]), value: num });
     }
   }
-  return values;
+
+  const shorthand = /\bE\s*=\s*(?:USD\s*|\$)(\d+(?:\.\d+)?)(?!\d|[.,]\d)/g;
+  for (const match of normalized.matchAll(shorthand)) {
+    const idx = match.index ?? 0;
+    const prefix = normalized.slice(0, idx);
+    const branchMatch = prefix.match(BRANCH_LABEL_BEFORE);
+    const effectiveStart = branchMatch ? idx - (branchMatch[0]?.length ?? 0) : idx;
+    recordIfNotExcluded(effectiveStart, match[1], branchMatch);
+  }
+
+  return { totals, branches };
+}
+
+function matchesExplicitBranchCosts(
+  branches: readonly ExplicitBranchExpectedCost[],
+  expected: TentOptionStepExpectation,
+): boolean {
+  const rainCost = expected.branches["rain-forecast"].branchCostUsd;
+  const dryCost = expected.branches["dry-forecast"].branchCostUsd;
+  return branches.every(({ branch, value }) => {
+    if (branch === "rain-forecast") return value === rainCost;
+    if (branch === "dry-forecast") return value === dryCost;
+    return value === rainCost || value === dryCost;
+  });
+}
+
+export function explicitExpectedCostValues(text: string): number[] {
+  return parseExplicitExpectedCosts(text).totals;
+}
+
+export function explicitBranchExpectedCostValues(text: string): ExplicitBranchExpectedCost[] {
+  return parseExplicitExpectedCosts(text).branches;
 }
 
 export function matchesFixedBaseline(snap: TentForecastOutcomeSnapshot): boolean {
@@ -313,8 +402,9 @@ export function matchesOptionConsequence(
   if (!hasNumberToken(normalized, expected.branches["rain-forecast"].branchCostUsd)) return false;
   if (!hasNumberToken(normalized, expected.branches["dry-forecast"].branchCostUsd)) return false;
 
-  const explicit = explicitExpectedCostValues(normalized);
-  if (explicit.length === 0 || !explicit.every((val) => val === expected.expectedCostUsd)) return false;
+  const { totals, branches } = parseExplicitExpectedCosts(normalized);
+  if (totals.length === 0 || !totals.every((val) => val === expected.expectedCostUsd)) return false;
+  if (!matchesExplicitBranchCosts(branches, expected)) return false;
 
   if (expected.id === "wait-forecast" && rushRate === 800) {
     if (!/\bskip/i.test(normalized)) return false;
@@ -343,8 +433,12 @@ export function matchesOptionSvgNumericLabels(
   ) {
     return false;
   }
-  const explicit = explicitExpectedCostValues(normalized);
-  return explicit.length > 0 && explicit.every((val) => val === expected.expectedCostUsd);
+  const { totals, branches } = parseExplicitExpectedCosts(normalized);
+  return (
+    totals.length > 0 &&
+    totals.every((val) => val === expected.expectedCostUsd) &&
+    matchesExplicitBranchCosts(branches, expected)
+  );
 }
 
 function sameOptionOutcome(a: TentOptionOutcomeSnapshot, b: TentOptionOutcomeSnapshot): boolean {
