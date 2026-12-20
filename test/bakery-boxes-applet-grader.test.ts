@@ -20,7 +20,7 @@ import {
   type Ratio,
 } from "./bakery-boxes-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "exact-fill-decoy";
+type AppletVariant = "working" | "decoy" | "exact-fill-decoy" | "tie-row-decoy";
 
 interface BakeryAuthorOption {
   id: string;
@@ -201,6 +201,7 @@ function buildBakeryBoxesAppletHtml(decision: BakeryAuthorDecision, variant: App
   const cfgJson = JSON.stringify({
     rankByFractionalPrice: variant === "decoy",
     extraBoxOnExactFill: variant === "exact-fill-decoy",
+    markFirstTiedRowOnly: variant === "tie-row-decoy",
     baseN,
     minN,
     maxN,
@@ -616,10 +617,12 @@ function renderHeadcount() {
       " extra).";
   }
 
+  const tableWinnerLabels =
+    cfg.markFirstTiedRowOnly && winnerLabels.length > 1 ? winnerLabels.slice(0, 1) : winnerLabels;
   boxTbody.replaceChildren();
   for (const ev of evaluated) {
     const tr = document.createElement("tr");
-    if (winnerLabels.includes(ev.opt.label)) tr.className = "is-winner";
+    if (tableWinnerLabels.includes(ev.opt.label)) tr.className = "is-winner";
     const rowCells = [
       ev.opt.label,
       ev.opt.rolls_per_box + " / $" + ev.opt.price_usd + " (" + formatUsdDecimal(ev.unitPrice) + "/roll)",
@@ -843,7 +846,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
   }, 45_000);
 
   test(
-    "passes working whole-box applet and rejects matched fractional-price and exact-fill decoys for exact ranking errors at 390 touch and 1280 desktop",
+    "passes working whole-box applet and rejects matched fractional-price, exact-fill, and tie-row decoys for exact errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-bakery-boxes").decision as unknown as BakeryAuthorDecision;
       const grading = buildBakeryBoxesGradingSpec(loadDecisionGrading("invented-bakery-boxes"));
@@ -852,6 +855,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
         working: buildBakeryBoxesAppletHtml(authorDecision, "working"),
         decoy: buildBakeryBoxesAppletHtml(authorDecision, "decoy"),
         "exact-fill-decoy": buildBakeryBoxesAppletHtml(authorDecision, "exact-fill-decoy"),
+        "tie-row-decoy": buildBakeryBoxesAppletHtml(authorDecision, "tie-row-decoy"),
       };
 
       const server = Bun.serve({
@@ -924,16 +928,21 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
       const expectedExactFillWrongKeys = ["n-6", "n-10", "n-12", "n-16", "n-18", "n-20", "n-24", "n-32"];
       const expectedExactFillKeys = ["n-6", "n-10", "n-12", "n-16", "n-18", "n-20", "n-24", "n-30", "n-32"];
       const expectedExactFillAgreedKeys = ["n-17", "n-1", "n-7", "n-11", "n-13", "n-19", "n-21", "n-25", "n-31"];
+      const expectedTieRowDecoyReasons = ["scenario-tie-mismatch:n-25", "scenario-tie-mismatch:n-30"];
+      const expectedTieRowAgreedKeys = grading.scenarioSteps
+        .map((step) => step.key)
+        .filter((key) => key !== "n-25" && key !== "n-30");
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy", "exact-fill-decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "exact-fill-decoy", "tie-row-decoy"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
           `${base}/exact-fill-decoy`,
+          `${base}/tie-row-decoy`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -955,6 +964,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           const working = results.find((entry) => entry.item === "working")?.report;
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const exactFillDecoy = results.find((entry) => entry.item === "exact-fill-decoy")?.report;
+          const tieRowDecoy = results.find((entry) => entry.item === "tie-row-decoy")?.report;
           const exactFillWrongKeys = exactFillDecoy
             ? exactFillDecoy.scenarios.steps.filter((step) => !step.winnerOk && step.tieOk).map((step) => step.key)
             : [];
@@ -982,7 +992,8 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
           expect(exactFillDecoy).toBeDefined();
-          if (!working || !decoy || !exactFillDecoy) continue;
+          expect(tieRowDecoy).toBeDefined();
+          if (!working || !decoy || !exactFillDecoy || !tieRowDecoy) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1036,6 +1047,33 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           expect(exactFillDecoy.choices.headcountPreservedAfterUndoOk).toBe(true);
           expect(exactFillDecoy.choices.passed).toBe(true);
           expect(exactFillDecoy.reasons).toEqual(expectedExactFillDecoyReasons);
+
+          expect(tieRowDecoy.passed).toBe(false);
+          expect(tieRowDecoy.hasHorizontalOverflow).toBe(false);
+          expect(tieRowDecoy.lead.passed).toBe(true);
+          expect(tieRowDecoy.pictures.passed).toBe(true);
+          expect(tieRowDecoy.scenarios.controlsReady).toBe(true);
+          expect(tieRowDecoy.scenarios.steps).toHaveLength(18);
+          expect(tieRowDecoy.scenarios.tieAt25Ok).toBe(false);
+          expect(tieRowDecoy.scenarios.tieAt30Ok).toBe(false);
+          expect(tieRowDecoy.scenarios.flipOk).toBe(true);
+          expect(tieRowDecoy.scenarios.dynamicPicturesOk).toBe(true);
+          expect(tieRowDecoy.scenarios.passed).toBe(false);
+          expect(tieRowDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key)).toEqual(
+            expectedTieRowAgreedKeys,
+          );
+          expect(tieRowDecoy.scenarios.steps.filter((step) => !step.tieOk).map((step) => step.key)).toEqual([
+            "n-25",
+            "n-30",
+          ]);
+          expect(
+            tieRowDecoy.scenarios.steps.every(
+              (step) => step.baselineDistinctOk && step.headcountLineOk && step.tableOk && step.dynamicPicturesOk,
+            ),
+          ).toBe(true);
+          expect(tieRowDecoy.digits.passed).toBe(true);
+          expect(tieRowDecoy.choices.passed).toBe(true);
+          expect(tieRowDecoy.reasons).toEqual(expectedTieRowDecoyReasons);
         }
       } finally {
         server.stop(true);
