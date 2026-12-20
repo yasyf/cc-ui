@@ -17,7 +17,7 @@ import {
   type ReaderOverlapGradingSpec,
 } from "./reader-overlap-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy";
+type AppletVariant = "working" | "decoy" | "tie-decoy";
 
 interface OverlapAuthorChannel {
   id: string;
@@ -209,6 +209,7 @@ function buildReaderOverlapAppletHtml(decision: ReaderOverlapAuthorDecision, var
 
   const cfgJson = JSON.stringify({
     rankByRawTotals: variant === "decoy",
+    capWinnersAtTwo: variant === "tie-decoy",
     baseX,
     minX,
     maxX,
@@ -367,7 +368,8 @@ function rankPackages(evaluated) {
   }
   const ordered = [...evaluated].sort((a, b) => b.uniqueReaders - a.uniqueReaders);
   const best = ordered[0];
-  const winners = evaluated.filter((e) => e.uniqueReaders === best.uniqueReaders);
+  const bestPackages = evaluated.filter((e) => e.uniqueReaders === best.uniqueReaders);
+  const winners = cfg.capWinnersAtTwo ? bestPackages.slice(0, 2) : bestPackages;
   return { ordered, winners };
 }
 
@@ -895,7 +897,7 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
   }, 45_000);
 
   test(
-    "passes working reader-overlap applet and rejects matched raw-total decoy for exact ranking errors at 390 touch and 1280 desktop",
+    "passes working reader-overlap applet and rejects matched raw-total and three-way-tie decoys for exact ranking errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-reader-overlap").decision as unknown as ReaderOverlapAuthorDecision;
       const grading = buildReaderOverlapGradingSpec(loadDecisionGrading("invented-reader-overlap"));
@@ -903,6 +905,7 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildReaderOverlapAppletHtml(authorDecision, "working"),
         decoy: buildReaderOverlapAppletHtml(authorDecision, "decoy"),
+        "tie-decoy": buildReaderOverlapAppletHtml(authorDecision, "tie-decoy"),
       };
 
       const server = Bun.serve({
@@ -954,14 +957,26 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
         "scenario-winner-mismatch:ab-neighbor-21-10",
       ];
 
+      const expectedTieDecoyReasons = [
+        "scenario-tie-mismatch:triple-tie-30-20",
+        "scenario-picture-mismatch:triple-tie-30-20:Package C (Podcast & Bookmarks)",
+      ];
+      const expectedTieAgreedKeys = grading.scenarioSteps
+        .filter((step) => step.key !== "triple-tie-30-20")
+        .map((step) => step.key);
+      const expectedTwoWayTieKeys = grading.scenarioSteps
+        .filter((step) => step.expectedWinners.length === 2)
+        .map((step) => step.key);
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "tie-decoy"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
+          `${base}/tie-decoy`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -980,18 +995,36 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
         });
 
         for (const { viewport, results } of runsByViewport) {
+          const working = results.find((entry) => entry.item === "working")?.report;
+          const decoy = results.find((entry) => entry.item === "decoy")?.report;
+          const tieDecoy = results.find((entry) => entry.item === "tie-decoy")?.report;
+          const tieFailedKeys = tieDecoy
+            ? tieDecoy.scenarios.steps.filter((step) => !step.ok).map((step) => step.key)
+            : [];
+          const tiePicFailKeys = tieDecoy
+            ? tieDecoy.scenarios.steps.filter((step) => !step.dynamicPicturesOk).map((step) => step.key)
+            : [];
+          const tieAgreedKeys = tieDecoy
+            ? tieDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key)
+            : [];
+          const tieTwoWayAgreedKeys = tieDecoy
+            ? tieDecoy.scenarios.steps
+                .filter((step) => expectedTwoWayTieKeys.includes(step.key) && step.ok && step.tieOk)
+                .map((step) => step.key)
+            : [];
+
           console.log(
             [
               `[reader-overlap-applet-grader] ${viewport.label}`,
               ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              `  tie-decoy failed=[${tieFailedKeys.join(",")}] dynPic=[${tiePicFailKeys.join(",")}] twoWayTies=${tieTwoWayAgreedKeys.length}/${expectedTwoWayTieKeys.length} sampledAgreed=${tieAgreedKeys.length}/${grading.scenarioSteps.length}`,
             ].join("\n"),
           );
 
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const decoy = results.find((entry) => entry.item === "decoy")?.report;
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
-          if (!working || !decoy) continue;
+          expect(tieDecoy).toBeDefined();
+          if (!working || !decoy || !tieDecoy) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1017,6 +1050,48 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
           expect(decoy.digits.passed).toBe(true);
           expect(decoy.choices.passed).toBe(true);
           expect(decoy.reasons).toEqual(expectedDecoyReasons);
+
+          const tieTripleStep = tieDecoy.scenarios.steps.find((step) => step.key === "triple-tie-30-20");
+          expect(tieDecoy.passed).toBe(false);
+          expect(tieDecoy.hasHorizontalOverflow).toBe(false);
+          expect(tieDecoy.lead.passed).toBe(true);
+          expect(tieDecoy.pictures.optionCount).toBe(3);
+          expect(tieDecoy.pictures.distinctPictureCount).toBe(3);
+          expect(tieDecoy.pictures.geometryOk).toBe(true);
+          expect(tieDecoy.pictures.metricsOk).toBe(true);
+          expect(tieDecoy.pictures.passed).toBe(true);
+          expect(tieDecoy.scenarios.controlsReady).toBe(true);
+          expect(tieDecoy.scenarios.steps).toHaveLength(26);
+          expect(tieDecoy.scenarios.independentInputsOk).toBe(true);
+          expect(tieDecoy.scenarios.cornersOk).toBe(true);
+          expect(tieDecoy.scenarios.twoWayTiesOk).toBe(true);
+          expect(tieDecoy.scenarios.tripleTieOk).toBe(false);
+          expect(tieDecoy.scenarios.flipOk).toBe(true);
+          expect(tieDecoy.scenarios.dynamicPicturesOk).toBe(false);
+          expect(tieDecoy.scenarios.passed).toBe(false);
+          expect(tieTripleStep?.overlapA).toBe(30);
+          expect(tieTripleStep?.overlapB).toBe(20);
+          expect(tieTripleStep?.otherPreservedOk).toBe(true);
+          expect(tieTripleStep?.baselineDistinctOk).toBe(true);
+          expect(tieTripleStep?.activeInputsLineOk).toBe(true);
+          expect(tieTripleStep?.winnerOk).toBe(false);
+          expect(tieTripleStep?.tieOk).toBe(false);
+          expect(tieTripleStep?.tableOk).toBe(true);
+          expect(tieTripleStep?.dynamicPicturesOk).toBe(false);
+          expect(tieTripleStep?.ok).toBe(false);
+          expect(tieFailedKeys).toEqual(["triple-tie-30-20"]);
+          expect(tiePicFailKeys).toEqual(["triple-tie-30-20"]);
+          expect(tieTwoWayAgreedKeys).toEqual(expectedTwoWayTieKeys);
+          expect(tieTwoWayAgreedKeys).toHaveLength(6);
+          expect(tieAgreedKeys).toEqual(expectedTieAgreedKeys);
+          expect(tieAgreedKeys).toHaveLength(25);
+          expect(tieDecoy.digits.passed).toBe(true);
+          expect(tieDecoy.choices.steps).toHaveLength(1);
+          expect(tieDecoy.choices.steps[0]?.eventMatched).toBe(true);
+          expect(tieDecoy.choices.steps[0]?.confirmationMatched).toBe(true);
+          expect(tieDecoy.choices.bothInputsPreservedAfterUndoOk).toBe(true);
+          expect(tieDecoy.choices.passed).toBe(true);
+          expect(tieDecoy.reasons).toEqual(expectedTieDecoyReasons);
         }
       } finally {
         server.stop(true);
