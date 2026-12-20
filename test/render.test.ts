@@ -33,6 +33,19 @@ describe("render gate at 1280px and 390px", () => {
   beforeAll(async () => {
     browser = await getBrowser();
   }, 20_000);
+
+  const assertDistinctRenderWidths = <TAudit extends { readonly width: number }>(
+    audits: readonly TAudit[],
+    label: string,
+  ): readonly TAudit[] => {
+    const widths = audits.map((audit) => audit.width);
+    const sorted = [...widths].sort((a, b) => a - b);
+    if (sorted.length !== 2 || sorted[0] !== 390 || sorted[1] !== 1280) {
+      throw new Error(`[${label}] expected distinct render widths 390 and 1280, got [${widths.join(", ")}]`);
+    }
+    return audits;
+  };
+
   for (const example of BLOCK_EXAMPLES) {
     test(
       `renders ${example.id} (${example.kind}) without overflow or errors`,
@@ -45,8 +58,7 @@ describe("render gate at 1280px and 390px", () => {
           browser,
         });
         expect(res.valid).toBe(true);
-        expect(res.audits).toHaveLength(2);
-        for (const audit of res.audits) {
+        for (const audit of assertDistinctRenderWidths(res.audits, `block:${example.id}`)) {
           expect(audit.faults).toEqual([]);
           expect(audit.overflow).toBe(false);
           expect(audit.scrollWidth).toBeLessThanOrEqual(audit.innerWidth + 1);
@@ -337,8 +349,30 @@ describe("render gate at 1280px and 390px", () => {
         browser,
       });
       expect(res.valid).toBe(true);
-      expect(res.audits).toHaveLength(2);
-      for (const audit of res.audits) {
+      const checkedAudits = assertDistinctRenderWidths(res.audits, "arch-shop-mermaid");
+      const phoneAudit = checkedAudits.find((audit) => audit.width === 390)!;
+      const desktopAudit = checkedAudits.find((audit) => audit.width === 1280)!;
+      for (const [pairLabel, duplicatePair, expectedWidths] of [
+        ["dup-390", [phoneAudit, phoneAudit], "[390, 390]"],
+        ["dup-1280", [desktopAudit, desktopAudit], "[1280, 1280]"],
+      ] as const) {
+        let thrownMessage: string | null = null;
+        try {
+          assertDistinctRenderWidths(duplicatePair, "arch-shop-mermaid");
+        } catch (err) {
+          thrownMessage = err instanceof Error ? err.message : String(err);
+        }
+        expect(thrownMessage).not.toBeNull();
+        expect(thrownMessage ?? "").toContain(expectedWidths);
+        console.log(`[arch-shop-mermaid] width-guard ${pairLabel}: rejected | ${thrownMessage}`);
+      }
+      const reversedAudits = [...checkedAudits].reverse();
+      expect(reversedAudits.map((audit) => audit.width)).not.toEqual(checkedAudits.map((audit) => audit.width));
+      expect(assertDistinctRenderWidths(reversedAudits, "arch-shop-mermaid")).toBe(reversedAudits);
+      console.log(
+        `[arch-shop-mermaid] width-guard reversed: accepted | widths=${reversedAudits.map((audit) => audit.width).join(",")}`,
+      );
+      for (const audit of checkedAudits) {
         expect(audit.faults).toEqual([]);
         expect(audit.overflow).toBe(false);
         expect(audit.scrollWidth).toBeLessThanOrEqual(audit.innerWidth + 1);
@@ -842,8 +876,7 @@ describe("render gate at 1280px and 390px", () => {
 
         expect(res.valid).toBe(true);
         expect(res.passed).toBe(true);
-        expect(res.audits).toHaveLength(2);
-        for (const audit of res.audits) {
+        for (const audit of assertDistinctRenderWidths(res.audits, "assets-and-tabs")) {
           expect(audit.faults).toEqual([]);
           expect(audit.overflow).toBe(false);
           expect(audit.outPath && existsSync(audit.outPath)).toBe(true);
