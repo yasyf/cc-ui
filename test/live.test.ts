@@ -955,7 +955,6 @@ describe("live updates, events, and sandboxed custom block", () => {
   test(
     "cardRenderer hands decision and card blocks to host with zero built-in card markup, restores default when unset, and keeps fromCustom on custom frame answers",
     async () => {
-      const testTimeoutMs = 20_000;
       const testStartedAt = Date.now();
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const waitHandle: { task: Promise<void> | null } = { task: null };
@@ -986,40 +985,20 @@ describe("live updates, events, and sandboxed custom block", () => {
               html: '<button id="c-ans">Answer</button><button id="c-batch">Batch</button>',
               code: `
                 window.__clicks = { ans: 0, batch: 0 };
-                window.__pointerLog = { total: 0, dropped: 0, events: [] };
+                window.__pointer = [];
                 const recordPointer = (e) => {
-                  try {
-                    const log = window.__pointerLog;
-                    log.total += 1;
-                    if (log.events.length >= 24) {
-                      log.dropped += 1;
-                      return;
-                    }
-                    const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-                    let targetEl = null;
-                    for (const node of path) {
-                      if (node instanceof Element) { targetEl = node; break; }
-                    }
-                    if (!targetEl && e.target instanceof Element) targetEl = e.target;
-                    const first = path[0] ?? e.target;
-                    const tag = targetEl
-                      ? targetEl.tagName.toLowerCase()
-                      : first === window
-                        ? "window"
-                        : first && typeof first.nodeName === "string"
-                          ? first.nodeName.toLowerCase()
-                          : "unknown";
-                    log.events.push({
-                      type: e.type,
-                      tag,
-                      id: targetEl && targetEl.id ? targetEl.id : null,
-                      x: Math.round(e.clientX * 10) / 10,
-                      y: Math.round(e.clientY * 10) / 10,
-                      t: Date.now(),
-                      ts: Math.round(e.timeStamp * 10) / 10,
-                      trusted: Boolean(e.isTrusted),
-                    });
-                  } catch {}
+                  if (window.__pointer.length >= 24) return;
+                  const t = e.composedPath()[0];
+                  const el = t instanceof Element ? t : null;
+                  window.__pointer.push({
+                    type: e.type,
+                    tag: el ? el.tagName.toLowerCase() : null,
+                    id: el?.id || null,
+                    x: e.clientX,
+                    y: e.clientY,
+                    t: Date.now(),
+                    trusted: e.isTrusted,
+                  });
                 };
                 for (const type of ["pointerdown", "pointerup", "click"]) {
                   window.addEventListener(type, recordPointer, { capture: true, passive: true });
@@ -1037,54 +1016,6 @@ describe("live updates, events, and sandboxed custom block", () => {
           ],
         };
 
-        type CustomButtonState = { present: boolean; visible: boolean; disabled: boolean };
-        type CustomRect = { x: number; y: number; w: number; h: number };
-        type CustomPointerPhase = "pre" | "ans" | "boundary" | "batch" | "post";
-        type CustomPointerEvent = {
-          type: string;
-          tag: string;
-          id: string | null;
-          x: number;
-          y: number;
-          t: number;
-          ts: number;
-          trusted: boolean;
-          iframe?: CustomRect | null;
-          phase?: CustomPointerPhase;
-        };
-        type CustomPointerLog = {
-          total: number;
-          dropped: number;
-          events: CustomPointerEvent[];
-        };
-        type CustomAnswerMsgs = {
-          answer: number;
-          answers: number;
-          answerSourceMatch: number;
-          answersSourceMatch: number;
-        };
-        type CustomAnswerParentDiag = {
-          answers: number;
-          batchAnswers: number;
-          hostKitState: string;
-          answerMsgs: CustomAnswerMsgs | null;
-          iframeRect: CustomRect | null;
-          pointer: CustomPointerLog | null;
-        };
-        type CustomAnswerFrameDiag = {
-          buttons: { cAns: CustomButtonState; cBatch: CustomButtonState };
-          clicks: { ans: number; batch: number } | null;
-          pointer: CustomPointerLog | null;
-        };
-        type CustomAnswerSnapshot = {
-          browserVersion: string;
-          phases: { ans: [number, number]; batch: [number, number] };
-          iframeBeforeClicks: CustomRect | null;
-          frameDetached: boolean;
-          parent: CustomAnswerParentDiag | null;
-          frame: CustomAnswerFrameDiag | null;
-        };
-
         const defaultState = await page.evaluate(
           ({ doc, rows }) => {
             const style = document.createElement("style");
@@ -1097,56 +1028,24 @@ describe("live updates, events, and sandboxed custom block", () => {
             };
             const answerMsgs = { answer: 0, answers: 0, answerSourceMatch: 0, answersSourceMatch: 0 };
             (window as unknown as { answerMsgs: typeof answerMsgs }).answerMsgs = answerMsgs;
-            const pointerLog: CustomPointerLog = { total: 0, dropped: 0, events: [] };
-            (window as unknown as { pointerLog: CustomPointerLog }).pointerLog = pointerLog;
-            const readIframeRect = (): CustomRect | null => {
-              const iframe = el.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
-              if (!iframe) return null;
-              const r = iframe.getBoundingClientRect();
-              return {
-                x: Math.round(r.left * 10) / 10,
-                y: Math.round(r.top * 10) / 10,
-                w: Math.round(r.width * 10) / 10,
-                h: Math.round(r.height * 10) / 10,
-              };
-            };
+            const pointer: unknown[] = [];
+            (window as unknown as { pointer: unknown[] }).pointer = pointer;
             const recordPointer = (e: Event) => {
-              try {
-                pointerLog.total += 1;
-                if (pointerLog.events.length >= 24) {
-                  pointerLog.dropped += 1;
-                  return;
-                }
-                const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-                let targetEl: Element | null = null;
-                for (const node of path) {
-                  if (node instanceof Element) {
-                    targetEl = node;
-                    break;
-                  }
-                }
-                if (!targetEl && e.target instanceof Element) targetEl = e.target;
-                const first = path[0] ?? e.target;
-                const tag = targetEl
-                  ? targetEl.tagName.toLowerCase()
-                  : first === window
-                    ? "window"
-                    : first && typeof (first as Node).nodeName === "string"
-                      ? (first as Node).nodeName.toLowerCase()
-                      : "unknown";
-                const me = e as MouseEvent;
-                pointerLog.events.push({
-                  type: e.type,
-                  tag,
-                  id: targetEl && targetEl.id ? targetEl.id : null,
-                  x: Math.round(me.clientX * 10) / 10,
-                  y: Math.round(me.clientY * 10) / 10,
-                  t: Date.now(),
-                  ts: Math.round(e.timeStamp * 10) / 10,
-                  trusted: Boolean(e.isTrusted),
-                  iframe: readIframeRect(),
-                });
-              } catch {}
+              if (pointer.length >= 24) return;
+              const t = e.composedPath()[0];
+              const target = t instanceof Element ? t : null;
+              const r = el.shadowRoot?.querySelector("iframe[data-cc-frame]")?.getBoundingClientRect();
+              const me = e as MouseEvent;
+              pointer.push({
+                type: e.type,
+                tag: target ? target.tagName.toLowerCase() : null,
+                id: target?.id || null,
+                x: me.clientX,
+                y: me.clientY,
+                t: Date.now(),
+                trusted: e.isTrusted,
+                iframe: r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null,
+              });
             };
             for (const type of ["pointerdown", "pointerup", "click"] as const) {
               window.addEventListener(type, recordPointer, { capture: true, passive: true });
@@ -1296,82 +1195,40 @@ describe("live updates, events, and sandboxed custom block", () => {
         });
         const iframeBeforeClicks = await page.evaluate(
           () =>
-            new Promise<CustomRect | null>((r) =>
+            new Promise<{ x: number; y: number; w: number; h: number } | null>((done) =>
               requestAnimationFrame(() =>
                 requestAnimationFrame(() => {
-                  const iframe = document
+                  const r = document
                     .querySelector("cc-page")
-                    ?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
-                  const rect = iframe?.getBoundingClientRect();
-                  r(
-                    rect
-                      ? {
-                          x: Math.round(rect.left * 10) / 10,
-                          y: Math.round(rect.top * 10) / 10,
-                          w: Math.round(rect.width * 10) / 10,
-                          h: Math.round(rect.height * 10) / 10,
-                        }
-                      : null,
-                  );
+                    ?.shadowRoot?.querySelector("iframe[data-cc-frame]")
+                    ?.getBoundingClientRect();
+                  done(r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null);
                 }),
               ),
             ),
         );
         const frame = page.frames().find((f) => f !== page.mainFrame())!;
 
-        const clickPhases = { ansStart: 0, ansEnd: 0, batchStart: 0, batchEnd: 0 };
-        const classifyPhase = (t: number): CustomPointerPhase => {
-          if (t < clickPhases.ansStart) return "pre";
-          if (t < clickPhases.ansEnd) return "ans";
-          if (t === clickPhases.ansEnd) return "boundary";
-          if (t <= clickPhases.batchEnd) return "batch";
-          return "post";
-        };
-
-        const collectCustomAnswerSnapshot = async (
-          isCancelled: () => boolean,
-        ): Promise<CustomAnswerSnapshot | null> => {
+        const collectCustomAnswerSnapshot = async (isCancelled: () => boolean) => {
           if (isCancelled()) return null;
-          let browserVersion = "unknown";
-          try {
-            browserVersion = browser.version();
-          } catch {}
           const frameDetached = frame.isDetached();
           const parent = await page
-            .evaluate((): CustomAnswerParentDiag => {
+            .evaluate(() => {
               const w = window as unknown as {
                 answers?: unknown[];
                 batchAnswers?: unknown[];
-                answerMsgs?: CustomAnswerMsgs;
-                pointerLog?: CustomPointerLog;
+                answerMsgs?: unknown;
+                pointer?: unknown[];
               };
               const iframe = document
                 .querySelector("cc-page")
                 ?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
-              const rect = iframe?.getBoundingClientRect();
               return {
                 answers: Array.isArray(w.answers) ? w.answers.length : -1,
                 batchAnswers: Array.isArray(w.batchAnswers) ? w.batchAnswers.length : -1,
                 hostKitState: iframe?.dataset.kitState ?? "missing",
-                answerMsgs: w.answerMsgs ? { ...w.answerMsgs } : null,
-                iframeRect: rect
-                  ? {
-                      x: Math.round(rect.left * 10) / 10,
-                      y: Math.round(rect.top * 10) / 10,
-                      w: Math.round(rect.width * 10) / 10,
-                      h: Math.round(rect.height * 10) / 10,
-                    }
-                  : null,
-                pointer: w.pointerLog
-                  ? {
-                      total: w.pointerLog.total,
-                      dropped: w.pointerLog.dropped,
-                      events: w.pointerLog.events.map((ev) => ({
-                        ...ev,
-                        iframe: ev.iframe ? { ...ev.iframe } : null,
-                      })),
-                    }
-                  : null,
+                answerMsgs: w.answerMsgs ?? null,
+                pointer: w.pointer ?? null,
               };
             })
             .catch(() => null);
@@ -1379,12 +1236,9 @@ describe("live updates, events, and sandboxed custom block", () => {
           const frameDiag = frameDetached
             ? null
             : await frame
-                .evaluate((): CustomAnswerFrameDiag => {
-                  const fw = window as unknown as {
-                    __clicks?: { ans: number; batch: number };
-                    __pointerLog?: CustomPointerLog;
-                  };
-                  const readBtn = (id: string): CustomButtonState => {
+                .evaluate(() => {
+                  const fw = window as unknown as { __clicks?: unknown; __pointer?: unknown[] };
+                  const readBtn = (id: string) => {
                     const btn = document.getElementById(id) as HTMLButtonElement | null;
                     if (!btn) return { present: false, visible: false, disabled: false };
                     const r = btn.getBoundingClientRect();
@@ -1392,44 +1246,21 @@ describe("live updates, events, and sandboxed custom block", () => {
                   };
                   return {
                     buttons: { cAns: readBtn("c-ans"), cBatch: readBtn("c-batch") },
-                    clicks: fw.__clicks ? { ...fw.__clicks } : null,
-                    pointer: fw.__pointerLog
-                      ? {
-                          total: fw.__pointerLog.total,
-                          dropped: fw.__pointerLog.dropped,
-                          events: fw.__pointerLog.events.map((ev) => ({ ...ev })),
-                        }
-                      : null,
+                    clicks: fw.__clicks ?? null,
+                    pointer: fw.__pointer ?? null,
                   };
                 })
                 .catch(() => null);
           if (isCancelled()) return null;
-          const tagPhases = (log: CustomPointerLog | null): CustomPointerLog | null =>
-            log
-              ? {
-                  ...log,
-                  events: log.events.map((ev) => ({ ...ev, phase: classifyPhase(ev.t) })),
-                }
-              : null;
-          return {
-            browserVersion,
-            phases: {
-              ans: [clickPhases.ansStart, clickPhases.ansEnd],
-              batch: [clickPhases.batchStart, clickPhases.batchEnd],
-            },
-            iframeBeforeClicks,
-            frameDetached,
-            parent: parent ? { ...parent, pointer: tagPhases(parent.pointer) } : null,
-            frame: frameDiag ? { ...frameDiag, pointer: tagPhases(frameDiag.pointer) } : null,
-          };
+          return { frameDetached, parent, frame: frameDiag };
         };
 
-        clickPhases.ansStart = Date.now();
+        const ansStart = Date.now();
         await frame.locator("#c-ans").click();
-        clickPhases.ansEnd = Date.now();
-        clickPhases.batchStart = clickPhases.ansEnd;
+        const ansEnd = Date.now();
         await frame.locator("#c-batch").click();
-        clickPhases.batchEnd = Date.now();
+        const batchEnd = Date.now();
+        const clicks = { ans: [ansStart, ansEnd], batch: [ansEnd, batchEnd] };
         const snapshotState = { done: false };
         const snapshotTimer = setTimeout(() => {
           if (snapshotState.done) return;
@@ -1444,14 +1275,13 @@ describe("live updates, events, and sandboxed custom block", () => {
                   ];
               console.error(
                 `[live-5s-snapshot] custom frame answer wait still pending at 5s; missing=${missing.join(",") || "none"} ` +
-                  `frameDetached=${snapshot.frameDetached} browser=${JSON.stringify(snapshot.browserVersion)} ` +
-                  `phases=${JSON.stringify(snapshot.phases)} iframeBeforeClicks=${JSON.stringify(snapshot.iframeBeforeClicks)} ` +
+                  `frameDetached=${snapshot.frameDetached} browser=${JSON.stringify(browser.version())} ` +
+                  `clicks=${JSON.stringify(clicks)} iframeBeforeClicks=${JSON.stringify(iframeBeforeClicks)} ` +
                   `parent=${JSON.stringify(snapshot.parent)} frame=${JSON.stringify(snapshot.frame)}`,
               );
             })
             .catch(() => {});
         }, 5_000);
-        const remainingWaitMs = Math.max(1, testTimeoutMs - (Date.now() - testStartedAt));
         try {
           await page.waitForFunction(
             () => {
@@ -1459,7 +1289,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               return w.answers.length >= 1 && w.batchAnswers.length >= 1;
             },
             undefined,
-            { timeout: remainingWaitMs },
+            { timeout: Math.max(1, 20_000 - (Date.now() - testStartedAt)) },
           );
         } finally {
           snapshotState.done = true;
