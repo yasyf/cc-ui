@@ -235,10 +235,12 @@ describe("gallery browser verification and eleven-option digit regression", () =
 
         const readComparedState = () =>
           page.evaluate(() => {
-            const shadow = document.getElementById("piece-stage")!.shadowRoot!;
+            const stage = document.getElementById("piece-stage")!;
+            const shadow = stage.shadowRoot!;
             const root = shadow.querySelector<HTMLElement>("[data-compare-root]")!;
             const titleEl = shadow.querySelector<HTMLElement>('[data-side="compared"] .cmp-side-title');
             const rect = titleEl?.getBoundingClientRect();
+            const search = shadow.querySelector<HTMLInputElement>("[data-compare-search]");
             return {
               pinnedId: root.dataset.pinnedId,
               comparedId: root.dataset.comparedId,
@@ -250,7 +252,18 @@ describe("gallery browser verification and eleven-option digit regression", () =
                   rect.height > 0 &&
                   getComputedStyle(titleEl).visibility !== "hidden",
               ),
+              searchFocused: Boolean(search && document.activeElement === stage && shadow.activeElement === search),
+              searchValue: search?.value ?? "",
+              optionIds: Array.from(
+                shadow.querySelectorAll<HTMLButtonElement>("[data-compare-option]"),
+                (btn) => btn.dataset.compareOption ?? "",
+              ),
+              alternativeIds: Array.from(
+                shadow.querySelectorAll<HTMLButtonElement>(".cmp-rail > .cmp-opt-list [data-compare-option]"),
+                (btn) => btn.dataset.compareOption ?? "",
+              ),
               answerEvents: (window as unknown as { __answerEvents: unknown[] }).__answerEvents.length,
+              storageCount: localStorage.length + sessionStorage.length,
             };
           });
 
@@ -281,6 +294,37 @@ describe("gallery browser verification and eleven-option digit regression", () =
         expect(afterStepBack.comparedTitle).toBe("Copy on first invoice open");
         expect(afterStepBack.comparedTitleVisible).toBe(true);
         expect(afterStepBack.answerEvents).toBe(0);
+
+        // Focus search with /, filter by a distinctive option title fragment, and restore with Escape
+        const allOptionIds = MIGRATION.options.map((o) => o.id);
+        const allAlternativeIds = allOptionIds.filter((id) => id !== "dual-write-cutover");
+
+        await page.keyboard.press("/");
+        const afterSlash = await readComparedState();
+        expect(afterSlash.searchFocused).toBe(true);
+        expect(afterSlash.searchValue).toBe("");
+        expect(afterSlash.optionIds).toEqual(allOptionIds);
+
+        await page.keyboard.type("annual close");
+        const afterSearch = await readComparedState();
+        expect(afterSearch.searchFocused).toBe(true);
+        expect(afterSearch.searchValue).toBe("annual close");
+        expect(afterSearch.alternativeIds).toEqual(["compaction-only"]);
+        expect(afterSearch.optionIds).toEqual(["dual-write-cutover", "compaction-only"]);
+        expect(afterSearch.pinnedId).toBe("dual-write-cutover");
+        expect(afterSearch.comparedId).toBe("compaction-only");
+        expect(afterSearch.comparedTitle).toBe("Never drain; wait for annual close");
+        expect(afterSearch.answerEvents).toBe(0);
+        expect(afterSearch.storageCount).toBe(0);
+
+        await page.keyboard.press("Escape");
+        const afterEscape = await readComparedState();
+        expect(afterEscape.searchValue).toBe("");
+        expect(afterEscape.alternativeIds).toEqual(allAlternativeIds);
+        expect(afterEscape.optionIds).toEqual(allOptionIds);
+        expect(afterEscape.pinnedId).toBe("dual-write-cutover");
+        expect(afterEscape.answerEvents).toBe(0);
+        expect(afterEscape.storageCount).toBe(0);
         expect(errors).toEqual([]);
       } finally {
         await context.close();
