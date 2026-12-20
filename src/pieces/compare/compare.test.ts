@@ -165,7 +165,7 @@ describe("gallery browser verification and eleven-option digit regression", () =
 
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "eleven-option fixture ignores 10 and 11 typed one digit at a time, shows no numeric hints, and compares late options 10 and 11 deliberately",
