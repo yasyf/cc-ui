@@ -623,15 +623,26 @@ function winnerLineMatches(
   return sameStringSet(foundOptions, expectedWinners) && !hasTieWord && worstOk;
 }
 
-async function verifyMarkedWinnerRowsVisiblyDistinct(
+interface MarkedWinnerRowsResult {
+  readable: boolean;
+  labels: string[];
+  distinctFromOrdinary: boolean;
+}
+
+async function readMarkedWinnerRows(
   region: Locator,
-  expectedWinnerCount: number,
-): Promise<boolean> {
-  return region.evaluate((regionEl, expectedCount) => {
+  checkDistinctFromOrdinary: boolean,
+): Promise<MarkedWinnerRowsResult> {
+  return region.evaluate((regionEl, checkDistinct) => {
     const isVisible = (el: Element): boolean => {
       const s = getComputedStyle(el);
+      if (s.display === "none" || s.visibility !== "visible") return false;
       const r = el.getBoundingClientRect();
-      return s.display !== "none" && s.visibility === "visible" && Number.parseFloat(s.opacity) > 0 && r.width > 0 && r.height > 0;
+      if (r.width <= 0 || r.height <= 0) return false;
+      for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+        if (!(Number.parseFloat(getComputedStyle(cur).opacity) > 0)) return false;
+      }
+      return true;
     };
     const edge = (w: string, st: string, c: string): string =>
       st === "none" || st === "hidden" || w === "0px" ? "none" : `${w} ${st} ${c}`;
@@ -659,19 +670,34 @@ async function verifyMarkedWinnerRowsVisiblyDistinct(
       });
     };
 
-    let totalWinners = 0;
+    const labels: string[] = [];
+    let readable = true;
+    let distinctFromOrdinary = true;
     for (const tbody of Array.from(regionEl.querySelectorAll("table tbody"))) {
       const rows = Array.from(tbody.children).filter((el) => el.tagName === "TR" && isVisible(el));
       const winners = rows.filter((tr) => tr.classList.contains("is-winner"));
       if (winners.length === 0) continue;
-      totalWinners += winners.length;
-      const ordinary = rows.filter((tr) => !tr.classList.contains("is-winner"));
-      if (ordinary.length === 0 || !winners.every((w) => ordinary.every((o) => rowsDiffer(w, o)))) {
-        return false;
+      for (const row of winners) {
+        const firstCell = Array.from(row.children).find((el) => el.tagName === "TD" || el.tagName === "TH");
+        if (!firstCell || !isVisible(firstCell)) {
+          readable = false;
+        } else {
+          const label = (firstCell instanceof HTMLElement ? firstCell.innerText : firstCell.textContent ?? "")
+            .replace(/\s+/g, " ")
+            .trim();
+          labels.push(label);
+        }
+      }
+      if (checkDistinct && distinctFromOrdinary) {
+        const ordinary = rows.filter((tr) => !tr.classList.contains("is-winner"));
+        if (ordinary.length === 0 || !winners.every((w) => ordinary.every((o) => rowsDiffer(w, o)))) {
+          distinctFromOrdinary = false;
+        }
       }
     }
-    return totalWinners === expectedCount && totalWinners > 0;
-  }, expectedWinnerCount);
+    if (checkDistinct && labels.length === 0) distinctFromOrdinary = false;
+    return { readable, labels, distinctFromOrdinary };
+  }, checkDistinctFromOrdinary);
 }
 
 export async function gradeMarketStallsApplet(
@@ -892,28 +918,19 @@ export async function gradeMarketStallsApplet(
           step.expectedWinnerWorstGap,
         );
 
+        const isTie = step.expectedWinners.length > 1;
+        const checkDistinct = isTie && step.expectedWinners.length < step.expectedRows.length;
+        const markedRows = await readMarkedWinnerRows(region, checkDistinct);
+        const markedRowsOk =
+          step.expectedWinners.length > 0 &&
+          markedRows.readable &&
+          sameStringSet(markedRows.labels, step.expectedWinners);
+
         let stepWinnerOk = false;
         let stepTieOk = true;
-        if (step.expectedWinners.length > 1) {
-          const winnerRows = region.locator("table tbody tr.is-winner");
-          const winnerRowCount = await winnerRows.count();
-          const markedWinnerLabels: string[] = [];
-          let markedRowsReadable = true;
-          for (let i = 0; i < winnerRowCount; i++) {
-            const row = winnerRows.nth(i);
-            if (!(await row.isVisible())) continue;
-            const firstCell = row.locator("td, th").first();
-            if ((await firstCell.count()) !== 1 || !(await firstCell.isVisible())) {
-              markedRowsReadable = false;
-              break;
-            }
-            markedWinnerLabels.push(normalizeSpace(await firstCell.innerText()));
-          }
-          const markedRowsOk = markedRowsReadable && sameStringSet(markedWinnerLabels, step.expectedWinners);
+        if (isTie) {
           const markedRowsDistinctOk =
-            markedRowsOk && step.expectedWinners.length < step.expectedRows.length
-              ? await verifyMarkedWinnerRowsVisiblyDistinct(region, step.expectedWinners.length)
-              : markedRowsOk;
+            markedRowsOk && checkDistinct ? markedRows.distinctFromOrdinary : markedRowsOk;
           stepTieOk = matchedWinner && markedRowsOk && markedRowsDistinctOk;
           stepWinnerOk = stepTieOk;
           if (!stepTieOk) {
@@ -923,7 +940,7 @@ export async function gradeMarketStallsApplet(
             if (markedRowsOk && !markedRowsDistinctOk) reasons.push(`scenario-tie-row-not-distinct:${step.key}`);
           }
         } else {
-          stepWinnerOk = matchedWinner;
+          stepWinnerOk = matchedWinner && markedRowsOk;
           if (!stepWinnerOk) {
             strictWrongRainProfits.push(step.rainProfitC);
             bandSwitchesOk = false;
