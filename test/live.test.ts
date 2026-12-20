@@ -986,6 +986,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               html: '<button id="c-ans">Answer</button><button id="c-batch">Batch</button>',
               code: `
                 window.__clicks = { ans: 0, batch: 0 };
+                window.__ansPointerMoves = 0;
                 window.__pointer = [];
                 const recordPointer = (e) => {
                   if (window.__pointer.length >= 24) return;
@@ -1004,6 +1005,13 @@ describe("live updates, events, and sandboxed custom block", () => {
                 for (const type of ["pointerdown", "pointerup", "click"]) {
                   window.addEventListener(type, recordPointer, { capture: true, passive: true });
                 }
+                document.getElementById("c-ans").addEventListener(
+                  "pointermove",
+                  (e) => {
+                    if (e.isTrusted) window.__ansPointerMoves += 1;
+                  },
+                  { passive: true },
+                );
                 document.getElementById("c-ans").addEventListener("click", () => {
                   window.__clicks.ans += 1;
                   kit.answer("dec-401", "Adopt Verus");
@@ -1255,6 +1263,63 @@ describe("live updates, events, and sandboxed custom block", () => {
           if (isCancelled()) return null;
           return { frameDetached, parent, frame: frameDiag };
         };
+
+        const POINTER_READY_RESERVE_MS = 7_000;
+        const readyDeadline = testStartedAt + CARD_RENDERER_BUDGET_MS - POINTER_READY_RESERVE_MS;
+        const remainingReady = () => Math.ceil(readyDeadline - performance.now());
+        const ansLocator = frame.locator("#c-ans");
+        let pointerReady = false;
+        const scrollTimeout = remainingReady();
+        if (scrollTimeout > 0 && !frame.isDetached()) {
+          await ansLocator.scrollIntoViewIfNeeded({ timeout: scrollTimeout }).catch(() => {});
+          const initialMoves = frame.isDetached()
+            ? null
+            : await frame
+                .evaluate(() => (window as unknown as { __ansPointerMoves?: number }).__ansPointerMoves ?? 0)
+                .catch(() => null);
+          for (let attempt = 0; initialMoves !== null && !frame.isDetached(); attempt += 1) {
+            const boxTimeout = remainingReady();
+            if (boxTimeout <= 0) break;
+            const box = await ansLocator.boundingBox({ timeout: boxTimeout }).catch(() => null);
+            if (box && box.width > 0 && box.height > 0) {
+              const dx = box.width >= 4 ? (attempt % 2 === 0 ? -1 : 1) : 0;
+              const dy = dx === 0 && box.height >= 4 ? (attempt % 2 === 0 ? -1 : 1) : 0;
+              await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+            }
+            const probeTimeout = remainingReady();
+            if (probeTimeout <= 0) break;
+            const probe = await frame
+              .waitForFunction(
+                ({ before, probeId }: { before: number; probeId: number }) => {
+                  const w = window as unknown as { __ansPointerMoves?: number; __probeId?: number };
+                  if ((w.__ansPointerMoves ?? 0) > before) return "ready";
+                  if (w.__probeId === probeId) return "retry";
+                  w.__probeId = probeId;
+                  return false;
+                },
+                { before: initialMoves, probeId: attempt },
+                { polling: "raf", timeout: probeTimeout },
+              )
+              .then(async (handle) => {
+                try {
+                  return await handle.jsonValue();
+                } finally {
+                  await handle.dispose().catch(() => {});
+                }
+              })
+              .catch(() => null);
+            if (probe === "ready") {
+              pointerReady = true;
+              break;
+            }
+            if (probe === null) break;
+          }
+        }
+        if (!pointerReady) {
+          throw new Error(
+            `Custom frame #c-ans did not observe a fresh trusted pointermove before click (${Math.round(performance.now() - testStartedAt)}ms elapsed)`,
+          );
+        }
 
         const ansStart = Date.now();
         await frame.locator("#c-ans").click();
