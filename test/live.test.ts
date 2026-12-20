@@ -556,9 +556,11 @@ describe("live updates, events, and sandboxed custom block", () => {
     20_000,
   );
 
+  const MODEL_TEST_BUDGET_MS = 20_000;
   test(
     "sandboxed custom block isolates origin, receives live updates, and streams model responses",
     async () => {
+      const testStartedAt = performance.now();
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
       await page.goto(server.url, { waitUntil: "load" });
@@ -582,7 +584,24 @@ describe("live updates, events, and sandboxed custom block", () => {
                 const count = (rows.tasks || []).length;
                 kit.patch(out, '<span id="count" data-key="c">' + count + '</span><span id="iso" data-key="i">' + parentBlocked + '</span>');
               });
-              document.getElementById("ask-model").addEventListener("click", async () => {
+              window.__askPointerMoves = 0;
+              window.__askTrustedClicks = 0;
+              const askBtn = document.getElementById("ask-model");
+              askBtn.addEventListener(
+                "pointermove",
+                (e) => {
+                  if (e.isTrusted) window.__askPointerMoves += 1;
+                },
+                { passive: true },
+              );
+              askBtn.addEventListener(
+                "click",
+                (e) => {
+                  if (e.isTrusted) window.__askTrustedClicks += 1;
+                },
+                { passive: true },
+              );
+              askBtn.addEventListener("click", async () => {
                 const reply = await kit.model([{ role: "user", content: "Summarize" }]);
                 document.getElementById("reply").textContent = reply;
               });
@@ -598,7 +617,10 @@ describe("live updates, events, and sandboxed custom block", () => {
             rows: unknown;
             completeResponse: (id: string, chunk: unknown) => void;
           };
+          const w = window as unknown as { __hostModelRequests?: number };
+          w.__hostModelRequests = 0;
           el.addEventListener("cc-model", (e) => {
+            w.__hostModelRequests = (w.__hostModelRequests ?? 0) + 1;
             const { id } = (e as CustomEvent).detail;
             el.completeResponse(id, { delta: "All 5 tasks " });
             el.completeResponse(id, { delta: "tracked." });
@@ -619,8 +641,90 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(await frame.locator("#iso").textContent()).toBe("true");
       expect(await frame.locator("#count").textContent()).toBe("5");
 
-      await frame.locator("#ask-model").click();
-      await frame.waitForFunction(() => Boolean(document.getElementById("reply")?.textContent), undefined, { timeout: 5_000 });
+      const POINTER_READY_RESERVE_MS = 7_000;
+      const readyDeadline = testStartedAt + MODEL_TEST_BUDGET_MS - POINTER_READY_RESERVE_MS;
+      const remainingReady = () => Math.ceil(readyDeadline - performance.now());
+      const askLocator = frame.locator("#ask-model");
+      let pointerReady = false;
+      const scrollTimeout = remainingReady();
+      if (scrollTimeout > 0 && !frame.isDetached()) {
+        await askLocator.scrollIntoViewIfNeeded({ timeout: scrollTimeout }).catch(() => {});
+        const initialMoves = frame.isDetached()
+          ? null
+          : await frame
+              .evaluate(() => (window as unknown as { __askPointerMoves?: number }).__askPointerMoves ?? 0)
+              .catch(() => null);
+        for (let attempt = 0; initialMoves !== null && !frame.isDetached(); attempt += 1) {
+          const boxTimeout = remainingReady();
+          if (boxTimeout <= 0) break;
+          const box = await askLocator.boundingBox({ timeout: boxTimeout }).catch(() => null);
+          if (box && box.width > 0 && box.height > 0) {
+            const dx = box.width >= 4 ? (attempt % 2 === 0 ? -1 : 1) : 0;
+            const dy = dx === 0 && box.height >= 4 ? (attempt % 2 === 0 ? -1 : 1) : 0;
+            await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+          }
+          const probeTimeout = remainingReady();
+          if (probeTimeout <= 0) break;
+          const probe = await frame
+            .waitForFunction(
+              ({ before, probeId }: { before: number; probeId: number }) => {
+                const w = window as unknown as { __askPointerMoves?: number; __probeId?: number };
+                if ((w.__askPointerMoves ?? 0) > before) return "ready";
+                if (w.__probeId === probeId) return "retry";
+                w.__probeId = probeId;
+                return false;
+              },
+              { before: initialMoves, probeId: attempt },
+              { polling: "raf", timeout: probeTimeout },
+            )
+            .then(async (handle) => {
+              try {
+                return await handle.jsonValue();
+              } finally {
+                await handle.dispose().catch(() => {});
+              }
+            })
+            .catch(() => null);
+          if (probe === "ready") {
+            pointerReady = true;
+            break;
+          }
+          if (probe === null) break;
+        }
+      }
+      if (!pointerReady) {
+        await context.close().catch(() => {});
+        throw new Error(
+          `Custom frame #ask-model did not observe a fresh trusted pointermove before click (${Math.round(performance.now() - testStartedAt)}ms elapsed)`,
+        );
+      }
+
+      await askLocator.click();
+      try {
+        await frame.waitForFunction(() => Boolean(document.getElementById("reply")?.textContent), undefined, { timeout: 5_000 });
+      } catch (err) {
+        const childTrustedClicks = frame.isDetached()
+          ? "unavailable"
+          : await frame
+              .evaluate(() => {
+                const n = (window as unknown as { __askTrustedClicks?: unknown }).__askTrustedClicks;
+                return typeof n === "number" && Number.isFinite(n) ? n : "unavailable";
+              })
+              .catch(() => "unavailable");
+        const hostModelRequests = page.isClosed()
+          ? "unavailable"
+          : await page
+              .evaluate(() => {
+                const n = (window as unknown as { __hostModelRequests?: unknown }).__hostModelRequests;
+                return typeof n === "number" && Number.isFinite(n) ? n : "unavailable";
+              })
+              .catch(() => "unavailable");
+        console.error(
+          `[live-model-reply-failure] custom frame #reply wait failed; childTrustedClicks=${childTrustedClicks} hostModelRequests=${hostModelRequests}`,
+        );
+        await context.close().catch(() => {});
+        throw err;
+      }
       expect(await frame.locator("#reply").textContent()).toBe("All 5 tasks tracked.");
 
       await page.evaluate(() => {
@@ -636,7 +740,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(await frame.locator("#reply").textContent()).toBe("All 5 tasks tracked.");
       await context.close();
     },
-    20_000,
+    MODEL_TEST_BUDGET_MS,
   );
 
   test(
