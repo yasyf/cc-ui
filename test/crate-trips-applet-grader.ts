@@ -152,6 +152,47 @@ const NUMBER_PREFIX_PATTERN = /^\s*\d+[\s.):-]/;
 const BASELINE_LINE_PREFIX = /^(?:(?:Fixed|Original|Unchanged)\s+)*Baseline\s+(?:recommendation|pick)\b/i;
 const ACTIVE_WINNER_LINE_PREFIX = /^(?:(?:Adjusted\s+)?Active|Adjusted)\s+(?:recommendation|pick)\b/i;
 const WINNER_COMPARISON_SPLIT = /(?:\bvs\.?(?=\s)|\bversus\b|\bahead\s+of\b|\bbeating\b|\bbehind\b)/i;
+const OTHER_TRUCK_REF = String.raw`(?:(?:feasible|disallowed|infeasible|over[- ]?limit)\s+)?(?:Small|Medium|Large)\b(?:\s+Truck\b)?(?:\s*\([^)]*\))?`;
+const INLINE_TRUCK_COMPARISON_DELTA = new RegExp(
+  [
+    String.raw`(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?\s+(?:cheaper|(?:less|more)(?:\s+expensive)?|pricier|costlier)\s+than\s+${OTHER_TRUCK_REF}(?!\s*(?:Truck\b|['’]s|at\b|\d|\$|USD\b|\())`,
+    String.raw`(?<![\d.,])\d+\s+(?:fewer\s+trips?|trips?\s+fewer|more\s+trips?|trips?\s+more)\s+than\s+${OTHER_TRUCK_REF}(?!\s*(?:Truck\b|['’]s|at\b|\d|\$|USD\b|\())`,
+    String.raw`\bsav(?:es?|ing)\s+(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?\s+(?:vs\.?|versus|over|against|compared\s+(?:to|with)|than)\s+${OTHER_TRUCK_REF}(?!\s*(?:Truck\b|['’]s|at\b|\d|\$|USD\b|\())`,
+  ].join("|"),
+  "gi",
+);
+const COMPARISON_CLAUSE_SPLIT = new RegExp(
+  [
+    String.raw`\bvs\.?(?=\s)`,
+    String.raw`\bversus\b`,
+    String.raw`\bahead\s+of\b`,
+    String.raw`\bbeats?\b`,
+    String.raw`\bbeating\b`,
+    String.raw`\bbehind\b`,
+    String.raw`\btrails?\b`,
+    String.raw`\btrailing\b`,
+    String.raw`\bloses?\s+to\b`,
+    String.raw`\blosing\s+to\b`,
+    String.raw`\binstead\s+of\b`,
+    String.raw`\brather\s+than\b`,
+    String.raw`\bcompared\s+(?:to|with)\b`,
+    String.raw`(?:(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?\s+)?\b(?:cheaper|(?:less|more)\s+expensive|pricier|costlier)\s+than\b`,
+    String.raw`(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?\s+(?:less|more)\s+than\b`,
+    String.raw`(?<![\d.,])\d+\s+(?:fewer\s+trips?|trips?\s+fewer|more\s+trips?|trips?\s+more)\s+than\b`,
+    String.raw`\bsav(?:es?|ing)\s+(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?\b`,
+    String.raw`(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?\s+savings?\b`,
+    String.raw`\b(?:over|below|under)\s+${OTHER_TRUCK_REF}\b`,
+    String.raw`[,;(]\s*(?:while|whereas)\b`,
+    String.raw`\s+(?:while|whereas)\s+${OTHER_TRUCK_REF}\b`,
+  ].join("|"),
+  "i",
+);
+const DISALLOWED_FEASIBILITY_SOURCE =
+  String.raw`\b(?:disallowed|infeasible|unfeasible|(?:not|(?:is|are)n['’]t)\s+(?:feasible|allowed)|(?:not|(?:is|are)n['’]t|(?:cannot|can['’]t|doesn['’]t|does\s+not)\s+fit)\s+within\s+(?:the\s+)?3(?:[- ]trip(?:\s+(?:dock\s+)?limit)?|\s+trips)|over[- ]?limit|over\s+(?:the\s+)?3(?:[- ]trip(?:\s+(?:dock\s+)?limit)?|\s+trips)|exceed(?:s|ing)?\s+(?:the\s+)?3(?:[- ]trip(?:\s+(?:dock\s+)?limit)?|\s+trips))\b|>\s*3(?:[- ]trip(?:\s+(?:dock\s+)?limit)?|\s+trips)\b`;
+const DISALLOWED_FEASIBILITY_PATTERN = new RegExp(DISALLOWED_FEASIBILITY_SOURCE, "i");
+const DISALLOWED_FEASIBILITY_GLOBAL = new RegExp(DISALLOWED_FEASIBILITY_SOURCE, "gi");
+const FEASIBLE_PATTERN =
+  /\b(?:feasible|allowed|within\s+(?:the\s+)?3(?:[- ]trip(?:\s+(?:dock\s+)?limit)?|\s+trips))\b|(?:<=|≤)\s*3(?:[- ]trip(?:\s+(?:dock\s+)?limit)?|\s+trips)\b/i;
 const TIE_WORD_PATTERN = /\b(?:tie[sd]?(?!\s*[- ]?breaker)|joint\s+winners?)\b/i;
 const ANY_ANSWER_CONFIRMATION_PATTERN = /\bRecorded:\s*"[^"]+"/;
 
@@ -161,13 +202,38 @@ function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
   return a.every((item) => setB.has(item));
 }
 
+function stripOptionComparisons(text: string): string {
+  return text
+    .split(/(?<!\bvs\.)(?<=[.!?])\s+/i)
+    .map((sentence) => {
+      const withoutInline = sentence.replace(INLINE_TRUCK_COMPARISON_DELTA, " ");
+      return withoutInline.split(COMPARISON_CLAUSE_SPLIT)[0] ?? withoutInline;
+    })
+    .join(" ")
+    .trim();
+}
+
 function extractTotalCostsUsd(text: string): number[] {
-  const cleaned = text.replace(/(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?\s*\/\s*trip\b/gi, "");
+  const cleaned = text
+    .replace(
+      /(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?(?:\s*\(\s*(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?\s*\))?\s*(?:\/\s*(?:started\s+)?trip|\b(?:per|a|each)\s+(?:started\s+)?trip)\b/gi,
+      " ",
+    )
+    .replace(
+      /(?<![\d.,])\d+(?:\s*trips?)?\s*(?:×|\*|[xX](?=\s*(?:\$|USD\b)))\s*(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?(?!\d|[.,]\d)/gi,
+      " ",
+    )
+    .replace(
+      /(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?\s*(?:×|\*|[xX](?=\s*\d))\s*\d+(?!\d|[.,]\d)(?:\s*trips?)?/gi,
+      " ",
+    )
+    .replace(/(?<![\d.,])\d+(?:\s*trips?)?\s*@\s*(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?(?=\s*(?:=|→|->))/gi, " ")
+    .replace(/(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?(?:\s*\+\s*(?:\$\s*|\bUSD\s+)\d+(?:\.\d+)?)+(?=\s*(?:=|→|->))/gi, " ");
   const values: number[] = [];
-  for (const match of cleaned.matchAll(/(?:\$\s*|\bUSD\s+)(\d+(?:\.\d+)?)(?!\d|[.,]\d)/gi)) {
+  for (const match of cleaned.matchAll(/(?:\$\s*|\bUSD\s+)(\d+(?:,\d{3})*(?:\.\d+)?)(?!\d|[.,]\d)/gi)) {
     const raw = match[1];
     if (raw === undefined) continue;
-    const val = Number(raw);
+    const val = Number(raw.replace(/,/g, ""));
     if (Number.isFinite(val)) values.push(val);
   }
   return values;
@@ -175,14 +241,21 @@ function extractTotalCostsUsd(text: string): number[] {
 
 function extractActiveTripCounts(text: string): number[] {
   const cleaned = text
-    .replace(/\b(?:max(?:imum)?|limit|within|exceeds?)\s+(?:the\s+)?3\s+trips?\b/gi, "")
-    .replace(/(?:<=|≤|>)\s*3\s*trips?\b/gi, "")
-    .replace(/\b3[- ]trip(?:\s+limit)?\b/gi, "")
-    .replace(/\+\s*\d+\s*trips?\b/gi, "")
-    .replace(/\b\d+\s*crates?\s*\/\s*trip\b/gi, "");
+    .replace(/\b(?:max(?:imum)?|up\s+to)\s+\d+\s+crates?\s+in\s+3\s+trips?\b/gi, " ")
+    .replace(
+      /\b(?:max(?:imum)?|limit|within|exceed(?:s|ing)?|more\s+than|over|under|at\s+most|up\s+to|beyond|above)\s+(?:the\s+)?3\s+trips?\b/gi,
+      " ",
+    )
+    .replace(/\bmax(?:imum)?\s+trips?\s*[:=]\s*3\b/gi, " ")
+    .replace(/(?:<=|≤|>)\s*3\s*trips?\b/gi, " ")
+    .replace(/\b3[- ]trip(?:\s+(?:dock\s+)?limit)?\b/gi, " ")
+    .replace(/\+\s*\d+\s*trips?\b/gi, " ")
+    .replace(/\b\d+\s*crates?\s*\/\s*trip\b/gi, " ");
   const counts: number[] = [];
-  for (const match of cleaned.matchAll(/(?<![\d.,+-])(\d+)(?!\d|[.,]\d)\s+trips?\b/gi)) {
-    const raw = match[1];
+  for (const match of cleaned.matchAll(
+    /(?<![\d.,+-])(\d+)(?!\d|[.,]\d)\s+trips?\b|\btrips?\s*[:=]\s*(\d+)(?!\d|[.,]\d)/gi,
+  )) {
+    const raw = match[1] ?? match[2];
     if (raw === undefined) continue;
     counts.push(Number(raw));
   }
@@ -190,48 +263,112 @@ function extractActiveTripCounts(text: string): number[] {
 }
 
 function explicitLoadSplitsMatch(text: string, expectedLoadSplit: string): boolean {
-  for (const match of text.matchAll(/(?<![\d+])(\d+(?:\+\d+)+)(?![\d+])/g)) {
-    if (match[1] !== expectedLoadSplit) return false;
+  for (const match of text.matchAll(/(?<![\d+])(\d+(?:\s*\+\s*\d+)+)(?![\d+])/g)) {
+    const split = match[1]?.replace(/\s+/g, "");
+    if (split !== undefined && split !== expectedLoadSplit) return false;
+  }
+  for (const match of text.matchAll(
+    /\bloads?\s*[:=]\s*(\d+(?:\s*\+\s*\d+)*)(?!\d|[.,]\d|\s*(?:\/|×|\*|x\b|trips?\b|crates?\s*\/))/gi,
+  )) {
+    const split = match[1]?.replace(/\s+/g, "");
+    if (split !== undefined && split !== expectedLoadSplit) return false;
   }
   return true;
 }
 
-export function feasibilityTextMatches(text: string, expectedFeasible: boolean): boolean {
+function classifyFeasibility(text: string): { hasFeasible: boolean; hasDisallowed: boolean } {
   const withoutSlotPhrases = text
-    .replace(/\b(?:3\s+)?allowed\s+(?:trip\s+)?slots?\b/gi, "")
-    .replace(/\b(?:disallowed\s+)?overflow\s+(?:slots?|zone)\b/gi, "");
-  const hasDisallowed =
-    /\b(?:disallowed|infeasible|not\s+feasible|over[- ]?limit|exceeds?\s+(?:the\s+)?3[- ]trip)\b/i.test(
-      withoutSlotPhrases,
-    );
-  const stripped = withoutSlotPhrases.replace(/\b(?:disallowed|infeasible|not\s+feasible)\b/gi, "");
-  const hasFeasible = /\b(?:feasible|allowed|within\s+(?:the\s+)?3[- ]trip)\b/i.test(stripped);
+    .replace(/\b(?:3\s+)?allowed\s+(?:trip\s+)?slots?\b/gi, " ")
+    .replace(/\b(?:disallowed\s+)?overflow\s+(?:slots?|zone)\b/gi, " ");
+  const hasDisallowed = DISALLOWED_FEASIBILITY_PATTERN.test(withoutSlotPhrases);
+  const stripped = withoutSlotPhrases.replace(DISALLOWED_FEASIBILITY_GLOBAL, " ");
+  const hasFeasible = FEASIBLE_PATTERN.test(stripped);
+  return { hasFeasible, hasDisallowed };
+}
+
+export function feasibilityTextMatches(text: string, expectedFeasible: boolean): boolean {
+  const { hasFeasible, hasDisallowed } = classifyFeasibility(text);
   return expectedFeasible ? hasFeasible && !hasDisallowed : hasDisallowed && !hasFeasible;
 }
 
-export function verifyPictureMetrics(visibleLabelText: string, exp: CrateTruckExpectation): boolean {
-  const normalized = normalizeSpace(visibleLabelText);
-  if (!normalized) return false;
-  const trips = extractActiveTripCounts(normalized);
-  if (trips.length === 0 || !trips.every((t) => t === exp.trips)) return false;
-  if (!feasibilityTextMatches(normalized, exp.feasible)) return false;
-  const costs = extractTotalCostsUsd(normalized);
-  if (costs.length === 0 || !costs.every((c) => c === exp.totalCostUsd)) return false;
-  if (!explicitLoadSplitsMatch(normalized, exp.loadSplit)) return false;
-  return true;
+interface OptionFactsCheck {
+  hasTrips: boolean;
+  tripsOk: boolean;
+  hasFeasibility: boolean;
+  feasibilityOk: boolean;
+  hasCosts: boolean;
+  costsOk: boolean;
+  loadSplitsOk: boolean;
 }
 
-export function verifyPictureConsequence(consequenceText: string, exp: CrateTruckExpectation): boolean {
-  const normalized = normalizeSpace(consequenceText);
-  if (!normalized) return false;
-  const primaryClause = normalized.split(WINNER_COMPARISON_SPLIT)[0] ?? normalized;
-  const trips = extractActiveTripCounts(primaryClause);
-  if (trips.length === 0 || !trips.every((t) => t === exp.trips)) return false;
-  if (!feasibilityTextMatches(primaryClause, exp.feasible)) return false;
-  const costs = extractTotalCostsUsd(primaryClause);
-  if (costs.length === 0 || !costs.every((c) => c === exp.totalCostUsd)) return false;
-  if (!explicitLoadSplitsMatch(primaryClause, exp.loadSplit)) return false;
-  return true;
+function inspectOptionFacts(text: string, exp: CrateTruckExpectation): OptionFactsCheck {
+  const normalized = normalizeSpace(text);
+  if (!normalized) {
+    return {
+      hasTrips: false,
+      tripsOk: true,
+      hasFeasibility: false,
+      feasibilityOk: true,
+      hasCosts: false,
+      costsOk: true,
+      loadSplitsOk: true,
+    };
+  }
+  const ownClause = stripOptionComparisons(normalized);
+  const trips = extractActiveTripCounts(ownClause);
+  const { hasFeasible, hasDisallowed } = classifyFeasibility(ownClause);
+  const hasFeasibility = hasFeasible || hasDisallowed;
+  const feasibilityOk =
+    !hasFeasibility || (exp.feasible ? hasFeasible && !hasDisallowed : hasDisallowed && !hasFeasible);
+  const costs = extractTotalCostsUsd(ownClause);
+  return {
+    hasTrips: trips.length > 0,
+    tripsOk: trips.every((t) => t === exp.trips),
+    hasFeasibility,
+    feasibilityOk,
+    hasCosts: costs.length > 0,
+    costsOk: costs.every((c) => c === exp.totalCostUsd),
+    loadSplitsOk: explicitLoadSplitsMatch(ownClause, exp.loadSplit),
+  };
+}
+
+export function verifyPictureMetrics(visibleLabelText: string, exp: CrateTruckExpectation): boolean {
+  const facts = inspectOptionFacts(visibleLabelText, exp);
+  return (
+    facts.hasTrips &&
+    facts.tripsOk &&
+    facts.hasFeasibility &&
+    facts.feasibilityOk &&
+    facts.hasCosts &&
+    facts.costsOk &&
+    facts.loadSplitsOk
+  );
+}
+
+export function verifyPictureConsequence(
+  consequenceText: string,
+  exp: CrateTruckExpectation,
+  svgVisibleLabelText = "",
+): boolean {
+  const captionFacts = inspectOptionFacts(consequenceText, exp);
+  const svgFacts = inspectOptionFacts(svgVisibleLabelText, exp);
+  if (
+    !captionFacts.tripsOk ||
+    !captionFacts.feasibilityOk ||
+    !captionFacts.costsOk ||
+    !captionFacts.loadSplitsOk ||
+    !svgFacts.tripsOk ||
+    !svgFacts.feasibilityOk ||
+    !svgFacts.costsOk ||
+    !svgFacts.loadSplitsOk
+  ) {
+    return false;
+  }
+  return (
+    (captionFacts.hasTrips || svgFacts.hasTrips) &&
+    (captionFacts.hasFeasibility || svgFacts.hasFeasibility) &&
+    (captionFacts.hasCosts || svgFacts.hasCosts)
+  );
 }
 
 function parseCostCellUsd(costCell: string): number | null {
@@ -242,7 +379,7 @@ function parseCostCellUsd(costCell: string): number | null {
   const primary = Number(match[1]);
   const note = match[2];
   if (note !== undefined) {
-    for (const extra of extractTotalCostsUsd(note)) {
+    for (const extra of extractTotalCostsUsd(stripOptionComparisons(note))) {
       if (extra !== primary) return null;
     }
   }
@@ -289,14 +426,15 @@ export function verifyCrateTripsTable(
     const parsedTrips = extractActiveTripCounts(tripsCell);
     if (parsedTrips.length === 0 || !parsedTrips.every((t) => t === expRow.trips)) return false;
     if (!explicitLoadSplitsMatch(tripsCell, expRow.loadSplit)) return false;
-    const parenLoadMatch = tripsCell.match(/\(\s*(\d+(?:\+\d+)*)(?:\s+crates?)?\s*\)/i);
-    if (parenLoadMatch?.[1] !== undefined && parenLoadMatch[1] !== expRow.loadSplit) return false;
+    const parenLoadMatch = tripsCell.match(/\(\s*(\d+(?:\s*\+\s*\d+)*)(?:\s+crates?)?\s*\)/i);
+    if (parenLoadMatch?.[1] !== undefined && parenLoadMatch[1].replace(/\s+/g, "") !== expRow.loadSplit) return false;
 
     if (!feasibilityTextMatches(statusCell, expRow.feasible)) return false;
 
     const cost = parseCostCellUsd(costCell);
     if (cost === null || cost !== expRow.totalCostUsd) return false;
-    if (expRow.feasible && /\b(?:disallowed|infeasible)\b/i.test(costCell)) return false;
+    const costFeas = classifyFeasibility(stripOptionComparisons(costCell));
+    if (expRow.feasible ? costFeas.hasDisallowed : costFeas.hasFeasible) return false;
   }
   return true;
 }
@@ -311,7 +449,7 @@ export function baselineLineMatches(
 ): boolean {
   if (!BASELINE_LINE_PREFIX.test(baselineLine)) return false;
   const nOk = new RegExp(`\\bN\\s*=\\s*${baselineCrates}(?!\\d|[.,]\\d)`, "i").test(baselineLine);
-  const baseClause = baselineLine.split(WINNER_COMPARISON_SPLIT)[0] ?? baselineLine;
+  const baseClause = baselineLine.split(COMPARISON_CLAUSE_SPLIT)[0] ?? baselineLine;
   const foundOptions = optionLabels.filter((label) => baseClause.includes(label));
   const trips = extractActiveTripCounts(baseClause);
   const costs = extractTotalCostsUsd(baseClause);
@@ -831,7 +969,7 @@ export async function gradeCrateTripsApplet(
       }
 
       const consequenceText = await readConsequenceText(container, optSpec.label);
-      if (!verifyPictureConsequence(consequenceText, optSpec)) {
+      if (!verifyPictureConsequence(consequenceText, optSpec, pic.visibleLabelText)) {
         consequencesOk = false;
         reasons.push(`picture:consequence-mismatch:${optSpec.label}`);
       }
@@ -1007,7 +1145,7 @@ export async function gradeCrateTripsApplet(
               cardOk =
                 geomOk &&
                 verifyPictureMetrics(pic.visibleLabelText, dyn) &&
-                verifyPictureConsequence(consequenceText, dyn);
+                verifyPictureConsequence(consequenceText, dyn, pic.visibleLabelText);
             }
             if (!cardOk) {
               stepDynamicOk = false;
@@ -1119,7 +1257,7 @@ export async function gradeCrateTripsApplet(
         pic.clippedLabelCount === 0 &&
         pic.overlappingLabelCount === 0 &&
         verifyPictureMetrics(pic.visibleLabelText, picSpec) &&
-        verifyPictureConsequence(consequenceText, picSpec);
+        verifyPictureConsequence(consequenceText, picSpec, pic.visibleLabelText);
       if (!readableOk) {
         inspectPicturesReadableOk = false;
         reasons.push(`inspect:picture-unreadable:${picSpec.label}`);

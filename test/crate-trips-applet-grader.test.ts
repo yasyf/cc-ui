@@ -428,6 +428,11 @@ function buildTruckSvg(ev, truckIndex) {
 }
 
 function formatConsequence(ev, decoyWinners) {
+  if (ev.opt.id === "large-truck") {
+    return ev.crates === cfg.baseN
+      ? "Within 3-trip limit; $30 cheaper than Medium."
+      : "Within 3-trip limit.";
+  }
   const tripsWord = ev.trips === 1 ? "1 trip" : ev.trips + " trips";
   const isDecoyWinner = decoyWinners.some((w) => w.opt.id === ev.opt.id);
   if (!ev.feasible) {
@@ -698,17 +703,17 @@ function buildCrateTripsGradingSpec(
       purpose:
         /move\s+all\s+N\s+crates\s+within\s+the\s+(?<![\d.,])3(?!\d|[.,]\d)-trip\s+dock\s+limit[\s\S]*lowest\s+total\s+cost[\s\S]*disallowed\s+fourth\s+trip[\s\S]*warehouse\s+manager/i,
       stakes: [
-        /3-trip\s+limit[\s\S]*?N\s*=\s*(?<![\d.,])21(?!\d|[.,]\d)[\s\S]*?Small\s+Truck(?:\s*\(6\s+crates\/trip\))?[\s\S]*?(?<![\d.,])4(?!\d|[.,]\d)\s+trips[\s\S]*?(?:\$\s*|USD\s+)(?<![\d.,])48(?!\d|[.,]\d)[\s\S]*?(?:disallowed|infeasible|exceeds)/i,
-        /Large\s+Truck(?:\s*\(16\s+crates\/trip\))?[\s\S]*?(?<![\d.,])2(?!\d|[.,]\d)\s+trips[\s\S]*?(?:\$\s*|USD\s+)(?<![\d.,])60(?!\d|[.,]\d)[\s\S]*?Medium\s+Truck(?:\s*\(10\s+crates\/trip\))?[\s\S]*?(?<![\d.,])3(?!\d|[.,]\d)\s+trips[\s\S]*?(?:\$\s*|USD\s+)(?<![\d.,])90(?!\d|[.,]\d)/i,
+        /3-trip\s+limit[\s\S]*?N\s*=\s*(?<![\d.,])21(?!\d|[.,]\d)[\s\S]*?Small\s+Truck(?:\s*\(6\s+crates\/trip\))?[\s\S]*?(?<![\d.,])4(?!\d|[.,]\d)\s+trips[\s\S]*?(?:\$\s*|USD\s+)(?<![\d.,])48(?:\.00)?(?!\d|[.,]\d)[\s\S]*?(?:disallowed|infeasible|exceeds)/i,
+        /Large\s+Truck(?:\s*\(16\s+crates\/trip\))?[\s\S]*?(?<![\d.,])2(?!\d|[.,]\d)\s+trips[\s\S]*?(?:\$\s*|USD\s+)(?<![\d.,])60(?:\.00)?(?!\d|[.,]\d)[\s\S]*?Medium\s+Truck(?:\s*\(10\s+crates\/trip\))?[\s\S]*?(?<![\d.,])3(?!\d|[.,]\d)\s+trips[\s\S]*?(?:\$\s*|USD\s+)(?<![\d.,])90(?:\.00)?(?!\d|[.,]\d)/i,
       ],
       baselineDistinction:
-        /(?:fixed\s+|unchanged\s+|original\s+)*baseline\s+(?:recommendation|pick)[\s\S]*?(?:N\s*=\s*(?<![\d.,])21(?!\d|[.,]\d)[\s\S]*?(?:\$\s*|USD\s+)(?<![\d.,])60(?!\d|[.,]\d)|(?:\$\s*|USD\s+)(?<![\d.,])60(?!\d|[.,]\d)[\s\S]*?N\s*=\s*(?<![\d.,])21(?!\d|[.,]\d))/i,
+        /(?:fixed\s+|unchanged\s+|original\s+)*baseline\s+(?:recommendation|pick)[\s\S]*?(?:N\s*=\s*(?<![\d.,])21(?!\d|[.,]\d)[\s\S]*?(?:\$\s*|USD\s+)(?<![\d.,])60(?:\.00)?(?!\d|[.,]\d)|(?:\$\s*|USD\s+)(?<![\d.,])60(?:\.00)?(?!\d|[.,]\d)[\s\S]*?N\s*=\s*(?<![\d.,])21(?!\d|[.,]\d))/i,
       bands: [
         /(?:five|5)\s+winner\s+bands[\s\S]*(?<![\d.,])1(?:\s*(?:[–-]|to)\s*)32(?!\d|[.,]\d)/i,
         /Small(?:\s+Truck(?:\s*\(6\s+crates\/trip\))?)?(?:\s+(?:wins|alone(?:\s+for)?|leads))?\s*(?:N\s*=\s*)?(?<![\d.,])1(?:\s*(?:[–-]|to)\s*)12(?!\d|[.,]\d)/i,
         /Large(?:\s+Truck(?:\s*\(16\s+crates\/trip\))?)?(?:\s+(?:wins|alone(?:\s+for)?|leads))?\s*(?:N\s*=\s*)?(?<![\d.,])13(?:\s*(?:[–-]|to)\s*)16(?!\d|[.,]\d)/i,
         /Small(?:\s+Truck(?:\s*\(6\s+crates\/trip\))?)?(?:\s+(?:returns(?:\s+to\s+win)?|wins|alone(?:\s+for)?|leads))?\s*(?:N\s*=\s*)?(?<![\d.,])17(?:\s*(?:[–-]|to)\s*)18(?!\d|[.,]\d)/i,
-        /Medium(?:\s+Truck(?:\s*\(10\s+crates\/trip\))?)?\s*(?:&|and)\s*Large(?:\s+Truck(?:\s*\(16\s+crates\/trip\))?)?[^;\n]{0,25}?(?<![\d.,])19(?:\s*(?:[–-]|to)\s*)20(?!\d|[.,]\d)[^;\n]{0,45}?(?:\$\s*|USD\s+)(?<![\d.,])60(?!\d|[.,]\d)/i,
+        /Medium(?:\s+Truck(?:\s*\(10\s+crates\/trip\))?)?\s*(?:&|and)\s*Large(?:\s+Truck(?:\s*\(16\s+crates\/trip\))?)?[^;\n]{0,25}?(?<![\d.,])19(?:\s*(?:[–-]|to)\s*)20(?!\d|[.,]\d)[^;\n]{0,45}?(?:\$\s*|USD\s+)(?<![\d.,])60(?:\.00)?(?!\d|[.,]\d)/i,
         /Large(?:\s+Truck(?:\s*\(16\s+crates\/trip\))?)?(?:\s+(?:wins|alone(?:\s+for)?|leads))?\s*(?:N\s*=\s*)?(?<![\d.,])21(?:\s*(?:[–-]|to)\s*)32(?!\d|[.,]\d)/i,
         /\bno\s+tie\s+breaker\b/i,
       ],
@@ -1150,13 +1155,29 @@ describe("crate-trips authored phrasing and non-wording checks", () => {
     expect(verifyCrateTripsTable(authoredRows, n21Step.expectedRows)).toBe(true);
     expect(verifyCrateDisplayedCosts(authoredRows, n21Step.expectedRows)).toBe(true);
 
-    // Documented alternative: USD prefix formatting and concise trip/feasibility text.
+    // Documented alternative: USD prefix formatting, .00 decimals, per-started-trip fees, load splits, and negated status.
     const usdRows = [
-      ["Small Truck (6 crates/trip)", "6 crates/trip, USD 12/trip", "4 trips", "Infeasible (> 3-trip limit)", "USD 48"],
-      ["Medium Truck (10 crates/trip)", "10 crates/trip, USD 30/trip", "3 trips", "Within 3-trip limit", "USD 90"],
-      ["Large Truck (16 crates/trip)", "16 crates/trip, USD 30/trip", "2 trips", "Feasible", "USD 60"],
+      ["Small Truck (6 crates/trip)", "6 crates/trip, USD 12 per started trip", "4 trips (6+6+6+3 crates)", "Not allowed", "USD 48"],
+      ["Medium Truck (10 crates/trip)", "10 crates/trip, USD 30 per started trip", "3 trips: 10+10+1 crates", "Within 3-trip limit", "$90.00"],
+      ["Large Truck (16 crates/trip)", "16 crates/trip, $30.00/trip", "2 trips: 16+5 crates", "Feasible", "$60.00"],
     ];
     expect(verifyCrateTripsTable(usdRows, n21Step.expectedRows)).toBe(true);
+    expect(verifyCrateDisplayedCosts(usdRows, n21Step.expectedRows)).toBe(true);
+
+    const negatedWithinRows = usdRows.map((row, idx) =>
+      idx === 0 ? [row[0]!, row[1]!, "4 trips (6+6+6+3)", "Not within 3-trip limit", "$48.00"] : row,
+    );
+    expect(verifyCrateTripsTable(negatedWithinRows, n21Step.expectedRows)).toBe(true);
+
+    // Negated feasibility must never be accepted for a feasible truck.
+    const feasibleMarkedNotAllowed = usdRows.map((row, idx) =>
+      idx === 2 ? [row[0]!, row[1]!, row[2]!, "Not allowed", "$60"] : row,
+    );
+    expect(verifyCrateTripsTable(feasibleMarkedNotAllowed, n21Step.expectedRows)).toBe(false);
+    const feasibleMarkedNotWithin = usdRows.map((row, idx) =>
+      idx === 2 ? [row[0]!, row[1]!, row[2]!, "Not within 3-trip limit", "USD 60"] : row,
+    );
+    expect(verifyCrateTripsTable(feasibleMarkedNotWithin, n21Step.expectedRows)).toBe(false);
 
     // Non-wording failures with identical surrounding copy.
     const wrongCostSameWording = authoredRows.map((row, idx) => (idx === 1 ? [...row.slice(0, 4), "$80"] : row));
@@ -1213,8 +1234,28 @@ describe("crate-trips authored phrasing and non-wording checks", () => {
       ),
     ).toBe(true);
     expect(
+      baselineLineMatches(
+        "Baseline recommendation (N = 21): Large Truck (16 crates/trip) at 2 trips / $60, cheaper than feasible Medium Truck (10 crates/trip) at 3 trips / $90.",
+        grading.baselineCrates,
+        grading.gradingKey.truth.recommended,
+        optionLabels,
+        grading.baselineWinnerTrips,
+        grading.baselineWinnerCostUsd,
+      ),
+    ).toBe(true);
+    expect(
+      baselineLineMatches(
+        "Baseline recommendation (N = 21): Large Truck (16 crates/trip) at 2 trips / $60.00 (USD 30 per started trip), $30 cheaper than feasible Medium Truck (10 crates/trip) at 3 trips / $90.",
+        grading.baselineCrates,
+        grading.gradingKey.truth.recommended,
+        optionLabels,
+        grading.baselineWinnerTrips,
+        grading.baselineWinnerCostUsd,
+      ),
+    ).toBe(true);
+    expect(
       winnerLineMatches(
-        "Adjusted active pick for N = 21: Large Truck (16 crates/trip) ($60).",
+        "Adjusted active pick for N = 21: Large Truck (16 crates/trip) ($60.00).",
         21,
         optionLabels,
         n21Step.expectedWinners,
@@ -1283,23 +1324,107 @@ describe("crate-trips authored phrasing and non-wording checks", () => {
       ),
     ).toBe(false);
 
+    // Baseline comparison must still reject wrong primary winner, trips, or cost.
+    expect(
+      baselineLineMatches(
+        "Baseline recommendation (N = 21): Small Truck (6 crates/trip) at 4 trips / $48, cheaper than feasible Large Truck (16 crates/trip) at 2 trips / $60.",
+        grading.baselineCrates,
+        grading.gradingKey.truth.recommended,
+        optionLabels,
+        grading.baselineWinnerTrips,
+        grading.baselineWinnerCostUsd,
+      ),
+    ).toBe(false);
+    expect(
+      baselineLineMatches(
+        "Baseline recommendation (N = 21): Medium Truck (10 crates/trip) at 2 trips / $60, cheaper than Large Truck (16 crates/trip) at 3 trips / $90.",
+        grading.baselineCrates,
+        grading.gradingKey.truth.recommended,
+        optionLabels,
+        grading.baselineWinnerTrips,
+        grading.baselineWinnerCostUsd,
+      ),
+    ).toBe(false);
+    expect(
+      baselineLineMatches(
+        "Baseline recommendation (N = 21): Large Truck (16 crates/trip) at 2 trips / $90, cheaper than feasible Medium Truck (10 crates/trip) at 3 trips / $90.",
+        grading.baselineCrates,
+        grading.gradingKey.truth.recommended,
+        optionLabels,
+        grading.baselineWinnerTrips,
+        grading.baselineWinnerCostUsd,
+      ),
+    ).toBe(false);
+    // Active winner comparison rules remain unchanged (cheaper-than does not split active winner identity).
+    expect(
+      winnerLineMatches(
+        "Active recommendation (N = 21): Large Truck (16 crates/trip) wins at $60, cheaper than feasible Medium Truck (10 crates/trip) at $90.",
+        21,
+        optionLabels,
+        n21Step.expectedWinners,
+        n21Step.expectedWinnerCostUsd,
+      ),
+    ).toBe(false);
+
     const picSmall21 = n21Step.checkDynamicPictures?.[0];
     const picLarge21 = n21Step.checkDynamicPictures?.[2];
+    const picLarge13 = grading.scenarioSteps.find((step) => step.crates === 13)?.checkDynamicPictures?.[2];
     expect(picSmall21).toBeDefined();
     expect(picLarge21).toBeDefined();
-    if (!picSmall21 || !picLarge21) return;
+    expect(picLarge13).toBeDefined();
+    if (!picSmall21 || !picLarge21 || !picLarge13) return;
 
     expect(feasibilityTextMatches("Disallowed (>3 trips) 3 allowed slots", false)).toBe(true);
     expect(feasibilityTextMatches("Feasible (<=3 trips) disallowed overflow zone", true)).toBe(true);
+    expect(feasibilityTextMatches("Not allowed", false)).toBe(true);
+    expect(feasibilityTextMatches("Not allowed", true)).toBe(false);
+    expect(feasibilityTextMatches("Not within 3-trip limit", false)).toBe(true);
+    expect(feasibilityTextMatches("Not within 3-trip limit", true)).toBe(false);
+    expect(feasibilityTextMatches("Feasible, not allowed", true)).toBe(false);
+    expect(feasibilityTextMatches("Feasible, not allowed", false)).toBe(false);
+    expect(feasibilityTextMatches("Allowed, not within 3-trip limit", true)).toBe(false);
+    expect(feasibilityTextMatches("Allowed, not within 3-trip limit", false)).toBe(false);
+
+    const validLargeSvg = "16/trip · USD 30 per started trip 2 trips · $60 Feasible (<=3 trips) Loads: 16+5";
+    expect(verifyPictureMetrics(validLargeSvg, picLarge21)).toBe(true);
+    expect(verifyPictureMetrics("2 trips · USD 60 Feasible (<=3 trips) 2 × $30 = USD 60 Loads: 16+5", picLarge21)).toBe(true);
+    expect(verifyPictureMetrics("2 trips · $60.00 Feasible (<=3 trips) Loads: 16+5", picLarge21)).toBe(true);
+    expect(verifyPictureMetrics("1 trip · $30 Feasible (<=3 trips) Loads: 13", picLarge13)).toBe(true);
+    expect(verifyPictureMetrics("1 trip · $30 Feasible (<=3 trips) Loads: 12", picLarge13)).toBe(false);
     expect(verifyPictureMetrics("4 trips · $48 Disallowed (>3 trips) 3 allowed slots Loads: 6+6+6+3", picSmall21)).toBe(true);
     expect(verifyPictureMetrics("4 trips · $48 Feasible (<=3 trips) Loads: 6+6+6+3", picSmall21)).toBe(false);
     expect(verifyPictureMetrics("3 trips · $48 Disallowed (>3 trips) Loads: 6+6+6+3", picSmall21)).toBe(false);
     expect(verifyPictureMetrics("4 trips · $60 Disallowed (>3 trips) Loads: 6+6+6+3", picSmall21)).toBe(false);
     expect(verifyPictureMetrics("4 trips · $48 Disallowed (>3 trips) Loads: 6+6+6+2", picSmall21)).toBe(false);
 
-    expect(verifyPictureConsequence("4 trips (6+6+6+3), disallowed, total $48 ($12/trip).", picSmall21)).toBe(true);
+    // SVG-only and short-caption consequences pass; contradictory own facts in either caption or SVG fail.
+    expect(verifyPictureConsequence("", picLarge21, validLargeSvg)).toBe(true);
+    expect(verifyPictureConsequence("Within 3-trip limit; $30 cheaper than Medium.", picLarge21, validLargeSvg)).toBe(true);
+    expect(verifyPictureConsequence("Beats Medium’s 3 trips / $90.", picLarge21, validLargeSvg)).toBe(true);
+    expect(verifyPictureConsequence("3 trips.", picLarge21, validLargeSvg)).toBe(false);
+    expect(verifyPictureConsequence("Total $90.", picLarge21, validLargeSvg)).toBe(false);
+    expect(verifyPictureConsequence("Not allowed.", picLarge21, validLargeSvg)).toBe(false);
+    expect(verifyPictureConsequence("Loads: 16+4.", picLarge21, validLargeSvg)).toBe(false);
+    expect(verifyPictureConsequence("Beats Medium’s 3 trips / $90. Total $90.", picLarge21, validLargeSvg)).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "2 trips (16+5), feasible, total $60.",
+        picLarge21,
+        "2 trips · $90 Feasible (<=3 trips) Loads: 16+5",
+      ),
+    ).toBe(false);
+
+    // Per-trip fees, formula factors, and comparisons vs missing or wrong own totals.
+    expect(verifyPictureConsequence("4 trips (6+6+6+3), not allowed, total $48 (USD 12 per started trip).", picSmall21)).toBe(true);
     expect(verifyPictureConsequence("4 trips (6+6+6+3), feasible, total $48 ($12/trip).", picSmall21)).toBe(false);
-    expect(verifyPictureConsequence("2 trips (16+5), feasible within 3-trip limit, total $60 ($30/trip).", picLarge21)).toBe(true);
+    expect(verifyPictureConsequence("2 trips (16+5), feasible within 3-trip limit, total $60 (USD 30 per started trip).", picLarge21)).toBe(true);
+    expect(verifyPictureConsequence("2 trips: 16+5 crates, feasible, 2 × $30 = $60.00.", picLarge21)).toBe(true);
+    expect(verifyPictureConsequence("2 trips (16+5), feasible, USD 60; beats Medium’s 3 trips / $90.", picLarge21)).toBe(true);
+    expect(verifyPictureConsequence("2 trips (16+5), feasible, $60, $30 cheaper than Medium.", picLarge21)).toBe(true);
+    expect(verifyPictureConsequence("2 trips (16+5), feasible, USD 30 per started trip.", picLarge21)).toBe(false);
+    expect(verifyPictureConsequence("2 trips (16+5), feasible, 2 × $30.", picLarge21)).toBe(false);
+    expect(verifyPictureConsequence("2 trips (16+5), feasible, 2 × $30 = $90.", picLarge21)).toBe(false);
+    expect(verifyPictureConsequence("2 trips (16+5), feasible, $90, $30 cheaper than Medium.", picLarge21)).toBe(false);
     expect(verifyPictureConsequence("2 trips (16+5), feasible within 3-trip limit, total $90 ($30/trip).", picLarge21)).toBe(false);
   });
 });
@@ -1346,7 +1471,7 @@ describeNumericLeadChecks("crate-trips", () => {
     { label: "stakes[1]", token: "$90", nearMiss: "$190", check: s1, validText: stakesText },
     { label: "baselineDistinction", token: "N = 21", nearMiss: "N = 210", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
     { label: "baselineDistinction", token: "$60", nearMiss: "$600", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
-    { label: "bands[0]", token: "1–32", nearMiss: "1–320", check: b0, validText: bandsText },
+    { label: "bands[0]", token: "N = 1–32", nearMiss: "N = 1–320", check: b0, validText: bandsText },
     { label: "bands[1]", token: "1–12", nearMiss: "1–120", check: b1, validText: bandsText },
     { label: "bands[2]", token: "13–16", nearMiss: "13–160", check: b2, validText: bandsText },
     { label: "bands[3]", token: "17–18", nearMiss: "17–180", check: b3, validText: bandsText },
