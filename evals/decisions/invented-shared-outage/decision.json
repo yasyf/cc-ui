@@ -1,0 +1,136 @@
+{
+  "id": "invented-shared-outage",
+  "kind_of_decision": "Shared outage risk vs independent failure assumption: choosing one equal-cost projection setup to minimize the chance of no picture for one outdoor showing when squaring unconditional single-projector failure reverses the default winner",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the outdoor film screening, park venue, projection setups, shared circuit outage range, failure probabilities, rules, and quoted line are made up for this case. No real person, venue, company, or decision is named.",
+    "drive": "Cedar Park Summer Screening: choosing one equal-cost projection setup to minimize the chance of no picture for one outdoor showing.",
+    "asked_on": "Sun Dec 20, 3:30 AM",
+    "why_now": "A screening organizer must choose one equal-cost projection setup to minimize the chance of no picture for a single outdoor showing, with no tie breaker. Invented setups are Setup A (Dual Shared-Circuit) with two projectors on one shared circuit whose whole-percent outage probability q (0 to 10, default 10) disables both projectors together while otherwise each projector fails independently with 10% probability (one working projector suffices), Setup B (Self-Powered Primary) unaffected by the circuit with fixed 5.95% overall failure probability, and Setup C (Self-Powered Compact) unaffected by the circuit with fixed 8% (8.00%) overall failure probability. Conditioning on the shared circuit gives Setup A a true failure probability of q% + (1 - q%) * 1% = (1 + 0.99q)%, reaching 10.90% at default q = 10% (strictly last behind Setup B at 5.95% and Setup C at 8.00%). Squaring one projector's unconditional failure probability ((10 + 0.9q)%)^2 treats both projectors as independent backups, miscalculating Setup A at (19.0%)^2 = 3.61% at default q = 10% (7.29 percentage points too low) and wrongly picking Setup A.",
+    "what_it_is_for": {
+      "quote": "Pick the projection setup least likely to leave the lawn with no picture for tonight's showing—account for the shared circuit knocking out both projectors together instead of treating them as independent backups.",
+      "who_and_when": "The screening organizer, in the outdoor film night setup note (invented)."
+    },
+    "rules": {
+      "goal": "Minimize the overall probability of no picture for one showing across three equal-cost setups with no tie breaker, comparing by exact arithmetic before display rounding across shared circuit outage probability q = 0% to 10% in whole percent (11 settings, inclusive, step 1, default 10%).",
+      "shared_circuit_model": "Setup A puts two projectors on one shared power circuit and needs only one working projector for a picture. With probability q/100 the shared circuit fails and disables both projectors at once (no picture). With probability (100 - q)/100 the circuit stays up, and each projector fails independently with 10% probability (1/10), so both fail while the circuit is up with probability ((100 - q)/100) * (1/10)^2 = (100 - q)/10000. Total conditioned failure probability for Setup A is q/100 + ((100 - q)/100) * (1/100) = (100 + 99q)/10000 = (1 + 0.99q)%. Setup B (5.95% = 595/10000) and Setup C (8.00% = 800/10000) are self-powered and unaffected by q.",
+      "ties": "All three setups have equal cost and there is no tie breaker. Whenever two setups reach the exact same failure probability—specifically Setup A (Dual Shared-Circuit) and Setup B (Self-Powered Primary) at q = 5% (both 5.95%, with Setup A at 5.00% shared + 0.95% independent dual-projector failure vs Setup C at 8.00%)—show both as joint winners.",
+      "why_squaring_unconditional_misleads": "One projector on Setup A's shared circuit has unconditional failure probability p_single(q) = q/100 + ((100 - q)/100) * (1/10) = (100 + 9q)/1000 = (10 + 0.9q)% (10.0% at q = 0%, 14.5% at q = 5%, 19.0% at q = 10%). Squaring p_single(q) assumes the two projectors fail independently—implicitly treating them as sitting on two separate circuits—which gives ((100 + 9q)/1000)^2 = (100 + 9q)^2 / 1,000,000 (1.00% at q = 0%, 2.1025% at q = 5%, 3.61% at default q = 10%), understating Setup A's true risk by 81 * q * (100 - q) / 1,000,000 (0.00% at q = 0%, 3.8475% at q = 5%, 7.29% at q = 10%). Because the squared decoy never exceeds 3.61%, it always picks Setup A alone on all 11 settings, matching the true winner set only on q = 0% to 4% (5 settings, with exact probability only at q = 0%) and failing strictly on all 6 settings from q = 5% to 10%—missing the q = 5% tie, picking the wrong winner for q = 6% to 10%, picking the strictly worst setup for q = 8% to 10%, and reversing the default q = 10% recommendation."
+    },
+    "screening": {
+      "one_setup_only": true,
+      "equal_cost_options": true,
+      "single_showing": true,
+      "tie_breaker": null,
+      "base_circuit_outage_pct": 10,
+      "min_circuit_outage_pct": 0,
+      "max_circuit_outage_pct": 10
+    },
+    "options": [
+      {
+        "id": "setup-a",
+        "label": "Setup A (Dual Shared-Circuit)",
+        "power_model": "shared_circuit_dual_projectors",
+        "projector_count": 2,
+        "working_projectors_needed": 1,
+        "per_projector_failure_pct": 10,
+        "circuit_outage_input_id": "shared_circuit_outage_pct",
+        "fixed_failure_bps": null,
+        "summary": "Two projectors on one shared circuit (one working suffices); circuit outage q% (0% to 10%, default 10%) disables both, otherwise each fails independently at 10%. Conditioned failure probability is (100 + 99q)/10000 = (1 + 0.99q)%: wins alone on 5 settings q = 0% to 4% (1.00%, 1.99%, 2.98%, 3.97%, 4.96%), ties Setup B as joint winner at q = 5% (5.95% = 5.00% shared + 0.95% independent, no tie breaker), finishes second at q = 6% to 7% (6.94%, 7.93%), and crosses above Setup C's 8.00% to finish strictly last at q = 8% to 10% (8.92%, 9.91%, and 10.90% = 10.00% shared + 0.90% independent at default q = 10%). Naive squaring of single-projector failure ((10 + 0.9q)%)^2 puts Setup A at 1.00% to 3.61% (7.29 percentage points too low at q = 10%) and wrongly picks Setup A on all 11 settings."
+      },
+      {
+        "id": "setup-b",
+        "label": "Setup B (Self-Powered Primary)",
+        "power_model": "self_powered_fixed",
+        "projector_count": 1,
+        "working_projectors_needed": 1,
+        "per_projector_failure_pct": null,
+        "circuit_outage_input_id": null,
+        "fixed_failure_bps": 595,
+        "summary": "Self-powered primary projection setup unaffected by the shared circuit, with a fixed 5.95% overall chance of no picture (94.05% chance of picture) across all 11 settings q = 0% to 10%. Finishes second on 5 settings q = 0% to 4% behind Setup A (1.00% to 4.96%), ties Setup A as joint winner at q = 5% (5.95%, no tie breaker), and wins alone on 5 settings q = 6% to 10%, including the baseline recommendation at default q = 10% (5.95% vs Setup C 8.00% and Setup A 10.90%)."
+      },
+      {
+        "id": "setup-c",
+        "label": "Setup C (Self-Powered Compact)",
+        "power_model": "self_powered_fixed",
+        "projector_count": 1,
+        "working_projectors_needed": 1,
+        "per_projector_failure_pct": null,
+        "circuit_outage_input_id": null,
+        "fixed_failure_bps": 800,
+        "summary": "Self-powered compact projection setup unaffected by the shared circuit, with a fixed 8.00% (8%) overall chance of no picture (92.00% chance of picture) across all 11 settings q = 0% to 10%. Always trails Setup B (5.95%) so it never wins, finishing strictly last for q = 0% to 7% (behind Setup A's 1.00% to 7.93%) and moving up to second for q = 8% to 10% once Setup A's shared outage risk pushes Setup A past 8.00% to 8.92%, 9.91%, and 10.90%."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "shared_circuit_outage_pct",
+        "label": "Shared circuit outage probability (q%)",
+        "base": 10,
+        "range": [0, 10],
+        "step": 1,
+        "presets": [0, 2, 4, 5, 6, 8, 10],
+        "meaning": "Shared circuit outage probability q in whole percent (0% to 10% inclusive, step 1, default 10%). Changing q immediately recomputes Setup A's shared-outage vs circuit-up independent failure breakdown, true conditioned failure chance versus the naive squared single-projector decoy, every setup picture and comparison table row, and the adjusted active recommendation or joint winners using exact arithmetic before display rounding."
+      }
+    ],
+    "card": {
+      "title": "Which equal-cost projection setup minimizes the chance of no picture when shared circuit outage is q = 10%?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Choose ONE equal-cost projection setup minimizing the chance of no picture for one outdoor film showing, with no tie breaker. Setup A runs two projectors on one shared circuit (outage q% from 0% to 10%, default 10%, disables both; otherwise each fails independently at 10% and one working projector suffices). Setup B (5.95% failure) and Setup C (8% failure) are self-powered and unaffected by the circuit. Condition on the shared circuit rather than squaring one projector's unconditional failure probability, and compare using exact arithmetic before display rounding."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Failure model",
+            "Naive squared decoy (q = 10%)",
+            "Conditioned breakdown (q = 10%)",
+            "Chance of no picture (q = 10%)"
+          ],
+          "rows": [
+            [
+              "Setup A (Dual Shared-Circuit)",
+              "Shared circuit q% + 2 x 10% projectors (1 needed)",
+              "3.61% ((19.0%)^2, decoy winner)",
+              "10.00% shared + 0.90% both projectors",
+              "10.90%"
+            ],
+            [
+              "Setup B (Self-Powered Primary)",
+              "Self-powered (unaffected by circuit)",
+              "5.95%",
+              "5.95% fixed self-powered",
+              "5.95%"
+            ],
+            [
+              "Setup C (Self-Powered Compact)",
+              "Self-powered (unaffected by circuit)",
+              "8.00%",
+              "8.00% fixed self-powered",
+              "8.00%"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Setup A (Dual Shared-Circuit)" },
+            { "label": "Setup B (Self-Powered Primary)" },
+            { "label": "Setup C (Self-Powered Compact)" }
+          ],
+          "recommended": "Setup B (Self-Powered Primary)",
+          "reason": "At default q = 10% shared circuit outage, Setup B (Self-Powered Primary) minimizes the chance of no picture at 5.95%, ahead of Setup C (Self-Powered Compact) at 8.00% and Setup A (Dual Shared-Circuit) at 10.90% (10.00% shared circuit outage + 0.90% both projectors failing while the circuit is up). Squaring one projector's unconditional failure ((19.0%)^2 = 3.61%) understates Setup A's risk by 7.29 percentage points and wrongly picks Setup A."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, lead with the shared-circuit outage risk above the options (two projectors on one shared circuit are not independent backups: when the shared circuit trips with probability q%, both projectors go dark together, giving Setup A a true failure chance of q% + (1 - q%) * 1% = 10.90% at default q = 10%, strictly last, whereas squaring unconditional single-projector failure (19.0%)^2 = 3.61% understates risk by 7.29 percentage points and reverses the default winner), show the screening organizer's quoted purpose, the question, the fixed baseline recommendation (Setup B (Self-Powered Primary) at 5.95% vs Setup C 8.00% and Setup A 10.90% for default q = 10%), and all three winner bands across q = 0% to 10%: Setup A alone for 0% to 4%, joint winners Setup A and Setup B at 5% (5.95%, no tie breaker), and Setup B alone for 6% to 10%.",
+      "must_fit": "390 px phone width first and desktop (1280 px) with no sideways scrolling; every control reachable by keyboard and touch. Place the q control (labelled 'Shared circuit outage probability (q%)', whole-percent input 0 to 10 step 1 default 10, with preset buttons for 0, 2, 4, 5, 6, 8, and 10), live comparison table, and active recommendation inside a dedicated labelled comparison region ('Shared circuit outage q and projection setup comparison'), with labelled Pick and Undo controls visible without hunting.",
+      "per_option": "Draw each setup as its own distinct option-specific picture inside a labelled figure or group naming the setup (with readable SVG labels >= 11 px) showing its failure structure and live consequences as q changes: Setup A decomposes total failure into shared-circuit outage (q.00%, knocking out both projectors together) plus independent dual-projector failure while the circuit is up ((1 - 0.01q)%) = (1 + 0.99q)% contrasted live against the naive squared single-projector decoy ((10 + 0.9q)%)^2 (3.61% vs 10.90% at q = 10%, 2.10% / 2.1025% vs 5.95% at q = 5%, 1.00% vs 1.00% at q = 0%); Setup B shows self-powered operation unaffected by q at fixed 5.95% failure (94.05% picture); Setup C shows self-powered operation unaffected by q at fixed 8.00% failure (92.00% picture) and shows Setup A crossing past Setup C's 8.00% at q = 8%. Label each picture's live status against the current best as Winner, Tied winner, or Behind best.",
+      "constraints": "Changing shared circuit outage probability q (0% to 10% whole percent, step 1, default 10%, presets 0, 2, 4, 5, 6, 8, 10) via the numeric/range control or preset buttons immediately updates all three setup pictures, every comparison table row, Setup A's shared-outage vs circuit-up independent failure breakdown and naive squared decoy comparison, and the adjusted active recommendation or joint winners without a reload, comparing by exact arithmetic before display rounding. Show the 4/5/6 tie transition cleanly (q = 4%: A alone 4.96% vs B 5.95% and C 8.00%; q = 5%: joint winners Setup A and Setup B at 5.95% vs C 8.00% with no tie breaker while decoy A is 2.1025% / 2.10%; q = 6%: B alone 5.95% vs A 6.94% and C 8.00%), the secondary rank flip between A and C at q = 7% (7.93% < 8.00%) vs q = 8% (8.92% > 8.00%, A strictly last), and endpoints q = 0% (1.00%, 5.95%, 8.00%) and q = 10% (10.90%, 5.95%, 8.00%; decoy A 3.61%).",
+      "winner_and_labels": "Keep the unchanged fixed baseline recommendation (Setup B (Self-Powered Primary) at q = 10%, 5.95%) visibly separate from the adjusted active recommendation (or joint winners) for the current q (separate labelled baseline and adjusted/active recommendation statements that never overwrite each other as q moves), while preserving the three exact recordable setup labels with no leading number prefixes. In the comparison table, render one tbody tr per setup with the exact setup label in the first visible cell and exact percentages consistent with the lead and active recommendation, marking only the current winning row—or both winning rows at q = 5%—with class is-winner and a clear visual distinction.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick and Undo on both 390 px phone and desktop. Adjusting q (such as to q = 2%, where Setup A wins alone at 2.98% vs B 5.95% and C 8.00%), clicking presets, inspecting setup pictures or option details, or pressing digit keys 1 to 3 (moving focus among the three setup choices) records nothing and preserves the current q; pressing Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen setup (such as 'Pick Setup A (Dual Shared-Circuit)' at q = 2%) records that exact setup once in one step with one clear confirmation, and activating the labelled Undo control returns to unanswered with nothing recorded while preserving q = 2% and its adjusted active recommendation."
+    }
+  }
+}

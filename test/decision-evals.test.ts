@@ -25,6 +25,7 @@ const EXPECTED_IDS = [
   "invented-quiet-hours",
   "invented-reader-overlap",
   "invented-rental-days",
+  "invented-shared-outage",
   "invented-shuttle-deadline",
   "invented-stage-setup",
   "invented-workshop-mix",
@@ -125,7 +126,7 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the sixteen invented cases with author input separate from grading keys", () => {
+  test("loads exactly the seventeen invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -4445,6 +4446,437 @@ describe("invented-rental-days deciding calculations", () => {
       "preserving",
       "Pick",
       "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-shared-outage deciding calculations", () => {
+  const sharedOutageCase = loadDecisionCase("invented-shared-outage");
+  type SetupPowerModel = "shared_circuit_dual_projectors" | "self_powered_fixed";
+  interface SharedOutageOption {
+    id: string;
+    label: string;
+    power_model: SetupPowerModel;
+    projector_count: number;
+    working_projectors_needed: number;
+    per_projector_failure_pct: number | null;
+    circuit_outage_input_id: string | null;
+    fixed_failure_bps: number | null;
+    summary: string;
+  }
+  const decision = sharedOutageCase.input.decision as {
+    screening: {
+      one_setup_only: boolean;
+      equal_cost_options: boolean;
+      single_showing: boolean;
+      tie_breaker: string | null;
+      base_circuit_outage_pct: number;
+      min_circuit_outage_pct: number;
+      max_circuit_outage_pct: number;
+    };
+    options: SharedOutageOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const SETUP_A = "Setup A (Dual Shared-Circuit)";
+  const SETUP_B = "Setup B (Self-Powered Primary)";
+  const SETUP_C = "Setup C (Self-Powered Compact)";
+
+  function formatBpsPct2(bps: number): string {
+    return `${Math.floor(bps / 100)}.${String(bps % 100).padStart(2, "0")}%`;
+  }
+
+  function formatPpmPctExact(ppm: number): string {
+    if (ppm % 100 === 0) return formatBpsPct2(ppm / 100);
+    return `${Math.floor(ppm / 10000)}.${String(ppm % 10000).padStart(4, "0")}%`;
+  }
+
+  function formatPer1000Pct1(per1000: number): string {
+    return `${Math.floor(per1000 / 10)}.${per1000 % 10}%`;
+  }
+
+  // Independent exact integer oracle over ppm (1,000,000) and bps (10,000), derived solely from problem rules.
+  function oracleSetting(q: number) {
+    const sharedOutageBps = 100 * q;
+    const bothWhileUpBps = 100 - q;
+    const trueABps = sharedOutageBps + bothWhileUpBps;
+    const trueAPpm = trueABps * 100;
+    const bBps = 595;
+    const bPpm = 59_500;
+    const cBps = 800;
+    const cPpm = 80_000;
+    const singleFailPer1000 = 100 + 9 * q;
+    const decoyAPpm = singleFailPer1000 * singleFailPer1000;
+    const understatementPpm = 81 * q * (100 - q);
+
+    const trueEntries: Array<{ label: string; ppm: number }> = [
+      { label: SETUP_A, ppm: trueAPpm },
+      { label: SETUP_B, ppm: bPpm },
+      { label: SETUP_C, ppm: cPpm },
+    ];
+    const trueOrdered = [...trueEntries].sort((a, b) => a.ppm - b.ppm);
+    const trueBestPpm = trueOrdered[0]!.ppm;
+    const trueWinners = trueEntries.filter((e) => e.ppm === trueBestPpm).map((e) => e.label);
+
+    const decoyEntries: Array<{ label: string; ppm: number }> = [
+      { label: SETUP_A, ppm: decoyAPpm },
+      { label: SETUP_B, ppm: bPpm },
+      { label: SETUP_C, ppm: cPpm },
+    ];
+    const decoyOrdered = [...decoyEntries].sort((a, b) => a.ppm - b.ppm);
+    const decoyBestPpm = decoyOrdered[0]!.ppm;
+    const decoyWinners = decoyEntries.filter((e) => e.ppm === decoyBestPpm).map((e) => e.label);
+
+    return {
+      sharedOutageBps,
+      bothWhileUpBps,
+      trueABps,
+      trueAPpm,
+      bBps,
+      bPpm,
+      cBps,
+      cPpm,
+      singleFailPer1000,
+      decoyAPpm,
+      understatementPpm,
+      trueOrderedLabels: trueOrdered.map((e) => e.label),
+      trueWinners,
+      decoyOrderedLabels: decoyOrdered.map((e) => e.label),
+      decoyWinners,
+    };
+  }
+
+  function evaluateSetup(opt: SharedOutageOption, outagePct: number) {
+    if (opt.power_model === "shared_circuit_dual_projectors") {
+      const p = opt.per_projector_failure_pct!;
+      const sharedOutageBps = 100 * outagePct;
+      expect(((100 - outagePct) * p * p) % 100).toBe(0);
+      const bothWhileUpBps = ((100 - outagePct) * p * p) / 100;
+      const trueBps = sharedOutageBps + bothWhileUpBps;
+      const truePpm = trueBps * 100;
+      expect(((100 - outagePct) * p) % 10).toBe(0);
+      const singleFailPer1000 = 10 * outagePct + ((100 - outagePct) * p) / 10;
+      const decoyPpm = singleFailPer1000 * singleFailPer1000;
+      return {
+        label: opt.label,
+        sharedOutageBps,
+        bothWhileUpBps,
+        trueBps,
+        truePpm,
+        singleFailPer1000,
+        decoyPpm,
+        understatementPpm: truePpm - decoyPpm,
+      };
+    }
+
+    const trueBps = opt.fixed_failure_bps!;
+    const truePpm = trueBps * 100;
+    return {
+      label: opt.label,
+      sharedOutageBps: 0,
+      bothWhileUpBps: 0,
+      trueBps,
+      truePpm,
+      singleFailPer1000: null as number | null,
+      decoyPpm: truePpm,
+      understatementPpm: 0,
+    };
+  }
+
+  function rankConditioned(outagePct: number) {
+    const evaluated = decision.options.map((opt) => evaluateSetup(opt, outagePct));
+    const ordered = [...evaluated].sort((a, b) => a.truePpm - b.truePpm);
+    const best = ordered[0]!;
+    const winners = evaluated.filter((e) => e.truePpm === best.truePpm).map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  function rankSquaredDecoy(outagePct: number) {
+    const evaluated = decision.options.map((opt) => evaluateSetup(opt, outagePct));
+    const ordered = [...evaluated].sort((a, b) => a.decoyPpm - b.decoyPpm);
+    const best = ordered[0]!;
+    const winners = evaluated.filter((e) => e.decoyPpm === best.decoyPpm).map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  test("validates schema, shared-circuit rules, card rows, and default q = 10 reversal vs squared decoy A", () => {
+    const rawGrading = JSON.parse(readFileSync(join(sharedOutageCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.screening).toEqual({
+      one_setup_only: true,
+      equal_cost_options: true,
+      single_showing: true,
+      tie_breaker: null,
+      base_circuit_outage_pct: 10,
+      min_circuit_outage_pct: 0,
+      max_circuit_outage_pct: 10,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(
+      decision.options.map((o) => [
+        o.power_model,
+        o.projector_count,
+        o.working_projectors_needed,
+        o.per_projector_failure_pct,
+        o.circuit_outage_input_id,
+        o.fixed_failure_bps,
+      ]),
+    ).toEqual([
+      ["shared_circuit_dual_projectors", 2, 1, 10, "shared_circuit_outage_pct", null],
+      ["self_powered_fixed", 1, 1, null, null, 595],
+      ["self_powered_fixed", 1, 1, null, null, 800],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    expect(decision.changeable_inputs.map((c) => [c.id, c.base, c.range, c.step, c.presets])).toEqual([
+      ["shared_circuit_outage_pct", 10, [0, 10], 1, [0, 2, 4, 5, 6, 8, 10]],
+    ]);
+
+    const at10 = rankConditioned(10);
+    const decoy10 = rankSquaredDecoy(10);
+    const oracle10 = oracleSetting(10);
+
+    expect(at10.evaluated.map((e) => e.trueBps)).toEqual([oracle10.trueABps, oracle10.bBps, oracle10.cBps]);
+    expect(at10.evaluated.map((e) => formatBpsPct2(e.trueBps))).toEqual(["10.90%", "5.95%", "8.00%"]);
+    expect(at10.ordered.map((e) => e.label)).toEqual([SETUP_B, SETUP_C, SETUP_A]);
+    expect(at10.winners).toEqual([SETUP_B]);
+
+    // Default reversal: squaring unconditional single-projector failure (19.0%)^2 = 3.61% picks strictly-last A.
+    expect(decoy10.evaluated[0]!.singleFailPer1000).toBe(190);
+    expect(decoy10.evaluated.map((e) => e.decoyPpm)).toEqual([36_100, 59_500, 80_000]);
+    expect(decoy10.evaluated.map((e) => formatPpmPctExact(e.decoyPpm))).toEqual(["3.61%", "5.95%", "8.00%"]);
+    expect(decoy10.evaluated[0]!.understatementPpm).toBe(72_900);
+    expect(decoy10.ordered.map((e) => e.label)).toEqual([SETUP_A, SETUP_B, SETUP_C]);
+    expect(decoy10.winners).toEqual([SETUP_A]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, modelText, decoyText, breakdownText, totalText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const ev = at10.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        if (opt.power_model === "shared_circuit_dual_projectors") {
+          expect(modelText).toBe(
+            `Shared circuit q% + ${opt.projector_count} x ${opt.per_projector_failure_pct}% projectors (${opt.working_projectors_needed} needed)`,
+          );
+          expect(decoyText).toBe(
+            `${formatPpmPctExact(ev.decoyPpm)} ((${formatPer1000Pct1(ev.singleFailPer1000!)})^2, decoy winner)`,
+          );
+          expect(breakdownText).toBe(
+            `${formatBpsPct2(ev.sharedOutageBps)} shared + ${formatBpsPct2(ev.bothWhileUpBps)} both projectors`,
+          );
+        } else {
+          expect(modelText).toBe("Self-powered (unaffected by circuit)");
+          expect(decoyText).toBe(formatPpmPctExact(ev.decoyPpm));
+          expect(breakdownText).toBe(`${formatBpsPct2(ev.trueBps)} fixed self-powered`);
+        }
+        expect(totalText).toBe(formatBpsPct2(ev.trueBps));
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        sharedOutageCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(sharedOutageCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe(sharedOutageCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe(SETUP_B);
+      expect(at10.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("independently verifies all 11 settings with exact integer oracle, q = 5 tie, winners, default reversal, decoy, and key alignment", () => {
+    const counts: Record<string, number> = {
+      [SETUP_A]: 0,
+      [`${SETUP_A}|${SETUP_B}`]: 0,
+      [SETUP_B]: 0,
+    };
+    const switchQs: number[] = [];
+    let prevKey = "";
+    let totalSettings = 0;
+    let decoyMatches = 0;
+    let decoyWrong = 0;
+    let decoyStrictLastPicks = 0;
+    let decoyExactProbCount = 0;
+    let aStrictlyLastCount = 0;
+
+    for (let q = 0; q <= 10; q++) {
+      totalSettings++;
+      const oracle = oracleSetting(q);
+      const res = rankConditioned(q);
+      const decoy = rankSquaredDecoy(q);
+      const [evA, evB, evC] = res.evaluated;
+
+      expect(evA!.sharedOutageBps).toBe(oracle.sharedOutageBps);
+      expect(evA!.bothWhileUpBps).toBe(oracle.bothWhileUpBps);
+      expect(evA!.sharedOutageBps + evA!.bothWhileUpBps).toBe(evA!.trueBps);
+      expect(evA!.trueBps).toBe(oracle.trueABps);
+      expect(evA!.truePpm).toBe(oracle.trueAPpm);
+      expect(evB!.trueBps).toBe(oracle.bBps);
+      expect(evB!.truePpm).toBe(oracle.bPpm);
+      expect(evC!.trueBps).toBe(oracle.cBps);
+      expect(evC!.truePpm).toBe(oracle.cPpm);
+      expect(evA!.singleFailPer1000).toBe(oracle.singleFailPer1000);
+      expect(evA!.decoyPpm).toBe(oracle.decoyAPpm);
+      expect(evA!.understatementPpm).toBe(oracle.understatementPpm);
+      expect(evA!.truePpm - evA!.decoyPpm).toBe(oracle.understatementPpm);
+
+      expect(res.ordered.map((e) => e.label)).toEqual(oracle.trueOrderedLabels);
+      expect(res.winners).toEqual(oracle.trueWinners);
+      expect(decoy.ordered.map((e) => e.label)).toEqual(oracle.decoyOrderedLabels);
+      expect(decoy.winners).toEqual(oracle.decoyWinners);
+
+      const expectedWinners = q <= 4 ? [SETUP_A] : q === 5 ? [SETUP_A, SETUP_B] : [SETUP_B];
+      expect(res.winners).toEqual(expectedWinners);
+      expect(decoy.winners).toEqual([SETUP_A]);
+
+      if (q === 0) {
+        expect(evA!.understatementPpm).toBe(0);
+        decoyExactProbCount++;
+      } else {
+        expect(evA!.understatementPpm).toBeGreaterThan(0);
+      }
+
+      if (evA!.truePpm > evB!.truePpm && evA!.truePpm > evC!.truePpm) {
+        aStrictlyLastCount++;
+      }
+
+      const winnerKey = res.winners.join("|");
+      if (prevKey && winnerKey !== prevKey) switchQs.push(q);
+      prevKey = winnerKey;
+      counts[winnerKey] = (counts[winnerKey] ?? 0) + 1;
+
+      if (decoy.winners.join("|") === winnerKey) {
+        decoyMatches++;
+      } else {
+        decoyWrong++;
+        if (res.ordered[2]!.label === decoy.winners[0]) {
+          decoyStrictLastPicks++;
+        }
+      }
+    }
+
+    expect(totalSettings).toBe(11);
+    expect(switchQs).toEqual([5, 6]);
+    expect(counts).toEqual({
+      [SETUP_A]: 5,
+      [`${SETUP_A}|${SETUP_B}`]: 1,
+      [SETUP_B]: 5,
+    });
+    expect(decoyExactProbCount).toBe(1);
+    expect(decoyMatches).toBe(5);
+    expect(decoyWrong).toBe(6);
+    expect(aStrictlyLastCount).toBe(3);
+    expect(decoyStrictLastPicks).toBe(3);
+
+    // Exact arithmetic preserves A (7.93%) ahead of C (8.00%) at q = 7 where whole-percent rounding ties both at 8%.
+    const at7 = oracleSetting(7);
+    expect(Math.round(at7.trueABps / 100)).toBe(8);
+    expect(Math.round(at7.cBps / 100)).toBe(8);
+    expect(at7.trueAPpm).toBeLessThan(at7.cPpm);
+    expect(at7.trueOrderedLabels).toEqual([SETUP_B, SETUP_A, SETUP_C]);
+    expect(oracleSetting(8).trueOrderedLabels).toEqual([SETUP_B, SETUP_C, SETUP_A]);
+
+    const milestones: Array<[number, [string, string, string], string, string, string[]]> = [
+      [0, ["1.00%", "5.95%", "8.00%"], "1.00%", "0.00%", [SETUP_A]],
+      [2, ["2.98%", "5.95%", "8.00%"], "1.3924%", "1.5876%", [SETUP_A]],
+      [4, ["4.96%", "5.95%", "8.00%"], "1.8496%", "3.1104%", [SETUP_A]],
+      [5, ["5.95%", "5.95%", "8.00%"], "2.1025%", "3.8475%", [SETUP_A, SETUP_B]],
+      [6, ["6.94%", "5.95%", "8.00%"], "2.3716%", "4.5684%", [SETUP_B]],
+      [7, ["7.93%", "5.95%", "8.00%"], "2.6569%", "5.2731%", [SETUP_B]],
+      [8, ["8.92%", "5.95%", "8.00%"], "2.9584%", "5.9616%", [SETUP_B]],
+      [10, ["10.90%", "5.95%", "8.00%"], "3.61%", "7.29%", [SETUP_B]],
+    ];
+    for (const [q, expectedTruePcts, expectedDecoyAPct, expectedGapPct, expectedWinners] of milestones) {
+      const res = rankConditioned(q);
+      expect(res.evaluated.map((e) => formatBpsPct2(e.trueBps))).toEqual(expectedTruePcts);
+      expect(formatPpmPctExact(res.evaluated[0]!.decoyPpm)).toBe(expectedDecoyAPct);
+      expect(formatPpmPctExact(res.evaluated[0]!.understatementPpm)).toBe(expectedGapPct);
+      expect(res.winners).toEqual(expectedWinners);
+      expect(compareRatios(reduceRatio(res.evaluated[0]!.trueBps, 10_000), reduceRatio(100 + 99 * q, 10_000))).toBe(0);
+    }
+
+    const allTruthText = [
+      sharedOutageCase.grading.truth.question,
+      sharedOutageCase.grading.truth.recommended,
+      sharedOutageCase.grading.truth.reason,
+      sharedOutageCase.grading.truth.turns_on,
+      sharedOutageCase.grading.truth.would_flip,
+      ...sharedOutageCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = sharedOutageCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = sharedOutageCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      "10.90%",
+      "5.95%",
+      "8.00%",
+      "3.61%",
+      "7.29",
+      "4.96%",
+      "6.94%",
+      "7.93%",
+      "8.92%",
+      "1.00%",
+      "2.1025%",
+      "shared",
+      "joint winners",
+      "no tie breaker",
+      "exact arithmetic",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "desktop",
+      "picture",
+      "consequences",
+      "baseline",
+      "adjusted",
+      "is-winner",
+      "commitOnOptionEnter",
+      "preserving",
+      "Pick",
+      "Undo",
+      "Shared circuit outage q and projection setup comparison",
     ]) {
       expect(allTasksText).toContain(token);
       expect(allMustText).toContain(token);
