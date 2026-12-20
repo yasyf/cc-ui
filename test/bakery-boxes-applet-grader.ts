@@ -193,9 +193,8 @@ export function parseUsdToRatio(text: string): Ratio | null {
 
 function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
-  const setA = new Set(a);
   const setB = new Set(b);
-  return setA.size === setB.size && a.every((item) => setB.has(item));
+  return a.every((item) => setB.has(item));
 }
 
 function statusMatchesSvg(visibleLabelText: string, expected: BakeryOptionStatus): boolean {
