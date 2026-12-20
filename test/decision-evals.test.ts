@@ -24,6 +24,7 @@ const EXPECTED_IDS = [
   "invented-print-cutover",
   "invented-quiet-hours",
   "invented-reader-overlap",
+  "invented-rental-days",
   "invented-shuttle-deadline",
   "invented-stage-setup",
   "invented-workshop-mix",
@@ -124,7 +125,7 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the fifteen invented cases with author input separate from grading keys", () => {
+  test("loads exactly the sixteen invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -4099,6 +4100,348 @@ describe("invented-workshop-mix deciding calculations", () => {
       "no tie breaker",
       "baseline",
       "active",
+      "preserving",
+      "Pick",
+      "Undo",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-rental-days deciding calculations", () => {
+  const rentalCase = loadDecisionCase("invented-rental-days");
+  type RentalPricingModel = "flat_daily" | "base_plus_daily" | "all_days_threshold";
+  interface RentalOption {
+    id: string;
+    label: string;
+    pricing_model: RentalPricingModel;
+    base_fee_usd: number;
+    daily_rate_usd: number;
+    threshold_days: number | null;
+    discounted_all_days_rate_usd: number | null;
+    summary: string;
+  }
+  const decision = rentalCase.input.decision as {
+    rental: {
+      one_plan_only: boolean;
+      exact_days_only: boolean;
+      allow_padding: boolean;
+      allow_mixing: boolean;
+      tie_breaker: string | null;
+      base_days: number;
+      min_days: number;
+      max_days: number;
+    };
+    options: RentalOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const PLAN_A = "Plan A (Flat Daily)";
+  const PLAN_B = "Plan B (Base Plus Low Daily)";
+  const PLAN_C = "Plan C (10-Day All-Days Tier)";
+
+  function evaluatePlan(opt: RentalOption, days: number) {
+    let totalUsd: number;
+    let marginalUsd: number;
+    let discountedAllDays = false;
+
+    if (opt.pricing_model === "flat_daily") {
+      totalUsd = opt.daily_rate_usd * days;
+      marginalUsd = totalUsd;
+    } else if (opt.pricing_model === "base_plus_daily") {
+      totalUsd = opt.base_fee_usd + opt.daily_rate_usd * days;
+      marginalUsd = totalUsd;
+    } else {
+      const threshold = opt.threshold_days!;
+      const discountedRate = opt.discounted_all_days_rate_usd!;
+      if (days >= threshold) {
+        discountedAllDays = true;
+        totalUsd = discountedRate * days;
+        const fullRateDays = threshold - 1;
+        const discountedDays = days - fullRateDays;
+        marginalUsd = opt.daily_rate_usd * fullRateDays + discountedRate * discountedDays;
+      } else {
+        totalUsd = opt.daily_rate_usd * days;
+        marginalUsd = totalUsd;
+      }
+    }
+
+    return {
+      label: opt.label,
+      totalUsd,
+      marginalUsd,
+      discountedAllDays,
+      marginalOverchargeUsd: marginalUsd - totalUsd,
+    };
+  }
+
+  function rankAllDays(days: number) {
+    const evaluated = decision.options.map((opt) => evaluatePlan(opt, days));
+    const ordered = [...evaluated].sort((a, b) => a.totalUsd - b.totalUsd);
+    const best = ordered[0]!;
+    const winners = evaluated.filter((e) => e.totalUsd === best.totalUsd).map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  function rankMarginalDecoy(days: number) {
+    const evaluated = decision.options.map((opt) => evaluatePlan(opt, days));
+    const ordered = [...evaluated].sort((a, b) => a.marginalUsd - b.marginalUsd);
+    const best = ordered[0]!;
+    const winners = evaluated.filter((e) => e.marginalUsd === best.marginalUsd).map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  test("validates schema, pricing rules, card rows, and default d = 10 vs marginal decoy B", () => {
+    const rawGrading = JSON.parse(readFileSync(join(rentalCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.rental).toEqual({
+      one_plan_only: true,
+      exact_days_only: true,
+      allow_padding: false,
+      allow_mixing: false,
+      tie_breaker: null,
+      base_days: 10,
+      min_days: 1,
+      max_days: 14,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(
+      decision.options.map((o) => [
+        o.pricing_model,
+        o.base_fee_usd,
+        o.daily_rate_usd,
+        o.threshold_days,
+        o.discounted_all_days_rate_usd,
+      ]),
+    ).toEqual([
+      ["flat_daily", 0, 10, null, null],
+      ["base_plus_daily", 24, 6, null, null],
+      ["all_days_threshold", 0, 14, 10, 7],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    expect(decision.changeable_inputs.map((c) => [c.id, c.base, c.range, c.step, c.presets])).toEqual([
+      ["rental_days", 10, [1, 14], 1, [1, 5, 6, 7, 9, 10, 14]],
+    ]);
+
+    const at10 = rankAllDays(10);
+    const decoy10 = rankMarginalDecoy(10);
+    expect(at10.evaluated.map((e) => e.totalUsd)).toEqual([100, 84, 70]);
+    expect(at10.ordered.map((e) => e.label)).toEqual([PLAN_C, PLAN_B, PLAN_A]);
+    expect(at10.winners).toEqual([PLAN_C]);
+
+    // Marginal-discount error: discounting only days from day 10 onwards picks wrong default winner B.
+    expect(decoy10.evaluated.map((e) => e.marginalUsd)).toEqual([100, 84, 133]);
+    expect(decoy10.evaluated[2]!.marginalOverchargeUsd).toBe(63);
+    expect(decoy10.ordered.map((e) => e.label)).toEqual([PLAN_B, PLAN_A, PLAN_C]);
+    expect(decoy10.winners).toEqual([PLAN_B]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, ruleText, decoyText, breakdownText, totalText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const ev = at10.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        if (opt.pricing_model === "flat_daily") {
+          expect(ruleText).toBe(`$${opt.daily_rate_usd}/day`);
+          expect(decoyText).toBe(`$${ev.marginalUsd}`);
+          expect(breakdownText).toBe(`10 x $${opt.daily_rate_usd}`);
+        } else if (opt.pricing_model === "base_plus_daily") {
+          expect(ruleText).toBe(`$${opt.base_fee_usd} base + $${opt.daily_rate_usd}/day`);
+          expect(decoyText).toBe(`$${ev.marginalUsd} (marginal decoy winner)`);
+          expect(breakdownText).toBe(`$${opt.base_fee_usd} + 10 x $${opt.daily_rate_usd}`);
+        } else {
+          expect(ruleText).toBe(
+            `$${opt.daily_rate_usd}/day (< ${opt.threshold_days} d); $${opt.discounted_all_days_rate_usd}/day all days (>= ${opt.threshold_days} d)`,
+          );
+          expect(decoyText).toBe(
+            `$${ev.marginalUsd} (${opt.threshold_days! - 1} x $${opt.daily_rate_usd} + 1 x $${opt.discounted_all_days_rate_usd})`,
+          );
+          expect(breakdownText).toBe(`10 x $${opt.discounted_all_days_rate_usd} (all-days tier)`);
+        }
+        expect(totalText).toBe(`$${ev.totalUsd}`);
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(rentalCase.grading.truth.options.map((o) => o.label));
+      expect(decision.card.title).toBe(rentalCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe(rentalCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe(PLAN_C);
+      expect(at10.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("independently checks all 14 whole days, tie at 6, 9-to-10 cliff, all winners, marginal decoy, and key alignment", () => {
+    const counts: Record<string, number> = {
+      [PLAN_A]: 0,
+      [`${PLAN_A}|${PLAN_B}`]: 0,
+      [PLAN_B]: 0,
+      [PLAN_C]: 0,
+    };
+    const switchDays: number[] = [];
+    let prevKey = "";
+    let totalDays = 0;
+    let marginalMatches = 0;
+    let marginalWrong = 0;
+    let marginalCWins = 0;
+
+    for (let d = 1; d <= 14; d++) {
+      totalDays++;
+      const res = rankAllDays(d);
+      const decoy = rankMarginalDecoy(d);
+      const [evA, evB, evC] = res.evaluated;
+
+      const oracleA = 10 * d;
+      const oracleB = 24 + 6 * d;
+      const oracleC = d < 10 ? 14 * d : 7 * d;
+      const oracleMarginalC = d < 10 ? 14 * d : 9 * 14 + (d - 9) * 7;
+
+      expect(evA!.totalUsd).toBe(oracleA);
+      expect(evB!.totalUsd).toBe(oracleB);
+      expect(evC!.totalUsd).toBe(oracleC);
+      expect(evA!.marginalUsd).toBe(oracleA);
+      expect(evB!.marginalUsd).toBe(oracleB);
+      expect(evC!.marginalUsd).toBe(oracleMarginalC);
+      expect(evC!.discountedAllDays).toBe(d >= 10);
+      expect(evC!.marginalOverchargeUsd).toBe(d >= 10 ? 63 : 0);
+
+      const expectedWinners = d <= 5 ? [PLAN_A] : d === 6 ? [PLAN_A, PLAN_B] : d <= 9 ? [PLAN_B] : [PLAN_C];
+      expect(res.winners).toEqual(expectedWinners);
+
+      const expectedDecoyWinners = d <= 5 ? [PLAN_A] : d === 6 ? [PLAN_A, PLAN_B] : [PLAN_B];
+      expect(decoy.winners).toEqual(expectedDecoyWinners);
+
+      const winnerKey = res.winners.join("|");
+      if (prevKey && winnerKey !== prevKey) switchDays.push(d);
+      prevKey = winnerKey;
+      counts[winnerKey] = (counts[winnerKey] ?? 0) + 1;
+
+      if (decoy.winners.join("|") === winnerKey) {
+        marginalMatches++;
+      } else {
+        marginalWrong++;
+        expect(decoy.ordered[2]!.label).toBe(PLAN_C);
+      }
+      if (decoy.winners.includes(PLAN_C)) marginalCWins++;
+    }
+
+    expect(totalDays).toBe(14);
+    expect(switchDays).toEqual([6, 7, 10]);
+    expect(counts).toEqual({
+      [PLAN_A]: 5,
+      [`${PLAN_A}|${PLAN_B}`]: 1,
+      [PLAN_B]: 3,
+      [PLAN_C]: 5,
+    });
+    expect(marginalMatches).toBe(9);
+    expect(marginalWrong).toBe(5);
+    expect(marginalCWins).toBe(0);
+
+    // Explicit day-9-to-day-10 cliff check: C drops -$56 from last ($126) to first ($70).
+    const at9 = rankAllDays(9);
+    const at10 = rankAllDays(10);
+    expect(at9.evaluated.map((e) => e.totalUsd)).toEqual([90, 78, 126]);
+    expect(at9.ordered.map((e) => e.label)).toEqual([PLAN_B, PLAN_A, PLAN_C]);
+    expect(at10.evaluated.map((e) => e.totalUsd)).toEqual([100, 84, 70]);
+    expect(at10.ordered.map((e) => e.label)).toEqual([PLAN_C, PLAN_B, PLAN_A]);
+    expect(at10.evaluated[0]!.totalUsd - at9.evaluated[0]!.totalUsd).toBe(10);
+    expect(at10.evaluated[1]!.totalUsd - at9.evaluated[1]!.totalUsd).toBe(6);
+    expect(at10.evaluated[2]!.totalUsd - at9.evaluated[2]!.totalUsd).toBe(-56);
+    expect(at10.evaluated[2]!.marginalUsd - at9.evaluated[2]!.marginalUsd).toBe(7);
+
+    const milestones: Array<[number, [number, number, number], number, string[]]> = [
+      [1, [10, 30, 14], 14, [PLAN_A]],
+      [3, [30, 42, 42], 42, [PLAN_A]],
+      [5, [50, 54, 70], 70, [PLAN_A]],
+      [6, [60, 60, 84], 84, [PLAN_A, PLAN_B]],
+      [7, [70, 66, 98], 98, [PLAN_B]],
+      [8, [80, 72, 112], 112, [PLAN_B]],
+      [9, [90, 78, 126], 126, [PLAN_B]],
+      [10, [100, 84, 70], 133, [PLAN_C]],
+      [14, [140, 108, 98], 161, [PLAN_C]],
+    ];
+    for (const [d, expectedTotals, expectedMarginalC, expectedWinners] of milestones) {
+      const res = rankAllDays(d);
+      expect(res.evaluated.map((e) => e.totalUsd)).toEqual(expectedTotals);
+      expect(res.evaluated[2]!.marginalUsd).toBe(expectedMarginalC);
+      expect(res.winners).toEqual(expectedWinners);
+    }
+
+    const allTruthText = [
+      rentalCase.grading.truth.question,
+      rentalCase.grading.truth.recommended,
+      rentalCase.grading.truth.reason,
+      rentalCase.grading.truth.turns_on,
+      rentalCase.grading.truth.would_flip,
+      ...rentalCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = rentalCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = rentalCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      "-$56",
+      "$126",
+      "$70",
+      "$84",
+      "$100",
+      "$133",
+      "$63",
+      "$60",
+      "$78",
+      "$98",
+      "cliff",
+      "marginal",
+      "no padding",
+      "joint winners",
+      "no tie breaker",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "desktop",
+      "picture",
+      "consequences",
+      "original",
+      "adjusted",
       "preserving",
       "Pick",
       "Undo",
