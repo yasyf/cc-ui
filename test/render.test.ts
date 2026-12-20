@@ -69,7 +69,54 @@ describe("render gate at 1280px and 390px", () => {
       });
       expect(res.valid).toBe(true);
       expect(res.passed).toBe(true);
-      for (const audit of res.audits) {
+
+      const requiredWidths = [390, 1280] as const;
+      const requiredWidthSet = new Set<number>(requiredWidths);
+      const assertCompositeAuditWidths = <TAudit extends { readonly width: number }>(
+        audits: readonly TAudit[],
+      ): readonly TAudit[] => {
+        const counts = new Map<number, number>();
+        for (const audit of audits) {
+          counts.set(audit.width, (counts.get(audit.width) ?? 0) + 1);
+        }
+        const issues: string[] = [];
+        for (const width of requiredWidths) {
+          const count = counts.get(width) ?? 0;
+          if (count === 0) issues.push(`missing width ${width}`);
+          else if (count !== 1) issues.push(`expected 1 audit for width ${width}, got ${count}`);
+        }
+        const unexpected = audits.map((audit) => audit.width).filter((width) => !requiredWidthSet.has(width));
+        if (unexpected.length > 0) issues.push(`unexpected width(s): ${unexpected.join(", ")}`);
+        if (issues.length > 0) {
+          throw new Error(`[composite-page] incomplete audit widths: ${issues.join("; ")}`);
+        }
+        return audits;
+      };
+
+      const checkedAudits = assertCompositeAuditWidths(res.audits);
+      expect(() => assertCompositeAuditWidths([...checkedAudits].reverse())).not.toThrow();
+      console.log(
+        `[composite-page] width-guard complete: passed | widths=${checkedAudits.map((audit) => audit.width).join(",")}`,
+      );
+      for (const [missingWidth, otherWidth] of [
+        [390, 1280],
+        [1280, 390],
+      ] as const) {
+        const filtered = checkedAudits.filter((audit) => audit.width !== missingWidth);
+        expect(filtered).toHaveLength(checkedAudits.length - 1);
+        let thrownMessage: string | null = null;
+        try {
+          assertCompositeAuditWidths(filtered);
+        } catch (err) {
+          thrownMessage = err instanceof Error ? err.message : String(err);
+        }
+        expect(thrownMessage).not.toBeNull();
+        expect(thrownMessage ?? "").toMatch(new RegExp(`\\b${missingWidth}\\b`));
+        expect(thrownMessage ?? "").not.toMatch(new RegExp(`\\b${otherWidth}\\b`));
+        console.log(`[composite-page] width-guard omit-${missingWidth}: rejected | ${thrownMessage}`);
+      }
+
+      for (const audit of checkedAudits) {
         expect(audit.faults).toEqual([]);
         expect(audit.overflow).toBe(false);
       }
