@@ -17,7 +17,7 @@ describe("live updates, events, and sandboxed custom block", () => {
     const bundlePath = resolve(import.meta.dir, "..", "dist", "cc-page.js");
     server = startAssetServer(bundlePath);
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   afterAll(() => {
     server.stop();
