@@ -952,10 +952,11 @@ describe("live updates, events, and sandboxed custom block", () => {
     20_000,
   );
 
+  const CARD_RENDERER_BUDGET_MS = 20_000;
   test(
     "cardRenderer hands decision and card blocks to host with zero built-in card markup, restores default when unset, and keeps fromCustom on custom frame answers",
     async () => {
-      const testStartedAt = Date.now();
+      const testStartedAt = performance.now();
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const waitHandle: { task: Promise<void> | null } = { task: null };
       try {
@@ -1260,7 +1261,14 @@ describe("live updates, events, and sandboxed custom block", () => {
         const ansEnd = Date.now();
         await frame.locator("#c-batch").click();
         const batchEnd = Date.now();
-        const clicks = { ans: [ansStart, ansEnd], batch: [ansEnd, batchEnd] };
+        const phases = { ans: [ansStart, ansEnd], batch: [ansEnd, batchEnd] };
+        const elapsedMs = performance.now() - testStartedAt;
+        const remainingWaitMs = CARD_RENDERER_BUDGET_MS - elapsedMs;
+        if (remainingWaitMs <= 0) {
+          throw new Error(
+            `Custom frame answer wait budget exhausted (${Math.round(elapsedMs)}ms >= ${CARD_RENDERER_BUDGET_MS}ms)`,
+          );
+        }
         const snapshotState = { done: false };
         const snapshotTimer = setTimeout(() => {
           if (snapshotState.done) return;
@@ -1276,7 +1284,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               console.error(
                 `[live-5s-snapshot] custom frame answer wait still pending at 5s; missing=${missing.join(",") || "none"} ` +
                   `frameDetached=${snapshot.frameDetached} browser=${JSON.stringify(browser.version())} ` +
-                  `clicks=${JSON.stringify(clicks)} iframeBeforeClicks=${JSON.stringify(iframeBeforeClicks)} ` +
+                  `phases=${JSON.stringify(phases)} iframeBeforeClicks=${JSON.stringify(iframeBeforeClicks)} ` +
                   `parent=${JSON.stringify(snapshot.parent)} frame=${JSON.stringify(snapshot.frame)}`,
               );
             })
@@ -1289,7 +1297,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               return w.answers.length >= 1 && w.batchAnswers.length >= 1;
             },
             undefined,
-            { timeout: Math.max(1, 20_000 - (Date.now() - testStartedAt)) },
+            { timeout: Math.ceil(remainingWaitMs) },
           );
         } finally {
           snapshotState.done = true;
@@ -1323,7 +1331,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         }
       }
     },
-    20_000,
+    CARD_RENDERER_BUDGET_MS + 5_000,
   );
 
   test(
