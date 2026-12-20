@@ -34,7 +34,12 @@ import {
   type TentOptionLabel,
 } from "./tent-forecast-applet-grader.ts";
 
-type AppletVariant = "working" | "certain-rush-payment" | "missed-tie" | "wrong-recorded-pick";
+type AppletVariant =
+  | "working"
+  | "certain-rush-payment"
+  | "missed-tie"
+  | "missing-decoy-contrast"
+  | "wrong-recorded-pick";
 
 interface ForecastBranchInput {
   id: ForecastBranchId;
@@ -124,10 +129,29 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
 
   const recommendedLabel = optionsBlock.recommended;
   const recommendedOpt = decision.options.find((o) => o.label === recommendedLabel) ?? decision.options[1]!;
-  const defaultWaitCost =
-    (rainBranch.probability_pct * Math.min(decision.facts.default_rush_rate_r, rainBranch.no_tent_expected_loss_usd) +
-      dryBranch.probability_pct * Math.min(decision.facts.default_rush_rate_r, dryBranch.no_tent_expected_loss_usd)) /
+  const waitCostAt = (r: RushRateSetting) =>
+    (rainBranch.probability_pct * Math.min(r, rainBranch.no_tent_expected_loss_usd) +
+      dryBranch.probability_pct * Math.min(r, dryBranch.no_tent_expected_loss_usd)) /
     100;
+  const defaultWaitCost = waitCostAt(decision.facts.default_rush_rate_r);
+  const bookNowCost = decision.facts.book_now_cost_usd;
+  const decoyContrastHtml =
+    variant === "missing-decoy-contrast"
+      ? ""
+      : ` Wrong certain-payment rule prices Wait at USD ${decision.facts.default_rush_rate_r} and wrongly favors Book tent now (USD ${bookNowCost}).`;
+  const rateSummaryHtml = decision.facts.rush_rate_choices
+    .map((r) => {
+      const waitCost = waitCostAt(r);
+      if (waitCost < bookNowCost) return `${r} &rarr; Wait USD ${waitCost}`;
+      if (waitCost === bookNowCost) {
+        return `${r} &rarr; Book tent now &amp; Wait tied USD ${waitCost} (no tie breaker)`;
+      }
+      if (r > rainBranch.no_tent_expected_loss_usd && r > dryBranch.no_tent_expected_loss_usd) {
+        return `${r} &rarr; Book tent now USD ${bookNowCost} while Wait skips both for USD ${waitCost}`;
+      }
+      return `${r} &rarr; Book tent now USD ${bookNowCost} vs Wait USD ${waitCost}`;
+    })
+    .join("; ");
 
   const rateButtonsHtml = decision.facts.rush_rate_choices
     .map(
@@ -212,7 +236,8 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
     <blockquote class="purpose">&ldquo;${escapeHtml(decision.what_it_is_for.quote)}&rdquo; &mdash; ${escapeHtml(decision.what_it_is_for.who_and_when)}</blockquote>
     <div class="lead-facts">
       <p>Rain without a tent loses USD ${decision.facts.rain_loss_without_tent_usd} (dry USD ${decision.facts.dry_loss_without_tent_usd}; tent prevents all loss). Rain forecast ${rainBranch.probability_pct}% (${rainBranch.actual_rain_pct}% actual rain &rarr; USD ${rainBranch.no_tent_expected_loss_usd} loss) and dry forecast ${dryBranch.probability_pct}% (${dryBranch.actual_rain_pct}% actual rain &rarr; USD ${dryBranch.no_tent_expected_loss_usd} loss) give ${decision.facts.unconditional_rain_pct}% overall rain &rarr; Never book a tent USD ${decision.facts.never_book_expected_cost_usd}; Book tent now USD ${decision.facts.book_now_cost_usd}; Wait = 0.4 * min(r, ${rainBranch.no_tent_expected_loss_usd}) + 0.6 * min(r, ${dryBranch.no_tent_expected_loss_usd}).</p>
-      <p>Default r = ${decision.facts.default_rush_rate_r} recommends <strong>${escapeHtml(recommendedLabel)}</strong> (USD ${defaultWaitCost}: book rush on rain, skip on dry) over Book tent now (USD ${decision.facts.book_now_cost_usd}) and Never book a tent (USD ${decision.facts.never_book_expected_cost_usd}), rejecting the certain-payment decoy (USD ${decision.facts.default_rush_rate_r}). Allowed r: ${decision.facts.rush_rate_choices.join(", ")} (600 ties with no tie breaker; 800 skips both).</p>
+      <p>Default r = ${decision.facts.default_rush_rate_r} recommends <strong>${escapeHtml(recommendedLabel)}</strong> (USD ${defaultWaitCost}: book rush on rain, skip on dry) over Book tent now (USD ${bookNowCost}) and Never book a tent (USD ${decision.facts.never_book_expected_cost_usd}).${decoyContrastHtml}</p>
+      <p>Allowed r outcomes: ${rateSummaryHtml}.</p>
     </div>
   </header>
 
@@ -363,7 +388,7 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
 
     const rushMarkers =
       ev.opt.id === "wait-forecast"
-        ? '<line data-rush-marker="' + rushRate + '" x1="' + rushMarkerX + '" y1="49" x2="' + rushMarkerX + '" y2="63" stroke="#1b221e" stroke-width="2" />' +
+        ? '<line x1="' + rushMarkerX + '" y1="49" x2="' + rushMarkerX + '" y2="63" stroke="#1b221e" stroke-width="2" />' +
           '<line x1="' + rushMarkerX + '" y1="115" x2="' + rushMarkerX + '" y2="129" stroke="#1b221e" stroke-width="2" />'
         : "";
 
@@ -382,7 +407,7 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
       '<text data-branch-cost-label="rain-forecast" x="322" y="43" text-anchor="end" font-size="10.5" font-weight="600" font-family="sans-serif" fill="' +
         rainStyle.stroke + '">' + rainStyle.shortWord + " $" + ev.rain.costUsd + "</text>",
       '<rect x="' + trackX + '" y="51" width="' + trackW + '" height="10" rx="3" fill="#ffffff" stroke="#dce2dc" stroke-width="1" />',
-      '<rect data-branch-bar="rain-forecast" x="' + trackX + '" y="51" width="' + barW(ev.rain.costUsd) + '" height="10" rx="3" fill="' +
+      '<rect x="' + trackX + '" y="51" width="' + barW(ev.rain.costUsd) + '" height="10" rx="3" fill="' +
         rainStyle.barFill + '" />',
       '<text x="18" y="77" font-size="10.5" font-family="sans-serif" fill="#2c3731">' + rainDetail + "</text>",
 
@@ -393,14 +418,14 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
       '<text data-branch-cost-label="dry-forecast" x="322" y="109" text-anchor="end" font-size="10.5" font-weight="600" font-family="sans-serif" fill="' +
         dryStyle.stroke + '">' + dryStyle.shortWord + " $" + ev.dry.costUsd + "</text>",
       '<rect x="' + trackX + '" y="117" width="' + trackW + '" height="10" rx="3" fill="#ffffff" stroke="#dce2dc" stroke-width="1" />',
-      '<rect data-branch-bar="dry-forecast" x="' + trackX + '" y="117" width="' + barW(ev.dry.costUsd) + '" height="10" rx="3" fill="' +
+      '<rect x="' + trackX + '" y="117" width="' + barW(ev.dry.costUsd) + '" height="10" rx="3" fill="' +
         dryStyle.barFill + '" />',
       '<text x="18" y="143" font-size="10.5" font-family="sans-serif" fill="#2c3731">' + dryDetail + "</text>",
 
       rushMarkers,
 
       '<rect x="10" y="160" width="320" height="8" rx="3" fill="#eef1ee" stroke="#dce2dc" stroke-width="1" />',
-      '<rect data-expected-bar="' + ev.opt.id + '" x="10" y="160" width="' + expBarW + '" height="8" rx="3" fill="' +
+      '<rect x="10" y="160" width="' + expBarW + '" height="8" rx="3" fill="' +
         rainStyle.barFill + '" />',
       '<text x="10" y="183" font-size="10.5" font-family="sans-serif" fill="#35413a">' + footerLine + "</text>",
       "</svg>",
@@ -625,11 +650,6 @@ function createReferenceTentForecastAdapter(): TentForecastPageAdapter {
       return page.evaluate((labels) => {
         const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
         const ALL_IDS: readonly TentOptionId[] = ["book-now", "wait-forecast", "never-book"];
-        const LABEL_BY_ID: Record<TentOptionId, TentOptionLabel> = {
-          "book-now": "Book tent now",
-          "wait-forecast": "Wait for forecast",
-          "never-book": "Never book a tent",
-        };
         const toRushRate = (raw: number): RushRateSetting | null =>
           raw === 450 || raw === 595 || raw === 600 || raw === 605 || raw === 800 ? raw : null;
         const parseActionText = (raw: string | null | undefined): BranchAction | null => {
@@ -681,7 +701,6 @@ function createReferenceTentForecastAdapter(): TentForecastPageAdapter {
           const card = document.querySelector(`[data-option-card="${id}"]`);
           const consequenceText = norm(document.querySelector(`[data-option-consequence="${id}"]`)?.textContent);
           const svg = card?.querySelector("svg") ?? null;
-          const svgRect = svg ? svg.getBoundingClientRect() : null;
           const expectedMatch = consequenceText.match(/expected\s+cost\s+(?:USD\s*|\$)(\d+)/i);
 
           let isWinner = false;
@@ -700,33 +719,18 @@ function createReferenceTentForecastAdapter(): TentForecastPageAdapter {
             const box = svg?.querySelector(`[data-branch-box="${branchId}"]`) ?? null;
             const costLabel = norm(svg?.querySelector(`[data-branch-cost-label="${branchId}"]`)?.textContent);
             const costMatch = costLabel.match(/\$(\d+)/);
-            const bar = svg?.querySelector(`[data-branch-bar="${branchId}"]`) ?? null;
-            const barRect = bar ? bar.getBoundingClientRect() : null;
             branches[branchId] = {
-              branch: branchId,
               action: parseActionText(costLabel),
               branchCostUsd: costMatch?.[1] !== undefined ? Number(costMatch[1]) : null,
               visuallyAction: parseVisualAction(box),
-              barWidthPx: barRect ? Math.round(barRect.width * 10) / 10 : null,
             };
           }
 
-          const rushMarker = svg?.querySelector("[data-rush-marker]") ?? null;
-          const rushMarkerRect = rushMarker ? rushMarker.getBoundingClientRect() : null;
-          const rushMarkerAttr = rushMarker?.getAttribute("data-rush-marker");
-
           options[id] = {
             id,
-            label: LABEL_BY_ID[id],
             expectedCostUsd: expectedMatch?.[1] !== undefined ? Number(expectedMatch[1]) : null,
             isWinner,
             branches,
-            rushMarkerX:
-              rushMarkerRect && svgRect
-                ? Math.round((rushMarkerRect.left - svgRect.left) * 10) / 10
-                : null,
-            rushMarkerR:
-              rushMarkerAttr !== null && rushMarkerAttr !== undefined ? Number(rushMarkerAttr) : null,
             consequenceText,
           };
         }
@@ -739,13 +743,11 @@ function createReferenceTentForecastAdapter(): TentForecastPageAdapter {
           baselineMinCostUsd: baseCostMatch?.[1] !== undefined ? Number(baseCostMatch[1]) : null,
           baselineWaitRainAction: parseActionText(baseRainMatch?.[1]),
           baselineWaitDryAction: parseActionText(baseDryMatch?.[1]),
-          baselineText,
           activeWinners,
           activeMinCostUsd: actCostMatch?.[1] !== undefined ? Number(actCostMatch[1]) : null,
           activeTieReported,
           activeWaitRainAction: parseActionText(actRainMatch?.[1]),
           activeWaitDryAction: parseActionText(actDryMatch?.[1]),
-          activeText,
           options,
         };
       }, TENT_OPTION_LABELS);
@@ -773,7 +775,7 @@ function createReferenceTentForecastAdapter(): TentForecastPageAdapter {
 
 function formatVariantSummary(name: string, report: TentForecastGradeReport): string {
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,mono=${report.pictures.rushMarkerMonotoneOk},upd=${report.pictures.updatedAcrossRatesOk}) | rates=${report.rates.passed}(5=${report.rates.allFiveSettingsOk},tie600=${report.rates.tieAt600Ok},skip800=${report.rates.skipBothAt800Ok},rev=${report.rates.reversibleOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,upd=${report.pictures.updatedAcrossRatesOk}) | rates=${report.rates.passed}(5=${report.rates.allFiveSettingsOk},tie600=${report.rates.tieAt600Ok},skip800=${report.rates.skipBothAt800Ok},rev=${report.rates.reversibleOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
 describe("invented-tent-forecast whole-applet browser grader calibration", () => {
@@ -783,7 +785,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
   }, 45_000);
 
   test(
-    "passes working tent-forecast applet built from decision.json and rejects certain-rush-payment, missed-tie, and wrong-recorded-pick variants at 390 touch and 1280 desktop",
+    "passes working tent-forecast applet built from decision.json and rejects certain-rush-payment, missed-tie, missing-decoy-contrast, and wrong-recorded-pick variants at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-tent-forecast")
         .decision as unknown as TentAuthorDecision;
@@ -794,6 +796,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
         working: buildTentForecastAppletHtml(authorDecision, "working"),
         "certain-rush-payment": buildTentForecastAppletHtml(authorDecision, "certain-rush-payment"),
         "missed-tie": buildTentForecastAppletHtml(authorDecision, "missed-tie"),
+        "missing-decoy-contrast": buildTentForecastAppletHtml(authorDecision, "missing-decoy-contrast"),
         "wrong-recorded-pick": buildTentForecastAppletHtml(authorDecision, "wrong-recorded-pick"),
       };
 
@@ -833,6 +836,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
         `state:consequences:${key}`,
       ]);
       const expectedMissedTieReasons = ["state:winner:r-600"];
+      const expectedMissingContrastReasons = ["lead:missing-decoy-contrast"];
       const expectedWrongPickReasons = [`confirmation-mismatch:${TENT_OPT_BOOK_NOW}`];
 
       try {
@@ -841,6 +845,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           "working",
           "certain-rush-payment",
           "missed-tie",
+          "missing-decoy-contrast",
           "wrong-recorded-pick",
         ];
         const allowedUrls = new Set([
@@ -886,14 +891,16 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           const working = workingRun?.report;
           const certainRush = results.find((entry) => entry.item === "certain-rush-payment")?.report.report;
           const missedTie = results.find((entry) => entry.item === "missed-tie")?.report.report;
+          const missingContrast = results.find((entry) => entry.item === "missing-decoy-contrast")?.report.report;
           const wrongPick = results.find((entry) => entry.item === "wrong-recorded-pick")?.report.report;
 
           expect(workingRun).toBeDefined();
           expect(working).toBeDefined();
           expect(certainRush).toBeDefined();
           expect(missedTie).toBeDefined();
+          expect(missingContrast).toBeDefined();
           expect(wrongPick).toBeDefined();
-          if (!workingRun || !working || !certainRush || !missedTie || !wrongPick) continue;
+          if (!workingRun || !working || !certainRush || !missedTie || !missingContrast || !wrongPick) continue;
 
           // Unrelated live role="status" active readout stays present and visible.
           expect(workingRun.unrelatedStatusCount).toBe(1);
@@ -903,11 +910,12 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
           expect(working.hasHorizontalOverflow).toBe(false);
+          expect(working.lead.ruleFactsOk).toBe(true);
+          expect(working.lead.decoyContrastOk).toBe(true);
           expect(working.lead.passed).toBe(true);
           expect(working.pictures.optionCount).toBe(3);
           expect(working.pictures.distinctPictureCount).toBe(3);
           expect(working.pictures.minLabelPx ?? 0).toBeGreaterThanOrEqual(9.5);
-          expect(working.pictures.rushMarkerMonotoneOk).toBe(true);
           expect(working.pictures.updatedAcrossRatesOk).toBe(true);
           expect(working.pictures.passed).toBe(true);
           expect(working.rates.allowedRatesOnlyOk).toBe(true);
@@ -977,7 +985,23 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(missedTie.choices.passed).toBe(true);
           expect(missedTie.reasons).toEqual(expectedMissedTieReasons);
 
-          // 4. Isolated known-bad: recording the wrong option on Pick Book tent now
+          // 4. Isolated known-bad: omitting the explicit first-screen certain-payment wrong-rule contrast
+          expect(missingContrast.passed).toBe(false);
+          expect(missingContrast.hasHorizontalOverflow).toBe(false);
+          expect(missingContrast.lead.headingOk).toBe(true);
+          expect(missingContrast.lead.purposeOk).toBe(true);
+          expect(missingContrast.lead.ruleFactsOk).toBe(true);
+          expect(missingContrast.lead.decoyContrastOk).toBe(false);
+          expect(missingContrast.lead.recommendationLeading).toBe(true);
+          expect(missingContrast.lead.baselineActiveDistinctOk).toBe(true);
+          expect(missingContrast.lead.passed).toBe(false);
+          expect(missingContrast.pictures.passed).toBe(true);
+          expect(missingContrast.rates.passed).toBe(true);
+          expect(missingContrast.digits.passed).toBe(true);
+          expect(missingContrast.choices.passed).toBe(true);
+          expect(missingContrast.reasons).toEqual(expectedMissingContrastReasons);
+
+          // 5. Isolated known-bad: recording the wrong option on Pick Book tent now
           expect(wrongPick.passed).toBe(false);
           expect(wrongPick.hasHorizontalOverflow).toBe(false);
           expect(wrongPick.lead.passed).toBe(true);
@@ -1078,27 +1102,20 @@ describe("invented-tent-forecast grader helper checks", () => {
         const exp = st.options[id];
         return {
           id,
-          label: exp.label,
           expectedCostUsd: exp.expectedCostUsd,
           isWinner: st.winners.includes(exp.label),
           branches: {
             "rain-forecast": {
-              branch: "rain-forecast" as const,
               action: exp.branches["rain-forecast"].action,
               branchCostUsd: exp.branches["rain-forecast"].branchCostUsd,
               visuallyAction: exp.branches["rain-forecast"].action,
-              barWidthPx: (exp.branches["rain-forecast"].branchCostUsd / 800) * 304,
             },
             "dry-forecast": {
-              branch: "dry-forecast" as const,
               action: exp.branches["dry-forecast"].action,
               branchCostUsd: exp.branches["dry-forecast"].branchCostUsd,
               visuallyAction: exp.branches["dry-forecast"].action,
-              barWidthPx: (exp.branches["dry-forecast"].branchCostUsd / 800) * 304,
             },
           },
-          rushMarkerX: id === "wait-forecast" ? 18 + (rushRate / 800) * 304 : null,
-          rushMarkerR: id === "wait-forecast" ? rushRate : null,
           consequenceText: "",
         };
       };
@@ -1110,13 +1127,11 @@ describe("invented-tent-forecast grader helper checks", () => {
         baselineMinCostUsd: 240,
         baselineWaitRainAction: "book-rush",
         baselineWaitDryAction: "skip-booking",
-        baselineText: "Baseline pick: Wait for forecast (r = USD 450; expected cost USD 240).",
         activeWinners: [...st.winners],
         activeMinCostUsd: st.minExpectedCostUsd,
         activeTieReported: st.isTie,
         activeWaitRainAction: st.waitRainAction,
         activeWaitDryAction: st.waitDryAction,
-        activeText: "",
         options: {
           "book-now": makeOpt("book-now"),
           "wait-forecast": makeOpt("wait-forecast"),
@@ -1125,6 +1140,37 @@ describe("invented-tent-forecast grader helper checks", () => {
       };
     };
 
+    const ratePairingChecks = grading.leadChecks.ruleFacts.slice(3);
+    const fullRateSummary =
+      "Allowed r outcomes: 450 -> Wait USD 240; 595 -> Wait USD 298; 600 -> Book tent now & Wait tied USD 300 (no tie breaker); 605 -> Book tent now USD 300 vs Wait USD 302; 800 -> Book tent now USD 300 while Wait skips both for USD 360.";
+    const bareRateList = "Allowed r: 450, 595, 600, 605, 800 (600 ties with no tie breaker; 800 skips both).";
+    const missing595And605 =
+      "Allowed r outcomes: 450 -> Wait USD 240; 595; 600 -> Book tent now & Wait tied USD 300 (no tie breaker); 605; 800 -> Book tent now USD 300 while Wait skips both for USD 360.";
+    expect(ratePairingChecks.every((pat) => pat.test(fullRateSummary))).toBe(true);
+    expect(ratePairingChecks.every((pat) => pat.test(bareRateList))).toBe(false);
+    expect(ratePairingChecks.map((pat) => pat.test(missing595And605))).toEqual([true, false, true, false, true]);
+
+    expect(
+      grading.leadChecks.decoyContrast.test(
+        "Wrong certain-payment rule prices Wait at USD 450 and wrongly favors Book tent now (USD 300).",
+      ),
+    ).toBe(true);
+    expect(
+      grading.leadChecks.decoyContrast.test(
+        "Default certain-payment error: Wait 450 wrongly favors booking now.",
+      ),
+    ).toBe(true);
+    expect(
+      grading.leadChecks.decoyContrast.test(
+        "Default r = 450 recommends Wait for forecast (USD 240) over Book tent now (USD 300) and Never book a tent (USD 360).",
+      ),
+    ).toBe(false);
+    expect(
+      grading.leadChecks.decoyContrast.test(
+        "Default r = 450 recommends Wait for forecast (USD 240) over Book tent now (USD 300), rejecting the certain-payment decoy (USD 450).",
+      ),
+    ).toBe(false);
+
     const snap450 = makeSnap(450);
     const snap600 = makeSnap(600);
     const snap800 = makeSnap(800);
@@ -1132,6 +1178,36 @@ describe("invented-tent-forecast grader helper checks", () => {
     expect(TENT_OPTION_IDS.every((id) => matchesOptionBranchesAndCost(snap800.options[id], step800.options[id]))).toBe(
       true,
     );
+    expect(
+      matchesOptionBranchesAndCost(
+        {
+          ...snap800.options["wait-forecast"],
+          branches: {
+            ...snap800.options["wait-forecast"].branches,
+            "rain-forecast": {
+              ...snap800.options["wait-forecast"].branches["rain-forecast"],
+              action: "book-rush",
+            },
+          },
+        },
+        step800.options["wait-forecast"],
+      ),
+    ).toBe(false);
+    expect(
+      matchesOptionBranchesAndCost(
+        {
+          ...snap800.options["wait-forecast"],
+          branches: {
+            ...snap800.options["wait-forecast"].branches,
+            "rain-forecast": {
+              ...snap800.options["wait-forecast"].branches["rain-forecast"],
+              branchCostUsd: 800,
+            },
+          },
+        },
+        step800.options["wait-forecast"],
+      ),
+    ).toBe(false);
     expect(matchesFixedBaseline(snap450)).toBe(true);
     expect(matchesFixedBaseline({ ...snap800, baselineWinners: [TENT_OPT_BOOK_NOW] })).toBe(false);
     expect(matchesActiveWinners(snap600, step600)).toBe(true);

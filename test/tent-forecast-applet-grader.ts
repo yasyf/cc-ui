@@ -68,21 +68,16 @@ const BOOK_NOW_COST_USD = 300;
 const NEVER_BOOK_COST_USD = 360;
 
 export interface ForecastBranchOutcomeSnapshot {
-  branch: ForecastBranchId;
   action: BranchAction | null;
   branchCostUsd: number | null;
   visuallyAction: BranchAction | null;
-  barWidthPx: number | null;
 }
 
 export interface TentOptionOutcomeSnapshot {
   id: TentOptionId;
-  label: TentOptionLabel;
   expectedCostUsd: number | null;
   isWinner: boolean;
   branches: Record<ForecastBranchId, ForecastBranchOutcomeSnapshot>;
-  rushMarkerX: number | null;
-  rushMarkerR: number | null;
   consequenceText: string;
 }
 
@@ -94,13 +89,11 @@ export interface TentForecastOutcomeSnapshot {
   baselineMinCostUsd: number | null;
   baselineWaitRainAction: BranchAction | null;
   baselineWaitDryAction: BranchAction | null;
-  baselineText: string;
   activeWinners: TentOptionLabel[];
   activeMinCostUsd: number | null;
   activeTieReported: boolean;
   activeWaitRainAction: BranchAction | null;
   activeWaitDryAction: BranchAction | null;
-  activeText: string;
   options: Record<TentOptionId, TentOptionOutcomeSnapshot>;
 }
 
@@ -122,7 +115,6 @@ export type TentForecastStepKey =
   | "r-450-return";
 
 export interface ForecastBranchExpectation {
-  branch: ForecastBranchId;
   action: BranchAction;
   branchCostUsd: number;
 }
@@ -153,7 +145,6 @@ export interface TentForecastGradingSpec {
     typeof TENT_OPT_NEVER,
   ];
   allowedRushRates: readonly RushRateSetting[];
-  defaultRushRate: RushRateSetting;
   nondefaultPickRushRate: RushRateSetting;
   pickTargetLabel: TentOptionLabel;
   minPictureLabelPx: number;
@@ -161,6 +152,7 @@ export interface TentForecastGradingSpec {
     heading: RegExp;
     purpose: RegExp;
     ruleFacts: readonly RegExp[];
+    decoyContrast: RegExp;
   };
   steps: readonly TentForecastStepExpectation[];
 }
@@ -174,7 +166,6 @@ export interface TentForecastStepResult {
   waitRainAction: BranchAction | null;
   waitDryAction: BranchAction | null;
   signatures: Record<TentOptionId, string | null>;
-  waitRushMarkerX: number | null;
   rateOk: boolean;
   actionsCostsOk: boolean;
   winnerOk: boolean;
@@ -190,6 +181,7 @@ export interface TentForecastGradeReport {
     headingOk: boolean;
     purposeOk: boolean;
     ruleFactsOk: boolean;
+    decoyContrastOk: boolean;
     recommendationLeading: boolean;
     baselineActiveDistinctOk: boolean;
     passed: boolean;
@@ -199,7 +191,6 @@ export interface TentForecastGradeReport {
     distinctPictureCount: number;
     minLabelPx: number | null;
     geometryOk: boolean;
-    rushMarkerMonotoneOk: boolean;
     updatedAcrossRatesOk: boolean;
     passed: boolean;
   };
@@ -359,7 +350,6 @@ function sameOptionOutcome(a: TentOptionOutcomeSnapshot, b: TentOptionOutcomeSna
     a.id === b.id &&
     a.expectedCostUsd === b.expectedCostUsd &&
     a.isWinner === b.isWinner &&
-    a.rushMarkerR === b.rushMarkerR &&
     TENT_BRANCH_IDS.every(
       (branchId) =>
         a.branches[branchId].action === b.branches[branchId].action &&
@@ -425,12 +415,10 @@ function buildStepExpectation(
     expectedCostUsd: BOOK_NOW_COST_USD,
     branches: {
       "rain-forecast": {
-        branch: "rain-forecast",
         action: "already-booked",
         branchCostUsd: BOOK_NOW_COST_USD,
       },
       "dry-forecast": {
-        branch: "dry-forecast",
         action: "already-booked",
         branchCostUsd: BOOK_NOW_COST_USD,
       },
@@ -443,12 +431,10 @@ function buildStepExpectation(
     expectedCostUsd: waitExpectedUsd,
     branches: {
       "rain-forecast": {
-        branch: "rain-forecast",
         action: waitRainAction,
         branchCostUsd: waitRainCost,
       },
       "dry-forecast": {
-        branch: "dry-forecast",
         action: waitDryAction,
         branchCostUsd: waitDryCost,
       },
@@ -461,12 +447,10 @@ function buildStepExpectation(
     expectedCostUsd: NEVER_BOOK_COST_USD,
     branches: {
       "rain-forecast": {
-        branch: "rain-forecast",
         action: "skip-booking",
         branchCostUsd: rainNoTent,
       },
       "dry-forecast": {
-        branch: "dry-forecast",
         action: "skip-booking",
         branchCostUsd: dryNoTent,
       },
@@ -506,11 +490,14 @@ export function buildTentForecastGradingSpec(
     throw new Error("invented-tent-forecast grading key does not match the three expected options");
   }
 
+  const rateClauseChar = (otherRates: string) =>
+    `(?:(?!(?<![\\d.])(?:${otherRates})(?![\\d.]))[^;\\n])`;
+  const sentenceChar = "(?:(?!\\.(?:\\s|$))[^;\\n])";
+
   return {
     gradingKey,
     optionLabels: TENT_OPTION_LABELS,
     allowedRushRates: TENT_ALLOWED_RUSH_RATES,
-    defaultRushRate: 450,
     nondefaultPickRushRate: 800,
     pickTargetLabel: TENT_OPT_BOOK_NOW,
     minPictureLabelPx: 9.5,
@@ -522,8 +509,46 @@ export function buildTentForecastGradingSpec(
         /(?<![\d.])1000(?![\d.])[\s\S]*\b40%[\s\S]*\b75%[\s\S]*(?<![\d.])750(?![\d.])[\s\S]*\b60%[\s\S]*\b10%[\s\S]*(?<![\d.])100(?![\d.])[\s\S]*\b36%/i,
         /(?:(?<![\d.])300(?![\d.])[\s\S]*(?<![\d.])360(?![\d.])|(?<![\d.])360(?![\d.])[\s\S]*(?<![\d.])300(?![\d.]))/,
         /(?<![\d.])240(?![\d.])[\s\S]*(?<![\d.])300(?![\d.])[\s\S]*(?<![\d.])360(?![\d.])/,
-        /(?<![\d.])450(?![\d.])[\s\S]*(?<![\d.])595(?![\d.])[\s\S]*(?<![\d.])600(?![\d.])[\s\S]*(?<![\d.])605(?![\d.])[\s\S]*(?<![\d.])800(?![\d.])/,
+        new RegExp(
+          `(?<![\\d.])450(?![\\d.])${rateClauseChar("595|600|605|800")}{0,90}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("595|600|605|800")}){0,40}(?<![\\d.])240(?![\\d.])`,
+          "i",
+        ),
+        new RegExp(
+          `(?<![\\d.])595(?![\\d.])${rateClauseChar("450|600|605|800")}{0,90}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("450|600|605|800")}){0,40}(?<![\\d.])298(?![\\d.])`,
+          "i",
+        ),
+        new RegExp(
+          `(?<![\\d.])600(?![\\d.])` +
+            `(?=${rateClauseChar("450|595|605|800")}{0,120}\\bbook(?:\\s+tent)?(?:\\s+now)?\\b)` +
+            `(?=${rateClauseChar("450|595|605|800")}{0,120}\\bwait(?:\\s+for\\s+forecast)?\\b)` +
+            `(?=${rateClauseChar("450|595|605|800")}{0,120}\\b(?:tie(?:s|d)?|joint\\s+winners?)\\b)` +
+            `(?=${rateClauseChar("450|595|605|800")}{0,120}(?<![\\d.])300(?![\\d.]))` +
+            `(?=${rateClauseChar("450|595|605|800")}{0,140}\\bno\\s+tie[-\\s]?breaker\\b)`,
+          "i",
+        ),
+        new RegExp(
+          `(?<![\\d.])605(?![\\d.])` +
+            `(?=${rateClauseChar("450|595|600|800")}{0,100}\\bbook(?:\\s+tent)?(?:\\s+now)?\\b(?:(?!\\bwait\\b)${rateClauseChar("450|595|600|800")}){0,30}(?<![\\d.])300(?![\\d.]))` +
+            `(?=${rateClauseChar("450|595|600|800")}{0,120}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("450|595|600|800")}){0,30}(?<![\\d.])302(?![\\d.]))`,
+          "i",
+        ),
+        new RegExp(
+          `(?<![\\d.])800(?![\\d.])` +
+            `(?=${rateClauseChar("450|595|600|605")}{0,100}\\bbook(?:\\s+tent)?(?:\\s+now)?\\b(?:(?!\\bwait\\b)${rateClauseChar("450|595|600|605")}){0,30}(?<![\\d.])300(?![\\d.]))` +
+            `(?=${rateClauseChar("450|595|600|605")}{0,130}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("450|595|600|605")}){0,50}(?<![\\d.])360(?![\\d.]))` +
+            `(?=${rateClauseChar("450|595|600|605")}{0,130}\\bskip(?:s|ping)?\\b${rateClauseChar("450|595|600|605")}{0,25}\\bboth\\b)`,
+          "i",
+        ),
       ],
+      decoyContrast: new RegExp(
+        "(?:^|[;\\n]|\\.(?:\\s|$))" +
+          `(?=${sentenceChar}{0,180}(?:\\bcertain[-\\s]?(?:payment|rush)\\b|\\b(?:as|for)\\s+(?:a\\s+)?certain\\s+payment\\b))` +
+          `(?=${sentenceChar}{0,180}\\b(?:wrong(?:ly)?|error|decoy|mispric(?:e|es|ed|ing)|revers(?:e|es|ed|ing)|overturn(?:s|ed|ing)|falsely|mistakenly)\\b)` +
+          `(?=${sentenceChar}{0,180}(?:\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\b(?:240|recommend)\\b)${sentenceChar}){0,35}(?<![\\d.])450(?![\\d.])|(?<![\\d.])450(?![\\d.])(?:(?!\\b(?:240|recommend)\\b)${sentenceChar}){0,30}\\b(?:for\\s+)?wait\\b))` +
+          `(?=${sentenceChar}{0,180}\\b(?:favor(?:s|ed|ing)?|pick(?:s|ed|ing)?|recommend(?:s|ed|ing)?|choos(?:e|es|ing)|select(?:s|ed|ing)?|revers(?:e|es|ed|ing)|overturn(?:s|ed|ing)|flip(?:s|ped|ping)?)\\b(?:(?!\\b(?:over|vs\\.?|versus|wait)\\b)${sentenceChar}){0,40}\\b(?:book(?:\\s+tent)?\\s+now|booking(?:\\s+a?\\s*tent)?\\s+now)\\b)` +
+          `${sentenceChar}+`,
+        "i",
+      ),
     },
     steps: [
       buildStepExpectation("r-450-default", 450),
@@ -714,6 +739,14 @@ export async function gradeTentForecastApplet(
     }
     if (!ruleFactsOk) reasons.push("lead:missing-rule-facts");
 
+    const decoyContrastOk = await hasLeadingMatch(
+      page,
+      grading.leadChecks.decoyContrast,
+      viewport,
+      firstOptionY,
+    );
+    if (!decoyContrastOk) reasons.push("lead:missing-decoy-contrast");
+
     const recPattern = recommendationStatementPattern(grading.gradingKey.truth.recommended);
     const recommendationLeading = await hasLeadingMatch(page, recPattern, viewport, firstOptionY);
     if (!recommendationLeading) reasons.push("lead:recommendation-not-leading");
@@ -748,7 +781,12 @@ export async function gradeTentForecastApplet(
     if (!baselineActiveDistinctOk) reasons.push("lead:baseline-active-not-distinct");
 
     const leadPassed =
-      headingOk && purposeOk && ruleFactsOk && recommendationLeading && baselineActiveDistinctOk;
+      headingOk &&
+      purposeOk &&
+      ruleFactsOk &&
+      decoyContrastOk &&
+      recommendationLeading &&
+      baselineActiveDistinctOk;
 
     // 2. Initial SVG geometry & distinctness across the three options
     let geometryOk = true;
@@ -808,8 +846,7 @@ export async function gradeTentForecastApplet(
     // 3. Sweep rush rates 450 -> 595 -> 600 -> 605 -> 800 -> 450 and check outcomes + pictures
     const beforeRates = await readEventLog(page);
     const stepResults: TentForecastStepResult[] = [];
-    const seenWaitSignatures = new Set<string>();
-    const waitRushMarkerByRate = new Map<RushRateSetting, number | null>();
+    const seenWaitStates = new Set<string>();
     let defaultOutcome: TentForecastOutcomeSnapshot | null = null;
     let allowedRatesOnlyOk = true;
     let ratesNoRecordOk = true;
@@ -870,10 +907,6 @@ export async function gradeTentForecastApplet(
         "wait-forecast": waitPic?.signature ?? null,
         "never-book": neverPic?.signature ?? null,
       };
-      const waitRushMarkerX = snap.options["wait-forecast"].rushMarkerX;
-      if (!waitRushMarkerByRate.has(step.rushRate)) {
-        waitRushMarkerByRate.set(step.rushRate, waitRushMarkerX);
-      }
 
       const distinctAtStep =
         signatures["book-now"] !== null &&
@@ -900,21 +933,6 @@ export async function gradeTentForecastApplet(
             rainActual.branchCostUsd === rainExpected.branchCostUsd &&
             dryActual.branchCostUsd === dryExpected.branchCostUsd;
 
-          const barGeometryOk =
-            rainActual.barWidthPx !== null &&
-            dryActual.barWidthPx !== null &&
-            rainActual.barWidthPx > 0 &&
-            dryActual.barWidthPx > 0 &&
-            (rainExpected.branchCostUsd === dryExpected.branchCostUsd
-              ? Math.abs(rainActual.barWidthPx - dryActual.barWidthPx) <= 1
-              : rainExpected.branchCostUsd > dryExpected.branchCostUsd
-                ? rainActual.barWidthPx > dryActual.barWidthPx + 1
-                : dryActual.barWidthPx > rainActual.barWidthPx + 1);
-
-          const markerOk =
-            id !== "wait-forecast" ||
-            (actualOpt.rushMarkerX !== null && actualOpt.rushMarkerR === step.rushRate);
-
           return Boolean(
             pic.visible &&
               pic.fitsViewport &&
@@ -924,15 +942,16 @@ export async function gradeTentForecastApplet(
               pic.minLabelPx !== null &&
               pic.minLabelPx >= grading.minPictureLabelPx &&
               visualActionsOk &&
-              barGeometryOk &&
-              markerOk &&
               matchesOptionSvgNumericLabels(pic.visibleLabelText, expectedOpt, step.rushRate),
           );
         });
       if (!svgOk) reasons.push(`state:svg:${step.key}`);
 
-      if (signatures["wait-forecast"] !== null) {
-        seenWaitSignatures.add(signatures["wait-forecast"]);
+      if (waitPic?.signature) {
+        const waitBranches = snap.options["wait-forecast"].branches;
+        seenWaitStates.add(
+          `${waitPic.signature}::${normalizeSpace(waitPic.visibleLabelText)}::${waitBranches["rain-forecast"].visuallyAction ?? ""}::${waitBranches["dry-forecast"].visuallyAction ?? ""}`,
+        );
       }
 
       const consequencesOk = TENT_OPTION_IDS.every((id) =>
@@ -954,7 +973,6 @@ export async function gradeTentForecastApplet(
         waitRainAction: snap.options["wait-forecast"].branches["rain-forecast"].action,
         waitDryAction: snap.options["wait-forecast"].branches["dry-forecast"].action,
         signatures,
-        waitRushMarkerX,
         rateOk,
         actionsCostsOk,
         winnerOk,
@@ -967,25 +985,12 @@ export async function gradeTentForecastApplet(
 
     if (!ratesNoRecordOk) reasons.push("rates:recorded-during-exploration");
 
-    const rushMarkerXs = grading.allowedRushRates.map((r) => waitRushMarkerByRate.get(r) ?? null);
-    let rushMarkerMonotoneOk = !rushMarkerXs.some((x) => x === null);
-    if (rushMarkerMonotoneOk) {
-      for (let i = 1; i < rushMarkerXs.length; i += 1) {
-        if ((rushMarkerXs[i] as number) <= (rushMarkerXs[i - 1] as number)) {
-          rushMarkerMonotoneOk = false;
-          break;
-        }
-      }
-    }
-    if (!rushMarkerMonotoneOk) reasons.push("pictures:rush-marker-not-monotone");
-
-    const updatedAcrossRatesOk = seenWaitSignatures.size === grading.allowedRushRates.length;
+    const updatedAcrossRatesOk = seenWaitStates.size === grading.allowedRushRates.length;
     if (!updatedAcrossRatesOk) {
-      reasons.push(`pictures:wait-static-across-rates:${seenWaitSignatures.size}/${grading.allowedRushRates.length}`);
+      reasons.push(`pictures:wait-static-across-rates:${seenWaitStates.size}/${grading.allowedRushRates.length}`);
     }
 
-    const picturesPassed =
-      geometryOk && distinctPictureCount === optionCount && rushMarkerMonotoneOk && updatedAcrossRatesOk;
+    const picturesPassed = geometryOk && distinctPictureCount === optionCount && updatedAcrossRatesOk;
 
     const fiveKeys: readonly TentForecastStepKey[] = [
       "r-450-default",
@@ -1156,6 +1161,7 @@ export async function gradeTentForecastApplet(
         headingOk,
         purposeOk,
         ruleFactsOk,
+        decoyContrastOk,
         recommendationLeading,
         baselineActiveDistinctOk,
         passed: leadPassed,
@@ -1165,7 +1171,6 @@ export async function gradeTentForecastApplet(
         distinctPictureCount,
         minLabelPx: minLabelPx === Infinity ? null : minLabelPx,
         geometryOk,
-        rushMarkerMonotoneOk,
         updatedAcrossRatesOk,
         passed: picturesPassed,
       },
