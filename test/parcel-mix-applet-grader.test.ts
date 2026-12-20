@@ -21,7 +21,7 @@ import {
   type Ratio,
 } from "./parcel-mix-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy";
+type AppletVariant = "working" | "decoy" | "swapped-weights-decoy";
 
 interface ParcelAuthorOption {
   id: string;
@@ -188,6 +188,7 @@ function buildParcelMixAppletHtml(decision: ParcelAuthorDecision, variant: Apple
 
   const cfgJson = JSON.stringify({
     scoreByPooled: variant === "decoy",
+    swapMixWeights: variant === "swapped-weights-decoy",
     baseFragilePct,
     minF,
     maxF,
@@ -346,8 +347,10 @@ function evalMethod(opt, fragileSharePct) {
   const totalTrials = opt.standard_trials + opt.fragile_trials;
   const pooledRate = reduceRatio(totalIntact, totalTrials);
   const pilotFragilePct = Math.round((opt.fragile_trials * 100) / totalTrials);
-  const stdContrib = mulRatios(reduceRatio(100 - fragileSharePct, 100), stdRate);
-  const frgContrib = mulRatios(reduceRatio(fragileSharePct, 100), frgRate);
+  const stdWeightPct = cfg.swapMixWeights ? fragileSharePct : 100 - fragileSharePct;
+  const frgWeightPct = cfg.swapMixWeights ? 100 - fragileSharePct : fragileSharePct;
+  const stdContrib = mulRatios(reduceRatio(stdWeightPct, 100), stdRate);
+  const frgContrib = mulRatios(reduceRatio(frgWeightPct, 100), frgRate);
   const expectedRate = addRatios(stdContrib, frgContrib);
   return {
     opt,
@@ -831,7 +834,7 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
   }, 45_000);
 
   test(
-    "passes working common-mix applet and rejects matched pooled-rate decoy for exact mix reasons at 390 touch and 1280 desktop",
+    "passes working common-mix applet and rejects matched pooled-rate and swapped-weights decoys for exact mix reasons at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-parcel-mix").decision as unknown as ParcelAuthorDecision;
       const grading = buildParcelMixGradingSpec(loadDecisionGrading("invented-parcel-mix"));
@@ -839,6 +842,7 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildParcelMixAppletHtml(authorDecision, "working"),
         decoy: buildParcelMixAppletHtml(authorDecision, "decoy"),
+        "swapped-weights-decoy": buildParcelMixAppletHtml(authorDecision, "swapped-weights-decoy"),
       };
 
       const server = Bun.serve({
@@ -878,14 +882,54 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
         "scenario-picture-mismatch:f-60:Method C (Foam Cradle)",
       ];
 
+      const expectedSwappedWeightsDecoyReasons = [
+        "picture:metrics-mismatch:Method A (Kraft Wrap)",
+        "picture:metrics-mismatch:Method B (Air Pillow)",
+        "picture:metrics-mismatch:Method C (Foam Cradle)",
+        "scenario-winner-mismatch:f-40",
+        "scenario-table-mismatch:f-40",
+        "scenario-winner-mismatch:f-0",
+        "scenario-table-mismatch:f-0",
+        "scenario-picture-mismatch:f-0:Method A (Kraft Wrap)",
+        "scenario-picture-mismatch:f-0:Method B (Air Pillow)",
+        "scenario-picture-mismatch:f-0:Method C (Foam Cradle)",
+        "scenario-winner-mismatch:f-24",
+        "scenario-table-mismatch:f-24",
+        "scenario-tie-mismatch:f-25",
+        "scenario-table-mismatch:f-25",
+        "scenario-picture-mismatch:f-25:Method A (Kraft Wrap)",
+        "scenario-picture-mismatch:f-25:Method B (Air Pillow)",
+        "scenario-picture-mismatch:f-25:Method C (Foam Cradle)",
+        "scenario-winner-mismatch:f-26",
+        "scenario-table-mismatch:f-26",
+        "scenario-winner-mismatch:f-49",
+        "scenario-table-mismatch:f-49",
+        "scenario-winner-mismatch:f-51",
+        "scenario-table-mismatch:f-51",
+        "scenario-winner-mismatch:f-100",
+        "scenario-table-mismatch:f-100",
+        "scenario-picture-mismatch:f-100:Method A (Kraft Wrap)",
+        "scenario-picture-mismatch:f-100:Method B (Air Pillow)",
+        "scenario-picture-mismatch:f-100:Method C (Foam Cradle)",
+        "scenario-winner-mismatch:f-60",
+        "scenario-table-mismatch:f-60",
+        "scenario-picture-mismatch:f-60:Method A (Kraft Wrap)",
+        "scenario-picture-mismatch:f-60:Method B (Air Pillow)",
+        "scenario-picture-mismatch:f-60:Method C (Foam Cradle)",
+      ];
+      const expectedSwappedWrongKeys = ["f-40", "f-0", "f-24", "f-26", "f-49", "f-51", "f-100", "f-60"];
+      const expectedSwappedTableFailKeys = ["f-40", "f-0", "f-24", "f-25", "f-26", "f-49", "f-51", "f-100", "f-60"];
+      const expectedSwappedPicFailKeys = ["f-0", "f-25", "f-100", "f-60"];
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "swapped-weights-decoy"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
+          `${base}/swapped-weights-decoy`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -904,18 +948,37 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "parcel-mix-applet-grader")) {
+          const working = results.find((entry) => entry.item === "working")?.report;
+          const decoy = results.find((entry) => entry.item === "decoy")?.report;
+          const swappedDecoy = results.find((entry) => entry.item === "swapped-weights-decoy")?.report;
+          const swappedWrongKeys = swappedDecoy
+            ? swappedDecoy.scenarios.steps.filter((step) => !step.winnerOk && step.tieOk).map((step) => step.key)
+            : [];
+          const swappedTieFailKeys = swappedDecoy
+            ? swappedDecoy.scenarios.steps.filter((step) => !step.tieOk).map((step) => step.key)
+            : [];
+          const swappedTableFailKeys = swappedDecoy
+            ? swappedDecoy.scenarios.steps.filter((step) => !step.tableOk).map((step) => step.key)
+            : [];
+          const swappedPicFailKeys = swappedDecoy
+            ? swappedDecoy.scenarios.steps.filter((step) => !step.dynamicPicturesOk).map((step) => step.key)
+            : [];
+          const swappedAgreedKeys = swappedDecoy
+            ? swappedDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key)
+            : [];
+
           console.log(
             [
               `[parcel-mix-applet-grader] ${viewport.label}`,
               ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              `  swapped-weights-decoy wrong=[${swappedWrongKeys.join(",")}] ties=[${swappedTieFailKeys.join(",")}] table=[${swappedTableFailKeys.join(",")}] dynPic=[${swappedPicFailKeys.join(",")}] tie50=${swappedDecoy?.scenarios.tieAt50Ok ?? false} sampledAgreed=${swappedAgreedKeys.length}/${grading.scenarioSteps.length}`,
             ].join("\n"),
           );
 
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const decoy = results.find((entry) => entry.item === "decoy")?.report;
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
-          if (!working || !decoy) continue;
+          expect(swappedDecoy).toBeDefined();
+          if (!working || !decoy || !swappedDecoy) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -937,6 +1000,46 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
           expect(decoy.digits.passed).toBe(true);
           expect(decoy.choices.passed).toBe(true);
           expect(decoy.reasons).toEqual(expectedDecoyReasons);
+
+          const swappedStep50 = swappedDecoy.scenarios.steps.find((step) => step.key === "f-50");
+          expect(swappedDecoy.passed).toBe(false);
+          expect(swappedDecoy.hasHorizontalOverflow).toBe(false);
+          expect(swappedDecoy.lead.passed).toBe(true);
+          expect(swappedDecoy.pictures.optionCount).toBe(3);
+          expect(swappedDecoy.pictures.distinctPictureCount).toBe(3);
+          expect(swappedDecoy.pictures.geometryOk).toBe(true);
+          expect(swappedDecoy.pictures.metricsOk).toBe(false);
+          expect(swappedDecoy.pictures.passed).toBe(false);
+          expect(swappedDecoy.scenarios.controlsReady).toBe(true);
+          expect(swappedDecoy.scenarios.steps).toHaveLength(10);
+          expect(swappedDecoy.scenarios.tieAt25Ok).toBe(false);
+          expect(swappedDecoy.scenarios.tieAt50Ok).toBe(true);
+          expect(swappedDecoy.scenarios.flipOk).toBe(false);
+          expect(swappedDecoy.scenarios.dynamicPicturesOk).toBe(false);
+          expect(swappedDecoy.scenarios.passed).toBe(false);
+          expect(swappedStep50?.fragileSharePct).toBe(50);
+          expect(swappedStep50?.baselineDistinctOk).toBe(true);
+          expect(swappedStep50?.mixLineOk).toBe(true);
+          expect(swappedStep50?.winnerOk).toBe(true);
+          expect(swappedStep50?.tieOk).toBe(true);
+          expect(swappedStep50?.tableOk).toBe(true);
+          expect(swappedStep50?.dynamicPicturesOk).toBe(true);
+          expect(swappedStep50?.ok).toBe(true);
+          expect(swappedWrongKeys).toEqual(expectedSwappedWrongKeys);
+          expect(swappedTieFailKeys).toEqual(["f-25"]);
+          expect(swappedTableFailKeys).toEqual(expectedSwappedTableFailKeys);
+          expect(swappedPicFailKeys).toEqual(expectedSwappedPicFailKeys);
+          expect(swappedAgreedKeys).toEqual(["f-50"]);
+          expect(
+            swappedDecoy.scenarios.steps.every((step) => step.baselineDistinctOk && step.mixLineOk),
+          ).toBe(true);
+          expect(swappedDecoy.digits.passed).toBe(true);
+          expect(swappedDecoy.choices.steps).toHaveLength(1);
+          expect(swappedDecoy.choices.steps[0]?.eventMatched).toBe(true);
+          expect(swappedDecoy.choices.steps[0]?.confirmationMatched).toBe(true);
+          expect(swappedDecoy.choices.mixPreservedAfterUndoOk).toBe(true);
+          expect(swappedDecoy.choices.passed).toBe(true);
+          expect(swappedDecoy.reasons).toEqual(expectedSwappedWeightsDecoyReasons);
         }
       } finally {
         server.stop(true);
