@@ -196,6 +196,9 @@
         "Staged, after the freeze": "about $60 of mirrored writes (Jan 4 – Jan 14)",
         "All at once": "none; 30 min of paused uploads"
       }
+    },
+    "exploration": {
+      "per_option": "Give each option its own distinct calendar picture showing its own rollout consequences against the holiday freeze and Cask Storage deadline—its stages or immediate switch, workspace reach, mirroring, undo path, and how fix cycles affect landing on time; describe the upload pause in a dated caption below the all-at-once calendar, not on the plot."
     }
   }
 }
