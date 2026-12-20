@@ -32,6 +32,7 @@ const EXPECTED_IDS = [
   "invented-shuttle-deadline",
   "invented-signup-switch",
   "invented-stage-setup",
+  "invented-timetable-change",
   "invented-workshop-mix",
 ];
 
@@ -130,7 +131,7 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty-one invented cases with author input separate from grading keys", () => {
+  test("loads exactly the twenty-two invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -151,7 +152,7 @@ describe("decision eval cases loader and separation", () => {
       const rawGrading = JSON.parse(readFileSync(join(c.dir, "grading.json"), "utf8")) as Record<string, unknown>;
       expect("decision" in rawGrading).toBe(false);
       expect(c.grading.truth.question.length).toBeGreaterThan(0);
-      expect(c.grading.truth.options.length).toBeGreaterThanOrEqual(3);
+      expect(c.grading.truth.options.length).toBeGreaterThanOrEqual(2);
       expect(c.grading.truth.options.some((o) => o.label === c.grading.truth.recommended)).toBe(true);
       expect(c.grading.truth.turns_on.length).toBeGreaterThan(0);
       expect(c.grading.truth.would_flip.length).toBeGreaterThan(0);
@@ -6348,6 +6349,382 @@ describe("invented-signup-switch deciding calculations", () => {
       "question order",
       "shortcutTarget: document",
       "1 to 8",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-timetable-change deciding calculations", () => {
+  const timetableCase = loadDecisionCase("invented-timetable-change");
+  type ClassDay = "Tuesday" | "Thursday";
+  type ChangeStatus = "published" | "proposed";
+  type OptionAction = "keep" | "revert" | "leave" | "apply";
+
+  interface ParticipantRow {
+    id: string;
+    name: string;
+    can_attend_tuesday: boolean;
+    can_attend_thursday: boolean;
+    thursday_switch_input_id: string | null;
+    note: string;
+  }
+
+  interface TimetableOption {
+    id: string;
+    label: ClassDay;
+    day: ClassDay;
+    published_action: OptionAction;
+    proposed_action: OptionAction;
+    summary: string;
+  }
+
+  const decision = timetableCase.input.decision as {
+    facts: {
+      venue: string;
+      class_name: string;
+      room: string;
+      time_slot: string;
+      prior_day: ClassDay;
+      moved_to_day: ClassDay;
+      room_available_tuesday: boolean;
+      room_available_thursday: boolean;
+      default_change_status: ChangeStatus;
+      default_published_day: ClassDay;
+      default_hector_thursday_available: boolean;
+    };
+    participants: ParticipantRow[];
+    options: TimetableOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function effectiveRows(hectorThursdayAvailable: boolean) {
+    return decision.participants.map((row) => ({
+      id: row.id,
+      name: row.name,
+      tuesday: row.can_attend_tuesday,
+      thursday:
+        row.thursday_switch_input_id === "hector_thursday_available"
+          ? hectorThursdayAvailable
+          : row.can_attend_thursday,
+    }));
+  }
+
+  function actualPublishedDay(status: ChangeStatus): ClassDay {
+    return status === "published" ? decision.facts.moved_to_day : decision.facts.prior_day;
+  }
+
+  function actionForDay(day: ClassDay, status: ChangeStatus): OptionAction {
+    if (status === "published") {
+      return day === decision.facts.moved_to_day ? "keep" : "revert";
+    }
+    return day === decision.facts.prior_day ? "leave" : "apply";
+  }
+
+  function evaluateState(status: ChangeStatus, hectorThursdayAvailable: boolean) {
+    const rows = effectiveRows(hectorThursdayAvailable);
+    const publishedDay = actualPublishedDay(status);
+    const outcomes = (["Tuesday", "Thursday"] as const).map((day) => {
+      const canAttend = rows.filter((r) => (day === "Tuesday" ? r.tuesday : r.thursday)).map((r) => r.name);
+      const cannotAttend = rows.filter((r) => !(day === "Tuesday" ? r.tuesday : r.thursday)).map((r) => r.name);
+      const changes = day === publishedDay ? 0 : 1;
+      const action = actionForDay(day, status);
+      return { day, canAttend, cannotAttend, changes, action };
+    });
+    const sorted = [...outcomes].sort(
+      (a, b) => a.cannotAttend.length - b.cannotAttend.length || a.changes - b.changes,
+    );
+    const winner = sorted[0]!;
+    const runnerUp = sorted[1]!;
+    expect(
+      winner.cannotAttend.length < runnerUp.cannotAttend.length ||
+        (winner.cannotAttend.length === runnerUp.cannotAttend.length && winner.changes < runnerUp.changes),
+    ).toBe(true);
+    return {
+      status,
+      hectorThursdayAvailable,
+      publishedDay,
+      tuesday: outcomes[0]!,
+      thursday: outcomes[1]!,
+      tiedOnAttendance: outcomes[0]!.cannotAttend.length === outcomes[1]!.cannotAttend.length,
+      winner: winner.day,
+      winningAction: winner.action,
+      winningChanges: winner.changes,
+      winningCannotAttend: winner.cannotAttend.length,
+    };
+  }
+
+  function evaluateDecoyProposalsAsPublished(hectorThursdayAvailable: boolean) {
+    return evaluateState("published", hectorThursdayAvailable);
+  }
+
+  test("validates authored timetable facts, eight attendance rows, switches, two unnumbered options, and card alignment", () => {
+    const rawGrading = JSON.parse(readFileSync(join(timetableCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.facts).toMatchObject({
+      room: "Room 2B",
+      prior_day: "Tuesday",
+      moved_to_day: "Thursday",
+      room_available_tuesday: true,
+      room_available_thursday: true,
+      default_change_status: "published",
+      default_published_day: "Thursday",
+      default_hector_thursday_available: true,
+    });
+
+    expect(decision.participants).toHaveLength(8);
+    expect(new Set(decision.participants.map((p) => p.id)).size).toBe(8);
+    expect(new Set(decision.participants.map((p) => p.name)).size).toBe(8);
+
+    const switchRows = decision.participants.filter(
+      (p) => p.thursday_switch_input_id === "hector_thursday_available",
+    );
+    expect(switchRows).toHaveLength(1);
+    expect(switchRows[0]).toMatchObject({
+      id: "hector",
+      name: "Hector Vega",
+      can_attend_tuesday: true,
+      can_attend_thursday: true,
+    });
+
+    expect(decision.options).toHaveLength(2);
+    expect(decision.options.map((o) => o.label)).toEqual(["Tuesday", "Thursday"]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.published_action).toBe(actionForDay(opt.day, "published"));
+      expect(opt.proposed_action).toBe(actionForDay(opt.day, "proposed"));
+    }
+
+    const statusInput = decision.changeable_inputs.find((c) => c.id === "change_status");
+    expect(statusInput?.base).toBe("published");
+    expect(statusInput?.choices).toEqual(["published", "proposed"]);
+
+    const availabilityInput = decision.changeable_inputs.find((c) => c.id === "hector_thursday_available");
+    expect(availabilityInput?.base).toBe(true);
+    expect(availabilityInput?.choices).toEqual([true, false]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(2);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(["Tuesday", "Thursday"]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        timetableCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(timetableCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Thursday");
+      expect(optionsBlock.recommended).toBe(timetableCase.grading.truth.recommended);
+    }
+  });
+
+  test("recomputes attendance, actions, and winners independently from rows across all four states", () => {
+    for (const hectorThu of [true, false]) {
+      const rows = effectiveRows(hectorThu);
+      const bothDay = rows.filter((r) => r.tuesday && r.thursday);
+      const tuesdayOnly = rows.filter((r) => r.tuesday && !r.thursday);
+      const thursdayOnly = rows.filter((r) => !r.tuesday && r.thursday);
+      const neitherDay = rows.filter((r) => !r.tuesday && !r.thursday);
+      expect(bothDay.length).toBeGreaterThan(0);
+      expect(neitherDay.length).toBeGreaterThan(0);
+      expect(bothDay.length + tuesdayOnly.length + thursdayOnly.length + neitherDay.length).toBe(rows.length);
+
+      const expectedBoth = hectorThu ? 3 : 2;
+      const expectedTueOnly = hectorThu ? 2 : 3;
+      expect(bothDay).toHaveLength(expectedBoth);
+      expect(tuesdayOnly).toHaveLength(expectedTueOnly);
+      expect(thursdayOnly).toHaveLength(2);
+      expect(neitherDay.map((r) => r.name)).toEqual(["Grace Okafor"]);
+    }
+
+    const publishedTied = evaluateState("published", true);
+    expect(publishedTied.publishedDay).toBe("Thursday");
+    expect(publishedTied.tiedOnAttendance).toBe(true);
+    expect(publishedTied.tuesday.canAttend).toHaveLength(5);
+    expect(publishedTied.tuesday.cannotAttend).toEqual(["Elena Novak", "Farid Haddad", "Grace Okafor"]);
+    expect(publishedTied.tuesday.action).toBe("revert");
+    expect(publishedTied.tuesday.changes).toBe(1);
+    expect(publishedTied.thursday.canAttend).toHaveLength(5);
+    expect(publishedTied.thursday.cannotAttend).toEqual(["Cora Lin", "Devon Brooks", "Grace Okafor"]);
+    expect(publishedTied.thursday.action).toBe("keep");
+    expect(publishedTied.thursday.changes).toBe(0);
+    expect(publishedTied.winner).toBe("Thursday");
+    expect(publishedTied.winningAction).toBe("keep");
+    expect(publishedTied.winningChanges).toBe(0);
+    expect(publishedTied.winningCannotAttend).toBe(3);
+
+    const proposedTied = evaluateState("proposed", true);
+    expect(proposedTied.publishedDay).toBe("Tuesday");
+    expect(proposedTied.tiedOnAttendance).toBe(true);
+    expect(proposedTied.tuesday.cannotAttend).toEqual(["Elena Novak", "Farid Haddad", "Grace Okafor"]);
+    expect(proposedTied.tuesday.action).toBe("leave");
+    expect(proposedTied.tuesday.changes).toBe(0);
+    expect(proposedTied.thursday.cannotAttend).toEqual(["Cora Lin", "Devon Brooks", "Grace Okafor"]);
+    expect(proposedTied.thursday.action).toBe("apply");
+    expect(proposedTied.thursday.changes).toBe(1);
+    expect(proposedTied.winner).toBe("Tuesday");
+    expect(proposedTied.winningAction).toBe("leave");
+    expect(proposedTied.winningChanges).toBe(0);
+    expect(proposedTied.winningCannotAttend).toBe(3);
+
+    const publishedBroken = evaluateState("published", false);
+    expect(publishedBroken.publishedDay).toBe("Thursday");
+    expect(publishedBroken.tiedOnAttendance).toBe(false);
+    expect(publishedBroken.tuesday.canAttend).toHaveLength(5);
+    expect(publishedBroken.tuesday.cannotAttend).toEqual(["Elena Novak", "Farid Haddad", "Grace Okafor"]);
+    expect(publishedBroken.tuesday.action).toBe("revert");
+    expect(publishedBroken.tuesday.changes).toBe(1);
+    expect(publishedBroken.thursday.canAttend).toHaveLength(4);
+    expect(publishedBroken.thursday.cannotAttend).toEqual([
+      "Cora Lin",
+      "Devon Brooks",
+      "Grace Okafor",
+      "Hector Vega",
+    ]);
+    expect(publishedBroken.thursday.action).toBe("keep");
+    expect(publishedBroken.thursday.changes).toBe(0);
+    expect(publishedBroken.winner).toBe("Tuesday");
+    expect(publishedBroken.winningAction).toBe("revert");
+    expect(publishedBroken.winningChanges).toBe(1);
+    expect(publishedBroken.winningCannotAttend).toBe(3);
+
+    const proposedBroken = evaluateState("proposed", false);
+    expect(proposedBroken.publishedDay).toBe("Tuesday");
+    expect(proposedBroken.tiedOnAttendance).toBe(false);
+    expect(proposedBroken.tuesday.canAttend).toHaveLength(5);
+    expect(proposedBroken.tuesday.cannotAttend).toEqual(["Elena Novak", "Farid Haddad", "Grace Okafor"]);
+    expect(proposedBroken.tuesday.action).toBe("leave");
+    expect(proposedBroken.tuesday.changes).toBe(0);
+    expect(proposedBroken.thursday.canAttend).toHaveLength(4);
+    expect(proposedBroken.thursday.cannotAttend).toEqual([
+      "Cora Lin",
+      "Devon Brooks",
+      "Grace Okafor",
+      "Hector Vega",
+    ]);
+    expect(proposedBroken.thursday.action).toBe("apply");
+    expect(proposedBroken.thursday.changes).toBe(1);
+    expect(proposedBroken.winner).toBe("Tuesday");
+    expect(proposedBroken.winningAction).toBe("leave");
+    expect(proposedBroken.winningChanges).toBe(0);
+    expect(proposedBroken.winningCannotAttend).toBe(3);
+  });
+
+  test("rejects a decoy treating proposals as already published and verifies key alignment", () => {
+    const allStates: Array<[ChangeStatus, boolean]> = [
+      ["published", true],
+      ["proposed", true],
+      ["published", false],
+      ["proposed", false],
+    ];
+    let exactMatches = 0;
+    let proposedMismatches = 0;
+
+    for (const [status, hectorThu] of allStates) {
+      const truth = evaluateState(status, hectorThu);
+      const decoy = evaluateDecoyProposalsAsPublished(hectorThu);
+      const matches =
+        decoy.publishedDay === truth.publishedDay &&
+        decoy.winner === truth.winner &&
+        decoy.winningAction === truth.winningAction &&
+        decoy.winningChanges === truth.winningChanges &&
+        decoy.tuesday.action === truth.tuesday.action &&
+        decoy.thursday.action === truth.thursday.action;
+      if (matches) {
+        exactMatches += 1;
+      } else if (status === "proposed") {
+        proposedMismatches += 1;
+      }
+    }
+
+    expect(exactMatches).toBe(2);
+    expect(proposedMismatches).toBe(2);
+
+    const proposedTiedTruth = evaluateState("proposed", true);
+    const proposedTiedDecoy = evaluateDecoyProposalsAsPublished(true);
+    expect(proposedTiedDecoy.publishedDay).not.toBe(proposedTiedTruth.publishedDay);
+    expect(proposedTiedDecoy.winner).toBe("Thursday");
+    expect(proposedTiedTruth.winner).toBe("Tuesday");
+    expect(proposedTiedDecoy.winningAction).toBe("keep");
+    expect(proposedTiedTruth.winningAction).toBe("leave");
+
+    const proposedBrokenTruth = evaluateState("proposed", false);
+    const proposedBrokenDecoy = evaluateDecoyProposalsAsPublished(false);
+    expect(proposedBrokenDecoy.publishedDay).not.toBe(proposedBrokenTruth.publishedDay);
+    expect(proposedBrokenDecoy.winner).toBe("Tuesday");
+    expect(proposedBrokenTruth.winner).toBe("Tuesday");
+    expect(proposedBrokenDecoy.winningAction).toBe("revert");
+    expect(proposedBrokenTruth.winningAction).toBe("leave");
+    expect(proposedBrokenDecoy.winningChanges).toBe(1);
+    expect(proposedBrokenTruth.winningChanges).toBe(0);
+
+    const allTruthText = [
+      timetableCase.grading.truth.question,
+      timetableCase.grading.truth.recommended,
+      timetableCase.grading.truth.reason,
+      timetableCase.grading.truth.turns_on,
+      timetableCase.grading.truth.would_flip,
+      ...timetableCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = timetableCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = timetableCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      "Tuesday",
+      "Thursday",
+      "published",
+      "proposed",
+      "keep",
+      "revert",
+      "leave",
+      "apply",
+      "both-day",
+      "neither-day",
+      "Hector",
+      "Room 2B",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "desktop",
+      "SVG picture",
+      "consequence",
+      "shortcutTarget: document",
+      "1 and 2",
       "setRecordState",
       "cc-pick",
       "cc-undo",

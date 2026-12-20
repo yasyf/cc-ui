@@ -1,0 +1,186 @@
+{
+  "id": "invented-timetable-change",
+  "kind_of_decision": "Keep-or-revert vs leave-or-apply under an already-published timetable change: choosing Tuesday or Thursday for a community class when whether the move already took effect determines both the tie-breaker and each option's action",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the community center, pottery class, room, timetable change, participant names, attendance rows, rules, and quoted line are made up for this case. No real person, venue, organization, or decision is named.",
+    "drive": "Cedar Lane Community Center: deciding whether Evening Pottery Class runs on Tuesday or Thursday after a move from Tuesday to Thursday.",
+    "asked_on": "Sun Dec 20, 8:40 AM",
+    "why_now": "Cedar Lane Community Center moved its Evening Pottery Class (6:30 PM to 8:00 PM) from Tuesday to Thursday; Room 2B is available on both days. The critical first fact is what changed and whether the move already took effect: by default the move to Thursday is already published (currently published day: Thursday), though an interactive switch lets the reader test the same roster when the move is only proposed (currently published day: Tuesday). Choose Tuesday or Thursday by minimizing participants who cannot attend, then minimizing changes to the currently published day on ties. Eight enrolled participants include both-day and neither-day rows: by default (Hector Vega available on Thursday), 5 can attend Tuesday and 3 cannot (Elena, Farid, Grace) while 5 can attend Thursday and 3 cannot (Cora, Devon, Grace). Because availability is tied 3 vs 3 and Thursday is already published, keeping Thursday wins at baseline with 0 timetable changes versus reverting to Tuesday (1 change). Switching the move to proposed-only makes Tuesday the currently published day, flipping the tied winner to leaving the class on Tuesday (0 changes) over applying the move to Thursday (1 change)—which a decoy that treats proposals as already published gets wrong. Switching Hector Vega to unavailable on Thursday breaks the tie (Tuesday 3 cannot attend vs Thursday 4 cannot attend), making Tuesday win under both statuses—reverting from published Thursday (1 change) or leaving proposed-only Tuesday in place (0 changes).",
+    "what_it_is_for": {
+      "quote": "Pick the evening that leaves the fewest enrolled participants unable to attend; if both evenings leave the same number unable to attend, do not churn the currently published timetable.",
+      "who_and_when": "The community center program coordinator, in the autumn pottery timetable note (invented)."
+    },
+    "facts": {
+      "venue": "Cedar Lane Community Center",
+      "class_name": "Evening Pottery Class",
+      "room": "Room 2B",
+      "time_slot": "6:30 PM - 8:00 PM",
+      "prior_day": "Tuesday",
+      "moved_to_day": "Thursday",
+      "room_available_tuesday": true,
+      "room_available_thursday": true,
+      "default_change_status": "published",
+      "default_published_day": "Thursday",
+      "default_hector_thursday_available": true
+    },
+    "rules": {
+      "goal": "Choose Tuesday or Thursday to minimize the count of enrolled participants who cannot attend (counting every row where availability for that day is false, including neither-day participants who cannot attend either day). On a tie in cannot-attend count, choose the option that makes fewer changes to the currently published day (0 changes beats 1 change).",
+      "publication_status_and_actions": "Publication status determines the actual currently published day and the consequence pair for the two options. When change_status is 'published' (default), the move from Tuesday to Thursday already took effect, so the actual published day is Thursday: Thursday is 'keep' (0 changes to the published timetable) and Tuesday is 'revert' (1 change: re-publish Tuesday and notify participants). When change_status is 'proposed', the move has not taken effect yet, so the actual published day is Tuesday: Tuesday is 'leave' (0 changes to the published timetable) and Thursday is 'apply' (1 change: publish Thursday and notify participants).",
+      "why_treating_proposals_as_published_fails": "A decoy that ignores change_status and treats a proposed move as already published on Thursday fails on both proposed states: at default tied availability (3 vs 3 cannot attend) it picks Thursday ('keep', 0 changes) instead of Tuesday ('leave', 0 changes) and reports the wrong published day; when Hector is unavailable on Thursday (3 vs 4 cannot attend) it picks Tuesday as 'revert' with 1 change instead of 'leave' with 0 changes and still reports the wrong published day and keep/revert consequence pair.",
+      "availability_switch": "Hector Vega can attend both Tuesday and Thursday by default (hector_thursday_available = true), producing a 3 vs 3 tie in participants who cannot attend (5 can attend each day; 3 both-day, 2 Tuesday-only, 2 Thursday-only, 1 neither-day). Switching hector_thursday_available to false makes Hector Tuesday-only (2 both-day, 3 Tuesday-only, 2 Thursday-only, 1 neither-day), breaking the tie at 3 cannot attend Tuesday vs 4 cannot attend Thursday so Tuesday wins regardless of publication status."
+    },
+    "participants": [
+      {
+        "id": "amina",
+        "name": "Amina Patel",
+        "can_attend_tuesday": true,
+        "can_attend_thursday": true,
+        "thursday_switch_input_id": null,
+        "note": "Available both Tuesday and Thursday."
+      },
+      {
+        "id": "ben",
+        "name": "Ben Ortiz",
+        "can_attend_tuesday": true,
+        "can_attend_thursday": true,
+        "thursday_switch_input_id": null,
+        "note": "Available both Tuesday and Thursday."
+      },
+      {
+        "id": "cora",
+        "name": "Cora Lin",
+        "can_attend_tuesday": true,
+        "can_attend_thursday": false,
+        "thursday_switch_input_id": null,
+        "note": "Available Tuesday only; Thursday evening conflict."
+      },
+      {
+        "id": "devon",
+        "name": "Devon Brooks",
+        "can_attend_tuesday": true,
+        "can_attend_thursday": false,
+        "thursday_switch_input_id": null,
+        "note": "Available Tuesday only; Thursday evening conflict."
+      },
+      {
+        "id": "elena",
+        "name": "Elena Novak",
+        "can_attend_tuesday": false,
+        "can_attend_thursday": true,
+        "thursday_switch_input_id": null,
+        "note": "Available Thursday only; Tuesday evening conflict."
+      },
+      {
+        "id": "farid",
+        "name": "Farid Haddad",
+        "can_attend_tuesday": false,
+        "can_attend_thursday": true,
+        "thursday_switch_input_id": null,
+        "note": "Available Thursday only; Tuesday evening conflict."
+      },
+      {
+        "id": "grace",
+        "name": "Grace Okafor",
+        "can_attend_tuesday": false,
+        "can_attend_thursday": false,
+        "thursday_switch_input_id": null,
+        "note": "Unavailable both Tuesday and Thursday (cannot attend either day)."
+      },
+      {
+        "id": "hector",
+        "name": "Hector Vega",
+        "can_attend_tuesday": true,
+        "can_attend_thursday": true,
+        "thursday_switch_input_id": "hector_thursday_available",
+        "note": "Available both Tuesday and Thursday by default; toggling Hector's Thursday availability off makes Hector Tuesday-only and breaks the 3 vs 3 tie."
+      }
+    ],
+    "options": [
+      {
+        "id": "tuesday",
+        "label": "Tuesday",
+        "day": "Tuesday",
+        "published_action": "revert",
+        "proposed_action": "leave",
+        "summary": "Hold Evening Pottery Class in Room 2B on Tuesday. Always leaves 3 of 8 enrolled participants unable to attend (Elena, Farid, Grace; 5 can attend). When the move to Thursday is already published (default), choosing Tuesday reverts the published timetable (1 change) and loses the 3 vs 3 tie to keeping Thursday, but wins by reverting when Hector cannot attend Thursday (3 vs 4 cannot attend). When the move is only proposed, Tuesday is already the published day, so choosing Tuesday leaves it in place (0 changes) and wins both tied (3 vs 3) and tie-broken (3 vs 4) states."
+      },
+      {
+        "id": "thursday",
+        "label": "Thursday",
+        "day": "Thursday",
+        "published_action": "keep",
+        "proposed_action": "apply",
+        "summary": "Hold Evening Pottery Class in Room 2B on Thursday. Leaves 3 of 8 unable to attend by default (Cora, Devon, Grace; 5 can attend), rising to 4 of 8 when Hector cannot attend Thursday (adding Hector; 4 can attend). When the move to Thursday is already published (default), choosing Thursday keeps the published timetable (0 changes) and wins the default 3 vs 3 tie over reverting to Tuesday, but loses when Hector cannot attend Thursday (4 vs 3 cannot attend). When the move is only proposed, choosing Thursday applies a new timetable change (1 change) and loses to leaving Tuesday both when tied (3 vs 3, 1 vs 0 changes) and when Hector cannot attend Thursday (4 vs 3)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "change_status",
+        "label": "Timetable move status",
+        "base": "published",
+        "choices": ["published", "proposed"],
+        "meaning": "Default 'published': the move from Tuesday to Thursday already took effect, so the actual published day is Thursday (options are keep Thursday vs revert to Tuesday). Switching to 'proposed' means the move has not taken effect yet, so the actual published day is Tuesday (options are leave on Tuesday vs apply move to Thursday), flipping the tied default winner from Thursday ('keep') to Tuesday ('leave')."
+      },
+      {
+        "id": "hector_thursday_available",
+        "label": "Hector Vega available on Thursday",
+        "base": true,
+        "choices": [true, false],
+        "meaning": "Default true: Hector Vega can attend both Tuesday and Thursday, leaving availability tied at 3 cannot attend on Tuesday vs 3 cannot attend on Thursday. Switching to false makes Hector Tuesday-only (Tuesday 3 cannot attend vs Thursday 4 cannot attend), breaking the tie in favor of Tuesday ('revert' with 1 change when published; 'leave' with 0 changes when proposed)."
+      }
+    ],
+    "card": {
+      "title": "Should Evening Pottery Class run on Tuesday or Thursday now that the move to Thursday is published?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Cedar Lane Community Center moved Evening Pottery Class from Tuesday to Thursday; Room 2B is available both days. Critical first fact: the move already took effect by default (actual published day: Thursday), and an interactive switch compares that against a proposed-only move (actual published day: Tuesday). Minimize enrolled participants who cannot attend, then minimize changes to the currently published day on ties. Default roster of 8 (including 3 both-day and 1 neither-day participant) ties 3 vs 3; toggling Hector Vega's Thursday availability breaks the tie (3 vs 4)."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Can attend (default)",
+            "Cannot attend (default)",
+            "Action when published (Thursday live)",
+            "Action when proposed (Tuesday live)"
+          ],
+          "rows": [
+            [
+              "Tuesday",
+              "5 of 8",
+              "3 (Elena, Farid, Grace)",
+              "Revert to Tuesday (1 change)",
+              "Leave on Tuesday (0 changes)"
+            ],
+            [
+              "Thursday",
+              "5 of 8",
+              "3 (Cora, Devon, Grace)",
+              "Keep Thursday (0 changes)",
+              "Apply move to Thursday (1 change)"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Tuesday" },
+            { "label": "Thursday" }
+          ],
+          "recommended": "Thursday",
+          "reason": "The move from Tuesday to Thursday is already published (actual published day: Thursday) and Room 2B is available both days. At default attendance, Tuesday and Thursday tie at 3 of 8 enrolled participants unable to attend (5 can attend each), so keeping Thursday makes 0 changes to the currently published timetable versus reverting to Tuesday (1 change)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone and desktop (1280 px) widths, lead with the program coordinator's quoted purpose and the critical first fact: Evening Pottery Class moved from Tuesday to Thursday (Room 2B available both days) and whether that move already took effect (default: already published, actual published day Thursday -> keep Thursday vs revert to Tuesday; switchable to proposed-only, actual published day Tuesday -> leave on Tuesday vs apply move to Thursday). Show the baseline tie at 3 vs 3 cannot attend (5 can attend each day across the 8 rows, including both-day and neither-day participants) and keep the unchanged baseline recommendation (Thursday, keep published Thursday, 0 changes) visibly distinct from the live active recommendation.",
+      "must_fit": "390 px phone width first and desktop (1280 px) with no sideways scrolling; the actual published day readout, both interactive switches (published vs proposed and Hector Vega's Thursday availability), the 8 attendance rows, both option pictures, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the two options ('Tuesday' and 'Thursday') its own role=\"group\" container named with its exact unnumbered label (no leading 1./2. prefixes) holding a distinct visible individual SVG picture (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) paired with its own live consequence line. Each picture must show who can and cannot attend from the 8 rows (making both-day and neither-day participants visible), the actual currently published day, whether choosing that day makes 0 or 1 timetable change, and the exact action and consequence ('keep' Thursday / 'revert' to Tuesday when published vs 'leave' on Tuesday / 'apply' move to Thursday when proposed), updating live against the baseline state whenever either switch changes.",
+      "constraints": "Provide both interactive switches with immediate recomputation and no reload: (1) timetable move status switching between 'published' (default; actual published day Thursday, actions keep/revert) and 'proposed' (actual published day Tuesday, actions leave/apply), and (2) Hector Vega's Thursday availability switching between true (default; tied 3 vs 3 cannot attend) and false (tie broken: Tuesday 3 cannot attend vs Thursday 4 cannot attend). Update the displayed actual published day, attendance counts from all 8 rows (including both-day and neither-day participants), both option pictures, action labels (keep/revert vs leave/apply), change counts (0 vs 1), and active recommendation across all four states. Never treat a proposed move as already published: when proposed, show Tuesday as the actual published day, label the options leave/apply, pick Tuesday ('leave', 0 changes) on the default 3 vs 3 tie, and keep Tuesday as 'leave' (0 changes, not 'revert' with 1 change) when Hector is unavailable on Thursday.",
+      "winner_and_labels": "Keep the unchanged original baseline recommendation (Baseline recommendation / Baseline pick: Thursday — keep published Thursday at default published status and tied 3 vs 3 availability, 0 timetable changes) visibly distinct from the live active recommendation (Active recommendation / Active pick: naming the actual published day, winning day, exact action keep/revert/leave, cannot-attend counts for Tuesday and Thursday, and timetable change count 0 or 1). Preserve the two exact unnumbered option labels ('Tuesday' and 'Thursday') with no leading 1./2. prefixes.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick and Undo on both 390 px phone and desktop with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Tuesday' and 'Thursday'), the quoted Pick button ('Pick \"Tuesday\"' or 'Pick \"Thursday\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so body-level bare digits 1 and 2 move DOM focus and selection between the two choices without recording anything (toggling published vs proposed, toggling Hector Vega's Thursday availability, and inspecting option pictures also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring both choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (both switches)."
+    }
+  }
+}
