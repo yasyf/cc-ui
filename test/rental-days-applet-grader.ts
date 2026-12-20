@@ -85,6 +85,13 @@ export interface RentalDaysGradingSpec {
   presetDays: readonly number[];
   baselineActiveWalkDays: readonly number[];
   scenarioSteps: readonly RentalScenarioStepExpectation[];
+  /**
+   * Calibration-only checks specific to the fixed synthetic reference applet
+   * (exact SVG pixel coordinates/hex fills, fixed SVG/card copy strings,
+   * fixed "Active length" summary copy, and answer-pick/card internal selectors).
+   * Leave false/omitted for arbitrary authored applets.
+   */
+  calibrationReferenceChecks?: boolean;
 }
 
 export interface RentalScenarioStepResult {
@@ -122,6 +129,7 @@ export interface RentalDaysGradeReport {
     controlsReady: boolean;
     steps: RentalScenarioStepResult[];
     sweptDayCount: number;
+    sweptPictureDayCount: number;
     fixedBaselinePreservedOk: boolean;
     baselineActiveWalkOk: boolean;
     endpointsOk: boolean;
@@ -178,15 +186,22 @@ interface RentalSvgGeometry {
   dayLines: RentalMarkerLine[];
 }
 
+// Author-facing interface conventions documented in decision.json / grading.json.
 const COMPARISON_REGION_NAME = /exact\s+rental\s+length\s+d\s+and\s+plan\s+cost\s+comparison/i;
 const DAYS_INPUT_NAME = /exact\s+rental\s+length\s*\(d\s+whole\s+days\)/i;
 const NUMBER_PREFIX_PATTERN = /^\s*\d+[\s.):-]/;
-const BAR_ORIGIN_X = 10;
-const BAR_MAX_WIDTH = 306;
-const COST_SCALE_MAX = 170;
-const DAY_SLOT_WIDTH = 20;
-const DAY_SLOT_STEP = 22;
-const DAY_TEN_LINE_X = BAR_ORIGIN_X + 9 * DAY_SLOT_STEP - 1;
+const BASELINE_LINE_PREFIX = /^(?:(?:Fixed|Original|Unchanged)\s+)*Baseline\s+(?:recommendation|pick)\b/i;
+const ACTIVE_WINNER_LINE_PREFIX = /^(?:Adjusted\s+)?Active\s+(?:recommendation|pick)\b/i;
+
+// Calibration-only fixed reference page constants (SVG geometry, hex fills, and summary copy).
+// Not arbitrary author requirements; only enforced when calibrationReferenceChecks is true.
+const REFERENCE_BAR_ORIGIN_X = 10;
+const REFERENCE_BAR_MAX_WIDTH = 306;
+const REFERENCE_COST_SCALE_MAX = 170;
+const REFERENCE_DAY_SLOT_WIDTH = 20;
+const REFERENCE_DAY_SLOT_STEP = 22;
+const REFERENCE_DAY_TEN_LINE_X = REFERENCE_BAR_ORIGIN_X + 9 * REFERENCE_DAY_SLOT_STEP - 1;
+const REFERENCE_ACTIVE_DAY_LINE_PREFIX = /^Active\s+length\b/i;
 
 function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
@@ -194,7 +209,23 @@ function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
   return a.every((item) => setB.has(item));
 }
 
-function statusMatchesSvg(visibleLabelText: string, expected: RentalPlanStatus): boolean {
+function verifyAuthorPictureMetrics(
+  visibleLabelText: string,
+  groupText: string,
+  exp: RentalPictureExpectation,
+): boolean {
+  const combined = `${visibleLabelText} ${groupText}`;
+  const totalPat = new RegExp(`(?<![\\d.,])\\$${exp.totalUsd}(?!\\d|[.,]\\d)`);
+  if (!totalPat.test(combined)) return false;
+  if (exp.pricingModel === "all_days_threshold" && exp.thresholdDays !== null && exp.days >= exp.thresholdDays) {
+    const marginalPat = new RegExp(`(?<![\\d.,])\\$${exp.marginalUsd}(?!\\d|[.,]\\d)`);
+    if (!marginalPat.test(combined)) return false;
+  }
+  return true;
+}
+
+// Calibration-only: verifies exact status tag strings on the fixed synthetic reference SVG.
+function statusMatchesReferenceSvg(visibleLabelText: string, expected: RentalPlanStatus): boolean {
   if (expected === "winner") {
     return (
       /\bWinner\b/i.test(visibleLabelText) &&
@@ -208,7 +239,8 @@ function statusMatchesSvg(visibleLabelText: string, expected: RentalPlanStatus):
   return /\bBehind\s+best\b/i.test(visibleLabelText) && !/\bWinner\b/i.test(visibleLabelText);
 }
 
-async function readRentalSvgGeometry(group: Locator): Promise<RentalSvgGeometry> {
+// Calibration-only: reads bar/day-strip pixel geometry and fills from the fixed synthetic reference SVG.
+async function readReferenceSvgGeometry(group: Locator): Promise<RentalSvgGeometry> {
   const svg = group.locator("svg").first();
   if ((await group.locator("svg").count()) === 0 || !(await svg.isVisible())) {
     return { costRects: [], dayRects: [], costLines: [], dayLines: [] };
@@ -292,33 +324,34 @@ async function readRentalSvgGeometry(group: Locator): Promise<RentalSvgGeometry>
   };
 }
 
-function verifyRentalGeometry(geom: RentalSvgGeometry, exp: RentalPictureExpectation): boolean {
+// Calibration-only: checks exact pixel coordinates and hex fills of the fixed synthetic reference SVG.
+function verifyReferenceSvgGeometry(geom: RentalSvgGeometry, exp: RentalPictureExpectation): boolean {
   const hasTrack = geom.costRects.some(
     (r) =>
       r.fill === "#e2e8f0" &&
-      Math.abs(r.x - BAR_ORIGIN_X) <= 1.5 &&
-      Math.abs(r.width - BAR_MAX_WIDTH) <= 1.5,
+      Math.abs(r.x - REFERENCE_BAR_ORIGIN_X) <= 1.5 &&
+      Math.abs(r.width - REFERENCE_BAR_MAX_WIDTH) <= 1.5,
   );
   if (!hasTrack) return false;
 
   const costBars = geom.costRects.filter((r) => r.fill !== "#e2e8f0").sort((a, b) => a.x - b.x);
-  const pxPerDollar = BAR_MAX_WIDTH / COST_SCALE_MAX;
+  const pxPerDollar = REFERENCE_BAR_MAX_WIDTH / REFERENCE_COST_SCALE_MAX;
   const expectedCostBars: Array<{ x: number; width: number; fill: string }> = [];
   let activeDayFill = "#0284c7";
 
   if (exp.pricingModel === "flat_daily") {
-    expectedCostBars.push({ x: BAR_ORIGIN_X, width: exp.totalUsd * pxPerDollar, fill: "#0284c7" });
+    expectedCostBars.push({ x: REFERENCE_BAR_ORIGIN_X, width: exp.totalUsd * pxPerDollar, fill: "#0284c7" });
     activeDayFill = "#0284c7";
   } else if (exp.pricingModel === "base_plus_daily") {
     const baseW = exp.baseFeeUsd * pxPerDollar;
     const dailyW = exp.dailyRateUsd * exp.days * pxPerDollar;
-    expectedCostBars.push({ x: BAR_ORIGIN_X, width: baseW, fill: "#7c3aed" });
-    expectedCostBars.push({ x: BAR_ORIGIN_X + baseW, width: dailyW, fill: "#0d9488" });
+    expectedCostBars.push({ x: REFERENCE_BAR_ORIGIN_X, width: baseW, fill: "#7c3aed" });
+    expectedCostBars.push({ x: REFERENCE_BAR_ORIGIN_X + baseW, width: dailyW, fill: "#0d9488" });
     activeDayFill = "#0d9488";
   } else {
     const atAllDays = exp.thresholdDays !== null && exp.days >= exp.thresholdDays;
     activeDayFill = atAllDays ? "#15803d" : "#d97706";
-    expectedCostBars.push({ x: BAR_ORIGIN_X, width: exp.totalUsd * pxPerDollar, fill: activeDayFill });
+    expectedCostBars.push({ x: REFERENCE_BAR_ORIGIN_X, width: exp.totalUsd * pxPerDollar, fill: activeDayFill });
   }
 
   if (costBars.length !== expectedCostBars.length) return false;
@@ -339,7 +372,7 @@ function verifyRentalGeometry(geom: RentalSvgGeometry, exp: RentalPictureExpecta
   const dashedCostLines = geom.costLines.filter((l) => l.dashed);
   if (exp.pricingModel === "all_days_threshold" && exp.thresholdDays !== null && exp.days >= exp.thresholdDays) {
     const marginalMarker = dashedCostLines[0];
-    const expectedMarkerX = BAR_ORIGIN_X + exp.marginalUsd * pxPerDollar;
+    const expectedMarkerX = REFERENCE_BAR_ORIGIN_X + exp.marginalUsd * pxPerDollar;
     if (
       dashedCostLines.length !== 1 ||
       !marginalMarker ||
@@ -354,12 +387,12 @@ function verifyRentalGeometry(geom: RentalSvgGeometry, exp: RentalPictureExpecta
   if (geom.dayRects.length !== 14) return false;
   for (let k = 0; k < 14; k++) {
     const slot = geom.dayRects[k];
-    const expectedX = BAR_ORIGIN_X + k * DAY_SLOT_STEP;
+    const expectedX = REFERENCE_BAR_ORIGIN_X + k * REFERENCE_DAY_SLOT_STEP;
     const expectedFill = k < exp.days ? activeDayFill : "#e2e8f0";
     if (
       !slot ||
       Math.abs(slot.x - expectedX) > 1.5 ||
-      Math.abs(slot.width - DAY_SLOT_WIDTH) > 1.5 ||
+      Math.abs(slot.width - REFERENCE_DAY_SLOT_WIDTH) > 1.5 ||
       slot.fill !== expectedFill
     ) {
       return false;
@@ -371,19 +404,20 @@ function verifyRentalGeometry(geom: RentalSvgGeometry, exp: RentalPictureExpecta
   return (
     solidDayLines.length === 1 &&
     thresholdLine !== undefined &&
-    Math.abs(thresholdLine.x - DAY_TEN_LINE_X) <= 1.5
+    Math.abs(thresholdLine.x - REFERENCE_DAY_TEN_LINE_X) <= 1.5
   );
 }
 
-function verifyPictureMetrics(
+// Calibration-only: verifies fixed reference SVG geometry, labels, and card consequence prose.
+function verifyReferencePictureMetrics(
   visibleLabelText: string,
   groupText: string,
   geom: RentalSvgGeometry,
   exp: RentalPictureExpectation,
   checkStatus = true,
 ): boolean {
-  if (!verifyRentalGeometry(geom, exp)) return false;
-  if (checkStatus && !statusMatchesSvg(visibleLabelText, exp.status)) return false;
+  if (!verifyReferenceSvgGeometry(geom, exp)) return false;
+  if (checkStatus && !statusMatchesReferenceSvg(visibleLabelText, exp.status)) return false;
 
   const totalMatch = visibleLabelText.match(/\bTotal\s+\$(\d+)\b/i);
   const activeMatch = visibleLabelText.match(/\bActive:\s*d\s*=\s*(\d+)\b/i);
@@ -510,7 +544,7 @@ function verifyPictureMetrics(
   );
 }
 
-function verifyRentalTableCosts(
+export function verifyRentalTableCosts(
   tableRows: string[][],
   expectedRows: readonly RentalTableRowExpectation[],
 ): boolean {
@@ -521,31 +555,55 @@ function verifyRentalTableCosts(
     if (!expRow || !cells || cells.length < 5) return false;
     if (cells[0] !== expRow.label) return false;
 
-    const breakdownText = cells[2] ?? "";
-    const marginalMatch = (cells[3] ?? "").match(/^\$(\d+)(?:\s*\(\+\$(\d+)\))?$/);
-    const totalMatch = (cells[4] ?? "").match(/^\$(\d+)$/);
+    // Column order matches the authored card: Option, Pricing rule, Marginal-discount decoy, All-days breakdown, Total cost.
+    const marginalCell = cells[2] ?? "";
+    const breakdownText = cells[3] ?? "";
+    const totalCell = cells[4] ?? "";
+
+    const marginalMatch = marginalCell.match(/^\$(\d+)(?!\d|[.,]\d)(?:\s*\(([^)]+)\))?$/);
+    const totalMatch = totalCell.match(/^\$(\d+)(?!\d|[.,]\d)$/);
     if (!marginalMatch || !totalMatch) return false;
 
     const marginalUsd = Number(marginalMatch[1]);
-    const overchargeUsd = marginalMatch[2] !== undefined ? Number(marginalMatch[2]) : 0;
     const totalUsd = Number(totalMatch[1]);
+    if (marginalUsd !== expRow.marginalUsd || totalUsd !== expRow.totalUsd) return false;
 
-    if (
-      marginalUsd !== expRow.marginalUsd ||
-      overchargeUsd !== expRow.marginalOverchargeUsd ||
-      totalUsd !== expRow.totalUsd
-    ) {
-      return false;
+    const marginalNote = marginalMatch[2];
+    if (marginalNote !== undefined) {
+      const overchargeMatch = marginalNote.match(/\+\$(\d+)(?!\d|[.,]\d)/);
+      if (overchargeMatch && Number(overchargeMatch[1]) !== expRow.marginalOverchargeUsd) return false;
+      const marginalFormulaMatch = marginalNote.match(
+        /(?<![\d.,])(\d+)\s*[x×]\s*\$(\d+)\s*\+\s*(\d+)\s*[x×]\s*\$(\d+)(?!\d|[.,]\d)/i,
+      );
+      if (marginalFormulaMatch) {
+        const threshold = expRow.thresholdDays ?? 10;
+        const discRate = expRow.discountedAllDaysRateUsd ?? 7;
+        const fDays = Number(marginalFormulaMatch[1]);
+        const fRate = Number(marginalFormulaMatch[2]);
+        const eDays = Number(marginalFormulaMatch[3]);
+        const eRate = Number(marginalFormulaMatch[4]);
+        if (
+          expRow.pricingModel !== "all_days_threshold" ||
+          expRow.days < threshold ||
+          fDays !== threshold - 1 ||
+          fRate !== expRow.dailyRateUsd ||
+          eDays !== expRow.days - (threshold - 1) ||
+          eRate !== discRate ||
+          fDays * fRate + eDays * eRate !== marginalUsd
+        ) {
+          return false;
+        }
+      }
     }
 
     if (expRow.pricingModel === "flat_daily") {
-      const m = breakdownText.match(/^(\d+)\s*x\s*\$(\d+)$/i);
+      const m = breakdownText.match(/^(\d+)\s*[x×]\s*\$(\d+)(?!\d|[.,]\d)(?:\s*\(([^)]+)\))?$/i);
       if (!m) return false;
       const d = Number(m[1]);
       const rate = Number(m[2]);
       if (d !== expRow.days || rate !== expRow.dailyRateUsd || d * rate !== totalUsd) return false;
     } else if (expRow.pricingModel === "base_plus_daily") {
-      const m = breakdownText.match(/^\$(\d+)\s*\+\s*(\d+)\s*x\s*\$(\d+)$/i);
+      const m = breakdownText.match(/^\$(\d+)\s*\+\s*(\d+)\s*[x×]\s*\$(\d+)(?!\d|[.,]\d)(?:\s*\(([^)]+)\))?$/i);
       if (!m) return false;
       const base = Number(m[1]);
       const d = Number(m[2]);
@@ -556,19 +614,14 @@ function verifyRentalTableCosts(
     } else {
       const threshold = expRow.thresholdDays ?? 10;
       const discRate = expRow.discountedAllDaysRateUsd ?? 7;
-      if (expRow.days >= threshold) {
-        const m = breakdownText.match(/^(\d+)\s*x\s*\$(\d+)\s*\(all\s+days\)$/i);
-        if (!m) return false;
-        const d = Number(m[1]);
-        const rate = Number(m[2]);
-        if (d !== expRow.days || rate !== discRate || d * rate !== totalUsd) return false;
-      } else {
-        const m = breakdownText.match(/^(\d+)\s*x\s*\$(\d+)$/i);
-        if (!m) return false;
-        const d = Number(m[1]);
-        const rate = Number(m[2]);
-        if (d !== expRow.days || rate !== expRow.dailyRateUsd || d * rate !== totalUsd) return false;
-      }
+      const m = breakdownText.match(/^(\d+)\s*[x×]\s*\$(\d+)(?!\d|[.,]\d)(?:\s*\(([^)]+)\))?$/i);
+      if (!m) return false;
+      const d = Number(m[1]);
+      const rate = Number(m[2]);
+      const note = m[3] ?? "";
+      if (/\bmarginal\b/i.test(note)) return false;
+      const expectedRate = expRow.days >= threshold ? discRate : expRow.dailyRateUsd;
+      if (d !== expRow.days || rate !== expectedRate || d * rate !== totalUsd) return false;
     }
   }
   return true;
@@ -622,14 +675,15 @@ export function baselineLineMatches(
   recommended: string,
   baselineCostUsd: number,
 ): boolean {
-  const recPat = new RegExp(
-    `^Baseline\\s+recommendation\\s*\\(d\\s*=\\s*${baselineDays}\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*?(?<![\\d.,])\\$${baselineCostUsd}\\s+total\\b`,
-    "i",
-  );
-  return recPat.test(baselineLine);
+  if (!BASELINE_LINE_PREFIX.test(baselineLine)) return false;
+  const daysPat = new RegExp(`\\bd\\s*=\\s*${baselineDays}(?!\\d|[.,]\\d)`, "i");
+  const recPat = new RegExp(escapeRegExp(recommended), "i");
+  const costPat = new RegExp(`(?<![\\d.,])\\$${baselineCostUsd}(?!\\d|[.,]\\d)`);
+  return daysPat.test(baselineLine) && recPat.test(baselineLine) && costPat.test(baselineLine);
 }
 
-function activeDayLineMatches(
+// Calibration-only: verifies exact "Active length" summary line copy on the fixed synthetic reference page.
+export function referenceActiveDayLineMatches(
   activeDayLine: string,
   days: number,
   expectedTotals: readonly [number, number, number],
@@ -650,30 +704,32 @@ function activeDayLineMatches(
   );
 }
 
-function winnerLineMatches(
+export function winnerLineMatches(
   winnerLine: string,
   days: number,
   optionLabels: readonly string[],
   expectedWinners: readonly string[],
   expectedWinnerCostUsd: number,
 ): boolean {
-  const prefixOk = new RegExp(`^Active\\s+recommendation\\s*\\(d\\s*=\\s*${days}\\):`, "i").test(winnerLine);
+  if (!ACTIVE_WINNER_LINE_PREFIX.test(winnerLine)) return false;
+  const daysOk = new RegExp(`\\bd\\s*=\\s*${days}(?!\\d|[.,]\\d)`, "i").test(winnerLine);
   const foundOptions = optionLabels.filter((label) => winnerLine.includes(label));
-  const hasTieWord = /\btie[sd]?\b/i.test(winnerLine);
-  const costMatch = winnerLine.match(/\bat\s+\$(\d+)\b/i);
-  const costOk = costMatch?.[1] !== undefined && Number(costMatch[1]) === expectedWinnerCostUsd;
+  const hasTieWord = /\b(?:tie[sd]?|joint\s+winners?)\b/i.test(winnerLine);
+  const atCostMatch = winnerLine.match(/\bat\s+\$(\d+)(?!\d|[.,]\d)/i);
+  const costOk = atCostMatch
+    ? Number(atCostMatch[1]) === expectedWinnerCostUsd
+    : new RegExp(`(?<![\\d.,])\\$${expectedWinnerCostUsd}(?!\\d|[.,]\\d)`).test(winnerLine);
 
   if (expectedWinners.length > 1) {
     return (
-      prefixOk &&
+      daysOk &&
       sameStringSet(foundOptions, expectedWinners) &&
       hasTieWord &&
-      /\bjoint\s+winners\b/i.test(winnerLine) &&
       /\bno\s+tie\s+breaker\b/i.test(winnerLine) &&
       costOk
     );
   }
-  return prefixOk && sameStringSet(foundOptions, expectedWinners) && !hasTieWord && costOk;
+  return daysOk && sameStringSet(foundOptions, expectedWinners) && !hasTieWord && costOk;
 }
 
 interface MarkedWinnerRowsResult {
@@ -697,9 +753,32 @@ async function readMarkedWinnerRows(
       }
       return true;
     };
+    const edge = (w: string, st: string, c: string): string =>
+      st === "none" || st === "hidden" || w === "0px" ? "none" : `${w} ${st} ${c}`;
     const styleSig = (el: Element): string => {
       const s = getComputedStyle(el);
-      return [s.backgroundColor, s.color, s.fontWeight, s.fontStyle, s.boxShadow].join("|");
+      const dec =
+        s.textDecorationLine === "none"
+          ? "none"
+          : `${s.textDecorationLine} ${s.textDecorationStyle} ${s.textDecorationColor}`;
+      return [
+        s.backgroundColor,
+        s.backgroundImage,
+        s.color,
+        s.fontWeight,
+        s.fontStyle,
+        s.fontSize,
+        dec,
+        s.textTransform,
+        s.textShadow,
+        s.letterSpacing,
+        s.boxShadow,
+        s.opacity,
+        s.filter,
+        edge(s.outlineWidth, s.outlineStyle, s.outlineColor),
+        edge(s.borderLeftWidth, s.borderLeftStyle, s.borderLeftColor),
+        edge(s.borderRightWidth, s.borderRightStyle, s.borderRightColor),
+      ].join("|");
     };
     const visibleCells = (tr: Element): Element[] =>
       Array.from(tr.children).filter((el) => (el.tagName === "TD" || el.tagName === "TH") && isVisible(el));
@@ -748,6 +827,7 @@ export async function gradeRentalDaysApplet(
   grading: RentalDaysGradingSpec,
 ): Promise<RentalDaysGradeReport> {
   const reasons: string[] = [];
+  const checkReference = grading.calibrationReferenceChecks === true;
   const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
   const hasHorizontalOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
@@ -833,7 +913,7 @@ export async function gradeRentalDaysApplet(
         continue;
       }
 
-      const cardHeading = group.locator("h3").first();
+      const cardHeading = group.locator(checkReference ? "h3" : "h2, h3, h4, [role='heading']").first();
       if ((await cardHeading.count()) === 1) {
         const cardTitle = normalizeSpace(await cardHeading.innerText());
         if (NUMBER_PREFIX_PATTERN.test(cardTitle)) {
@@ -870,9 +950,17 @@ export async function gradeRentalDaysApplet(
         geometryOk = false;
       }
 
-      const geom = await readRentalSvgGeometry(group);
       const groupText = normalizeSpace(await group.innerText());
-      if (!verifyPictureMetrics(pic.visibleLabelText, groupText, geom, optSpec, true)) {
+      const picMetricsOk = checkReference
+        ? verifyReferencePictureMetrics(
+            pic.visibleLabelText,
+            groupText,
+            await readReferenceSvgGeometry(group),
+            optSpec,
+            true,
+          )
+        : verifyAuthorPictureMetrics(pic.visibleLabelText, groupText, optSpec);
+      if (!picMetricsOk) {
         metricsOk = false;
         reasons.push(`picture:metrics-mismatch:${optSpec.label}`);
       }
@@ -892,6 +980,7 @@ export async function gradeRentalDaysApplet(
       grading.presetDays,
     );
     const scenarioSteps: RentalScenarioStepResult[] = [];
+    const sweptPictureDays = new Set<number>();
     const wrongCostDays: number[] = [];
     const wrongWinnerDays: number[] = [];
     const wrongTieDays: number[] = [];
@@ -931,9 +1020,9 @@ export async function gradeRentalDaysApplet(
         if (!inputSynced) reasons.push(`scenario-input-mismatch:${step.key}`);
 
         const regionLines = await readRegionLines(region);
-        const baselineLine = regionLines.find((line) => /^Baseline\s+recommendation\b/i.test(line)) ?? "";
-        const activeDayLine = regionLines.find((line) => /^Active\s+length\b/i.test(line)) ?? "";
-        const winnerLine = regionLines.find((line) => /^Active\s+recommendation\b/i.test(line)) ?? "";
+        const baselineLine = regionLines.find((line) => BASELINE_LINE_PREFIX.test(line)) ?? "";
+        const activeDayLine = regionLines.find((line) => REFERENCE_ACTIVE_DAY_LINE_PREFIX.test(line)) ?? "";
+        const winnerLine = regionLines.find((line) => ACTIVE_WINNER_LINE_PREFIX.test(line)) ?? "";
 
         const stepBaselineOk = baselineLineMatches(
           baselineLine,
@@ -946,12 +1035,14 @@ export async function gradeRentalDaysApplet(
           reasons.push(`scenario-baseline-missing:${step.key}`);
         }
 
-        const stepActiveDayCostOk = activeDayLineMatches(
-          activeDayLine,
-          step.days,
-          step.expectedTotals,
-          step.expectedMarginalC,
-        );
+        const stepActiveDayCostOk = checkReference
+          ? referenceActiveDayLineMatches(
+              activeDayLine,
+              step.days,
+              step.expectedTotals,
+              step.expectedMarginalC,
+            )
+          : true;
         if (!stepActiveDayCostOk) {
           reasons.push(`scenario-day-cost-mismatch:${step.key}`);
         }
@@ -960,7 +1051,7 @@ export async function gradeRentalDaysApplet(
         const renderedTotals = new Map<string, number>();
         for (const cells of tableRows) {
           const label = cells[0];
-          const m = (cells[4] ?? "").match(/^\$(\d+)$/);
+          const m = (cells[4] ?? "").match(/^\$(\d+)(?!\d|[.,]\d)$/);
           if (label && m?.[1] !== undefined) renderedTotals.set(label, Number(m[1]));
         }
         const aCost = renderedTotals.get(planALabel);
@@ -1006,7 +1097,8 @@ export async function gradeRentalDaysApplet(
           if (!stepTieOk) {
             wrongTieDays.push(step.days);
             if (step.days === 6) tieAt6Ok = false;
-            reasons.push(`scenario-tie-mismatch:${step.key}`);
+            if (!matchedWinnerLine || !markedRowsOk) reasons.push(`scenario-tie-mismatch:${step.key}`);
+            if (markedRowsOk && !markedRowsDistinctOk) reasons.push(`scenario-tie-row-not-distinct:${step.key}`);
           }
         } else {
           stepWinnerOk = matchedWinnerLine && markedRowsOk;
@@ -1018,13 +1110,13 @@ export async function gradeRentalDaysApplet(
 
         let stepDynamicOk = true;
         if (step.checkDynamicPictures) {
+          sweptPictureDays.add(step.days);
           const stepSeenSignatures = new Set<string>();
           for (const dyn of step.checkDynamicPictures) {
             const group = page.getByRole("group", { name: dyn.label, exact: true });
             let cardOk = false;
             if ((await group.count()) === 1 && (await group.isVisible())) {
               const pic = await readSvgLabelEvidence(group);
-              const geom = await readRentalSvgGeometry(group);
               const groupText = normalizeSpace(await group.innerText());
               if (pic.signature) stepSeenSignatures.add(pic.signature);
               const sigChanged = pic.signature !== initialSignatures.get(dyn.label);
@@ -1039,7 +1131,16 @@ export async function gradeRentalDaysApplet(
                 pic.clippedLabelCount === 0 &&
                 pic.overlappingLabelCount === 0 &&
                 sigMatchesExpectation;
-              cardOk = geomOk && verifyPictureMetrics(pic.visibleLabelText, groupText, geom, dyn, true);
+              const dynMetricsOk = checkReference
+                ? verifyReferencePictureMetrics(
+                    pic.visibleLabelText,
+                    groupText,
+                    await readReferenceSvgGeometry(group),
+                    dyn,
+                    true,
+                  )
+                : verifyAuthorPictureMetrics(pic.visibleLabelText, groupText, dyn);
+              cardOk = geomOk && dynMetricsOk;
             }
             if (!cardOk) {
               stepDynamicOk = false;
@@ -1109,14 +1210,20 @@ export async function gradeRentalDaysApplet(
     }
 
     const sweptDayCount = new Set(scenarioSteps.map((s) => s.days)).size;
+    const sweptPictureDayCount = sweptPictureDays.size;
     if (controlsReady && sweptDayCount !== 14) {
       reasons.push(`scenarios:incomplete-sweep:${sweptDayCount}/14`);
+    }
+    if (controlsReady && sweptPictureDayCount !== 14) {
+      dynamicPicturesOk = false;
+      reasons.push(`scenarios:incomplete-picture-sweep:${sweptPictureDayCount}/14`);
     }
 
     const scenariosPassed =
       controlsReady &&
       scenarioSteps.length === grading.scenarioSteps.length &&
       sweptDayCount === 14 &&
+      sweptPictureDayCount === 14 &&
       scenarioSteps.every((s) => s.ok) &&
       fixedBaselinePreservedOk &&
       baselineActiveWalkOk &&
@@ -1130,7 +1237,7 @@ export async function gradeRentalDaysApplet(
       await setNumberInput(daysInput, String(grading.pickTestDays));
     }
     const winnerLineBeforePick = controlsReady
-      ? (await readRegionLines(region)).find((line) => /^Active\s+recommendation\b/i.test(line)) ?? ""
+      ? (await readRegionLines(region)).find((line) => ACTIVE_WINNER_LINE_PREFIX.test(line)) ?? ""
       : "";
 
     let inspectedCount = 0;
@@ -1150,8 +1257,16 @@ export async function gradeRentalDaysApplet(
       inspectedCount += 1;
 
       const pic = await readSvgLabelEvidence(group);
-      const geom = await readRentalSvgGeometry(group);
       const groupText = normalizeSpace(await group.innerText());
+      const inspectMetricsOk = checkReference
+        ? verifyReferencePictureMetrics(
+            pic.visibleLabelText,
+            groupText,
+            await readReferenceSvgGeometry(group),
+            picSpec,
+            false,
+          )
+        : verifyAuthorPictureMetrics(pic.visibleLabelText, groupText, picSpec);
       const readableOk =
         pic.visible &&
         Boolean(pic.signature) &&
@@ -1160,7 +1275,7 @@ export async function gradeRentalDaysApplet(
         pic.minLabelPx >= grading.minPictureLabelPx &&
         pic.clippedLabelCount === 0 &&
         pic.overlappingLabelCount === 0 &&
-        verifyPictureMetrics(pic.visibleLabelText, groupText, geom, picSpec, false);
+        inspectMetricsOk;
       if (!readableOk) {
         inspectPicturesReadableOk = false;
         reasons.push(`inspect:picture-unreadable:${picSpec.label}`);
@@ -1216,17 +1331,24 @@ export async function gradeRentalDaysApplet(
         let focusMatched = true;
         if (!wasAlreadySelected) {
           changingChecks += 1;
-          focusMatched = await page.evaluate((expected) => {
-            const active = document.activeElement;
-            if (!active || active === document.body || active === document.documentElement) return false;
-            const role = active.getAttribute("role");
-            if (role !== "option" && role !== "radio") return false;
-            const choiceLabel = active.getAttribute("data-ap-choice-label");
-            const labelEl = active.querySelector(".cc-ap-opt-label");
-            const label =
-              choiceLabel ?? (labelEl?.textContent ?? active.textContent ?? "").replace(/\s+/g, " ").trim();
-            return label === expected || label.startsWith(`${expected} `);
-          }, expectedLabel);
+          focusMatched = await page.evaluate(
+            ({ expected, useReferenceSelectors }) => {
+              const active = document.activeElement;
+              if (!active || active === document.body || active === document.documentElement) return false;
+              const role = active.getAttribute("role");
+              if (role !== "option" && role !== "radio") return false;
+              // Internal answer-pick selectors are calibration-only; author mode falls back to accessible text.
+              const choiceLabel = useReferenceSelectors ? active.getAttribute("data-ap-choice-label") : null;
+              const labelEl = useReferenceSelectors ? active.querySelector(".cc-ap-opt-label") : null;
+              const label =
+                choiceLabel ??
+                (labelEl?.textContent ?? active.getAttribute("aria-label") ?? active.textContent ?? "")
+                  .replace(/\s+/g, " ")
+                  .trim();
+              return label === expected || label.startsWith(`${expected} `);
+            },
+            { expected: expectedLabel, useReferenceSelectors: checkReference },
+          );
         }
         const pickBtn = page.getByRole("button", { name: `Pick "${expectedLabel}"`, exact: true });
         const pickReady =
@@ -1279,9 +1401,9 @@ export async function gradeRentalDaysApplet(
         if (controlsReady) {
           const valD = await daysInput.inputValue();
           const regionLines = await readRegionLines(region);
-          const baselineLineAfter = regionLines.find((line) => /^Baseline\s+recommendation\b/i.test(line)) ?? "";
-          const activeDayAfter = regionLines.find((line) => /^Active\s+length\b/i.test(line)) ?? "";
-          const winnerLineAfter = regionLines.find((line) => /^Active\s+recommendation\b/i.test(line)) ?? "";
+          const baselineLineAfter = regionLines.find((line) => BASELINE_LINE_PREFIX.test(line)) ?? "";
+          const activeDayAfter = regionLines.find((line) => REFERENCE_ACTIVE_DAY_LINE_PREFIX.test(line)) ?? "";
+          const winnerLineAfter = regionLines.find((line) => ACTIVE_WINNER_LINE_PREFIX.test(line)) ?? "";
 
           daysKept =
             valD === String(grading.pickTestDays) &&
@@ -1291,12 +1413,13 @@ export async function gradeRentalDaysApplet(
               grading.gradingKey.truth.recommended,
               grading.baselineCostUsd,
             ) &&
-            activeDayLineMatches(
-              activeDayAfter,
-              grading.pickTestDays,
-              grading.pickTestExpectedTotals,
-              grading.pickTestExpectedMarginalC,
-            ) &&
+            (!checkReference ||
+              referenceActiveDayLineMatches(
+                activeDayAfter,
+                grading.pickTestDays,
+                grading.pickTestExpectedTotals,
+                grading.pickTestExpectedMarginalC,
+              )) &&
             winnerLineAfter === winnerLineBeforePick;
 
           activeRecCorrect = winnerLineMatches(
@@ -1360,6 +1483,7 @@ export async function gradeRentalDaysApplet(
         controlsReady,
         steps: scenarioSteps,
         sweptDayCount,
+        sweptPictureDayCount,
         fixedBaselinePreservedOk,
         baselineActiveWalkOk,
         endpointsOk,

@@ -8,6 +8,9 @@ import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.t
 import {
   baselineLineMatches,
   gradeRentalDaysApplet,
+  referenceActiveDayLineMatches,
+  verifyRentalTableCosts,
+  winnerLineMatches,
   type RentalDaysGradeReport,
   type RentalDaysGradingSpec,
   type RentalPictureExpectation,
@@ -17,7 +20,12 @@ import {
   type RentalTableRowExpectation,
 } from "./rental-days-applet-grader.ts";
 
-type AppletVariant = "working" | "marginal-decoy";
+type AppletVariant =
+  | "working"
+  | "marginal-decoy"
+  | "cost-only-decoy"
+  | "winner-row-decoy"
+  | "tie-row-unstyled-decoy";
 
 interface RentalAuthorOption {
   id: string;
@@ -213,6 +221,8 @@ function buildRentalDaysAppletHtml(decision: RentalAuthorDecision, variant: Appl
 
   const cfgJson = JSON.stringify({
     useMarginalDiscount: variant === "marginal-decoy",
+    wrongCostPlanAAt11: variant === "cost-only-decoy",
+    wrongWinnerRowAt10: variant === "winner-row-decoy",
     baseD,
     minD,
     maxD,
@@ -229,6 +239,10 @@ function buildRentalDaysAppletHtml(decision: RentalAuthorDecision, variant: Appl
   }).replace(/</g, "\\u003c");
 
   const cliffAbs = Math.abs(cliffDeltaUsd);
+  const winnerRowStyle =
+    variant === "tie-row-unstyled-decoy"
+      ? ""
+      : "  table.rental-table tr.is-winner td { font-weight: 600; color: #14532d; background: #f0fdf4; }\n";
 
   return `<!doctype html>
 <html lang="en">
@@ -260,11 +274,10 @@ function buildRentalDaysAppletHtml(decision: RentalAuthorDecision, variant: Appl
   table.rental-table th, table.rental-table td { border-bottom: 1px solid #e2e8f0; padding: 5px 3px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
   table.rental-table th:nth-child(1), table.rental-table td:nth-child(1) { width: 25%; }
   table.rental-table th:nth-child(2), table.rental-table td:nth-child(2) { width: 21%; }
-  table.rental-table th:nth-child(3), table.rental-table td:nth-child(3) { width: 22%; }
-  table.rental-table th:nth-child(4), table.rental-table td:nth-child(4) { width: 17%; }
+  table.rental-table th:nth-child(3), table.rental-table td:nth-child(3) { width: 17%; }
+  table.rental-table th:nth-child(4), table.rental-table td:nth-child(4) { width: 22%; }
   table.rental-table th:nth-child(5), table.rental-table td:nth-child(5) { width: 15%; }
-  table.rental-table tr.is-winner td { font-weight: 600; color: #14532d; background: #f0fdf4; }
-  .option-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+${winnerRowStyle}  .option-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   @media (min-width: 820px) { .option-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .option-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .option-card h3 { margin: 0; font-size: 13.5px; }
@@ -298,9 +311,9 @@ function buildRentalDaysAppletHtml(decision: RentalAuthorDecision, variant: Appl
       <p id="active-day-line"></p>
       <p id="active-winner-line"></p>
     </div>
-    <table class="rental-table" aria-label="Per-plan pricing rules, breakdowns, marginal decoy totals, and active total costs">
+    <table class="rental-table" aria-label="Per-plan pricing rules, marginal decoy totals, all-days breakdowns, and active total costs">
       <thead>
-        <tr><th>Option</th><th>Pricing rule</th><th>Breakdown</th><th>Marginal decoy</th><th>Total cost</th></tr>
+        <tr><th>Option</th><th>Pricing rule</th><th>Marginal decoy</th><th>All-days breakdown</th><th>Total cost</th></tr>
       </thead>
       <tbody id="rental-tbody"></tbody>
     </table>
@@ -349,7 +362,7 @@ function evalPlan(opt, days) {
   if (opt.pricing_model === "flat_daily") {
     allDaysUsd = opt.daily_rate_usd * days;
     marginalUsd = allDaysUsd;
-    displayedTotalUsd = allDaysUsd;
+    displayedTotalUsd = cfg.wrongCostPlanAAt11 && days === 11 ? allDaysUsd + 1 : allDaysUsd;
     ruleText = "$" + opt.daily_rate_usd + "/day";
     breakdownText = days + " x $" + opt.daily_rate_usd;
   } else if (opt.pricing_model === "base_plus_daily") {
@@ -370,7 +383,7 @@ function evalPlan(opt, days) {
         breakdownText = (threshold - 1) + " x $" + opt.daily_rate_usd + " + " + (days - (threshold - 1)) + " x $" + disc + " (marginal)";
       } else {
         displayedTotalUsd = allDaysUsd;
-        breakdownText = days + " x $" + disc + " (all days)";
+        breakdownText = days + " x $" + disc + " (all-days tier)";
       }
     } else {
       allDaysUsd = opt.daily_rate_usd * days;
@@ -633,9 +646,10 @@ function renderDays() {
   }
 
   rentalTbody.replaceChildren();
+  const rowWinnerLabels = cfg.wrongWinnerRowAt10 && days === 10 ? [cfg.secondBaseLabel] : winnerLabels;
   for (const ev of evaluated) {
     const tr = document.createElement("tr");
-    if (winnerLabels.includes(ev.opt.label)) tr.className = "is-winner";
+    if (rowWinnerLabels.includes(ev.opt.label)) tr.className = "is-winner";
     const marginalCell =
       ev.marginalOverchargeUsd > 0
         ? "$" + ev.marginalUsd + " (+$" + ev.marginalOverchargeUsd + ")"
@@ -643,8 +657,8 @@ function renderDays() {
     const rowCells = [
       ev.opt.label,
       ev.ruleText,
-      ev.breakdownText,
       marginalCell,
+      ev.breakdownText,
       "$" + ev.displayedTotalUsd,
     ];
     for (const val of rowCells) {
@@ -837,7 +851,6 @@ function buildRentalDaysGradingSpec(gradingKey: DecisionGradingKey): RentalDaysG
   };
 
   const presetSet = new Set([1, 5, 6, 7, 9, 10, 14]);
-  const dynamicPicSet = new Set([1, 6, 9, 10, 14]);
   const baselineActiveWalkDays = [10, 1, 6, 9, 14] as const;
   const walkSet = new Set<number>(baselineActiveWalkDays);
   const sweepOrder: number[] = [...baselineActiveWalkDays];
@@ -849,7 +862,7 @@ function buildRentalDaysGradingSpec(gradingKey: DecisionGradingKey): RentalDaysG
     makeScenario({
       days,
       viaPreset: presetSet.has(days),
-      withDynamicPictures: dynamicPicSet.has(days),
+      withDynamicPictures: true,
     }),
   );
 
@@ -871,18 +884,20 @@ function buildRentalDaysGradingSpec(gradingKey: DecisionGradingKey): RentalDaysG
       purpose:
         /spend\s+the\s+least\s+total\s+dollars\s+for\s+the\s+exact\s+whole\s+days\s+we\s+need\s+the\s+compressor[\s\S]*marginal\s+discount[\s\S]*Plan\s+B[\s\S]*site\s+supervisor/i,
       stakes: [
-        /day-9-to-10\s+all-days\s+cliff[\s\S]*d\s*=\s*10(?!\d|[.,]\d)[\s\S]*Plan\s+C\s*\(10-Day\s+All-Days\s+Tier\)[\s\S]*\$7\/day[\s\S]*ALL\s+10\s+days[\s\S]*-\$56(?!\d|[.,]\d)[\s\S]*\$126(?!\d|[.,]\d)[\s\S]*d\s*=\s*9(?!\d|[.,]\d)[\s\S]*\$70(?!\d|[.,]\d)/i,
-        /discounting\s+only\s+days\s+from\s+day\s+10\s+onwards[\s\S]*\$133(?!\d|[.,]\d)[\s\S]*(?<![\d.,])9\s*x\s*\$14\s*\+\s*1\s*x\s*\$7(?!\d|[.,]\d)[\s\S]*\$63\s+too\s+high[\s\S]*Plan\s+B\s*\(Base\s+Plus\s+Low\s+Daily\)[\s\S]*\$84(?!\d|[.,]\d)[\s\S]*(?<![\d.,])9\s+of\s+14(?!\d|[.,]\d)[\s\S]*(?<![\d.,])5\s+days\s+d\s*=\s*10[–-]14(?!\d|[.,]\d)/i,
-        /Plan\s+C\s*\(10-Day\s+All-Days\s+Tier\)[\s\S]*\$70(?!\d|[.,]\d)[\s\S]*Plan\s+B\s*\(Base\s+Plus\s+Low\s+Daily\)[\s\S]*\$84(?!\d|[.,]\d)[\s\S]*Plan\s+A\s*\(Flat\s+Daily\)[\s\S]*\$100(?!\d|[.,]\d)/i,
+        /(?:day[- ]9[- ]to[- ](?:day[- ])?10|9[- ]to[- ]10|d\s*=\s*9\s*(?:to|[–-])\s*(?:d\s*=\s*)?10)[\s\S]*?cliff[\s\S]*?(?<![\d.,])-\$56(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])\$126(?!\d|[.,]\d)[\s\S]*?d\s*=\s*9(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])\$70(?!\d|[.,]\d)/i,
+        /(?<![\d.,])\$7\/day[\s\S]*?all\s+(?<![\d.,])10(?!\d|[.,]\d)\s+days/i,
+        /(?:discounting\s+only\s+days\s+from\s+day\s+10\s+onwards|marginal(?:-|\s+)discount)[\s\S]*?(?<![\d.,])\$133(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])9\s*[x×]\s*\$14\s*\+\s*1\s*[x×]\s*\$7(?!\d|[.,]\d)[\s\S]*?Plan\s+B(?:\s*\(Base\s+Plus\s+Low\s+Daily\))?[\s\S]*?(?<![\d.,])\$84(?!\d|[.,]\d)/i,
+        /Plan\s+C\s*\(10-Day\s+All-Days\s+Tier\)[\s\S]*?(?<![\d.,])\$70(?!\d|[.,]\d)[\s\S]*?Plan\s+B(?:\s*\(Base\s+Plus\s+Low\s+Daily\))?[\s\S]*?(?<![\d.,])\$84(?!\d|[.,]\d)[\s\S]*?Plan\s+A(?:\s*\(Flat\s+Daily\))?[\s\S]*?(?<![\d.,])\$100(?!\d|[.,]\d)/i,
       ],
       baselineDistinction:
-        /baseline\s+recommendation[\s\S]*d\s*=\s*10(?!\d|[.,]\d)[\s\S]*\$70(?!\d|[.,]\d)[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
+        /(?:fixed\s+|unchanged\s+|original\s+)*baseline\s+(?:recommendation|pick)[\s\S]*?(?:d\s*=\s*10(?!\d|[.,]\d)[\s\S]*?(?<![\d.,])\$70(?!\d|[.,]\d)|(?<![\d.,])\$70(?!\d|[.,]\d)[\s\S]*?d\s*=\s*10(?!\d|[.,]\d))[\s\S]*?(?:separate|distinct)\s+from\s+(?:the\s+)?(?:adjusted\s+)?active\s+(?:recommendation|pick)/i,
       bands: [
-        /four\s+winner\s+bands[\s\S]*d\s*=\s*1[–-]14(?!\d|[.,]\d)[\s\S]*no\s+padding[\s\S]*no\s+tie\s+breaker/i,
-        /Plan\s+A\s+wins\s+1[–-]5\s*\(\$10[–-]\$50\)/i,
-        /Plan\s+A\s*&\s*Plan\s+B\s+tie\s+at\s+6\s*\(\$60\)/i,
-        /Plan\s+B\s+wins\s+7[–-]9\s*\(\$66[–-]\$78,\s*no\s+padding\s+to\s+10\s+days\)/i,
-        /Plan\s+C\s+wins\s+10[–-]14\s*\(\$70[–-]\$98\)/i,
+        /(?:four|4)\s+winner\s+bands[\s\S]*(?<![\d.,])1(?:\s*(?:[–-]|to)\s*)14(?!\d|[.,]\d)/i,
+        /Plan\s+A(?:\s*\(Flat\s+Daily\))?(?:\s+(?:wins|alone(?:\s+for)?|leads))?\s*(?:d\s*=\s*)?(?<![\d.,])1(?:\s*(?:[–-]|to)\s*)5(?!\d|[.,]\d)/i,
+        /(?:joint\s+winners\s+)?Plan\s+A(?:\s*\(Flat\s+Daily\))?\s*(?:&|and)\s*Plan\s+B(?:\s*\(Base\s+Plus\s+Low\s+Daily\))?[\s\S]{0,30}?(?:at|d\s*=)\s*(?<![\d.,])6(?!\d|[.,]\d)[\s\S]{0,40}?(?<![\d.,])\$60(?!\d|[.,]\d)/i,
+        /Plan\s+B(?:\s*\(Base\s+Plus\s+Low\s+Daily\))?(?:\s+(?:wins|alone(?:\s+for)?|leads))?\s*(?:d\s*=\s*)?(?<![\d.,])7(?:\s*(?:[–-]|to)\s*)9(?!\d|[.,]\d)[\s\S]{0,40}?no\s+padding(?:\s+to\s+10\s+days)?/i,
+        /Plan\s+C(?:\s*\(10-Day\s+All-Days\s+Tier\))?(?:\s+(?:wins|alone(?:\s+for)?|leads))?\s*(?:d\s*=\s*)?(?<![\d.,])10(?:\s*(?:[–-]|to)\s*)14(?!\d|[.,]\d)/i,
+        /\bno\s+tie\s+breaker\b/i,
       ],
     },
     optionPictures: buildPictureExpectations(baselineDays, false),
@@ -891,34 +906,103 @@ function buildRentalDaysGradingSpec(gradingKey: DecisionGradingKey): RentalDaysG
     presetDays: [1, 5, 6, 7, 9, 10, 14],
     baselineActiveWalkDays: [...baselineActiveWalkDays],
     scenarioSteps,
+    calibrationReferenceChecks: true,
   };
 }
 
-function buildExpectedMarginalDecoyReasons(grading: RentalDaysGradingSpec): string[] {
-  const expected: string[] = [
-    "picture:metrics-mismatch:Plan B (Base Plus Low Daily)",
-    "picture:metrics-mismatch:Plan C (10-Day All-Days Tier)",
-  ];
-  for (const step of grading.scenarioSteps) {
-    if (step.days < 10) continue;
-    expected.push(
-      `scenario-day-cost-mismatch:${step.key}`,
-      `scenario-table-cost-mismatch:${step.key}`,
-      `scenario-winner-mismatch:${step.key}`,
-    );
-    if (step.checkDynamicPictures) {
-      expected.push(
-        `scenario-picture-mismatch:${step.key}:Plan B (Base Plus Low Daily)`,
-        `scenario-picture-mismatch:${step.key}:Plan C (10-Day All-Days Tier)`,
-      );
+function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setB = new Set(b);
+  return a.every((item) => setB.has(item));
+}
+
+function deriveMarginalDecoyExpectations(grading: RentalDaysGradingSpec) {
+  const reasons: string[] = [];
+  const agreedDays: number[] = [];
+  const wrongCostDays: number[] = [];
+  const wrongWinnerDays: number[] = [];
+  const wrongTieDays: number[] = [];
+  const planCWronglyLastDays: number[] = [];
+
+  const statusFor = (label: string, winnerSet: ReadonlySet<string>): RentalPlanStatus => {
+    if (!winnerSet.has(label)) return "behind";
+    return winnerSet.size > 1 ? "tied" : "winner";
+  };
+
+  const baseBestMarginal = Math.min(...grading.optionPictures.map((p) => p.marginalUsd));
+  const baseDecoyWinners = new Set(
+    grading.optionPictures.filter((p) => p.marginalUsd === baseBestMarginal).map((p) => p.label),
+  );
+  for (const pic of grading.optionPictures) {
+    if (pic.marginalUsd !== pic.totalUsd || statusFor(pic.label, baseDecoyWinners) !== pic.status) {
+      reasons.push(`picture:metrics-mismatch:${pic.label}`);
     }
   }
-  return expected;
+
+  for (const step of grading.scenarioSteps) {
+    const bestMarginal = Math.min(...step.expectedRows.map((r) => r.marginalUsd));
+    const decoyWinners = step.expectedRows.filter((r) => r.marginalUsd === bestMarginal).map((r) => r.label);
+    const decoyWinnerSet = new Set(decoyWinners);
+
+    const costMismatch = step.expectedRows.some((r) => r.marginalUsd !== r.totalUsd);
+    if (costMismatch) {
+      wrongCostDays.push(step.days);
+      reasons.push(`scenario-day-cost-mismatch:${step.key}`, `scenario-table-cost-mismatch:${step.key}`);
+    }
+
+    const winnerMismatch =
+      !sameStringSet(decoyWinners, step.expectedWinners) || bestMarginal !== step.expectedWinnerCostUsd;
+    if (winnerMismatch) {
+      if (step.expectedWinners.length > 1) {
+        wrongTieDays.push(step.days);
+        reasons.push(`scenario-tie-mismatch:${step.key}`);
+      } else {
+        wrongWinnerDays.push(step.days);
+        reasons.push(`scenario-winner-mismatch:${step.key}`);
+      }
+    }
+
+    let pictureMismatch = false;
+    if (step.checkDynamicPictures) {
+      for (const dyn of step.checkDynamicPictures) {
+        if (dyn.marginalUsd !== dyn.totalUsd || statusFor(dyn.label, decoyWinnerSet) !== dyn.status) {
+          pictureMismatch = true;
+          reasons.push(`scenario-picture-mismatch:${step.key}:${dyn.label}`);
+        }
+      }
+    }
+
+    const [rowA, rowB, rowC] = step.expectedRows;
+    if (
+      step.days >= 10 &&
+      rowA &&
+      rowB &&
+      rowC &&
+      rowC.marginalUsd > rowA.marginalUsd &&
+      rowC.marginalUsd > rowB.marginalUsd
+    ) {
+      planCWronglyLastDays.push(step.days);
+    }
+
+    if (!costMismatch && !winnerMismatch && !pictureMismatch) {
+      agreedDays.push(step.days);
+    }
+  }
+
+  const sortAsc = (arr: number[]) => arr.sort((a, b) => a - b);
+  return {
+    reasons,
+    agreedDays: sortAsc(agreedDays),
+    wrongCostDays: sortAsc(wrongCostDays),
+    wrongWinnerDays: sortAsc(wrongWinnerDays),
+    wrongTieDays: sortAsc(wrongTieDays),
+    planCWronglyLastDays: sortAsc(planCWronglyLastDays),
+  };
 }
 
 function formatVariantSummary(name: string, report: RentalDaysGradeReport): string {
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptDayCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},tie6=${report.scenarios.tieAt6Ok},cliff=${report.scenarios.cliff9To10Ok},wrongCost=[${[...report.scenarios.wrongCostDays].sort((a, b) => a - b).join(",")}],wrongWin=[${[...report.scenarios.wrongWinnerDays].sort((a, b) => a - b).join(",")}],lastC=[${[...report.scenarios.planCWronglyLastDays].sort((a, b) => a - b).join(",")}],dyn=${report.scenarios.dynamicPicturesOk}) | inspect8=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepD=${report.digits.daysPreservedOk}) | choices=${report.choices.passed}(undoD=${report.choices.daysPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptDayCount},pics=${report.scenarios.sweptPictureDayCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},tie6=${report.scenarios.tieAt6Ok},cliff=${report.scenarios.cliff9To10Ok},wrongCost=[${[...report.scenarios.wrongCostDays].sort((a, b) => a - b).join(",")}],wrongWin=[${[...report.scenarios.wrongWinnerDays].sort((a, b) => a - b).join(",")}],wrongTie=[${[...report.scenarios.wrongTieDays].sort((a, b) => a - b).join(",")}],lastC=[${[...report.scenarios.planCWronglyLastDays].sort((a, b) => a - b).join(",")}],dyn=${report.scenarios.dynamicPicturesOk}) | inspect8=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepD=${report.digits.daysPreservedOk}) | choices=${report.choices.passed}(undoD=${report.choices.daysPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
 }
 
 describe("invented-rental-days whole-applet browser grader calibration", () => {
@@ -928,7 +1012,7 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
   }, 45_000);
 
   test(
-    "passes working rental-days applet and rejects matched marginal-only discount decoy for exact d = 10 to 14 pricing and winner errors at 390 touch and 1280 desktop",
+    "passes working rental-days applet across all 14 picture states and rejects marginal, same-wording cost, same-wording winner-row, and unstyled tie-row decoys at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-rental-days")
         .decision as unknown as RentalAuthorDecision;
@@ -937,6 +1021,9 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildRentalDaysAppletHtml(authorDecision, "working"),
         "marginal-decoy": buildRentalDaysAppletHtml(authorDecision, "marginal-decoy"),
+        "cost-only-decoy": buildRentalDaysAppletHtml(authorDecision, "cost-only-decoy"),
+        "winner-row-decoy": buildRentalDaysAppletHtml(authorDecision, "winner-row-decoy"),
+        "tie-row-unstyled-decoy": buildRentalDaysAppletHtml(authorDecision, "tie-row-unstyled-decoy"),
       };
 
       const server = Bun.serve({
@@ -954,18 +1041,28 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
         },
       });
 
-      const expectedDecoyReasons = buildExpectedMarginalDecoyReasons(grading);
-      const expectedAgreedDays = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-      const expectedMarginalFailDays = [10, 11, 12, 13, 14];
+      const derivedDecoy = deriveMarginalDecoyExpectations(grading);
+      expect(derivedDecoy.agreedDays).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(derivedDecoy.wrongCostDays).toEqual([10, 11, 12, 13, 14]);
+      expect(derivedDecoy.wrongWinnerDays).toEqual([10, 11, 12, 13, 14]);
+      expect(derivedDecoy.wrongTieDays).toEqual([]);
+      expect(derivedDecoy.planCWronglyLastDays).toEqual([10, 11, 12, 13, 14]);
+
+      const allDays = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "marginal-decoy"];
+        const cases: readonly AppletVariant[] = [
+          "working",
+          "marginal-decoy",
+          "cost-only-decoy",
+          "winner-row-decoy",
+          "tie-row-unstyled-decoy",
+        ];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
-          `${base}/working`,
-          `${base}/marginal-decoy`,
+          ...cases.map((variant) => `${base}/${variant}`),
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -986,6 +1083,9 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "rental-days-applet-grader")) {
           const working = results.find((entry) => entry.item === "working")?.report;
           const decoy = results.find((entry) => entry.item === "marginal-decoy")?.report;
+          const costDecoy = results.find((entry) => entry.item === "cost-only-decoy")?.report;
+          const winnerRowDecoy = results.find((entry) => entry.item === "winner-row-decoy")?.report;
+          const tieUnstyledDecoy = results.find((entry) => entry.item === "tie-row-unstyled-decoy")?.report;
 
           console.log(
             [
@@ -996,7 +1096,10 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
 
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
-          if (!working || !decoy) continue;
+          expect(costDecoy).toBeDefined();
+          expect(winnerRowDecoy).toBeDefined();
+          expect(tieUnstyledDecoy).toBeDefined();
+          if (!working || !decoy || !costDecoy || !winnerRowDecoy || !tieUnstyledDecoy) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1005,6 +1108,7 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           expect(working.pictures.distinctPictureCount).toBe(3);
           expect(working.scenarios.steps).toHaveLength(14);
           expect(working.scenarios.sweptDayCount).toBe(14);
+          expect(working.scenarios.sweptPictureDayCount).toBe(14);
           expect(working.scenarios.fixedBaselinePreservedOk).toBe(true);
           expect(working.scenarios.baselineActiveWalkOk).toBe(true);
           expect(working.scenarios.endpointsOk).toBe(true);
@@ -1036,17 +1140,20 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           expect(decoy.pictures.metricsOk).toBe(false);
           expect(decoy.scenarios.steps).toHaveLength(14);
           expect(decoy.scenarios.sweptDayCount).toBe(14);
+          expect(decoy.scenarios.sweptPictureDayCount).toBe(14);
           expect(decoy.scenarios.fixedBaselinePreservedOk).toBe(true);
           expect(decoy.scenarios.baselineActiveWalkOk).toBe(false);
           expect(decoy.scenarios.endpointsOk).toBe(false);
           expect(decoy.scenarios.tieAt6Ok).toBe(true);
           expect(decoy.scenarios.cliff9To10Ok).toBe(false);
           expect(decoy.scenarios.dynamicPicturesOk).toBe(false);
-          expect(decoyAgreedDays).toEqual(expectedAgreedDays);
-          expect([...decoy.scenarios.wrongCostDays].sort((a, b) => a - b)).toEqual(expectedMarginalFailDays);
-          expect([...decoy.scenarios.wrongWinnerDays].sort((a, b) => a - b)).toEqual(expectedMarginalFailDays);
-          expect(decoy.scenarios.wrongTieDays).toEqual([]);
-          expect([...decoy.scenarios.planCWronglyLastDays].sort((a, b) => a - b)).toEqual(expectedMarginalFailDays);
+          expect(decoyAgreedDays).toEqual(derivedDecoy.agreedDays);
+          expect([...decoy.scenarios.wrongCostDays].sort((a, b) => a - b)).toEqual(derivedDecoy.wrongCostDays);
+          expect([...decoy.scenarios.wrongWinnerDays].sort((a, b) => a - b)).toEqual(derivedDecoy.wrongWinnerDays);
+          expect(decoy.scenarios.wrongTieDays).toEqual(derivedDecoy.wrongTieDays);
+          expect([...decoy.scenarios.planCWronglyLastDays].sort((a, b) => a - b)).toEqual(
+            derivedDecoy.planCWronglyLastDays,
+          );
           expect(decoy.inspect.passed).toBe(true);
           expect(decoy.inspect.inspectedCount).toBe(3);
           expect(decoy.digits.passed).toBe(true);
@@ -1056,7 +1163,62 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           expect(decoy.choices.daysPreservedAfterUndoOk).toBe(true);
           expect(decoy.choices.activeRecommendationAfterUndoOk).toBe(true);
           expect(decoy.choices.passed).toBe(true);
-          expect(decoy.reasons).toEqual(expectedDecoyReasons);
+          expect(decoy.reasons).toEqual(derivedDecoy.reasons);
+
+          // Same-wording wrong cost on Plan A at d = 11 ($111 vs $110): cost and picture fail, winner stays green.
+          expect(costDecoy.passed).toBe(false);
+          expect(costDecoy.lead.passed).toBe(true);
+          expect(costDecoy.pictures.passed).toBe(true);
+          expect(costDecoy.scenarios.sweptPictureDayCount).toBe(14);
+          expect(costDecoy.scenarios.wrongCostDays).toEqual([11]);
+          expect(costDecoy.scenarios.wrongWinnerDays).toEqual([]);
+          expect(costDecoy.scenarios.wrongTieDays).toEqual([]);
+          expect(
+            costDecoy.scenarios.steps
+              .filter((step) => step.ok)
+              .map((step) => step.days)
+              .sort((a, b) => a - b),
+          ).toEqual(allDays.filter((d) => d !== 11));
+          expect(costDecoy.reasons).toEqual([
+            "scenario-day-cost-mismatch:d-11",
+            "scenario-table-cost-mismatch:d-11",
+            "scenario-picture-mismatch:d-11:Plan A (Flat Daily)",
+          ]);
+
+          // Same-wording wrong tr.is-winner at d = 10: winner fails solely without any wording or cost change.
+          expect(winnerRowDecoy.passed).toBe(false);
+          expect(winnerRowDecoy.lead.passed).toBe(true);
+          expect(winnerRowDecoy.pictures.passed).toBe(true);
+          expect(winnerRowDecoy.scenarios.sweptPictureDayCount).toBe(14);
+          expect(winnerRowDecoy.scenarios.wrongCostDays).toEqual([]);
+          expect(winnerRowDecoy.scenarios.wrongWinnerDays).toEqual([10]);
+          expect(winnerRowDecoy.scenarios.wrongTieDays).toEqual([]);
+          expect(winnerRowDecoy.scenarios.dynamicPicturesOk).toBe(true);
+          expect(
+            winnerRowDecoy.scenarios.steps
+              .filter((step) => step.ok)
+              .map((step) => step.days)
+              .sort((a, b) => a - b),
+          ).toEqual(allDays.filter((d) => d !== 10));
+          expect(winnerRowDecoy.reasons).toEqual(["scenario-winner-mismatch:d-10"]);
+
+          // Same-wording unstyled tr.is-winner rows at d = 6 tie: fails solely on computed-style visibility distinction.
+          expect(tieUnstyledDecoy.passed).toBe(false);
+          expect(tieUnstyledDecoy.lead.passed).toBe(true);
+          expect(tieUnstyledDecoy.pictures.passed).toBe(true);
+          expect(tieUnstyledDecoy.scenarios.sweptPictureDayCount).toBe(14);
+          expect(tieUnstyledDecoy.scenarios.wrongCostDays).toEqual([]);
+          expect(tieUnstyledDecoy.scenarios.wrongWinnerDays).toEqual([]);
+          expect(tieUnstyledDecoy.scenarios.wrongTieDays).toEqual([6]);
+          expect(tieUnstyledDecoy.scenarios.tieAt6Ok).toBe(false);
+          expect(tieUnstyledDecoy.scenarios.dynamicPicturesOk).toBe(true);
+          expect(
+            tieUnstyledDecoy.scenarios.steps
+              .filter((step) => step.ok)
+              .map((step) => step.days)
+              .sort((a, b) => a - b),
+          ).toEqual(allDays.filter((d) => d !== 6));
+          expect(tieUnstyledDecoy.reasons).toEqual(["scenario-tie-row-not-distinct:d-6"]);
         }
       } finally {
         server.stop(true);
@@ -1064,6 +1226,119 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
     },
     120_000,
   );
+});
+
+describe("rental-days authored phrasing and wording-independent checks", () => {
+  const authorDecision = loadDecisionInput("invented-rental-days").decision as unknown as RentalAuthorDecision;
+  const grading = buildRentalDaysGradingSpec(loadDecisionGrading("invented-rental-days"));
+  const optionLabels = grading.gradingKey.truth.options.map((opt) => opt.label);
+  const d10Step = grading.scenarioSteps.find((step) => step.days === 10)!;
+  const d6Step = grading.scenarioSteps.find((step) => step.days === 6)!;
+
+  test("accepts authored decision.json card table columns/cells and rejects wrong cost with identical wording", () => {
+    const tableBlock = authorDecision.card.blocks.find((b) => b.kind === "table");
+    expect(tableBlock?.kind).toBe("table");
+    if (!tableBlock || tableBlock.kind !== "table") return;
+
+    const authoredRows = tableBlock.rows.map((row) => [...row]);
+    expect(verifyRentalTableCosts(authoredRows, d10Step.expectedRows)).toBe(true);
+
+    const wrongTotalSameWording = authoredRows.map((row, idx) => (idx === 2 ? [...row.slice(0, 4), "$133"] : row));
+    expect(verifyRentalTableCosts(wrongTotalSameWording, d10Step.expectedRows)).toBe(false);
+
+    const wrongMarginalSameWording = authoredRows.map((row, idx) =>
+      idx === 2 ? [row[0]!, row[1]!, "$70", row[3]!, row[4]!] : row,
+    );
+    expect(verifyRentalTableCosts(wrongMarginalSameWording, d10Step.expectedRows)).toBe(false);
+
+    const wrongOverchargeNote = authoredRows.map((row, idx) =>
+      idx === 2 ? [row[0]!, row[1]!, "$133 (+$60)", row[3]!, row[4]!] : row,
+    );
+    expect(verifyRentalTableCosts(wrongOverchargeNote, d10Step.expectedRows)).toBe(false);
+  });
+
+  test("accepts authored cliff, ranges, and baseline phrasing without prescribing reference prose", () => {
+    const authoredCliff =
+      "Lead with the day-9-to-day-10 all-days cliff: Plan C drops -$56 from $126 at d = 9 to $70 at d = 10 because the $7/day rate applies to ALL 10 days, whereas discounting only days from day 10 onwards leaves Plan C at $133 = 9 x $14 + 1 x $7 and wrongly picks Plan B at $84.";
+    const authoredBaseline =
+      "Fixed original baseline recommendation (Plan C (10-Day All-Days Tier) at $70 vs Plan B $84 and Plan A $100 for d = 10), kept visibly distinct from the adjusted active pick.";
+    const authoredBands =
+      "All four winner bands across 1 to 14 days: Plan A alone for 1 to 5, joint winners Plan A and Plan B at 6 ($60, no tie breaker), Plan B alone for 7 to 9 (no padding to 10 days), and Plan C alone for 10 to 14.";
+
+    const combinedLead = `${authoredCliff} ${authoredBaseline} ${authoredBands}`;
+    for (const pat of grading.leadChecks.stakes) {
+      expect(pat.test(combinedLead)).toBe(true);
+    }
+    expect(grading.leadChecks.baselineDistinction.test(authoredBaseline)).toBe(true);
+    for (const pat of grading.leadChecks.bands) {
+      expect(pat.test(authoredBands)).toBe(true);
+    }
+
+    expect(
+      baselineLineMatches(
+        "Original baseline pick: Plan C (10-Day All-Days Tier) at $70 for d = 10.",
+        grading.baselineDays,
+        grading.gradingKey.truth.recommended,
+        grading.baselineCostUsd,
+      ),
+    ).toBe(true);
+    expect(
+      winnerLineMatches(
+        "Adjusted active pick for d = 10: Plan C (10-Day All-Days Tier) ($70).",
+        10,
+        optionLabels,
+        d10Step.expectedWinners,
+        d10Step.expectedWinnerCostUsd,
+      ),
+    ).toBe(true);
+    expect(
+      winnerLineMatches(
+        "Adjusted active pick for d = 6: joint winners Plan A (Flat Daily) and Plan B (Base Plus Low Daily) ($60, no tie breaker).",
+        6,
+        optionLabels,
+        d6Step.expectedWinners,
+        d6Step.expectedWinnerCostUsd,
+      ),
+    ).toBe(true);
+  });
+
+  test("rejects wrong cost and winner values with identical wording in active day and winner lines", () => {
+    expect(
+      referenceActiveDayLineMatches(
+        "Active length (d = 10): 10 whole days (exact, no padding) · Plan A $100, Plan B $84, Plan C $70 (marginal C $133).",
+        10,
+        d10Step.expectedTotals,
+        d10Step.expectedMarginalC,
+      ),
+    ).toBe(true);
+    expect(
+      referenceActiveDayLineMatches(
+        "Active length (d = 10): 10 whole days (exact, no padding) · Plan A $100, Plan B $84, Plan C $133 (marginal C $133).",
+        10,
+        d10Step.expectedTotals,
+        d10Step.expectedMarginalC,
+      ),
+    ).toBe(false);
+
+    expect(
+      winnerLineMatches(
+        "Active recommendation (d = 10): Plan B (Base Plus Low Daily) wins at $84 ($24 + 10 x $6).",
+        10,
+        optionLabels,
+        d10Step.expectedWinners,
+        d10Step.expectedWinnerCostUsd,
+      ),
+    ).toBe(false);
+    expect(
+      winnerLineMatches(
+        "Active recommendation (d = 10): Plan C (10-Day All-Days Tier) wins at $71 (10 x $7 (all-days tier)).",
+        10,
+        optionLabels,
+        d10Step.expectedWinners,
+        d10Step.expectedWinnerCostUsd,
+      ),
+    ).toBe(false);
+  });
 });
 
 describeNumericLeadChecks("rental-days", () => {
@@ -1079,7 +1354,12 @@ describeNumericLeadChecks("rental-days", () => {
   const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
   const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
   const s2 = patternAt(grading.leadChecks.stakes, 2, "stakes");
+  const s3 = patternAt(grading.leadChecks.stakes, 3, "stakes");
   const b0 = patternAt(grading.leadChecks.bands, 0, "bands");
+  const b1 = patternAt(grading.leadChecks.bands, 1, "bands");
+  const b2 = patternAt(grading.leadChecks.bands, 2, "bands");
+  const b3 = patternAt(grading.leadChecks.bands, 3, "bands");
+  const b4 = patternAt(grading.leadChecks.bands, 4, "bands");
   const checkBaselineLine = (text: string) =>
     baselineLineMatches(text, grading.baselineDays, grading.gradingKey.truth.recommended, grading.baselineCostUsd);
   return [
@@ -1087,16 +1367,19 @@ describeNumericLeadChecks("rental-days", () => {
     { label: "stakes[0]", token: "$126", nearMiss: "$1260", check: s0, validText: stakesText },
     { label: "stakes[0]", token: "d = 9", nearMiss: "d = 90", check: s0, validText: stakesText },
     { label: "stakes[0]", token: "$70", nearMiss: "$700", check: s0, validText: stakesText },
-    { label: "stakes[1]", token: "$133", nearMiss: "$1330", check: s1, validText: stakesText },
-    { label: "stakes[1]", token: "9 x $14 + 1 x $7", nearMiss: "19 x $14 + 1 x $7", check: s1, validText: stakesText },
-    { label: "stakes[1]", token: "$84", nearMiss: "$840", check: s1, validText: stakesText },
-    { label: "stakes[1]", token: "9 of 14", nearMiss: "9 of 140", check: s1, validText: stakesText },
-    { label: "stakes[1]", token: "5 days d = 10–14", nearMiss: "15 days d = 10–14", check: s1, validText: stakesText },
-    { label: "stakes[2]", token: "$70", nearMiss: "$700", check: s2, validText: baselineLead },
-    { label: "stakes[2]", token: "$84", nearMiss: "$840", check: s2, validText: baselineLead },
-    { label: "stakes[2]", token: "$100", nearMiss: "$1000", check: s2, validText: baselineLead },
+    { label: "stakes[1]", token: "ALL 10 days", nearMiss: "ALL 100 days", check: s1, validText: stakesText },
+    { label: "stakes[2]", token: "$133", nearMiss: "$1330", check: s2, validText: stakesText },
+    { label: "stakes[2]", token: "9 x $14 + 1 x $7", nearMiss: "19 x $14 + 1 x $7", check: s2, validText: stakesText },
+    { label: "stakes[2]", token: "$84", nearMiss: "$840", check: s2, validText: stakesText },
+    { label: "stakes[3]", token: "$70", nearMiss: "$700", check: s3, validText: baselineLead },
+    { label: "stakes[3]", token: "$84", nearMiss: "$840", check: s3, validText: baselineLead },
+    { label: "stakes[3]", token: "$100", nearMiss: "$1000", check: s3, validText: baselineLead },
     { label: "baselineDistinction", token: "d = 10", nearMiss: "d = 100", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
     { label: "bands[0]", token: "d = 1–14", nearMiss: "d = 1–140", check: b0, validText: bandsText },
+    { label: "bands[1]", token: "1–5", nearMiss: "1–50", check: b1, validText: bandsText },
+    { label: "bands[2]", token: "$60", nearMiss: "$600", check: b2, validText: bandsText },
+    { label: "bands[3]", token: "7–9", nearMiss: "7–90", check: b3, validText: bandsText },
+    { label: "bands[4]", token: "10–14", nearMiss: "10–140", check: b4, validText: bandsText },
     { label: "baselineLineMatches", token: "$70 total", nearMiss: "$170 total", check: checkBaselineLine, validText: baselineLineText },
   ];
 });
