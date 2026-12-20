@@ -1153,30 +1153,62 @@ describe("live updates, events, and sandboxed custom block", () => {
       await page.evaluate(
         () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
       );
+      type CustomButtonState = { present: boolean; visible: boolean; disabled: boolean };
+      type CustomAnswerMsgs = {
+        answer: number;
+        answers: number;
+        answerSourceMatch: number;
+        answersSourceMatch: number;
+      };
+      type CustomAnswerParentDiag = {
+        answers: number;
+        batchAnswers: number;
+        hostKitState: string;
+        answerMsgs: CustomAnswerMsgs | null;
+      };
+      type CustomAnswerFrameDiag = {
+        buttons: { cAns: CustomButtonState; cBatch: CustomButtonState };
+        clicks: { ans: number; batch: number } | null;
+      };
+      type CustomAnswerSnapshot = {
+        frameDetached: boolean;
+        parent: CustomAnswerParentDiag | null;
+        frame: CustomAnswerFrameDiag | null;
+      };
+      type CustomAnswerDiagMode =
+        | "live-5s-snapshot"
+        | "negative-control:omit-answers"
+        | "negative-control:omit-batchAnswers";
+
+      const formatCustomAnswerDiagnostic = (snapshot: CustomAnswerSnapshot, mode: CustomAnswerDiagMode) => {
+        const missing = !snapshot.parent
+          ? ["unknown"]
+          : [
+              ...(snapshot.parent.answers < 1 ? ["answers"] : []),
+              ...(snapshot.parent.batchAnswers < 1 ? ["batchAnswers"] : []),
+            ];
+        const summary =
+          mode === "live-5s-snapshot"
+            ? "custom frame answer wait still pending at 5s"
+            : "custom frame answer diagnostic negative control";
+        return {
+          missing,
+          line:
+            `[${mode}] ${summary}; missing=${missing.join(",") || "none"} ` +
+            `frameDetached=${snapshot.frameDetached} parent=${JSON.stringify(snapshot.parent)} frame=${JSON.stringify(snapshot.frame)}`,
+        };
+      };
+
       const frame = page.frames().find((f) => f !== page.mainFrame())!;
-      await frame.locator("#c-ans").click();
-      await frame.locator("#c-batch").click();
-      try {
-        await page.waitForFunction(
-          () => {
-            const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
-            return w.answers.length >= 1 && w.batchAnswers.length >= 1;
-          },
-          undefined,
-          { timeout: 5_000 },
-        );
-      } catch (err) {
-        if (!(err instanceof Error && err.name === "TimeoutError")) {
-          await context.close().catch(() => {});
-          throw err;
-        }
+      const collectCustomAnswerSnapshot = async (isCancelled?: () => boolean): Promise<CustomAnswerSnapshot | null> => {
+        if (isCancelled?.()) return null;
         const frameDetached = frame.isDetached();
-        const parentDiag = await page
-          .evaluate(() => {
+        const parent = await page
+          .evaluate((): CustomAnswerParentDiag => {
             const w = window as unknown as {
               answers?: unknown[];
               batchAnswers?: unknown[];
-              answerMsgs?: { answer: number; answers: number; answerSourceMatch: number; answersSourceMatch: number };
+              answerMsgs?: CustomAnswerMsgs;
             };
             const iframe = document
               .querySelector("cc-page")
@@ -1185,36 +1217,60 @@ describe("live updates, events, and sandboxed custom block", () => {
               answers: Array.isArray(w.answers) ? w.answers.length : -1,
               batchAnswers: Array.isArray(w.batchAnswers) ? w.batchAnswers.length : -1,
               hostKitState: iframe?.dataset.kitState ?? "missing",
-              answerMsgs: w.answerMsgs ?? null,
+              answerMsgs: w.answerMsgs ? { ...w.answerMsgs } : null,
             };
           })
           .catch(() => null);
-        const frameDiag = await frame
-          .evaluate(() => {
-            const fw = window as unknown as { __clicks?: { ans: number; batch: number } };
-            const readBtn = (id: string) => {
-              const btn = document.getElementById(id) as HTMLButtonElement | null;
-              if (!btn) return { present: false, visible: false, disabled: false };
-              const r = btn.getBoundingClientRect();
-              return { present: true, visible: r.width > 0 && r.height > 0, disabled: btn.disabled };
-            };
-            return {
-              buttons: { cAns: readBtn("c-ans"), cBatch: readBtn("c-batch") },
-              clicks: fw.__clicks ?? null,
-            };
+        if (isCancelled?.()) return null;
+        const frameDiag = frameDetached
+          ? null
+          : await frame
+              .evaluate((): CustomAnswerFrameDiag => {
+                const fw = window as unknown as { __clicks?: { ans: number; batch: number } };
+                const readBtn = (id: string): CustomButtonState => {
+                  const btn = document.getElementById(id) as HTMLButtonElement | null;
+                  if (!btn) return { present: false, visible: false, disabled: false };
+                  const r = btn.getBoundingClientRect();
+                  return { present: true, visible: r.width > 0 && r.height > 0, disabled: btn.disabled };
+                };
+                return {
+                  buttons: { cAns: readBtn("c-ans"), cBatch: readBtn("c-batch") },
+                  clicks: fw.__clicks ? { ...fw.__clicks } : null,
+                };
+              })
+              .catch(() => null);
+        if (isCancelled?.()) return null;
+        return { frameDetached, parent, frame: frameDiag };
+      };
+
+      await frame.locator("#c-ans").click();
+      await frame.locator("#c-batch").click();
+      const snapshotState: { done: boolean; task: Promise<void> | null } = { done: false, task: null };
+      const snapshotTimer = setTimeout(() => {
+        if (snapshotState.done) return;
+        snapshotState.task = collectCustomAnswerSnapshot(() => snapshotState.done)
+          .then((snapshot) => {
+            if (snapshotState.done || !snapshot) return;
+            console.error(formatCustomAnswerDiagnostic(snapshot, "live-5s-snapshot").line);
           })
-          .catch(() => null);
+          .catch(() => {});
+      }, 5_000);
+      const cancelSnapshot = () => {
+        snapshotState.done = true;
+        clearTimeout(snapshotTimer);
+      };
+      try {
+        await page.waitForFunction(() => {
+          const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
+          return w.answers.length >= 1 && w.batchAnswers.length >= 1;
+        });
+      } catch (err) {
+        cancelSnapshot();
         await context.close().catch(() => {});
-        const missing = !parentDiag
-          ? ["unknown"]
-          : [
-              ...(parentDiag.answers < 1 ? ["answers"] : []),
-              ...(parentDiag.batchAnswers < 1 ? ["batchAnswers"] : []),
-            ];
-        throw new Error(
-          `custom frame answer wait timed out after 5s; missing=${missing.join(",") || "none"} ` +
-            `frameDetached=${frameDetached} parent=${JSON.stringify(parentDiag)} frame=${JSON.stringify(frameDiag)}`,
-        );
+        if (snapshotState.task) await snapshotState.task;
+        throw err;
+      } finally {
+        cancelSnapshot();
       }
 
       const customAndCleared = await page.evaluate(() => {
@@ -1230,13 +1286,75 @@ describe("live updates, events, and sandboxed custom block", () => {
         };
       });
 
+      let observed: CustomAnswerSnapshot | null = null;
+      try {
+        observed = await collectCustomAnswerSnapshot();
+      } finally {
+        await context.close();
+        if (snapshotState.task) await snapshotState.task;
+      }
+
       expect(customAndCleared.answers).toEqual([{ card: "dec-401", label: "Adopt Verus", fromCustom: true }]);
       expect(customAndCleared.batchAnswers).toEqual([
         { picks: [{ card: "dec-401", label: "Adopt Verus" }], fromCustom: true },
       ]);
       expect(customAndCleared.focusCardsAfterClear).toBe(4);
       expect(customAndCleared.hostElsAfterClear).toBe(0);
-      await context.close();
+
+      expect(observed).not.toBeNull();
+      if (!observed || !observed.parent) throw new Error("missing pre-teardown custom answer observation");
+      expect(observed.frameDetached).toBe(false);
+      expect(observed.parent).toEqual({
+        answers: 1,
+        batchAnswers: 1,
+        hostKitState: "ready",
+        answerMsgs: { answer: 1, answers: 1, answerSourceMatch: 1, answersSourceMatch: 1 },
+      });
+      expect(observed.frame).toEqual({
+        buttons: {
+          cAns: { present: true, visible: true, disabled: false },
+          cBatch: { present: true, visible: true, disabled: false },
+        },
+        clicks: { ans: 1, batch: 1 },
+      });
+
+      const completeDiag = formatCustomAnswerDiagnostic(observed, "live-5s-snapshot");
+      expect(completeDiag.missing).toEqual([]);
+      expect(completeDiag.line).toContain("[live-5s-snapshot]");
+      expect(completeDiag.line).toContain("missing=none ");
+
+      const parentObserved = observed.parent;
+      const negativeControls: ReadonlyArray<{
+        missingKey: "answers" | "batchAnswers";
+        presentKey: "answers" | "batchAnswers";
+        mode: "negative-control:omit-answers" | "negative-control:omit-batchAnswers";
+        parent: CustomAnswerParentDiag;
+      }> = [
+        {
+          missingKey: "answers",
+          presentKey: "batchAnswers",
+          mode: "negative-control:omit-answers",
+          parent: { ...parentObserved, answers: 0 },
+        },
+        {
+          missingKey: "batchAnswers",
+          presentKey: "answers",
+          mode: "negative-control:omit-batchAnswers",
+          parent: { ...parentObserved, batchAnswers: 0 },
+        },
+      ];
+
+      for (const control of negativeControls) {
+        const diag = formatCustomAnswerDiagnostic({ ...observed, parent: control.parent }, control.mode);
+        expect(diag.missing).toEqual([control.missingKey]);
+        expect(diag.line).toContain(`[${control.mode}]`);
+        expect(diag.line).not.toContain("[live-5s-snapshot]");
+        expect(diag.line).toContain(`missing=${control.missingKey} `);
+        expect(diag.line).not.toContain(`missing=${control.presentKey}`);
+        expect(diag.line).not.toContain("dec-401");
+        expect(diag.line).not.toContain("Adopt Verus");
+        console.log(diag.line);
+      }
     },
     20_000,
   );
