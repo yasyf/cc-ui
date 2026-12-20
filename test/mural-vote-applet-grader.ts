@@ -230,7 +230,11 @@ const BOUND_COUNT_PATTERN = new RegExp(
 );
 const STARS_ELIMINATED_PATTERN =
   /^(?=.*\beliminated\b)(?=.*(?<![\d.])0\s+continuing\b)(?=.*(?<![\d.])0\s+exhausted\b)/i;
-const BALLOT_SCALE_PATTERN = /^(?=.*\bof\s+100\b)(?=.*(?<![\d.])51\s+(?:to\s+win|needed|majority)\b)/i;
+const BALLOT_SCALE_PATTERN = new RegExp(
+  `^(?=.*\\bof\\s+100\\b${NUMERIC_END})` +
+    `(?=.*(?:(?<![\\d.])51\\s+(?:to\\s+win|needed|majority)\\b|\\bmajority\\s+threshold(?:\\s*[:=]\\s*|\\s+)51\\b${NUMERIC_END}))`,
+  "i",
+);
 
 export function readBoundVoteCounts(text: string): BoundVoteCounts {
   const counts: BoundVoteCounts = { settings: [], tallies: [], transfers: [] };

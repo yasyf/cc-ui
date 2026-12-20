@@ -335,17 +335,18 @@ function buildMuralVoteAppletHtml(decision: MuralAuthorDecision, variant: Applet
       ? "Eliminated: 0 continuing, " + facts.exhausted_ballots + " exhausted"
       : "Still counted: " + ev.finals.stars + " continuing";
     return [
-      '<svg viewBox="0 0 340 118" role="img" aria-label="Vote flow for ' + byId.stars.label + '">',
-      '<rect x="1" y="1" width="338" height="116" rx="8" fill="#fbfcfb" stroke="#e2e7e2" />',
+      '<svg viewBox="0 0 340 138" role="img" aria-label="Vote flow for ' + byId.stars.label + '">',
+      '<rect x="1" y="1" width="338" height="136" rx="8" fill="#fbfcfb" stroke="#e2e7e2" />',
       header(byId.stars.label, x),
-      label(37, "round1", round1.stars, "Round 1: " + byId.stars.label + " " + round1.stars + " of " + facts.ballot_count + " (" + facts.majority_threshold + " to win)"),
-      bar(43, round1.stars, facts.ballot_count, "#7a5c99"),
-      majorityLine(43),
-      label(71, "status", ev.starsEliminated ? 0 : ev.finals.stars, status),
-      '<text x="10" y="97" font-size="10.5" font-family="sans-serif" fill="#246b4d" data-flow="forest" data-value="' + flow.forest + '">' + flow.forest + " to " + byId.forest.label + "</text>",
-      '<text x="330" y="97" text-anchor="end" font-size="10.5" font-family="sans-serif" fill="#2b6777" data-flow="river" data-value="' + flow.river + '">' + flow.river + " to " + byId.river.label + "</text>",
-      '<rect x="10" y="103" width="' + flowW(flow.forest) + '" height="8" rx="3" fill="#246b4d" />',
-      '<rect x="' + (330 - flowW(flow.river)) + '" y="103" width="' + flowW(flow.river) + '" height="8" rx="3" fill="#2b6777" />',
+      label(37, "round1", round1.stars, "Round 1: " + byId.stars.label + " " + round1.stars),
+      '<text x="10" y="57" font-size="10.5" font-family="sans-serif" fill="#2c3731">out of ' + facts.ballot_count + ", majority threshold " + facts.majority_threshold + "</text>",
+      bar(63, round1.stars, facts.ballot_count, "#7a5c99"),
+      majorityLine(63),
+      label(91, "status", ev.starsEliminated ? 0 : ev.finals.stars, status),
+      '<text x="10" y="117" font-size="10.5" font-family="sans-serif" fill="#246b4d" data-flow="forest" data-value="' + flow.forest + '">' + flow.forest + " to " + byId.forest.label + "</text>",
+      '<text x="330" y="117" text-anchor="end" font-size="10.5" font-family="sans-serif" fill="#2b6777" data-flow="river" data-value="' + flow.river + '">' + flow.river + " to " + byId.river.label + "</text>",
+      '<rect x="10" y="123" width="' + flowW(flow.forest) + '" height="8" rx="3" fill="#246b4d" />',
+      '<rect x="' + (330 - flowW(flow.river)) + '" y="123" width="' + flowW(flow.river) + '" height="8" rx="3" fill="#2b6777" />',
       "</svg>",
     ].join("");
   }
@@ -753,6 +754,13 @@ describe("invented-mural-vote grader helper checks", () => {
     const starsSvgAt15 =
       "Stars · x = 15 Round 1: Stars 23 of 100 (51 to win) Eliminated: 0 continuing, 0 exhausted 15 to Forest 8 to River";
     expect(matchesCandidateSvgLabels(starsSvgAt15, "stars", step15)).toBe(true);
+    const starsSvgPublicScale = starsSvgAt15.replace("of 100 (51 to win)", "out of 100, majority threshold 51");
+    expect(matchesCandidateSvgLabels(starsSvgPublicScale, "stars", step15)).toBe(true);
+    expect(matchesCandidateSvgLabels(starsSvgPublicScale.replace("majority threshold 51", "majority threshold 50"), "stars", step15)).toBe(false);
+    expect(matchesCandidateSvgLabels(starsSvgPublicScale.replace("majority threshold 51", "majority threshold 52"), "stars", step15)).toBe(false);
+    expect(matchesCandidateSvgLabels(starsSvgPublicScale.replace("majority threshold 51", "majority threshold 51.5"), "stars", step15)).toBe(false);
+    expect(matchesCandidateSvgLabels(starsSvgPublicScale.replace("out of 100", "out of 99"), "stars", step15)).toBe(false);
+    expect(matchesCandidateSvgLabels(starsSvgAt15.replace("51 to win", "50 to win"), "stars", step15)).toBe(false);
     expect(matchesCandidateSvgLabels(starsSvgAt15.replace("15 to Forest 8 to River", "8 to Forest 15 to River"), "stars", step15)).toBe(false);
     expect(matchesCandidateSvgLabels(starsSvgAt15.replace("Eliminated: 0 continuing", "Still counted: 23 continuing"), "stars", step15)).toBe(false);
     const forestSvgAt18 =
