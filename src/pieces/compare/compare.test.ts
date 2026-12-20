@@ -233,21 +233,33 @@ describe("gallery browser verification and eleven-option digit regression", () =
           expect(afterDigit.comparedId).not.toBe("dual-write-cutover");
         }
 
+        const readComparedState = () =>
+          page.evaluate(() => {
+            const shadow = document.getElementById("piece-stage")!.shadowRoot!;
+            const root = shadow.querySelector<HTMLElement>("[data-compare-root]")!;
+            const titleEl = shadow.querySelector<HTMLElement>('[data-side="compared"] .cmp-side-title');
+            const rect = titleEl?.getBoundingClientRect();
+            return {
+              pinnedId: root.dataset.pinnedId,
+              comparedId: root.dataset.comparedId,
+              comparedTitle: titleEl?.textContent,
+              comparedTitleVisible: Boolean(
+                titleEl &&
+                  rect &&
+                  rect.width > 0 &&
+                  rect.height > 0 &&
+                  getComputedStyle(titleEl).visibility !== "hidden",
+              ),
+              answerEvents: (window as unknown as { __answerEvents: unknown[] }).__answerEvents.length,
+            };
+          });
+
         // Deliberately choose late option 10 by pointer click
         await page.evaluate(() => {
           const shadow = document.getElementById("piece-stage")!.shadowRoot!;
           shadow.querySelector<HTMLButtonElement>('[data-compare-option="copy-on-first-invoice"]')!.click();
         });
-        const afterOpt10 = await page.evaluate(() => {
-          const shadow = document.getElementById("piece-stage")!.shadowRoot!;
-          const root = shadow.querySelector<HTMLElement>("[data-compare-root]")!;
-          return {
-            pinnedId: root.dataset.pinnedId,
-            comparedId: root.dataset.comparedId,
-            comparedTitle: shadow.querySelector('[data-side="compared"] .cmp-side-title')?.textContent,
-            answerEvents: (window as unknown as { __answerEvents: unknown[] }).__answerEvents.length,
-          };
-        });
+        const afterOpt10 = await readComparedState();
         expect(afterOpt10.pinnedId).toBe("dual-write-cutover");
         expect(afterOpt10.comparedId).toBe("copy-on-first-invoice");
         expect(afterOpt10.comparedTitle).toBe("Copy on first invoice open");
@@ -255,20 +267,20 @@ describe("gallery browser verification and eleven-option digit regression", () =
 
         // Deliberately choose late option 11 by keyboard (ArrowDown from option 10)
         await page.keyboard.press("ArrowDown");
-        const afterOpt11 = await page.evaluate(() => {
-          const shadow = document.getElementById("piece-stage")!.shadowRoot!;
-          const root = shadow.querySelector<HTMLElement>("[data-compare-root]")!;
-          return {
-            pinnedId: root.dataset.pinnedId,
-            comparedId: root.dataset.comparedId,
-            comparedTitle: shadow.querySelector('[data-side="compared"] .cmp-side-title')?.textContent,
-            answerEvents: (window as unknown as { __answerEvents: unknown[] }).__answerEvents.length,
-          };
-        });
+        const afterOpt11 = await readComparedState();
         expect(afterOpt11.pinnedId).toBe("dual-write-cutover");
         expect(afterOpt11.comparedId).toBe("maintenance-window-export");
         expect(afterOpt11.comparedTitle).toBe("Offline export in Sunday window");
         expect(afterOpt11.answerEvents).toBe(0);
+
+        // Step back to late option 10 by keyboard (ArrowUp from option 11)
+        await page.keyboard.press("ArrowUp");
+        const afterStepBack = await readComparedState();
+        expect(afterStepBack.pinnedId).toBe("dual-write-cutover");
+        expect(afterStepBack.comparedId).toBe("copy-on-first-invoice");
+        expect(afterStepBack.comparedTitle).toBe("Copy on first invoice open");
+        expect(afterStepBack.comparedTitleVisible).toBe(true);
+        expect(afterStepBack.answerEvents).toBe(0);
         expect(errors).toEqual([]);
       } finally {
         await context.close();
