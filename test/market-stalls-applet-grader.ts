@@ -623,6 +623,57 @@ function winnerLineMatches(
   return sameStringSet(foundOptions, expectedWinners) && !hasTieWord && worstOk;
 }
 
+async function verifyMarkedWinnerRowsVisiblyDistinct(
+  region: Locator,
+  expectedWinnerCount: number,
+): Promise<boolean> {
+  return region.evaluate((regionEl, expectedCount) => {
+    const isVisible = (el: Element): boolean => {
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return s.display !== "none" && s.visibility === "visible" && Number.parseFloat(s.opacity) > 0 && r.width > 0 && r.height > 0;
+    };
+    const edge = (w: string, st: string, c: string): string =>
+      st === "none" || st === "hidden" || w === "0px" ? "none" : `${w} ${st} ${c}`;
+    const styleSig = (el: Element): string => {
+      const s = getComputedStyle(el);
+      const dec = s.textDecorationLine === "none" ? "none" : `${s.textDecorationLine} ${s.textDecorationStyle} ${s.textDecorationColor}`;
+      return [
+        s.backgroundColor, s.backgroundImage, s.color,
+        s.fontWeight, s.fontStyle, s.fontSize, dec, s.textTransform, s.textShadow, s.letterSpacing,
+        s.boxShadow, s.opacity, s.filter,
+        edge(s.outlineWidth, s.outlineStyle, s.outlineColor),
+        edge(s.borderLeftWidth, s.borderLeftStyle, s.borderLeftColor),
+        edge(s.borderRightWidth, s.borderRightStyle, s.borderRightColor),
+      ].join("|");
+    };
+    const visibleCells = (tr: Element): Element[] =>
+      Array.from(tr.children).filter((el) => (el.tagName === "TD" || el.tagName === "TH") && isVisible(el));
+    const rowsDiffer = (winner: Element, ordinary: Element): boolean => {
+      if (styleSig(winner) !== styleSig(ordinary)) return true;
+      const wCells = visibleCells(winner);
+      const oCells = visibleCells(ordinary);
+      return wCells.some((cell, col) => {
+        const other = oCells[col];
+        return other !== undefined && styleSig(cell) !== styleSig(other);
+      });
+    };
+
+    let totalWinners = 0;
+    for (const tbody of Array.from(regionEl.querySelectorAll("table tbody"))) {
+      const rows = Array.from(tbody.children).filter((el) => el.tagName === "TR" && isVisible(el));
+      const winners = rows.filter((tr) => tr.classList.contains("is-winner"));
+      if (winners.length === 0) continue;
+      totalWinners += winners.length;
+      const ordinary = rows.filter((tr) => !tr.classList.contains("is-winner"));
+      if (ordinary.length === 0 || !winners.every((w) => ordinary.every((o) => rowsDiffer(w, o)))) {
+        return false;
+      }
+    }
+    return totalWinners === expectedCount && totalWinners > 0;
+  }, expectedWinnerCount);
+}
+
 export async function gradeMarketStallsApplet(
   page: Page,
   grading: MarketStallsGradingSpec,
@@ -859,12 +910,17 @@ export async function gradeMarketStallsApplet(
             markedWinnerLabels.push(normalizeSpace(await firstCell.innerText()));
           }
           const markedRowsOk = markedRowsReadable && sameStringSet(markedWinnerLabels, step.expectedWinners);
-          stepTieOk = matchedWinner && markedRowsOk;
+          const markedRowsDistinctOk =
+            markedRowsOk && step.expectedWinners.length < step.expectedRows.length
+              ? await verifyMarkedWinnerRowsVisiblyDistinct(region, step.expectedWinners.length)
+              : markedRowsOk;
+          stepTieOk = matchedWinner && markedRowsOk && markedRowsDistinctOk;
           stepWinnerOk = stepTieOk;
           if (!stepTieOk) {
             incompleteTieRainProfits.push(step.rainProfitC);
             if (step.rainProfitC === 120) tieAt120Ok = false;
-            reasons.push(`scenario-tie-mismatch:${step.key}`);
+            if (!matchedWinner || !markedRowsOk) reasons.push(`scenario-tie-mismatch:${step.key}`);
+            if (markedRowsOk && !markedRowsDistinctOk) reasons.push(`scenario-tie-row-not-distinct:${step.key}`);
           }
         } else {
           stepWinnerOk = matchedWinner;
