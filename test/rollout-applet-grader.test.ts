@@ -23,14 +23,14 @@ type AppletVariant =
   | "pause-on-plot"
   | "missing-pause-date"
   | "wrong-pause-date"
-  | "missing-switch-marker-caption";
+  | "public-pause-caption";
 type BadgeTone = "accent" | "good" | "warn" | "bad" | "muted";
 
 interface AllAtOnceFaults {
   freezeMarkerThroughNoMirror?: boolean;
   pauseLabelOnPlot?: boolean;
   pauseCaptionDate?: "valid" | "missing" | "wrong";
-  omitSwitchMarkerCaption?: boolean;
+  publicRowCaption?: boolean;
 }
 
 interface PastRolloutRow {
@@ -234,21 +234,21 @@ function buildOptionCardHtml(
   const calendarSvg = buildOptionCalendarSvg(optionLabel, index, freezeShortRange, allAtOnceFaults);
   let calendarHtml = calendarSvg;
   if (index === 2) {
-    const pauseAt = entries[0]?.at;
-    if (!pauseAt) throw new Error(`Missing calendar entry for "${optionLabel}"`);
+    const pauseEntry = entries[0];
+    if (!pauseEntry) throw new Error(`Missing calendar entry for "${optionLabel}"`);
     const dateMode = allAtOnceFaults.pauseCaptionDate ?? "valid";
     const pauseHeading =
       dateMode === "missing"
         ? "Upload pause:"
         : dateMode === "wrong"
           ? "Upload pause (Mon Jan 4, 10:00–10:30 AM PST):"
-          : `Upload pause (${escapeHtml(`${pauseAt} PST`)}):`;
-    const switchMarkerNote = allAtOnceFaults.omitSwitchMarkerCaption
-      ? ""
-      : "<strong>Red switch bar:</strong> marks the cutover start (bar width is a visual marker, not to scale). ";
+          : `Upload pause (${escapeHtml(`${pauseEntry.at} PST`)}):`;
+    const captionInnerHtml = allAtOnceFaults.publicRowCaption
+      ? escapeHtml(`${pauseEntry.at}: ${pauseEntry.stage}`)
+      : `<strong>Red switch bar:</strong> marks the cutover start (bar width is a visual marker, not to scale). <strong>${pauseHeading}</strong> 30 min pause while all ${formatInt(ev.workspaces.total)} workspaces switch at once.`;
     calendarHtml = `<figure class="calendar-figure">
     ${calendarSvg}
-    <figcaption class="calendar-caption">${switchMarkerNote}<strong>${pauseHeading}</strong> 30 min pause while all ${formatInt(ev.workspaces.total)} workspaces switch at once.</figcaption>
+    <figcaption class="calendar-caption">${captionInnerHtml}</figcaption>
   </figure>`;
   }
 
@@ -342,7 +342,7 @@ function buildRolloutAppletHtml(decision: EvalRolloutAuthorDecision, variant: Ap
         : variant === "wrong-pause-date"
           ? "wrong"
           : "valid",
-    omitSwitchMarkerCaption: variant === "missing-switch-marker-caption",
+    publicRowCaption: variant === "public-pause-caption",
   };
   const optionCardsHtml = options
     .map((opt, idx) =>
@@ -884,13 +884,9 @@ function buildHeldOutRolloutGrading(gradingKey: DecisionGradingKey): RolloutGrad
           rollbackPatterns: [/40\s*min/i, /after\s+Jan\s+14/i],
           downsidePatterns: [/3\.2%/, /do\s+not\s+open/i, /no\s+undo/i],
           pauseCaption: {
-            forbiddenPlotPattern: /\bpause\b|\b30\s*min\b/i,
-            captionDatePattern: /\bDec\s+17(?:,?\s+2026)?,?\s+10:00\s*[–-]\s*10:30\s*AM\s*PST\b/i,
-            captionSwitchMarkerPatterns: [
-              /\bred\b(?:\s+[a-z0-9-]+){0,2}\s+\b(?:bar|marker|line|stripe)\b/i,
-              /(?:\b(?:switch|cutover)\b(?:\s+[a-z0-9-]+){0,3}\s+\b(?:start|starts|starting|begin|begins|beginning|onset)\b|\b(?:start|starts|starting|begin|begins|beginning|onset)\b(?:\s+[a-z0-9-]+){0,3}\s+\b(?:switch|cutover)\b)/i,
-            ],
-            captionDetailPatterns: [/\b30\s*min\b/i, /\bpause\b/i],
+            forbiddenPlotPattern: /\bpaused?\b|\b30\s*min\b/i,
+            captionDatePattern: /\bDec\s+17(?:,?\s+2026)?,?\s+10:00\s*[–-]\s*10:30\s*AM(?:\s*PST)?\b/i,
+            captionDetailPatterns: [/\b30\s*min\b/i, /\bpaused?\b/i],
           },
         },
       ],
@@ -1319,7 +1315,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
         "pause-on-plot": buildRolloutAppletHtml(authorDecision, "pause-on-plot"),
         "missing-pause-date": buildRolloutAppletHtml(authorDecision, "missing-pause-date"),
         "wrong-pause-date": buildRolloutAppletHtml(authorDecision, "wrong-pause-date"),
-        "missing-switch-marker-caption": buildRolloutAppletHtml(authorDecision, "missing-switch-marker-caption"),
+        "public-pause-caption": buildRolloutAppletHtml(authorDecision, "public-pause-caption"),
       };
 
       const server = Bun.serve({
@@ -1412,7 +1408,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
           pauseOnPlot: RolloutGradeReport;
           missingPauseDate: RolloutGradeReport;
           wrongPauseDate: RolloutGradeReport;
-          missingSwitchMarkerCaption: RolloutGradeReport;
+          publicPauseCaption: RolloutGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -1436,7 +1432,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
           const pauseOnPlotRun = await runWithSnapshot("pause-on-plot");
           const missingPauseDateRun = await runWithSnapshot("missing-pause-date");
           const wrongPauseDateRun = await runWithSnapshot("wrong-pause-date");
-          const missingSwitchMarkerCaptionRun = await runWithSnapshot("missing-switch-marker-caption");
+          const publicPauseCaptionRun = await runWithSnapshot("public-pause-caption");
 
           const sameStart = (other: typeof workingRun) =>
             workingRun.initialText === other.initialText &&
@@ -1460,7 +1456,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
             pauseOnPlot: pauseOnPlotRun.report,
             missingPauseDate: missingPauseDateRun.report,
             wrongPauseDate: wrongPauseDateRun.report,
-            missingSwitchMarkerCaption: missingSwitchMarkerCaptionRun.report,
+            publicPauseCaption: publicPauseCaptionRun.report,
           });
         }
 
@@ -1486,7 +1482,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
               formatVariantSummary("pause-on-plot", res.pauseOnPlot),
               formatVariantSummary("missing-pause-date", res.missingPauseDate),
               formatVariantSummary("wrong-pause-date", res.wrongPauseDate),
-              formatVariantSummary("missing-switch-marker-caption", res.missingSwitchMarkerCaption),
+              formatVariantSummary("public-pause-caption", res.publicPauseCaption),
             ].join("\n"),
           );
         }
@@ -1684,21 +1680,20 @@ describe("eval-rollout whole-applet grader calibration", () => {
           expect(res.wrongPauseDate.choices.passed).toBe(true);
           expect(res.wrongPauseDate.reasons).toEqual(["option:pause-caption-date:All at once"]);
 
-          // Isolated lookalike 9: caption keeps dated upload pause and "workspaces switch at once" without explaining the red bar
-          expect(res.missingSwitchMarkerCaption.passed).toBe(false);
-          expect(res.missingSwitchMarkerCaption.lead.passed).toBe(true);
-          expect(res.missingSwitchMarkerCaption.calendar.passed).toBe(false);
-          expect(res.missingSwitchMarkerCaption.calendar.distinctPictureCount).toBe(3);
-          expect(res.missingSwitchMarkerCaption.calendar.commonScaleAligned).toBe(true);
-          expect(res.missingSwitchMarkerCaption.calendar.markerCrossedLabelCount).toBe(0);
-          expect(res.missingSwitchMarkerCaption.calendar.plotPauseLabelCount).toBe(0);
-          expect(res.missingSwitchMarkerCaption.calendar.pauseCaptionOk).toBe(false);
-          expect(res.missingSwitchMarkerCaption.schedule.passed).toBe(true);
-          expect(res.missingSwitchMarkerCaption.replay.passed).toBe(true);
-          expect(res.missingSwitchMarkerCaption.choices.passed).toBe(true);
-          expect(res.missingSwitchMarkerCaption.reasons).toEqual([
-            "option:pause-caption-switch-marker:All at once",
-          ]);
+          // Public-row regression: caption copied directly from decision.json All at once row passes without PST or a red marker note
+          expect(res.publicPauseCaption.passed).toBe(true);
+          expect(res.publicPauseCaption.reasons).toEqual([]);
+          expect(res.publicPauseCaption.hasHorizontalOverflow).toBe(false);
+          expect(res.publicPauseCaption.lead.passed).toBe(true);
+          expect(res.publicPauseCaption.calendar.passed).toBe(true);
+          expect(res.publicPauseCaption.calendar.distinctPictureCount).toBe(3);
+          expect(res.publicPauseCaption.calendar.commonScaleAligned).toBe(true);
+          expect(res.publicPauseCaption.calendar.markerCrossedLabelCount).toBe(0);
+          expect(res.publicPauseCaption.calendar.plotPauseLabelCount).toBe(0);
+          expect(res.publicPauseCaption.calendar.pauseCaptionOk).toBe(true);
+          expect(res.publicPauseCaption.schedule.passed).toBe(true);
+          expect(res.publicPauseCaption.replay.passed).toBe(true);
+          expect(res.publicPauseCaption.choices.passed).toBe(true);
         }
 
         if (reviewMediaDir) {
