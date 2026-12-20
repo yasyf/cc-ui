@@ -515,3 +515,101 @@ export async function runViewportCasesConcurrently<TCase, TReport>(options: {
     return entry.value;
   });
 }
+
+const isPhoneTouchScreen = (viewport: IsolatedViewportSpec): boolean =>
+  viewport.width === 390 && viewport.height === 844 && viewport.hasTouch === true;
+
+const isDesktopScreen = (viewport: IsolatedViewportSpec): boolean =>
+  viewport.width === 1280 && viewport.height === 900 && viewport.hasTouch === false;
+
+export function assertRequiredScreenRuns<TRun extends { readonly viewport: IsolatedViewportSpec }>(
+  runs: readonly TRun[],
+  grader: string,
+): readonly TRun[] {
+  const phoneRuns = runs.filter((run) => isPhoneTouchScreen(run.viewport));
+  const desktopRuns = runs.filter((run) => isDesktopScreen(run.viewport));
+  const issues: string[] = [];
+
+  if (phoneRuns.length !== 1) {
+    issues.push(
+      phoneRuns.length === 0
+        ? "missing phone screen (390x844 touch)"
+        : `expected 1 phone screen (390x844 touch), got ${phoneRuns.length}`,
+    );
+  }
+  if (desktopRuns.length !== 1) {
+    issues.push(
+      desktopRuns.length === 0
+        ? "missing desktop screen (1280x900 non-touch desktop)"
+        : `expected 1 desktop screen (1280x900 non-touch desktop), got ${desktopRuns.length}`,
+    );
+  }
+  if (runs.length !== phoneRuns.length + desktopRuns.length) {
+    issues.push(`unexpected viewport result(s) (total=${runs.length})`);
+  }
+
+  if (issues.length > 0) {
+    throw new Error(`[${grader}] incomplete screen results: ${issues.join("; ")}`);
+  }
+  return runs;
+}
+
+export function guardRequiredScreenRuns<TRun extends { readonly viewport: IsolatedViewportSpec }>(
+  runs: readonly TRun[],
+  grader: string,
+  proveOmissions = true,
+): readonly TRun[] {
+  const checked = assertRequiredScreenRuns(runs, grader);
+  if (proveOmissions) {
+    const omissions: ReadonlyArray<{
+      readonly missingWidth: 390 | 1280;
+      readonly screenName: "phone" | "desktop";
+      readonly otherScreenName: "phone" | "desktop";
+      readonly remaining: readonly TRun[];
+    }> = [
+      {
+        missingWidth: 390,
+        screenName: "phone",
+        otherScreenName: "desktop",
+        remaining: checked.filter((run) => !isPhoneTouchScreen(run.viewport)),
+      },
+      {
+        missingWidth: 1280,
+        screenName: "desktop",
+        otherScreenName: "phone",
+        remaining: checked.filter((run) => !isDesktopScreen(run.viewport)),
+      },
+    ];
+
+    for (const omission of omissions) {
+      if (omission.remaining.length !== checked.length - 1) {
+        throw new Error(
+          `[${grader}] omission setup for ${omission.screenName} (${omission.missingWidth}) expected ${checked.length - 1} remaining run(s), got ${omission.remaining.length}`,
+        );
+      }
+      let thrownMessage: string | null = null;
+      try {
+        assertRequiredScreenRuns(omission.remaining, grader);
+      } catch (err) {
+        thrownMessage = err instanceof Error ? err.message : String(err);
+      }
+      if (thrownMessage === null) {
+        throw new Error(
+          `[${grader}] screen guard unexpectedly passed when omitting ${omission.screenName} (${omission.missingWidth})`,
+        );
+      }
+      if (
+        !new RegExp(`\\b${omission.screenName}\\b`, "i").test(thrownMessage) ||
+        new RegExp(`\\b${omission.otherScreenName}\\b`, "i").test(thrownMessage)
+      ) {
+        throw new Error(
+          `[${grader}] screen guard failure did not exclusively name ${omission.screenName} (${omission.missingWidth}): ${thrownMessage}`,
+        );
+      }
+      console.log(
+        `[${grader}] screen-guard omit-${omission.missingWidth} (${omission.screenName}): rejected | ${thrownMessage}`,
+      );
+    }
+  }
+  return checked;
+}

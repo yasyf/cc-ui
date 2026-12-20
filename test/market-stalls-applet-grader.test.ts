@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
-import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
+import { guardRequiredScreenRuns, runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
@@ -963,7 +963,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           grade: (page) => gradeMarketStallsApplet(page, grading),
         });
 
-        for (const { viewport, results } of runsByViewport) {
+        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "market-stalls-applet-grader")) {
           const working = results.find((entry) => entry.item === "working")?.report;
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const tieDecoy = results.find((entry) => entry.item === "tie-decoy")?.report;

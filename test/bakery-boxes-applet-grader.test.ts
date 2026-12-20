@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
-import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
+import { guardRequiredScreenRuns, runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
@@ -951,7 +951,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           grade: (page) => gradeBakeryBoxesApplet(page, grading),
         });
 
-        for (const { viewport, results } of runsByViewport) {
+        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "bakery-boxes-applet-grader")) {
           const working = results.find((entry) => entry.item === "working")?.report;
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const exactFillDecoy = results.find((entry) => entry.item === "exact-fill-decoy")?.report;

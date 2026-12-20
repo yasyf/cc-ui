@@ -6,7 +6,7 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
-import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
+import { guardRequiredScreenRuns, runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import {
   gradeGardenApplet,
   gradeGardenPlanClarity,
@@ -2452,6 +2452,7 @@ async function runIsolatedFaultGroup(
   grading: GardenGradingSpec,
   groupTitle: string,
   cases: readonly IsolatedFaultCase[],
+  proveScreenOmissions: boolean,
 ): Promise<void> {
   const htmlByFault = new Map<string, string>();
   for (const item of cases) {
@@ -2494,7 +2495,11 @@ async function runIsolatedFaultGroup(
       grade: (page) => gradeGardenApplet(page, grading),
     });
 
-    for (const { viewport: vp, results } of runsByViewport) {
+    for (const { viewport: vp, results } of guardRequiredScreenRuns(
+      runsByViewport,
+      "garden-applet-grader",
+      proveScreenOmissions,
+    )) {
       const lines = [
         `[garden-applet-grader] isolated (${groupTitle}) ${vp.label}`,
         ...results.map(({ item, report }) => formatVariantSummary(item.fault, report)),
@@ -2525,7 +2530,7 @@ describe("invented-garden-opening isolated single-fault grader checks", () => {
     browser = await getBrowser();
   }, 45_000);
 
-  for (const group of ISOLATED_FAULT_GROUPS) {
+  for (const [groupIndex, group] of ISOLATED_FAULT_GROUPS.entries()) {
     test(
       `isolates single-fault rejections for ${group.title} at 390 touch and 1280 desktop`,
       async () => {
@@ -2535,7 +2540,7 @@ describe("invented-garden-opening isolated single-fault grader checks", () => {
           fault,
           expectedReason: ISOLATED_EXPECTED_REASONS[fault],
         }));
-        await runIsolatedFaultGroup(browser, authorDecision, grading, group.title, cases);
+        await runIsolatedFaultGroup(browser, authorDecision, grading, group.title, cases, groupIndex === 0);
       },
       180_000,
     );
