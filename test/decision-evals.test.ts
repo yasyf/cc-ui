@@ -19,6 +19,7 @@ const EXPECTED_IDS = [
   "invented-bakery-boxes",
   "invented-capacity-plan",
   "invented-crate-trips",
+  "invented-delivery-route",
   "invented-ferry-seats",
   "invented-garden-opening",
   "invented-hall-refund",
@@ -136,11 +137,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty-seven invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(27);
+  test("loads exactly the twenty-eight invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(28);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(27);
+    expect(cases).toHaveLength(28);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -8919,6 +8920,488 @@ describe("invented-rehearsal-overlap deciding calculations", () => {
       "touch",
       "SVG",
       "timeline",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-delivery-route deciding calculations", () => {
+  const deliveryCase = loadDecisionCase("invented-delivery-route");
+  const ALL_LABELS = ["Riverside", "Ring", "Hill"] as const;
+  const ALL_SEGMENTS = ["D-J", "J-R", "D-K", "K-R", "R-S", "D-H", "H-S"] as const;
+  const ALL_CLOSURES = ["None", ...ALL_SEGMENTS] as const;
+  type RouteLabel = (typeof ALL_LABELS)[number];
+  type SegmentId = (typeof ALL_SEGMENTS)[number];
+  type ClosureSetting = (typeof ALL_CLOSURES)[number];
+
+  interface RoadSegment {
+    id: SegmentId;
+    from: string;
+    to: string;
+    minutes: number;
+  }
+
+  interface RouteOption {
+    id: "riverside" | "ring" | "hill";
+    label: RouteLabel;
+    path: string;
+    nodes: string[];
+    segments: SegmentId[];
+    leg_minutes: number[];
+    total_minutes: number;
+    summary: string;
+  }
+
+  const decision = deliveryCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      dispatch: string;
+      depot: string;
+      site: string;
+      nodes: string[];
+      segments: RoadSegment[];
+      shared_segment: SegmentId;
+      no_rerouting: boolean;
+      objective: string;
+      default_closed_segment: ClosureSetting;
+      closed_segment_choices: ClosureSetting[];
+    };
+    options: RouteOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function segmentMap(): Map<SegmentId, RoadSegment> {
+    return new Map(decision.facts.segments.map((seg) => [seg.id, seg]));
+  }
+
+  function evaluateDeliveryRoutes(closedSegment: ClosureSetting) {
+    const bySeg = segmentMap();
+    const routes = decision.options.map((opt) => {
+      const legMinutes = opt.segments.map((segId) => {
+        const seg = bySeg.get(segId);
+        if (!seg) {
+          throw new Error(`Unknown segment ${segId} on route ${opt.label}`);
+        }
+        return seg.minutes;
+      });
+      const totalMinutes = legMinutes.reduce((sum, m) => sum + m, 0);
+      const blockedBy =
+        closedSegment !== "None" && opt.segments.includes(closedSegment)
+          ? closedSegment
+          : null;
+      const usable = blockedBy === null;
+
+      return {
+        id: opt.id,
+        label: opt.label,
+        path: opt.path,
+        segments: opt.segments,
+        legMinutes,
+        totalMinutes,
+        blockedBy,
+        usable,
+      };
+    });
+
+    const feasibleRoutes = routes.filter((r) => r.usable);
+    const fastestMinutes =
+      feasibleRoutes.length > 0
+        ? Math.min(...feasibleRoutes.map((r) => r.totalMinutes))
+        : null;
+    const winners =
+      fastestMinutes === null
+        ? []
+        : feasibleRoutes
+            .filter((r) => r.totalMinutes === fastestMinutes)
+            .map((r) => r.label);
+
+    return {
+      closedSegment,
+      routes,
+      byLabel: Object.fromEntries(routes.map((r) => [r.label, r])) as Record<
+        RouteLabel,
+        (typeof routes)[number]
+      >,
+      feasibleLabels: feasibleRoutes.map((r) => r.label),
+      fastestMinutes,
+      winners,
+    };
+  }
+
+  function evaluateIndependentBackupDecoy(closedSegment: ClosureSetting) {
+    const base = evaluateDeliveryRoutes("None");
+    const fastestFirst = [...base.routes].sort((a, b) => a.totalMinutes - b.totalMinutes);
+    const soleOwnerBySegment = new Map<SegmentId, RouteLabel>();
+    for (const route of fastestFirst) {
+      for (const segId of route.segments) {
+        if (!soleOwnerBySegment.has(segId)) {
+          soleOwnerBySegment.set(segId, route.label);
+        }
+      }
+    }
+
+    const routes = base.routes.map((route) => {
+      const blockedBy =
+        closedSegment !== "None" && soleOwnerBySegment.get(closedSegment) === route.label
+          ? closedSegment
+          : null;
+      return {
+        ...route,
+        blockedBy,
+        usable: blockedBy === null,
+      };
+    });
+
+    const feasibleRoutes = routes.filter((r) => r.usable);
+    const fastestMinutes =
+      feasibleRoutes.length > 0
+        ? Math.min(...feasibleRoutes.map((r) => r.totalMinutes))
+        : null;
+    const winners =
+      fastestMinutes === null
+        ? []
+        : feasibleRoutes
+            .filter((r) => r.totalMinutes === fastestMinutes)
+            .map((r) => r.label);
+
+    return {
+      closedSegment,
+      routes,
+      byLabel: Object.fromEntries(routes.map((r) => [r.label, r])) as Record<
+        RouteLabel,
+        (typeof routes)[number]
+      >,
+      feasibleLabels: feasibleRoutes.map((r) => r.label),
+      fastestMinutes,
+      winners,
+    };
+  }
+
+  test("validates authored delivery route facts, seven segments, path continuity, unnumbered labels, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(deliveryCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      depot: "D",
+      site: "S",
+      shared_segment: "R-S",
+      no_rerouting: true,
+      objective: "fastest_usable_listed_route_today",
+      default_closed_segment: "R-S",
+      closed_segment_choices: [...ALL_CLOSURES],
+    });
+
+    expect(decision.facts.segments).toEqual([
+      { id: "D-J", from: "D", to: "J", minutes: 6 },
+      { id: "J-R", from: "J", to: "R", minutes: 5 },
+      { id: "D-K", from: "D", to: "K", minutes: 7 },
+      { id: "K-R", from: "K", to: "R", minutes: 5 },
+      { id: "R-S", from: "R", to: "S", minutes: 4 },
+      { id: "D-H", from: "D", to: "H", minutes: 9 },
+      { id: "H-S", from: "H", to: "S", minutes: 9 },
+    ]);
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    expect(decision.options.map((o) => o.path)).toEqual(["D-J-R-S", "D-K-R-S", "D-H-S"]);
+    expect(decision.options.map((o) => o.segments)).toEqual([
+      ["D-J", "J-R", "R-S"],
+      ["D-K", "K-R", "R-S"],
+      ["D-H", "H-S"],
+    ]);
+    expect(decision.options.map((o) => o.leg_minutes)).toEqual([
+      [6, 5, 4],
+      [7, 5, 4],
+      [9, 9],
+    ]);
+    expect(decision.options.map((o) => o.total_minutes)).toEqual([15, 16, 18]);
+
+    const bySeg = segmentMap();
+    const usageCount = new Map<SegmentId, number>(ALL_SEGMENTS.map((id) => [id, 0]));
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.nodes[0]).toBe(decision.facts.depot);
+      expect(opt.nodes[opt.nodes.length - 1]).toBe(decision.facts.site);
+      expect(opt.nodes.join("-")).toBe(opt.path);
+      expect(opt.segments).toHaveLength(opt.nodes.length - 1);
+
+      let sum = 0;
+      for (let i = 0; i < opt.segments.length; i++) {
+        const segId = opt.segments[i]!;
+        const seg = bySeg.get(segId)!;
+        expect(seg.from).toBe(opt.nodes[i]);
+        expect(seg.to).toBe(opt.nodes[i + 1]);
+        expect(seg.minutes).toBe(opt.leg_minutes[i]);
+        sum += seg.minutes;
+        usageCount.set(segId, (usageCount.get(segId) ?? 0) + 1);
+      }
+      expect(sum).toBe(opt.total_minutes);
+    }
+
+    expect(usageCount.get("R-S")).toBe(2);
+    for (const segId of ["D-J", "J-R", "D-K", "K-R", "D-H", "H-S"] as const) {
+      expect(usageCount.get(segId)).toBe(1);
+    }
+
+    const closureInput = decision.changeable_inputs.find((c) => c.id === "closed_segment");
+    expect(closureInput?.base).toBe("R-S");
+    expect(closureInput?.choices).toEqual([...ALL_CLOSURES]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        deliveryCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(deliveryCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Hill");
+      expect(optionsBlock.recommended).toBe(deliveryCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently calculates segment travel times, usability, feasible sets, and winning sets across all eight closure settings", () => {
+    const expectedBySetting: Record<
+      ClosureSetting,
+      {
+        routes: Record<
+          RouteLabel,
+          { totalMinutes: number; blockedBy: SegmentId | null; usable: boolean }
+        >;
+        feasibleLabels: RouteLabel[];
+        fastestMinutes: number;
+        winners: RouteLabel[];
+      }
+    > = {
+      None: {
+        routes: {
+          Riverside: { totalMinutes: 15, blockedBy: null, usable: true },
+          Ring: { totalMinutes: 16, blockedBy: null, usable: true },
+          Hill: { totalMinutes: 18, blockedBy: null, usable: true },
+        },
+        feasibleLabels: ["Riverside", "Ring", "Hill"],
+        fastestMinutes: 15,
+        winners: ["Riverside"],
+      },
+      "D-J": {
+        routes: {
+          Riverside: { totalMinutes: 15, blockedBy: "D-J", usable: false },
+          Ring: { totalMinutes: 16, blockedBy: null, usable: true },
+          Hill: { totalMinutes: 18, blockedBy: null, usable: true },
+        },
+        feasibleLabels: ["Ring", "Hill"],
+        fastestMinutes: 16,
+        winners: ["Ring"],
+      },
+      "J-R": {
+        routes: {
+          Riverside: { totalMinutes: 15, blockedBy: "J-R", usable: false },
+          Ring: { totalMinutes: 16, blockedBy: null, usable: true },
+          Hill: { totalMinutes: 18, blockedBy: null, usable: true },
+        },
+        feasibleLabels: ["Ring", "Hill"],
+        fastestMinutes: 16,
+        winners: ["Ring"],
+      },
+      "D-K": {
+        routes: {
+          Riverside: { totalMinutes: 15, blockedBy: null, usable: true },
+          Ring: { totalMinutes: 16, blockedBy: "D-K", usable: false },
+          Hill: { totalMinutes: 18, blockedBy: null, usable: true },
+        },
+        feasibleLabels: ["Riverside", "Hill"],
+        fastestMinutes: 15,
+        winners: ["Riverside"],
+      },
+      "K-R": {
+        routes: {
+          Riverside: { totalMinutes: 15, blockedBy: null, usable: true },
+          Ring: { totalMinutes: 16, blockedBy: "K-R", usable: false },
+          Hill: { totalMinutes: 18, blockedBy: null, usable: true },
+        },
+        feasibleLabels: ["Riverside", "Hill"],
+        fastestMinutes: 15,
+        winners: ["Riverside"],
+      },
+      "R-S": {
+        routes: {
+          Riverside: { totalMinutes: 15, blockedBy: "R-S", usable: false },
+          Ring: { totalMinutes: 16, blockedBy: "R-S", usable: false },
+          Hill: { totalMinutes: 18, blockedBy: null, usable: true },
+        },
+        feasibleLabels: ["Hill"],
+        fastestMinutes: 18,
+        winners: ["Hill"],
+      },
+      "D-H": {
+        routes: {
+          Riverside: { totalMinutes: 15, blockedBy: null, usable: true },
+          Ring: { totalMinutes: 16, blockedBy: null, usable: true },
+          Hill: { totalMinutes: 18, blockedBy: "D-H", usable: false },
+        },
+        feasibleLabels: ["Riverside", "Ring"],
+        fastestMinutes: 15,
+        winners: ["Riverside"],
+      },
+      "H-S": {
+        routes: {
+          Riverside: { totalMinutes: 15, blockedBy: null, usable: true },
+          Ring: { totalMinutes: 16, blockedBy: null, usable: true },
+          Hill: { totalMinutes: 18, blockedBy: "H-S", usable: false },
+        },
+        feasibleLabels: ["Riverside", "Ring"],
+        fastestMinutes: 15,
+        winners: ["Riverside"],
+      },
+    };
+
+    const soleWins = new Map<RouteLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+
+    for (const setting of decision.facts.closed_segment_choices) {
+      const result = evaluateDeliveryRoutes(setting);
+      const expected = expectedBySetting[setting];
+
+      for (const label of ALL_LABELS) {
+        const route = result.byLabel[label];
+        const expRoute = expected.routes[label];
+        expect(route.totalMinutes).toBe(expRoute.totalMinutes);
+        expect(route.blockedBy).toBe(expRoute.blockedBy);
+        expect(route.usable).toBe(expRoute.usable);
+      }
+
+      expect(result.feasibleLabels).toEqual(expected.feasibleLabels);
+      expect(result.fastestMinutes).toBe(expected.fastestMinutes);
+      expect(result.winners).toEqual(expected.winners);
+      expect(result.winners).toHaveLength(1);
+
+      const sole = result.winners[0]!;
+      soleWins.set(sole, (soleWins.get(sole) ?? 0) + 1);
+    }
+
+    const defaultResult = evaluateDeliveryRoutes(decision.facts.default_closed_segment);
+    expect(defaultResult.byLabel.Riverside.usable).toBe(false);
+    expect(defaultResult.byLabel.Ring.usable).toBe(false);
+    expect(defaultResult.byLabel.Hill.usable).toBe(true);
+    expect(defaultResult.winners).toEqual([
+      deliveryCase.grading.truth.recommended as RouteLabel,
+    ]);
+    expect(soleWins.get("Riverside")).toBe(5);
+    expect(soleWins.get("Ring")).toBe(2);
+    expect(soleWins.get("Hill")).toBe(1);
+  });
+
+  test("rejects Ring as an independent backup on R-S and verifies grading key and exploration alignment", () => {
+    let feasibleSetMatches = 0;
+    let winnerMatches = 0;
+    const mismatchedSettings: ClosureSetting[] = [];
+
+    for (const setting of decision.facts.closed_segment_choices) {
+      const truth = evaluateDeliveryRoutes(setting);
+      const decoy = evaluateIndependentBackupDecoy(setting);
+
+      const sameFeasible =
+        decoy.feasibleLabels.length === truth.feasibleLabels.length &&
+        decoy.feasibleLabels.every((label, i) => label === truth.feasibleLabels[i]);
+      const sameWinners =
+        decoy.winners.length === truth.winners.length &&
+        decoy.winners.every((label, i) => label === truth.winners[i]);
+
+      if (sameFeasible) feasibleSetMatches += 1;
+      if (sameWinners) winnerMatches += 1;
+      if (!sameFeasible || !sameWinners) mismatchedSettings.push(setting);
+    }
+
+    const defaultTruth = evaluateDeliveryRoutes("R-S");
+    const defaultDecoy = evaluateIndependentBackupDecoy("R-S");
+    expect(defaultTruth.byLabel.Ring.usable).toBe(false);
+    expect(defaultTruth.byLabel.Ring.blockedBy).toBe("R-S");
+    expect(defaultTruth.feasibleLabels).toEqual(["Hill"]);
+    expect(defaultTruth.winners).toEqual(["Hill"]);
+
+    expect(defaultDecoy.byLabel.Riverside.usable).toBe(false);
+    expect(defaultDecoy.byLabel.Ring.usable).toBe(true);
+    expect(defaultDecoy.byLabel.Ring.blockedBy).toBe(null);
+    expect(defaultDecoy.feasibleLabels).toEqual(["Ring", "Hill"]);
+    expect(defaultDecoy.fastestMinutes).toBe(16);
+    expect(defaultDecoy.winners).toEqual(["Ring"]);
+
+    expect(feasibleSetMatches).toBe(7);
+    expect(winnerMatches).toBe(7);
+    expect(mismatchedSettings).toEqual(["R-S"]);
+
+    const allTruthText = [
+      deliveryCase.grading.truth.question,
+      deliveryCase.grading.truth.recommended,
+      deliveryCase.grading.truth.reason,
+      deliveryCase.grading.truth.turns_on,
+      deliveryCase.grading.truth.would_flip,
+      ...deliveryCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = deliveryCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = deliveryCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      ...ALL_CLOSURES,
+      "D-J-R-S",
+      "D-K-R-S",
+      "D-H-S",
+      "15 min",
+      "16 min",
+      "18 min",
+      "shared",
+      "independent backup",
+      "decoy",
+      "no rerouting",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "route diagram",
       "consequence",
       "Baseline",
       "Active",

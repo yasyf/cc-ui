@@ -1,0 +1,142 @@
+{
+  "id": "invented-delivery-route",
+  "kind_of_decision": "Single road closure across listed routes with a shared final leg: choosing the fastest usable listed delivery route from Depot D to Site S today with no rerouting rather than treating Ring as an independent backup when R-S closes",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the supply dispatch service, depot and site labels, junction names, road segments, route names, leg travel times, closure switch, rules, and quoted line are made up for this case. No real person, company, address, road network, or decision is named.",
+    "drive": "Meadowbrook Supply Dispatch: choosing the fastest usable listed delivery route from Depot D to Site S today under a single road closure, with no rerouting.",
+    "asked_on": "Sun Dec 20, 2:00 PM",
+    "why_now": "Meadowbrook Supply Dispatch must send one delivery truck from Depot D to Site S today on one of three listed routes, with no ad-hoc rerouting off the listed routes. Riverside follows D-J-R-S with legs D-J (6 min), J-R (5 min), and R-S (4 min) for 15 min total; Ring follows D-K-R-S with legs D-K (7 min), K-R (5 min), and R-S (4 min) for 16 min total; and Hill follows D-H-S with legs D-H (9 min) and H-S (9 min) for 18 min total. Across the three routes there are seven distinct road segments (D-J, J-R, D-K, K-R, R-S, D-H, and H-S), and either None or one of those seven segments is closed today (8 settings total, default R-S). Because R-S is the shared final leg of both Riverside (D-J-R-S) and Ring (D-K-R-S), closing R-S blocks both Riverside and Ring at once—Ring is not an independent backup on R-S—leaving Hill (D-H-S, 18 min) as the sole usable route and default winner. Closing D-J or J-R blocks only Riverside so Ring (16 min) beats Hill (18 min) and wins; closing None, D-K, K-R, D-H, or H-S leaves Riverside (15 min) open and fastest so Riverside wins. A wrong independent-backup decoy assumes the three routes share no segments (treating Ring as an unaffected 16 min backup whenever Riverside is closed on R-S), wrongly leaves Ring feasible on default R-S, and recommends blocked Ring (16 min) instead of sole usable Hill (18 min).",
+    "what_it_is_for": {
+      "quote": "Send today's truck on the fastest listed route from Depot D to Site S that avoids the closed road—no rerouting off the three listed routes, and check whether a backup route shares the closed segment before picking it.",
+      "who_and_when": "The route dispatcher, in the morning delivery dispatch note (invented)."
+    },
+    "facts": {
+      "dispatch": "Meadowbrook Supply Dispatch",
+      "depot": "D",
+      "site": "S",
+      "nodes": ["D", "J", "K", "R", "H", "S"],
+      "segments": [
+        { "id": "D-J", "from": "D", "to": "J", "minutes": 6 },
+        { "id": "J-R", "from": "J", "to": "R", "minutes": 5 },
+        { "id": "D-K", "from": "D", "to": "K", "minutes": 7 },
+        { "id": "K-R", "from": "K", "to": "R", "minutes": 5 },
+        { "id": "R-S", "from": "R", "to": "S", "minutes": 4 },
+        { "id": "D-H", "from": "D", "to": "H", "minutes": 9 },
+        { "id": "H-S", "from": "H", "to": "S", "minutes": 9 }
+      ],
+      "shared_segment": "R-S",
+      "no_rerouting": true,
+      "objective": "fastest_usable_listed_route_today",
+      "default_closed_segment": "R-S",
+      "closed_segment_choices": ["None", "D-J", "J-R", "D-K", "K-R", "R-S", "D-H", "H-S"]
+    },
+    "rules": {
+      "goal": "Pick the fastest usable listed route from Depot D to Site S today among Riverside (D-J-R-S), Ring (D-K-R-S), and Hill (D-H-S), with no rerouting off the listed routes.",
+      "route_usability_and_time": "Each route's travel time is the sum of its segment durations in minutes: Riverside = D-J (6) + J-R (5) + R-S (4) = 15 min, Ring = D-K (7) + K-R (5) + R-S (4) = 16 min, and Hill = D-H (9) + H-S (9) = 18 min. Under a single closure setting (None or one of the seven segments D-J, J-R, D-K, K-R, R-S, D-H, H-S), a route is usable if and only if none of its segments equals the closed segment; no ad-hoc rerouting around a closed leg is allowed. Among all usable routes, the lowest total time in minutes wins.",
+      "closure_switch": "Across all 8 allowed closure settings: default R-S blocks both Riverside and Ring via their shared final leg R-S so feasible routes narrow to ['Hill'] and Hill wins (18 min); closing D-J or J-R blocks only Riverside so feasible routes are ['Ring', 'Hill'] and Ring wins (16 min vs Hill 18 min); closing None leaves all three usable ['Riverside', 'Ring', 'Hill'], closing D-K or K-R blocks only Ring leaving ['Riverside', 'Hill'], and closing D-H or H-S blocks only Hill leaving ['Riverside', 'Ring']—on all five of those settings Riverside wins (15 min).",
+      "why_independent_backup_decoy_fails": "A wrong independent-backup decoy treats each listed route as an independent backup with no shared legs—attributing each closed segment only to the fastest route that uses it, so R-S is treated as blocking only Riverside while leaving Ring open as a 16 min backup. On default R-S, that decoy wrongly reports feasible routes ['Ring', 'Hill'] and picks blocked Ring (16 min) instead of sole usable Hill (18 min), ignoring that Ring (D-K-R-S) also ends on the closed shared leg R-S. Across all 8 settings, the independent-backup decoy matches true feasible sets on 7 of 8 settings and true winners on 7 of 8 settings, failing strictly on the default shared-leg closure R-S."
+    },
+    "options": [
+      {
+        "id": "riverside",
+        "label": "Riverside",
+        "path": "D-J-R-S",
+        "nodes": ["D", "J", "R", "S"],
+        "segments": ["D-J", "J-R", "R-S"],
+        "leg_minutes": [6, 5, 4],
+        "total_minutes": 15,
+        "summary": "Fastest listed route when open at 15 min (D-J 6 min + J-R 5 min + R-S 4 min along D-J-R-S; 1 min faster than Ring and 3 min faster than Hill). Wins alone on 5 of 8 settings: None, D-K, K-R, D-H, and H-S. Blocked when D-J or J-R closes (handing the win to Ring at 16 min) and blocked alongside Ring on default R-S via their shared final leg R-S (leaving Hill at 18 min as sole usable winner)."
+      },
+      {
+        "id": "ring",
+        "label": "Ring",
+        "path": "D-K-R-S",
+        "nodes": ["D", "K", "R", "S"],
+        "segments": ["D-K", "K-R", "R-S"],
+        "leg_minutes": [7, 5, 4],
+        "total_minutes": 16,
+        "summary": "Second-fastest listed route at 16 min (D-K 7 min + K-R 5 min + R-S 4 min along D-K-R-S; 1 min slower than Riverside and 2 min faster than Hill). Wins alone on 2 of 8 settings—when D-J or J-R closes and blocks only Riverside. Crucially, Ring shares final leg R-S with Riverside, so Ring is NOT an independent backup when R-S closes: on default R-S both Riverside and Ring are blocked, leaving Hill (18 min) as the sole usable route. Wrongly marked usable and picked at 16 min on default R-S by the independent-backup decoy."
+      },
+      {
+        "id": "hill",
+        "label": "Hill",
+        "path": "D-H-S",
+        "nodes": ["D", "H", "S"],
+        "segments": ["D-H", "H-S"],
+        "leg_minutes": [9, 9],
+        "total_minutes": 18,
+        "summary": "Slowest listed route at 18 min (D-H 9 min + H-S 9 min along D-H-S; 3 min slower than Riverside and 2 min slower than Ring), yet completely disjoint from R-S and from every leg used by Riverside and Ring. Baseline recommendation and sole usable winner (1 of 8 settings) at default R-S because R-S blocks both Riverside and Ring simultaneously. Usable backup on None, D-J, J-R, D-K, and K-R; blocked only when D-H or H-S closes."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "closed_segment",
+        "label": "Closed road segment today",
+        "base": "R-S",
+        "choices": ["None", "D-J", "J-R", "D-K", "K-R", "R-S", "D-H", "H-S"],
+        "meaning": "Which single road segment is closed today—None or one of the seven segments D-J, J-R, D-K, K-R, R-S (default), D-H, or H-S—with no rerouting off the three listed routes. Changing this setting immediately recomputes each route's blocked-or-usable status and exact travel time (Riverside 15 min, Ring 16 min, Hill 18 min), updates all three route diagrams to mark any closed segment, refreshes each route's live consequence line and the exact feasible route set, contrasts the independent-backup decoy on R-S, and updates the active winning route (Hill on R-S; Ring on D-J or J-R; Riverside on None, D-K, K-R, D-H, or H-S)."
+      }
+    ],
+    "card": {
+      "title": "Which listed delivery route gets from Depot D to Site S fastest today while avoiding the closed road?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Meadowbrook Supply Dispatch must send today's truck from Depot D to Site S on one of three listed routes, with no rerouting. Riverside (D-J-R-S): D-J 6 min, J-R 5 min, R-S 4 min = 15 min. Ring (D-K-R-S): D-K 7 min, K-R 5 min, R-S 4 min = 16 min. Hill (D-H-S): D-H 9 min, H-S 9 min = 18 min. Either None or one of the seven segments is closed today (default R-S). Because R-S is the shared final leg of both Riverside and Ring, closing R-S blocks both—do not treat Ring as an independent backup on R-S."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Route",
+            "Path and legs (minutes)",
+            "Total time",
+            "Independent-backup decoy (default R-S)",
+            "Status (default R-S)"
+          ],
+          "rows": [
+            [
+              "Riverside",
+              "D-J-R-S (D-J 6, J-R 5, R-S 4)",
+              "15 min",
+              "Blocked by R-S",
+              "Blocked by shared leg R-S (unusable)"
+            ],
+            [
+              "Ring",
+              "D-K-R-S (D-K 7, K-R 5, R-S 4)",
+              "16 min",
+              "16 min — wrong decoy winner",
+              "Blocked by shared leg R-S (unusable)"
+            ],
+            [
+              "Hill",
+              "D-H-S (D-H 9, H-S 9)",
+              "18 min",
+              "Usable backup (18 min)",
+              "Usable — Recommended sole winner (18 min)"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Riverside" },
+            { "label": "Ring" },
+            { "label": "Hill" }
+          ],
+          "recommended": "Hill",
+          "reason": "At default closure R-S, no rerouting is allowed and R-S is the shared final leg of both Riverside (D-J-R-S, 15 min) and Ring (D-K-R-S, 16 min), so both are blocked—Ring is not an independent backup on R-S. Hill (D-H-S, 9 + 9 = 18 min) is the only usable listed route and wins. Closing D-J or J-R instead blocks only Riverside so Ring (16 min) wins; closing None, D-K, K-R, D-H, or H-S leaves Riverside (15 min) open so Riverside wins."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the route dispatcher's quoted invented purpose (send today's truck from Depot D to Site S on the fastest listed route that avoids the closed road, with no rerouting, checking whether a backup route shares the closed segment) and the public route facts: three listed routes (Riverside D-J-R-S = 6 + 5 + 4 = 15 min, Ring D-K-R-S = 7 + 5 + 4 = 16 min, Hill D-H-S = 9 + 9 = 18 min), seven segments (D-J, J-R, D-K, K-R, R-S, D-H, H-S), no rerouting, None or one segment closed (default R-S). Lead immediately with the shared-leg trap above the options: R-S is shared by both Riverside and Ring, so default closure R-S blocks both routes and rejects Ring as an independent backup decoy (wrongly picking blocked Ring at 16 min), leaving Hill (18 min) as the sole usable route and default winner. Summarize all 8 closure settings cleanly (R-S -> Hill 18 min; D-J or J-R -> Ring 16 min; None, D-K, K-R, D-H, or H-S -> Riverside 15 min), and keep the fixed Baseline recommendation visibly distinct from the live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the closed-segment control (strictly the 8 settings None, D-J, J-R, D-K, K-R, R-S, D-H, and H-S, default R-S), all three route diagrams (Riverside, Ring, and Hill), comparison summary, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three listed routes ('Riverside', 'Ring', and 'Hill'—including blocked routes) its own role=\"group\" container named with its exact unnumbered label (no leading 1./2./3. prefixes) holding a distinct visible individual SVG route diagram (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) paired with its own live consequence line. Each SVG route diagram shows Depot D, its intermediate junction(s), Site S, and every leg with its exact travel time in minutes—Riverside shows D-J-R-S (D-J 6 min, J-R 5 min, R-S 4 min = 15 min), Ring shows D-K-R-S (D-K 7 min, K-R 5 min, R-S 4 min = 16 min), and Hill shows D-H-S (D-H 9 min, H-S 9 min = 18 min)—visibly marking its closed segment if any (for example marking shared leg R-S closed on both Riverside and Ring at default R-S while Hill stays open; marking D-J or J-R closed on Riverside only; marking D-K or K-R closed on Ring only; marking D-H or H-S closed on Hill only; or marking all legs open on None) and updating live when the closed segment changes. Each route's live consequence line updates immediately with the selected closure, states usable vs blocked status (naming the closed segment if blocked) and exact travel time in minutes, contrasts the wrong independent-backup decoy on R-S (rejecting Ring as an independent backup when R-S is closed), and separates active consequences from fixed baseline default R-S consequences.",
+      "constraints": "Provide an interactive control restricted strictly to the 8 allowed closure settings—None, D-J, J-R, D-K, K-R, R-S (default), D-H, and H-S—with immediate recomputation and no reload. Switching among the 8 settings immediately refreshes every route's usable/blocked status and marked closed segment (if any), all three SVG route diagrams and live consequence lines, the exact feasible route set (['Hill'] on R-S; ['Ring', 'Hill'] on D-J or J-R; ['Riverside', 'Hill'] on D-K or K-R; ['Riverside', 'Ring'] on D-H or H-S; ['Riverside', 'Ring', 'Hill'] on None), the shared-leg independent-backup decoy contrast on R-S, and the active winning route (Hill 18 min on R-S; Ring 16 min on D-J or J-R; Riverside 15 min on None, D-K, K-R, D-H, or H-S). Never permit ad-hoc rerouting off the three listed routes and never treat Ring as an independent backup when R-S is closed.",
+      "winner_and_labels": "Keep the unchanged fixed default baseline recommendation (Baseline recommendation / Baseline pick: Hill at default closed segment R-S, D-H-S = 18 min, sole usable listed route because shared leg R-S blocks both Riverside and Ring) visibly distinct from the live active recommendation (Active recommendation / Active pick: naming current closed segment from None/D-J/J-R/D-K/K-R/R-S/D-H/H-S, active route usability and exact times 15 min / 16 min / 18 min, exact feasible route set, and exact winning route label—Hill on R-S, Ring on D-J or J-R, Riverside on None, D-K, K-R, D-H, or H-S). Preserve all three exact unnumbered option labels ('Riverside', 'Ring', and 'Hill') with no leading 1./2./3. prefixes.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Riverside', 'Ring', and 'Hill'), the quoted Pick button ('Pick \"Riverside\"', 'Pick \"Ring\"', or 'Pick \"Hill\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing the closed segment across None and the seven segments and inspecting route diagrams also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current closed segment)."
+    }
+  }
+}
