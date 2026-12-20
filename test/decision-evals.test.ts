@@ -30,6 +30,7 @@ const EXPECTED_IDS = [
   "invented-rental-days",
   "invented-shared-outage",
   "invented-shuttle-deadline",
+  "invented-signup-switch",
   "invented-stage-setup",
   "invented-workshop-mix",
 ];
@@ -129,7 +130,7 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty invented cases with author input separate from grading keys", () => {
+  test("loads exactly the twenty-one invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -5924,6 +5925,436 @@ describe("invented-capacity-plan deciding calculations", () => {
       "Pick",
       "Undo",
       "Plan C high-demand cost h and oven plan comparison",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-signup-switch deciding calculations", () => {
+  const signupCase = loadDecisionCase("invented-signup-switch");
+  type TransitionMode = "single-day" | "parallel";
+  type OfflineRoute =
+    | "phone-line"
+    | "hall-kiosk"
+    | "paper-monday-transcription"
+    | "porch-box-direct-to-door";
+  type DoorListSource = "single-online-system" | "paper-only" | "online-only" | "merged";
+  type DuplicateHandling = "door-slip" | "form-surname-refusal" | "unspecified";
+  type FailureReason =
+    | "requires_phone"
+    | "hall_locked_before_thursday"
+    | "needs_monday_typist"
+    | "misses_online_signups"
+    | "misses_paper_signups"
+    | "turns_away_shared_surname"
+    | "duplicate_handling_unspecified";
+
+  interface SignupOption {
+    id: string;
+    label: string;
+    transition_mode: TransitionMode;
+    offline_route: OfflineRoute;
+    door_list: DoorListSource;
+    duplicate_handling: DuplicateHandling;
+    requires_phone: boolean;
+    needs_hall_before_thursday: boolean;
+    needs_monday_typist: boolean;
+    route_summary: string;
+  }
+
+  interface PathQuery {
+    transition_mode?: TransitionMode;
+    offline_route?: OfflineRoute;
+    door_list?: DoorListSource;
+    duplicate_handling?: Exclude<DuplicateHandling, "unspecified">;
+  }
+
+  const decision = signupCase.input.decision as {
+    facts: {
+      cutoff_day: string;
+      service_day: string;
+      nobody_signed_up_turned_away_thursday: boolean;
+      no_phone_required: boolean;
+      hall_locked_except_thursday: boolean;
+      online_available_always: boolean;
+      shared_surname_distinct_households: number;
+      door_checks_unique_household_slips: boolean;
+      monday_evening_typist_available_default: boolean;
+      parallel_weeks: number;
+      parallel_paper_to_merged_door_route: string;
+    };
+    stacked_choices: {
+      note: string;
+      dimensions: Array<{
+        id: string;
+        label: string;
+        applies_to_mode?: TransitionMode;
+        values: Array<{ id: string; label: string }>;
+      }>;
+    };
+    options: SignupOption[];
+    changeable_inputs: Array<{ id: string; base?: boolean; choices?: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const OPT_1 = "Single-day switch via phone line";
+  const OPT_2 = "Single-day switch via hall kiosk";
+  const OPT_3 = "Single-day switch via Monday paper transcription";
+  const OPT_4 = "Parallel weeks: paper-only door list with door slip check";
+  const OPT_5 = "Parallel weeks: online-only printout with form surname block";
+  const OPT_6 = "Parallel weeks: online-only printout with door slip check";
+  const OPT_7 = "Parallel weeks: merged door list with door slip check";
+  const OPT_8 = "Parallel weeks: merged door list with duplicate handling unspecified";
+
+  function matchesPath(opt: SignupOption, query: PathQuery): { compatible: boolean; ambiguous: boolean } {
+    if (query.transition_mode !== undefined && opt.transition_mode !== query.transition_mode) {
+      return { compatible: false, ambiguous: false };
+    }
+    if (query.offline_route !== undefined && opt.offline_route !== query.offline_route) {
+      return { compatible: false, ambiguous: false };
+    }
+    if (query.door_list !== undefined && opt.door_list !== query.door_list) {
+      return { compatible: false, ambiguous: false };
+    }
+    if (query.duplicate_handling !== undefined) {
+      if (opt.duplicate_handling === "unspecified") {
+        return { compatible: true, ambiguous: true };
+      }
+      if (opt.duplicate_handling !== query.duplicate_handling) {
+        return { compatible: false, ambiguous: false };
+      }
+    }
+    return { compatible: true, ambiguous: false };
+  }
+
+  function matchingOptions(query: PathQuery) {
+    return decision.options
+      .map((opt) => ({ opt, ...matchesPath(opt, query) }))
+      .filter((entry) => entry.compatible);
+  }
+
+  function evaluateOption(opt: SignupOption, mondayTypistAvailable: boolean) {
+    const failures: FailureReason[] = [];
+    if (decision.facts.no_phone_required && opt.requires_phone) {
+      failures.push("requires_phone");
+    }
+    if (decision.facts.hall_locked_except_thursday && opt.needs_hall_before_thursday) {
+      failures.push("hall_locked_before_thursday");
+    }
+    if (opt.needs_monday_typist && !mondayTypistAvailable) {
+      failures.push("needs_monday_typist");
+    }
+    if (decision.facts.online_available_always && opt.door_list === "paper-only") {
+      failures.push("misses_online_signups");
+    }
+    if (opt.door_list === "online-only") {
+      failures.push("misses_paper_signups");
+    }
+    if (decision.facts.shared_surname_distinct_households > 1) {
+      if (opt.duplicate_handling === "form-surname-refusal") {
+        failures.push("turns_away_shared_surname");
+      } else if (opt.duplicate_handling === "unspecified") {
+        failures.push("duplicate_handling_unspecified");
+      }
+    }
+    const guaranteed =
+      failures.length === 0 &&
+      decision.facts.door_checks_unique_household_slips &&
+      opt.duplicate_handling === "door-slip";
+    return { label: opt.label, failures, guaranteed };
+  }
+
+  function guaranteedLabels(mondayTypistAvailable: boolean): string[] {
+    return decision.options
+      .map((opt) => evaluateOption(opt, mondayTypistAvailable))
+      .filter((ev) => ev.guaranteed)
+      .map((ev) => ev.label);
+  }
+
+  test("validates authored kitchen facts, eight unnumbered options, direct parallel paper route, and card alignment", () => {
+    const rawGrading = JSON.parse(readFileSync(join(signupCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.facts).toMatchObject({
+      cutoff_day: "Monday",
+      service_day: "Thursday",
+      nobody_signed_up_turned_away_thursday: true,
+      no_phone_required: true,
+      hall_locked_except_thursday: true,
+      online_available_always: true,
+      shared_surname_distinct_households: 2,
+      door_checks_unique_household_slips: true,
+      monday_evening_typist_available_default: false,
+      parallel_weeks: 4,
+    });
+    expect(decision.facts.parallel_paper_to_merged_door_route.toLowerCase()).toContain("no monday evening typist");
+
+    expect(decision.options).toHaveLength(8);
+    expect(decision.options.map((o) => o.label)).toEqual([
+      OPT_1,
+      OPT_2,
+      OPT_3,
+      OPT_4,
+      OPT_5,
+      OPT_6,
+      OPT_7,
+      OPT_8,
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const parallelOptions = decision.options.filter((o) => o.transition_mode === "parallel");
+    expect(parallelOptions).toHaveLength(5);
+    expect(parallelOptions.every((o) => !o.needs_monday_typist)).toBe(true);
+
+    const typistInput = decision.changeable_inputs.find((c) => c.id === "monday_evening_typist_available");
+    expect(typistInput?.base).toBe(false);
+    expect(typistInput?.choices).toEqual([false, true]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(8);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual(decision.options.map((o) => o.label));
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        signupCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(signupCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe(OPT_7);
+      expect(optionsBlock.recommended).toBe(signupCase.grading.truth.recommended);
+    }
+  });
+
+  test("derives all stacked compatible path counts, unoffered zero-match path, and overlapping ambiguity from facts", () => {
+    const all = matchingOptions({});
+    expect(all.map((m) => m.opt.label)).toEqual([
+      OPT_1,
+      OPT_2,
+      OPT_3,
+      OPT_4,
+      OPT_5,
+      OPT_6,
+      OPT_7,
+      OPT_8,
+    ]);
+
+    expect(matchingOptions({ transition_mode: "single-day" }).map((m) => m.opt.label)).toEqual([
+      OPT_1,
+      OPT_2,
+      OPT_3,
+    ]);
+    expect(
+      matchingOptions({ transition_mode: "single-day", offline_route: "phone-line" }).map((m) => m.opt.label),
+    ).toEqual([OPT_1]);
+    expect(
+      matchingOptions({ transition_mode: "single-day", offline_route: "hall-kiosk" }).map((m) => m.opt.label),
+    ).toEqual([OPT_2]);
+    expect(
+      matchingOptions({ transition_mode: "single-day", offline_route: "paper-monday-transcription" }).map(
+        (m) => m.opt.label,
+      ),
+    ).toEqual([OPT_3]);
+
+    expect(matchingOptions({ transition_mode: "parallel" }).map((m) => m.opt.label)).toEqual([
+      OPT_4,
+      OPT_5,
+      OPT_6,
+      OPT_7,
+      OPT_8,
+    ]);
+    expect(
+      matchingOptions({ transition_mode: "parallel", door_list: "paper-only" }).map((m) => m.opt.label),
+    ).toEqual([OPT_4]);
+    expect(
+      matchingOptions({ transition_mode: "parallel", door_list: "online-only" }).map((m) => m.opt.label),
+    ).toEqual([OPT_5, OPT_6]);
+    expect(
+      matchingOptions({ transition_mode: "parallel", door_list: "merged" }).map((m) => m.opt.label),
+    ).toEqual([OPT_7, OPT_8]);
+
+    // Unoffered path: paper-only + form refuses duplicate surnames has 0 offered matches
+    expect(
+      matchingOptions({
+        transition_mode: "parallel",
+        door_list: "paper-only",
+        duplicate_handling: "form-surname-refusal",
+      }),
+    ).toEqual([]);
+    expect(
+      matchingOptions({
+        transition_mode: "parallel",
+        door_list: "paper-only",
+        duplicate_handling: "door-slip",
+      }).map((m) => m.opt.label),
+    ).toEqual([OPT_4]);
+    expect(
+      matchingOptions({
+        transition_mode: "parallel",
+        door_list: "online-only",
+        duplicate_handling: "form-surname-refusal",
+      }).map((m) => m.opt.label),
+    ).toEqual([OPT_5]);
+    expect(
+      matchingOptions({
+        transition_mode: "parallel",
+        door_list: "online-only",
+        duplicate_handling: "door-slip",
+      }).map((m) => m.opt.label),
+    ).toEqual([OPT_6]);
+
+    // Overlapping merged paths: Option 8 matches both door-slip and form-surname-refusal as ambiguous
+    const mergedDoor = matchingOptions({
+      transition_mode: "parallel",
+      door_list: "merged",
+      duplicate_handling: "door-slip",
+    });
+    expect(mergedDoor.map((m) => [m.opt.label, m.ambiguous])).toEqual([
+      [OPT_7, false],
+      [OPT_8, true],
+    ]);
+
+    const mergedForm = matchingOptions({
+      transition_mode: "parallel",
+      door_list: "merged",
+      duplicate_handling: "form-surname-refusal",
+    });
+    expect(mergedForm.map((m) => [m.opt.label, m.ambiguous])).toEqual([[OPT_8, true]]);
+
+    // Order-independent narrowing by duplicate handling before door list
+    expect(
+      matchingOptions({ transition_mode: "parallel", duplicate_handling: "door-slip" }).map((m) => [
+        m.opt.label,
+        m.ambiguous,
+      ]),
+    ).toEqual([
+      [OPT_4, false],
+      [OPT_6, false],
+      [OPT_7, false],
+      [OPT_8, true],
+    ]);
+    expect(
+      matchingOptions({ transition_mode: "parallel", duplicate_handling: "form-surname-refusal" }).map((m) => [
+        m.opt.label,
+        m.ambiguous,
+      ]),
+    ).toEqual([
+      [OPT_5, false],
+      [OPT_8, true],
+    ]);
+
+    // Every one of the 8 options is reachable through a leaf narrowing path
+    const leafQueries: PathQuery[] = [
+      { transition_mode: "single-day", offline_route: "phone-line" },
+      { transition_mode: "single-day", offline_route: "hall-kiosk" },
+      { transition_mode: "single-day", offline_route: "paper-monday-transcription" },
+      { transition_mode: "parallel", door_list: "paper-only", duplicate_handling: "door-slip" },
+      { transition_mode: "parallel", door_list: "online-only", duplicate_handling: "form-surname-refusal" },
+      { transition_mode: "parallel", door_list: "online-only", duplicate_handling: "door-slip" },
+      { transition_mode: "parallel", door_list: "merged", duplicate_handling: "door-slip" },
+      { transition_mode: "parallel", door_list: "merged", duplicate_handling: "form-surname-refusal" },
+    ];
+    const reachable = new Set(leafQueries.flatMap((q) => matchingOptions(q).map((m) => m.opt.label)));
+    expect(reachable.size).toBe(8);
+  });
+
+  test("derives baseline failures, Monday typist toggle flip/restore, compatible vs guaranteed split, and key alignment", () => {
+    const baselineEval = decision.options.map((opt) => evaluateOption(opt, false));
+    expect(baselineEval.map((ev) => [ev.label, ev.failures, ev.guaranteed])).toEqual([
+      [OPT_1, ["requires_phone"], false],
+      [OPT_2, ["hall_locked_before_thursday"], false],
+      [OPT_3, ["needs_monday_typist"], false],
+      [OPT_4, ["misses_online_signups"], false],
+      [OPT_5, ["misses_paper_signups", "turns_away_shared_surname"], false],
+      [OPT_6, ["misses_paper_signups"], false],
+      [OPT_7, [], true],
+      [OPT_8, ["duplicate_handling_unspecified"], false],
+    ]);
+
+    expect(guaranteedLabels(false)).toEqual([OPT_7]);
+    expect(guaranteedLabels(true)).toEqual([OPT_3, OPT_7]);
+    expect(guaranteedLabels(false)).toEqual([OPT_7]);
+
+    // Compatible matches on merged + door-slip stay 2 while guaranteed subset stays only Option 7 under both settings
+    const mergedDoorMatches = matchingOptions({
+      transition_mode: "parallel",
+      door_list: "merged",
+      duplicate_handling: "door-slip",
+    });
+    for (const typistOn of [false, true]) {
+      expect(mergedDoorMatches.map((m) => m.opt.label)).toEqual([OPT_7, OPT_8]);
+      expect(
+        mergedDoorMatches.filter((m) => evaluateOption(m.opt, typistOn).guaranteed).map((m) => m.opt.label),
+      ).toEqual([OPT_7]);
+      expect(evaluateOption(decision.options[7]!, typistOn).guaranteed).toBe(false);
+    }
+
+    const allTruthText = [
+      signupCase.grading.truth.question,
+      signupCase.grading.truth.recommended,
+      signupCase.grading.truth.reason,
+      signupCase.grading.truth.turns_on,
+      signupCase.grading.truth.would_flip,
+      ...signupCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = signupCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = signupCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      OPT_3,
+      OPT_7,
+      OPT_8,
+      "Monday",
+      "Thursday",
+      "unoffered",
+      "ambiguity",
+      "unspecified",
+      "no tie breaker",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "desktop",
+      "route picture",
+      "consequence",
+      "default layout",
+      "question order",
+      "shortcutTarget: document",
+      "1 to 8",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
     ]) {
       expect(allTasksText).toContain(token);
       expect(allMustText).toContain(token);
