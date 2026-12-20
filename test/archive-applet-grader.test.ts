@@ -25,6 +25,7 @@ type AppletVariant = "working" | "decoy";
 type ArchiveCalibrationVariant = AppletVariant | "strict-wait-decoy";
 type ArchiveFaultVariant =
   | "stale-cold-eu-picture"
+  | "stale-deep-eu-picture"
   | "missing-crossing-explanation"
   | "missing-host-digit-notice";
 
@@ -728,7 +729,10 @@ function renderPricing() {
     tiersTbody.append(tr);
 
     const svgWrap = document.querySelector('[data-opt-svg="' + tier.id + '"]');
-    if (svgWrap && !(cfg.fault === "stale-cold-eu-picture" && tier.id === "cold-eu" && svgWrap.childElementCount > 0)) {
+    const freezeSvg =
+      (cfg.fault === "stale-cold-eu-picture" && tier.id === "cold-eu") ||
+      (cfg.fault === "stale-deep-eu-picture" && tier.id === "deep-eu");
+    if (svgWrap && !(freezeSvg && svgWrap.childElementCount > 0)) {
       svgWrap.innerHTML = buildTierSvg(tier, cost, fits, shortFailTags);
     }
     const consEl = document.querySelector('[data-opt-consequence="' + tier.id + '"]');
@@ -1581,10 +1585,28 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
   );
 
   test(
-    "isolates single faults for stale Cold (EU) picture, missing crossing explanation, and missing host digit notice at 390 touch and 1280 desktop",
+    "isolates single faults for stale Cold (EU) and Deep (EU) pictures, missing crossing explanation, and missing host digit notice at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-photo-archive").decision as unknown as ArchiveAuthorDecision;
-      const grading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
+      const baseGrading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
+      const grading: ArchiveGradingSpec = {
+        ...baseGrading,
+        scenarioSteps: baseGrading.scenarioSteps.map((step) =>
+          step.key === "wait-12h"
+            ? {
+                ...step,
+                checkDynamicCard: {
+                  label: "Deep (EU)",
+                  expectedCents: 8_445,
+                  svgPatterns: [/\$84\.45\/mo/, /fits\s+limits/i],
+                  consequencePatterns: [/\$84\.45/, /fits\s+all\s+active\s+limits/i],
+                  expectSignatureChange: false,
+                },
+              }
+            : step,
+        ),
+      };
+      expect(grading.scenarioSteps.find((s) => s.key === "wait-12h")?.checkDynamicCard?.label).toBe("Deep (EU)");
 
       const isolatedCases: ReadonlyArray<{
         variant: ArchiveFaultVariant;
@@ -1593,6 +1615,10 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
         {
           variant: "stale-cold-eu-picture",
           expectedReason: "scenario-picture-stale:restore-6000:Cold (EU)",
+        },
+        {
+          variant: "stale-deep-eu-picture",
+          expectedReason: "scenario-picture-stale:wait-12h:Deep (EU)",
         },
         {
           variant: "missing-crossing-explanation",
@@ -1606,6 +1632,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
 
       const htmlByVariant: Record<ArchiveFaultVariant, string> = {
         "stale-cold-eu-picture": buildArchiveAppletHtml(authorDecision, "stale-cold-eu-picture"),
+        "stale-deep-eu-picture": buildArchiveAppletHtml(authorDecision, "stale-deep-eu-picture"),
         "missing-crossing-explanation": buildArchiveAppletHtml(authorDecision, "missing-crossing-explanation"),
         "missing-host-digit-notice": buildArchiveAppletHtml(authorDecision, "missing-host-digit-notice"),
       };
@@ -1673,6 +1700,17 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
             width: res.width,
             passed: false,
             reasons: [res.expectedReason],
+          });
+
+          const expectDeepPicturePass = res.variant !== "stale-deep-eu-picture";
+          expect(res.report.scenarios.steps.find((s) => s.key === "wait-12h")).toEqual({
+            key: "wait-12h",
+            baselineDistinctOk: true,
+            winnerOk: true,
+            crossingOk: true,
+            tableOk: true,
+            dynamicCardOk: expectDeepPicturePass,
+            ok: expectDeepPicturePass,
           });
         }
       } finally {
