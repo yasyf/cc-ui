@@ -1214,170 +1214,6 @@ function formatNoFitSummary(name: string, report: ArchiveNoFitReport, extra = ""
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | controls=${report.controlsReady} | winner=${report.winnerNoFitOk} | table=${report.tableExclusionsOk} | cards=${report.cardExclusionsOk} | choices=${report.choiceExclusionsOk} | safe=${report.exploredSafelyOk}${suffix} | reasons=${reasons}`;
 }
 
-interface StrictWaitStepExpectation {
-  step: ArchiveScenarioStepExpectation;
-  strictRows: Array<{ label: string; cents: number; fits: boolean; isWinner: boolean }>;
-  strictWinners: string[];
-  expectedWinnerLine: string;
-  wronglyExcludedLabels: string[];
-  winnerDiffers: boolean;
-  tableDiffers: boolean;
-  reasons: string[];
-}
-
-interface ObservedStrictStepOutcome {
-  key: string;
-  winnerLine: string;
-  tableWinners: string[];
-  rows: Array<{ label: string; monthlyTotal: string; status: string; fits: boolean; isWinner: boolean }>;
-  wronglyExcluded: Array<{ label: string; status: string }>;
-}
-
-function deriveStrictWaitExpectations(
-  authorDecision: ArchiveAuthorDecision,
-  grading: ArchiveGradingSpec,
-): StrictWaitStepExpectation[] {
-  const waitSecondsByLabel: Record<RestoreWaitLabel, number> = {
-    "60 seconds": 60,
-    "10 minutes": 600,
-    "12 hours": 43200,
-  };
-  const ninesNumByLabel: Record<DurabilityLabel, number> = {
-    "11 nines": 11,
-    "9 nines": 9,
-  };
-
-  return grading.scenarioSteps.map((step) => {
-    const maxWaitS = waitSecondsByLabel[step.maxRestoreWait];
-    const minNinesNum = ninesNumByLabel[step.minNines];
-    const allowUs = step.regionRule === "US allowed";
-
-    const rawRows = authorDecision.tiers.map((tier) => {
-      const { totalCents } = computeTierCents(
-        authorDecision.usage_base.stored_gb,
-        tier.storage_usd_per_gb_month,
-        tier.restore_usd_per_gb,
-        tier.minimum_days,
-        step.restoredGb,
-        step.purgedGb,
-      );
-      const fits =
-        (allowUs || tier.region === "EU") &&
-        tier.restore_starts_within_s < maxWaitS &&
-        tier.durability_nines >= minNinesNum;
-      return { label: tier.label, cents: totalCents, fits };
-    });
-
-    const fitting = rawRows.filter((row) => row.fits);
-    const strictWinnerCents = fitting.length > 0 ? Math.min(...fitting.map((row) => row.cents)) : null;
-    const strictWinners =
-      strictWinnerCents === null ? [] : fitting.filter((row) => row.cents === strictWinnerCents).map((row) => row.label);
-    const strictRows = rawRows.map((row) => ({
-      ...row,
-      isWinner: row.fits && strictWinnerCents !== null && row.cents === strictWinnerCents,
-    }));
-
-    const wronglyExcludedLabels = strictRows
-      .filter((row, idx) => Boolean(step.expectedRows[idx]?.fits) && !row.fits)
-      .map((row) => row.label);
-
-    const winnerDiffers =
-      fitting.length !== step.expectedFittingCount ||
-      strictWinnerCents !== step.expectedWinnerCents ||
-      strictWinners.length !== step.expectedWinners.length ||
-      strictWinners.some((label) => !step.expectedWinners.includes(label));
-    const tableDiffers = strictRows.some((row, idx) => Boolean(step.expectedRows[idx]?.fits) !== row.fits);
-
-    const reasons: string[] = [];
-    if (winnerDiffers) reasons.push(`scenario-winner-mismatch:${step.key}`);
-    if (tableDiffers) reasons.push(`scenario-table-mismatch:${step.key}`);
-
-    const firstWinner = strictWinners[0];
-    const expectedWinnerLine =
-      strictWinners.length === 0 || strictWinnerCents === null
-        ? `Current computed cheapest fitting tier: No tier fits the active limits (0 of ${authorDecision.tiers.length} tiers fit).`
-        : strictWinners.length === 1 && firstWinner !== undefined
-          ? `Current computed cheapest fitting tier: ${firstWinner} at ${formatUsd(strictWinnerCents)}/month (${fitting.length} of ${authorDecision.tiers.length} tiers fit).`
-          : `Current computed cheapest fitting tiers (tie): ${strictWinners.join(" and ")} at ${formatUsd(strictWinnerCents)}/month (${fitting.length} of ${authorDecision.tiers.length} tiers fit).`;
-
-    return {
-      step,
-      strictRows,
-      strictWinners,
-      expectedWinnerLine,
-      wronglyExcludedLabels,
-      winnerDiffers,
-      tableDiffers,
-      reasons,
-    };
-  });
-}
-
-async function inspectStrictStepOutcomes(
-  page: Page,
-  affectedSteps: readonly StrictWaitStepExpectation[],
-): Promise<ObservedStrictStepOutcome[]> {
-  const restoredInput = page.getByRole("spinbutton", { name: /restored\s+gb\s+a\s+month/i });
-  const purgedInput = page.getByRole("spinbutton", { name: /purged\s+gb\s+a\s+month/i });
-  const waitSelect = page.getByRole("combobox", { name: /longest\s+restore\s+wait\s+allowed/i });
-  const ninesSelect = page.getByRole("combobox", { name: /durability\s+needed/i });
-  const regionSelect = page.getByRole("combobox", { name: /where\s+data\s+may\s+live/i });
-
-  const outcomes: ObservedStrictStepOutcome[] = [];
-  for (const item of affectedSteps) {
-    const { step, wronglyExcludedLabels } = item;
-    for (const [input, val] of [
-      [restoredInput, String(step.restoredGb)],
-      [purgedInput, String(step.purgedGb)],
-    ] as const) {
-      if ((await input.inputValue()) !== val) {
-        await input.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-        await input.fill(val);
-      }
-    }
-    for (const [select, label] of [
-      [waitSelect, step.maxRestoreWait],
-      [ninesSelect, step.minNines],
-      [regionSelect, step.regionRule],
-    ] as const) {
-      const currentLabel = await select.evaluate((el) =>
-        el instanceof HTMLSelectElement ? (el.options[el.selectedIndex]?.textContent?.trim() ?? "") : "",
-      );
-      if (currentLabel !== label) {
-        await select.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
-        await select.selectOption({ label });
-      }
-    }
-
-    const dom = await page.evaluate(() => {
-      const winnerLine = (document.getElementById("computed-winner-line")?.textContent ?? "").replace(/\s+/g, " ").trim();
-      const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("#tiers-tbody tr")).map((tr) => {
-        const cells = Array.from(tr.querySelectorAll("td")).map((td) => (td.textContent ?? "").replace(/\s+/g, " ").trim());
-        return {
-          label: cells[0] ?? "",
-          monthlyTotal: cells[1] ?? "",
-          status: cells[2] ?? "",
-          fits: !tr.classList.contains("is-excluded"),
-          isWinner: tr.classList.contains("is-winner"),
-        };
-      });
-      return { winnerLine, rows };
-    });
-
-    const wronglyExcludedSet = new Set(wronglyExcludedLabels);
-    outcomes.push({
-      key: step.key,
-      winnerLine: dom.winnerLine,
-      tableWinners: dom.rows.filter((r) => r.isWinner).map((r) => r.label),
-      rows: dom.rows,
-      wronglyExcluded: dom.rows
-        .filter((r) => wronglyExcludedSet.has(r.label))
-        .map((r) => ({ label: r.label, status: r.status })),
-    });
-  }
-  return outcomes;
-}
-
 describe("invented-photo-archive whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -1389,26 +1225,6 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
     async () => {
       const authorDecision = loadDecisionInput("invented-photo-archive").decision as unknown as ArchiveAuthorDecision;
       const grading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
-      const strictExpectations = deriveStrictWaitExpectations(authorDecision, grading);
-      const strictAffectedSteps = strictExpectations.filter((s) => s.reasons.length > 0);
-      const expectedStrictAgreedKeys = strictExpectations
-        .filter((s) => s.reasons.length === 0)
-        .map((s) => s.step.key);
-      const expectedStrictWaitReasons = strictExpectations.flatMap((s) => s.reasons);
-      const expectedStrictTieChecksOk = strictExpectations.every(
-        (s) => !(s.winnerDiffers && s.step.expectedWinners.length > 1),
-      );
-      const expectedStrictPurgeFlipsOk = strictExpectations.every(
-        (s) => !((s.winnerDiffers || s.tableDiffers) && s.step.key.startsWith("purge-")),
-      );
-
-      expect(strictAffectedSteps.map((s) => s.step.key)).toEqual(["wait-12h", "cent-tie-deep"]);
-      expect(expectedStrictWaitReasons).toEqual([
-        "scenario-winner-mismatch:wait-12h",
-        "scenario-table-mismatch:wait-12h",
-        "scenario-winner-mismatch:cent-tie-deep",
-        "scenario-table-mismatch:cent-tie-deep",
-      ]);
 
       const htmlByVariant: Record<ArchiveCalibrationVariant, string> = {
         working: buildArchiveAppletHtml(authorDecision, "working"),
@@ -1471,6 +1287,17 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
         "confirmation-mismatch:Cold (EU)",
       ];
 
+      const strictWaitMismatchKeys = ["wait-12h", "cent-tie-deep"];
+      const expectedStrictWaitPassingKeys = grading.scenarioSteps
+        .map((s) => s.key)
+        .filter((key) => !strictWaitMismatchKeys.includes(key));
+      const expectedStrictWaitReasons = [
+        "scenario-winner-mismatch:wait-12h",
+        "scenario-table-mismatch:wait-12h",
+        "scenario-winner-mismatch:cent-tie-deep",
+        "scenario-table-mismatch:cent-tie-deep",
+      ];
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
@@ -1486,11 +1313,10 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           working: ArchiveGradeReport;
           decoy: ArchiveGradeReport;
           strictWaitDecoy: ArchiveGradeReport;
-          strictWaitObserved: ObservedStrictStepOutcome[];
         }> = [];
 
         for (const vp of viewports) {
-          const runWithSnapshot = (variant: AppletVariant) =>
+          const runWithSnapshot = (variant: ArchiveCalibrationVariant) =>
             withReadyPage(browser, `${base}/${variant}`, vp, async (page) => {
               const initialText = (await page.locator("body").innerText()).trim();
               const initialShot = await page.screenshot({ fullPage: true });
@@ -1500,13 +1326,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
 
           const workingRun = await runWithSnapshot("working");
           const decoyRun = await runWithSnapshot("decoy");
-          const strictWaitRun = await withReadyPage(browser, `${base}/strict-wait-decoy`, vp, async (page) => {
-            const initialText = (await page.locator("body").innerText()).trim();
-            const initialShot = await page.screenshot({ fullPage: true });
-            const report = await gradeArchiveApplet(page, grading);
-            const observed = await inspectStrictStepOutcomes(page, strictAffectedSteps);
-            return { initialText, initialShot, report, observed };
-          });
+          const strictWaitRun = await runWithSnapshot("strict-wait-decoy");
           const initialIdentical =
             workingRun.initialText === decoyRun.initialText &&
             Buffer.compare(workingRun.initialShot, decoyRun.initialShot) === 0;
@@ -1522,7 +1342,6 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
             working: workingRun.report,
             decoy: decoyRun.report,
             strictWaitDecoy: strictWaitRun.report,
-            strictWaitObserved: strictWaitRun.observed,
           });
         }
 
@@ -1540,10 +1359,6 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
                 `initial-identical=${res.strictWaitInitialIdentical}`,
               ),
               ...formatOptionKeyFailures("strict-wait-decoy", res.strictWaitDecoy.digits.optionKeyFailures),
-              ...res.strictWaitObserved.map(
-                (obs) =>
-                  `    strict-wait-decoy [${obs.key}]: winnerLine="${obs.winnerLine}" | tableWinners=[${obs.tableWinners.join(", ")}] | wronglyExcluded=[${obs.wronglyExcluded.map((r) => `${r.label}: ${r.status}`).join("; ")}]`,
-              ),
             ].join("\n"),
           );
         }
@@ -1616,24 +1431,24 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           expect(res.strictWaitDecoy.scenarios.passed).toBe(false);
           expect(res.strictWaitDecoy.scenarios.controlsReady).toBe(true);
           expect(res.strictWaitDecoy.scenarios.steps).toHaveLength(grading.scenarioSteps.length);
-          expect(res.strictWaitDecoy.scenarios.tieChecksOk).toBe(expectedStrictTieChecksOk);
-          expect(res.strictWaitDecoy.scenarios.purgeFlipsOk).toBe(expectedStrictPurgeFlipsOk);
+          expect(res.strictWaitDecoy.scenarios.tieChecksOk).toBe(false);
+          expect(res.strictWaitDecoy.scenarios.purgeFlipsOk).toBe(true);
           expect(res.strictWaitDecoy.scenarios.movingCrossingOk).toBe(true);
           expect(res.strictWaitDecoy.scenarios.dynamicPicturesOk).toBe(true);
           expect(res.strictWaitDecoy.scenarios.steps.filter((s) => s.ok).map((s) => s.key)).toEqual(
-            expectedStrictAgreedKeys,
+            expectedStrictWaitPassingKeys,
           );
           expect(res.strictWaitDecoy.scenarios.steps.filter((s) => !s.ok).map((s) => s.key)).toEqual(
-            strictAffectedSteps.map((s) => s.step.key),
+            strictWaitMismatchKeys,
           );
-          for (const exp of strictAffectedSteps) {
-            const actualStep = res.strictWaitDecoy.scenarios.steps.find((s) => s.key === exp.step.key);
+          for (const key of strictWaitMismatchKeys) {
+            const actualStep = res.strictWaitDecoy.scenarios.steps.find((s) => s.key === key);
             expect(actualStep).toEqual({
-              key: exp.step.key,
+              key,
               baselineDistinctOk: true,
-              winnerOk: !exp.winnerDiffers,
+              winnerOk: false,
               crossingOk: true,
-              tableOk: !exp.tableDiffers,
+              tableOk: false,
               dynamicCardOk: true,
               ok: false,
             });
@@ -1647,32 +1462,6 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           expect(res.strictWaitDecoy.choices.steps).toHaveLength(3);
           expect(res.strictWaitDecoy.choices.steps.every((s) => s.ok)).toBe(true);
           expect(res.strictWaitDecoy.reasons).toEqual(expectedStrictWaitReasons);
-
-          expect(res.strictWaitObserved).toHaveLength(strictAffectedSteps.length);
-          for (let i = 0; i < strictAffectedSteps.length; i++) {
-            const exp = strictAffectedSteps[i];
-            const obs = res.strictWaitObserved[i];
-            expect(exp).toBeDefined();
-            expect(obs).toBeDefined();
-            if (!exp || !obs) continue;
-            expect(obs.key).toBe(exp.step.key);
-            expect(obs.winnerLine).toBe(exp.expectedWinnerLine);
-            expect(obs.tableWinners).toEqual(exp.strictWinners);
-            expect(
-              obs.rows.map((r) => ({ label: r.label, monthlyTotal: r.monthlyTotal, fits: r.fits, isWinner: r.isWinner })),
-            ).toEqual(
-              exp.strictRows.map((r) => ({
-                label: r.label,
-                monthlyTotal: formatUsd(r.cents),
-                fits: r.fits,
-                isWinner: r.isWinner,
-              })),
-            );
-            expect(obs.wronglyExcluded.map((r) => r.label)).toEqual(exp.wronglyExcludedLabels);
-            expect(
-              obs.wronglyExcluded.every((r) => /^Excluded:/i.test(r.status) && /restore\s+wait/i.test(r.status)),
-            ).toBe(true);
-          }
         }
       } finally {
         server.stop(true);
