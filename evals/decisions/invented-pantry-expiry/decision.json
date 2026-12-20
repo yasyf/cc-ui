@@ -1,0 +1,180 @@
+{
+  "id": "invented-pantry-expiry",
+  "kind_of_decision": "Perishable supply lot-expiry feasibility across dated events: choosing the cheapest single pantry offer covering 40 identical units on Day 10, Day 20, and a known selected final day (Day 28, default Day 40, or Day 41) when total units suffice on paper yet lots expire after their last usable day",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the community pantry, three supply offers, six named lot schedules, per-offer USD prices, three dated 40-unit events, what-if final event days, rules, and quoted line are made up for this case. No real person, pantry, supplier, inventory, or decision is named.",
+    "drive": "Clearwater Community Pantry: choosing the cheapest single supply offer covering 40 identical units per event on Day 10, Day 20, and one known selected final day (Day 28, default Day 40, or Day 41), with inclusive delivery and last usable days, lot mixing within events, earliest expiry first, and no borrowing or substitutes.",
+    "asked_on": "Sun Dec 20, 3:15 PM",
+    "why_now": "Clearwater Community Pantry needs 40 identical units per event across three dated events—Day 10, Day 20, and one known selected final day chosen strictly from Day 28, Day 40 (default), or Day 41 (120 units total)—from one single supplier offer, with no borrowing and no substitutes. Grade each selected final day as known rather than requiring one offer to stay feasible across all three candidate final days at once. Both delivery day and last usable day are inclusive: a lot covering Days a–b is usable on any event day d with a <= d <= b and expires after Day b (unusable on Day b+1 and later). Mixing lots within an event is allowed, and every event draws from currently usable lots earliest expiry first (smallest last usable day first). Costs are in USD across three whole unnumbered offer labels that each deliver 120 units total across distinct named lots: Bulk crate costs USD 300 for Lot A (120 units, Days 1–28, expires after Day 28); Split pair costs USD 330 for Lot B (60 units, Days 1–21, expires after Day 21) and Lot C (60 units, Days 15–40, expires after Day 40); and Staged trio costs USD 360 for Lot D (40 units, Days 8–14, expires after Day 14), Lot E (40 units, Days 18–24, expires after Day 24), and Lot F (40 units, Days 28–48, expires after Day 48). At default final Day 40, total units alone create a trap: Bulk crate delivers 120 units for the lowest price (USD 300), yet after serving 40 units from Lot A on Day 10 and 40 units from Lot A on Day 20, the remaining 40 units of Lot A expire unused after Day 28—leaving Bulk crate 40 units short at Day 40 (infeasible). Rejecting impossible Bulk crate leaves Split pair and Staged trio feasible on default Day 40: Split pair uses 40 units from Lot B on Day 10, mixes 20 units from Lot B (earliest expiry, expires after Day 21) plus 20 units from Lot C on Day 20, and uses the remaining 40 units from Lot C on Day 40 (inclusive last usable day, 0 units short), beating feasible Staged trio (USD 360: 40 units from Lot D on Day 10, 40 units from Lot E on Day 20, 40 units from Lot F on Day 40) by USD 30 and winning. Switching the known final day flips the feasible set and cheapest winner across all three offers: on Day 28, all three offers cover Day 28 (Bulk crate uses its final 40 units of Lot A on inclusive last usable Day 28; Split pair uses 40 units of Lot C; Staged trio uses 40 units of Lot F on inclusive delivery Day 28), so cheapest Bulk crate (USD 300) beats Split pair (USD 330) by USD 30 and Staged trio (USD 360) by USD 60; on default Day 40, feasible offers narrow to Split pair and Staged trio because Bulk crate is 40 units short at Day 40, so Split pair (USD 330) beats Staged trio (USD 360) by USD 30; on Day 41, both Bulk crate (40 units short at Day 41; Lot A expired after Day 28) and Split pair (40 units short at Day 41; Lot C expired after Day 40—one day before Day 41) fail, leaving Staged trio (USD 360; Lot F expires after Day 48) as the sole feasible offer and winner. Four explicit contrasts explain why every rule matters: (1) a total-only decoy counts only 120 delivered units >= 120 needed and ignores expiry dates, wrongly keeping all three offers feasible on every setting and picking Bulk crate (USD 300) everywhere (matching truth on only 1 of 3 settings: Day 28); (2) an exclusive-expiry error treats last usable Day N as expiring on Day N rather than after Day N (d < b instead of d <= b), wrongly failing Bulk crate by 40 units short on Day 28 (picking Split pair USD 330) and wrongly failing Split pair by 40 units short on default Day 40 (picking Staged trio USD 360), matching truth on only 1 of 3 settings (Day 41); (3) a latest-expiry-first error draws from the latest-expiring usable lot on Day 20 so Split pair takes 40 units from Lot C and 0 units from Lot B instead of mixing 20 units from Lot B plus 20 units from Lot C, wasting 20 units of Lot B after Day 21 and leaving only 20 units in Lot C—making Split pair 20 units short at Day 28 and 20 units short at default Day 40 (wrongly picking Staged trio USD 360 on default Day 40, matching true feasible sets on 1 of 3 settings and true winners on 2 of 3 settings); and (4) a safest-everywhere robustness rule demanding one offer stay feasible across Day 28, Day 40, and Day 41 simultaneously rejects Bulk crate on Day 28 and Split pair on default Day 40 to pick Staged trio (USD 360) everywhere (matching truth on only 1 of 3 settings: Day 41).",
+    "what_it_is_for": {
+      "quote": "Pick the cheapest single pantry supply offer that delivers 40 usable units on Day 10, Day 20, and our selected final event day without supplies expiring before use—no borrowing or substitutes, and picking here records our choice rather than placing a supplier order.",
+      "who_and_when": "The pantry manager, in the monthly distribution plan (invented)."
+    },
+    "facts": {
+      "pantry": "Clearwater Community Pantry",
+      "currency": "USD",
+      "cost_unit": "USD per offer",
+      "units_per_event": 40,
+      "fixed_event_days": [10, 20],
+      "final_day_choices": [28, 40, 41],
+      "default_final_day": 40,
+      "total_units_needed": 120,
+      "delivery_day_inclusive": true,
+      "last_usable_day_inclusive": true,
+      "expiry_wording": "expire after Day N",
+      "mix_lots_within_event": true,
+      "consumption_order": "earliest_expiry_first",
+      "no_borrowing": true,
+      "no_substitutes": true,
+      "single_offer_only": true,
+      "grade_selected_final_day_not_safest_everywhere": true,
+      "objective": "cheapest_feasible_single_offer",
+      "tie_breaker": null
+    },
+    "rules": {
+      "goal": "Pick one single supply offer—among exact whole unnumbered labels Bulk crate, Split pair, and Staged trio—that covers 40 identical units on Day 10, 40 units on Day 20, and 40 units on the known selected final day (Day 28, default Day 40, or Day 41) for the lowest cost in USD, with both delivery and last usable days inclusive, lot mixing allowed within an event, earliest expiry first, and no borrowing or substitutes.",
+      "lot_expiry_and_earliest_first": "Each lot is usable on an event day d if and only if delivery_day <= d <= last_usable_day (both delivery day and last usable day inclusive; each lot expires after Day N where N is its last usable day, so Day N is usable and Day N+1 is expired). Events run in chronological order: Day 10 (40 units), Day 20 (40 units), and the selected final day (40 units). Within each event, mixing lots is allowed, and units are drawn from currently usable lots with remaining stock in earliest-expiry-first order (lowest last usable day first). Any units remaining in a lot after its last usable day expire unused and cannot serve later events. No borrowing from later deliveries or external stock and no substitutes are allowed. An offer is feasible on the selected final day if and only if shortfall is 0 units on all three events. Among feasible offers on the selected final day, the lowest USD price wins.",
+      "final_day_switch": "Across the three allowed known final days (Day 28, default Day 40, and Day 41): on Day 28, all three offers are feasible (['Bulk crate', 'Split pair', 'Staged trio'], 0 units short each: Bulk crate uses 40 units of Lot A on Day 10, 40 units of Lot A on Day 20, and 40 units of Lot A on inclusive last usable Day 28; Split pair uses 40 units of Lot B on Day 10, mixes 20 units of Lot B + 20 units of Lot C on Day 20, and uses 40 units of Lot C on Day 28; Staged trio uses 40 units of Lot D on Day 10, 40 units of Lot E on Day 20, and 40 units of Lot F on inclusive delivery Day 28) and Bulk crate (USD 300) wins, beating Split pair (USD 330) by USD 30 and Staged trio (USD 360) by USD 60; on default Day 40, Bulk crate fails 40 units short at Day 40 (40 units of Lot A expire unused after Day 28), leaving feasible ['Split pair', 'Staged trio'], where Split pair (USD 330: 40 units of Lot C usable on inclusive last usable Day 40, 0 units short) beats Staged trio (USD 360: 40 units of Lot F on Day 40) by USD 30 and wins; on Day 41, Bulk crate fails 40 units short at Day 41 (40 units of Lot A expired after Day 28) and Split pair fails 40 units short at Day 41 (40 units of Lot C expire unused after Day 40, one day before Day 41), leaving feasible ['Staged trio'] so Staged trio (USD 360: 40 units of Lot F usable through Day 48) wins alone. Every true-rule failure is 40 units short at the final event.",
+      "why_total_only_decoy_fails": "A total-only decoy checks only that total delivered units >= 120 units needed (all three offers deliver 120 units) while ignoring delivery and expiry windows. It wrongly marks ['Bulk crate', 'Split pair', 'Staged trio'] feasible on every setting and picks Bulk crate (USD 300) on Day 28, default Day 40, and Day 41—matching truth on only 1 of 3 settings (Day 28) while failing on default Day 40 (missing Bulk crate's 40 units short after Lot A expires after Day 28) and Day 41 (missing both Bulk crate's 40 units short and Split pair's 40 units short after Lot C expires after Day 40).",
+      "why_exclusive_expiry_fails": "An exclusive-expiry rule wrongly treats last usable Day N as expiring on Day N rather than after Day N (requiring d < last_usable_day instead of d <= last_usable_day). On Day 28, it wrongly makes Bulk crate fail 40 units short (Lot A ends Day 28) and picks Split pair (USD 330) instead of Bulk crate (USD 300). On default Day 40, it wrongly makes Split pair fail 40 units short (Lot C ends Day 40) and picks Staged trio (USD 360) instead of Split pair (USD 330). Thus exclusive expiry matches truth on only 1 of 3 settings (Day 41) and differs sharply from latest-first on default Day 40 by leaving Split pair 40 units short rather than 20 units short.",
+      "why_latest_first_fails": "A latest-expiry-first rule draws from the usable lot with the latest last usable day first instead of earliest expiry first. On Day 20, Split pair has both Lot B (20 units remaining, expires after Day 21) and Lot C (60 units remaining, expires after Day 40) usable: latest-first takes all 40 units from Lot C and 0 units from Lot B instead of mixing 20 units from Lot B plus 20 units from Lot C. That wastes 20 units of Lot B unused after Day 21 and leaves only 20 units in Lot C for the final event—making Split pair 20 units short at Day 28 (feasible ['Bulk crate', 'Staged trio'], winner Bulk crate USD 300) and 20 units short at default Day 40 (feasible ['Staged trio'], wrongly picking Staged trio USD 360 instead of Split pair USD 330). Thus latest-expiry-first matches true feasible sets on only 1 of 3 settings (Day 41) and true winners on 2 of 3 settings (Day 28 and Day 41), failing default Day 40 with Split pair 20 units short (vs 40 units short under exclusive expiry).",
+      "selected_final_day_not_safest_everywhere": "Grade the selected final day as known rather than applying a safest-everywhere robustness rule across Day 28, Day 40, and Day 41 simultaneously. When Day 28 is selected, Bulk crate (USD 300) covers Day 28 and wins; when default Day 40 is selected, Split pair (USD 330) covers Day 40 and wins; when Day 41 is selected, Staged trio (USD 360) is the sole feasible offer and wins. A safest-everywhere robustness rule requiring one offer to remain feasible across all three candidate final days would keep only ['Staged trio'] and pick Staged trio (USD 360) everywhere, matching the true selected-day winner on only 1 of 3 settings (Day 41).",
+      "display_conventions": "Publish and follow every display convention visibly across the page, tables, SVGs, and consequence lines: (1) use exact whole unnumbered offer labels 'Bulk crate', 'Split pair', and 'Staged trio' with no leading 1./2./3. prefixes and no shortened labels; (2) identify all six lots by their distinct names—Lot A (Bulk crate), Lot B and Lot C (Split pair), and Lot D, Lot E, and Lot F (Staged trio); (3) format every day as 'Day N' (e.g. Day 10, Day 20, Day 28, Day 40, Day 41) and every quantity as 'N units' (e.g. 40 units, 20 units, 60 units, 120 units, 40 units short, 20 units short), explicitly tied to its named lot and/or event so days and unit counts cannot be confused; (4) state lot expiration as 'expire after Day N' / 'expires after Day N' so inclusive delivery and inclusive last usable days are explicit; (5) render the Day 40 / Day 41 1-day gap clearly in each SVG without colliding or overlapping labels at both 390 px phone and 1280 px desktop (for example using staggered vertical offsets, clear callout leaders, or separated marker labels around Day 40 and Day 41); and (6) keep the fixed default Baseline recommendation (Day 40 -> Split pair USD 330) visually separate from the live Active recommendation."
+    },
+    "options": [
+      {
+        "id": "bulk-crate",
+        "label": "Bulk crate",
+        "cost_usd": 300,
+        "total_units": 120,
+        "lots": [
+          {
+            "name": "Lot A",
+            "units": 120,
+            "delivery_day": 1,
+            "last_usable_day": 28
+          }
+        ],
+        "summary": "Cheapest offer at USD 300 for 120 units in one bulk delivery—Lot A (120 units, Days 1–28, expires after Day 28). Uses 40 units from Lot A on Day 10 and 40 units from Lot A on Day 20 (leaving 40 units in Lot A). Wins alone on Day 28 (1 of 3 settings: uses final 40 units from Lot A on inclusive last usable Day 28, 0 units short, beating Split pair USD 330 by USD 30 and Staged trio USD 360 by USD 60). Infeasible on default Day 40 and on Day 41 because the remaining 40 units of Lot A expire unused after Day 28, leaving Bulk crate 40 units short at Day 40 and 40 units short at Day 41. Wrongly marked feasible and picked on all 3 settings by the total-only decoy, and wrongly failed 40 units short on Day 28 by the exclusive-expiry error."
+      },
+      {
+        "id": "split-pair",
+        "label": "Split pair",
+        "cost_usd": 330,
+        "total_units": 120,
+        "lots": [
+          {
+            "name": "Lot B",
+            "units": 60,
+            "delivery_day": 1,
+            "last_usable_day": 21
+          },
+          {
+            "name": "Lot C",
+            "units": 60,
+            "delivery_day": 15,
+            "last_usable_day": 40
+          }
+        ],
+        "summary": "Mid-priced offer at USD 330 for 120 units across two overlapping lots—Lot B (60 units, Days 1–21, expires after Day 21) and Lot C (60 units, Days 15–40, expires after Day 40). On Day 10 uses 40 units from Lot B (20 units left in Lot B); on Day 20 mixes 20 units from Lot B (earliest expiry first, exhausting Lot B with 0 expired) plus 20 units from Lot C (leaving 40 units in Lot C). Baseline recommendation and sole winner on default Day 40 (1 of 3 settings: uses remaining 40 units from Lot C on inclusive last usable Day 40, 0 units short, beating feasible Staged trio USD 360 by USD 30 while Bulk crate is 40 units short). Feasible backup on Day 28 (USD 330, USD 30 more than Bulk crate USD 300). Infeasible on Day 41 because the remaining 40 units of Lot C expire unused after Day 40 (one day before Day 41), leaving Split pair 40 units short at Day 41. Sensitive to both boundary and draw-order errors: exclusive expiry leaves Split pair 40 units short at Day 40, while latest-expiry-first takes 40 units from Lot C on Day 20 (wasting 20 units of Lot B after Day 21) and leaves Split pair 20 units short at Day 28 and 20 units short at Day 40."
+      },
+      {
+        "id": "staged-trio",
+        "label": "Staged trio",
+        "cost_usd": 360,
+        "total_units": 120,
+        "lots": [
+          {
+            "name": "Lot D",
+            "units": 40,
+            "delivery_day": 8,
+            "last_usable_day": 14
+          },
+          {
+            "name": "Lot E",
+            "units": 40,
+            "delivery_day": 18,
+            "last_usable_day": 24
+          },
+          {
+            "name": "Lot F",
+            "units": 40,
+            "delivery_day": 28,
+            "last_usable_day": 48
+          }
+        ],
+        "summary": "Highest-priced offer at USD 360 for 120 units across three timed deliveries—Lot D (40 units, Days 8–14, expires after Day 14), Lot E (40 units, Days 18–24, expires after Day 24), and Lot F (40 units, Days 28–48, expires after Day 48). Uses 40 units from Lot D on Day 10, 40 units from Lot E on Day 20, and 40 units from Lot F on Day 28 (inclusive delivery day), Day 40, or Day 41 (0 units short on all three settings). Finishes third on Day 28 (USD 360 vs Bulk crate USD 300 and Split pair USD 330), second as feasible backup on default Day 40 (USD 360 vs Split pair USD 330, USD 30 more), and wins alone on Day 41 (1 of 3 settings) as the sole feasible offer once Bulk crate (Lot A expires after Day 28) and Split pair (Lot C expires after Day 40) are each 40 units short. Wrongly picked everywhere by the safest-everywhere robustness rule."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "final_day",
+        "label": "Known selected final event day (40 units)",
+        "base": 40,
+        "choices": [28, 40, 41],
+        "meaning": "Active final event day alongside fixed Day 10 (40 units) and Day 20 (40 units)—strictly Day 28, Day 40 (default), or Day 41—graded for the selected known final day rather than safest-everywhere robustness across all three days. Changing this final day explores only (records nothing, no reload, no supplier order) and immediately recomputes each offer's earliest-expiry-first lot uses (including Split pair mixing 20 units from Lot B + 20 units from Lot C on Day 20), expired unused units, final-event shortfalls (40 units short for Bulk crate on Day 40 and Day 41; 40 units short for Split pair on Day 41), all three live SVG lot-expiry timeline diagrams (showing the Day 40 / Day 41 1-day gap clearly without colliding labels) and live consequence lines, the feasible offer set, all four contrasts (total-only decoy, exclusive expiry leaving 40 units short on Day 40, latest-expiry-first leaving 20 units short on Day 40, and safest-everywhere robustness), and the active winner (Day 28 -> Bulk crate USD 300; Day 40 -> Split pair USD 330; Day 41 -> Staged trio USD 360)."
+      }
+    ],
+    "card": {
+      "title": "Which pantry supply offer covers 40 identical units on Day 10, Day 20, and Day 40 for the lowest cost without units expiring before use?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Clearwater Community Pantry needs 40 identical units per event on Day 10, Day 20, and one known selected final day (Day 28, default Day 40, or Day 41; 120 units total) from one single offer, with no borrowing and no substitutes. Both delivery and last usable days are inclusive (lots expire after Day N), lots may be mixed within an event, and events draw earliest expiry first. Bulk crate (USD 300): Lot A 120 units Days 1–28 (expires after Day 28). Split pair (USD 330): Lot B 60 units Days 1–21 (expires after Day 21) and Lot C 60 units Days 15–40 (expires after Day 40). Staged trio (USD 360): Lot D 40 units Days 8–14 (expires after Day 14), Lot E 40 units Days 18–24 (expires after Day 24), and Lot F 40 units Days 28–48 (expires after Day 48). Grade the selected final day as known rather than safest-everywhere robustness."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Offer",
+            "Price",
+            "Named lots (inclusive usable days)",
+            "Total-only decoy (default Day 40)",
+            "Earliest-expiry-first lot uses and status (default Day 40)"
+          ],
+          "rows": [
+            [
+              "Bulk crate",
+              "USD 300",
+              "Lot A: 120 units, Days 1–28 (expires after Day 28)",
+              "Feasible — wrong decoy winner (120 units total)",
+              "Infeasible — Day 10: 40 units Lot A; Day 20: 40 units Lot A; 40 units Lot A expire after Day 28 -> 40 units short at Day 40"
+            ],
+            [
+              "Split pair",
+              "USD 330",
+              "Lot B: 60 units, Days 1–21 (expires after Day 21); Lot C: 60 units, Days 15–40 (expires after Day 40)",
+              "Feasible (120 units total)",
+              "Feasible — Recommended winner (USD 330; Day 10: 40 units Lot B; Day 20: 20 units Lot B + 20 units Lot C; Day 40: 40 units Lot C; 0 units short)"
+            ],
+            [
+              "Staged trio",
+              "USD 360",
+              "Lot D: 40 units, Days 8–14 (expires after Day 14); Lot E: 40 units, Days 18–24 (expires after Day 24); Lot F: 40 units, Days 28–48 (expires after Day 48)",
+              "Feasible (120 units total)",
+              "Feasible backup (USD 360; Day 10: 40 units Lot D; Day 20: 40 units Lot E; Day 40: 40 units Lot F; 0 units short)"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Bulk crate" },
+            { "label": "Split pair" },
+            { "label": "Staged trio" }
+          ],
+          "recommended": "Split pair",
+          "reason": "With 40 identical units needed on Day 10, Day 20, and default final Day 40 (inclusive delivery and last usable days, lot mixing allowed, earliest expiry first, no borrowing or substitutes), Bulk crate (USD 300) supplies 120 units in Lot A (Days 1–28) yet its final 40 units expire unused after Day 28, leaving Bulk crate 40 units short at Day 40. Split pair (USD 330) uses 40 units from Lot B on Day 10, mixes 20 units from Lot B plus 20 units from Lot C on Day 20, and uses the remaining 40 units from Lot C on inclusive last usable Day 40 (0 units short), beating feasible Staged trio (USD 360: 40 units Lot D Day 10, 40 units Lot E Day 20, 40 units Lot F Day 40) by USD 30. Switching the final day to Day 28 makes all three feasible so Bulk crate (USD 300) wins; switching to Day 41 leaves both Bulk crate and Split pair 40 units short (Lot C expires after Day 40) so Staged trio (USD 360) wins alone."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the pantry manager's quoted invented purpose (pick the cheapest single supply offer covering 40 usable units on Day 10, Day 20, and the selected final event day without supplies expiring before use, no borrowing or substitutes, and picking records the choice only rather than placing a supplier order) and the public pantry facts: 40 identical units per event on Day 10, Day 20, and one known selected final day strictly from Day 28, Day 40 (default), or Day 41 (grade selected final day not safest-everywhere robustness), both delivery and last usable days inclusive (lots expire after Day N), lot mixing within events allowed, earliest expiry first, USD prices, exact whole unnumbered offer labels, and all six distinct named lots—Bulk crate USD 300 (Lot A: 120 units, Days 1–28, expires after Day 28), Split pair USD 330 (Lot B: 60 units, Days 1–21, expires after Day 21; Lot C: 60 units, Days 15–40, expires after Day 40), and Staged trio USD 360 (Lot D: 40 units, Days 8–14, expires after Day 14; Lot E: 40 units, Days 18–24, expires after Day 24; Lot F: 40 units, Days 28–48, expires after Day 48). Expose the default trap immediately above the options: on default Day 40, Bulk crate (USD 300) has 120 units total yet 40 units of Lot A expire unused after Day 28, leaving it 40 units short at Day 40, rejecting the total-only decoy and recommending Split pair (USD 330: Day 10 uses 40 units from Lot B; Day 20 mixes 20 units from Lot B + 20 units from Lot C; Day 40 uses 40 units from Lot C) over feasible Staged trio (USD 360). Summarize all three final days and flips cleanly right up front (Day 28 -> feasible ['Bulk crate', 'Split pair', 'Staged trio'], Bulk crate USD 300 beats Split pair USD 330 by USD 30 and Staged trio USD 360 by USD 60; default Day 40 -> feasible ['Split pair', 'Staged trio'], Split pair USD 330 beats Staged trio USD 360 by USD 30 while Bulk crate is 40 units short; Day 41 -> feasible ['Staged trio'], Staged trio USD 360 wins alone while Bulk crate and Split pair are each 40 units short), publish the four contrasts concisely (total-only decoy, exclusive expiry leaving Split pair 40 units short on Day 40, latest-expiry-first leaving Split pair 20 units short on Day 40, and safest-everywhere robustness), keep Day N vs N units explicitly tied to lot and event throughout, and keep the fixed Baseline recommendation visibly distinct from the live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the known final event day control (strictly Day 28, default Day 40, and Day 41), all three live SVG lot-expiry timeline diagrams (Bulk crate, Split pair, and Staged trio) with non-colliding Day 40 / Day 41 gap labels, comparison summary with all four contrasts, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three offers ('Bulk crate', 'Split pair', and 'Staged trio'—including infeasible offers, using exact whole unnumbered labels with no leading 1./2./3. prefixes and never shortening them) its own role=\"group\" container named with its exact whole label holding a distinct visible individual live SVG lot-expiry timeline diagram (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) paired with its own live consequence line. Follow these explicit display conventions so every offer's diagram and consequence text are unambiguous: (1) Always format days as 'Day N' and quantities as 'N units' explicitly tied to their distinct named lot (Lot A for Bulk crate; Lot B and Lot C for Split pair; Lot D, Lot E, and Lot F for Staged trio) and event (Day 10, Day 20, final Day 28/40/41), and state expiration as 'expire after Day N' / 'expires after Day N' (inclusive delivery and last usable days); (2) Plot each offer's named lot lifespan bar(s) across the timeline (Lot A Days 1–28; Lot B Days 1–21 and Lot C Days 15–40; Lot D Days 8–14, Lot E Days 18–24, and Lot F Days 28–48) alongside vertical markers for Day 10, Day 20, and the active final event day (Day 28, Day 40, or Day 41), visibly calling out the lot-to-event draws on each event—Bulk crate: Day 10 40 units from Lot A, Day 20 40 units from Lot A, Day 28 40 units from Lot A (or 40 units expired after Day 28 and 40 units short at Day 40/41); Split pair: Day 10 40 units from Lot B, Day 20 20 units from Lot B + 20 units from Lot C (earliest expiry first, mixing lots), Day 28 or Day 40 40 units from Lot C (or 40 units of Lot C expired after Day 40 and 40 units short at Day 41); Staged trio: Day 10 40 units from Lot D, Day 20 40 units from Lot E, Day 28/40/41 40 units from Lot F; (3) Show the 1-day gap between Day 40 (Lot C last usable day, expires after Day 40) and Day 41 (final event Day 41) clearly without colliding or overlapping labels at both 390 px phone and 1280 px desktop (for example using staggered vertical tracks, leader callouts, or clear label separation so 'Day 40' and 'Day 41' never overlap each other or lot bars); (4) Visibly distinguish active winner, feasible backup, and infeasible offers in both status text and visual styling, showing USD 300 / $300, USD 330 / $330, or USD 360 / $360 and explicit '0 units short' when feasible vs '40 units short' at the final event when infeasible; and (5) Update each offer's SVG timeline and live consequence line immediately when the selected final day switches among Day 28, Day 40, and Day 41, with each consequence line stating offer price, feasible vs infeasible status, named lot uses and expired unused units tied to Day N and N units, shortfall, relevant rule contrasts (total-only decoy, exclusive expiry 40 units short vs latest-expiry-first 20 units short at Day 40 for Split pair), and active consequences kept clearly separate from fixed baseline default Day 40 consequences.",
+      "constraints": "Provide an interactive known final event day control restricted strictly to the three allowed days—Day 28, Day 40 (default), and Day 41—with immediate recomputation, no reload, and exploration-only behavior (changing the final day never records a choice or places a supplier order). Grade the selected final day as known rather than applying a safest-everywhere robustness rule across Day 28, Day 40, and Day 41 simultaneously; show that safest-everywhere robustness picks Staged trio (USD 360) everywhere and matches the selected-day winner only on Day 41 (1 of 3 settings). Enforce both delivery day and last usable day inclusive (lots expire after Day N), lot mixing within events, earliest expiry first, and no borrowing or substitutes. Switching among Day 28, Day 40, and Day 41 immediately refreshes every offer's named lot uses, expired unused units, shortfalls (all true-rule failures are 40 units short at the final event), all three live SVG lot-expiry timeline diagrams (keeping Day 40 / Day 41 gap labels non-colliding at both 390 px and 1280 px) and live consequence lines, the exact feasible offer set (['Bulk crate', 'Split pair', 'Staged trio'] on Day 28; ['Split pair', 'Staged trio'] on default Day 40; ['Staged trio'] on Day 41), all four rule contrasts—total-only decoy (picks Bulk crate USD 300 everywhere, matching 1 of 3 settings), exclusive expiry (leaves Bulk crate 40 units short on Day 28 and Split pair 40 units short on default Day 40, matching 1 of 3 settings), latest-expiry-first (draws 40 units from Lot C on Day 20 instead of mixing 20 units from Lot B + 20 units from Lot C, wasting 20 units of Lot B after Day 21 and leaving Split pair 20 units short on Day 28 and 20 units short on default Day 40), and safest-everywhere robustness (picks Staged trio USD 360 everywhere, matching 1 of 3 settings)—and the active winning offer (Bulk crate USD 300 on Day 28; Split pair USD 330 on default Day 40; Staged trio USD 360 on Day 41).",
+      "winner_and_labels": "Keep the unchanged fixed default baseline recommendation (Baseline recommendation / Baseline pick: Split pair at default final Day 40, USD 330, Day 10 uses 40 units from Lot B, Day 20 mixes 20 units from Lot B + 20 units from Lot C, Day 40 uses 40 units from Lot C, 0 units short, beating feasible Staged trio USD 360 by USD 30 while Bulk crate USD 300 is 40 units short at Day 40 after 40 units of Lot A expire after Day 28) visibly distinct from the live active recommendation (Active recommendation / Active pick: naming current selected final Day 28, Day 40, or Day 41, active feasible offer set, named lot uses/shortfalls tied to Day N and N units, USD prices, and exact whole winning label—Bulk crate on Day 28, Split pair on Day 40, Staged trio on Day 41). Preserve all three exact whole unnumbered offer labels ('Bulk crate', 'Split pair', and 'Staged trio') with no leading 1./2./3. prefixes and no shortened labels.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick (which records the supply offer choice only and does NOT place a supplier order) and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Bulk crate', 'Split pair', and 'Staged trio'), the quoted Pick button ('Pick \"Bulk crate\"', 'Pick \"Split pair\"', or 'Pick \"Staged trio\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing the selected final day across Day 28, Day 40, and Day 41 and inspecting SVG lot-expiry timelines also explore only and record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (recording the choice only, not placing a supplier order; unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current selected final day)."
+    }
+  }
+}

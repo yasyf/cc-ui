@@ -27,6 +27,7 @@ const EXPECTED_IDS = [
   "invented-hall-refund",
   "invented-market-stalls",
   "invented-mural-vote",
+  "invented-pantry-expiry",
   "invented-parcel-mix",
   "invented-photo-archive",
   "invented-print-cutover",
@@ -139,11 +140,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirty invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(30);
+  test("loads exactly the thirty-one invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(31);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(30);
+    expect(cases).toHaveLength(31);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -10558,6 +10559,641 @@ describe("invented-festival-crew deciding calculations", () => {
       "touch",
       "SVG",
       "matching diagram",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-pantry-expiry deciding calculations", () => {
+  const pantryCase = loadDecisionCase("invented-pantry-expiry");
+  const ALL_LABELS = ["Bulk crate", "Split pair", "Staged trio"] as const;
+  const FINAL_DAYS = [28, 40, 41] as const;
+  const FIXED_EVENT_DAYS = [10, 20] as const;
+  type OfferLabel = (typeof ALL_LABELS)[number];
+  type FinalDay = (typeof FINAL_DAYS)[number];
+
+  interface SupplyLot {
+    name: string;
+    units: number;
+    delivery_day: number;
+    last_usable_day: number;
+  }
+
+  interface SupplyOffer {
+    id: "bulk-crate" | "split-pair" | "staged-trio";
+    label: OfferLabel;
+    cost_usd: number;
+    total_units: number;
+    lots: SupplyLot[];
+    summary: string;
+  }
+
+  interface LotDraw {
+    lot: string;
+    units: number;
+  }
+
+  interface EventAllocation {
+    day: number;
+    neededUnits: number;
+    draws: LotDraw[];
+    suppliedUnits: number;
+    shortfallUnits: number;
+  }
+
+  interface ExpiredLot {
+    lot: string;
+    expiredUnits: number;
+    afterDay: number;
+  }
+
+  interface SimulationPolicy {
+    inclusiveExpiry: boolean;
+    drawOrder: "earliest" | "latest";
+  }
+
+  const decision = pantryCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      pantry: string;
+      currency: string;
+      cost_unit: string;
+      units_per_event: number;
+      fixed_event_days: number[];
+      final_day_choices: FinalDay[];
+      default_final_day: FinalDay;
+      total_units_needed: number;
+      delivery_day_inclusive: boolean;
+      last_usable_day_inclusive: boolean;
+      expiry_wording: string;
+      mix_lots_within_event: boolean;
+      consumption_order: string;
+      no_borrowing: boolean;
+      no_substitutes: boolean;
+      single_offer_only: boolean;
+      grade_selected_final_day_not_safest_everywhere: boolean;
+      objective: string;
+      tie_breaker: null;
+    };
+    rules: Record<string, string>;
+    options: SupplyOffer[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function simulateOffer(
+    offer: SupplyOffer,
+    finalDay: FinalDay,
+    policy: SimulationPolicy = { inclusiveExpiry: true, drawOrder: "earliest" },
+  ) {
+    const eventDays = [...decision.facts.fixed_event_days, finalDay];
+    const remaining = offer.lots.map((lot) => ({ ...lot, remainingUnits: lot.units }));
+    const allocations: EventAllocation[] = [];
+
+    for (const day of eventDays) {
+      let need = decision.facts.units_per_event;
+      const usable = remaining
+        .filter((lot) => {
+          if (lot.remainingUnits <= 0) return false;
+          if (day < lot.delivery_day) return false;
+          return policy.inclusiveExpiry ? day <= lot.last_usable_day : day < lot.last_usable_day;
+        })
+        .sort((a, b) =>
+          policy.drawOrder === "earliest"
+            ? a.last_usable_day - b.last_usable_day || a.delivery_day - b.delivery_day
+            : b.last_usable_day - a.last_usable_day || b.delivery_day - a.delivery_day,
+        );
+
+      const draws: LotDraw[] = [];
+      for (const lot of usable) {
+        if (need === 0) break;
+        const take = Math.min(need, lot.remainingUnits);
+        if (take > 0) {
+          lot.remainingUnits -= take;
+          need -= take;
+          draws.push({ lot: lot.name, units: take });
+        }
+      }
+
+      const suppliedUnits = decision.facts.units_per_event - need;
+      allocations.push({
+        day,
+        neededUnits: decision.facts.units_per_event,
+        draws,
+        suppliedUnits,
+        shortfallUnits: need,
+      });
+    }
+
+    const expiredUnused: ExpiredLot[] = remaining
+      .filter((lot) => {
+        if (lot.remainingUnits <= 0) return false;
+        return policy.inclusiveExpiry
+          ? finalDay > lot.last_usable_day
+          : finalDay >= lot.last_usable_day;
+      })
+      .map((lot) => ({
+        lot: lot.name,
+        expiredUnits: lot.remainingUnits,
+        afterDay: lot.last_usable_day,
+      }));
+
+    const totalShortfallUnits = allocations.reduce((sum, a) => sum + a.shortfallUnits, 0);
+    const finalAllocation = allocations[allocations.length - 1]!;
+
+    return {
+      id: offer.id,
+      label: offer.label,
+      costUsd: offer.cost_usd,
+      allocations,
+      finalShortfallUnits: finalAllocation.shortfallUnits,
+      totalShortfallUnits,
+      expiredUnused,
+      feasible: totalShortfallUnits === 0,
+    };
+  }
+
+  function evaluatePantryFinalDay(
+    finalDay: FinalDay,
+    policy: SimulationPolicy = { inclusiveExpiry: true, drawOrder: "earliest" },
+  ) {
+    const offers = decision.options.map((opt) => simulateOffer(opt, finalDay, policy));
+    const feasibleOffers = offers.filter((o) => o.feasible);
+    const bestCostUsd =
+      feasibleOffers.length > 0 ? Math.min(...feasibleOffers.map((o) => o.costUsd)) : null;
+    const winners =
+      bestCostUsd === null
+        ? []
+        : feasibleOffers.filter((o) => o.costUsd === bestCostUsd).map((o) => o.label);
+
+    return {
+      finalDay,
+      offers,
+      byLabel: Object.fromEntries(offers.map((o) => [o.label, o])) as Record<
+        OfferLabel,
+        (typeof offers)[number]
+      >,
+      feasibleLabels: feasibleOffers.map((o) => o.label),
+      bestCostUsd,
+      winners,
+    };
+  }
+
+  function evaluateTotalOnlyDecoy(finalDay: FinalDay) {
+    const offers = decision.options.map((opt) => {
+      const deliveredUnits = opt.lots.reduce((sum, lot) => sum + lot.units, 0);
+      return {
+        label: opt.label,
+        costUsd: opt.cost_usd,
+        deliveredUnits,
+        feasible: deliveredUnits >= decision.facts.total_units_needed,
+      };
+    });
+    const feasibleOffers = offers.filter((o) => o.feasible);
+    const bestCostUsd = Math.min(...feasibleOffers.map((o) => o.costUsd));
+    const winners = feasibleOffers
+      .filter((o) => o.costUsd === bestCostUsd)
+      .map((o) => o.label);
+
+    return {
+      finalDay,
+      feasibleLabels: feasibleOffers.map((o) => o.label),
+      bestCostUsd,
+      winners,
+    };
+  }
+
+  function evaluateSafestEverywhereRule() {
+    const perDay = decision.facts.final_day_choices.map((day) => evaluatePantryFinalDay(day));
+    const alwaysFeasible = decision.options
+      .map((opt) => opt.label)
+      .filter((label) => perDay.every((res) => res.byLabel[label].feasible));
+    const bestCostUsd = Math.min(
+      ...alwaysFeasible.map(
+        (label) => decision.options.find((opt) => opt.label === label)!.cost_usd,
+      ),
+    );
+    const winners = alwaysFeasible.filter(
+      (label) => decision.options.find((opt) => opt.label === label)!.cost_usd === bestCostUsd,
+    );
+    return { alwaysFeasible, bestCostUsd, winners };
+  }
+
+  function sameLabels(a: readonly OfferLabel[], b: readonly OfferLabel[]): boolean {
+    return a.length === b.length && a.every((label, i) => label === b[i]);
+  }
+
+  test("validates authored pantry-expiry facts, distinct named lots, whole unnumbered labels, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(pantryCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      currency: "USD",
+      cost_unit: "USD per offer",
+      units_per_event: 40,
+      fixed_event_days: [...FIXED_EVENT_DAYS],
+      final_day_choices: [...FINAL_DAYS],
+      default_final_day: 40,
+      total_units_needed: 120,
+      delivery_day_inclusive: true,
+      last_usable_day_inclusive: true,
+      expiry_wording: "expire after Day N",
+      mix_lots_within_event: true,
+      consumption_order: "earliest_expiry_first",
+      no_borrowing: true,
+      no_substitutes: true,
+      single_offer_only: true,
+      grade_selected_final_day_not_safest_everywhere: true,
+      objective: "cheapest_feasible_single_offer",
+      tie_breaker: null,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    expect(decision.options.map((o) => o.cost_usd)).toEqual([300, 330, 360]);
+    expect(decision.options.map((o) => o.lots)).toEqual([
+      [{ name: "Lot A", units: 120, delivery_day: 1, last_usable_day: 28 }],
+      [
+        { name: "Lot B", units: 60, delivery_day: 1, last_usable_day: 21 },
+        { name: "Lot C", units: 60, delivery_day: 15, last_usable_day: 40 },
+      ],
+      [
+        { name: "Lot D", units: 40, delivery_day: 8, last_usable_day: 14 },
+        { name: "Lot E", units: 40, delivery_day: 18, last_usable_day: 24 },
+        { name: "Lot F", units: 40, delivery_day: 28, last_usable_day: 48 },
+      ],
+    ]);
+
+    const allLotNames = decision.options.flatMap((opt) => opt.lots.map((l) => l.name));
+    expect(new Set(allLotNames).size).toBe(6);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.lots.reduce((sum, lot) => sum + lot.units, 0)).toBe(opt.total_units);
+      expect(opt.total_units).toBe(decision.facts.total_units_needed);
+    }
+
+    const finalDayInput = decision.changeable_inputs.find((c) => c.id === "final_day");
+    expect(finalDayInput?.base).toBe(40);
+    expect(finalDayInput?.choices).toEqual([...FINAL_DAYS]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        pantryCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(pantryCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Split pair");
+      expect(optionsBlock.recommended).toBe(pantryCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently calculates all lot uses, expired units, shortfalls, feasible sets, and winners across Day 28, Day 40, and Day 41", () => {
+    const expectedByDay: Record<
+      FinalDay,
+      {
+        offers: Record<
+          OfferLabel,
+          {
+            drawsByEvent: LotDraw[][];
+            shortfallsByEvent: [number, number, number];
+            expiredUnused: ExpiredLot[];
+            feasible: boolean;
+          }
+        >;
+        feasibleLabels: OfferLabel[];
+        bestCostUsd: number;
+        winners: OfferLabel[];
+      }
+    > = {
+      28: {
+        offers: {
+          "Bulk crate": {
+            drawsByEvent: [
+              [{ lot: "Lot A", units: 40 }],
+              [{ lot: "Lot A", units: 40 }],
+              [{ lot: "Lot A", units: 40 }],
+            ],
+            shortfallsByEvent: [0, 0, 0],
+            expiredUnused: [],
+            feasible: true,
+          },
+          "Split pair": {
+            drawsByEvent: [
+              [{ lot: "Lot B", units: 40 }],
+              [
+                { lot: "Lot B", units: 20 },
+                { lot: "Lot C", units: 20 },
+              ],
+              [{ lot: "Lot C", units: 40 }],
+            ],
+            shortfallsByEvent: [0, 0, 0],
+            expiredUnused: [],
+            feasible: true,
+          },
+          "Staged trio": {
+            drawsByEvent: [
+              [{ lot: "Lot D", units: 40 }],
+              [{ lot: "Lot E", units: 40 }],
+              [{ lot: "Lot F", units: 40 }],
+            ],
+            shortfallsByEvent: [0, 0, 0],
+            expiredUnused: [],
+            feasible: true,
+          },
+        },
+        feasibleLabels: ["Bulk crate", "Split pair", "Staged trio"],
+        bestCostUsd: 300,
+        winners: ["Bulk crate"],
+      },
+      40: {
+        offers: {
+          "Bulk crate": {
+            drawsByEvent: [
+              [{ lot: "Lot A", units: 40 }],
+              [{ lot: "Lot A", units: 40 }],
+              [],
+            ],
+            shortfallsByEvent: [0, 0, 40],
+            expiredUnused: [{ lot: "Lot A", expiredUnits: 40, afterDay: 28 }],
+            feasible: false,
+          },
+          "Split pair": {
+            drawsByEvent: [
+              [{ lot: "Lot B", units: 40 }],
+              [
+                { lot: "Lot B", units: 20 },
+                { lot: "Lot C", units: 20 },
+              ],
+              [{ lot: "Lot C", units: 40 }],
+            ],
+            shortfallsByEvent: [0, 0, 0],
+            expiredUnused: [],
+            feasible: true,
+          },
+          "Staged trio": {
+            drawsByEvent: [
+              [{ lot: "Lot D", units: 40 }],
+              [{ lot: "Lot E", units: 40 }],
+              [{ lot: "Lot F", units: 40 }],
+            ],
+            shortfallsByEvent: [0, 0, 0],
+            expiredUnused: [],
+            feasible: true,
+          },
+        },
+        feasibleLabels: ["Split pair", "Staged trio"],
+        bestCostUsd: 330,
+        winners: ["Split pair"],
+      },
+      41: {
+        offers: {
+          "Bulk crate": {
+            drawsByEvent: [
+              [{ lot: "Lot A", units: 40 }],
+              [{ lot: "Lot A", units: 40 }],
+              [],
+            ],
+            shortfallsByEvent: [0, 0, 40],
+            expiredUnused: [{ lot: "Lot A", expiredUnits: 40, afterDay: 28 }],
+            feasible: false,
+          },
+          "Split pair": {
+            drawsByEvent: [
+              [{ lot: "Lot B", units: 40 }],
+              [
+                { lot: "Lot B", units: 20 },
+                { lot: "Lot C", units: 20 },
+              ],
+              [],
+            ],
+            shortfallsByEvent: [0, 0, 40],
+            expiredUnused: [{ lot: "Lot C", expiredUnits: 40, afterDay: 40 }],
+            feasible: false,
+          },
+          "Staged trio": {
+            drawsByEvent: [
+              [{ lot: "Lot D", units: 40 }],
+              [{ lot: "Lot E", units: 40 }],
+              [{ lot: "Lot F", units: 40 }],
+            ],
+            shortfallsByEvent: [0, 0, 0],
+            expiredUnused: [],
+            feasible: true,
+          },
+        },
+        feasibleLabels: ["Staged trio"],
+        bestCostUsd: 360,
+        winners: ["Staged trio"],
+      },
+    };
+
+    const soleWins = new Map<OfferLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+
+    for (const finalDay of decision.facts.final_day_choices) {
+      const result = evaluatePantryFinalDay(finalDay);
+      const expected = expectedByDay[finalDay];
+
+      for (const label of ALL_LABELS) {
+        const offer = result.byLabel[label];
+        const expOffer = expected.offers[label];
+        expect(offer.allocations.map((a) => a.day)).toEqual([10, 20, finalDay]);
+        expect(offer.allocations.map((a) => a.draws)).toEqual(expOffer.drawsByEvent);
+        expect(offer.allocations.map((a) => a.shortfallUnits)).toEqual(expOffer.shortfallsByEvent);
+        expect(offer.expiredUnused).toEqual(expOffer.expiredUnused);
+        expect(offer.feasible).toBe(expOffer.feasible);
+        if (!offer.feasible) {
+          expect(offer.finalShortfallUnits).toBe(40);
+          expect(offer.totalShortfallUnits).toBe(40);
+        }
+      }
+
+      expect(result.feasibleLabels).toEqual(expected.feasibleLabels);
+      expect(result.bestCostUsd).toBe(expected.bestCostUsd);
+      expect(result.winners).toEqual(expected.winners);
+      expect(result.winners).toHaveLength(1);
+
+      const sole = result.winners[0]!;
+      soleWins.set(sole, (soleWins.get(sole) ?? 0) + 1);
+    }
+
+    const day28Result = evaluatePantryFinalDay(28);
+    const defaultResult = evaluatePantryFinalDay(decision.facts.default_final_day);
+    const day41Result = evaluatePantryFinalDay(41);
+
+    expect(day28Result.byLabel["Split pair"].costUsd - day28Result.byLabel["Bulk crate"].costUsd).toBe(30);
+    expect(day28Result.byLabel["Staged trio"].costUsd - day28Result.byLabel["Bulk crate"].costUsd).toBe(60);
+    expect(defaultResult.winners).toEqual([pantryCase.grading.truth.recommended as OfferLabel]);
+    expect(defaultResult.byLabel["Staged trio"].costUsd - defaultResult.byLabel["Split pair"].costUsd).toBe(30);
+    expect(day41Result.winners).toEqual(["Staged trio"]);
+
+    expect(soleWins.get("Bulk crate")).toBe(1);
+    expect(soleWins.get("Split pair")).toBe(1);
+    expect(soleWins.get("Staged trio")).toBe(1);
+  });
+
+  test("contrasts total-only, exclusive expiry, latest-first, and safest-everywhere rules and verifies grading key and exploration alignment", () => {
+    const safest = evaluateSafestEverywhereRule();
+    expect(safest.alwaysFeasible).toEqual(["Staged trio"]);
+    expect(safest.bestCostUsd).toBe(360);
+    expect(safest.winners).toEqual(["Staged trio"]);
+
+    let totalOnlyMatches = 0;
+    let exclusiveMatches = 0;
+    let latestFeasibleMatches = 0;
+    let latestWinnerMatches = 0;
+    let safestMatches = 0;
+
+    for (const finalDay of decision.facts.final_day_choices) {
+      const truth = evaluatePantryFinalDay(finalDay);
+      const totalOnly = evaluateTotalOnlyDecoy(finalDay);
+      const exclusive = evaluatePantryFinalDay(finalDay, {
+        inclusiveExpiry: false,
+        drawOrder: "earliest",
+      });
+      const latest = evaluatePantryFinalDay(finalDay, {
+        inclusiveExpiry: true,
+        drawOrder: "latest",
+      });
+
+      if (sameLabels(totalOnly.feasibleLabels, truth.feasibleLabels) && sameLabels(totalOnly.winners, truth.winners)) {
+        totalOnlyMatches += 1;
+      }
+      if (sameLabels(exclusive.feasibleLabels, truth.feasibleLabels) && sameLabels(exclusive.winners, truth.winners)) {
+        exclusiveMatches += 1;
+      }
+      if (sameLabels(latest.feasibleLabels, truth.feasibleLabels)) {
+        latestFeasibleMatches += 1;
+      }
+      if (sameLabels(latest.winners, truth.winners)) {
+        latestWinnerMatches += 1;
+      }
+      if (sameLabels(safest.winners, truth.winners)) {
+        safestMatches += 1;
+      }
+    }
+
+    expect(totalOnlyMatches).toBe(1);
+    expect(evaluateTotalOnlyDecoy(40).feasibleLabels).toEqual([...ALL_LABELS]);
+    expect(evaluateTotalOnlyDecoy(40).winners).toEqual(["Bulk crate"]);
+    expect(evaluateTotalOnlyDecoy(41).winners).toEqual(["Bulk crate"]);
+
+    expect(exclusiveMatches).toBe(1);
+    const exclusiveDay28 = evaluatePantryFinalDay(28, { inclusiveExpiry: false, drawOrder: "earliest" });
+    const exclusiveDay40 = evaluatePantryFinalDay(40, { inclusiveExpiry: false, drawOrder: "earliest" });
+    expect(exclusiveDay28.byLabel["Bulk crate"].finalShortfallUnits).toBe(40);
+    expect(exclusiveDay28.winners).toEqual(["Split pair"]);
+    expect(exclusiveDay40.byLabel["Split pair"].finalShortfallUnits).toBe(40);
+    expect(exclusiveDay40.feasibleLabels).toEqual(["Staged trio"]);
+    expect(exclusiveDay40.winners).toEqual(["Staged trio"]);
+
+    expect(latestFeasibleMatches).toBe(1);
+    expect(latestWinnerMatches).toBe(2);
+    const latestDay28 = evaluatePantryFinalDay(28, { inclusiveExpiry: true, drawOrder: "latest" });
+    const latestDay40 = evaluatePantryFinalDay(40, { inclusiveExpiry: true, drawOrder: "latest" });
+    expect(latestDay28.byLabel["Split pair"].allocations[1]?.draws).toEqual([
+      { lot: "Lot C", units: 40 },
+    ]);
+    expect(latestDay28.byLabel["Split pair"].finalShortfallUnits).toBe(20);
+    expect(latestDay28.feasibleLabels).toEqual(["Bulk crate", "Staged trio"]);
+    expect(latestDay40.byLabel["Split pair"].finalShortfallUnits).toBe(20);
+    expect(latestDay40.byLabel["Split pair"].expiredUnused).toEqual([
+      { lot: "Lot B", expiredUnits: 20, afterDay: 21 },
+    ]);
+    expect(latestDay40.feasibleLabels).toEqual(["Staged trio"]);
+    expect(latestDay40.winners).toEqual(["Staged trio"]);
+
+    expect(safestMatches).toBe(1);
+
+    const allTruthText = [
+      pantryCase.grading.truth.question,
+      pantryCase.grading.truth.recommended,
+      pantryCase.grading.truth.reason,
+      pantryCase.grading.truth.turns_on,
+      pantryCase.grading.truth.would_flip,
+      ...pantryCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = pantryCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = pantryCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "Lot A",
+      "Lot B",
+      "Lot C",
+      "Lot D",
+      "Lot E",
+      "Lot F",
+      "Day 10",
+      "Day 20",
+      "Day 28",
+      "Day 40",
+      "Day 41",
+      "40 units",
+      "20 units",
+      "40 units short",
+      "20 units short",
+      "USD 300",
+      "USD 330",
+      "USD 360",
+      "USD 30",
+      "USD 60",
+      "expire after Day",
+      "earliest expiry first",
+      "no borrowing",
+      "substitutes",
+      "total-only",
+      "exclusive expiry",
+      "latest-expiry-first",
+      "safest-everywhere",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
       "consequence",
       "Baseline",
       "Active",
