@@ -319,12 +319,23 @@ describe("gallery browser verification and eleven-option digit regression", () =
 
         await page.keyboard.press("Escape");
         const afterEscape = await readComparedState();
+        expect(afterEscape.searchFocused).toBe(true);
         expect(afterEscape.searchValue).toBe("");
         expect(afterEscape.alternativeIds).toEqual(allAlternativeIds);
         expect(afterEscape.optionIds).toEqual(allOptionIds);
         expect(afterEscape.pinnedId).toBe("dual-write-cutover");
         expect(afterEscape.answerEvents).toBe(0);
         expect(afterEscape.storageCount).toBe(0);
+
+        await page.keyboard.press("Escape");
+        const afterSecondEscape = await readComparedState();
+        expect(afterSecondEscape.searchFocused).toBe(false);
+        expect(afterSecondEscape.searchValue).toBe("");
+        expect(afterSecondEscape.alternativeIds).toEqual(allAlternativeIds);
+        expect(afterSecondEscape.optionIds).toEqual(allOptionIds);
+        expect(afterSecondEscape.pinnedId).toBe("dual-write-cutover");
+        expect(afterSecondEscape.answerEvents).toBe(0);
+        expect(afterSecondEscape.storageCount).toBe(0);
         expect(errors).toEqual([]);
       } finally {
         await context.close();
