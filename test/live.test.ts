@@ -956,212 +956,332 @@ describe("live updates, events, and sandboxed custom block", () => {
     "cardRenderer hands decision and card blocks to host with zero built-in card markup, restores default when unset, and keeps fromCustom on custom frame answers",
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-      const page = await context.newPage();
-      await page.goto(server.url, { waitUntil: "load" });
-      await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+      const waitHandle: { task: Promise<void> | null } = { task: null };
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
 
-      const doc: PageDoc = {
-        title: "Card Renderer Hook Test",
-        blocks: [
-          { kind: "cards", title: "Open cards", scope: "lane:shopdb-v2" },
-          { kind: "change", change: "shop#9801" },
-          {
-            kind: "options",
-            title: "How should Verus run on pull requests?",
-            card: "dec-401",
-            recommended: "Gate core modules",
-            options: [
-              { label: "Gate core modules", detail: "Block merge on proof failure." },
-              { label: "Advisory only", detail: "Warn without blocking." },
-            ],
-          },
-          {
-            kind: "custom",
-            id: "custom-ans",
-            height: 100,
-            html: '<button id="c-ans">Answer</button><button id="c-batch">Batch</button>',
-            code: `
-              document.getElementById("c-ans").addEventListener("click", () => {
-                kit.answer("dec-401", "Adopt Verus");
-              });
-              document.getElementById("c-batch").addEventListener("click", () => {
-                kit.answers([{ card: "dec-401", label: "Adopt Verus" }]);
-              });
-            `,
-          },
-        ],
-      };
+        const doc: PageDoc = {
+          title: "Card Renderer Hook Test",
+          blocks: [
+            { kind: "cards", title: "Open cards", scope: "lane:shopdb-v2" },
+            { kind: "change", change: "shop#9801" },
+            {
+              kind: "options",
+              title: "How should Verus run on pull requests?",
+              card: "dec-401",
+              recommended: "Gate core modules",
+              options: [
+                { label: "Gate core modules", detail: "Block merge on proof failure." },
+                { label: "Advisory only", detail: "Warn without blocking." },
+              ],
+            },
+            {
+              kind: "custom",
+              id: "custom-ans",
+              height: 100,
+              html: '<button id="c-ans">Answer</button><button id="c-batch">Batch</button>',
+              code: `
+                window.__clicks = { ans: 0, batch: 0 };
+                document.getElementById("c-ans").addEventListener("click", () => {
+                  window.__clicks.ans += 1;
+                  kit.answer("dec-401", "Adopt Verus");
+                });
+                document.getElementById("c-batch").addEventListener("click", () => {
+                  window.__clicks.batch += 1;
+                  kit.answers([{ card: "dec-401", label: "Adopt Verus" }]);
+                });
+              `,
+            },
+          ],
+        };
 
-      const defaultState = await page.evaluate(
-        ({ doc, rows }) => {
-          const style = document.createElement("style");
-          style.textContent = ".host-card{border-left:4px solid rgb(18, 90, 64);padding:12px}";
-          document.head.appendChild(style);
+        const defaultState = await page.evaluate(
+          ({ doc, rows }) => {
+            const style = document.createElement("style");
+            style.textContent = ".host-card{border-left:4px solid rgb(18, 90, 64);padding:12px}";
+            document.head.appendChild(style);
+
+            const el = document.querySelector("cc-page") as HTMLElement & {
+              doc: unknown;
+              rows: unknown;
+            };
+            const answerMsgs = { answer: 0, answers: 0, answerSourceMatch: 0, answersSourceMatch: 0 };
+            (window as unknown as { answerMsgs: typeof answerMsgs }).answerMsgs = answerMsgs;
+            window.addEventListener("message", (e) => {
+              if (!e.data || typeof e.data !== "object") return;
+              const t = (e.data as { type?: unknown }).type;
+              if (t !== "cc-ui:answer" && t !== "cc-ui:answers") return;
+              const iframe = el.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
+              const fromFrame = Boolean(iframe && e.source === iframe.contentWindow);
+              if (t === "cc-ui:answer") {
+                answerMsgs.answer += 1;
+                if (fromFrame) answerMsgs.answerSourceMatch += 1;
+              } else {
+                answerMsgs.answers += 1;
+                if (fromFrame) answerMsgs.answersSourceMatch += 1;
+              }
+            });
+            el.rows = rows;
+            el.doc = doc;
+            const root = el.shadowRoot!;
+            return {
+              focusCards: root.querySelectorAll(".cc-focus-card").length,
+              choiceButtons: root.querySelectorAll("[data-cc-answer]").length,
+              slots: root.querySelectorAll("slot.cc-card-slot").length,
+              hostEls: el.querySelectorAll(".cc-card-host").length,
+            };
+          },
+          { doc, rows: SHARED_ROWS },
+        );
+
+        expect(defaultState.focusCards).toBe(4);
+        expect(defaultState.choiceButtons).toBeGreaterThan(0);
+        expect(defaultState.slots).toBe(0);
+        expect(defaultState.hostEls).toBe(0);
+
+        const hostedState = await page.evaluate(() => {
+          const w = window as unknown as {
+            calls: Array<{ kind: string; id: string; card?: string; blockKind: string; answered?: string }>;
+            answers: unknown[];
+            batchAnswers: unknown[];
+            firstNode?: Element | null;
+          };
+          w.calls = [];
+          w.answers = [];
+          w.batchAnswers = [];
 
           const el = document.querySelector("cc-page") as HTMLElement & {
-            doc: unknown;
-            rows: unknown;
+            cardRenderer: ((card: { kind: string; id: string; card?: string; title: string; blockKind: string; answered?: { label: string } }, host: HTMLElement) => void) | null;
+            updateRows: (scope: string, patch: unknown) => void;
           };
-          el.rows = rows;
-          el.doc = doc;
+          el.addEventListener("cc-answer", (e) => w.answers.push((e as CustomEvent).detail));
+          el.addEventListener("cc-answers", (e) => w.batchAnswers.push((e as CustomEvent).detail));
+
+          el.cardRenderer = (card, host) => {
+            w.calls.push({
+              kind: card.kind,
+              id: card.id,
+              card: card.card,
+              blockKind: card.blockKind,
+              answered: card.answered?.label,
+            });
+            const article = document.createElement("article");
+            article.className = "host-card";
+            article.dataset.hostCard = card.card ?? card.id;
+            article.dataset.hostBlock = card.blockKind;
+            article.textContent = card.answered ? `${card.title} (${card.answered.label})` : card.title;
+            host.appendChild(article);
+          };
+
           const root = el.shadowRoot!;
+          const hostCards = Array.from(el.querySelectorAll<HTMLElement>(".host-card"));
+          w.firstNode = hostCards[0] ?? null;
+
+          el.updateRows("ask:ask-1072", {
+            tasks: [{ id: "t-noop", title: "Unrelated task", role: "Builder", state: "working" }],
+          });
+          const callsAfterUnrelated = w.calls.length;
+          const preservedNode = el.querySelector(".host-card") === w.firstNode;
+
+          const firstRect = hostCards[0]!.getBoundingClientRect();
+          const borderColor = getComputedStyle(hostCards[0]!).borderLeftColor;
+          const cardsSection = root.querySelector<HTMLElement>('[data-cc-block="cards"]')!;
+          const cardsStyle = getComputedStyle(cardsSection);
+
           return {
             focusCards: root.querySelectorAll(".cc-focus-card").length,
-            choiceButtons: root.querySelectorAll("[data-cc-answer]").length,
+            choices: root.querySelectorAll(".cc-choices, .cc-pr-picks, .cc-ask-form, [data-cc-answer]").length,
             slots: root.querySelectorAll("slot.cc-card-slot").length,
-            hostEls: el.querySelectorAll(".cc-card-host").length,
+            hostCount: hostCards.length,
+            calls: [...w.calls],
+            callsAfterUnrelated,
+            preservedNode,
+            visible: firstRect.width > 0 && firstRect.height > 0,
+            borderColor,
+            cardsBare:
+              cardsSection.classList.contains("cc-hosted-card") &&
+              cardsStyle.paddingTop === "0px" &&
+              cardsStyle.borderTopStyle === "none" &&
+              cardsStyle.boxShadow === "none",
           };
-        },
-        { doc, rows: SHARED_ROWS },
-      );
+        });
 
-      expect(defaultState.focusCards).toBe(4);
-      expect(defaultState.choiceButtons).toBeGreaterThan(0);
-      expect(defaultState.slots).toBe(0);
-      expect(defaultState.hostEls).toBe(0);
+        expect(hostedState.focusCards).toBe(0);
+        expect(hostedState.choices).toBe(0);
+        expect(hostedState.slots).toBe(6);
+        expect(hostedState.hostCount).toBe(6);
+        expect(hostedState.callsAfterUnrelated).toBe(6);
+        expect(hostedState.preservedNode).toBe(true);
+        expect(hostedState.visible).toBe(true);
+        expect(hostedState.borderColor).toBe("rgb(18, 90, 64)");
+        expect(hostedState.cardsBare).toBe(true);
+        expect(hostedState.calls.map((c) => `${c.blockKind}:${c.kind}:${c.id}`)).toEqual([
+          "cards:decision:dec-401",
+          "cards:pr:pr-9801",
+          "cards:pr:pr-9804",
+          "cards:pr:pr-9809",
+          "change:pr:pr-9801",
+          "options:decision:dec-401",
+        ]);
 
-      const hostedState = await page.evaluate(() => {
-        const w = window as unknown as {
-          calls: Array<{ kind: string; id: string; card?: string; blockKind: string; answered?: string }>;
-          answers: unknown[];
-          batchAnswers: unknown[];
-          firstNode?: Element | null;
-        };
-        w.calls = [];
-        w.answers = [];
-        w.batchAnswers = [];
-
-        const el = document.querySelector("cc-page") as HTMLElement & {
-          cardRenderer: ((card: { kind: string; id: string; card?: string; title: string; blockKind: string; answered?: { label: string } }, host: HTMLElement) => void) | null;
-          updateRows: (scope: string, patch: unknown) => void;
-        };
-        el.addEventListener("cc-answer", (e) => w.answers.push((e as CustomEvent).detail));
-        el.addEventListener("cc-answers", (e) => w.batchAnswers.push((e as CustomEvent).detail));
-
-        el.cardRenderer = (card, host) => {
-          w.calls.push({
-            kind: card.kind,
-            id: card.id,
-            card: card.card,
-            blockKind: card.blockKind,
-            answered: card.answered?.label,
+        const afterStepAndUpdate = await page.evaluate((dec401) => {
+          const w = window as unknown as {
+            calls: Array<{ kind: string; id: string; card?: string; blockKind: string; answered?: string }>;
+          };
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            updateRows: (scope: string, patch: unknown) => void;
+          };
+          el.updateRows("lane:shopdb-v2", {
+            decisions: [{ ...dec401, answered: { label: "Adopt Verus" } }],
           });
-          const article = document.createElement("article");
-          article.className = "host-card";
-          article.dataset.hostCard = card.card ?? card.id;
-          article.dataset.hostBlock = card.blockKind;
-          article.textContent = card.answered ? `${card.title} (${card.answered.label})` : card.title;
-          host.appendChild(article);
-        };
+          const optHost = el.querySelector<HTMLElement>('.host-card[data-host-block="options"]')!;
+          const optHostChildren = optHost.parentElement!.children.length;
+          return {
+            optText: optHost.textContent,
+            optHostChildren,
+            lastCalls: w.calls.slice(-3),
+          };
+        }, SHARED_ROWS["lane:shopdb-v2"]!.decisions![0]!);
 
-        const root = el.shadowRoot!;
-        const hostCards = Array.from(el.querySelectorAll<HTMLElement>(".host-card"));
-        w.firstNode = hostCards[0] ?? null;
+        expect(afterStepAndUpdate.optText).toContain("Adopt Verus");
+        expect(afterStepAndUpdate.optHostChildren).toBe(1);
 
-        el.updateRows("ask:ask-1072", {
-          tasks: [{ id: "t-noop", title: "Unrelated task", role: "Builder", state: "working" }],
+        await page.waitForFunction(() => {
+          const frame = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
+          return frame?.dataset.kitState === "ready";
         });
-        const callsAfterUnrelated = w.calls.length;
-        const preservedNode = el.querySelector(".host-card") === w.firstNode;
+        await page.evaluate(
+          () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        );
+        const frame = page.frames().find((f) => f !== page.mainFrame())!;
 
-        const firstRect = hostCards[0]!.getBoundingClientRect();
-        const borderColor = getComputedStyle(hostCards[0]!).borderLeftColor;
-        const cardsSection = root.querySelector<HTMLElement>('[data-cc-block="cards"]')!;
-        const cardsStyle = getComputedStyle(cardsSection);
-
-        return {
-          focusCards: root.querySelectorAll(".cc-focus-card").length,
-          choices: root.querySelectorAll(".cc-choices, .cc-pr-picks, .cc-ask-form, [data-cc-answer]").length,
-          slots: root.querySelectorAll("slot.cc-card-slot").length,
-          hostCount: hostCards.length,
-          calls: [...w.calls],
-          callsAfterUnrelated,
-          preservedNode,
-          visible: firstRect.width > 0 && firstRect.height > 0,
-          borderColor,
-          cardsBare:
-            cardsSection.classList.contains("cc-hosted-card") &&
-            cardsStyle.paddingTop === "0px" &&
-            cardsStyle.borderTopStyle === "none" &&
-            cardsStyle.boxShadow === "none",
+        type CustomButtonState = { present: boolean; visible: boolean; disabled: boolean };
+        type CustomAnswerMsgs = {
+          answer: number;
+          answers: number;
+          answerSourceMatch: number;
+          answersSourceMatch: number;
         };
-      });
-
-      expect(hostedState.focusCards).toBe(0);
-      expect(hostedState.choices).toBe(0);
-      expect(hostedState.slots).toBe(6);
-      expect(hostedState.hostCount).toBe(6);
-      expect(hostedState.callsAfterUnrelated).toBe(6);
-      expect(hostedState.preservedNode).toBe(true);
-      expect(hostedState.visible).toBe(true);
-      expect(hostedState.borderColor).toBe("rgb(18, 90, 64)");
-      expect(hostedState.cardsBare).toBe(true);
-      expect(hostedState.calls.map((c) => `${c.blockKind}:${c.kind}:${c.id}`)).toEqual([
-        "cards:decision:dec-401",
-        "cards:pr:pr-9801",
-        "cards:pr:pr-9804",
-        "cards:pr:pr-9809",
-        "change:pr:pr-9801",
-        "options:decision:dec-401",
-      ]);
-
-      const afterStepAndUpdate = await page.evaluate((dec401) => {
-        const w = window as unknown as {
-          calls: Array<{ kind: string; id: string; card?: string; blockKind: string; answered?: string }>;
+        type CustomAnswerParentDiag = {
+          answers: number;
+          batchAnswers: number;
+          hostKitState: string;
+          answerMsgs: CustomAnswerMsgs | null;
         };
-        const el = document.querySelector("cc-page") as HTMLElement & {
-          updateRows: (scope: string, patch: unknown) => void;
+        type CustomAnswerFrameDiag = {
+          buttons: { cAns: CustomButtonState; cBatch: CustomButtonState };
+          clicks: { ans: number; batch: number } | null;
         };
-        el.updateRows("lane:shopdb-v2", {
-          decisions: [{ ...dec401, answered: { label: "Adopt Verus" } }],
+        type CustomAnswerSnapshot = {
+          frameDetached: boolean;
+          parent: CustomAnswerParentDiag | null;
+          frame: CustomAnswerFrameDiag | null;
+        };
+
+        const collectCustomAnswerSnapshot = async (
+          isCancelled: () => boolean,
+        ): Promise<CustomAnswerSnapshot | null> => {
+          if (isCancelled()) return null;
+          const frameDetached = frame.isDetached();
+          const parent = await page
+            .evaluate((): CustomAnswerParentDiag => {
+              const w = window as unknown as {
+                answers?: unknown[];
+                batchAnswers?: unknown[];
+                answerMsgs?: CustomAnswerMsgs;
+              };
+              const iframe = document
+                .querySelector("cc-page")
+                ?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
+              return {
+                answers: Array.isArray(w.answers) ? w.answers.length : -1,
+                batchAnswers: Array.isArray(w.batchAnswers) ? w.batchAnswers.length : -1,
+                hostKitState: iframe?.dataset.kitState ?? "missing",
+                answerMsgs: w.answerMsgs ? { ...w.answerMsgs } : null,
+              };
+            })
+            .catch(() => null);
+          if (isCancelled()) return null;
+          const frameDiag = frameDetached
+            ? null
+            : await frame
+                .evaluate((): CustomAnswerFrameDiag => {
+                  const fw = window as unknown as { __clicks?: { ans: number; batch: number } };
+                  const readBtn = (id: string): CustomButtonState => {
+                    const btn = document.getElementById(id) as HTMLButtonElement | null;
+                    if (!btn) return { present: false, visible: false, disabled: false };
+                    const r = btn.getBoundingClientRect();
+                    return { present: true, visible: r.width > 0 && r.height > 0, disabled: btn.disabled };
+                  };
+                  return {
+                    buttons: { cAns: readBtn("c-ans"), cBatch: readBtn("c-batch") },
+                    clicks: fw.__clicks ? { ...fw.__clicks } : null,
+                  };
+                })
+                .catch(() => null);
+          if (isCancelled()) return null;
+          return { frameDetached, parent, frame: frameDiag };
+        };
+
+        await frame.locator("#c-ans").click();
+        await frame.locator("#c-batch").click();
+        const snapshotState = { done: false };
+        const snapshotTimer = setTimeout(() => {
+          if (snapshotState.done) return;
+          waitHandle.task = collectCustomAnswerSnapshot(() => snapshotState.done)
+            .then((snapshot) => {
+              if (snapshotState.done || !snapshot) return;
+              const missing = !snapshot.parent
+                ? ["unknown"]
+                : [
+                    ...(snapshot.parent.answers < 1 ? ["answers"] : []),
+                    ...(snapshot.parent.batchAnswers < 1 ? ["batchAnswers"] : []),
+                  ];
+              console.error(
+                `[live-5s-snapshot] custom frame answer wait still pending at 5s; missing=${missing.join(",") || "none"} ` +
+                  `frameDetached=${snapshot.frameDetached} parent=${JSON.stringify(snapshot.parent)} frame=${JSON.stringify(snapshot.frame)}`,
+              );
+            })
+            .catch(() => {});
+        }, 5_000);
+        try {
+          await page.waitForFunction(() => {
+            const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
+            return w.answers.length >= 1 && w.batchAnswers.length >= 1;
+          });
+        } finally {
+          snapshotState.done = true;
+          clearTimeout(snapshotTimer);
+        }
+
+        const customAndCleared = await page.evaluate(() => {
+          const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
+          const el = document.querySelector("cc-page") as HTMLElement & { cardRenderer: unknown };
+          el.cardRenderer = null;
+          const root = el.shadowRoot!;
+          return {
+            answers: w.answers,
+            batchAnswers: w.batchAnswers,
+            focusCardsAfterClear: root.querySelectorAll(".cc-focus-card").length,
+            hostElsAfterClear: el.querySelectorAll(".cc-card-host").length,
+          };
         });
-        const optHost = el.querySelector<HTMLElement>('.host-card[data-host-block="options"]')!;
-        const optHostChildren = optHost.parentElement!.children.length;
-        return {
-          optText: optHost.textContent,
-          optHostChildren,
-          lastCalls: w.calls.slice(-3),
-        };
-      }, SHARED_ROWS["lane:shopdb-v2"]!.decisions![0]!);
 
-      expect(afterStepAndUpdate.optText).toContain("Adopt Verus");
-      expect(afterStepAndUpdate.optHostChildren).toBe(1);
-
-      await page.waitForFunction(() => {
-        const frame = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
-        return frame?.dataset.kitState === "ready";
-      });
-      await page.evaluate(
-        () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
-      );
-      const frame = page.frames().find((f) => f !== page.mainFrame())!;
-      await frame.locator("#c-ans").click();
-      await frame.locator("#c-batch").click();
-      await page.waitForFunction(() => {
-        const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
-        return w.answers.length >= 1 && w.batchAnswers.length >= 1;
-      });
-
-      const customAndCleared = await page.evaluate(() => {
-        const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
-        const el = document.querySelector("cc-page") as HTMLElement & { cardRenderer: unknown };
-        el.cardRenderer = null;
-        const root = el.shadowRoot!;
-        return {
-          answers: w.answers,
-          batchAnswers: w.batchAnswers,
-          focusCardsAfterClear: root.querySelectorAll(".cc-focus-card").length,
-          hostElsAfterClear: el.querySelectorAll(".cc-card-host").length,
-        };
-      });
-
-      expect(customAndCleared.answers).toEqual([{ card: "dec-401", label: "Adopt Verus", fromCustom: true }]);
-      expect(customAndCleared.batchAnswers).toEqual([
-        { picks: [{ card: "dec-401", label: "Adopt Verus" }], fromCustom: true },
-      ]);
-      expect(customAndCleared.focusCardsAfterClear).toBe(4);
-      expect(customAndCleared.hostElsAfterClear).toBe(0);
-      await context.close();
+        expect(customAndCleared.answers).toEqual([{ card: "dec-401", label: "Adopt Verus", fromCustom: true }]);
+        expect(customAndCleared.batchAnswers).toEqual([
+          { picks: [{ card: "dec-401", label: "Adopt Verus" }], fromCustom: true },
+        ]);
+        expect(customAndCleared.focusCardsAfterClear).toBe(4);
+        expect(customAndCleared.hostElsAfterClear).toBe(0);
+      } finally {
+        try {
+          await context.close();
+        } finally {
+          if (waitHandle.task) await waitHandle.task;
+        }
+      }
     },
     20_000,
   );
