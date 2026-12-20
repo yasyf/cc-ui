@@ -183,73 +183,6 @@ interface MarketSvgGeometry {
   rainLines: MarketMarkerLine[];
 }
 
-interface RenderedColor {
-  r: number | null;
-  g: number | null;
-  b: number | null;
-  a: number;
-  raw: string;
-}
-
-interface RenderedBorder {
-  width: number;
-  style: string;
-  color: RenderedColor;
-}
-
-interface RenderedBorders {
-  top: RenderedBorder | null;
-  right: RenderedBorder | null;
-  bottom: RenderedBorder | null;
-  left: RenderedBorder | null;
-}
-
-interface RenderedTextRunStyle {
-  textColor: RenderedColor;
-  bgColor: RenderedColor;
-  bgImage: string;
-  fontWeight: number;
-  fontStyle: string;
-  fontSize: number;
-  textDecoration: string;
-  textTransform: string;
-  textShadow: string;
-  letterSpacing: number;
-  opacity: number;
-  outline: RenderedBorder | null;
-  boxShadow: string;
-  borders: RenderedBorders | null;
-}
-
-interface RenderedCellPresentation {
-  colIndex: number;
-  bgColor: RenderedColor;
-  bgImage: string;
-  opacity: number;
-  filter: string;
-  outline: RenderedBorder | null;
-  boxShadow: string;
-  borders: RenderedBorders;
-  pseudoBefore: string | null;
-  pseudoAfter: string | null;
-  textRuns: RenderedTextRunStyle[];
-  indicators: string[];
-}
-
-interface RenderedTableRowPresentation {
-  tbodyIndex: number;
-  isWinner: boolean;
-  opacity: number;
-  filter: string;
-  outline: RenderedBorder | null;
-  boxShadow: string;
-  borderLeft: RenderedBorder | null;
-  borderRight: RenderedBorder | null;
-  pseudoBefore: string | null;
-  pseudoAfter: string | null;
-  cells: RenderedCellPresentation[];
-}
-
 const COMPARISON_REGION_NAME = /stall\s+c\s+rainy-day\s+profit\s+x\s+and\s+missed-profit\s+comparison/i;
 const RAIN_PROFIT_INPUT_NAME = /stall\s+c\s+rainy-day\s+net\s+profit\s*\(x\s+dollars\)/i;
 const NUMBER_PREFIX_PATTERN = /^\s*\d+[\s.):-]/;
@@ -690,512 +623,55 @@ function winnerLineMatches(
   return sameStringSet(foundOptions, expectedWinners) && !hasTieWord && worstOk;
 }
 
-function renderedColorsDiffer(a: RenderedColor, b: RenderedColor): boolean {
-  if (
-    a.r !== null &&
-    a.g !== null &&
-    a.b !== null &&
-    b.r !== null &&
-    b.g !== null &&
-    b.b !== null
-  ) {
-    return Math.max(Math.abs(a.r - b.r), Math.abs(a.g - b.g), Math.abs(a.b - b.b)) >= 4;
-  }
-  return a.raw !== b.raw;
-}
-
-function renderedBordersDiffer(a: RenderedBorder | null, b: RenderedBorder | null): boolean {
-  if (a === null || b === null) return a !== b;
-  return (
-    a.style !== b.style ||
-    Math.abs(a.width - b.width) >= 0.5 ||
-    renderedColorsDiffer(a.color, b.color)
-  );
-}
-
-function renderedBordersBoxDiffer(a: RenderedBorders | null, b: RenderedBorders | null): boolean {
-  if (a === null || b === null) return a !== b;
-  return (
-    renderedBordersDiffer(a.top, b.top) ||
-    renderedBordersDiffer(a.right, b.right) ||
-    renderedBordersDiffer(a.bottom, b.bottom) ||
-    renderedBordersDiffer(a.left, b.left)
-  );
-}
-
-function isTextRunVisiblyDistinct(w: RenderedTextRunStyle, o: RenderedTextRunStyle): boolean {
-  return (
-    renderedColorsDiffer(w.textColor, o.textColor) ||
-    renderedColorsDiffer(w.bgColor, o.bgColor) ||
-    w.bgImage !== o.bgImage ||
-    Math.abs(w.fontWeight - o.fontWeight) >= 100 ||
-    w.fontStyle !== o.fontStyle ||
-    Math.abs(w.fontSize - o.fontSize) >= 0.75 ||
-    w.textDecoration !== o.textDecoration ||
-    w.textTransform !== o.textTransform ||
-    w.textShadow !== o.textShadow ||
-    Math.abs(w.letterSpacing - o.letterSpacing) >= 0.5 ||
-    Math.abs(w.opacity - o.opacity) >= 0.05 ||
-    renderedBordersDiffer(w.outline, o.outline) ||
-    w.boxShadow !== o.boxShadow ||
-    renderedBordersBoxDiffer(w.borders, o.borders)
-  );
-}
-
-function isCellVisiblyDistinct(w: RenderedCellPresentation, o: RenderedCellPresentation): boolean {
-  if (
-    renderedColorsDiffer(w.bgColor, o.bgColor) ||
-    w.bgImage !== o.bgImage ||
-    Math.abs(w.opacity - o.opacity) >= 0.05 ||
-    w.filter !== o.filter ||
-    renderedBordersDiffer(w.outline, o.outline) ||
-    w.boxShadow !== o.boxShadow ||
-    renderedBordersDiffer(w.borders.left, o.borders.left) ||
-    renderedBordersDiffer(w.borders.right, o.borders.right) ||
-    w.pseudoBefore !== o.pseudoBefore ||
-    w.pseudoAfter !== o.pseudoAfter
-  ) {
-    return true;
-  }
-
-  // Under border-collapse, row 0 inherits thead's bottom border as borderTop and :last-child can drop borderBottom.
-  if (
-    w.borders.top !== null &&
-    renderedBordersDiffer(w.borders.top, o.borders.top) &&
-    renderedBordersDiffer(w.borders.top, o.borders.bottom)
-  ) {
-    return true;
-  }
-  if (
-    w.borders.bottom !== null &&
-    renderedBordersDiffer(w.borders.bottom, o.borders.bottom) &&
-    renderedBordersDiffer(w.borders.bottom, o.borders.top)
-  ) {
-    return true;
-  }
-
-  if (
-    w.indicators.length !== o.indicators.length ||
-    w.indicators.some((sig, idx) => sig !== o.indicators[idx])
-  ) {
-    return true;
-  }
-
-  if (w.textRuns.length > 0 && o.textRuns.length > 0) {
-    if (w.textRuns.some((wRun) => o.textRuns.every((oRun) => isTextRunVisiblyDistinct(wRun, oRun)))) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function isRowVisiblyDistinct(
-  winner: RenderedTableRowPresentation,
-  ordinary: RenderedTableRowPresentation,
-): boolean {
-  if (
-    Math.abs(winner.opacity - ordinary.opacity) >= 0.05 ||
-    winner.filter !== ordinary.filter ||
-    renderedBordersDiffer(winner.outline, ordinary.outline) ||
-    winner.boxShadow !== ordinary.boxShadow ||
-    renderedBordersDiffer(winner.borderLeft, ordinary.borderLeft) ||
-    renderedBordersDiffer(winner.borderRight, ordinary.borderRight) ||
-    winner.pseudoBefore !== ordinary.pseudoBefore ||
-    winner.pseudoAfter !== ordinary.pseudoAfter
-  ) {
-    return true;
-  }
-
-  const ordinaryByCol = new Map<number, RenderedCellPresentation>();
-  for (const cell of ordinary.cells) ordinaryByCol.set(cell.colIndex, cell);
-
-  for (const wCell of winner.cells) {
-    const oCell = ordinaryByCol.get(wCell.colIndex);
-    if (oCell && isCellVisiblyDistinct(wCell, oCell)) return true;
-  }
-  return false;
-}
-
-async function readRenderedTableRowPresentations(
-  region: Locator,
-): Promise<RenderedTableRowPresentation[]> {
-  return region.evaluate((regionEl) => {
-    const parseColor = (raw: string): RenderedColor => {
-      const trimmed = raw.trim().toLowerCase();
-      if (!trimmed || trimmed === "transparent") {
-        return { r: 0, g: 0, b: 0, a: 0, raw: "transparent" };
-      }
-      const rgbMatch = trimmed.match(
-        /^rgba?\(\s*([\d.]+)(%?)\s*[,\s]\s*([\d.]+)(%?)\s*[,\s]\s*([\d.]+)(%?)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/i,
-      );
-      if (rgbMatch && rgbMatch[1] !== undefined && rgbMatch[3] !== undefined && rgbMatch[5] !== undefined) {
-        const r = rgbMatch[2] === "%" ? (Number(rgbMatch[1]) * 255) / 100 : Number(rgbMatch[1]);
-        const g = rgbMatch[4] === "%" ? (Number(rgbMatch[3]) * 255) / 100 : Number(rgbMatch[3]);
-        const b = rgbMatch[6] === "%" ? (Number(rgbMatch[5]) * 255) / 100 : Number(rgbMatch[5]);
-        const aRaw = rgbMatch[7];
-        const a = aRaw === undefined ? 1 : rgbMatch[8] === "%" ? Number(aRaw) / 100 : Number(aRaw);
-        return { r, g, b, a: Math.max(0, Math.min(1, Number.isFinite(a) ? a : 1)), raw: trimmed };
-      }
-      const srgbMatch = trimmed.match(
-        /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+)(%?))?\s*\)$/i,
-      );
-      if (srgbMatch && srgbMatch[1] !== undefined && srgbMatch[2] !== undefined && srgbMatch[3] !== undefined) {
-        const r = Number(srgbMatch[1]) * 255;
-        const g = Number(srgbMatch[2]) * 255;
-        const b = Number(srgbMatch[3]) * 255;
-        const aRaw = srgbMatch[4];
-        const a = aRaw === undefined ? 1 : srgbMatch[5] === "%" ? Number(aRaw) / 100 : Number(aRaw);
-        return { r, g, b, a: Math.max(0, Math.min(1, Number.isFinite(a) ? a : 1)), raw: trimmed };
-      }
-      const zeroAlpha = /\/\s*0(?:\.0+)?%?\s*\)$/.test(trimmed);
-      return { r: null, g: null, b: null, a: zeroAlpha ? 0 : 1, raw: trimmed };
-    };
-
-    const compositeOver = (fg: RenderedColor, bg: RenderedColor): RenderedColor => {
-      if (fg.a <= 0) return bg;
-      if (
-        fg.a >= 1 ||
-        fg.r === null ||
-        fg.g === null ||
-        fg.b === null ||
-        bg.r === null ||
-        bg.g === null ||
-        bg.b === null
-      ) {
-        return { r: fg.r, g: fg.g, b: fg.b, a: 1, raw: fg.raw };
-      }
-      const a = fg.a;
-      const r = fg.r * a + bg.r * (1 - a);
-      const g = fg.g * a + bg.g * (1 - a);
-      const b = fg.b * a + bg.b * (1 - a);
-      return { r, g, b, a: 1, raw: `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})` };
-    };
-
-    const colorsDiff = (a: RenderedColor, b: RenderedColor): boolean => {
-      if (
-        a.r !== null &&
-        a.g !== null &&
-        a.b !== null &&
-        b.r !== null &&
-        b.g !== null &&
-        b.b !== null
-      ) {
-        return Math.max(Math.abs(a.r - b.r), Math.abs(a.g - b.g), Math.abs(a.b - b.b)) >= 4;
-      }
-      return a.raw !== b.raw;
-    };
-
-    const effectiveBackground = (el: Element): RenderedColor => {
-      const chain: RenderedColor[] = [];
-      let cur: Element | null = el;
-      while (cur) {
-        const bg = parseColor(getComputedStyle(cur).backgroundColor);
-        chain.push(bg);
-        if (bg.a >= 1) break;
-        cur = cur.parentElement;
-      }
-      let acc: RenderedColor = { r: 255, g: 255, b: 255, a: 1, raw: "rgb(255, 255, 255)" };
-      for (let i = chain.length - 1; i >= 0; i--) {
-        const layer = chain[i];
-        if (layer) acc = compositeOver(layer, acc);
-      }
-      return acc;
-    };
-
-    const effectiveOpacity = (el: Element, stopExclusive: Element | null): number => {
-      let op = 1;
-      let cur: Element | null = el;
-      while (cur && cur !== stopExclusive) {
-        const val = Number.parseFloat(getComputedStyle(cur).opacity);
-        if (Number.isFinite(val)) op *= val;
-        cur = cur.parentElement;
-      }
-      return op;
-    };
-
-    const normalizeBorder = (
-      widthStr: string,
-      styleStr: string,
-      colorStr: string,
-      adjacentBg: RenderedColor,
-    ): RenderedBorder | null => {
-      const width = Number.parseFloat(widthStr) || 0;
-      if (width < 0.5 || styleStr === "none" || styleStr === "hidden") return null;
-      const color = parseColor(colorStr);
-      if (color.a <= 0) return null;
-      const composited = compositeOver(color, adjacentBg);
-      if (!colorsDiff(composited, adjacentBg)) return null;
-      return { width, style: styleStr, color: composited };
-    };
-
-    const normalizeShadow = (raw: string): string => {
-      const trimmed = raw.trim();
-      if (!trimmed || trimmed === "none") return "none";
-      const layers: string[] = [];
-      let depth = 0;
-      let start = 0;
-      for (let i = 0; i < trimmed.length; i++) {
-        const ch = trimmed[i];
-        if (ch === "(") depth += 1;
-        else if (ch === ")") depth = Math.max(0, depth - 1);
-        else if (ch === "," && depth === 0) {
-          layers.push(trimmed.slice(start, i).trim());
-          start = i + 1;
-        }
-      }
-      layers.push(trimmed.slice(start).trim());
-      const visibleLayers = layers.filter((layer) => {
-        if (!layer) return false;
-        if (!/(?:^|\s)-?(?:[1-9]\d*(?:\.\d+)?|0\.\d*[1-9]\d*)px(?:\s|$)/.test(layer)) return false;
-        const colorMatch = layer.match(/(?:rgba?|color)\([^)]*\)/i);
-        if (colorMatch && colorMatch[0] !== undefined && parseColor(colorMatch[0]).a <= 0) return false;
-        return true;
-      });
-      return visibleLayers.length > 0 ? visibleLayers.join(", ") : "none";
-    };
-
-    const normalizeTextDecoration = (style: CSSStyleDeclaration, elBg: RenderedColor): string => {
-      const line = style.textDecorationLine;
-      if (!line || line === "none") return "none";
-      const decColor = parseColor(style.textDecorationColor);
-      if (decColor.a <= 0) return "none";
-      const composited = compositeOver(decColor, elBg);
-      if (!colorsDiff(composited, elBg)) return "none";
-      return `${line}|${style.textDecorationStyle}|${composited.raw}`;
-    };
-
-    const readBorders = (style: CSSStyleDeclaration, adjacentBg: RenderedColor): RenderedBorders => ({
-      top: normalizeBorder(style.borderTopWidth, style.borderTopStyle, style.borderTopColor, adjacentBg),
-      right: normalizeBorder(style.borderRightWidth, style.borderRightStyle, style.borderRightColor, adjacentBg),
-      bottom: normalizeBorder(style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor, adjacentBg),
-      left: normalizeBorder(style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor, adjacentBg),
-    });
-
-    const hasAnyBorder = (b: RenderedBorders): boolean =>
-      b.top !== null || b.right !== null || b.bottom !== null || b.left !== null;
-
-    const readPseudo = (
-      el: Element,
-      pseudo: "::before" | "::after",
-      parentBg: RenderedColor,
-    ): string | null => {
-      const ps = getComputedStyle(el, pseudo);
-      const content = ps.content;
-      if (!content || content === "none" || content === "normal") return null;
-      if (ps.display === "none" || ps.visibility !== "visible" || (Number.parseFloat(ps.opacity) || 0) <= 0) {
-        return null;
-      }
-      const stripped = content.replace(/^["']|["']$/g, "").trim();
-      const hasText = stripped.length > 0;
-      const bg = compositeOver(parseColor(ps.backgroundColor), parentBg);
-      const hasVisibleBg = colorsDiff(bg, parentBg) || ps.backgroundImage !== "none";
-      const hasVisibleBorder = hasAnyBorder(readBorders(ps, parentBg));
-      const hasVisibleShadow = normalizeShadow(ps.boxShadow) !== "none";
-      const w = (Number.parseFloat(ps.width) || 0) + (Number.parseFloat(ps.paddingLeft) || 0) + (Number.parseFloat(ps.paddingRight) || 0);
-      const h = (Number.parseFloat(ps.height) || 0) + (Number.parseFloat(ps.paddingTop) || 0) + (Number.parseFloat(ps.paddingBottom) || 0);
-      const hasPaintedBox = w > 0 && h > 0 && (hasVisibleBg || hasVisibleBorder || hasVisibleShadow);
-      if (!hasText && !hasPaintedBox) return null;
-      const textColor = compositeOver(parseColor(ps.color), bg);
-      return [
-        pseudo,
-        content,
-        bg.raw,
-        ps.backgroundImage,
-        textColor.raw,
-        ps.fontWeight,
-        hasVisibleBorder ? "b" : "",
-        hasVisibleShadow ? "s" : "",
-      ].join("|");
-    };
-
-    const results: RenderedTableRowPresentation[] = [];
-    const tbodies = Array.from(regionEl.querySelectorAll("table tbody"));
-
-    for (let tbodyIndex = 0; tbodyIndex < tbodies.length; tbodyIndex++) {
-      const tbody = tbodies[tbodyIndex];
-      if (!tbody) continue;
-      const tableEl = tbody.parentElement;
-      const trList = Array.from(tbody.children).filter((child) => child.tagName === "TR");
-
-      for (const tr of trList) {
-        const trStyle = getComputedStyle(tr);
-        const trRect = tr.getBoundingClientRect();
-        const trOpacity = effectiveOpacity(tr, tableEl);
-        if (
-          trStyle.display === "none" ||
-          trStyle.visibility !== "visible" ||
-          trOpacity <= 0 ||
-          trRect.width <= 0 ||
-          trRect.height <= 0
-        ) {
-          continue;
-        }
-
-        const trBg = effectiveBackground(tr);
-        const cellEls = Array.from(tr.children).filter(
-          (child) => child.tagName === "TD" || child.tagName === "TH",
-        );
-        const cells: RenderedCellPresentation[] = [];
-
-        for (let colIndex = 0; colIndex < cellEls.length; colIndex++) {
-          const cell = cellEls[colIndex];
-          if (!cell) continue;
-          const cellStyle = getComputedStyle(cell);
-          const cellRect = cell.getBoundingClientRect();
-          const cellOpacity = effectiveOpacity(cell, tableEl);
-          if (
-            cellStyle.display === "none" ||
-            cellStyle.visibility !== "visible" ||
-            cellOpacity <= 0 ||
-            cellRect.width <= 0 ||
-            cellRect.height <= 0
-          ) {
-            continue;
-          }
-
-          const cellBg = effectiveBackground(cell);
-          const ownCellBg = parseColor(cellStyle.backgroundColor);
-          const cellBgImage =
-            cellStyle.backgroundImage !== "none"
-              ? cellStyle.backgroundImage
-              : ownCellBg.a < 1 && trStyle.backgroundImage !== "none"
-                ? trStyle.backgroundImage
-                : "none";
-
-          const textRuns: RenderedTextRunStyle[] = [];
-          const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
-          let textNode = walker.nextNode();
-          while (textNode) {
-            if ((textNode.textContent ?? "").trim().length > 0) {
-              const parentEl = textNode.parentElement;
-              if (parentEl) {
-                const pStyle = getComputedStyle(parentEl);
-                const pRect = parentEl.getBoundingClientRect();
-                const pOpacity = effectiveOpacity(parentEl, tableEl);
-                if (
-                  pStyle.display !== "none" &&
-                  pStyle.visibility === "visible" &&
-                  pOpacity > 0 &&
-                  pRect.width > 0 &&
-                  pRect.height > 0
-                ) {
-                  const pBg = parentEl === cell ? cellBg : effectiveBackground(parentEl);
-                  const isInner = parentEl !== cell;
-                  textRuns.push({
-                    textColor: compositeOver(parseColor(pStyle.color), pBg),
-                    bgColor: pBg,
-                    bgImage: isInner ? pStyle.backgroundImage : cellBgImage,
-                    fontWeight: Number.parseFloat(pStyle.fontWeight) || 400,
-                    fontStyle: pStyle.fontStyle,
-                    fontSize: Number.parseFloat(pStyle.fontSize) || 0,
-                    textDecoration: normalizeTextDecoration(pStyle, pBg),
-                    textTransform: pStyle.textTransform,
-                    textShadow: normalizeShadow(pStyle.textShadow),
-                    letterSpacing:
-                      pStyle.letterSpacing === "normal" ? 0 : Number.parseFloat(pStyle.letterSpacing) || 0,
-                    opacity: pOpacity,
-                    outline: isInner
-                      ? normalizeBorder(pStyle.outlineWidth, pStyle.outlineStyle, pStyle.outlineColor, cellBg)
-                      : null,
-                    boxShadow: isInner ? normalizeShadow(pStyle.boxShadow) : "none",
-                    borders: isInner ? readBorders(pStyle, cellBg) : null,
-                  });
-                }
-              }
-            }
-            textNode = walker.nextNode();
-          }
-
-          const indicators: string[] = [];
-          for (const child of Array.from(cell.querySelectorAll("*"))) {
-            const cStyle = getComputedStyle(child);
-            const cRect = child.getBoundingClientRect();
-            const cOpacity = effectiveOpacity(child, tableEl);
-            if (
-              cStyle.display === "none" ||
-              cStyle.visibility !== "visible" ||
-              cOpacity <= 0 ||
-              cRect.width <= 0 ||
-              cRect.height <= 0
-            ) {
-              continue;
-            }
-            const tag = child.tagName.toLowerCase();
-            if (tag === "svg" || tag === "img") {
-              indicators.push(`${tag}:${Math.round(cRect.width)}x${Math.round(cRect.height)}`);
-              continue;
-            }
-            if ((child.textContent ?? "").trim().length === 0) {
-              const cBg = effectiveBackground(child);
-              const hasBg = colorsDiff(cBg, cellBg) || cStyle.backgroundImage !== "none";
-              const hasBorder = hasAnyBorder(readBorders(cStyle, cellBg));
-              const hasShadow = normalizeShadow(cStyle.boxShadow) !== "none";
-              if (hasBg || hasBorder || hasShadow) {
-                indicators.push(
-                  `${tag}:${cBg.raw}:${cStyle.backgroundImage}:${hasBorder ? "b" : ""}:${hasShadow ? "s" : ""}`,
-                );
-              }
-            }
-          }
-
-          cells.push({
-            colIndex,
-            bgColor: cellBg,
-            bgImage: cellBgImage,
-            opacity: cellOpacity,
-            filter: cellStyle.filter,
-            outline: normalizeBorder(cellStyle.outlineWidth, cellStyle.outlineStyle, cellStyle.outlineColor, cellBg),
-            boxShadow: normalizeShadow(cellStyle.boxShadow),
-            borders: readBorders(cellStyle, cellBg),
-            pseudoBefore: readPseudo(cell, "::before", cellBg),
-            pseudoAfter: readPseudo(cell, "::after", cellBg),
-            textRuns,
-            indicators,
-          });
-        }
-
-        results.push({
-          tbodyIndex,
-          isWinner: tr.classList.contains("is-winner"),
-          opacity: trOpacity,
-          filter: trStyle.filter,
-          outline: normalizeBorder(trStyle.outlineWidth, trStyle.outlineStyle, trStyle.outlineColor, trBg),
-          boxShadow: normalizeShadow(trStyle.boxShadow),
-          borderLeft: normalizeBorder(trStyle.borderLeftWidth, trStyle.borderLeftStyle, trStyle.borderLeftColor, trBg),
-          borderRight: normalizeBorder(
-            trStyle.borderRightWidth,
-            trStyle.borderRightStyle,
-            trStyle.borderRightColor,
-            trBg,
-          ),
-          pseudoBefore: readPseudo(tr, "::before", trBg),
-          pseudoAfter: readPseudo(tr, "::after", trBg),
-          cells,
-        });
-      }
-    }
-
-    return results;
-  });
-}
-
 async function verifyMarkedWinnerRowsVisiblyDistinct(
   region: Locator,
   expectedWinnerCount: number,
 ): Promise<boolean> {
-  const rows = await readRenderedTableRowPresentations(region);
-  const winnerRows = rows.filter((row) => row.isWinner);
-  if (winnerRows.length !== expectedWinnerCount || winnerRows.length === 0) return false;
+  return region.evaluate((regionEl, expectedCount) => {
+    const isVisible = (el: Element): boolean => {
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return s.display !== "none" && s.visibility === "visible" && Number.parseFloat(s.opacity) > 0 && r.width > 0 && r.height > 0;
+    };
+    const edge = (w: string, st: string, c: string): string =>
+      st === "none" || st === "hidden" || w === "0px" ? "none" : `${w} ${st} ${c}`;
+    const styleSig = (el: Element): string => {
+      const s = getComputedStyle(el);
+      const dec = s.textDecorationLine === "none" ? "none" : `${s.textDecorationLine} ${s.textDecorationStyle} ${s.textDecorationColor}`;
+      return [
+        s.backgroundColor, s.backgroundImage, s.color,
+        s.fontWeight, s.fontStyle, s.fontSize, dec, s.textTransform, s.textShadow, s.letterSpacing,
+        s.boxShadow, s.opacity, s.filter,
+        edge(s.outlineWidth, s.outlineStyle, s.outlineColor),
+        edge(s.borderLeftWidth, s.borderLeftStyle, s.borderLeftColor),
+        edge(s.borderRightWidth, s.borderRightStyle, s.borderRightColor),
+      ].join("|");
+    };
+    const visibleCells = (tr: Element): Element[] =>
+      Array.from(tr.children).filter((el) => (el.tagName === "TD" || el.tagName === "TH") && isVisible(el));
+    const rowsDiffer = (winner: Element, ordinary: Element): boolean => {
+      if (styleSig(winner) !== styleSig(ordinary)) return true;
+      const wCells = visibleCells(winner);
+      const oCells = visibleCells(ordinary);
+      return wCells.some((cell, col) => {
+        const other = oCells[col];
+        return other !== undefined && styleSig(cell) !== styleSig(other);
+      });
+    };
 
-  for (const winner of winnerRows) {
-    const ordinaryRows = rows.filter((row) => !row.isWinner && row.tbodyIndex === winner.tbodyIndex);
-    if (ordinaryRows.length === 0) return false;
-    if (!ordinaryRows.every((ordinary) => isRowVisiblyDistinct(winner, ordinary))) {
-      return false;
+    let totalWinners = 0;
+    for (const tbody of Array.from(regionEl.querySelectorAll("table tbody"))) {
+      const rows = Array.from(tbody.children).filter((el) => el.tagName === "TR" && isVisible(el));
+      const winners = rows.filter((tr) => tr.classList.contains("is-winner"));
+      if (winners.length === 0) continue;
+      totalWinners += winners.length;
+      const ordinary = rows.filter((tr) => !tr.classList.contains("is-winner"));
+      if (ordinary.length === 0 || !winners.every((w) => ordinary.every((o) => rowsDiffer(w, o)))) {
+        return false;
+      }
     }
-  }
-  return true;
+    return totalWinners === expectedCount && totalWinners > 0;
+  }, expectedWinnerCount);
 }
 
 export async function gradeMarketStallsApplet(
