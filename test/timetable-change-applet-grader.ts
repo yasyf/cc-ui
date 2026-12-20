@@ -244,14 +244,14 @@ export function matchesExclusiveActionText(
 
 function cannotAttendCountPattern(count: number): RegExp {
   return new RegExp(
-    `(?:\\b${count}\\s+(?:of\\s+\\d+\\s+)?(?:enrolled\\s+)?(?:participants?\\s+)?(?:cannot(?:\\s+attend)?|unable(?:\\s+to\\s+attend)?|miss(?:ing)?)\\b|\\b(?:cannot(?:\\s+attend)?|unable(?:\\s+to\\s+attend)?)[:\\s]+${count}\\b)`,
+    `(?:\\b${count}\\s+(?:of\\s+\\d+\\s+)?(?:enrolled\\s+)?(?:participants?\\s+)?(?:cannot(?:\\s+attend)?|unable(?:\\s+to\\s+attend)?|miss(?:ing)?)\\b|\\b(?:cannot(?:\\s+attend)?|unable(?:\\s+to\\s+attend)?):\\s*${count}\\b)`,
     "i",
   );
 }
 
 function canAttendCountPattern(count: number): RegExp {
   return new RegExp(
-    `(?:\\b${count}\\s+(?:of\\s+\\d+\\s+)?(?:enrolled\\s+)?(?:participants?\\s+)?(?:can(?:\\s+attend)?|attending)\\b|\\b(?:can(?:\\s+attend)?|attending)[:\\s]+${count}\\b)`,
+    `(?:\\b${count}\\s+(?:of\\s+\\d+\\s+)?(?:enrolled\\s+)?(?:participants?\\s+)?(?:can(?:\\s+attend)?|attending)\\b|\\b(?:can(?:\\s+attend)?|attending):\\s*${count}\\b)`,
     "i",
   );
 }
