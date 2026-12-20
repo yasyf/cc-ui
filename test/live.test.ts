@@ -952,9 +952,11 @@ describe("live updates, events, and sandboxed custom block", () => {
     20_000,
   );
 
+  const CARD_RENDERER_BUDGET_MS = 20_000;
   test(
     "cardRenderer hands decision and card blocks to host with zero built-in card markup, restores default when unset, and keeps fromCustom on custom frame answers",
     async () => {
+      const testStartedAt = performance.now();
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const waitHandle: { task: Promise<void> | null } = { task: null };
       try {
@@ -984,6 +986,24 @@ describe("live updates, events, and sandboxed custom block", () => {
               html: '<button id="c-ans">Answer</button><button id="c-batch">Batch</button>',
               code: `
                 window.__clicks = { ans: 0, batch: 0 };
+                window.__pointer = [];
+                const recordPointer = (e) => {
+                  if (window.__pointer.length >= 24) return;
+                  const t = e.composedPath()[0];
+                  const el = t instanceof Element ? t : null;
+                  window.__pointer.push({
+                    type: e.type,
+                    tag: el ? el.tagName.toLowerCase() : null,
+                    id: el?.id || null,
+                    x: e.clientX,
+                    y: e.clientY,
+                    t: Date.now(),
+                    trusted: e.isTrusted,
+                  });
+                };
+                for (const type of ["pointerdown", "pointerup", "click"]) {
+                  window.addEventListener(type, recordPointer, { capture: true, passive: true });
+                }
                 document.getElementById("c-ans").addEventListener("click", () => {
                   window.__clicks.ans += 1;
                   kit.answer("dec-401", "Adopt Verus");
@@ -1009,6 +1029,28 @@ describe("live updates, events, and sandboxed custom block", () => {
             };
             const answerMsgs = { answer: 0, answers: 0, answerSourceMatch: 0, answersSourceMatch: 0 };
             (window as unknown as { answerMsgs: typeof answerMsgs }).answerMsgs = answerMsgs;
+            const pointer: unknown[] = [];
+            (window as unknown as { pointer: unknown[] }).pointer = pointer;
+            const recordPointer = (e: Event) => {
+              if (pointer.length >= 24) return;
+              const t = e.composedPath()[0];
+              const target = t instanceof Element ? t : null;
+              const r = el.shadowRoot?.querySelector("iframe[data-cc-frame]")?.getBoundingClientRect();
+              const me = e as MouseEvent;
+              pointer.push({
+                type: e.type,
+                tag: target ? target.tagName.toLowerCase() : null,
+                id: target?.id || null,
+                x: me.clientX,
+                y: me.clientY,
+                t: Date.now(),
+                trusted: e.isTrusted,
+                iframe: r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null,
+              });
+            };
+            for (const type of ["pointerdown", "pointerup", "click"] as const) {
+              window.addEventListener(type, recordPointer, { capture: true, passive: true });
+            }
             window.addEventListener("message", (e) => {
               if (!e.data || typeof e.data !== "object") return;
               const t = (e.data as { type?: unknown }).type;
@@ -1152,45 +1194,32 @@ describe("live updates, events, and sandboxed custom block", () => {
           const frame = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
           return frame?.dataset.kitState === "ready";
         });
-        await page.evaluate(
-          () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        const iframeBeforeClicks = await page.evaluate(
+          () =>
+            new Promise<{ x: number; y: number; w: number; h: number } | null>((done) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  const r = document
+                    .querySelector("cc-page")
+                    ?.shadowRoot?.querySelector("iframe[data-cc-frame]")
+                    ?.getBoundingClientRect();
+                  done(r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null);
+                }),
+              ),
+            ),
         );
         const frame = page.frames().find((f) => f !== page.mainFrame())!;
 
-        type CustomButtonState = { present: boolean; visible: boolean; disabled: boolean };
-        type CustomAnswerMsgs = {
-          answer: number;
-          answers: number;
-          answerSourceMatch: number;
-          answersSourceMatch: number;
-        };
-        type CustomAnswerParentDiag = {
-          answers: number;
-          batchAnswers: number;
-          hostKitState: string;
-          answerMsgs: CustomAnswerMsgs | null;
-        };
-        type CustomAnswerFrameDiag = {
-          buttons: { cAns: CustomButtonState; cBatch: CustomButtonState };
-          clicks: { ans: number; batch: number } | null;
-        };
-        type CustomAnswerSnapshot = {
-          frameDetached: boolean;
-          parent: CustomAnswerParentDiag | null;
-          frame: CustomAnswerFrameDiag | null;
-        };
-
-        const collectCustomAnswerSnapshot = async (
-          isCancelled: () => boolean,
-        ): Promise<CustomAnswerSnapshot | null> => {
+        const collectCustomAnswerSnapshot = async (isCancelled: () => boolean) => {
           if (isCancelled()) return null;
           const frameDetached = frame.isDetached();
           const parent = await page
-            .evaluate((): CustomAnswerParentDiag => {
+            .evaluate(() => {
               const w = window as unknown as {
                 answers?: unknown[];
                 batchAnswers?: unknown[];
-                answerMsgs?: CustomAnswerMsgs;
+                answerMsgs?: unknown;
+                pointer?: unknown[];
               };
               const iframe = document
                 .querySelector("cc-page")
@@ -1199,7 +1228,8 @@ describe("live updates, events, and sandboxed custom block", () => {
                 answers: Array.isArray(w.answers) ? w.answers.length : -1,
                 batchAnswers: Array.isArray(w.batchAnswers) ? w.batchAnswers.length : -1,
                 hostKitState: iframe?.dataset.kitState ?? "missing",
-                answerMsgs: w.answerMsgs ? { ...w.answerMsgs } : null,
+                answerMsgs: w.answerMsgs ?? null,
+                pointer: w.pointer ?? null,
               };
             })
             .catch(() => null);
@@ -1207,9 +1237,9 @@ describe("live updates, events, and sandboxed custom block", () => {
           const frameDiag = frameDetached
             ? null
             : await frame
-                .evaluate((): CustomAnswerFrameDiag => {
-                  const fw = window as unknown as { __clicks?: { ans: number; batch: number } };
-                  const readBtn = (id: string): CustomButtonState => {
+                .evaluate(() => {
+                  const fw = window as unknown as { __clicks?: unknown; __pointer?: unknown[] };
+                  const readBtn = (id: string) => {
                     const btn = document.getElementById(id) as HTMLButtonElement | null;
                     if (!btn) return { present: false, visible: false, disabled: false };
                     const r = btn.getBoundingClientRect();
@@ -1217,7 +1247,8 @@ describe("live updates, events, and sandboxed custom block", () => {
                   };
                   return {
                     buttons: { cAns: readBtn("c-ans"), cBatch: readBtn("c-batch") },
-                    clicks: fw.__clicks ? { ...fw.__clicks } : null,
+                    clicks: fw.__clicks ?? null,
+                    pointer: fw.__pointer ?? null,
                   };
                 })
                 .catch(() => null);
@@ -1225,8 +1256,19 @@ describe("live updates, events, and sandboxed custom block", () => {
           return { frameDetached, parent, frame: frameDiag };
         };
 
+        const ansStart = Date.now();
         await frame.locator("#c-ans").click();
+        const ansEnd = Date.now();
         await frame.locator("#c-batch").click();
+        const batchEnd = Date.now();
+        const phases = { ans: [ansStart, ansEnd], batch: [ansEnd, batchEnd] };
+        const elapsedMs = performance.now() - testStartedAt;
+        const remainingWaitMs = CARD_RENDERER_BUDGET_MS - elapsedMs;
+        if (remainingWaitMs <= 0) {
+          throw new Error(
+            `Custom frame answer wait budget exhausted (${Math.round(elapsedMs)}ms >= ${CARD_RENDERER_BUDGET_MS}ms)`,
+          );
+        }
         const snapshotState = { done: false };
         const snapshotTimer = setTimeout(() => {
           if (snapshotState.done) return;
@@ -1241,16 +1283,22 @@ describe("live updates, events, and sandboxed custom block", () => {
                   ];
               console.error(
                 `[live-5s-snapshot] custom frame answer wait still pending at 5s; missing=${missing.join(",") || "none"} ` +
-                  `frameDetached=${snapshot.frameDetached} parent=${JSON.stringify(snapshot.parent)} frame=${JSON.stringify(snapshot.frame)}`,
+                  `frameDetached=${snapshot.frameDetached} browser=${JSON.stringify(browser.version())} ` +
+                  `phases=${JSON.stringify(phases)} iframeBeforeClicks=${JSON.stringify(iframeBeforeClicks)} ` +
+                  `parent=${JSON.stringify(snapshot.parent)} frame=${JSON.stringify(snapshot.frame)}`,
               );
             })
             .catch(() => {});
         }, 5_000);
         try {
-          await page.waitForFunction(() => {
-            const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
-            return w.answers.length >= 1 && w.batchAnswers.length >= 1;
-          });
+          await page.waitForFunction(
+            () => {
+              const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
+              return w.answers.length >= 1 && w.batchAnswers.length >= 1;
+            },
+            undefined,
+            { timeout: Math.ceil(remainingWaitMs) },
+          );
         } finally {
           snapshotState.done = true;
           clearTimeout(snapshotTimer);
@@ -1283,7 +1331,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         }
       }
     },
-    20_000,
+    CARD_RENDERER_BUDGET_MS + 5_000,
   );
 
   test(
