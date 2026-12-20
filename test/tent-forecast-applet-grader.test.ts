@@ -1095,6 +1095,27 @@ describe("invented-tent-forecast grader helper checks", () => {
         450,
       ),
     ).toBe(true);
+    expect(
+      matchesOptionSvgNumericLabels(
+        "Book tent now · E = $300 FIXED $300 Rain 40% (75% rain -> $750 loss) Paid $300 Dry 60% (10% rain -> $100 loss) Paid $300",
+        step450.options["book-now"],
+        450,
+      ),
+    ).toBe(true);
+    expect(
+      matchesOptionSvgNumericLabels(
+        "Never book a tent · E = $360 SKIP BOTH Rain 40% (75% rain -> $750 loss) Skip $750 Dry 60% (10% rain -> $100 loss) Skip $100",
+        step450.options["never-book"],
+        450,
+      ),
+    ).toBe(true);
+    expect(
+      matchesOptionSvgNumericLabels(
+        "Wait for forecast · E = $360 SKIP BOTH Rain 40% (75% rain -> $750 loss) Skip $750 Dry 60% (10% rain -> $100 loss) Skip $100",
+        step800.options["wait-forecast"],
+        800,
+      ),
+    ).toBe(false);
 
     const makeSnap = (rushRate: RushRateSetting): TentForecastOutcomeSnapshot => {
       const st = rushRate === 450 ? step450 : rushRate === 600 ? step600 : step800;
@@ -1158,6 +1179,11 @@ describe("invented-tent-forecast grader helper checks", () => {
     expect(
       grading.leadChecks.decoyContrast.test(
         "Default certain-payment error: Wait 450 wrongly favors booking now.",
+      ),
+    ).toBe(true);
+    expect(
+      grading.leadChecks.decoyContrast.test(
+        "A wrong rule treating the USD 450 rush rate as a certain payment misprices waiting at USD 450 and wrongly reverses the default pick to Book tent now.",
       ),
     ).toBe(true);
     expect(

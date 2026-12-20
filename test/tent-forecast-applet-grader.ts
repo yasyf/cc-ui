@@ -237,9 +237,11 @@ function sameNumberList(a: readonly number[], b: readonly number[]): boolean {
   return sortedA.every((val, idx) => val === sortedB[idx]);
 }
 
+const NUMERIC_END = "(?!\\d|[.,]\\d)";
+
 function hasNumberToken(text: string, value: number): boolean {
   const token = escapeRegExp(String(value));
-  return new RegExp(`(?<![\\d.])${token}(?![\\d.])`).test(text);
+  return new RegExp(`(?<![\\d.])${token}${NUMERIC_END}`).test(text);
 }
 
 export function explicitExpectedCostValues(text: string): number[] {
@@ -334,7 +336,7 @@ export function matchesOptionSvgNumericLabels(
     !/\b60%/.test(normalized) ||
     !/\b10%/.test(normalized) ||
     !hasNumberToken(normalized, 100) ||
-    !hasNumberToken(normalized, rushRate) ||
+    (expected.id === "wait-forecast" && !hasNumberToken(normalized, rushRate)) ||
     !hasNumberToken(normalized, expected.branches["rain-forecast"].branchCostUsd) ||
     !hasNumberToken(normalized, expected.branches["dry-forecast"].branchCostUsd) ||
     !hasNumberToken(normalized, expected.expectedCostUsd)
@@ -491,7 +493,7 @@ export function buildTentForecastGradingSpec(
   }
 
   const rateClauseChar = (otherRates: string) =>
-    `(?:(?!(?<![\\d.])(?:${otherRates})(?![\\d.]))[^;\\n])`;
+    `(?:(?!(?<![\\d.])(?:${otherRates})${NUMERIC_END})[^;\\n])`;
   const sentenceChar = "(?:(?!\\.(?:\\s|$))[^;\\n])";
 
   return {
@@ -506,36 +508,36 @@ export function buildTentForecastGradingSpec(
       purpose:
         /(?:minimiz(?:e|ing)\s+expected\s+(?:picnic\s+)?cost[\s\S]*(?:later\s+action|each\s+forecast|rush\s+rate)|(?:later\s+action|each\s+forecast)[\s\S]*minimiz(?:e|ing)\s+expected\s+(?:picnic\s+)?cost)/i,
       ruleFacts: [
-        /(?<![\d.])1000(?![\d.])[\s\S]*\b40%[\s\S]*\b75%[\s\S]*(?<![\d.])750(?![\d.])[\s\S]*\b60%[\s\S]*\b10%[\s\S]*(?<![\d.])100(?![\d.])[\s\S]*\b36%/i,
-        /(?:(?<![\d.])300(?![\d.])[\s\S]*(?<![\d.])360(?![\d.])|(?<![\d.])360(?![\d.])[\s\S]*(?<![\d.])300(?![\d.]))/,
-        /(?<![\d.])240(?![\d.])[\s\S]*(?<![\d.])300(?![\d.])[\s\S]*(?<![\d.])360(?![\d.])/,
+        /(?<![\d.])1000(?!\d|[.,]\d)[\s\S]*\b40%[\s\S]*\b75%[\s\S]*(?<![\d.])750(?!\d|[.,]\d)[\s\S]*\b60%[\s\S]*\b10%[\s\S]*(?<![\d.])100(?!\d|[.,]\d)[\s\S]*\b36%/i,
+        /(?:(?<![\d.])300(?!\d|[.,]\d)[\s\S]*(?<![\d.])360(?!\d|[.,]\d)|(?<![\d.])360(?!\d|[.,]\d)[\s\S]*(?<![\d.])300(?!\d|[.,]\d))/,
+        /(?<![\d.])240(?!\d|[.,]\d)[\s\S]*(?<![\d.])300(?!\d|[.,]\d)[\s\S]*(?<![\d.])360(?!\d|[.,]\d)/,
         new RegExp(
-          `(?<![\\d.])450(?![\\d.])${rateClauseChar("595|600|605|800")}{0,90}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("595|600|605|800")}){0,40}(?<![\\d.])240(?![\\d.])`,
+          `(?<![\\d.])450${NUMERIC_END}${rateClauseChar("595|600|605|800")}{0,90}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("595|600|605|800")}){0,40}(?<![\\d.])240${NUMERIC_END}`,
           "i",
         ),
         new RegExp(
-          `(?<![\\d.])595(?![\\d.])${rateClauseChar("450|600|605|800")}{0,90}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("450|600|605|800")}){0,40}(?<![\\d.])298(?![\\d.])`,
+          `(?<![\\d.])595${NUMERIC_END}${rateClauseChar("450|600|605|800")}{0,90}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("450|600|605|800")}){0,40}(?<![\\d.])298${NUMERIC_END}`,
           "i",
         ),
         new RegExp(
-          `(?<![\\d.])600(?![\\d.])` +
+          `(?<![\\d.])600${NUMERIC_END}` +
             `(?=${rateClauseChar("450|595|605|800")}{0,120}\\bbook(?:\\s+tent)?(?:\\s+now)?\\b)` +
             `(?=${rateClauseChar("450|595|605|800")}{0,120}\\bwait(?:\\s+for\\s+forecast)?\\b)` +
             `(?=${rateClauseChar("450|595|605|800")}{0,120}\\b(?:tie(?:s|d)?|joint\\s+winners?)\\b)` +
-            `(?=${rateClauseChar("450|595|605|800")}{0,120}(?<![\\d.])300(?![\\d.]))` +
+            `(?=${rateClauseChar("450|595|605|800")}{0,120}(?<![\\d.])300${NUMERIC_END})` +
             `(?=${rateClauseChar("450|595|605|800")}{0,140}\\bno\\s+tie[-\\s]?breaker\\b)`,
           "i",
         ),
         new RegExp(
-          `(?<![\\d.])605(?![\\d.])` +
-            `(?=${rateClauseChar("450|595|600|800")}{0,100}\\bbook(?:\\s+tent)?(?:\\s+now)?\\b(?:(?!\\bwait\\b)${rateClauseChar("450|595|600|800")}){0,30}(?<![\\d.])300(?![\\d.]))` +
-            `(?=${rateClauseChar("450|595|600|800")}{0,120}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("450|595|600|800")}){0,30}(?<![\\d.])302(?![\\d.]))`,
+          `(?<![\\d.])605${NUMERIC_END}` +
+            `(?=${rateClauseChar("450|595|600|800")}{0,100}\\bbook(?:\\s+tent)?(?:\\s+now)?\\b(?:(?!\\bwait\\b)${rateClauseChar("450|595|600|800")}){0,30}(?<![\\d.])300${NUMERIC_END})` +
+            `(?=${rateClauseChar("450|595|600|800")}{0,120}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("450|595|600|800")}){0,30}(?<![\\d.])302${NUMERIC_END})`,
           "i",
         ),
         new RegExp(
-          `(?<![\\d.])800(?![\\d.])` +
-            `(?=${rateClauseChar("450|595|600|605")}{0,100}\\bbook(?:\\s+tent)?(?:\\s+now)?\\b(?:(?!\\bwait\\b)${rateClauseChar("450|595|600|605")}){0,30}(?<![\\d.])300(?![\\d.]))` +
-            `(?=${rateClauseChar("450|595|600|605")}{0,130}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("450|595|600|605")}){0,50}(?<![\\d.])360(?![\\d.]))` +
+          `(?<![\\d.])800${NUMERIC_END}` +
+            `(?=${rateClauseChar("450|595|600|605")}{0,100}\\bbook(?:\\s+tent)?(?:\\s+now)?\\b(?:(?!\\bwait\\b)${rateClauseChar("450|595|600|605")}){0,30}(?<![\\d.])300${NUMERIC_END})` +
+            `(?=${rateClauseChar("450|595|600|605")}{0,130}\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\bbook\\b)${rateClauseChar("450|595|600|605")}){0,50}(?<![\\d.])360${NUMERIC_END})` +
             `(?=${rateClauseChar("450|595|600|605")}{0,130}\\bskip(?:s|ping)?\\b${rateClauseChar("450|595|600|605")}{0,25}\\bboth\\b)`,
           "i",
         ),
@@ -544,8 +546,8 @@ export function buildTentForecastGradingSpec(
         "(?:^|[;\\n]|\\.(?:\\s|$))" +
           `(?=${sentenceChar}{0,180}(?:\\bcertain[-\\s]?(?:payment|rush)\\b|\\b(?:as|for)\\s+(?:a\\s+)?certain\\s+payment\\b))` +
           `(?=${sentenceChar}{0,180}\\b(?:wrong(?:ly)?|error|decoy|mispric(?:e|es|ed|ing)|revers(?:e|es|ed|ing)|overturn(?:s|ed|ing)|falsely|mistakenly)\\b)` +
-          `(?=${sentenceChar}{0,180}(?:\\bwait(?:\\s+for\\s+forecast)?\\b(?:(?!\\b(?:240|recommend)\\b)${sentenceChar}){0,35}(?<![\\d.])450(?![\\d.])|(?<![\\d.])450(?![\\d.])(?:(?!\\b(?:240|recommend)\\b)${sentenceChar}){0,30}\\b(?:for\\s+)?wait\\b))` +
-          `(?=${sentenceChar}{0,180}\\b(?:favor(?:s|ed|ing)?|pick(?:s|ed|ing)?|recommend(?:s|ed|ing)?|choos(?:e|es|ing)|select(?:s|ed|ing)?|revers(?:e|es|ed|ing)|overturn(?:s|ed|ing)|flip(?:s|ped|ping)?)\\b(?:(?!\\b(?:over|vs\\.?|versus|wait)\\b)${sentenceChar}){0,40}\\b(?:book(?:\\s+tent)?\\s+now|booking(?:\\s+a?\\s*tent)?\\s+now)\\b)` +
+          `(?=${sentenceChar}{0,180}(?:\\bwait(?:ing)?(?:\\s+for\\s+forecast)?\\b(?:(?!\\b(?:240|recommend)\\b)${sentenceChar}){0,35}(?<![\\d.])450${NUMERIC_END}|(?<![\\d.])450${NUMERIC_END}(?:(?!\\b(?:240|recommend)\\b)${sentenceChar}){0,30}\\b(?:for\\s+)?wait(?:ing)?\\b))` +
+          `(?=${sentenceChar}{0,180}\\b(?:favor(?:s|ed|ing)?|pick(?:s|ed|ing)?|recommend(?:s|ed|ing)?|choos(?:e|es|ing)|select(?:s|ed|ing)?|revers(?:e|es|ed|ing)|overturn(?:s|ed|ing)|flip(?:s|ped|ping)?)\\b(?:(?!\\b(?:over|vs\\.?|versus|wait(?:ing)?)\\b)${sentenceChar}){0,40}\\b(?:book(?:\\s+tent)?\\s+now|booking(?:\\s+a?\\s*tent)?\\s+now)\\b)` +
           `${sentenceChar}+`,
         "i",
       ),
