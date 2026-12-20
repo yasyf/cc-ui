@@ -1006,7 +1006,7 @@ describe("live updates, events, and sandboxed custom block", () => {
                 }
                 document.getElementById("c-ans").addEventListener("click", () => {
                   window.__clicks.ans += 1;
-                  kit.answer("dec-401", "Adopt Verus");
+                  setTimeout(() => kit.answer("dec-401", "Adopt Verus"), 6500);
                 });
                 document.getElementById("c-batch").addEventListener("click", () => {
                   window.__clicks.batch += 1;
