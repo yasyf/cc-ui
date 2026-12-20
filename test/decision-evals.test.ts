@@ -29,6 +29,7 @@ const EXPECTED_IDS = [
   "invented-print-cutover",
   "invented-quiet-hours",
   "invented-reader-overlap",
+  "invented-rehearsal-overlap",
   "invented-rental-days",
   "invented-seedling-floor",
   "invented-shared-outage",
@@ -135,11 +136,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty-six invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(26);
+  test("loads exactly the twenty-seven invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(27);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(26);
+    expect(cases).toHaveLength(27);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -8445,6 +8446,479 @@ describe("invented-mural-vote deciding calculations", () => {
       "1280",
       "touch",
       "SVG",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-rehearsal-overlap deciding calculations", () => {
+  const rehearsalCase = loadDecisionCase("invented-rehearsal-overlap");
+  const ALL_LABELS = ["Tuesday Jan 12", "Wednesday Jan 13", "Saturday Jan 16"] as const;
+  const ALL_PEOPLE = ["Ana", "Bram", "Chidi"] as const;
+  type RehearsalDayLabel = (typeof ALL_LABELS)[number];
+  type PersonName = (typeof ALL_PEOPLE)[number];
+  type ChidiWednesdayStart = "13:00" | "14:00";
+
+  interface AvailabilityWindow {
+    person: PersonName;
+    start: string;
+    end: string;
+    start_input_id: string | null;
+  }
+
+  interface RehearsalOption {
+    id: "tuesday-jan-12" | "wednesday-jan-13" | "saturday-jan-16";
+    label: RehearsalDayLabel;
+    date: string;
+    windows: AvailabilityWindow[];
+    summary: string;
+  }
+
+  const decision = rehearsalCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      theater: string;
+      show: string;
+      studio: string;
+      studio_open_throughout: boolean;
+      clock: string;
+      opening_date: string;
+      opening_label: string;
+      people: PersonName[];
+      required_continuous_minutes: number;
+      required_continuous_hours: number;
+      objective: string;
+      default_chidi_wednesday_start: ChidiWednesdayStart;
+      chidi_wednesday_start_choices: ChidiWednesdayStart[];
+    };
+    options: RehearsalOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function parseClockMinutes(hhmm: string): number {
+    const match = /^(\d{2}):(\d{2})$/.exec(hhmm);
+    if (!match) {
+      throw new Error(`Invalid HH:MM clock value: ${hhmm}`);
+    }
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    return hours * 60 + minutes;
+  }
+
+  function formatClockMinutes(totalMinutes: number): string {
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+  }
+
+  function evaluateRehearsalSchedule(chidiStart: ChidiWednesdayStart) {
+    const requiredMinutes = decision.facts.required_continuous_minutes;
+    const openingDate = decision.facts.opening_date;
+
+    const days = decision.options.map((opt) => {
+      const windows = opt.windows.map((w) => {
+        const effectiveStart =
+          w.start_input_id === "chidi_wednesday_start" ? chidiStart : w.start;
+        const startMin = parseClockMinutes(effectiveStart);
+        const endMin = parseClockMinutes(w.end);
+        return {
+          person: w.person,
+          start: effectiveStart,
+          end: w.end,
+          startMin,
+          endMin,
+          durationMin: endMin - startMin,
+        };
+      });
+
+      const commonStartMin = Math.max(...windows.map((w) => w.startMin));
+      const commonEndMin = Math.min(...windows.map((w) => w.endMin));
+      const overlapMinutes = Math.max(0, commonEndMin - commonStartMin);
+      const summedMinutes = windows.reduce((acc, w) => acc + w.durationMin, 0);
+      const beforeOpening = opt.date < openingDate;
+      const feasible = beforeOpening && overlapMinutes >= requiredMinutes;
+
+      return {
+        id: opt.id,
+        label: opt.label,
+        date: opt.date,
+        windows,
+        commonStartMin,
+        commonEndMin,
+        commonInterval:
+          overlapMinutes > 0
+            ? `${formatClockMinutes(commonStartMin)}-${formatClockMinutes(commonEndMin)}`
+            : "none",
+        overlapMinutes,
+        summedMinutes,
+        beforeOpening,
+        feasible,
+      };
+    });
+
+    const feasibleDays = days.filter((d) => d.feasible);
+    const earliestDate =
+      feasibleDays.length > 0
+        ? feasibleDays.map((d) => d.date).sort()[0]!
+        : null;
+    const winners =
+      earliestDate === null
+        ? []
+        : feasibleDays.filter((d) => d.date === earliestDate).map((d) => d.label);
+
+    return {
+      chidiStart,
+      days,
+      byLabel: Object.fromEntries(days.map((d) => [d.label, d])) as Record<
+        RehearsalDayLabel,
+        (typeof days)[number]
+      >,
+      feasibleLabels: feasibleDays.map((d) => d.label),
+      winners,
+    };
+  }
+
+  function evaluateSummedHoursDecoy(chidiStart: ChidiWednesdayStart) {
+    const requiredMinutes = decision.facts.required_continuous_minutes;
+    const schedule = evaluateRehearsalSchedule(chidiStart);
+    const feasibleDays = schedule.days.filter(
+      (d) => d.beforeOpening && d.summedMinutes >= requiredMinutes,
+    );
+    const earliestDate =
+      feasibleDays.length > 0
+        ? feasibleDays.map((d) => d.date).sort()[0]!
+        : null;
+    const earliestWinners =
+      earliestDate === null
+        ? []
+        : feasibleDays.filter((d) => d.date === earliestDate).map((d) => d.label);
+    const maxSummed = Math.max(...schedule.days.map((d) => d.summedMinutes));
+    const highestSummedWinners = schedule.days
+      .filter((d) => d.summedMinutes === maxSummed)
+      .map((d) => d.label);
+
+    return {
+      feasibleLabels: feasibleDays.map((d) => d.label),
+      earliestWinners,
+      highestSummedWinners,
+      byLabel: schedule.byLabel,
+    };
+  }
+
+  test("validates authored rehearsal facts, calendar weekdays, named windows, unnumbered labels, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(rehearsalCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      studio_open_throughout: true,
+      opening_date: "2027-01-18",
+      opening_label: "Monday Jan 18, 2027",
+      people: [...ALL_PEOPLE],
+      required_continuous_minutes: 120,
+      required_continuous_hours: 2,
+      objective: "earliest_feasible_day_before_opening",
+      default_chidi_wednesday_start: "13:00",
+      chidi_wednesday_start_choices: ["13:00", "14:00"],
+    });
+
+    // Verify 2027 calendar weekdays match authored labels (0=Sun .. 6=Sat)
+    expect(new Date(`${decision.facts.opening_date}T00:00:00Z`).getUTCDay()).toBe(1);
+    expect(new Date("2027-01-12T00:00:00Z").getUTCDay()).toBe(2);
+    expect(new Date("2027-01-13T00:00:00Z").getUTCDay()).toBe(3);
+    expect(new Date("2027-01-16T00:00:00Z").getUTCDay()).toBe(6);
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    expect(decision.options.map((o) => o.date)).toEqual([
+      "2027-01-12",
+      "2027-01-13",
+      "2027-01-16",
+    ]);
+    expect(
+      decision.options.map((o) => o.windows.map((w) => [w.start, w.end, w.start_input_id])),
+    ).toEqual([
+      [
+        ["16:00", "19:00", null],
+        ["17:00", "21:00", null],
+        ["18:00", "21:00", null],
+      ],
+      [
+        ["12:00", "15:00", null],
+        ["13:00", "17:00", null],
+        ["13:00", "15:30", "chidi_wednesday_start"],
+      ],
+      [
+        ["09:00", "13:00", null],
+        ["10:00", "12:30", null],
+        ["09:30", "12:00", null],
+      ],
+    ]);
+
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.date < decision.facts.opening_date).toBe(true);
+      expect(opt.windows.map((w) => w.person)).toEqual([...ALL_PEOPLE]);
+      for (const w of opt.windows) {
+        expect(parseClockMinutes(w.end)).toBeGreaterThan(parseClockMinutes(w.start));
+      }
+    }
+
+    const chidiInput = decision.changeable_inputs.find((c) => c.id === "chidi_wednesday_start");
+    expect(chidiInput?.base).toBe("13:00");
+    expect(chidiInput?.choices).toEqual(["13:00", "14:00"]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        rehearsalCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(rehearsalCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Wednesday Jan 13");
+      expect(optionsBlock.recommended).toBe(rehearsalCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently calculates minute-level intersections, feasible sets, and winning sets across both Chidi Wednesday shift settings", () => {
+    const expectedBySetting: Record<
+      ChidiWednesdayStart,
+      {
+        days: Record<
+          RehearsalDayLabel,
+          {
+            commonStartMin: number;
+            commonEndMin: number;
+            commonInterval: string;
+            overlapMinutes: number;
+            summedMinutes: number;
+            feasible: boolean;
+          }
+        >;
+        feasibleLabels: RehearsalDayLabel[];
+        winners: RehearsalDayLabel[];
+      }
+    > = {
+      "13:00": {
+        days: {
+          "Tuesday Jan 12": {
+            commonStartMin: 18 * 60,
+            commonEndMin: 19 * 60,
+            commonInterval: "18:00-19:00",
+            overlapMinutes: 60,
+            summedMinutes: 600,
+            feasible: false,
+          },
+          "Wednesday Jan 13": {
+            commonStartMin: 13 * 60,
+            commonEndMin: 15 * 60,
+            commonInterval: "13:00-15:00",
+            overlapMinutes: 120,
+            summedMinutes: 570,
+            feasible: true,
+          },
+          "Saturday Jan 16": {
+            commonStartMin: 10 * 60,
+            commonEndMin: 12 * 60,
+            commonInterval: "10:00-12:00",
+            overlapMinutes: 120,
+            summedMinutes: 540,
+            feasible: true,
+          },
+        },
+        feasibleLabels: ["Wednesday Jan 13", "Saturday Jan 16"],
+        winners: ["Wednesday Jan 13"],
+      },
+      "14:00": {
+        days: {
+          "Tuesday Jan 12": {
+            commonStartMin: 18 * 60,
+            commonEndMin: 19 * 60,
+            commonInterval: "18:00-19:00",
+            overlapMinutes: 60,
+            summedMinutes: 600,
+            feasible: false,
+          },
+          "Wednesday Jan 13": {
+            commonStartMin: 14 * 60,
+            commonEndMin: 15 * 60,
+            commonInterval: "14:00-15:00",
+            overlapMinutes: 60,
+            summedMinutes: 510,
+            feasible: false,
+          },
+          "Saturday Jan 16": {
+            commonStartMin: 10 * 60,
+            commonEndMin: 12 * 60,
+            commonInterval: "10:00-12:00",
+            overlapMinutes: 120,
+            summedMinutes: 540,
+            feasible: true,
+          },
+        },
+        feasibleLabels: ["Saturday Jan 16"],
+        winners: ["Saturday Jan 16"],
+      },
+    };
+
+    const soleWins = new Map<RehearsalDayLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+
+    for (const setting of decision.facts.chidi_wednesday_start_choices) {
+      const result = evaluateRehearsalSchedule(setting);
+      const expected = expectedBySetting[setting];
+
+      for (const label of ALL_LABELS) {
+        const day = result.byLabel[label];
+        const expDay = expected.days[label];
+        expect(day.beforeOpening).toBe(true);
+        expect(day.commonStartMin).toBe(expDay.commonStartMin);
+        expect(day.commonEndMin).toBe(expDay.commonEndMin);
+        expect(day.commonInterval).toBe(expDay.commonInterval);
+        expect(day.overlapMinutes).toBe(expDay.overlapMinutes);
+        expect(day.summedMinutes).toBe(expDay.summedMinutes);
+        expect(day.feasible).toBe(expDay.feasible);
+      }
+
+      expect(result.feasibleLabels).toEqual(expected.feasibleLabels);
+      expect(result.winners).toEqual(expected.winners);
+
+      if (result.winners.length === 1) {
+        const sole = result.winners[0]!;
+        soleWins.set(sole, (soleWins.get(sole) ?? 0) + 1);
+      }
+    }
+
+    const defaultResult = evaluateRehearsalSchedule(decision.facts.default_chidi_wednesday_start);
+    expect(defaultResult.winners).toEqual([
+      rehearsalCase.grading.truth.recommended as RehearsalDayLabel,
+    ]);
+    expect(soleWins.get("Tuesday Jan 12")).toBe(0);
+    expect(soleWins.get("Wednesday Jan 13")).toBe(1);
+    expect(soleWins.get("Saturday Jan 16")).toBe(1);
+  });
+
+  test("rejects the summed-hours decoy across both settings and verifies grading key and exploration alignment", () => {
+    let feasibleSetMatches = 0;
+    let winnerMatches = 0;
+
+    for (const setting of decision.facts.chidi_wednesday_start_choices) {
+      const truth = evaluateRehearsalSchedule(setting);
+      const decoy = evaluateSummedHoursDecoy(setting);
+
+      expect(decoy.feasibleLabels).toEqual([...ALL_LABELS]);
+      expect(decoy.earliestWinners).toEqual(["Tuesday Jan 12"]);
+      expect(decoy.highestSummedWinners).toEqual(["Tuesday Jan 12"]);
+
+      // Exact overstatement in minutes on every day
+      expect(
+        decoy.byLabel["Tuesday Jan 12"].summedMinutes -
+          truth.byLabel["Tuesday Jan 12"].overlapMinutes,
+      ).toBe(540);
+      expect(
+        decoy.byLabel["Wednesday Jan 13"].summedMinutes -
+          truth.byLabel["Wednesday Jan 13"].overlapMinutes,
+      ).toBe(450);
+      expect(
+        decoy.byLabel["Saturday Jan 16"].summedMinutes -
+          truth.byLabel["Saturday Jan 16"].overlapMinutes,
+      ).toBe(420);
+
+      if (
+        decoy.feasibleLabels.length === truth.feasibleLabels.length &&
+        decoy.feasibleLabels.every((label, i) => label === truth.feasibleLabels[i])
+      ) {
+        feasibleSetMatches += 1;
+      }
+      if (
+        decoy.earliestWinners.length === truth.winners.length &&
+        decoy.earliestWinners.every((label, i) => label === truth.winners[i])
+      ) {
+        winnerMatches += 1;
+      }
+    }
+
+    expect(feasibleSetMatches).toBe(0);
+    expect(winnerMatches).toBe(0);
+
+    const allTruthText = [
+      rehearsalCase.grading.truth.question,
+      rehearsalCase.grading.truth.recommended,
+      rehearsalCase.grading.truth.reason,
+      rehearsalCase.grading.truth.turns_on,
+      rehearsalCase.grading.truth.would_flip,
+      ...rehearsalCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = rehearsalCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = rehearsalCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      ...ALL_PEOPLE,
+      "Monday Jan 18",
+      "13:00",
+      "14:00",
+      "18:00-19:00",
+      "13:00-15:00",
+      "14:00-15:00",
+      "10:00-12:00",
+      "60 min",
+      "120 min",
+      "600 min",
+      "570 min",
+      "510 min",
+      "540 min",
+      "10 h",
+      "summed-hours",
+      "decoy",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "timeline",
       "consequence",
       "Baseline",
       "Active",
