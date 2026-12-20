@@ -1,0 +1,104 @@
+{
+  "id": "invented-signup-switch",
+  "truth": {
+    "question": "Which signup transition setup should Maple Hall Community Kitchen use so nobody signed up is turned away on Thursday and no phone is required?",
+    "options": [
+      {
+        "label": "Single-day switch via phone line",
+        "costs": "Single-day switch to the online system with a volunteer phone line for offline households before Monday's cutoff; unique household slip cross-off at Thursday's door; no Monday typist needed.",
+        "follows": "Fails the no-phone-required goal because offline households without a phone cannot sign up. Matches unfiltered (all 8), single-day (3), and single-day + phone line (1). Never guarantees both goals under either Monday typist setting."
+      },
+      {
+        "label": "Single-day switch via hall kiosk",
+        "costs": "Single-day switch to the online system with an in-hall kiosk for offline signups; unique household slip cross-off at Thursday's door; no phone and no Monday typist needed.",
+        "follows": "Fails because the hall is locked every day except Thursday, so offline households cannot reach the kiosk before Monday's cutoff and are left off Thursday's list. Matches unfiltered (all 8), single-day (3), and single-day + hall kiosk (1). Never guarantees both goals under either Monday typist setting."
+      },
+      {
+        "label": "Single-day switch via Monday paper transcription",
+        "costs": "Single-day switch to the online system with outdoor porch-box paper slips transcribed Monday evening into the online roster; unique household slip cross-off at Thursday's door; no phone and no locked-hall entry needed.",
+        "follows": "Blocked at baseline because the Monday evening typist is unavailable, so paper signups cannot be transcribed before Thursday. Toggling the Monday evening typist to available makes it guaranteed alongside Parallel weeks: merged door list with door slip check (no tie breaker); toggling the typist back off restores Parallel weeks: merged door list with door slip check alone. Matches unfiltered (all 8), single-day (3), and single-day + paper transcribed Monday evening (1)."
+      },
+      {
+        "label": "Parallel weeks: paper-only door list with door slip check",
+        "costs": "Four weeks parallel paper (outdoor porch box brought straight to Thursday's door, no Monday typist) and online signups, using a paper-only Thursday door list with unique household slip cross-off.",
+        "follows": "Fails because online signup is always available and a paper-only door list misses every household that signed up online, turning them away on Thursday. Matches unfiltered (all 8), parallel (5), parallel + paper-only (1), parallel + paper-only + door slip check (1), and parallel + door slip check (4). Never guarantees both goals."
+      },
+      {
+        "label": "Parallel weeks: online-only printout with form surname block",
+        "costs": "Four weeks parallel paper and online signups (no Monday typist), printing only online signups for Thursday's door while the online form refuses duplicate surnames.",
+        "follows": "Fails two ways: an online-only printout misses paper signups, and refusing duplicate surnames on the form turns away the second distinct household that shares a surname. Matches unfiltered (all 8), parallel (5), parallel + online-only (2), parallel + online-only + form refuses duplicate surnames (1), and parallel + form refuses duplicate surnames (2). Never guarantees both goals."
+      },
+      {
+        "label": "Parallel weeks: online-only printout with door slip check",
+        "costs": "Four weeks parallel paper and online signups (no Monday typist), checking unique household slips at Thursday's door from an online-only printout.",
+        "follows": "Fails because an online-only printout misses households that signed up on paper, turning them away on Thursday even though door slip checks distinguish shared surnames. Matches unfiltered (all 8), parallel (5), parallel + online-only (2), parallel + online-only + door slip check (1), and parallel + door slip check (4). Never guarantees both goals."
+      },
+      {
+        "label": "Parallel weeks: merged door list with door slip check",
+        "costs": "Four weeks parallel paper and online signups: porch-box paper slips are clipped directly beside Thursday's printed online roster at the door table (no Monday typist, no phone, no locked-hall entry), and Thursday's door checks unique household slips.",
+        "follows": "Sole baseline option that guarantees both goals—captures both paper and online signups without a Monday typist and serves both distinct households sharing a surname. Matches unfiltered (all 8), parallel (5), parallel + merged (2), parallel + merged + door slip check (2, alongside ambiguous Option 8), and parallel + door slip check (4). Remains guaranteed when the Monday evening typist is toggled available (joint guaranteed options with Single-day switch via Monday paper transcription, no tie breaker) and returns as the sole guaranteed option when toggled back off."
+      },
+      {
+        "label": "Parallel weeks: merged door list with duplicate handling unspecified",
+        "costs": "Four weeks parallel paper and online signups with porch-box paper slips clipped directly beside Thursday's printed online roster (no Monday typist, no phone, no locked-hall entry), but duplicate handling is left unspecified.",
+        "follows": "Overlapping ambiguous option: compatible with parallel + merged + door slip check (matching alongside Option 7 for count 2) and also compatible with parallel + merged + form refuses duplicate surnames (matching alone for count 1, and in parallel + form refuses duplicate surnames alongside Option 5 for count 2), yet never guarantees the goals because duplicate surname refusal is not ruled out. Always name its duplicate-handling ambiguity explicitly."
+      }
+    ],
+    "recommended": "Parallel weeks: merged door list with door slip check",
+    "reason": "With the Monday evening typist unavailable, only Parallel weeks: merged door list with door slip check guarantees that nobody signed up is turned away on Thursday and no phone is required: outdoor porch-box paper slips join Thursday's printed online roster directly at the door table with no Monday typist, and unique household slip checks serve both distinct households sharing a surname. Every other offered option either requires a phone, depends on the locked hall before Thursday, needs the unavailable Monday evening typist, omits one signup channel, refuses duplicate surnames, or leaves duplicate handling unspecified.",
+    "turns_on": "Separating compatible stacked-choice path matches from guaranteed goal satisfaction across eight offered setups: handling an unoffered path (paper-only + form refuses duplicate surnames -> 0 matches) without inventing a match, explicitly naming the duplicate-handling ambiguity of Option 8 across both merged duplicate paths, explaining how parallel paper reaches the merged Thursday door list directly without a Monday typist, and updating guaranteed options when the Monday evening typist assumption is toggled.",
+    "would_flip": "At baseline (Monday evening typist unavailable), only Parallel weeks: merged door list with door slip check guarantees both goals (1 guaranteed option). Toggling the Monday evening typist to available adds Single-day switch via Monday paper transcription as a second guaranteed setup alongside Parallel weeks: merged door list with door slip check (2 guaranteed options, no tie breaker); toggling the Monday evening typist back off restores Parallel weeks: merged door list with door slip check alone. Options 1, 2, 4, 5, 6, and 8 never guarantee both goals under either typist setting, and path compatibility counts do not change when the typist toggle flips."
+  },
+  "must_let_him": [
+    "From the first screen, before scrolling or opening anything, at both 390 px phone and desktop widths, display the exact card question as the single visible level-1 heading (<h1>) above the options, lead with the kitchen coordinator's quoted purpose and the decisive fact (only Parallel weeks: merged door list with door slip check guarantees both goals at baseline; porch-box paper slips reach the merged Thursday door list directly in parallel mode with no Monday typist; compatible paths differ from guaranteed success; paper-only + form refuses duplicate surnames is unoffered with 0 matches; and Option 8's unspecified duplicate handling overlaps both merged duplicate paths without guaranteeing success), and keep the unchanged baseline recommendation visually separate from the active guaranteed set.",
+    "See each of the eight offered options (using their exact unnumbered labels, with no leading 1. to 8. prefixes) drawn with its own route picture showing how offline/paper and online signups travel from Monday's cutoff to Thursday's door table and where each failure or ambiguity occurs, paired with its own live consequence line.",
+    "Narrow stacked choices reversibly without prescribing a fixed default layout or question order, seeing accurate compatible path counts at every step: all 8 reachable unfiltered, 3 single-day, 5 parallel, 1 paper-only, 2 online-only, 2 merged, 2 for merged + door slip check (Options 7 and 8), 1 for merged + form refuses duplicate surnames (Option 8 alone), 4 for parallel + door slip check (Options 4, 6, 7, and 8), 2 for parallel + form refuses duplicate surnames (Options 5 and 8), and 0 for unoffered paper-only + form refuses duplicate surnames.",
+    "Visit the unoffered path (parallel + paper-only + form refuses duplicate surnames) and see 0 matching offered options reported explicitly without inventing a match or trapping the reader, then reverse or clear any narrowing step to restore broader matches cleanly.",
+    "Distinguish compatible path matches from guaranteed success on overlapping paths: on parallel + merged + door slip check show both Parallel weeks: merged door list with door slip check (Option 7) and Parallel weeks: merged door list with duplicate handling unspecified (Option 8) as compatible (2 matches) while naming Option 8's unspecified duplicate-handling ambiguity explicitly and marking only Option 7 as guaranteed; on parallel + merged + form refuses duplicate surnames show Parallel weeks: merged door list with duplicate handling unspecified as compatible (1 match) and still not guaranteed.",
+    "Keep all eight original offered options accessible and inspectable throughout exploration—narrowing stacked choices never permanently hides an original option or drops any of the eight exact labels from the recordable choices.",
+    "Toggle Monday evening typist available reversibly without a reload: turning it on adds Single-day switch via Monday paper transcription alongside Parallel weeks: merged door list with door slip check as guaranteed (2 guaranteed options, no tie breaker) while keeping the fixed baseline recommendation distinct and leaving Options 1, 2, 4, 5, 6, and 8 unguaranteed; turning it back off restores Parallel weeks: merged door list with door slip check alone; clearly explain why parallel merged door list needs no Monday typist.",
+    "Keep exploration strictly separate from deliberate one-step Pick and Undo on both 390 px phone and desktop with no sideways scrolling: answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" starting with each of the eight exact unnumbered option labels), the quoted Pick button ('Pick \"<exact option label>\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires shortcutTarget: document so body-level bare digits 1 to 8 move DOM focus and selection without recording (narrowing stacked choices, hitting the 0-match unoffered path, toggling the Monday typist, and inspecting route pictures also record nothing), onPick calling setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed), and onUndo clearing recorded state via setRecordState({ status: \"idle\" }) and dispatching a matching bubbling, composed cc-undo event ({ id, label }) so the Recorded confirmation clears and all eight original choices restore with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state."
+  ],
+  "tasks": [
+    {
+      "ask": "At baseline (Monday evening typist unavailable), which of the eight offered setups guarantees both goals, and why does each of the other seven fail or remain unguaranteed?",
+      "answer": "Only Parallel weeks: merged door list with door slip check (Option 7) guarantees both goals. Option 1 (phone line) requires a phone. Option 2 (hall kiosk) needs the hall before Thursday when it is locked except Thursday. Option 3 (Monday paper transcription) needs the unavailable Monday evening typist. Option 4 (paper-only door list) misses online signups. Option 5 (online-only printout + form surname block) misses paper signups and refuses the second distinct household sharing a surname. Option 6 (online-only printout + door slip check) misses paper signups. Option 8 (merged door list + duplicate handling unspecified) fails to rule out duplicate surname refusal, so it never guarantees the goals."
+    },
+    {
+      "ask": "Why does Parallel weeks: merged door list with door slip check need no Monday evening typist, whereas Single-day switch via Monday paper transcription does?",
+      "answer": "In four-week parallel mode, offline households drop paper signup slips in the outdoor porch box before Monday's cutoff, and on Thursday morning volunteers bring those physical slips straight to the door table and clip them beside the printed online roster to form one merged door list—no Monday evening typing is needed. In Single-day switch via Monday paper transcription, the online system is the sole record, so paper slips must be typed into it on Monday evening, which requires the Monday evening typist."
+    },
+    {
+      "ask": "Give the exact compatible-option counts when narrowing stacked choices: unfiltered, single-day switch, four-week parallel, parallel paper-only, parallel online-only, and parallel merged.",
+      "answer": "All 8 offered setups are reachable unfiltered (8). Single-day switch matches 3 setups (phone line, hall kiosk, Monday paper transcription; 1 each by offline route). Four-week parallel matches 5 setups (Options 4 through 8): paper-only matches 1 (Option 4), online-only matches 2 (Options 5 and 6), and merged matches 2 (Options 7 and 8)."
+    },
+    {
+      "ask": "Narrow to parallel + merged + door slip check. Which options match, how many are guaranteed, and what must the page say about ambiguity?",
+      "answer": "Two compatible options match: Parallel weeks: merged door list with door slip check (Option 7) and Parallel weeks: merged door list with duplicate handling unspecified (Option 8). Only Option 7 guarantees both goals; Option 8 is included as compatible solely because its duplicate handling is left unspecified, and the page must name that ambiguity explicitly rather than treating Option 8 as guaranteed."
+    },
+    {
+      "ask": "Narrow to parallel + merged + form refuses duplicate surnames, and compare with parallel + online-only + form refuses duplicate surnames.",
+      "answer": "Parallel + merged + form refuses duplicate surnames matches 1 compatible option—Parallel weeks: merged door list with duplicate handling unspecified (Option 8)—because leaving duplicate handling open does not rule out form surname refusal, and it guarantees 0 options. Parallel + online-only + form refuses duplicate surnames matches 1 option—Option 5—which explicitly fails both by missing paper signups and by turning away the second distinct household sharing a surname. Across parallel + form refuses duplicate surnames in any question order, exactly 2 options match (Options 5 and 8), with 0 guaranteed."
+    },
+    {
+      "ask": "Narrow to parallel + paper-only + form refuses duplicate surnames. What should the page show, and what happens when the reader reverses or clears that choice?",
+      "answer": "No offered setup pairs a paper-only door list with form surname refusal, so the page must show 0 matching offered options honestly and never invent a match or substitute another option. Reversing or clearing the narrowing choice restores the broader compatible set cleanly (1 option under parallel + paper-only, 5 under parallel, all 8 unfiltered) while keeping all eight original offered options accessible."
+    },
+    {
+      "ask": "Why do single-source door lists (Options 4, 5, 6) and duplicate surname refusal (Option 5) break the Thursday goal?",
+      "answer": "Because online signup is always available and offline households without a phone or online access use paper, a paper-only list (Option 4) misses online signups and an online-only printout (Options 5 and 6) misses paper signups—turning away signed-up households on Thursday. Because two distinct households share a surname and Thursday's door checks unique household slips rather than surnames, refusing duplicate surnames on the form (Option 5) turns away a different household that should be served."
+    },
+    {
+      "ask": "Toggle Monday evening typist available ON, then back OFF. How do guaranteed options, compatible path counts, and the fixed baseline recommendation behave?",
+      "answer": "Toggling Monday evening typist available ON adds Single-day switch via Monday paper transcription (Option 3) alongside Parallel weeks: merged door list with door slip check (Option 7), producing 2 guaranteed options with no tie breaker while Options 1, 2, 4, 5, 6, and 8 remain unguaranteed (Option 8 is still ambiguous). Toggling the typist back OFF restores Option 7 alone as guaranteed. Throughout both flips, the unchanged baseline recommendation remains Option 7 (typist unavailable), compatible path counts stay unchanged (all 8 reachable, parallel 5, merged 2, merged + door 2, paper-only + form 0), and all eight original options remain accessible."
+    },
+    {
+      "ask": "What must each option's individual route picture and consequence line show, and what must remain flexible about layout and question order?",
+      "answer": "Each of the eight options must have its own distinct route picture showing how offline/paper and online signups travel from Monday's cutoff to Thursday's door table and pinpointing where a phone requirement, locked hall, missing Monday typist, missed list source, surname block, or unspecified duplicate rule breaks or succeeds, paired with its own live consequence line. The page must not be forced into one prescribed default layout or fixed question order—any clear reversible narrowing flow (such as narrowing by mode, door list, or duplicate handling in any order) is valid as long as counts, ambiguity, unoffered-path honesty, and accessibility of all eight original options hold on 390 px phone and desktop."
+    },
+    {
+      "ask": "Explore stacked narrowing (including the 0-match unoffered path and overlapping merged + door slip check), toggle the Monday evening typist ON, press body-level digit keys 1 to 8 on 390 px phone and desktop, then deliberately Pick Single-day switch via Monday paper transcription in one step and press Undo. What should happen at each step?",
+      "answer": "Narrowing stacked choices, hitting the 0-match paper-only + form refusal path, inspecting the Option 7 and Option 8 overlap on merged + door slip check, toggling the Monday evening typist ON (showing Options 3 and 7 guaranteed while baseline stays Option 7), inspecting route pictures, and pressing body-level bare digits 1 to 8 via shortcutTarget: document all move focus/selection or update views without recording anything (option Enter also does not commit unless commitOnOptionEnter is enabled). Activating 'Pick \"Single-day switch via Monday paper transcription\"' emits one cc-pick event ({ id, label }) from answer-pick and triggers onPick to call setRecordState({ status: \"recorded\", id, label }), showing one visible role=\"status\" confirmation 'Recorded: \"Single-day switch via Monday paper transcription\"' with an 'Undo' button on both 390 px phone and desktop with no sideways scrolling. Activating 'Undo' triggers onUndo to call setRecordState({ status: \"idle\" }) and dispatch one matching bubbling, composed cc-undo event ({ id, label }), clearing the Recorded confirmation and restoring all eight original choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (typist ON)."
+    }
+  ]
+}
