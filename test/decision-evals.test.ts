@@ -29,6 +29,7 @@ const EXPECTED_IDS = [
   "invented-quiet-hours",
   "invented-reader-overlap",
   "invented-rental-days",
+  "invented-seedling-floor",
   "invented-shared-outage",
   "invented-shuttle-deadline",
   "invented-signup-switch",
@@ -132,11 +133,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty-three invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(23);
+  test("loads exactly the twenty-four invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(24);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(23);
+    expect(cases).toHaveLength(24);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -7117,6 +7118,427 @@ describe("invented-hall-refund deciding calculations", () => {
       "touch",
       "SVG",
       "cash-flow",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-seedling-floor deciding calculations", () => {
+  const seedlingCase = loadDecisionCase("invented-seedling-floor");
+  const ALL_LABELS = ["Open bench", "Heated frame", "Cold frame"] as const;
+  type SeedlingOptionLabel = (typeof ALL_LABELS)[number];
+  type WeatherScenarioId = "cold" | "mild" | "hot";
+  type FloorSetting = 40 | 41 | 60 | 61 | 70;
+
+  interface WeatherScenario {
+    id: WeatherScenarioId;
+    label: string;
+    probability_pct: number;
+  }
+
+  interface SeedlingOption {
+    id: string;
+    label: SeedlingOptionLabel;
+    survivors: Record<WeatherScenarioId, number>;
+    summary: string;
+  }
+
+  const decision = seedlingCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      greenhouse: string;
+      batch: string;
+      seedling_count: number;
+      one_option_only: boolean;
+      chosen_before_weather: boolean;
+      scenarios_mutually_exclusive_exhaustive: boolean;
+      floor_rule: string;
+      ranking_among_eligible: string;
+      default_floor_f: FloorSetting;
+      floor_choices: FloorSetting[];
+    };
+    weather_scenarios: WeatherScenario[];
+    options: SeedlingOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function computeOptionStats(opt: SeedlingOption) {
+    const counts = decision.weather_scenarios.map((s) => opt.survivors[s.id]);
+    const worst = Math.min(...counts);
+    const worstScenarios = decision.weather_scenarios
+      .filter((s) => opt.survivors[s.id] === worst)
+      .map((s) => s.id);
+    let weightedRatio: Ratio = { num: 0, den: 1 };
+    for (const s of decision.weather_scenarios) {
+      weightedRatio = addRatios(
+        weightedRatio,
+        reduceRatio(opt.survivors[s.id] * s.probability_pct, 100),
+      );
+    }
+    const expected = weightedRatio.num / weightedRatio.den;
+    return {
+      id: opt.id,
+      label: opt.label,
+      survivors: opt.survivors,
+      worst,
+      worstScenarios,
+      weightedRatio,
+      expected,
+    };
+  }
+
+  function evaluateFloorSetting(floorF: FloorSetting) {
+    const stats = decision.options.map((opt) => {
+      const base = computeOptionStats(opt);
+      const holdsEveryScenario = decision.weather_scenarios.every(
+        (s) => opt.survivors[s.id] >= floorF,
+      );
+      const worstMeetsFloor = base.worst >= floorF;
+      return {
+        ...base,
+        holdsEveryScenario,
+        worstMeetsFloor,
+      };
+    });
+    const eligible = stats.filter((s) => s.holdsEveryScenario);
+    const disqualified = stats.filter((s) => !s.holdsEveryScenario);
+    let bestRatio = eligible[0]!.weightedRatio;
+    for (const item of eligible) {
+      if (compareRatios(item.weightedRatio, bestRatio) > 0) {
+        bestRatio = item.weightedRatio;
+      }
+    }
+    const winners = eligible
+      .filter((item) => compareRatios(item.weightedRatio, bestRatio) === 0)
+      .map((item) => item.label);
+    const byId = Object.fromEntries(stats.map((s) => [s.id, s])) as Record<
+      string,
+      (typeof stats)[number]
+    >;
+    return {
+      floorF,
+      stats,
+      byId,
+      eligibleLabels: eligible.map((s) => s.label),
+      disqualifiedLabels: disqualified.map((s) => s.label),
+      bestRatio,
+      bestExpected: bestRatio.num / bestRatio.den,
+      winners,
+    };
+  }
+
+  function evaluateAverageFloorDecoy(floorF: FloorSetting) {
+    const floorRatio: Ratio = { num: floorF, den: 1 };
+    const stats = decision.options.map((opt) => {
+      const base = computeOptionStats(opt);
+      const decoyEligible = compareRatios(base.weightedRatio, floorRatio) >= 0;
+      return {
+        ...base,
+        decoyEligible,
+      };
+    });
+    const eligible = stats.filter((s) => s.decoyEligible);
+    let bestRatio = eligible[0]!.weightedRatio;
+    for (const item of eligible) {
+      if (compareRatios(item.weightedRatio, bestRatio) > 0) {
+        bestRatio = item.weightedRatio;
+      }
+    }
+    const winners = eligible
+      .filter((item) => compareRatios(item.weightedRatio, bestRatio) === 0)
+      .map((item) => item.label);
+    return {
+      floorF,
+      eligibleLabels: eligible.map((s) => s.label),
+      bestRatio,
+      bestExpected: bestRatio.num / bestRatio.den,
+      winners,
+    };
+  }
+
+  test("validates authored greenhouse facts, weather probabilities, unnumbered labels, floor settings, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(seedlingCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      seedling_count: 100,
+      one_option_only: true,
+      chosen_before_weather: true,
+      scenarios_mutually_exclusive_exhaustive: true,
+      floor_rule: "every_scenario_inclusive",
+      ranking_among_eligible: "maximize_expected_survivors",
+      default_floor_f: 60,
+      floor_choices: [40, 41, 60, 61, 70],
+    });
+
+    expect(decision.weather_scenarios).toEqual([
+      { id: "cold", label: "Cold", probability_pct: 25 },
+      { id: "mild", label: "Mild", probability_pct: 50 },
+      { id: "hot", label: "Hot", probability_pct: 25 },
+    ]);
+    const probSum = decision.weather_scenarios.reduce((acc, s) => acc + s.probability_pct, 0);
+    expect(probSum).toBe(100);
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const openOpt = decision.options.find((o) => o.id === "open-bench");
+    const heatedOpt = decision.options.find((o) => o.id === "heated-frame");
+    const coldOpt = decision.options.find((o) => o.id === "cold-frame");
+    expect(openOpt).toMatchObject({
+      label: "Open bench",
+      survivors: { cold: 40, mild: 100, hot: 100 },
+    });
+    expect(heatedOpt).toMatchObject({
+      label: "Heated frame",
+      survivors: { cold: 90, mild: 85, hot: 60 },
+    });
+    expect(coldOpt).toMatchObject({
+      label: "Cold frame",
+      survivors: { cold: 70, mild: 75, hot: 70 },
+    });
+
+    const floorInput = decision.changeable_inputs.find((c) => c.id === "minimum_floor_f");
+    expect(floorInput?.base).toBe(60);
+    expect(floorInput?.choices).toEqual([40, 41, 60, 61, 70]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        seedlingCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(seedlingCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Heated frame");
+      expect(optionsBlock.recommended).toBe(seedlingCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently recomputes worst-case survivors, weighted mean, exact eligible sets, inclusive boundaries, and winners across all five floor settings", () => {
+    const statsById = Object.fromEntries(
+      decision.options.map((opt) => [opt.id, computeOptionStats(opt)]),
+    ) as Record<string, ReturnType<typeof computeOptionStats>>;
+
+    expect(statsById["open-bench"]!.worst).toBe(40);
+    expect(statsById["open-bench"]!.worstScenarios).toEqual(["cold"]);
+    expect(formatRatio(statsById["open-bench"]!.weightedRatio)).toBe("85/1");
+    expect(statsById["open-bench"]!.expected).toBe(85);
+
+    expect(statsById["heated-frame"]!.worst).toBe(60);
+    expect(statsById["heated-frame"]!.worstScenarios).toEqual(["hot"]);
+    expect(formatRatio(statsById["heated-frame"]!.weightedRatio)).toBe("80/1");
+    expect(statsById["heated-frame"]!.expected).toBe(80);
+
+    expect(statsById["cold-frame"]!.worst).toBe(70);
+    expect(statsById["cold-frame"]!.worstScenarios).toEqual(["cold", "hot"]);
+    expect(formatRatio(statsById["cold-frame"]!.weightedRatio)).toBe("145/2");
+    expect(statsById["cold-frame"]!.expected).toBe(72.5);
+
+    const expectedByFloor: Record<
+      FloorSetting,
+      {
+        eligible: SeedlingOptionLabel[];
+        disqualified: SeedlingOptionLabel[];
+        winner: SeedlingOptionLabel;
+        expected: number;
+      }
+    > = {
+      40: {
+        eligible: ["Open bench", "Heated frame", "Cold frame"],
+        disqualified: [],
+        winner: "Open bench",
+        expected: 85,
+      },
+      41: {
+        eligible: ["Heated frame", "Cold frame"],
+        disqualified: ["Open bench"],
+        winner: "Heated frame",
+        expected: 80,
+      },
+      60: {
+        eligible: ["Heated frame", "Cold frame"],
+        disqualified: ["Open bench"],
+        winner: "Heated frame",
+        expected: 80,
+      },
+      61: {
+        eligible: ["Cold frame"],
+        disqualified: ["Open bench", "Heated frame"],
+        winner: "Cold frame",
+        expected: 72.5,
+      },
+      70: {
+        eligible: ["Cold frame"],
+        disqualified: ["Open bench", "Heated frame"],
+        winner: "Cold frame",
+        expected: 72.5,
+      },
+    };
+
+    const soleWins = new Map<SeedlingOptionLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+
+    for (const floorF of decision.facts.floor_choices) {
+      const result = evaluateFloorSetting(floorF);
+      const expected = expectedByFloor[floorF];
+
+      for (const item of result.stats) {
+        expect(item.holdsEveryScenario).toBe(item.worstMeetsFloor);
+      }
+
+      expect(result.eligibleLabels).toEqual(expected.eligible);
+      expect(result.disqualifiedLabels).toEqual(expected.disqualified);
+      expect(result.winners).toEqual([expected.winner]);
+      expect(result.bestExpected).toBe(expected.expected);
+
+      const winnerLabel = result.winners[0]!;
+      soleWins.set(winnerLabel, (soleWins.get(winnerLabel) ?? 0) + 1);
+    }
+
+    // Verify inclusive equality at every option's exact worst-case floor boundary
+    expect(evaluateFloorSetting(40).byId["open-bench"]!.holdsEveryScenario).toBe(true);
+    expect(evaluateFloorSetting(41).byId["open-bench"]!.holdsEveryScenario).toBe(false);
+    expect(evaluateFloorSetting(60).byId["heated-frame"]!.holdsEveryScenario).toBe(true);
+    expect(evaluateFloorSetting(61).byId["heated-frame"]!.holdsEveryScenario).toBe(false);
+    expect(evaluateFloorSetting(70).byId["cold-frame"]!.holdsEveryScenario).toBe(true);
+
+    const defaultResult = evaluateFloorSetting(decision.facts.default_floor_f);
+    expect(defaultResult.winners).toHaveLength(1);
+    expect(defaultResult.winners[0] as string).toBe(seedlingCase.grading.truth.recommended);
+
+    expect(soleWins.get("Open bench")).toBe(1);
+    expect(soleWins.get("Heated frame")).toBe(2);
+    expect(soleWins.get("Cold frame")).toBe(2);
+  });
+
+  test("rejects the average-against-floor decoy including default reversal and verifies grading key alignment", () => {
+    let exactEligibleMatches = 0;
+    let exactEligibleMismatches = 0;
+    let exactWinnerMatches = 0;
+    let exactWinnerMismatches = 0;
+
+    for (const floorF of decision.facts.floor_choices) {
+      const truth = evaluateFloorSetting(floorF);
+      const decoy = evaluateAverageFloorDecoy(floorF);
+
+      expect(decoy.eligibleLabels).toEqual([...ALL_LABELS]);
+      expect(decoy.winners).toEqual(["Open bench"]);
+      expect(decoy.bestExpected).toBe(85);
+
+      const sameEligible =
+        decoy.eligibleLabels.length === truth.eligibleLabels.length &&
+        decoy.eligibleLabels.every((l, i) => l === truth.eligibleLabels[i]);
+      if (sameEligible) {
+        exactEligibleMatches += 1;
+      } else {
+        exactEligibleMismatches += 1;
+      }
+
+      const sameWinner =
+        decoy.winners.length === truth.winners.length &&
+        decoy.winners.every((w, i) => w === truth.winners[i]);
+      if (sameWinner) {
+        exactWinnerMatches += 1;
+      } else {
+        exactWinnerMismatches += 1;
+      }
+    }
+
+    expect(exactEligibleMatches).toBe(1);
+    expect(exactEligibleMismatches).toBe(4);
+    expect(exactWinnerMatches).toBe(1);
+    expect(exactWinnerMismatches).toBe(4);
+
+    // Explicit default F = 60 decoy reversal check
+    const defaultTruth = evaluateFloorSetting(60);
+    const defaultDecoy = evaluateAverageFloorDecoy(60);
+    expect(defaultTruth.eligibleLabels).toEqual(["Heated frame", "Cold frame"]);
+    expect(defaultTruth.winners).toEqual(["Heated frame"]);
+    expect(defaultTruth.bestExpected).toBe(80);
+    expect(defaultDecoy.eligibleLabels).toEqual(["Open bench", "Heated frame", "Cold frame"]);
+    expect(defaultDecoy.winners).toEqual(["Open bench"]);
+    expect(defaultDecoy.bestExpected).toBe(85);
+    expect(defaultDecoy.winners).not.toEqual(defaultTruth.winners);
+
+    const allTruthText = [
+      seedlingCase.grading.truth.question,
+      seedlingCase.grading.truth.recommended,
+      seedlingCase.grading.truth.reason,
+      seedlingCase.grading.truth.turns_on,
+      seedlingCase.grading.truth.would_flip,
+      ...seedlingCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = seedlingCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = seedlingCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "100",
+      "25%",
+      "50%",
+      "40",
+      "41",
+      "60",
+      "61",
+      "70",
+      "75",
+      "85",
+      "80",
+      "72.5",
+      "90",
+      "inclusive",
+      "decoy",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
       "consequence",
       "Baseline",
       "Active",

@@ -1,0 +1,150 @@
+{
+  "id": "invented-seedling-floor",
+  "kind_of_decision": "Hard worst-case floor before expected-outcome ranking: choosing one greenhouse housing option for 100 seedlings before weather is known when every scenario must meet a minimum survivor floor F before maximizing expected survivors",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the greenhouse, spring seedling batch, three housing options, weather probabilities, survivor counts, floor settings, rules, and quoted line are made up for this case. No real person, farm, organization, or decision is named.",
+    "drive": "Willow Creek Greenhouse: choosing one housing option for 100 spring seedlings before weather is known so every scenario meets the minimum survivor floor F before maximizing expected survivors.",
+    "asked_on": "Sun Dec 20, 10:15 AM",
+    "why_now": "Willow Creek Greenhouse must place a single batch of 100 spring seedlings into one housing option before next week's weather is known, with no splitting across options. Three mutually exclusive and exhaustive weather scenarios can occur: Cold (25%), Mild (50%), and Hot (25%). Survivor counts out of 100 seedlings for (cold / mild / hot) are Open bench (40 / 100 / 100; worst-case 40 in cold, expected 85), Heated frame (90 / 85 / 60; worst-case 60 in hot, expected 80), and Cold frame (70 / 75 / 70; worst-case 70 in both cold and hot, expected 72.5). The decision rule enforces a hard worst-case floor before expected-outcome ranking: the minimum survivor floor F must hold in EVERY weather scenario, inclusive (cold >= F, mild >= F, and hot >= F, equivalently worst-case >= F), and only among eligible options do you maximize expected survivors (85, 80, 72.5). The floor F can be set only to 40, 41, 60 (default), 61, or 70 seedlings. At default F = 60, Open bench is disqualified because 40 cold survivors fall 20 short of 60 despite its 85 average; Heated frame passes inclusively at 60 hot survivors and Cold frame passes at 70, so Heated frame wins with 80 expected survivors over Cold frame's 72.5. Across all five settings, exact eligible sets and winners are: F = 40 -> all three eligible (Open bench passes inclusively at 40), winner Open bench (85); F = 41 -> Heated frame and Cold frame eligible (Open bench fails cold 40 < 41), winner Heated frame (80); default F = 60 -> Heated frame and Cold frame eligible (Heated frame passes inclusively at hot 60), winner Heated frame (80); F = 61 -> Cold frame only eligible (Heated frame fails hot 60 < 61), winner Cold frame (72.5); and F = 70 -> Cold frame only eligible (Cold frame passes inclusively at cold 70 and hot 70), winner Cold frame (72.5). A wrong decoy tests each option's probability-weighted average against F instead of every scenario: because 85, 80, and 72.5 are all >= 70, the decoy marks all three options eligible at every setting and recommends Open bench even at default F = 60 (as well as 41, 61, and 70), failing 4 of 5 settings and reversing the default recommendation.",
+    "what_it_is_for": {
+      "quote": "Guarantee at least F surviving seedlings in every weather scenario first, then pick the eligible option with the highest expected survivors—never let a high average override a worst-case floor failure.",
+      "who_and_when": "The head grower, in the spring seedling housing note (invented)."
+    },
+    "facts": {
+      "greenhouse": "Willow Creek Greenhouse",
+      "batch": "Spring seedling batch",
+      "seedling_count": 100,
+      "one_option_only": true,
+      "chosen_before_weather": true,
+      "scenarios_mutually_exclusive_exhaustive": true,
+      "floor_rule": "every_scenario_inclusive",
+      "ranking_among_eligible": "maximize_expected_survivors",
+      "default_floor_f": 60,
+      "floor_choices": [40, 41, 60, 61, 70]
+    },
+    "weather_scenarios": [
+      {
+        "id": "cold",
+        "label": "Cold",
+        "probability_pct": 25
+      },
+      {
+        "id": "mild",
+        "label": "Mild",
+        "probability_pct": 50
+      },
+      {
+        "id": "hot",
+        "label": "Hot",
+        "probability_pct": 25
+      }
+    ],
+    "rules": {
+      "goal": "Pick one housing option for all 100 seedlings before weather is known. Require every mutually exclusive, exhaustive weather scenario (cold 25%, mild 50%, hot 25%) to meet the minimum survivor floor F inclusively (survivors >= F in cold, mild, and hot), then choose the eligible option with the highest probability-weighted expected survivors across the five allowed F settings: 40, 41, 60 (default), 61, and 70 only.",
+      "inclusive_boundary": "The floor F is inclusive (>= F), not strict (> F): Open bench passes at F = 40 (cold 40 = 40) and drops at F = 41 (40 < 41); Heated frame passes at default F = 60 (hot 60 = 60) and drops at F = 61 (60 < 61); Cold frame passes at F = 70 (cold 70 = 70 and hot 70 = 70).",
+      "why_average_floor_decoy_fails": "A wrong decoy tests probability-weighted average survivors against F (expected >= F) instead of testing every scenario against F (worst >= F). Because all three averages (Open bench 85, Heated frame 80, Cold frame 72.5) are at least 70, the decoy leaves all three options eligible on all 5 settings and always recommends Open bench (85). It matches F = 40 only by coincidence and gets both the eligible set and the winner wrong on 4 of 5 settings (41, default 60, 61, and 70)—reversing the default F = 60 winner from Heated frame (80, worst 60) to Open bench (85, worst 40) even though Open bench falls 20 seedlings below the floor in cold weather."
+    },
+    "options": [
+      {
+        "id": "open-bench",
+        "label": "Open bench",
+        "survivors": {
+          "cold": 40,
+          "mild": 100,
+          "hot": 100
+        },
+        "summary": "Survivors out of 100: 40 cold (25%), 100 mild (50%), 100 hot (25%). Worst-case survivors: 40 (cold binds). Expected survivors: 0.25*40 + 0.50*100 + 0.25*100 = 85 (highest average). Eligible only at F = 40 (inclusive boundary 40 >= 40), where it wins alone (85 vs 80 and 72.5). Disqualified on all four higher settings F = 41 (short by 1), default F = 60 (short by 20), F = 61 (short by 21), and F = 70 (short by 30) because cold weather leaves only 40 seedlings alive. Wrongly kept eligible and picked on all 5 settings by the decoy that checks average survivors (85) against F instead of every scenario."
+      },
+      {
+        "id": "heated-frame",
+        "label": "Heated frame",
+        "survivors": {
+          "cold": 90,
+          "mild": 85,
+          "hot": 60
+        },
+        "summary": "Survivors out of 100: 90 cold (25%), 85 mild (50%), 60 hot (25%). Worst-case survivors: 60 (hot binds). Expected survivors: 0.25*90 + 0.50*85 + 0.25*60 = 80 (second highest average). Eligible at F = 40, F = 41, and default F = 60 (inclusive boundary 60 >= 60 in hot weather). Finishes second to Open bench at F = 40 (80 vs 85), then wins alone at F = 41 and default F = 60 (baseline recommendation, beating Cold frame 72.5 by 7.5 once Open bench is disqualified). Disqualified at F = 61 (hot 60 short by 1) and F = 70 (hot 60 short by 10)."
+      },
+      {
+        "id": "cold-frame",
+        "label": "Cold frame",
+        "survivors": {
+          "cold": 70,
+          "mild": 75,
+          "hot": 70
+        },
+        "summary": "Survivors out of 100: 70 cold (25%), 75 mild (50%), 70 hot (25%). Worst-case survivors: 70 (cold and hot tie as binding scenarios). Expected survivors: 0.25*70 + 0.50*75 + 0.25*70 = 72.5 (lowest average, highest guaranteed floor). Eligible across all five allowed settings F = 40, 41, 60, 61, and 70 (inclusive boundary 70 >= 70 in both cold and hot weather). Finishes third at F = 40, second to Heated frame at F = 41 and default F = 60 (72.5 vs 80), and wins alone as the sole eligible option at F = 61 and F = 70."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "minimum_floor_f",
+        "label": "Minimum survivor floor in every scenario (F, seedlings)",
+        "base": 60,
+        "choices": [40, 41, 60, 61, 70],
+        "meaning": "Hard worst-case minimum survivor floor F (40, 41, 60 default, 61, or 70 seedlings only) that must hold inclusively in every weather scenario (cold, mild, and hot) before maximizing expected survivors. Changing F immediately recomputes per-scenario pass/fail status, exact eligible and disqualified sets, all three option scenario pictures and live consequence lines, the average-against-F decoy contrast, and the active recommendation."
+      }
+    ],
+    "card": {
+      "title": "Which greenhouse option maximizes expected survivors while keeping at least 60 of 100 seedlings alive in every weather scenario?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Pick ONE housing option for 100 seedlings before weather is known. Cold (25%), Mild (50%), and Hot (25%) are mutually exclusive and exhaustive. Enforce the hard worst-case floor F in EVERY scenario (inclusive, >= F) across allowed settings 40, 41, 60 (default), 61, and 70 only; among eligible options, maximize expected survivors (Open bench 85, Heated frame 80, Cold frame 72.5). Do not test the average against F: at default F = 60, Open bench drops to 40 in cold weather and is disqualified even though its average is 85."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Survivors (cold 25% / mild 50% / hot 25%)",
+            "Worst-case survivors",
+            "Expected survivors",
+            "Status at F = 60 (hard floor vs average decoy)"
+          ],
+          "rows": [
+            [
+              "Open bench",
+              "40 / 100 / 100",
+              "40 (cold)",
+              "85",
+              "Disqualified (cold 40 < 60; wrong decoy winner at avg 85 >= 60)"
+            ],
+            [
+              "Heated frame",
+              "90 / 85 / 60",
+              "60 (hot)",
+              "80",
+              "Eligible (60 >= 60 inclusive) — Recommended"
+            ],
+            [
+              "Cold frame",
+              "70 / 75 / 70",
+              "70 (cold, hot)",
+              "72.5",
+              "Eligible (70 >= 60)"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Open bench" },
+            { "label": "Heated frame" },
+            { "label": "Cold frame" }
+          ],
+          "recommended": "Heated frame",
+          "reason": "The minimum floor F = 60 must hold inclusively in every weather scenario before ranking by expected survivors. Open bench fails cold weather at 40 < 60 and is disqualified despite its 85 expected average. Both Heated frame (worst 60 in hot, inclusive) and Cold frame (worst 70 in cold and hot) meet the floor, and Heated frame wins with 80 expected survivors ahead of Cold frame's 72.5. A wrong decoy that checks expected average against F wrongly recommends Open bench even at F = 60."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the head grower's quoted purpose and the two-stage decision rule: enforce the hard worst-case floor F inclusively in every weather scenario (cold 25%, mild 50%, hot 25%, mutually exclusive and exhaustive, out of 100 seedlings) before maximizing expected survivors (Open bench 85, Heated frame 80, Cold frame 72.5). Show the default F = 60 recommendation (Heated frame at worst 60 and expected 80 ahead of eligible Cold frame at worst 70 and expected 72.5, with Open bench disqualified at cold 40 < 60), explicitly contrast the wrong average-against-F decoy that checks expected survivors against F and recommends Open bench even at F = 60, summarize all five allowed F settings (40 -> Open bench, 41 -> Heated frame, 60 -> Heated frame, 61 -> Cold frame, 70 -> Cold frame), and keep the unchanged Baseline recommendation visibly distinct from the live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the minimum floor F selector (40, 41, 60, 61, 70 only), all three option scenario pictures, eligible and disqualified status, comparison summary, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three options ('Open bench', 'Heated frame', and 'Cold frame') its own role=\"group\" container named with its exact unnumbered label (no leading 1./2./3. prefixes) holding a distinct visible individual SVG scenario picture (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) paired with its own live consequence line. Each picture must display all three weather scenarios—Cold (25%), Mild (50%), and Hot (25%)—with the option's survivor counts out of 100 (Open bench 40 / 100 / 100, Heated frame 90 / 85 / 60, Cold frame 70 / 75 / 70), draw the active floor line F across all three scenarios so any scenario below F is visibly flagged as failing while boundary matches (>= F, inclusive) pass, state the option's worst-case survivors (40, 60, 70) and expected survivors (85, 80, 72.5), contrast hard-floor eligibility against the average-against-F decoy, and update live against the baseline F = 60 state whenever F changes across 40, 41, 60, 61, and 70.",
+      "constraints": "Provide an interactive control restricted strictly to the five allowed minimum floor settings F = 40, 41, 60 (default), 61, and 70 only, with immediate recomputation and no reload. Updating F immediately refreshes every option's per-scenario pass/fail check (inclusive, >= F), the exact eligible set and disqualified options with shortfalls, all three option SVG scenario pictures and live consequence lines, the average-against-F decoy contrast, and the active recommendation: F = 40 -> eligible [Open bench, Heated frame, Cold frame], winner Open bench (85); F = 41 -> eligible [Heated frame, Cold frame], winner Heated frame (80); default F = 60 -> eligible [Heated frame, Cold frame], winner Heated frame (80); F = 61 -> eligible [Cold frame], winner Cold frame (72.5); F = 70 -> eligible [Cold frame], winner Cold frame (72.5). Never let expected average survivors override a scenario falling below F.",
+      "winner_and_labels": "Keep the unchanged original baseline recommendation (Baseline recommendation / Baseline pick: Heated frame at default F = 60, worst-case 60, expected 80, eligible set Heated frame and Cold frame) visibly distinct from the live active recommendation (Active recommendation / Active pick: naming current F, exact eligible set, disqualified option(s) when any fail F, exact winning option label, winning worst-case survivors, and winning expected survivors). Preserve all three exact unnumbered option labels ('Open bench', 'Heated frame', and 'Cold frame') with no leading 1./2./3. prefixes.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Open bench', 'Heated frame', and 'Cold frame'), the quoted Pick button ('Pick \"Open bench\"', 'Pick \"Heated frame\"', or 'Pick \"Cold frame\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing floor F across 40, 41, 60, 61, and 70 and inspecting option scenario pictures also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current floor F)."
+    }
+  }
+}
