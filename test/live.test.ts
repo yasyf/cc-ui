@@ -981,10 +981,22 @@ describe("live updates, events, and sandboxed custom block", () => {
             height: 100,
             html: '<button id="c-ans">Answer</button><button id="c-batch">Batch</button>',
             code: `
+              window.__clickObs = { ans: 0, batch: 0, doc: 0, pointerDown: 0, lastTarget: "none" };
+              document.addEventListener("pointerdown", () => {
+                window.__clickObs.pointerDown += 1;
+              }, true);
+              document.addEventListener("click", (e) => {
+                window.__clickObs.doc += 1;
+                const btn = e.target instanceof Element ? e.target.closest("button") : null;
+                const id = btn ? btn.id : "";
+                window.__clickObs.lastTarget = id === "c-ans" || id === "c-batch" ? id : "other";
+              }, true);
               document.getElementById("c-ans").addEventListener("click", () => {
+                window.__clickObs.ans += 1;
                 kit.answer("dec-401", "Adopt Verus");
               });
               document.getElementById("c-batch").addEventListener("click", () => {
+                window.__clickObs.batch += 1;
                 kit.answers([{ card: "dec-401", label: "Adopt Verus" }]);
               });
             `,
@@ -1002,6 +1014,42 @@ describe("live updates, events, and sandboxed custom block", () => {
             doc: unknown;
             rows: unknown;
           };
+          const w = window as unknown as {
+            msgCounts: {
+              ready: number;
+              state: number;
+              answer: number;
+              answers: number;
+              error: number;
+              sourceMatchAnswer: number;
+              sourceMatchAnswers: number;
+            };
+          };
+          w.msgCounts = {
+            ready: 0,
+            state: 0,
+            answer: 0,
+            answers: 0,
+            error: 0,
+            sourceMatchAnswer: 0,
+            sourceMatchAnswers: 0,
+          };
+          window.addEventListener("message", (e) => {
+            if (!e.data || typeof e.data !== "object") return;
+            const t = (e.data as { type?: unknown }).type;
+            const iframe = el.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
+            const fromFrame = Boolean(iframe && e.source === iframe.contentWindow);
+            if (t === "cc-ui:ready") w.msgCounts.ready += 1;
+            else if (t === "cc-ui:state") w.msgCounts.state += 1;
+            else if (t === "cc-ui:error") w.msgCounts.error += 1;
+            else if (t === "cc-ui:answer") {
+              w.msgCounts.answer += 1;
+              if (fromFrame) w.msgCounts.sourceMatchAnswer += 1;
+            } else if (t === "cc-ui:answers") {
+              w.msgCounts.answers += 1;
+              if (fromFrame) w.msgCounts.sourceMatchAnswers += 1;
+            }
+          });
           el.rows = rows;
           el.doc = doc;
           const root = el.shadowRoot!;
@@ -1137,10 +1185,84 @@ describe("live updates, events, and sandboxed custom block", () => {
       const frame = page.frames().find((f) => f !== page.mainFrame())!;
       await frame.locator("#c-ans").click();
       await frame.locator("#c-batch").click();
-      await page.waitForFunction(() => {
-        const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
-        return w.answers.length >= 1 && w.batchAnswers.length >= 1;
-      });
+      try {
+        await page.waitForFunction(
+          () => {
+            const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
+            return w.answers.length >= 1 && w.batchAnswers.length >= 1;
+          },
+          undefined,
+          { timeout: 5_000 },
+        );
+      } catch {
+        const parentDiag = await page.evaluate(() => {
+          const w = window as unknown as {
+            answers?: unknown[];
+            batchAnswers?: unknown[];
+            msgCounts?: Record<string, number>;
+          };
+          const el = document.querySelector("cc-page") as HTMLElement | null;
+          const root = el?.shadowRoot ?? null;
+          const iframe = root?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]") ?? null;
+          const rect = iframe?.getBoundingClientRect();
+          return {
+            answersCount: Array.isArray(w.answers) ? w.answers.length : -1,
+            batchAnswersCount: Array.isArray(w.batchAnswers) ? w.batchAnswers.length : -1,
+            ccState: el?.dataset.ccState ?? "unset",
+            hostKitState: iframe?.dataset.kitState ?? "missing",
+            hasHostKitError: Boolean(iframe?.dataset.kitError),
+            iframePresent: Boolean(iframe),
+            iframeConnected: Boolean(iframe?.isConnected),
+            iframeRect: rect
+              ? { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) }
+              : null,
+            viewportH: window.innerHeight,
+            scrollY: Math.round(window.scrollY),
+            hostCardCount: el ? el.querySelectorAll(".host-card").length : 0,
+            slotCount: root ? root.querySelectorAll("slot.cc-card-slot").length : 0,
+            msgCounts: w.msgCounts ?? null,
+          };
+        });
+        const frameDiag = await frame
+          .evaluate(() => {
+            const fw = window as unknown as {
+              kit?: { answer?: unknown; answers?: unknown };
+              pageErrors?: unknown[];
+              __clickObs?: { ans: number; batch: number; doc: number; pointerDown: number; lastTarget: string };
+            };
+            const readBtn = (id: string) => {
+              const btn = document.getElementById(id) as HTMLButtonElement | null;
+              if (!btn) return { present: false, visible: false, disabled: false, rect: null };
+              const r = btn.getBoundingClientRect();
+              return {
+                present: true,
+                visible: r.width > 0 && r.height > 0,
+                disabled: btn.disabled,
+                rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+              };
+            };
+            return {
+              readyState: document.readyState,
+              kitState: document.documentElement.dataset.kitState ?? "unset",
+              hasKit: typeof fw.kit?.answer === "function" && typeof fw.kit?.answers === "function",
+              pageErrorCount: Array.isArray(fw.pageErrors) ? fw.pageErrors.length : -1,
+              controls: { cAns: readBtn("c-ans"), cBatch: readBtn("c-batch") },
+              clicks: fw.__clickObs ?? null,
+            };
+          })
+          .catch(() => ({ evalFailed: true }));
+        const missing: string[] = [];
+        if (parentDiag.answersCount < 1) missing.push("answers");
+        if (parentDiag.batchAnswersCount < 1) missing.push("batchAnswers");
+        const nonMainFrames = page.frames().filter((f) => f !== page.mainFrame()).length;
+        await context.close();
+        throw new Error(
+          `custom frame wait timed out before 20s limit; missing=${missing.join(",") || "none"} ` +
+            `observed(answers=${parentDiag.answersCount},batchAnswers=${parentDiag.batchAnswersCount}) ` +
+            `nonMainFrames=${nonMainFrames} frameDetached=${frame.isDetached()} ` +
+            `parent=${JSON.stringify(parentDiag)} frame=${JSON.stringify(frameDiag)}`,
+        );
+      }
 
       const customAndCleared = await page.evaluate(() => {
         const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
