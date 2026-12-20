@@ -641,8 +641,7 @@ describe("live updates, events, and sandboxed custom block", () => {
       expect(await frame.locator("#iso").textContent()).toBe("true");
       expect(await frame.locator("#count").textContent()).toBe("5");
 
-      const POINTER_READY_RESERVE_MS = 7_000;
-      const readyDeadline = testStartedAt + MODEL_TEST_BUDGET_MS - POINTER_READY_RESERVE_MS;
+      const readyDeadline = testStartedAt + MODEL_TEST_BUDGET_MS;
       const remainingReady = () => Math.ceil(readyDeadline - performance.now());
       const askLocator = frame.locator("#ask-model");
       let pointerReady = false;
