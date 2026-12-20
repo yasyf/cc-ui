@@ -22,6 +22,7 @@ import {
 } from "./archive-applet-grader.ts";
 
 type AppletVariant = "working" | "decoy";
+type ArchiveCalibrationVariant = AppletVariant | "strict-wait-decoy";
 type ArchiveFaultVariant =
   | "stale-cold-eu-picture"
   | "missing-crossing-explanation"
@@ -149,7 +150,7 @@ function formatWaitWords(seconds: number): string {
 
 function buildArchiveAppletHtml(
   decision: ArchiveAuthorDecision,
-  variant: AppletVariant | ArchiveFaultVariant,
+  variant: ArchiveCalibrationVariant | ArchiveFaultVariant,
 ): string {
   const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
   const restoredInput = decision.changeable_inputs.find((c) => c.id === "restored_gb_per_month");
@@ -265,7 +266,8 @@ function buildArchiveAppletHtml(
     )
     .join("\n");
 
-  const fault: ArchiveFaultVariant | null = variant === "working" || variant === "decoy" ? null : variant;
+  const fault: ArchiveFaultVariant | null =
+    variant === "working" || variant === "decoy" || variant === "strict-wait-decoy" ? null : variant;
   const crossingExplanationHtml =
     fault === "missing-crossing-explanation"
       ? ""
@@ -273,6 +275,7 @@ function buildArchiveAppletHtml(
 
   const cfgJson = JSON.stringify({
     decoy: variant === "decoy",
+    strictRestoreWait: variant === "strict-wait-decoy",
     ...(fault ? { fault } : {}),
     storedGb,
     baseRestored,
@@ -616,7 +619,7 @@ function evaluateAll(restoredGb, purgedGb, maxWaitLabel, minNines, regionRule) {
       failDetails.push("region (US)");
       shortFailTags.push("region");
     }
-    if (tier.restore_starts_within_s > maxWaitS) {
+    if (cfg.strictRestoreWait ? tier.restore_starts_within_s >= maxWaitS : tier.restore_starts_within_s > maxWaitS) {
       failDetails.push("restore wait (" + fmtWaitShort(tier.restore_starts_within_s) + " > " + maxWaitLabel + ")");
       shortFailTags.push("wait");
     }
@@ -1218,14 +1221,15 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
   }, 20_000);
 
   test(
-    "passes working reference and rejects initially matched stale decoy for exact reasons at 390 touch and 1280 desktop",
+    "passes working reference and rejects initially matched stale and strict-wait decoys for exact reasons at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-photo-archive").decision as unknown as ArchiveAuthorDecision;
       const grading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
 
-      const htmlByVariant: Record<AppletVariant, string> = {
+      const htmlByVariant: Record<ArchiveCalibrationVariant, string> = {
         working: buildArchiveAppletHtml(authorDecision, "working"),
         decoy: buildArchiveAppletHtml(authorDecision, "decoy"),
+        "strict-wait-decoy": buildArchiveAppletHtml(authorDecision, "strict-wait-decoy"),
       };
 
       const server = Bun.serve({
@@ -1237,7 +1241,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
           const variant = path.slice(1);
           if (Object.hasOwn(htmlByVariant, variant)) {
-            return new Response(htmlByVariant[variant as AppletVariant], { headers: HTML_HEADERS });
+            return new Response(htmlByVariant[variant as ArchiveCalibrationVariant], { headers: HTML_HEADERS });
           }
           return new Response("Not Found", { status: 404 });
         },
@@ -1283,6 +1287,17 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
         "confirmation-mismatch:Cold (EU)",
       ];
 
+      const strictWaitMismatchKeys = ["wait-12h", "cent-tie-deep"];
+      const expectedStrictWaitPassingKeys = grading.scenarioSteps
+        .map((s) => s.key)
+        .filter((key) => !strictWaitMismatchKeys.includes(key));
+      const expectedStrictWaitReasons = [
+        "scenario-winner-mismatch:wait-12h",
+        "scenario-table-mismatch:wait-12h",
+        "scenario-winner-mismatch:cent-tie-deep",
+        "scenario-table-mismatch:cent-tie-deep",
+      ];
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
@@ -1294,12 +1309,14 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           label: string;
           width: number;
           initialIdentical: boolean;
+          strictWaitInitialIdentical: boolean;
           working: ArchiveGradeReport;
           decoy: ArchiveGradeReport;
+          strictWaitDecoy: ArchiveGradeReport;
         }> = [];
 
         for (const vp of viewports) {
-          const runWithSnapshot = (variant: AppletVariant) =>
+          const runWithSnapshot = (variant: ArchiveCalibrationVariant) =>
             withReadyPage(browser, `${base}/${variant}`, vp, async (page) => {
               const initialText = (await page.locator("body").innerText()).trim();
               const initialShot = await page.screenshot({ fullPage: true });
@@ -1309,16 +1326,22 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
 
           const workingRun = await runWithSnapshot("working");
           const decoyRun = await runWithSnapshot("decoy");
+          const strictWaitRun = await runWithSnapshot("strict-wait-decoy");
           const initialIdentical =
             workingRun.initialText === decoyRun.initialText &&
             Buffer.compare(workingRun.initialShot, decoyRun.initialShot) === 0;
+          const strictWaitInitialIdentical =
+            workingRun.initialText === strictWaitRun.initialText &&
+            Buffer.compare(workingRun.initialShot, strictWaitRun.initialShot) === 0;
 
           resultsByViewport.push({
             label: vp.label,
             width: vp.width,
             initialIdentical,
+            strictWaitInitialIdentical,
             working: workingRun.report,
             decoy: decoyRun.report,
+            strictWaitDecoy: strictWaitRun.report,
           });
         }
 
@@ -1330,12 +1353,19 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
               ...formatOptionKeyFailures("working", res.working.digits.optionKeyFailures),
               formatVariantSummary("decoy", res.decoy, `initial-identical=${res.initialIdentical}`),
               ...formatOptionKeyFailures("decoy", res.decoy.digits.optionKeyFailures),
+              formatVariantSummary(
+                "strict-wait-decoy",
+                res.strictWaitDecoy,
+                `initial-identical=${res.strictWaitInitialIdentical}`,
+              ),
+              ...formatOptionKeyFailures("strict-wait-decoy", res.strictWaitDecoy.digits.optionKeyFailures),
             ].join("\n"),
           );
         }
 
         for (const res of resultsByViewport) {
           expect(res.initialIdentical).toBe(true);
+          expect(res.strictWaitInitialIdentical).toBe(true);
 
           // Working reference passes every check at both 390 touch and 1280 desktop
           expect(res.working.passed).toBe(true);
@@ -1390,6 +1420,48 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           expect(res.decoy.choices.keyboardPickOk).toBe(false);
           expect(res.decoy.choices.steps.every((s) => s.eventMatched && !s.confirmationMatched)).toBe(true);
           expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
+
+          // Matched strict-wait decoy excludes tiers whose restore wait equals the active limit (> changed to >= in evaluateAll)
+          expect(res.strictWaitDecoy.passed).toBe(false);
+          expect(res.strictWaitDecoy.hasHorizontalOverflow).toBe(false);
+          expect(res.strictWaitDecoy.lead.passed).toBe(true);
+          expect(res.strictWaitDecoy.pictures.passed).toBe(true);
+          expect(res.strictWaitDecoy.pictures.distinctPictureCount).toBe(11);
+          expect(res.strictWaitDecoy.pictures.noNumberPrefixesOk).toBe(true);
+          expect(res.strictWaitDecoy.scenarios.passed).toBe(false);
+          expect(res.strictWaitDecoy.scenarios.controlsReady).toBe(true);
+          expect(res.strictWaitDecoy.scenarios.steps).toHaveLength(grading.scenarioSteps.length);
+          expect(res.strictWaitDecoy.scenarios.tieChecksOk).toBe(false);
+          expect(res.strictWaitDecoy.scenarios.purgeFlipsOk).toBe(true);
+          expect(res.strictWaitDecoy.scenarios.movingCrossingOk).toBe(true);
+          expect(res.strictWaitDecoy.scenarios.dynamicPicturesOk).toBe(true);
+          expect(res.strictWaitDecoy.scenarios.steps.filter((s) => s.ok).map((s) => s.key)).toEqual(
+            expectedStrictWaitPassingKeys,
+          );
+          expect(res.strictWaitDecoy.scenarios.steps.filter((s) => !s.ok).map((s) => s.key)).toEqual(
+            strictWaitMismatchKeys,
+          );
+          for (const key of strictWaitMismatchKeys) {
+            const actualStep = res.strictWaitDecoy.scenarios.steps.find((s) => s.key === key);
+            expect(actualStep).toEqual({
+              key,
+              baselineDistinctOk: true,
+              winnerOk: false,
+              crossingOk: true,
+              tableOk: false,
+              dynamicCardOk: true,
+              ok: false,
+            });
+          }
+          expect(res.strictWaitDecoy.digits.passed).toBe(true);
+          expect(res.strictWaitDecoy.digits.hostOk).toBe(true);
+          expect(res.strictWaitDecoy.digits.optionOk).toBe(true);
+          expect(res.strictWaitDecoy.digits.optionKeyFailures).toEqual([]);
+          expect(res.strictWaitDecoy.choices.passed).toBe(true);
+          expect(res.strictWaitDecoy.choices.keyboardPickOk).toBe(true);
+          expect(res.strictWaitDecoy.choices.steps).toHaveLength(3);
+          expect(res.strictWaitDecoy.choices.steps.every((s) => s.ok)).toBe(true);
+          expect(res.strictWaitDecoy.reasons).toEqual(expectedStrictWaitReasons);
         }
       } finally {
         server.stop(true);
