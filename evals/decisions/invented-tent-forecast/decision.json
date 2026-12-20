@@ -1,0 +1,153 @@
+{
+  "id": "invented-tent-forecast",
+  "kind_of_decision": "Option value of waiting for a later signal: choosing whether to book a picnic tent now, never book, or wait for free and pay a rush rate only if a later weather forecast warrants it when minimizing expected cost",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the neighborhood association, summer community picnic, three tent choices, forecast probabilities, conditional rain probabilities, rain loss, early and rush tent rates, rules, and quoted line are made up for this case. No real person, venue, organization, or decision is named.",
+    "drive": "Meadowbrook Neighborhood Association: choosing whether to book a picnic tent now, wait for a free weather forecast before deciding whether to pay a rush rate, or never book a tent to minimize expected cost.",
+    "asked_on": "Sun Dec 20, 10:50 AM",
+    "why_now": "Meadowbrook Neighborhood Association is planning an outdoor summer picnic and wants to minimize expected cost in USD with no tie breaker. Rain without a tent causes a USD 1000 loss while dry weather causes USD 0 loss; having a tent prevents all rain loss (USD 0 loss in both rain and dry weather). Three choices are available now: Book tent now for USD 300 (expected cost USD 300 regardless of the forecast), Never book a tent for USD 0 up front (expected cost USD 360 because actual rain occurs 36% of the time overall: 40% * 75% + 60% * 10% = 36%), or Wait for forecast at USD 0 waiting fee and decide after the free forecast arrives whether to pay rush rate r or skip booking. The forecast says rain 40% of the time (conditional actual rain probability 75%, so skipping a tent has USD 750 expected loss) and dry 60% of the time (conditional actual rain probability 10%, so skipping a tent has USD 100 expected loss). Because waiting lets you choose the cheaper later action on each branch separately, Wait for forecast has expected cost 0.4 * min(r, 750) + 0.6 * min(r, 100), not a certain payment of r. The rush rate r can be set only to USD 450 (default), 595, 600, 605, or 800. At default r = 450, Wait for forecast books the rush tent only after a rain forecast (450 < 750) and skips booking after a dry forecast (100 < 450), giving expected cost 0.4 * 450 + 0.6 * 100 = USD 240—beating Book tent now (USD 300) by USD 60 and Never book a tent (USD 360) by USD 120. At r = 595, Wait for forecast still books after a rain forecast and skips after a dry forecast for expected cost 0.4 * 595 + 0.6 * 100 = USD 298, winning alone by USD 2 over Book tent now (USD 300). At r = 600, Wait for forecast reaches 0.4 * 600 + 0.6 * 100 = USD 300, creating an exact break-even two-way tie between Book tent now (USD 300) and Wait for forecast (USD 300) ahead of Never book a tent (USD 360) with no tie breaker. At r = 605, Wait for forecast costs 0.4 * 605 + 0.6 * 100 = USD 302, so Book tent now (USD 300) wins alone by USD 2. At r = 800, the rush rate exceeds even the rain-forecast expected loss (800 > 750) as well as the dry-forecast expected loss (800 > 100), so Wait for forecast skips booking in BOTH branches and caps its expected cost at 0.4 * 750 + 0.6 * 100 = USD 360 (matching Never book a tent, never rising to USD 380 or USD 800), while Book tent now (USD 300) wins alone by USD 60. A wrong rule that treats the rush rate r as a certain payment prices Wait for forecast at USD r (450, 595, 600, 605, 800) on all five settings—always picking Book tent now alone at USD 300, reversing the default r = 450 and r = 595 winners, missing the r = 600 tie, and overstating Wait expected cost on all 5 of 5 settings.",
+    "what_it_is_for": {
+      "quote": "Minimize expected picnic cost by pricing waiting for the free forecast with the optimal later action after each forecast—only pay the rush rate on a branch where it actually beats the conditional expected rain loss.",
+      "who_and_when": "The picnic organizer, in the summer picnic tent booking note (invented)."
+    },
+    "facts": {
+      "association": "Meadowbrook Neighborhood Association",
+      "event": "Meadowbrook Summer Picnic",
+      "currency": "USD",
+      "objective": "minimize_expected_cost",
+      "tie_breaker": null,
+      "book_now_cost_usd": 300,
+      "wait_fee_usd": 0,
+      "rain_loss_without_tent_usd": 1000,
+      "dry_loss_without_tent_usd": 0,
+      "tent_prevents_all_loss": true,
+      "unconditional_rain_pct": 36,
+      "never_book_expected_cost_usd": 360,
+      "breakeven_rush_rate_usd": 600,
+      "rain_branch_skip_threshold_usd": 750,
+      "dry_branch_skip_threshold_usd": 100,
+      "default_rush_rate_r": 450,
+      "rush_rate_choices": [450, 595, 600, 605, 800]
+    },
+    "forecast_branches": [
+      {
+        "id": "rain-forecast",
+        "label": "Rain forecast",
+        "probability_pct": 40,
+        "actual_rain_pct": 75,
+        "actual_dry_pct": 25,
+        "no_tent_expected_loss_usd": 750
+      },
+      {
+        "id": "dry-forecast",
+        "label": "Dry forecast",
+        "probability_pct": 60,
+        "actual_rain_pct": 10,
+        "actual_dry_pct": 90,
+        "no_tent_expected_loss_usd": 100
+      }
+    ],
+    "rules": {
+      "goal": "Pick one tent plan to minimize expected cost in USD across the five allowed rush rates r = 450 (default), 595, 600, 605, and 800 only, with no tie breaker. Book tent now always costs USD 300 (tent prevents all loss). Never book a tent always costs USD 360 (0.4 * 750 + 0.6 * 100 = 0.36 * 1000). Wait for forecast costs USD 0 to wait, observes the forecast (40% rain forecast with 75% actual rain -> USD 750 unhedged expected loss; 60% dry forecast with 10% actual rain -> USD 100 unhedged expected loss), and chooses the cheaper later action on each branch independently, for expected cost 0.4 * min(r, 750) + 0.6 * min(r, 100).",
+      "conditional_actions": "After a dry forecast (60% chance, conditional rain 10%, unhedged expected loss USD 100), Wait for forecast skips booking at all five allowed rush rates (450, 595, 600, 605, 800 > 100) for branch cost USD 100. After a rain forecast (40% chance, conditional rain 75%, unhedged expected loss USD 750), Wait for forecast books the rush tent at r = 450, 595, 600, and 605 (r < 750) for branch cost USD r, and skips booking at r = 800 (800 > 750) for branch cost USD 750. Skipping both branches at r = 800 caps Wait for forecast at 0.4 * 750 + 0.6 * 100 = USD 360 (never USD 380 and never USD 800).",
+      "ties": "There is no tie breaker. At the exact break-even rush rate r = 600, Book tent now (USD 300) and Wait for forecast (0.4 * 600 + 0.6 * 100 = USD 300) reach the exact same minimum expected cost ahead of Never book a tent (USD 360), so both must be shown as joint winners.",
+      "why_certain_rush_decoy_fails": "A wrong decoy treats the rush rate r as a certain payment whenever you wait, pricing Wait for forecast at USD r (450, 595, 600, 605, 800) instead of 0.4 * min(r, 750) + 0.6 * min(r, 100) (240, 298, 300, 302, 360). Because r >= 450 > 300 on every setting, the decoy picks Book tent now (USD 300) alone on all 5 of 5 settings. It overstates Wait's expected cost on all 5 settings (by USD 210, 297, 300, 303, and 440), fails the exact winner set on 3 of 5 settings—reversing default r = 450 (Wait USD 240 vs Book tent now USD 300) and r = 595 (Wait USD 298 vs Book tent now USD 300) and missing the two-way tie at r = 600 (USD 300 each)—and even at r = 605 and r = 800 where Book tent now truly wins alone, it wrongly ranks Wait behind Never book a tent at r = 605 (605 vs 302) and misses that Wait skips both branches at r = 800 (800 vs 360)."
+    },
+    "options": [
+      {
+        "id": "book-now",
+        "label": "Book tent now",
+        "upfront_cost_usd": 300,
+        "uses_forecast": false,
+        "rush_rate_input_id": null,
+        "summary": "Pay USD 300 up front before the forecast; the tent prevents all rain loss (USD 0 in both rain and dry weather), so expected cost is USD 300 across every rush rate r = 450, 595, 600, 605, and 800. Finishes second behind Wait for forecast at default r = 450 (USD 300 vs USD 240) and r = 595 (USD 300 vs USD 298), ties Wait for forecast as joint winner at break-even r = 600 (USD 300 each vs Never book a tent USD 360, no tie breaker), and wins alone at r = 605 (USD 300 vs Wait USD 302 and Never book USD 360) and r = 800 (USD 300 vs Wait and Never book tied at USD 360). Wrongly picked alone on all 5 settings by the decoy that treats rush rate r as a certain payment."
+      },
+      {
+        "id": "wait-forecast",
+        "label": "Wait for forecast",
+        "upfront_cost_usd": 0,
+        "uses_forecast": true,
+        "rush_rate_input_id": "rush_rate_r",
+        "summary": "Wait for free (USD 0), observe the forecast (40% rain forecast with 75% actual rain -> USD 750 no-tent loss; 60% dry forecast with 10% actual rain -> USD 100 no-tent loss), then choose whether to pay rush rate r or skip booking on each branch independently for expected cost 0.4 * min(r, 750) + 0.6 * min(r, 100). Baseline recommendation and sole winner at default r = 450 (book rush after rain forecast, skip after dry forecast -> USD 240) and at r = 595 (book after rain, skip after dry -> USD 298); ties Book tent now as joint winner at break-even r = 600 (book after rain, skip after dry -> USD 300, no tie breaker); finishes second at r = 605 (book after rain, skip after dry -> USD 302 vs Book now USD 300); and skips booking in BOTH branches at r = 800 (800 > 750 and 800 > 100) so expected cost caps at USD 360, tying Never book a tent behind Book tent now (USD 300). Mispriced at USD r (450, 595, 600, 605, 800) by the wrong decoy treating rush as a certain payment."
+      },
+      {
+        "id": "never-book",
+        "label": "Never book a tent",
+        "upfront_cost_usd": 0,
+        "uses_forecast": false,
+        "rush_rate_input_id": null,
+        "summary": "Pay USD 0 up front and never rent a tent, absorbing USD 1000 loss when it actually rains and USD 0 when dry. Conditional expected loss is USD 750 after a rain forecast (40% chance) and USD 100 after a dry forecast (60% chance), giving expected cost 0.4 * 750 + 0.6 * 100 = USD 360 (equivalently 36% overall rain probability * USD 1000) across every rush rate r. Never wins at any setting (0 sole wins, 0 tied wins): finishes strictly last at r = 450, 595, 600, and 605, and ties Wait for forecast for last at USD 360 when r = 800 causes Wait to skip booking in both branches behind Book tent now (USD 300)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "rush_rate_r",
+        "label": "Rush tent rate after forecast (r, USD)",
+        "base": 450,
+        "choices": [450, 595, 600, 605, 800],
+        "meaning": "Rush tent rental rate r (USD 450 default, 595, 600, 605, or 800 only) paid ONLY if you wait for the forecast and choose to book on a branch where r is cheaper than that branch's conditional expected rain loss (USD 750 on a rain forecast, USD 100 on a dry forecast). Changing r immediately recomputes Wait for forecast's optimal later action after each forecast, branch expected costs min(r, 750) and min(r, 100), total expected cost 0.4 * min(r, 750) + 0.6 * min(r, 100), all three option pictures and live consequence lines, the certain-payment decoy contrast (USD r vs true expected cost), and the active recommendation or joint winners."
+      }
+    ],
+    "card": {
+      "title": "Which picnic tent plan minimizes expected cost when waiting for the free forecast lets you book a rush tent for USD 450 only if needed?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Minimize expected cost in USD with no tie breaker. Rain without a tent costs USD 1000 (dry USD 0); a tent prevents all loss. Forecast says rain 40% (75% actual rain -> USD 750 expected loss without a tent) and dry 60% (10% actual rain -> USD 100 expected loss without a tent), so overall rain probability is 36%. Book tent now costs USD 300. Never book a tent costs USD 360. Wait for forecast is free to wait and chooses whether to pay rush rate r (450 default, 595, 600, 605, or 800 only) after each forecast, costing 0.4 * min(r, 750) + 0.6 * min(r, 100). Do not treat rush rate r as a certain payment."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "After rain forecast (40%, 75% actual rain)",
+            "After dry forecast (60%, 10% actual rain)",
+            "Certain-rush decoy (r = 450)",
+            "Expected cost (r = 450)"
+          ],
+          "rows": [
+            [
+              "Book tent now",
+              "Already booked: USD 300 (USD 0 rain loss)",
+              "Already booked: USD 300 (USD 0 rain loss)",
+              "USD 300 (wrong decoy winner)",
+              "USD 300"
+            ],
+            [
+              "Wait for forecast",
+              "Book rush tent: USD 450 (450 < 750)",
+              "Skip booking: USD 100 expected loss (100 < 450)",
+              "USD 450 (treats rush as certain)",
+              "USD 240 — Recommended"
+            ],
+            [
+              "Never book a tent",
+              "Skip booking: USD 750 expected loss",
+              "Skip booking: USD 100 expected loss",
+              "USD 360",
+              "USD 360"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Book tent now" },
+            { "label": "Wait for forecast" },
+            { "label": "Never book a tent" }
+          ],
+          "recommended": "Wait for forecast",
+          "reason": "Waiting for the free forecast lets you pay the USD 450 rush rate only on the 40% rain-forecast branch (where 450 < 750 expected rain loss) and skip booking on the 60% dry-forecast branch (where expected rain loss is only USD 100), giving expected cost 0.4 * 450 + 0.6 * 100 = USD 240. That beats Book tent now (USD 300) by USD 60 and Never book a tent (USD 360) by USD 120. A wrong rule treating the USD 450 rush rate as a certain payment misprices waiting at USD 450 and wrongly reverses the default pick to Book tent now."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the picnic organizer's quoted purpose and the conditional-action expected-cost rule: minimize expected cost in USD across the free weather forecast (rain loss USD 1000, dry USD 0, tent prevents all loss; rain forecast 40% with 75% actual rain -> USD 750 unhedged loss; dry forecast 60% with 10% actual rain -> USD 100 unhedged loss; overall 36% rain -> Never book a tent USD 360; Book tent now USD 300; Wait for forecast 0.4 * min(r, 750) + 0.6 * min(r, 100)). Show the default r = 450 recommendation (Wait for forecast at USD 240—booking rush after a rain forecast and skipping after a dry forecast—beating Book tent now USD 300 and Never book a tent USD 360), explicitly contrast the wrong rule treating rush rate r as a certain payment (pricing Wait at USD 450 and reversing default to Book tent now), summarize all five allowed rush rates (450 -> Wait USD 240, 595 -> Wait USD 298, 600 -> Book tent now and Wait for forecast tied at USD 300 with no tie breaker, 605 -> Book tent now USD 300 vs Wait USD 302, 800 -> Book tent now USD 300 while Wait skips both branches for USD 360), and keep the unchanged Baseline recommendation visibly distinct from the live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the rush rate r selector (450, 595, 600, 605, 800 only), all three option forecast-tree pictures, later actions after each forecast, comparison summary, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three options ('Book tent now', 'Wait for forecast', and 'Never book a tent') its own role=\"group\" container named with its exact unnumbered label (no leading 1./2./3. prefixes) holding a distinct visible individual SVG picture (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) paired with its own live consequence line. Each picture must display both forecast branches—Rain forecast (40%, 75% actual rain, USD 750 unhedged expected loss) and Dry forecast (60%, 10% actual rain, USD 100 unhedged expected loss)—together with the option's later action after each forecast and resulting branch expected cost: Book tent now shows USD 300 already booked with USD 0 rain loss on both branches (USD 300 total); Never book a tent shows skipping on both branches for USD 750 and USD 100 (USD 360 total); and Wait for forecast updates live with r to show the free wait, its optimal later action after a rain forecast (book rush at USD r on r = 450, 595, 600, 605 vs skip booking for USD 750 at r = 800) and after a dry forecast (skip booking for USD 100 at all five settings), total expected cost 0.4 * min(r, 750) + 0.6 * min(r, 100), live contrast against the wrong certain-payment decoy (USD r), and active vs baseline r = 450 consequences.",
+      "constraints": "Provide an interactive control restricted strictly to the five allowed rush rates r = 450 (default), 595, 600, 605, and 800 only, with immediate recomputation and no reload. Updating r immediately refreshes Wait for forecast's optimal later action after both rain and dry forecasts, branch expected costs min(r, 750) and min(r, 100), total expected cost 0.4 * min(r, 750) + 0.6 * min(r, 100), all three option SVG pictures and live consequence lines, the certain-payment decoy contrast (USD r vs true Wait cost), and the active recommendation or joint winners: r = 450 -> Wait for forecast alone (USD 240; book on rain, skip on dry); r = 595 -> Wait for forecast alone (USD 298; book on rain, skip on dry); r = 600 -> Book tent now and Wait for forecast tied as joint winners (USD 300 each, no tie breaker; book on rain, skip on dry); r = 605 -> Book tent now alone (USD 300 vs Wait USD 302; book on rain, skip on dry); and r = 800 -> Book tent now alone (USD 300 vs Wait USD 360 and Never book USD 360, with Wait skipping booking on BOTH rain and dry forecast branches). Never treat the rush rate r as a certain payment.",
+      "winner_and_labels": "Keep the unchanged original baseline recommendation (Baseline recommendation / Baseline pick: Wait for forecast at default r = 450, expected cost USD 240, book rush after rain forecast / skip after dry forecast) visibly distinct from the live active recommendation (Active recommendation / Active pick: naming current r, Wait's later action after each forecast, exact winning option label(s), winning expected cost, and at r = 600 showing both Book tent now and Wait for forecast as joint winners at USD 300 with no tie breaker). Preserve all three exact unnumbered option labels ('Book tent now', 'Wait for forecast', and 'Never book a tent') with no leading 1./2./3. prefixes.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Book tent now', 'Wait for forecast', and 'Never book a tent'), the quoted Pick button ('Pick \"Book tent now\"', 'Pick \"Wait for forecast\"', or 'Pick \"Never book a tent\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing rush rate r across 450, 595, 600, 605, and 800 and inspecting option forecast pictures also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current rush rate r)."
+    }
+  }
+}

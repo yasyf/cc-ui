@@ -34,6 +34,7 @@ const EXPECTED_IDS = [
   "invented-shuttle-deadline",
   "invented-signup-switch",
   "invented-stage-setup",
+  "invented-tent-forecast",
   "invented-timetable-change",
   "invented-workshop-mix",
 ];
@@ -133,11 +134,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty-four invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(24);
+  test("loads exactly the twenty-five invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(25);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(24);
+    expect(cases).toHaveLength(25);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -7526,6 +7527,533 @@ describe("invented-seedling-floor deciding calculations", () => {
       "72.5",
       "90",
       "inclusive",
+      "decoy",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-tent-forecast deciding calculations", () => {
+  const tentCase = loadDecisionCase("invented-tent-forecast");
+  const ALL_LABELS = ["Book tent now", "Wait for forecast", "Never book a tent"] as const;
+  type TentOptionLabel = (typeof ALL_LABELS)[number];
+  type ForecastBranchId = "rain-forecast" | "dry-forecast";
+  type RushRateSetting = 450 | 595 | 600 | 605 | 800;
+  type BranchAction = "book-rush" | "skip-booking";
+
+  interface ForecastBranch {
+    id: ForecastBranchId;
+    label: string;
+    probability_pct: number;
+    actual_rain_pct: number;
+    actual_dry_pct: number;
+    no_tent_expected_loss_usd: number;
+  }
+
+  interface TentOption {
+    id: "book-now" | "wait-forecast" | "never-book";
+    label: TentOptionLabel;
+    upfront_cost_usd: number;
+    uses_forecast: boolean;
+    rush_rate_input_id: string | null;
+    summary: string;
+  }
+
+  const decision = tentCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      association: string;
+      event: string;
+      currency: string;
+      objective: string;
+      tie_breaker: null;
+      book_now_cost_usd: number;
+      wait_fee_usd: number;
+      rain_loss_without_tent_usd: number;
+      dry_loss_without_tent_usd: number;
+      tent_prevents_all_loss: boolean;
+      unconditional_rain_pct: number;
+      never_book_expected_cost_usd: number;
+      breakeven_rush_rate_usd: number;
+      rain_branch_skip_threshold_usd: number;
+      dry_branch_skip_threshold_usd: number;
+      default_rush_rate_r: RushRateSetting;
+      rush_rate_choices: RushRateSetting[];
+    };
+    forecast_branches: ForecastBranch[];
+    options: TentOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function branchNoTentLossRatio(branch: ForecastBranch): Ratio {
+    return addRatios(
+      reduceRatio(branch.actual_rain_pct * decision.facts.rain_loss_without_tent_usd, 100),
+      reduceRatio(branch.actual_dry_pct * decision.facts.dry_loss_without_tent_usd, 100),
+    );
+  }
+
+  function computeUnconditionalRainRatio(): Ratio {
+    let total: Ratio = { num: 0, den: 1 };
+    for (const b of decision.forecast_branches) {
+      total = addRatios(
+        total,
+        mulRatios(reduceRatio(b.probability_pct, 100), reduceRatio(b.actual_rain_pct, 100)),
+      );
+    }
+    return total;
+  }
+
+  function computeNeverBookRatio(): Ratio {
+    let total: Ratio = { num: 0, den: 1 };
+    for (const b of decision.forecast_branches) {
+      total = addRatios(
+        total,
+        mulRatios(reduceRatio(b.probability_pct, 100), branchNoTentLossRatio(b)),
+      );
+    }
+    return total;
+  }
+
+  function evaluateRushRate(rushRate: RushRateSetting) {
+    const rushRatio: Ratio = { num: rushRate, den: 1 };
+    const bookNowRatio: Ratio = { num: decision.facts.book_now_cost_usd, den: 1 };
+    const neverBookRatio = computeNeverBookRatio();
+
+    const waitBranches = decision.forecast_branches.map((branch) => {
+      const noTentLoss = branchNoTentLossRatio(branch);
+      const bookIsCheaperOrEqual = compareRatios(rushRatio, noTentLoss) <= 0;
+      const action: BranchAction = bookIsCheaperOrEqual ? "book-rush" : "skip-booking";
+      const optimalBranchCostRatio = bookIsCheaperOrEqual ? rushRatio : noTentLoss;
+      return {
+        id: branch.id,
+        probabilityPct: branch.probability_pct,
+        noTentLossRatio: noTentLoss,
+        noTentLossUsd: noTentLoss.num / noTentLoss.den,
+        action,
+        optimalBranchCostRatio,
+        optimalBranchCostUsd: optimalBranchCostRatio.num / optimalBranchCostRatio.den,
+      };
+    });
+
+    let waitExpectedRatio: Ratio = { num: decision.facts.wait_fee_usd, den: 1 };
+    for (const wb of waitBranches) {
+      waitExpectedRatio = addRatios(
+        waitExpectedRatio,
+        mulRatios(reduceRatio(wb.probabilityPct, 100), wb.optimalBranchCostRatio),
+      );
+    }
+
+    const costs: Array<{ id: TentOption["id"]; label: TentOptionLabel; ratio: Ratio; usd: number }> = [
+      { id: "book-now", label: "Book tent now", ratio: bookNowRatio, usd: bookNowRatio.num / bookNowRatio.den },
+      { id: "wait-forecast", label: "Wait for forecast", ratio: waitExpectedRatio, usd: waitExpectedRatio.num / waitExpectedRatio.den },
+      { id: "never-book", label: "Never book a tent", ratio: neverBookRatio, usd: neverBookRatio.num / neverBookRatio.den },
+    ];
+
+    let minRatio = costs[0]!.ratio;
+    for (const item of costs) {
+      if (compareRatios(item.ratio, minRatio) < 0) {
+        minRatio = item.ratio;
+      }
+    }
+    const winners = costs
+      .filter((item) => compareRatios(item.ratio, minRatio) === 0)
+      .map((item) => item.label);
+
+    const byBranchId = Object.fromEntries(waitBranches.map((wb) => [wb.id, wb])) as Record<
+      ForecastBranchId,
+      (typeof waitBranches)[number]
+    >;
+
+    return {
+      rushRate,
+      bookNowRatio,
+      bookNowUsd: bookNowRatio.num / bookNowRatio.den,
+      waitExpectedRatio,
+      waitExpectedUsd: waitExpectedRatio.num / waitExpectedRatio.den,
+      neverBookRatio,
+      neverBookUsd: neverBookRatio.num / neverBookRatio.den,
+      waitBranches,
+      byBranchId,
+      minRatio,
+      minExpectedUsd: minRatio.num / minRatio.den,
+      winners,
+    };
+  }
+
+  function evaluateCertainRushDecoy(rushRate: RushRateSetting) {
+    const bookNowRatio: Ratio = { num: decision.facts.book_now_cost_usd, den: 1 };
+    const waitDecoyRatio: Ratio = { num: decision.facts.wait_fee_usd + rushRate, den: 1 };
+    const neverBookRatio = computeNeverBookRatio();
+    const costs: Array<{ label: TentOptionLabel; ratio: Ratio }> = [
+      { label: "Book tent now", ratio: bookNowRatio },
+      { label: "Wait for forecast", ratio: waitDecoyRatio },
+      { label: "Never book a tent", ratio: neverBookRatio },
+    ];
+    let minRatio = costs[0]!.ratio;
+    for (const item of costs) {
+      if (compareRatios(item.ratio, minRatio) < 0) {
+        minRatio = item.ratio;
+      }
+    }
+    const winners = costs
+      .filter((item) => compareRatios(item.ratio, minRatio) === 0)
+      .map((item) => item.label);
+    return {
+      rushRate,
+      waitDecoyRatio,
+      waitDecoyUsd: waitDecoyRatio.num / waitDecoyRatio.den,
+      minRatio,
+      minExpectedUsd: minRatio.num / minRatio.den,
+      winners,
+    };
+  }
+
+  test("validates authored picnic facts, forecast probabilities, unnumbered labels, rush rates, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(tentCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      currency: "USD",
+      objective: "minimize_expected_cost",
+      tie_breaker: null,
+      book_now_cost_usd: 300,
+      wait_fee_usd: 0,
+      rain_loss_without_tent_usd: 1000,
+      dry_loss_without_tent_usd: 0,
+      tent_prevents_all_loss: true,
+      unconditional_rain_pct: 36,
+      never_book_expected_cost_usd: 360,
+      breakeven_rush_rate_usd: 600,
+      rain_branch_skip_threshold_usd: 750,
+      dry_branch_skip_threshold_usd: 100,
+      default_rush_rate_r: 450,
+      rush_rate_choices: [450, 595, 600, 605, 800],
+    });
+
+    expect(decision.forecast_branches).toEqual([
+      {
+        id: "rain-forecast",
+        label: "Rain forecast",
+        probability_pct: 40,
+        actual_rain_pct: 75,
+        actual_dry_pct: 25,
+        no_tent_expected_loss_usd: 750,
+      },
+      {
+        id: "dry-forecast",
+        label: "Dry forecast",
+        probability_pct: 60,
+        actual_rain_pct: 10,
+        actual_dry_pct: 90,
+        no_tent_expected_loss_usd: 100,
+      },
+    ]);
+
+    const forecastProbSum = decision.forecast_branches.reduce((acc, b) => acc + b.probability_pct, 0);
+    expect(forecastProbSum).toBe(100);
+    for (const branch of decision.forecast_branches) {
+      expect(branch.actual_rain_pct + branch.actual_dry_pct).toBe(100);
+      const lossRatio = branchNoTentLossRatio(branch);
+      expect(lossRatio.num / lossRatio.den).toBe(branch.no_tent_expected_loss_usd);
+    }
+
+    const unconditionalRain = computeUnconditionalRainRatio();
+    expect(formatRatio(unconditionalRain)).toBe("9/25");
+    expect(formatWholePct(unconditionalRain)).toBe("36%");
+    const directNeverBook = mulRatios(unconditionalRain, {
+      num: decision.facts.rain_loss_without_tent_usd,
+      den: 1,
+    });
+    expect(formatRatio(directNeverBook)).toBe("360/1");
+    expect(formatRatio(computeNeverBookRatio())).toBe("360/1");
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const rushInput = decision.changeable_inputs.find((c) => c.id === "rush_rate_r");
+    expect(rushInput?.base).toBe(450);
+    expect(rushInput?.choices).toEqual([450, 595, 600, 605, 800]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        tentCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(tentCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Wait for forecast");
+      expect(optionsBlock.recommended).toBe(tentCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently recomputes conditional later actions, branch costs, expected costs, break-even tie, and all winner sets across all five rush rates", () => {
+    const expectedByRushRate: Record<
+      RushRateSetting,
+      {
+        rainAction: BranchAction;
+        rainBranchUsd: number;
+        dryAction: BranchAction;
+        dryBranchUsd: number;
+        waitExpectedUsd: number;
+        winners: TentOptionLabel[];
+        minExpectedUsd: number;
+      }
+    > = {
+      450: {
+        rainAction: "book-rush",
+        rainBranchUsd: 450,
+        dryAction: "skip-booking",
+        dryBranchUsd: 100,
+        waitExpectedUsd: 240,
+        winners: ["Wait for forecast"],
+        minExpectedUsd: 240,
+      },
+      595: {
+        rainAction: "book-rush",
+        rainBranchUsd: 595,
+        dryAction: "skip-booking",
+        dryBranchUsd: 100,
+        waitExpectedUsd: 298,
+        winners: ["Wait for forecast"],
+        minExpectedUsd: 298,
+      },
+      600: {
+        rainAction: "book-rush",
+        rainBranchUsd: 600,
+        dryAction: "skip-booking",
+        dryBranchUsd: 100,
+        waitExpectedUsd: 300,
+        winners: ["Book tent now", "Wait for forecast"],
+        minExpectedUsd: 300,
+      },
+      605: {
+        rainAction: "book-rush",
+        rainBranchUsd: 605,
+        dryAction: "skip-booking",
+        dryBranchUsd: 100,
+        waitExpectedUsd: 302,
+        winners: ["Book tent now"],
+        minExpectedUsd: 300,
+      },
+      800: {
+        rainAction: "skip-booking",
+        rainBranchUsd: 750,
+        dryAction: "skip-booking",
+        dryBranchUsd: 100,
+        waitExpectedUsd: 360,
+        winners: ["Book tent now"],
+        minExpectedUsd: 300,
+      },
+    };
+
+    const soleWins = new Map<TentOptionLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+    const tiedWins = new Map<TentOptionLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+
+    for (const r of decision.facts.rush_rate_choices) {
+      const result = evaluateRushRate(r);
+      const expected = expectedByRushRate[r];
+
+      expect(result.bookNowUsd).toBe(300);
+      expect(formatRatio(result.bookNowRatio)).toBe("300/1");
+      expect(result.neverBookUsd).toBe(360);
+      expect(formatRatio(result.neverBookRatio)).toBe("360/1");
+
+      expect(result.byBranchId["rain-forecast"].action).toBe(expected.rainAction);
+      expect(result.byBranchId["rain-forecast"].optimalBranchCostUsd).toBe(expected.rainBranchUsd);
+      expect(result.byBranchId["dry-forecast"].action).toBe(expected.dryAction);
+      expect(result.byBranchId["dry-forecast"].optimalBranchCostUsd).toBe(expected.dryBranchUsd);
+
+      const closedForm = addRatios(
+        mulRatios(reduceRatio(4, 10), { num: Math.min(r, 750), den: 1 }),
+        mulRatios(reduceRatio(6, 10), { num: Math.min(r, 100), den: 1 }),
+      );
+      expect(compareRatios(result.waitExpectedRatio, closedForm)).toBe(0);
+      expect(result.waitExpectedUsd).toBe(expected.waitExpectedUsd);
+      expect(result.winners).toEqual(expected.winners);
+      expect(result.minExpectedUsd).toBe(expected.minExpectedUsd);
+
+      if (result.winners.length === 1) {
+        const sole = result.winners[0]!;
+        soleWins.set(sole, (soleWins.get(sole) ?? 0) + 1);
+      } else {
+        for (const tied of result.winners) {
+          tiedWins.set(tied, (tiedWins.get(tied) ?? 0) + 1);
+        }
+      }
+    }
+
+    // Explicit break-even tie at r = 600 and skip-both-branches cap at r = 800
+    const at600 = evaluateRushRate(600);
+    expect(at600.waitExpectedUsd).toBe(at600.bookNowUsd);
+    expect(at600.winners).toEqual(["Book tent now", "Wait for forecast"]);
+
+    const at800 = evaluateRushRate(800);
+    expect(at800.byBranchId["rain-forecast"].action).toBe("skip-booking");
+    expect(at800.byBranchId["dry-forecast"].action).toBe("skip-booking");
+    expect(at800.waitExpectedUsd).toBe(at800.neverBookUsd);
+    const naiveAlwaysBookOnRainAt800 = addRatios(
+      mulRatios(reduceRatio(4, 10), { num: 800, den: 1 }),
+      mulRatios(reduceRatio(6, 10), { num: 100, den: 1 }),
+    );
+    expect(naiveAlwaysBookOnRainAt800.num / naiveAlwaysBookOnRainAt800.den).toBe(380);
+    expect(compareRatios(at800.waitExpectedRatio, naiveAlwaysBookOnRainAt800)).toBeLessThan(0);
+
+    const defaultResult = evaluateRushRate(decision.facts.default_rush_rate_r);
+    expect(defaultResult.winners).toEqual([tentCase.grading.truth.recommended as TentOptionLabel]);
+
+    expect(soleWins.get("Wait for forecast")).toBe(2);
+    expect(tiedWins.get("Wait for forecast")).toBe(1);
+    expect(soleWins.get("Book tent now")).toBe(2);
+    expect(tiedWins.get("Book tent now")).toBe(1);
+    expect(soleWins.get("Never book a tent")).toBe(0);
+    expect(tiedWins.get("Never book a tent")).toBe(0);
+  });
+
+  test("rejects the certain-payment rush decoy including default reversal and missed tie and verifies grading key alignment", () => {
+    const expectedOverstatements: Record<RushRateSetting, number> = {
+      450: 210,
+      595: 297,
+      600: 300,
+      605: 303,
+      800: 440,
+    };
+
+    let exactWaitCostMatches = 0;
+    let exactWaitCostMismatches = 0;
+    let exactWinnerMatches = 0;
+    let exactWinnerMismatches = 0;
+
+    for (const r of decision.facts.rush_rate_choices) {
+      const truth = evaluateRushRate(r);
+      const decoy = evaluateCertainRushDecoy(r);
+
+      expect(decoy.winners).toEqual(["Book tent now"]);
+      expect(decoy.minExpectedUsd).toBe(300);
+      expect(decoy.waitDecoyUsd).toBe(r);
+      expect(decoy.waitDecoyUsd - truth.waitExpectedUsd).toBe(expectedOverstatements[r]);
+
+      if (compareRatios(decoy.waitDecoyRatio, truth.waitExpectedRatio) === 0) {
+        exactWaitCostMatches += 1;
+      } else {
+        exactWaitCostMismatches += 1;
+      }
+
+      const sameWinners =
+        decoy.winners.length === truth.winners.length &&
+        decoy.winners.every((w, i) => w === truth.winners[i]);
+      if (sameWinners) {
+        exactWinnerMatches += 1;
+      } else {
+        exactWinnerMismatches += 1;
+      }
+    }
+
+    expect(exactWaitCostMatches).toBe(0);
+    expect(exactWaitCostMismatches).toBe(5);
+    expect(exactWinnerMatches).toBe(2);
+    expect(exactWinnerMismatches).toBe(3);
+
+    // Explicit default r = 450 reversal and r = 600 missed-tie checks
+    const defaultTruth = evaluateRushRate(450);
+    const defaultDecoy = evaluateCertainRushDecoy(450);
+    expect(defaultTruth.winners).toEqual(["Wait for forecast"]);
+    expect(defaultTruth.waitExpectedUsd).toBe(240);
+    expect(defaultDecoy.winners).toEqual(["Book tent now"]);
+    expect(defaultDecoy.waitDecoyUsd).toBe(450);
+    expect(defaultDecoy.winners).not.toEqual(defaultTruth.winners);
+
+    const tieTruth = evaluateRushRate(600);
+    const tieDecoy = evaluateCertainRushDecoy(600);
+    expect(tieTruth.winners).toEqual(["Book tent now", "Wait for forecast"]);
+    expect(tieDecoy.winners).toEqual(["Book tent now"]);
+    expect(tieDecoy.winners).not.toEqual(tieTruth.winners);
+
+    const allTruthText = [
+      tentCase.grading.truth.question,
+      tentCase.grading.truth.recommended,
+      tentCase.grading.truth.reason,
+      tentCase.grading.truth.turns_on,
+      tentCase.grading.truth.would_flip,
+      ...tentCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = tentCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = tentCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "USD",
+      "300",
+      "360",
+      "1000",
+      "40%",
+      "60%",
+      "75%",
+      "10%",
+      "36%",
+      "750",
+      "100",
+      "450",
+      "595",
+      "600",
+      "605",
+      "800",
+      "240",
+      "298",
+      "302",
+      "0.4 * min(r, 750) + 0.6 * min(r, 100)",
+      "no tie breaker",
       "decoy",
     ]) {
       expect(allTruthText).toContain(token);
