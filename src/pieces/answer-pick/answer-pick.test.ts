@@ -411,6 +411,21 @@ describe("answer-pick gallery and browser regression", () => {
           "Defer until contract renewal",
         );
 
+        // Undo the recorded replacement via the advertised u key without recording another pick
+        expect(await page.textContent("[data-telemetry-status]")).toBe("recorded");
+        expect(await page.isVisible('[data-ap-action="undo"]')).toBe(true);
+        expect(await page.textContent('[data-ap-action="undo"] kbd')).toBe("u");
+        expect(await page.locator("[data-ap-list], [data-ap-commit]").count()).toBe(0);
+        await page.keyboard.press("u");
+        expect(await page.textContent("[data-telemetry-status]")).toBe("idle");
+        expect(await page.textContent("[data-telemetry-count]")).toBe("2");
+        expect(await page.locator('[data-ap-state="recorded"]').count()).toBe(0);
+        expect(await page.locator('[data-ap-action="undo"]').count()).toBe(0);
+        expect(await page.isVisible("[data-ap-list]")).toBe(true);
+        expect(await page.isVisible("[data-ap-commit]")).toBe(true);
+        expect(await page.locator("[data-ap-choice-id]").count()).toBe(11);
+        expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("defer-renewal");
+
         expect(errors).toEqual([]);
       } finally {
         await context.close();
