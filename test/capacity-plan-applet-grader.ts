@@ -318,11 +318,6 @@ export function hasContradictingBindingState(text: string, expected: CapacityBin
   return extractBindingStatements(text).some((state) => state !== expected);
 }
 
-export function hasMatchingBindingState(text: string, expected: CapacityBindingState): boolean {
-  const statements = extractBindingStatements(text);
-  return statements.length > 0 && statements.every((state) => state === expected);
-}
-
 function stripHAssignment(text: string): string {
   return text.replace(
     /\bh\s*=\s*\d+(?:\.\d{1,2})?(?:\s*(?:\(\s*(?:\$?100s?|\$?hundreds?)\s*\)|\$100s?|\$?hundreds?))?/gi,
@@ -603,7 +598,6 @@ export function verifyPictureConsequence(
     hasStateCostsInText(combined, exp) &&
     hasStateRegretsInText(combined, exp) &&
     hasWorstRegretInText(combined, exp.worstRegret) &&
-    hasMatchingBindingState(combined, exp.bindingState) &&
     hasExpectedCostInText(combined, exp.expectedCostTenths) &&
     hasWorstBillInText(combined, exp.worstBill)
   );

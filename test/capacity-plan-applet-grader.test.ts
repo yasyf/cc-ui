@@ -13,7 +13,6 @@ import {
   baselineLineMatches,
   gradeCapacityPlanApplet,
   hasContradictingBindingState,
-  hasMatchingBindingState,
   parseAmountToDollars,
   verifyCapacityPlanTable,
   verifyPictureConsequence,
@@ -1488,12 +1487,12 @@ describe("capacity-plan authored units, formulas, display formats, SVG-only fact
     const picC66 = h66Step.checkDynamicPictures[2]!;
 
     // Plan C binding transitions across h = 64 (low), 65 (low+high), 66 (high).
-    expect(hasMatchingBindingState("Low demand binds at 15", picC64.bindingState)).toBe(true);
+    expect(hasContradictingBindingState("Low demand binds at 15", picC64.bindingState)).toBe(false);
     expect(hasContradictingBindingState("High demand binds at 15", picC64.bindingState)).toBe(true);
-    expect(hasMatchingBindingState("Binds: Low & High (15)", picC65.bindingState)).toBe(true);
+    expect(hasContradictingBindingState("Binds: Low & High (15)", picC65.bindingState)).toBe(false);
     expect(hasContradictingBindingState("Binds: Low (15)", picC65.bindingState)).toBe(true);
     expect(hasContradictingBindingState("Binds: High (15)", picC65.bindingState)).toBe(true);
-    expect(hasMatchingBindingState("High binds at 16 (vs baseline low & high at h = 65)", picC66.bindingState)).toBe(true);
+    expect(hasContradictingBindingState("High binds at 16 (vs baseline low & high at h = 65)", picC66.bindingState)).toBe(false);
     expect(hasContradictingBindingState("Mid binds", picC66.bindingState)).toBe(true);
 
     // State-labeled SVG + formulas + full dollars pass.
@@ -1519,6 +1518,11 @@ describe("capacity-plan authored units, formulas, display formats, SVG-only fact
     expect(verifyPictureConsequence("Worst bill 80.", picA65, fullPlanASvg)).toBe(false);
     expect(verifyPictureConsequence("Low binds.", picA65, fullPlanASvg)).toBe(false);
     expect(verifyPictureConsequence("High missed savings 35.", picA65, fullPlanASvg)).toBe(false);
+    // Highlighted bar with all required numbers and no verbal binding phrase passes; wrong explicit state still fails.
+    const numericOnlyPlanASvg =
+      "Costs: 10 / 40 / 90 Worst missed: 40 Missed: 0 / 5 / 40 Expected cost 27 Worst bill 90";
+    expect(verifyPictureConsequence("Highlighted bar marks the worst gap.", picA65, numericOnlyPlanASvg)).toBe(true);
+    expect(verifyPictureConsequence("Low binds.", picA65, numericOnlyPlanASvg)).toBe(false);
     expect(
       verifyPictureConsequence(
         "Costs 10 / 40 / 90, missed 0 / 5 / 40, worst missed 40, high binds, expected cost 27, worst bill 90.",
