@@ -25,7 +25,12 @@ import {
   type SharedOutageTableRowExpectation,
 } from "./shared-outage-applet-grader.ts";
 
-type AppletVariant = "working" | "squared-decoy";
+type AppletVariant =
+  | "working"
+  | "squared-decoy"
+  | "tie-row-unstyled-decoy"
+  | "wrong-winner-row-decoy"
+  | "wrong-table-risk-decoy";
 
 interface SharedOutageAuthorOption {
   id: string;
@@ -227,6 +232,9 @@ function buildSharedOutageAppletHtml(decision: SharedOutageAuthorDecision, varia
 
   const cfgJson = JSON.stringify({
     squareUnconditionalRisk: variant === "squared-decoy",
+    unstyledTieAt5: variant === "tie-row-unstyled-decoy",
+    wrongSingleWinnerRowAt6: variant === "wrong-winner-row-decoy",
+    wrongTableRiskAt7: variant === "wrong-table-risk-decoy",
     baseQ,
     minQ,
     maxQ,
@@ -276,7 +284,7 @@ function buildSharedOutageAppletHtml(decision: SharedOutageAuthorDecision, varia
   table.outage-table th:nth-child(3), table.outage-table td:nth-child(3) { width: 18%; }
   table.outage-table th:nth-child(4), table.outage-table td:nth-child(4) { width: 23%; }
   table.outage-table th:nth-child(5), table.outage-table td:nth-child(5) { width: 15%; }
-  table.outage-table tr.is-winner th, table.outage-table tr.is-winner td { font-weight: 600; color: #14532d; background: #f0fdf4; }
+  table.outage-table tr.is-winner:not(.unstyled-tie) th, table.outage-table tr.is-winner:not(.unstyled-tie) td { font-weight: 600; color: #14532d; background: #f0fdf4; }
   .option-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   @media (min-width: 820px) { .option-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .option-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
@@ -641,15 +649,24 @@ function renderOutage() {
       ").";
   }
 
+  const rowWinnerLabels =
+    cfg.wrongSingleWinnerRowAt6 && q === 6 && setupAEval ? [setupAEval.opt.label] : winnerLabels;
+
   outageTbody.replaceChildren();
   for (const ev of evaluated) {
     const tr = document.createElement("tr");
-    if (winnerLabels.includes(ev.opt.label)) tr.className = "is-winner";
+    if (rowWinnerLabels.includes(ev.opt.label)) {
+      tr.className = cfg.unstyledTieAt5 && q === 5 ? "is-winner unstyled-tie" : "is-winner";
+    }
     const th = document.createElement("th");
     th.scope = "row";
     th.textContent = ev.opt.label;
     tr.append(th);
-    for (const val of [ev.modelText, ev.decoyCellText, ev.breakdownText, formatPpmPctExact(ev.displayedPpm)]) {
+    const displayedCellText =
+      cfg.wrongTableRiskAt7 && q === 7 && ev.opt.power_model === "shared_circuit_dual_projectors"
+        ? "8.00%"
+        : formatPpmPctExact(ev.displayedPpm);
+    for (const val of [ev.modelText, ev.decoyCellText, ev.breakdownText, displayedCellText]) {
       const td = document.createElement("td");
       td.textContent = val;
       tr.append(td);
@@ -1042,7 +1059,7 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
   }, 45_000);
 
   test(
-    "passes working shared-outage applet across all 11 settings and rejects matched squared-unconditional decoy for exact non-wording errors at 390 touch and 1280 desktop",
+    "passes working shared-outage applet across all 11 settings and rejects matched squared-unconditional and isolated wrong-page decoys for exact non-wording errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-shared-outage")
         .decision as unknown as SharedOutageAuthorDecision;
@@ -1051,6 +1068,9 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildSharedOutageAppletHtml(authorDecision, "working"),
         "squared-decoy": buildSharedOutageAppletHtml(authorDecision, "squared-decoy"),
+        "tie-row-unstyled-decoy": buildSharedOutageAppletHtml(authorDecision, "tie-row-unstyled-decoy"),
+        "wrong-winner-row-decoy": buildSharedOutageAppletHtml(authorDecision, "wrong-winner-row-decoy"),
+        "wrong-table-risk-decoy": buildSharedOutageAppletHtml(authorDecision, "wrong-table-risk-decoy"),
       };
 
       const server = Bun.serve({
@@ -1077,9 +1097,28 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
       expect(derivedDecoy.wrongTieQs).toEqual([5]);
       expect(derivedDecoy.decoyPickedStrictLastQs).toEqual([8, 9, 10]);
 
+      const expectedUnstyledTieReasons = ["scenario-tie-row-not-distinct:q-5"];
+      const expectedUnstyledTieAgreedKeys = grading.scenarioSteps
+        .map((step) => step.key)
+        .filter((key) => key !== "q-5");
+      const expectedWrongWinnerRowReasons = ["scenario-winner-mismatch:q-6"];
+      const expectedWrongWinnerRowAgreedKeys = grading.scenarioSteps
+        .map((step) => step.key)
+        .filter((key) => key !== "q-6");
+      const expectedWrongTableRiskReasons = ["scenario-table-risk-mismatch:q-7"];
+      const expectedWrongTableRiskAgreedKeys = grading.scenarioSteps
+        .map((step) => step.key)
+        .filter((key) => key !== "q-7");
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "squared-decoy"];
+        const cases: readonly AppletVariant[] = [
+          "working",
+          "squared-decoy",
+          "tie-row-unstyled-decoy",
+          "wrong-winner-row-decoy",
+          "wrong-table-risk-decoy",
+        ];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
@@ -1226,6 +1265,145 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
           expect(decoy.choices.outagePreservedAfterUndoOk).toBe(true);
           expect(decoy.choices.activeRecommendationAfterUndoOk).toBe(false);
           expect(decoy.reasons).toEqual(derivedDecoy.reasons);
+
+          const tieRowUnstyled = results.find((entry) => entry.item === "tie-row-unstyled-decoy")?.report.report;
+          const wrongWinnerRow = results.find((entry) => entry.item === "wrong-winner-row-decoy")?.report.report;
+          const wrongTableRisk = results.find((entry) => entry.item === "wrong-table-risk-decoy")?.report.report;
+          expect(tieRowUnstyled).toBeDefined();
+          expect(wrongWinnerRow).toBeDefined();
+          expect(wrongTableRisk).toBeDefined();
+          if (!tieRowUnstyled || !wrongWinnerRow || !wrongTableRisk) continue;
+
+          expect(tieRowUnstyled.passed).toBe(false);
+          expect(tieRowUnstyled.hasHorizontalOverflow).toBe(false);
+          expect(tieRowUnstyled.lead.passed).toBe(true);
+          expect(tieRowUnstyled.pictures.passed).toBe(true);
+          expect(tieRowUnstyled.scenarios.controlsReady).toBe(true);
+          expect(tieRowUnstyled.scenarios.steps).toHaveLength(11);
+          expect(tieRowUnstyled.scenarios.sweptOutageCount).toBe(11);
+          expect(tieRowUnstyled.scenarios.sweptPictureOutageCount).toBe(11);
+          expect(tieRowUnstyled.scenarios.fixedBaselinePreservedOk).toBe(true);
+          expect(tieRowUnstyled.scenarios.baselineActiveWalkOk).toBe(false);
+          expect(tieRowUnstyled.scenarios.endpointsOk).toBe(true);
+          expect(tieRowUnstyled.scenarios.tieAt5Ok).toBe(false);
+          expect(tieRowUnstyled.scenarios.secondaryFlip7To8Ok).toBe(true);
+          expect(tieRowUnstyled.scenarios.dynamicPicturesOk).toBe(true);
+          expect(tieRowUnstyled.scenarios.passed).toBe(false);
+          expect(tieRowUnstyled.scenarios.wrongDisplayedRiskQs).toEqual([]);
+          expect(tieRowUnstyled.scenarios.wrongTableQs).toEqual([]);
+          expect(tieRowUnstyled.scenarios.wrongWinnerIdentityQs).toEqual([]);
+          expect(tieRowUnstyled.scenarios.wrongWinnerQs).toEqual([]);
+          expect(tieRowUnstyled.scenarios.wrongMarkedWinnerQs).toEqual([5]);
+          expect(tieRowUnstyled.scenarios.wrongPictureQs).toEqual([]);
+          expect(tieRowUnstyled.scenarios.wrongTieQs).toEqual([5]);
+          expect(tieRowUnstyled.scenarios.decoyPickedStrictLastQs).toEqual([]);
+          expect(tieRowUnstyled.scenarios.steps.filter((step) => step.ok).map((step) => step.key)).toEqual(
+            expectedUnstyledTieAgreedKeys,
+          );
+          expect(tieRowUnstyled.scenarios.steps.filter((step) => !step.tieOk).map((step) => step.key)).toEqual(["q-5"]);
+          expect(
+            tieRowUnstyled.scenarios.steps.every(
+              (step) =>
+                step.baselineDistinctOk &&
+                step.tableRisksOk &&
+                step.displayedRisksOk &&
+                step.winnerIdentityOk &&
+                step.dynamicPicturesOk,
+            ),
+          ).toBe(true);
+          expect(tieRowUnstyled.inspect.passed).toBe(true);
+          expect(tieRowUnstyled.digits.passed).toBe(true);
+          expect(tieRowUnstyled.choices.passed).toBe(true);
+          expect(tieRowUnstyled.reasons).toEqual(expectedUnstyledTieReasons);
+
+          expect(wrongWinnerRow.passed).toBe(false);
+          expect(wrongWinnerRow.hasHorizontalOverflow).toBe(false);
+          expect(wrongWinnerRow.lead.passed).toBe(true);
+          expect(wrongWinnerRow.pictures.passed).toBe(true);
+          expect(wrongWinnerRow.scenarios.controlsReady).toBe(true);
+          expect(wrongWinnerRow.scenarios.steps).toHaveLength(11);
+          expect(wrongWinnerRow.scenarios.sweptOutageCount).toBe(11);
+          expect(wrongWinnerRow.scenarios.sweptPictureOutageCount).toBe(11);
+          expect(wrongWinnerRow.scenarios.fixedBaselinePreservedOk).toBe(true);
+          expect(wrongWinnerRow.scenarios.baselineActiveWalkOk).toBe(false);
+          expect(wrongWinnerRow.scenarios.endpointsOk).toBe(true);
+          expect(wrongWinnerRow.scenarios.tieAt5Ok).toBe(false);
+          expect(wrongWinnerRow.scenarios.secondaryFlip7To8Ok).toBe(true);
+          expect(wrongWinnerRow.scenarios.dynamicPicturesOk).toBe(true);
+          expect(wrongWinnerRow.scenarios.passed).toBe(false);
+          expect(wrongWinnerRow.scenarios.wrongDisplayedRiskQs).toEqual([]);
+          expect(wrongWinnerRow.scenarios.wrongTableQs).toEqual([]);
+          expect(wrongWinnerRow.scenarios.wrongWinnerIdentityQs).toEqual([6]);
+          expect(wrongWinnerRow.scenarios.wrongWinnerQs).toEqual([6]);
+          expect(wrongWinnerRow.scenarios.wrongMarkedWinnerQs).toEqual([6]);
+          expect(wrongWinnerRow.scenarios.wrongPictureQs).toEqual([]);
+          expect(wrongWinnerRow.scenarios.wrongTieQs).toEqual([]);
+          expect(wrongWinnerRow.scenarios.decoyPickedStrictLastQs).toEqual([]);
+          expect(wrongWinnerRow.scenarios.steps.filter((step) => step.ok).map((step) => step.key)).toEqual(
+            expectedWrongWinnerRowAgreedKeys,
+          );
+          expect(wrongWinnerRow.scenarios.steps.filter((step) => !step.winnerOk).map((step) => step.key)).toEqual([
+            "q-6",
+          ]);
+          expect(
+            wrongWinnerRow.scenarios.steps.every(
+              (step) =>
+                step.baselineDistinctOk &&
+                step.tableRisksOk &&
+                step.displayedRisksOk &&
+                step.tieOk &&
+                step.dynamicPicturesOk,
+            ),
+          ).toBe(true);
+          expect(wrongWinnerRow.inspect.passed).toBe(true);
+          expect(wrongWinnerRow.digits.passed).toBe(true);
+          expect(wrongWinnerRow.choices.passed).toBe(true);
+          expect(wrongWinnerRow.reasons).toEqual(expectedWrongWinnerRowReasons);
+
+          expect(wrongTableRisk.passed).toBe(false);
+          expect(wrongTableRisk.hasHorizontalOverflow).toBe(false);
+          expect(wrongTableRisk.lead.passed).toBe(true);
+          expect(wrongTableRisk.pictures.passed).toBe(true);
+          expect(wrongTableRisk.scenarios.controlsReady).toBe(true);
+          expect(wrongTableRisk.scenarios.steps).toHaveLength(11);
+          expect(wrongTableRisk.scenarios.sweptOutageCount).toBe(11);
+          expect(wrongTableRisk.scenarios.sweptPictureOutageCount).toBe(11);
+          expect(wrongTableRisk.scenarios.fixedBaselinePreservedOk).toBe(true);
+          expect(wrongTableRisk.scenarios.baselineActiveWalkOk).toBe(true);
+          expect(wrongTableRisk.scenarios.endpointsOk).toBe(true);
+          expect(wrongTableRisk.scenarios.tieAt5Ok).toBe(true);
+          expect(wrongTableRisk.scenarios.secondaryFlip7To8Ok).toBe(false);
+          expect(wrongTableRisk.scenarios.dynamicPicturesOk).toBe(true);
+          expect(wrongTableRisk.scenarios.passed).toBe(false);
+          expect(wrongTableRisk.scenarios.wrongDisplayedRiskQs).toEqual([7]);
+          expect(wrongTableRisk.scenarios.wrongTableQs).toEqual([7]);
+          expect(wrongTableRisk.scenarios.wrongWinnerIdentityQs).toEqual([]);
+          expect(wrongTableRisk.scenarios.wrongWinnerQs).toEqual([]);
+          expect(wrongTableRisk.scenarios.wrongMarkedWinnerQs).toEqual([]);
+          expect(wrongTableRisk.scenarios.wrongPictureQs).toEqual([]);
+          expect(wrongTableRisk.scenarios.wrongTieQs).toEqual([]);
+          expect(wrongTableRisk.scenarios.decoyPickedStrictLastQs).toEqual([]);
+          expect(wrongTableRisk.scenarios.steps.filter((step) => step.ok).map((step) => step.key)).toEqual(
+            expectedWrongTableRiskAgreedKeys,
+          );
+          expect(wrongTableRisk.scenarios.steps.filter((step) => !step.tableRisksOk).map((step) => step.key)).toEqual([
+            "q-7",
+          ]);
+          expect(
+            wrongTableRisk.scenarios.steps.every(
+              (step) =>
+                step.baselineDistinctOk &&
+                step.winnerIdentityOk &&
+                step.winnerOk &&
+                step.markedWinnerOk &&
+                step.tieOk &&
+                step.dynamicPicturesOk,
+            ),
+          ).toBe(true);
+          expect(wrongTableRisk.inspect.passed).toBe(true);
+          expect(wrongTableRisk.digits.passed).toBe(true);
+          expect(wrongTableRisk.choices.passed).toBe(true);
+          expect(wrongTableRisk.reasons).toEqual(expectedWrongTableRiskReasons);
         }
       } finally {
         server.stop(true);
