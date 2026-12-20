@@ -292,7 +292,7 @@ describe("answer-pick gallery and browser regression", () => {
 
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "eleven-option gallery regression in Chromium: typing 10 and 11 never picks option 1, deliberate pick selects exact late option once",

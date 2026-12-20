@@ -106,7 +106,7 @@ describe("invented-photo-archive phone pick control calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test("same 390px tap probe passes working host and rejects host that records option 1", async () => {
     const decision = loadDecisionInput("invented-photo-archive").decision as unknown as { tiers: Choice[] };

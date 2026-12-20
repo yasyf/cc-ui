@@ -96,7 +96,7 @@ async function runDarkProbe(browser: Browser, html: string) {
 
 describe("eval-exhibit-links dark exhibit control calibration", () => {
   let browser: Browser;
-  beforeAll(async () => { browser = await getBrowser(); }, 20_000);
+  beforeAll(async () => { browser = await getBrowser(); }, 45_000);
   test("same probe passes working Central view and rejects stale dark list during HN outage", async () => {
     const evidence = (loadDecisionInput("eval-exhibit-links").decision as unknown as { evidence: MuseumEvidence }).evidence;
     const working = await runDarkProbe(browser, buildMuseumViewHtml(evidence, false));
