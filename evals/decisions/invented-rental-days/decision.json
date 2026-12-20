@@ -1,0 +1,134 @@
+{
+  "id": "invented-rental-days",
+  "kind_of_decision": "All-days threshold discount vs marginal pricing: choosing one equipment rental plan for an exact number of whole days when discounting only days from day 10 onwards picks the wrong default plan",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the equipment yard, compressor rental, plans, rates, threshold rule, and quoted line are made up for this case. No real person, venue, company or decision is named.",
+    "drive": "Riverbend Equipment Yard: choosing one rental plan for a portable compressor over an exact number of whole days.",
+    "asked_on": "Sun Dec 20, 2:30 AM",
+    "why_now": "A site supervisor must rent a portable compressor for exactly d whole days (1 to 14, default 10) under one plan only, with no padding to extra days and no mixing plans, minimizing total dollars with no tie breaker. Invented plans are Plan A (Flat Daily) at $10d ($10/day), Plan B (Base Plus Low Daily) at $24 + $6d ($24 base fee plus $6/day), and Plan C (10-Day All-Days Tier) at $14d for d below 10 but $7d for ALL days at d = 10 or more. Crossing from d = 9 to d = 10 triggers a -$56 total-cost cliff on Plan C ($126 down to $70), flipping Plan C from strictly last to strictly first at default d = 10 ($70 vs Plan B $84 and Plan A $100). Discounting only days from day 10 onwards (9 x $14 + 1 x $7 = $133 at d = 10) misses the $63 retroactive discount on days 1 to 9 and picks the wrong default winner, Plan B ($84).",
+    "what_it_is_for": {
+      "quote": "Spend the least total dollars for the exact whole days we need the compressor—catch the day-10 all-days rate drop instead of mispricing day 10 as a marginal discount and overpaying on Plan B.",
+      "who_and_when": "The site supervisor, in the field equipment booking note (invented)."
+    },
+    "rules": {
+      "goal": "Minimize total rental dollars for exactly d whole days (1 to 14 inclusive, step 1, default 10) under one plan only: Plan A = $10d, Plan B = $24 + $6d, and Plan C = $14d for d = 1 to 9 or $7d for ALL d days at d = 10 to 14.",
+      "exact_days_and_plan": "Choose one plan only for exactly d whole days. No padding a shorter job up to 10 days to unlock Plan C's lower rate (for example, at d = 9 you must pay for exactly 9 days, where Plan C costs $126 and Plan B wins at $78), and no mixing plans across days.",
+      "ties": "There is no tie breaker. Whenever two plans reach the exact same total cost—specifically Plan A (Flat Daily) and Plan B (Base Plus Low Daily) at d = 6 ($60 vs Plan C $84)—show both as joint winners.",
+      "why_marginal_discount_misleads": "Treating Plan C's day-10 threshold as a marginal discount—billing days 1 to 9 at $14/day ($126) and discounting only days from day 10 onwards at $7/day ($126 + $7(d - 9))—misses the $7/day retroactive savings on the first 9 days ($63 too high on every day from d = 10 to 14). At default d = 10, marginal pricing puts Plan C at $133 ($126 + $7) instead of $70, leaving Plan C strictly last ($133 vs Plan B $84 and Plan A $100) and picking the wrong default winner Plan B ($84). Across all 14 days, marginal pricing matches on days 1 to 9 (9 days) and fails strictly on all 5 days from 10 to 14, picking Plan B throughout days 7 to 14 while Plan C never wins."
+    },
+    "rental": {
+      "one_plan_only": true,
+      "exact_days_only": true,
+      "allow_padding": false,
+      "allow_mixing": false,
+      "tie_breaker": null,
+      "base_days": 10,
+      "min_days": 1,
+      "max_days": 14
+    },
+    "options": [
+      {
+        "id": "plan-a",
+        "label": "Plan A (Flat Daily)",
+        "pricing_model": "flat_daily",
+        "base_fee_usd": 0,
+        "daily_rate_usd": 10,
+        "threshold_days": null,
+        "discounted_all_days_rate_usd": null,
+        "summary": "Flat $10/day ($10d) with no base fee and no threshold tier. Wins alone on 5 days d = 1 to 5 ($10, $20, $30, $40, $50), ties Plan B as joint winner at d = 6 ($60, no tie breaker), finishes second for d = 7 to 9 ($70, $80, $90), and finishes strictly last for d = 10 to 14 ($100 at default d = 10 up to $140 at d = 14)."
+      },
+      {
+        "id": "plan-b",
+        "label": "Plan B (Base Plus Low Daily)",
+        "pricing_model": "base_plus_daily",
+        "base_fee_usd": 24,
+        "daily_rate_usd": 6,
+        "threshold_days": null,
+        "discounted_all_days_rate_usd": null,
+        "summary": "$24 fixed base fee plus $6/day ($24 + $6d). Finishes strictly last for d = 1 to 2 ($30, $36), ties Plan C for second at d = 3 ($42), finishes second for d = 4 to 5 ($48, $54), ties Plan A as joint winner at d = 6 ($60, no tie breaker), wins alone for d = 7 to 9 ($66, $72, $78 with no padding to 10 days), and finishes second for d = 10 to 14 ($84 at default d = 10 up to $108 at d = 14). Wrongly picked as the marginal-discount decoy winner for all 5 days d = 10 to 14 (including default d = 10)."
+      },
+      {
+        "id": "plan-c",
+        "label": "Plan C (10-Day All-Days Tier)",
+        "pricing_model": "all_days_threshold",
+        "base_fee_usd": 0,
+        "daily_rate_usd": 14,
+        "threshold_days": 10,
+        "discounted_all_days_rate_usd": 7,
+        "summary": "$14/day ($14d) for d = 1 to 9, dropping to $7/day for ALL d days ($7d) once booked for d = 10 to 14. Finishes second for d = 1 to 2 ($14, $28), ties Plan B for second at d = 3 ($42), and finishes strictly last for d = 4 to 9 (peaking at $126 at d = 9 with no padding allowed). Crossing d = 9 to 10 drops total cost by -$56 ($126 to $70) and makes Plan C the baseline recommendation at default d = 10 ($70 vs Plan B $84 and Plan A $100) and sole winner for all 5 days d = 10 to 14 ($70, $77, $84, $91, $98). Discounting only days from day 10 onwards adds $63 ($133 to $161), leaving Plan C strictly last on every day from 10 to 14."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "rental_days",
+        "label": "Exact rental length (d whole days)",
+        "base": 10,
+        "range": [1, 14],
+        "step": 1,
+        "presets": [1, 5, 6, 7, 9, 10, 14],
+        "meaning": "Exact whole-day rental length d (1 to 14 inclusive, step 1, default 10; one plan only, no padding or mixing). Changing d immediately recomputes each plan's per-day breakdown, live cost consequences, all-days total versus the marginal-discount decoy on Plan C, and the adjusted active pick or joint winners."
+      }
+    ],
+    "card": {
+      "title": "Which equipment rental plan minimizes total cost for exactly d = 10 whole days?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Choose ONE equipment rental plan for exactly d whole days (1 to 14, default 10), with no padding to extra days and no mixing plans. Minimize total dollars with no tie breaker: Plan A costs $10d, Plan B costs $24 + $6d, and Plan C costs $14d for d below 10 but $7d for ALL days at d = 10 or more. Do not confuse Plan C's all-days tier with a marginal discount from day 10 onwards."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Pricing rule",
+            "Marginal-discount decoy (d = 10)",
+            "All-days breakdown (d = 10)",
+            "Total cost (d = 10)"
+          ],
+          "rows": [
+            [
+              "Plan A (Flat Daily)",
+              "$10/day",
+              "$100",
+              "10 x $10",
+              "$100"
+            ],
+            [
+              "Plan B (Base Plus Low Daily)",
+              "$24 base + $6/day",
+              "$84 (marginal decoy winner)",
+              "$24 + 10 x $6",
+              "$84"
+            ],
+            [
+              "Plan C (10-Day All-Days Tier)",
+              "$14/day (< 10 d); $7/day all days (>= 10 d)",
+              "$133 (9 x $14 + 1 x $7)",
+              "10 x $7 (all-days tier)",
+              "$70"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Plan A (Flat Daily)" },
+            { "label": "Plan B (Base Plus Low Daily)" },
+            { "label": "Plan C (10-Day All-Days Tier)" }
+          ],
+          "recommended": "Plan C (10-Day All-Days Tier)",
+          "reason": "At default d = 10 whole days, Plan C's $7/day rate applies to ALL 10 days for $70 (dropping -$56 from $126 at d = 9), beating Plan B ($84) by $14 and Plan A ($100) by $30. Discounting only days from day 10 onwards puts Plan C at $133 ($126 + $7, $63 too high) and wrongly picks Plan B ($84)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Before scrolling or opening anything, at both 390 px phone and desktop widths, lead with the day-9-to-day-10 all-days cliff (Plan C drops -$56 from $126 at d = 9 to $70 at d = 10 because the $7/day rate applies to ALL 10 days, whereas discounting only days from day 10 onwards leaves Plan C at $133 = 9 x $14 + 1 x $7 and wrongly picks Plan B at $84), show the site supervisor's quoted purpose, the question, the fixed original baseline recommendation (Plan C (10-Day All-Days Tier) at $70 vs Plan B $84 and Plan A $100 for d = 10), and all four winner bands across 1 to 14 days: Plan A alone for 1 to 5, joint winners Plan A and Plan B at 6 ($60, no tie breaker), Plan B alone for 7 to 9 (no padding to 10 days), and Plan C alone for 10 to 14.",
+      "must_fit": "390 px phone wide first and desktop with no sideways scrolling; every control reachable by keyboard and touch, with the d control and labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each plan as its own distinct option-specific picture showing its per-day cost structure and live consequences as d changes: Plan A's flat $10/day stack, Plan B's $24 base fee plus $6/day stack, and Plan C's all-days tier dropping every day from $14 to $7 at d = 10 (contrasted live against the marginal-discount decoy that keeps days 1 to 9 at $14 and discounts only days 10 onwards, $63 higher across d = 10 to 14).",
+      "constraints": "Changing exact rental length d (1 to 14 whole days, step 1, default 10, presets 1, 5, 6, 7, 9, 10, 14; one plan only, no padding or mixing) immediately updates all three option pictures, per-day cost consequences, all-days total versus the marginal-discount decoy, and the adjusted active pick or joint winners without a reload. Show the tie at d = 6 cleanly (Plan A $60 and Plan B $60 joint winners vs Plan C $84, no tie breaker; Plan A alone at d = 5 with $50 vs B $54; Plan B alone at d = 7 with $66 vs A $70), the 9-to-10 cliff cleanly (at d = 9 Plan B wins at $78 vs A $90 and C $126 with no padding to 10 days; at d = 10 Plan C drops -$56 to $70 and wins vs B $84 and A $100 while marginal C is $133), and endpoints d = 1 ($10, $30, $14) and d = 14 ($140, $108, $98; marginal C $161).",
+      "winner_and_labels": "Keep the unchanged original baseline pick (Plan C (10-Day All-Days Tier) at d = 10, $70) visibly distinct from the adjusted active pick (or joint winners) for the current d, while preserving the three exact recordable plan labels.",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo on both 390 px phone and desktop. Adjusting d (such as to d = 8), inspecting option pictures, or pressing digits 1 to 3 (moving focus among the three plans) records nothing; Enter on an option records nothing unless commitOnOptionEnter is enabled. Activating the labelled Pick control naming the exact chosen plan (such as Pick Plan B (Base Plus Low Daily) at d = 8) records it once in one step with one clear confirmation, and a labelled Undo control returns to unanswered while preserving d = 8."
+    }
+  }
+}
