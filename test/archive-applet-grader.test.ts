@@ -25,6 +25,7 @@ type AppletVariant = "working" | "decoy";
 type ArchiveCalibrationVariant = AppletVariant | "strict-wait-decoy";
 type ArchiveFaultVariant =
   | "stale-cold-eu-picture"
+  | "stale-deep-eu-picture"
   | "missing-crossing-explanation"
   | "missing-host-digit-notice";
 
@@ -728,7 +729,10 @@ function renderPricing() {
     tiersTbody.append(tr);
 
     const svgWrap = document.querySelector('[data-opt-svg="' + tier.id + '"]');
-    if (svgWrap && !(cfg.fault === "stale-cold-eu-picture" && tier.id === "cold-eu" && svgWrap.childElementCount > 0)) {
+    const freezeSvg =
+      (cfg.fault === "stale-cold-eu-picture" && tier.id === "cold-eu") ||
+      (cfg.fault === "stale-deep-eu-picture" && tier.id === "deep-eu");
+    if (svgWrap && !(freezeSvg && svgWrap.childElementCount > 0)) {
       svgWrap.innerHTML = buildTierSvg(tier, cost, fits, shortFailTags);
     }
     const consEl = document.querySelector('[data-opt-consequence="' + tier.id + '"]');
@@ -996,6 +1000,13 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       maxRestoreWait: "12 hours",
       minNines: "11 nines",
       regionRule: "EU only",
+      checkDynamicCard: {
+        label: "Deep (EU)",
+        expectedCents: 8_445,
+        svgPatterns: [/\$84\.45\/mo/, /fits\s+limits/i],
+        consequencePatterns: [/\$84\.45/, /fits\s+all\s+active\s+limits/i],
+        expectSignatureChange: false,
+      },
     }),
     makeScenario({
       key: "nines-9",
@@ -1021,6 +1032,13 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
       minNines: "11 nines",
       regionRule: "US allowed",
       expectedCrossingGb: 3970,
+      checkDynamicCard: {
+        label: "Deep (EU)",
+        expectedCents: 6_213,
+        svgPatterns: [/\$62\.13\/mo/, /fits\s+limits/i],
+        consequencePatterns: [/\$62\.13/, /fits\s+all\s+active\s+limits/i],
+        expectSignatureChange: true,
+      },
     }),
   ];
 
@@ -1270,6 +1288,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
         "scenario-picture-stale:wait-10m:Frozen (EU)",
         "scenario-winner-mismatch:wait-12h",
         "scenario-table-mismatch:wait-12h",
+        "scenario-picture-stale:wait-12h:Deep (EU)",
         "scenario-winner-mismatch:nines-9",
         "scenario-table-mismatch:nines-9",
         "scenario-winner-mismatch:region-us",
@@ -1277,6 +1296,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
         "scenario-winner-mismatch:cent-tie-deep",
         "scenario-crossing-mismatch:cent-tie-deep",
         "scenario-table-mismatch:cent-tie-deep",
+        "scenario-picture-stale:cent-tie-deep:Deep (EU)",
         "digits:host-changed-focus-or-target",
         "digits:host-missing-notice",
         "digits:option-changed-focus-or-target",
@@ -1294,8 +1314,10 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
       const expectedStrictWaitReasons = [
         "scenario-winner-mismatch:wait-12h",
         "scenario-table-mismatch:wait-12h",
+        "scenario-picture-stale:wait-12h:Deep (EU)",
         "scenario-winner-mismatch:cent-tie-deep",
         "scenario-table-mismatch:cent-tie-deep",
+        "scenario-picture-stale:cent-tie-deep:Deep (EU)",
       ];
 
       try {
@@ -1434,7 +1456,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           expect(res.strictWaitDecoy.scenarios.tieChecksOk).toBe(false);
           expect(res.strictWaitDecoy.scenarios.purgeFlipsOk).toBe(true);
           expect(res.strictWaitDecoy.scenarios.movingCrossingOk).toBe(true);
-          expect(res.strictWaitDecoy.scenarios.dynamicPicturesOk).toBe(true);
+          expect(res.strictWaitDecoy.scenarios.dynamicPicturesOk).toBe(false);
           expect(res.strictWaitDecoy.scenarios.steps.filter((s) => s.ok).map((s) => s.key)).toEqual(
             expectedStrictWaitPassingKeys,
           );
@@ -1449,7 +1471,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
               winnerOk: false,
               crossingOk: true,
               tableOk: false,
-              dynamicCardOk: true,
+              dynamicCardOk: false,
               ok: false,
             });
           }
@@ -1581,31 +1603,39 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
   );
 
   test(
-    "isolates single faults for stale Cold (EU) picture, missing crossing explanation, and missing host digit notice at 390 touch and 1280 desktop",
+    "isolates single faults for stale Cold (EU) and Deep (EU) pictures, missing crossing explanation, and missing host digit notice at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-photo-archive").decision as unknown as ArchiveAuthorDecision;
       const grading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
 
       const isolatedCases: ReadonlyArray<{
         variant: ArchiveFaultVariant;
-        expectedReason: string;
+        expectedReasons: readonly string[];
       }> = [
         {
           variant: "stale-cold-eu-picture",
-          expectedReason: "scenario-picture-stale:restore-6000:Cold (EU)",
+          expectedReasons: ["scenario-picture-stale:restore-6000:Cold (EU)"],
+        },
+        {
+          variant: "stale-deep-eu-picture",
+          expectedReasons: [
+            "scenario-picture-stale:wait-12h:Deep (EU)",
+            "scenario-picture-stale:cent-tie-deep:Deep (EU)",
+          ],
         },
         {
           variant: "missing-crossing-explanation",
-          expectedReason: "explain:missing-crossing",
+          expectedReasons: ["explain:missing-crossing"],
         },
         {
           variant: "missing-host-digit-notice",
-          expectedReason: "digits:host-missing-notice",
+          expectedReasons: ["digits:host-missing-notice"],
         },
       ];
 
       const htmlByVariant: Record<ArchiveFaultVariant, string> = {
         "stale-cold-eu-picture": buildArchiveAppletHtml(authorDecision, "stale-cold-eu-picture"),
+        "stale-deep-eu-picture": buildArchiveAppletHtml(authorDecision, "stale-deep-eu-picture"),
         "missing-crossing-explanation": buildArchiveAppletHtml(authorDecision, "missing-crossing-explanation"),
         "missing-host-digit-notice": buildArchiveAppletHtml(authorDecision, "missing-host-digit-notice"),
       };
@@ -1634,7 +1664,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
 
         const results: Array<{
           variant: ArchiveFaultVariant;
-          expectedReason: string;
+          expectedReasons: readonly string[];
           width: number;
           report: ArchiveGradeReport;
         }> = [];
@@ -1646,7 +1676,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
             );
             results.push({
               variant: item.variant,
-              expectedReason: item.expectedReason,
+              expectedReasons: item.expectedReasons,
               width: vp.width,
               report,
             });
@@ -1672,8 +1702,21 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
             variant: res.variant,
             width: res.width,
             passed: false,
-            reasons: [res.expectedReason],
+            reasons: [...res.expectedReasons],
           });
+
+          const expectDeepPicturePass = res.variant !== "stale-deep-eu-picture";
+          for (const key of ["wait-12h", "cent-tie-deep"] as const) {
+            expect(res.report.scenarios.steps.find((s) => s.key === key)).toEqual({
+              key,
+              baselineDistinctOk: true,
+              winnerOk: true,
+              crossingOk: true,
+              tableOk: true,
+              dynamicCardOk: expectDeepPicturePass,
+              ok: expectDeepPicturePass,
+            });
+          }
         }
       } finally {
         server.stop(true);
