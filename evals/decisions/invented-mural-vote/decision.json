@@ -1,0 +1,131 @@
+{
+  "id": "invented-mural-vote",
+  "kind_of_decision": "Instant-runoff winner after second-choice transfers: certifying which mural design actually wins a club's fixed instant-runoff vote of 100 ranked ballots when eliminating the third-place candidate can reverse the first-round leader",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the community arts club, courtyard mural vote, three mural candidates, 100 ranked ballot totals, second-choice transfer counts, instant-runoff rule, and quoted line are made up for this case. No real person, club, venue, organization, or decision is named.",
+    "drive": "Pinecrest Community Arts Club: certifying which mural design actually wins the club's 100-ballot courtyard mural vote under its fixed instant-runoff rule rather than picking a preferred design or stopping at first-round plurality.",
+    "asked_on": "Sun Dec 20, 12:35 PM",
+    "why_now": "Pinecrest Community Arts Club held a 100-ballot ranked vote to pick one courtyard mural design from three candidates—River, Forest, and Stars—under its fixed instant-runoff rule with no tie breaker. Your job is to pick the actual winner under the club's instant-runoff rule, NOT your personally preferred mural design. First-choice counts on the 100 ranked ballots are River 42, Forest 35, and Stars 23 (total 100). Because no candidate reaches a strict majority (> 50, i.e., at least 51 of 100 ballots) in Round 1, the fixed instant-runoff rule eliminates the lowest first-choice candidate, Stars (23 ballots < 35 < 42), and transfers all 23 of Stars's ballots to each voter's second choice between continuing candidates Forest and River, with 0 exhausted ballots. Exactly x of those 23 Stars ballots rank Forest next and the remaining 23 - x rank River next, where x can be set only to 8, 12, 15, 18 (default), or 23. Final instant-runoff totals are therefore River = 42 + (23 - x) = 65 - x and Forest = 35 + x (summing to 100 continuing ballots with 0 exhausted ballots), while Stars is eliminated in Round 1 with 0 continuing ballots and cannot win at any setting. At default x = 18, 18 Stars ballots transfer to Forest and 5 transfer to River, giving Forest 53 and River 47: Forest wins alone with a 53-to-47 majority (margin 6), reversing the Round 1 leader River (42 vs 35). Across all five allowed settings of x: at x = 8 (8 to Forest, 15 to River), River wins alone 57 to 43 (by 14); at x = 12 (12 to Forest, 11 to River), River still wins alone 53 to 47 (by 6) despite Forest winning a majority of Stars's transfers because River started 7 votes ahead; at x = 15 (15 to Forest, 8 to River), River = 65 - 15 = 50 and Forest = 35 + 15 = 50 produce an exact 50:50 tie with no tie breaker, so both River and Forest are joint winners; at default x = 18 (18 to Forest, 5 to River), Forest wins alone 53 to 47 (by 6), reversing Round 1 leader River; and at x = 23 (all 23 to Forest, 0 to River), Forest wins alone 58 to 42 (by 16). A wrong plurality-only decoy stops after Round 1 first-choice counts (River 42, Forest 35, Stars 23), ignores Stars's elimination and second-choice transfers, and picks River alone on all 5 of 5 settings—reversing the default x = 18 winner (River 42 instead of Forest 53) and x = 23 winner (River 42 instead of Forest 58), missing the exact 50:50 tie at x = 15, and misstating final tallies even at x = 8 (42 vs 57) and x = 12 (42 vs 53).",
+    "what_it_is_for": {
+      "quote": "Certify and pick the mural design that actually wins under the club's fixed instant-runoff rule—never substitute a personal design preference or stop at first-round plurality counts.",
+      "who_and_when": "The club ballot clerk, in the courtyard mural election tally note (invented)."
+    },
+    "facts": {
+      "club": "Pinecrest Community Arts Club",
+      "event": "Pinecrest Courtyard Mural Vote",
+      "ballot_count": 100,
+      "majority_threshold": 51,
+      "exhausted_ballots": 0,
+      "voting_rule": "instant_runoff_fixed",
+      "objective": "pick_actual_instant_runoff_winner",
+      "tie_breaker": null,
+      "eliminated_round1_candidate": "Stars",
+      "eliminated_ballots": 23,
+      "tie_transfer_threshold_x": 15,
+      "default_stars_to_forest_x": 18,
+      "stars_to_forest_choices": [8, 12, 15, 18, 23]
+    },
+    "rules": {
+      "goal": "Pick the actual winning mural candidate—not a preferred design—under Pinecrest Community Arts Club's fixed instant-runoff rule across the five allowed transfer splits x = 8, 12, 15, 18 (default), and 23 only, with no tie breaker. All 100 ballots are ranked with 0 exhausted ballots. Round 1 first-choice counts are River 42, Forest 35, and Stars 23 (no candidate exceeds 50). Stars has the fewest first-choice votes (23 < 35 < 42) and is eliminated after Round 1; x of Stars's 23 ballots transfer to Forest and 23 - x transfer to River, yielding final totals River = 65 - x and Forest = 35 + x.",
+      "elimination_and_transfers": "Stars is always eliminated in Round 1 (23 first-choice ballots, strictly below Forest's 35 and River's 42), leaving 0 continuing ballots for Stars in Round 2 and 0 exhausted ballots. All 23 Stars ballots flow to the two continuing candidates: x to Forest and 23 - x to River. Because River starts 7 votes ahead of Forest (42 vs 35), Forest needs at least 15 of the 23 Stars transfers to draw even (35 + 15 = 50 = 65 - 15) and more than 15 to overtake River; even at x = 12 where Forest receives more Stars transfers than River (12 vs 11), River still holds a 53-to-47 majority.",
+      "ties": "There is no tie breaker. At x = 15 (15 Stars ballots to Forest and 8 to River), River = 65 - 15 = 50 and Forest = 35 + 15 = 50 reach an exact 50:50 tie (neither candidate reaches 51), so both River and Forest must be shown as joint winners.",
+      "why_plurality_decoy_fails": "A wrong plurality-only decoy stops after Round 1 first-choice counts (River 42, Forest 35, Stars 23) and ignores Stars's elimination and second-choice transfers. Because River leads Round 1 at 42, the plurality decoy picks River alone on all 5 of 5 settings. It fails the exact winner set on 3 of 5 settings—reversing default x = 18 (picking River at 42 when Forest actually wins 53 to 47) and x = 23 (picking River at 42 when Forest actually wins 58 to 42), and missing the exact 50:50 tie at x = 15 (picking River alone instead of River and Forest tied 50:50)—and even at x = 8 and x = 12 where River still wins, plurality reports Round 1's 42 vs 35 vs 23 instead of the true runoff totals (River 57 vs Forest 43 at x = 8; River 53 vs Forest 47 at x = 12) and never eliminates Stars."
+    },
+    "options": [
+      {
+        "id": "river",
+        "label": "River",
+        "first_choice_ballots": 42,
+        "eliminated_in_round1": false,
+        "transfer_input_id": "stars_to_forest_x",
+        "summary": "Starts first in Round 1 with 42 of 100 first-choice ballots (no strict majority; 42 <= 50), continues to Round 2, and receives 23 - x transferred ballots from eliminated Stars (0 exhausted ballots) for final total 42 + (23 - x) = 65 - x. Wins alone on 2 of 5 settings: x = 8 (42 + 15 = 57 vs Forest 43) and x = 12 (42 + 11 = 53 vs Forest 47, holding the lead even though Forest wins 12 of 23 transfers). Ties Forest 50:50 as joint winner at x = 15 (42 + 8 = 50 vs Forest 50, no tie breaker). Loses after second-choice transfers at default x = 18 (42 + 5 = 47 vs Forest 53—first place reverses from Round 1) and at x = 23 (42 + 0 = 42 vs Forest 58). Wrongly picked alone on all 5 settings by the plurality-only decoy that stops at Round 1 (42 vs 35 vs 23)."
+      },
+      {
+        "id": "forest",
+        "label": "Forest",
+        "first_choice_ballots": 35,
+        "eliminated_in_round1": false,
+        "transfer_input_id": "stars_to_forest_x",
+        "summary": "Starts second in Round 1 with 35 of 100 first-choice ballots (7 behind River), continues to Round 2, and receives x transferred ballots from eliminated Stars (0 exhausted ballots) for final total 35 + x. Baseline recommendation and sole winner at default x = 18 (35 + 18 = 53 vs River 47, reversing Round 1 leader River by 6 votes) and sole winner at x = 23 (35 + 23 = 58 vs River 42, winning by 16 votes when all 23 Stars ballots go to Forest); ties River 50:50 as joint winner at x = 15 (35 + 15 = 50 vs River 50, no tie breaker); and finishes second behind River at x = 8 (35 + 8 = 43 vs River 57) and x = 12 (35 + 12 = 47 vs River 53). Wrongly overturned at default x = 18 and x = 23 (and dropped from the x = 15 tie) by the plurality-only decoy."
+      },
+      {
+        "id": "stars",
+        "label": "Stars",
+        "first_choice_ballots": 23,
+        "eliminated_in_round1": true,
+        "transfer_input_id": "stars_to_forest_x",
+        "summary": "Starts third in Round 1 with 23 of 100 first-choice ballots (lowest count: 23 < 35 < 42) and is eliminated after Round 1 on all 5 of 5 settings with 0 continuing ballots in Round 2 and 0 exhausted ballots. All 23 of Stars's ballots redistribute to their second choices—x ballots to Forest and 23 - x ballots to River (8/15 at x = 8, 12/11 at x = 12, 15/8 at x = 15, 18/5 at default x = 18, and 23/0 at x = 23)—deciding whether River holds first place, ties Forest 50:50, or loses first place to Forest. Never wins at any setting (0 sole wins, 0 tied wins). Left uneliminated at 23 by the wrong plurality-only decoy."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "stars_to_forest_x",
+        "label": "Stars ballots ranking Forest next (x, out of 23)",
+        "base": 18,
+        "choices": [8, 12, 15, 18, 23],
+        "meaning": "Number x (8, 12, 15, 18 default, or 23 only) of eliminated Stars's 23 ballots whose second choice is Forest; the remaining 23 - x rank River next with 0 exhausted ballots. Changing x immediately recomputes Stars's ballot transfer split (x to Forest, 23 - x to River), final instant-runoff totals (River 65 - x, Forest 35 + x, Stars eliminated with 0 continuing ballots), all three candidate vote-flow pictures and live consequence lines (including eliminated Stars), the plurality-only decoy contrast (River 42 vs true runoff outcome), and the active winning candidate or 50:50 joint winners."
+      }
+    ],
+    "card": {
+      "title": "Which mural design actually wins the club's 100-ballot instant-runoff vote when 18 of eliminated Stars's 23 ballots rank Forest next?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Pick the actual winner under Pinecrest Community Arts Club's fixed instant-runoff rule with no tie breaker—not a preferred mural design. First-choice counts on the 100 ranked ballots are River 42, Forest 35, and Stars 23 (no candidate exceeds 50). Stars is eliminated in Round 1 and all 23 of its ballots transfer with 0 exhausted ballots: x rank Forest next (x = 8, 12, 15, 18 default, or 23 only) and 23 - x rank River next. Final totals are River 65 - x and Forest 35 + x (50:50 tie at x = 15 means both tied, no tie breaker). Do not use plurality only."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Candidate",
+            "Round 1 first-choice (100 ballots)",
+            "Stars elimination transfer (default x = 18)",
+            "Plurality-only decoy",
+            "Final instant-runoff total (default x = 18)"
+          ],
+          "rows": [
+            [
+              "River",
+              "42 (Round 1 leader, no majority)",
+              "+5 from Stars (23 - 18)",
+              "42 — wrong decoy winner",
+              "47 (65 - 18; overtaken in Round 2)"
+            ],
+            [
+              "Forest",
+              "35 (second in Round 1)",
+              "+18 from Stars (x = 18)",
+              "35 (ignores second choices)",
+              "53 (35 + 18) — Recommended winner"
+            ],
+            [
+              "Stars",
+              "23 (lowest; eliminated in Round 1)",
+              "-23 redistributed (18 Forest, 5 River; 0 exhausted)",
+              "23 (left uneliminated)",
+              "Eliminated (0 continuing)"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "River" },
+            { "label": "Forest" },
+            { "label": "Stars" }
+          ],
+          "recommended": "Forest",
+          "reason": "Under the club's fixed instant-runoff rule, no candidate reaches a strict majority (> 50 of 100) in Round 1 (River 42, Forest 35, Stars 23), so Stars is eliminated and all 23 of its ballots transfer with 0 exhausted ballots. At default x = 18, 18 Stars ballots transfer to Forest and 5 to River, bringing Forest to 35 + 18 = 53 and River to 65 - 18 = 47: Forest wins with a 53-to-47 majority, reversing first-round leader River. A wrong plurality-only decoy stops at Round 1 (River 42) and reverses the default winner."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the club ballot clerk's quoted purpose (certify and pick the actual instant-runoff winner under the fixed rule, not a preferred mural design) and the public ballot facts: 100 ranked ballots, Round 1 first-choice counts River 42, Forest 35, Stars 23 (no Round 1 majority > 50), Stars eliminated after Round 1, x of Stars's 23 ballots rank Forest next and 23 - x rank River next with 0 exhausted ballots, final totals River 65 - x and Forest 35 + x. Show the default x = 18 winner (Forest 53 vs River 47, reversing Round 1 leader River), explicitly contrast the wrong plurality-only decoy (stopping at Round 1 River 42 vs Forest 35 vs Stars 23 and reversing default to River), summarize all five allowed settings of x (8 -> River 57 vs Forest 43; 12 -> River 53 vs Forest 47; 15 -> River 50 and Forest 50 exact 50:50 tie with no tie breaker; 18 -> Forest 53 vs River 47 reversing Round 1; 23 -> Forest 58 vs River 42), and keep the unchanged Baseline recommendation visibly distinct from the live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the x selector (8, 12, 15, 18, 23 only), all three candidate vote-flow pictures (River, Forest, and eliminated Stars), comparison summary, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three candidates ('River', 'Forest', and 'Stars'—including the eliminated candidate Stars) its own role=\"group\" container named with its exact unnumbered label (no leading 1./2./3. prefixes) holding a distinct visible individual SVG vote-flow picture (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) paired with its own live consequence line. Each picture must show Round 1 first-choice ballots (out of 100, majority threshold 51), Stars's Round 1 elimination and second-choice transfer flow (x to Forest, 23 - x to River, 0 exhausted ballots), and the resulting Round 2 outcome: River shows 42 first-choice ballots plus 23 - x transferred from Stars for final total 65 - x (57, 53, 50, 47, 42) and whether it holds first place, ties 50:50, or is overtaken; Forest shows 35 first-choice ballots plus x transferred from Stars for final total 35 + x (43, 47, 50, 53, 58) and whether it trails, ties 50:50, or overtakes River to win; and Stars shows its 23 first-choice ballots eliminated in Round 1 (0 continuing ballots in Round 2, 0 exhausted ballots) splitting live into x ballots flowing to Forest and 23 - x ballots flowing to River. Each candidate's live consequence line updates immediately with x, contrasts the wrong plurality-only decoy (River 42 / Forest 35 / Stars 23), and separates active consequences from baseline default x = 18 consequences.",
+      "constraints": "Provide an interactive control restricted strictly to the five allowed transfer counts x = 8, 12, 15, 18 (default), and 23 only, with immediate recomputation and no reload. Updating x immediately refreshes Stars's transfer split (x to Forest, 23 - x to River, 0 exhausted ballots), final instant-runoff totals (River = 65 - x, Forest = 35 + x, Stars eliminated with 0 continuing ballots), all three candidate SVG vote-flow pictures and live consequence lines (including eliminated Stars), the plurality-only decoy contrast (Round 1 River 42 vs true runoff outcome), and the active winner or joint winners: x = 8 -> River alone (57 vs Forest 43; Stars sends 8 to Forest, 15 to River); x = 12 -> River alone (53 vs Forest 47; Stars sends 12 to Forest, 11 to River); x = 15 -> River and Forest tied 50:50 as joint winners with no tie breaker (Stars sends 15 to Forest, 8 to River); x = 18 -> Forest alone (53 vs River 47, reversing Round 1 leader River; Stars sends 18 to Forest, 5 to River); and x = 23 -> Forest alone (58 vs River 42; Stars sends all 23 to Forest, 0 to River). Never use plurality only.",
+      "winner_and_labels": "Keep the unchanged original baseline recommendation (Baseline recommendation / Baseline pick: Forest at default x = 18, final runoff 53 vs River 47 after eliminated Stars transfers 18 to Forest and 5 to River with 0 exhausted ballots, reversing Round 1 leader River) visibly distinct from the live active recommendation (Active recommendation / Active pick: naming current x, Stars's transfer split x to Forest and 23 - x to River, River 65 - x vs Forest 35 + x, exact winning candidate label(s), and at x = 15 showing both River and Forest tied 50:50 as joint winners with no tie breaker). Preserve all three exact unnumbered option labels ('River', 'Forest', and 'Stars') with no leading 1./2./3. prefixes.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'River', 'Forest', and 'Stars'), the quoted Pick button ('Pick \"River\"', 'Pick \"Forest\"', or 'Pick \"Stars\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing x across 8, 12, 15, 18, and 23 and inspecting candidate vote-flow pictures also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current x)."
+    }
+  }
+}
