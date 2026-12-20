@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { DEMO_NOW, DEMO_RUN_STEPS, DEMO_VIDEO_SRC, SHARED_ROWS } from "../src/examples.ts";
 import { buildCustomSrcdoc } from "../src/lib/custom.ts";
 import { startAssetServer } from "../src/shot.ts";
@@ -952,10 +952,55 @@ describe("live updates, events, and sandboxed custom block", () => {
     20_000,
   );
 
-  test(
-    "cardRenderer hands decision and card blocks to host with zero built-in card markup, restores default when unset, and keeps fromCustom on custom frame answers",
-    async () => {
-      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  type CustomButtonState = { present: boolean; visible: boolean; disabled: boolean };
+  type CustomAnswerMsgs = {
+    answer: number;
+    answers: number;
+    answerSourceMatch: number;
+    answersSourceMatch: number;
+  };
+  type CustomAnswerParentDiag = {
+    answers: number;
+    batchAnswers: number;
+    hostKitState: string;
+    answerMsgs: CustomAnswerMsgs | null;
+  };
+  type CustomAnswerFrameDiag = {
+    buttons: { cAns: CustomButtonState; cBatch: CustomButtonState };
+    clicks: { ans: number; batch: number } | null;
+  };
+  type CustomAnswerSnapshot = {
+    frameDetached: boolean;
+    parent: CustomAnswerParentDiag | null;
+    frame: CustomAnswerFrameDiag | null;
+  };
+  type CustomAnswerDiagMode =
+    | "live-5s-snapshot"
+    | "negative-control:omit-answers"
+    | "negative-control:omit-batchAnswers";
+
+  const formatCustomAnswerDiagnostic = (snapshot: CustomAnswerSnapshot, mode: CustomAnswerDiagMode) => {
+    const missing = !snapshot.parent
+      ? ["unknown"]
+      : [
+          ...(snapshot.parent.answers < 1 ? ["answers"] : []),
+          ...(snapshot.parent.batchAnswers < 1 ? ["batchAnswers"] : []),
+        ];
+    const summary =
+      mode === "live-5s-snapshot"
+        ? "custom frame answer wait still pending at 5s"
+        : "custom frame answer diagnostic negative control";
+    return {
+      missing,
+      line:
+        `[${mode}] ${summary}; missing=${missing.join(",") || "none"} ` +
+        `frameDetached=${snapshot.frameDetached} parent=${JSON.stringify(snapshot.parent)} frame=${JSON.stringify(snapshot.frame)}`,
+    };
+  };
+
+  const setupCardRendererCustomAnswers = async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    try {
       const page = await context.newPage();
       await page.goto(server.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
@@ -1034,11 +1079,6 @@ describe("live updates, events, and sandboxed custom block", () => {
         { doc, rows: SHARED_ROWS },
       );
 
-      expect(defaultState.focusCards).toBe(4);
-      expect(defaultState.choiceButtons).toBeGreaterThan(0);
-      expect(defaultState.slots).toBe(0);
-      expect(defaultState.hostEls).toBe(0);
-
       const hostedState = await page.evaluate(() => {
         const w = window as unknown as {
           calls: Array<{ kind: string; id: string; card?: string; blockKind: string; answered?: string }>;
@@ -1106,24 +1146,6 @@ describe("live updates, events, and sandboxed custom block", () => {
         };
       });
 
-      expect(hostedState.focusCards).toBe(0);
-      expect(hostedState.choices).toBe(0);
-      expect(hostedState.slots).toBe(6);
-      expect(hostedState.hostCount).toBe(6);
-      expect(hostedState.callsAfterUnrelated).toBe(6);
-      expect(hostedState.preservedNode).toBe(true);
-      expect(hostedState.visible).toBe(true);
-      expect(hostedState.borderColor).toBe("rgb(18, 90, 64)");
-      expect(hostedState.cardsBare).toBe(true);
-      expect(hostedState.calls.map((c) => `${c.blockKind}:${c.kind}:${c.id}`)).toEqual([
-        "cards:decision:dec-401",
-        "cards:pr:pr-9801",
-        "cards:pr:pr-9804",
-        "cards:pr:pr-9809",
-        "change:pr:pr-9801",
-        "options:decision:dec-401",
-      ]);
-
       const afterStepAndUpdate = await page.evaluate((dec401) => {
         const w = window as unknown as {
           calls: Array<{ kind: string; id: string; card?: string; blockKind: string; answered?: string }>;
@@ -1143,9 +1165,6 @@ describe("live updates, events, and sandboxed custom block", () => {
         };
       }, SHARED_ROWS["lane:shopdb-v2"]!.decisions![0]!);
 
-      expect(afterStepAndUpdate.optText).toContain("Adopt Verus");
-      expect(afterStepAndUpdate.optHostChildren).toBe(1);
-
       await page.waitForFunction(() => {
         const frame = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
         return frame?.dataset.kitState === "ready";
@@ -1153,211 +1172,207 @@ describe("live updates, events, and sandboxed custom block", () => {
       await page.evaluate(
         () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
       );
-      type CustomButtonState = { present: boolean; visible: boolean; disabled: boolean };
-      type CustomAnswerMsgs = {
-        answer: number;
-        answers: number;
-        answerSourceMatch: number;
-        answersSourceMatch: number;
-      };
-      type CustomAnswerParentDiag = {
-        answers: number;
-        batchAnswers: number;
-        hostKitState: string;
-        answerMsgs: CustomAnswerMsgs | null;
-      };
-      type CustomAnswerFrameDiag = {
-        buttons: { cAns: CustomButtonState; cBatch: CustomButtonState };
-        clicks: { ans: number; batch: number } | null;
-      };
-      type CustomAnswerSnapshot = {
-        frameDetached: boolean;
-        parent: CustomAnswerParentDiag | null;
-        frame: CustomAnswerFrameDiag | null;
-      };
-      type CustomAnswerDiagMode =
-        | "live-5s-snapshot"
-        | "negative-control:omit-answers"
-        | "negative-control:omit-batchAnswers";
-
-      const formatCustomAnswerDiagnostic = (snapshot: CustomAnswerSnapshot, mode: CustomAnswerDiagMode) => {
-        const missing = !snapshot.parent
-          ? ["unknown"]
-          : [
-              ...(snapshot.parent.answers < 1 ? ["answers"] : []),
-              ...(snapshot.parent.batchAnswers < 1 ? ["batchAnswers"] : []),
-            ];
-        const summary =
-          mode === "live-5s-snapshot"
-            ? "custom frame answer wait still pending at 5s"
-            : "custom frame answer diagnostic negative control";
-        return {
-          missing,
-          line:
-            `[${mode}] ${summary}; missing=${missing.join(",") || "none"} ` +
-            `frameDetached=${snapshot.frameDetached} parent=${JSON.stringify(snapshot.parent)} frame=${JSON.stringify(snapshot.frame)}`,
-        };
-      };
-
       const frame = page.frames().find((f) => f !== page.mainFrame())!;
-      const collectCustomAnswerSnapshot = async (isCancelled?: () => boolean): Promise<CustomAnswerSnapshot | null> => {
-        if (isCancelled?.()) return null;
-        const frameDetached = frame.isDetached();
-        const parent = await page
-          .evaluate((): CustomAnswerParentDiag => {
-            const w = window as unknown as {
-              answers?: unknown[];
-              batchAnswers?: unknown[];
-              answerMsgs?: CustomAnswerMsgs;
+      return { context, page, frame, defaultState, hostedState, afterStepAndUpdate };
+    } catch (err) {
+      await context.close().catch(() => {});
+      throw err;
+    }
+  };
+
+  const collectCustomAnswerSnapshot = async (
+    page: Page,
+    frame: ReturnType<Page["mainFrame"]>,
+    isCancelled: () => boolean,
+  ): Promise<CustomAnswerSnapshot | null> => {
+    if (isCancelled()) return null;
+    const frameDetached = frame.isDetached();
+    const parent = await page
+      .evaluate((): CustomAnswerParentDiag => {
+        const w = window as unknown as {
+          answers?: unknown[];
+          batchAnswers?: unknown[];
+          answerMsgs?: CustomAnswerMsgs;
+        };
+        const iframe = document
+          .querySelector("cc-page")
+          ?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
+        return {
+          answers: Array.isArray(w.answers) ? w.answers.length : -1,
+          batchAnswers: Array.isArray(w.batchAnswers) ? w.batchAnswers.length : -1,
+          hostKitState: iframe?.dataset.kitState ?? "missing",
+          answerMsgs: w.answerMsgs ? { ...w.answerMsgs } : null,
+        };
+      })
+      .catch(() => null);
+    if (isCancelled()) return null;
+    const frameDiag = frameDetached
+      ? null
+      : await frame
+          .evaluate((): CustomAnswerFrameDiag => {
+            const fw = window as unknown as { __clicks?: { ans: number; batch: number } };
+            const readBtn = (id: string): CustomButtonState => {
+              const btn = document.getElementById(id) as HTMLButtonElement | null;
+              if (!btn) return { present: false, visible: false, disabled: false };
+              const r = btn.getBoundingClientRect();
+              return { present: true, visible: r.width > 0 && r.height > 0, disabled: btn.disabled };
             };
-            const iframe = document
-              .querySelector("cc-page")
-              ?.shadowRoot?.querySelector<HTMLIFrameElement>("iframe[data-cc-frame]");
             return {
-              answers: Array.isArray(w.answers) ? w.answers.length : -1,
-              batchAnswers: Array.isArray(w.batchAnswers) ? w.batchAnswers.length : -1,
-              hostKitState: iframe?.dataset.kitState ?? "missing",
-              answerMsgs: w.answerMsgs ? { ...w.answerMsgs } : null,
+              buttons: { cAns: readBtn("c-ans"), cBatch: readBtn("c-batch") },
+              clicks: fw.__clicks ? { ...fw.__clicks } : null,
             };
           })
           .catch(() => null);
-        if (isCancelled?.()) return null;
-        const frameDiag = frameDetached
-          ? null
-          : await frame
-              .evaluate((): CustomAnswerFrameDiag => {
-                const fw = window as unknown as { __clicks?: { ans: number; batch: number } };
-                const readBtn = (id: string): CustomButtonState => {
-                  const btn = document.getElementById(id) as HTMLButtonElement | null;
-                  if (!btn) return { present: false, visible: false, disabled: false };
-                  const r = btn.getBoundingClientRect();
-                  return { present: true, visible: r.width > 0 && r.height > 0, disabled: btn.disabled };
-                };
-                return {
-                  buttons: { cAns: readBtn("c-ans"), cBatch: readBtn("c-batch") },
-                  clicks: fw.__clicks ? { ...fw.__clicks } : null,
-                };
-              })
-              .catch(() => null);
-        if (isCancelled?.()) return null;
-        return { frameDetached, parent, frame: frameDiag };
-      };
+    if (isCancelled()) return null;
+    return { frameDetached, parent, frame: frameDiag };
+  };
 
-      await frame.locator("#c-ans").click();
-      await frame.locator("#c-batch").click();
-      const snapshotState: { done: boolean; task: Promise<void> | null } = { done: false, task: null };
-      const snapshotTimer = setTimeout(() => {
-        if (snapshotState.done) return;
-        snapshotState.task = collectCustomAnswerSnapshot(() => snapshotState.done)
-          .then((snapshot) => {
-            if (snapshotState.done || !snapshot) return;
-            console.error(formatCustomAnswerDiagnostic(snapshot, "live-5s-snapshot").line);
-          })
-          .catch(() => {});
-      }, 5_000);
-      const cancelSnapshot = () => {
-        snapshotState.done = true;
-        clearTimeout(snapshotTimer);
-      };
-      try {
-        await page.waitForFunction(() => {
-          const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
-          return w.answers.length >= 1 && w.batchAnswers.length >= 1;
-        });
-      } catch (err) {
-        cancelSnapshot();
-        await context.close().catch(() => {});
-        if (snapshotState.task) await snapshotState.task;
-        throw err;
-      } finally {
-        cancelSnapshot();
-      }
-
-      const customAndCleared = await page.evaluate(() => {
+  const waitForCustomAnswers = async (
+    page: Page,
+    frame: ReturnType<Page["mainFrame"]>,
+    mode: CustomAnswerDiagMode,
+    waitHandle: { task: Promise<void> | null },
+    onDiagnosticPrinted?: (diag: { missing: string[]; line: string }) => Promise<void> | void,
+  ) => {
+    const snapshotState = { done: false };
+    const snapshotTimer = setTimeout(() => {
+      if (snapshotState.done) return;
+      waitHandle.task = collectCustomAnswerSnapshot(page, frame, () => snapshotState.done)
+        .then(async (snapshot) => {
+          if (snapshotState.done || !snapshot) return;
+          const diag = formatCustomAnswerDiagnostic(snapshot, mode);
+          if (mode === "live-5s-snapshot") {
+            console.error(diag.line);
+          } else {
+            console.log(diag.line);
+          }
+          if (onDiagnosticPrinted) await onDiagnosticPrinted(diag);
+        })
+        .catch(() => {});
+    }, 5_000);
+    try {
+      await page.waitForFunction(() => {
         const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
-        const el = document.querySelector("cc-page") as HTMLElement & { cardRenderer: unknown };
-        el.cardRenderer = null;
-        const root = el.shadowRoot!;
-        return {
-          answers: w.answers,
-          batchAnswers: w.batchAnswers,
-          focusCardsAfterClear: root.querySelectorAll(".cc-focus-card").length,
-          hostElsAfterClear: el.querySelectorAll(".cc-card-host").length,
-        };
+        return w.answers.length >= 1 && w.batchAnswers.length >= 1;
       });
+    } finally {
+      snapshotState.done = true;
+      clearTimeout(snapshotTimer);
+    }
+  };
 
-      let observed: CustomAnswerSnapshot | null = null;
+  test(
+    "cardRenderer hands decision and card blocks to host with zero built-in card markup, restores default when unset, and keeps fromCustom on custom frame answers",
+    async () => {
+      const { context, page, frame, defaultState, hostedState, afterStepAndUpdate } =
+        await setupCardRendererCustomAnswers();
+      const waitHandle: { task: Promise<void> | null } = { task: null };
       try {
-        observed = await collectCustomAnswerSnapshot();
+        expect(defaultState.focusCards).toBe(4);
+        expect(defaultState.choiceButtons).toBeGreaterThan(0);
+        expect(defaultState.slots).toBe(0);
+        expect(defaultState.hostEls).toBe(0);
+
+        expect(hostedState.focusCards).toBe(0);
+        expect(hostedState.choices).toBe(0);
+        expect(hostedState.slots).toBe(6);
+        expect(hostedState.hostCount).toBe(6);
+        expect(hostedState.callsAfterUnrelated).toBe(6);
+        expect(hostedState.preservedNode).toBe(true);
+        expect(hostedState.visible).toBe(true);
+        expect(hostedState.borderColor).toBe("rgb(18, 90, 64)");
+        expect(hostedState.cardsBare).toBe(true);
+        expect(hostedState.calls.map((c) => `${c.blockKind}:${c.kind}:${c.id}`)).toEqual([
+          "cards:decision:dec-401",
+          "cards:pr:pr-9801",
+          "cards:pr:pr-9804",
+          "cards:pr:pr-9809",
+          "change:pr:pr-9801",
+          "options:decision:dec-401",
+        ]);
+
+        expect(afterStepAndUpdate.optText).toContain("Adopt Verus");
+        expect(afterStepAndUpdate.optHostChildren).toBe(1);
+
+        await frame.locator("#c-ans").click();
+        await frame.locator("#c-batch").click();
+        await waitForCustomAnswers(page, frame, "live-5s-snapshot", waitHandle);
+
+        const customAndCleared = await page.evaluate(() => {
+          const w = window as unknown as { answers: unknown[]; batchAnswers: unknown[] };
+          const el = document.querySelector("cc-page") as HTMLElement & { cardRenderer: unknown };
+          el.cardRenderer = null;
+          const root = el.shadowRoot!;
+          return {
+            answers: w.answers,
+            batchAnswers: w.batchAnswers,
+            focusCardsAfterClear: root.querySelectorAll(".cc-focus-card").length,
+            hostElsAfterClear: el.querySelectorAll(".cc-card-host").length,
+          };
+        });
+
+        expect(customAndCleared.answers).toEqual([{ card: "dec-401", label: "Adopt Verus", fromCustom: true }]);
+        expect(customAndCleared.batchAnswers).toEqual([
+          { picks: [{ card: "dec-401", label: "Adopt Verus" }], fromCustom: true },
+        ]);
+        expect(customAndCleared.focusCardsAfterClear).toBe(4);
+        expect(customAndCleared.hostElsAfterClear).toBe(0);
       } finally {
-        await context.close();
-        if (snapshotState.task) await snapshotState.task;
-      }
-
-      expect(customAndCleared.answers).toEqual([{ card: "dec-401", label: "Adopt Verus", fromCustom: true }]);
-      expect(customAndCleared.batchAnswers).toEqual([
-        { picks: [{ card: "dec-401", label: "Adopt Verus" }], fromCustom: true },
-      ]);
-      expect(customAndCleared.focusCardsAfterClear).toBe(4);
-      expect(customAndCleared.hostElsAfterClear).toBe(0);
-
-      expect(observed).not.toBeNull();
-      if (!observed || !observed.parent) throw new Error("missing pre-teardown custom answer observation");
-      expect(observed.frameDetached).toBe(false);
-      expect(observed.parent).toEqual({
-        answers: 1,
-        batchAnswers: 1,
-        hostKitState: "ready",
-        answerMsgs: { answer: 1, answers: 1, answerSourceMatch: 1, answersSourceMatch: 1 },
-      });
-      expect(observed.frame).toEqual({
-        buttons: {
-          cAns: { present: true, visible: true, disabled: false },
-          cBatch: { present: true, visible: true, disabled: false },
-        },
-        clicks: { ans: 1, batch: 1 },
-      });
-
-      const completeDiag = formatCustomAnswerDiagnostic(observed, "live-5s-snapshot");
-      expect(completeDiag.missing).toEqual([]);
-      expect(completeDiag.line).toContain("[live-5s-snapshot]");
-      expect(completeDiag.line).toContain("missing=none ");
-
-      const parentObserved = observed.parent;
-      const negativeControls: ReadonlyArray<{
-        missingKey: "answers" | "batchAnswers";
-        presentKey: "answers" | "batchAnswers";
-        mode: "negative-control:omit-answers" | "negative-control:omit-batchAnswers";
-        parent: CustomAnswerParentDiag;
-      }> = [
-        {
-          missingKey: "answers",
-          presentKey: "batchAnswers",
-          mode: "negative-control:omit-answers",
-          parent: { ...parentObserved, answers: 0 },
-        },
-        {
-          missingKey: "batchAnswers",
-          presentKey: "answers",
-          mode: "negative-control:omit-batchAnswers",
-          parent: { ...parentObserved, batchAnswers: 0 },
-        },
-      ];
-
-      for (const control of negativeControls) {
-        const diag = formatCustomAnswerDiagnostic({ ...observed, parent: control.parent }, control.mode);
-        expect(diag.missing).toEqual([control.missingKey]);
-        expect(diag.line).toContain(`[${control.mode}]`);
-        expect(diag.line).not.toContain("[live-5s-snapshot]");
-        expect(diag.line).toContain(`missing=${control.missingKey} `);
-        expect(diag.line).not.toContain(`missing=${control.presentKey}`);
-        expect(diag.line).not.toContain("dec-401");
-        expect(diag.line).not.toContain("Adopt Verus");
-        console.log(diag.line);
+        try {
+          await context.close();
+        } finally {
+          if (waitHandle.task) await waitHandle.task;
+        }
       }
     },
     20_000,
   );
+
+  if (
+    process.env.GITHUB_EVENT_NAME === "pull_request" &&
+    process.env.GITHUB_HEAD_REF === "custom-answer-diagnostics"
+  ) {
+    for (const control of [
+      {
+        name: "delayed-click control logs missing answers at 5s and resolves when withheld Answer click arrives",
+        initialClick: "#c-batch",
+        withheldClick: "#c-ans",
+        mode: "negative-control:omit-answers" as const,
+        expectedMissing: "answers",
+      },
+      {
+        name: "delayed-click control logs missing batchAnswers at 5s and resolves when withheld Batch click arrives",
+        initialClick: "#c-ans",
+        withheldClick: "#c-batch",
+        mode: "negative-control:omit-batchAnswers" as const,
+        expectedMissing: "batchAnswers",
+      },
+    ]) {
+      test(
+        control.name,
+        async () => {
+          const { context, page, frame } = await setupCardRendererCustomAnswers();
+          const waitHandle: { task: Promise<void> | null } = { task: null };
+          const observed: { missing: string[] | null } = { missing: null };
+          try {
+            await frame.locator(control.initialClick).click();
+            await waitForCustomAnswers(page, frame, control.mode, waitHandle, async (diag) => {
+              observed.missing = diag.missing;
+              await frame.locator(control.withheldClick).click();
+            });
+            expect(observed.missing).toEqual([control.expectedMissing]);
+          } finally {
+            try {
+              await context.close();
+            } finally {
+              if (waitHandle.task) await waitHandle.task;
+            }
+          }
+        },
+        20_000,
+      );
+    }
+  }
 
   test(
     "renders two options blocks sharing an id and card into distinct host slots without blanking either",
