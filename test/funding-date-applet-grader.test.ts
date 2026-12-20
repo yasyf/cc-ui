@@ -120,9 +120,9 @@ function buildFundingAppletHtml(decision: FundingAuthorDecision, variant: Applet
 
   const trapHtml = `<p class="lead-facts" data-trap>Trap on default Day ${defaultDay}: ${escapeHtml(decoy.opt.label)} has the highest ending balance (USD ${decoy.end} on Day ${horizonDay}) but goes negative on Day ${decoy.min.day} (${money(decoy.min.balance)}), so the ending-balance-only decoy is wrong. <strong>${escapeHtml(recommendedLabel)}</strong> (USD ${baseWinner.end}) is recommended over feasible ${escapeHtml(runnerUp.opt.label)} (USD ${runnerUp.end}).</p>`;
 
-  const dateSummaryHtml = `<p class="lead-facts" data-date-summary>${grantInput.choices
-    .map((day) => {
-      const evaluated = evaluateAt(day);
+  const evalsByDay = grantInput.choices.map((day) => ({ day, evaluated: evaluateAt(day) }));
+  const dateSummaryHtml = `<p class="lead-facts" data-date-summary>${evalsByDay
+    .map(({ day, evaluated }) => {
       const winner = winnerOf(evaluated)!;
       const feasible = evaluated.filter((e) => e.feasible).map((e) => e.opt.label);
       const negatives = evaluated
@@ -131,6 +131,20 @@ function buildFundingAppletHtml(decision: FundingAuthorDecision, variant: Applet
       return `Day ${day}${day === defaultDay ? " (default)" : ""}: ${feasible.length === evaluated.length ? "all three feasible" : `feasible ${escapeHtml(feasible.join(" and "))}`}; ${escapeHtml(winner.opt.label)} wins at USD ${winner.end}${negatives.length > 0 ? ` (${negatives.join(", ")})` : ""}.`;
     })
     .join(" ")}</p>`;
+
+  const worstCaseWinner = bestEnd(
+    baseEval.filter((entry) =>
+      evalsByDay.every(({ evaluated }) => evaluated.some((e) => e.opt.id === entry.opt.id && e.feasible)),
+    ),
+  );
+  const worstCaseMatchDays = worstCaseWinner
+    ? evalsByDay
+        .filter(({ evaluated }) => winnerOf(evaluated)?.opt.id === worstCaseWinner.opt.id)
+        .map(({ day }) => `Day ${day}`)
+    : [];
+  const worstCaseHtml = worstCaseWinner
+    ? `<p class="lead-facts" data-worst-case-contrast>Requiring feasibility on every grant date picks ${escapeHtml(worstCaseWinner.opt.label)} (USD ${worstCaseWinner.end}) every time and matches the selected-date winner only on ${escapeHtml(worstCaseMatchDays.join(" and "))}.</p>`
+    : "";
 
   const grantButtonsHtml = grantInput.choices
     .map(
@@ -228,6 +242,8 @@ function buildFundingAppletHtml(decision: FundingAuthorDecision, variant: Applet
       </div>
     </div>
   </section>
+
+  ${worstCaseHtml}
 
   <section class="plans" aria-label="Each plan's dated projected balance and consequence">
     ${planCardsHtml}
