@@ -431,7 +431,7 @@ export async function gradePrintCutoverApplet(
         if (step.expectedTiedLabels.length > 1) {
           const laterRuleMentioned = /\blater\s+recycling\b/i.test(winnerLine);
           const selectedWinnerOk = new RegExp(
-            `(?:selects?|wins?|favors?)[^.]*${escapeRegExp(step.expectedWinner)}`,
+            `\\b(?:selects?|wins?|favors?)\\b\\s+${escapeRegExp(step.expectedWinner)}`,
             "i",
           ).test(winnerLine);
           stepTieRuleOk =

@@ -465,7 +465,6 @@ function renderCutover() {
     "%.";
 
   if (tiedAtMin.length > 1) {
-    const tieRuleText = cfg.preferEarlierOnTie ? "earlier recycling" : "later recycling";
     winnerLine.textContent =
       "Current computed winner (p = " +
       hiddenPct +
@@ -473,9 +472,7 @@ function renderCutover() {
       minTotal +
       " between " +
       tiedAtMin.map((e) => e.opt.label).join(" and ") +
-      " — " +
-      tieRuleText +
-      " tie rule selects " +
+      " — later recycling tie rule selects " +
       winner.opt.label +
       " ($" +
       winner.expectedTotalUsd +
