@@ -430,10 +430,22 @@ export async function gradePrintCutoverApplet(
         let stepTieRuleOk = true;
         if (step.expectedTiedLabels.length > 1) {
           const laterRuleMentioned = /\blater\s+recycling\b/i.test(winnerLine);
-          const selectedWinnerOk = new RegExp(
-            `(?:selects?|wins?|favors?)[^.]*${escapeRegExp(step.expectedWinner)}`,
-            "i",
-          ).test(winnerLine);
+          const winnerRows = riskRegion.locator("table tbody tr.is-winner");
+          const winnerRowCount = await winnerRows.count();
+          const visibleWinnerRows: Locator[] = [];
+          for (let i = 0; i < winnerRowCount; i++) {
+            const row = winnerRows.nth(i);
+            if (await row.isVisible()) visibleWinnerRows.push(row);
+          }
+          const visibleWinnerRow = visibleWinnerRows[0];
+          let selectedWinnerOk = false;
+          if (visibleWinnerRows.length === 1 && visibleWinnerRow) {
+            const firstCell = visibleWinnerRow.locator("td, th").first();
+            selectedWinnerOk =
+              (await firstCell.count()) === 1 &&
+              (await firstCell.isVisible()) &&
+              normalizeSpace(await firstCell.innerText()) === step.expectedWinner;
+          }
           stepTieRuleOk =
             sameStringSet(foundOptions, step.expectedTiedLabels) &&
             observedUsd === step.expectedWinnerUsd &&

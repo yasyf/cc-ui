@@ -15,7 +15,7 @@ import {
   type PrintCutoverTimelineExpectation,
 } from "./print-cutover-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy";
+type AppletVariant = "working" | "decoy" | "tie-decoy";
 
 interface CutoverAuthorDefect {
   id: "obvious" | "hidden";
@@ -154,6 +154,7 @@ function buildPrintCutoverAppletHtml(decision: CutoverAuthorDecision, variant: A
 
   const cfgJson = JSON.stringify({
     ignoreLateDefects: variant === "decoy",
+    preferEarlierOnTie: variant === "tie-decoy",
     waitingCostPerMin: ch.waiting_cost_usd_per_min,
     remakeCostUsd: ch.remake_cost_usd,
     rollbackExtraUsd: ch.rollback_extra_cost_usd,
@@ -417,6 +418,15 @@ function buildChoicesFromEval(evaluated, winnerLabel, tiedCount) {
 
 let handle = null;
 
+function compareEvaluated(a, b) {
+  return (
+    a.expectedTotalUsd - b.expectedTotalUsd ||
+    (cfg.preferEarlierOnTie
+      ? a.opt.recycle_at_min - b.opt.recycle_at_min
+      : b.opt.recycle_at_min - a.opt.recycle_at_min)
+  );
+}
+
 function renderCutover() {
   const hiddenPct = Number(riskInput.value);
   if (!Number.isInteger(hiddenPct) || hiddenPct < 0 || hiddenPct > 50) return;
@@ -429,9 +439,7 @@ function renderCutover() {
   const evaluated = cfg.options.map((opt) => evalOption(opt, hiddenPct));
   const minTotal = Math.min(...evaluated.map((e) => e.expectedTotalUsd));
   const tiedAtMin = evaluated.filter((e) => e.expectedTotalUsd === minTotal);
-  const ordered = [...evaluated].sort(
-    (a, b) => a.expectedTotalUsd - b.expectedTotalUsd || b.opt.recycle_at_min - a.opt.recycle_at_min,
-  );
+  const ordered = [...evaluated].sort(compareEvaluated);
   const winner = ordered[0];
 
   baselineLine.textContent =
@@ -531,9 +539,7 @@ function renderCutover() {
 const initialEval = cfg.options.map((opt) => evalOption(opt, cfg.baseHiddenPct));
 const initialMin = Math.min(...initialEval.map((e) => e.expectedTotalUsd));
 const initialTied = initialEval.filter((e) => e.expectedTotalUsd === initialMin);
-const initialWinner = [...initialEval].sort(
-  (a, b) => a.expectedTotalUsd - b.expectedTotalUsd || b.opt.recycle_at_min - a.opt.recycle_at_min,
-)[0];
+const initialWinner = [...initialEval].sort(compareEvaluated)[0];
 
 handle = mountAnswerPick(pickHost, {
   choices: buildChoicesFromEval(initialEval, initialWinner.opt.label, initialTied.length),
@@ -772,7 +778,7 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
   }, 45_000);
 
   test(
-    "passes working reference and rejects matched late-defect-ignoring decoy for exact reasons at 390 touch and 1280 desktop",
+    "passes working reference and rejects matched late-defect-ignoring and tie-breaking decoys for exact reasons at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-print-cutover").decision as unknown as CutoverAuthorDecision;
       const grading = buildPrintCutoverGradingSpec(loadDecisionGrading("invented-print-cutover"));
@@ -780,6 +786,7 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildPrintCutoverAppletHtml(authorDecision, "working"),
         decoy: buildPrintCutoverAppletHtml(authorDecision, "decoy"),
+        "tie-decoy": buildPrintCutoverAppletHtml(authorDecision, "tie-decoy"),
       };
 
       const server = Bun.serve({
@@ -815,6 +822,8 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
         "scenario-timeline-mismatch:p-25:Recycle after full inspection",
       ];
 
+      const expectedTieDecoyReasons = ["scenario-tie-break-mismatch:p-20"];
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
@@ -827,6 +836,7 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
           width: number;
           working: PrintCutoverGradeReport;
           decoy: PrintCutoverGradeReport;
+          tieDecoy: PrintCutoverGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -836,7 +846,10 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
           const decoy = await withReadyPage(browser, `${base}/decoy`, vp, (page) =>
             gradePrintCutoverApplet(page, grading),
           );
-          resultsByViewport.push({ label: vp.label, width: vp.width, working, decoy });
+          const tieDecoy = await withReadyPage(browser, `${base}/tie-decoy`, vp, (page) =>
+            gradePrintCutoverApplet(page, grading),
+          );
+          resultsByViewport.push({ label: vp.label, width: vp.width, working, decoy, tieDecoy });
         }
 
         for (const res of resultsByViewport) {
@@ -845,6 +858,7 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
               `[print-cutover-applet-grader] ${res.label}`,
               formatVariantSummary("working", res.working),
               formatVariantSummary("decoy", res.decoy),
+              formatVariantSummary("tie-decoy", res.tieDecoy),
             ].join("\n"),
           );
         }
@@ -863,6 +877,27 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
           expect(res.decoy.passed).toBe(false);
           expect(res.decoy.timelines.distinctTimelineCount).toBe(3);
           expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
+
+          // Matched tie-breaking decoy keeps all costs, lead, timelines, flips, digits, and Pick/Undo intact,
+          // while failing solely on the reversed p = 20% tie rule where both options cost $60.
+          expect(res.tieDecoy.passed).toBe(false);
+          expect(res.tieDecoy.lead.passed).toBe(true);
+          expect(res.tieDecoy.timelines.passed).toBe(true);
+          expect(res.tieDecoy.scenarios.tieBreakOk).toBe(false);
+          expect(res.tieDecoy.scenarios.flipOk).toBe(true);
+          expect(res.tieDecoy.scenarios.dynamicTimelinesOk).toBe(true);
+          expect(res.tieDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key)).toEqual([
+            "p-5",
+            "p-19",
+            "p-21",
+            "p-25",
+          ]);
+          const tieStep20 = res.tieDecoy.scenarios.steps.find((step) => step.key === "p-20");
+          expect(tieStep20?.tableOk).toBe(true);
+          expect(tieStep20?.tieRuleOk).toBe(false);
+          expect(res.tieDecoy.digits.passed).toBe(true);
+          expect(res.tieDecoy.choices.passed).toBe(true);
+          expect(res.tieDecoy.reasons).toEqual(expectedTieDecoyReasons);
         }
       } finally {
         server.stop(true);
