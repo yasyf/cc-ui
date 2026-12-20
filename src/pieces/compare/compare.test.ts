@@ -334,11 +334,88 @@ describe("gallery browser verification and eleven-option digit regression", () =
               expect(snap.minTouchHeight).toBeGreaterThanOrEqual(44);
             }
             seenSnapshots.add(`${snap.title}|${snap.optionCount}|${snap.pinnedTitle}|${snap.comparedTitle}`);
+
+            // Exercise the d differences-only shortcut on migration (fleet differs on all 4 rows)
+            if (caseId === "migration") {
+              const readComparisonRows = () =>
+                page.evaluate(() => {
+                  const shadow = document.getElementById("piece-stage")!.shadowRoot!;
+                  const rowEls = Array.from(shadow.querySelectorAll<HTMLElement>("[data-consequence-id]"));
+                  const visibleRowIds = rowEls
+                    .filter((el) => {
+                      const rect = el.getBoundingClientRect();
+                      return rect.width > 0 && rect.height > 0;
+                    })
+                    .map((el) => el.dataset.consequenceId ?? "");
+                  const minTouchHeight = Math.min(
+                    ...Array.from(shadow.querySelectorAll<HTMLElement>(".cmp-chip, .cmp-opt, .cmp-btn")).map(
+                      (el) => el.getBoundingClientRect().height,
+                    ),
+                  );
+                  return {
+                    rowIds: rowEls.map((el) => el.dataset.consequenceId ?? ""),
+                    visibleRowIds,
+                    differsFlags: rowEls.map((el) => el.dataset.differs ?? ""),
+                    allPressed: shadow
+                      .querySelector<HTMLButtonElement>('[data-compare-action="set-diff-only"][data-val="0"]')
+                      ?.getAttribute("aria-pressed"),
+                    diffOnlyPressed: shadow
+                      .querySelector<HTMLButtonElement>('[data-compare-action="set-diff-only"][data-val="1"]')
+                      ?.getAttribute("aria-pressed"),
+                    minTouchHeight,
+                    scrollWidth: document.documentElement.scrollWidth,
+                    innerWidth: window.innerWidth,
+                  };
+                });
+              const focusComparedOption = () =>
+                page.evaluate(() => {
+                  const stage = document.getElementById("piece-stage")!;
+                  const shadow = stage.shadowRoot!;
+                  const opt = shadow.querySelector<HTMLButtonElement>('[data-compare-option="ledger-watermark"]')!;
+                  opt.focus();
+                  return document.activeElement === stage && shadow.activeElement === opt;
+                });
+
+              const beforeDiffKey = await readComparisonRows();
+              expect(beforeDiffKey.rowIds).toEqual(["write", "read", "dormant", "retire", "audit"]);
+              expect(beforeDiffKey.visibleRowIds).toEqual(["write", "read", "dormant", "retire", "audit"]);
+              expect(beforeDiffKey.differsFlags).toEqual(["true", "true", "false", "false", "true"]);
+              expect(beforeDiffKey.allPressed).toBe("true");
+              expect(beforeDiffKey.diffOnlyPressed).toBe("false");
+
+              expect(await focusComparedOption()).toBe(true);
+              await page.keyboard.press("d");
+
+              const afterDiffKey = await readComparisonRows();
+              expect(afterDiffKey.rowIds).toEqual(["write", "read", "audit"]);
+              expect(afterDiffKey.visibleRowIds).toEqual(["write", "read", "audit"]);
+              expect(afterDiffKey.differsFlags).toEqual(["true", "true", "true"]);
+              expect(afterDiffKey.allPressed).toBe("false");
+              expect(afterDiffKey.diffOnlyPressed).toBe("true");
+              expect(afterDiffKey.scrollWidth).toBeLessThanOrEqual(afterDiffKey.innerWidth + 1);
+              if (vp.width === 390) {
+                expect(afterDiffKey.minTouchHeight).toBeGreaterThanOrEqual(44);
+              }
+
+              expect(await focusComparedOption()).toBe(true);
+              await page.keyboard.press("d");
+
+              const afterRestoreDiffKey = await readComparisonRows();
+              expect(afterRestoreDiffKey.rowIds).toEqual(["write", "read", "dormant", "retire", "audit"]);
+              expect(afterRestoreDiffKey.visibleRowIds).toEqual(["write", "read", "dormant", "retire", "audit"]);
+              expect(afterRestoreDiffKey.differsFlags).toEqual(["true", "true", "false", "false", "true"]);
+              expect(afterRestoreDiffKey.allPressed).toBe("true");
+              expect(afterRestoreDiffKey.diffOnlyPressed).toBe("false");
+              expect(afterRestoreDiffKey.scrollWidth).toBeLessThanOrEqual(afterRestoreDiffKey.innerWidth + 1);
+              if (vp.width === 390) {
+                expect(afterRestoreDiffKey.minTouchHeight).toBeGreaterThanOrEqual(44);
+              }
+            }
           }
 
           expect(seenSnapshots.size).toBe(3);
 
-          // Exercise narrowing + differences-only keyboard shortcut + Backspace undo on fleet
+          // Exercise narrowing + Backspace undo on fleet
           await page.evaluate(() => {
             const shadow = document.getElementById("piece-stage")!.shadowRoot!;
             shadow.querySelector<HTMLButtonElement>('[data-diff-id="billing"][data-diff-val="flat"]')!.click();
