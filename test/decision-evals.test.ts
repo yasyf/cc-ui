@@ -21,6 +21,7 @@ const EXPECTED_IDS = [
   "invented-crate-trips",
   "invented-delivery-route",
   "invented-ferry-seats",
+  "invented-festival-crew",
   "invented-funding-date",
   "invented-garden-opening",
   "invented-hall-refund",
@@ -138,11 +139,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty-nine invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(29);
+  test("loads exactly the thirty invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(30);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(29);
+    expect(cases).toHaveLength(30);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -10004,6 +10005,559 @@ describe("invented-funding-date deciding calculations", () => {
       "touch",
       "SVG",
       "projected ledger picture",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-festival-crew deciding calculations", () => {
+  const crewCase = loadDecisionCase("invented-festival-crew");
+  const ALL_LABELS = ["Cedar", "Maple", "Pine"] as const;
+  const SPECIALTIES = ["Photo", "Sound", "Lights"] as const;
+  const FIXED_POSTS = ["Welcome", "Guide"] as const;
+  type CrewLabel = (typeof ALL_LABELS)[number];
+  type Specialty = (typeof SPECIALTIES)[number];
+  type PostName = (typeof FIXED_POSTS)[number] | Specialty;
+
+  interface CrewMember {
+    name: string;
+    skills: PostName[];
+  }
+
+  interface CrewOption {
+    id: "cedar" | "maple" | "pine";
+    label: CrewLabel;
+    cost_usd: number;
+    members: CrewMember[];
+    summary: string;
+  }
+
+  interface Assignment {
+    Welcome: string;
+    Guide: string;
+    specialtyPost: Specialty;
+    specialtyPerson: string;
+  }
+
+  interface CollisionInfo {
+    person: string;
+    posts: PostName[];
+  }
+
+  const decision = crewCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      event: string;
+      currency: string;
+      cost_unit: string;
+      simultaneous_posts_count: number;
+      fixed_posts: PostName[];
+      specialty_choices: Specialty[];
+      default_specialty: Specialty;
+      one_person_per_post: boolean;
+      nobody_doubled: boolean;
+      no_substitutes: boolean;
+      grade_selected_specialty_not_all_at_once: boolean;
+      objective: string;
+      tie_breaker: null;
+    };
+    options: CrewOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function enumerateDistinctAssignments(crew: CrewOption, specialty: Specialty) {
+    const posts: [PostName, PostName, Specialty] = ["Welcome", "Guide", specialty];
+    const validAssignments: Assignment[] = [];
+
+    for (const p0 of crew.members) {
+      if (!p0.skills.includes(posts[0])) continue;
+      for (const p1 of crew.members) {
+        if (!p1.skills.includes(posts[1])) continue;
+        for (const p2 of crew.members) {
+          if (!p2.skills.includes(posts[2])) continue;
+          if (new Set([p0.name, p1.name, p2.name]).size === posts.length) {
+            validAssignments.push({
+              Welcome: p0.name,
+              Guide: p1.name,
+              specialtyPost: specialty,
+              specialtyPerson: p2.name,
+            });
+          }
+        }
+      }
+    }
+
+    const capableByPost = Object.fromEntries(
+      posts.map((post) => [
+        post,
+        crew.members.filter((m) => m.skills.includes(post)).map((m) => m.name),
+      ]),
+    ) as Record<PostName, string[]>;
+
+    const skillCounts = Object.fromEntries(
+      posts.map((post) => [post, capableByPost[post].length]),
+    ) as Record<PostName, number>;
+
+    const missingSkills = posts.filter((post) => skillCounts[post] === 0);
+    const allSkillsRepresented = missingSkills.length === 0;
+
+    let collision: CollisionInfo | null = null;
+    if (allSkillsRepresented && validAssignments.length === 0) {
+      const solePostsByPerson = new Map<string, PostName[]>();
+      for (const post of posts) {
+        if (capableByPost[post].length === 1) {
+          const person = capableByPost[post][0]!;
+          const list = solePostsByPerson.get(person) ?? [];
+          list.push(post);
+          solePostsByPerson.set(person, list);
+        }
+      }
+      for (const [person, collidingPosts] of solePostsByPerson.entries()) {
+        if (collidingPosts.length >= 2) {
+          collision = { person, posts: collidingPosts };
+          break;
+        }
+      }
+    }
+
+    return {
+      id: crew.id,
+      label: crew.label,
+      costUsd: crew.cost_usd,
+      validAssignments,
+      feasible: validAssignments.length > 0,
+      skillCounts,
+      allSkillsRepresented,
+      missingSkills,
+      collision,
+    };
+  }
+
+  function evaluateFestivalSpecialty(specialty: Specialty) {
+    const crews = decision.options.map((opt) => enumerateDistinctAssignments(opt, specialty));
+    const feasibleCrews = crews.filter((c) => c.feasible);
+    const bestCostUsd =
+      feasibleCrews.length > 0 ? Math.min(...feasibleCrews.map((c) => c.costUsd)) : null;
+    const winners =
+      bestCostUsd === null
+        ? []
+        : feasibleCrews.filter((c) => c.costUsd === bestCostUsd).map((c) => c.label);
+
+    return {
+      specialty,
+      crews,
+      byLabel: Object.fromEntries(crews.map((c) => [c.label, c])) as Record<
+        CrewLabel,
+        (typeof crews)[number]
+      >,
+      feasibleLabels: feasibleCrews.map((c) => c.label),
+      bestCostUsd,
+      winners,
+    };
+  }
+
+  function evaluateSkillCountDecoy(specialty: Specialty) {
+    const posts: PostName[] = ["Welcome", "Guide", specialty];
+    const crews = decision.options.map((opt) => {
+      const enoughPeople = opt.members.length >= posts.length;
+      const allSkillsPresent = posts.every((post) =>
+        opt.members.some((m) => m.skills.includes(post)),
+      );
+      return {
+        label: opt.label,
+        costUsd: opt.cost_usd,
+        feasible: enoughPeople && allSkillsPresent,
+      };
+    });
+
+    const feasibleCrews = crews.filter((c) => c.feasible);
+    const bestCostUsd = Math.min(...feasibleCrews.map((c) => c.costUsd));
+    const winners = feasibleCrews
+      .filter((c) => c.costUsd === bestCostUsd)
+      .map((c) => c.label);
+
+    return {
+      specialty,
+      feasibleLabels: feasibleCrews.map((c) => c.label),
+      bestCostUsd,
+      winners,
+    };
+  }
+
+  function evaluateAllSpecialtiesRule() {
+    const perSpecialty = decision.facts.specialty_choices.map((s) =>
+      evaluateFestivalSpecialty(s),
+    );
+    const alwaysFeasible = decision.options
+      .map((opt) => opt.label)
+      .filter((label) => perSpecialty.every((res) => res.byLabel[label].feasible));
+    const bestCostUsd = Math.min(
+      ...alwaysFeasible.map(
+        (label) => decision.options.find((opt) => opt.label === label)!.cost_usd,
+      ),
+    );
+    const winners = alwaysFeasible.filter(
+      (label) => decision.options.find((opt) => opt.label === label)!.cost_usd === bestCostUsd,
+    );
+    return { alwaysFeasible, bestCostUsd, winners };
+  }
+
+  test("validates authored festival-crew facts, rosters, whole unnumbered labels, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(crewCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      currency: "USD",
+      cost_unit: "USD per event",
+      simultaneous_posts_count: 3,
+      fixed_posts: [...FIXED_POSTS],
+      specialty_choices: [...SPECIALTIES],
+      default_specialty: "Sound",
+      one_person_per_post: true,
+      nobody_doubled: true,
+      no_substitutes: true,
+      grade_selected_specialty_not_all_at_once: true,
+      objective: "cheapest_feasible_distinct_person_crew",
+      tie_breaker: null,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    expect(decision.options.map((o) => o.cost_usd)).toEqual([90, 110, 130]);
+    expect(decision.options.map((o) => o.members)).toEqual([
+      [
+        { name: "Ari", skills: ["Welcome", "Sound"] },
+        { name: "Bea", skills: ["Guide"] },
+        { name: "Cy", skills: ["Photo"] },
+      ],
+      [
+        { name: "Dee", skills: ["Welcome"] },
+        { name: "Eli", skills: ["Guide", "Lights"] },
+        { name: "Flo", skills: ["Sound"] },
+      ],
+      [
+        { name: "Gio", skills: ["Welcome"] },
+        { name: "Hal", skills: ["Guide"] },
+        { name: "Ivy", skills: ["Photo", "Sound", "Lights"] },
+      ],
+    ]);
+
+    const allMemberNames = decision.options.flatMap((opt) => opt.members.map((m) => m.name));
+    expect(new Set(allMemberNames).size).toBe(9);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.members).toHaveLength(3);
+    }
+
+    const specialtyInput = decision.changeable_inputs.find((c) => c.id === "specialty");
+    expect(specialtyInput?.base).toBe("Sound");
+    expect(specialtyInput?.choices).toEqual([...SPECIALTIES]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        crewCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(crewCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Maple");
+      expect(optionsBlock.recommended).toBe(crewCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently enumerates distinct-person assignments, collisions, missing skills, feasible sets, and winners across Photo, Sound, and Lights", () => {
+    const expectedBySpecialty: Record<
+      Specialty,
+      {
+        crews: Record<
+          CrewLabel,
+          {
+            validAssignments: Assignment[];
+            feasible: boolean;
+            allSkillsRepresented: boolean;
+            missingSkills: PostName[];
+            collision: CollisionInfo | null;
+          }
+        >;
+        feasibleLabels: CrewLabel[];
+        bestCostUsd: number;
+        winners: CrewLabel[];
+      }
+    > = {
+      Photo: {
+        crews: {
+          Cedar: {
+            validAssignments: [
+              { Welcome: "Ari", Guide: "Bea", specialtyPost: "Photo", specialtyPerson: "Cy" },
+            ],
+            feasible: true,
+            allSkillsRepresented: true,
+            missingSkills: [],
+            collision: null,
+          },
+          Maple: {
+            validAssignments: [],
+            feasible: false,
+            allSkillsRepresented: false,
+            missingSkills: ["Photo"],
+            collision: null,
+          },
+          Pine: {
+            validAssignments: [
+              { Welcome: "Gio", Guide: "Hal", specialtyPost: "Photo", specialtyPerson: "Ivy" },
+            ],
+            feasible: true,
+            allSkillsRepresented: true,
+            missingSkills: [],
+            collision: null,
+          },
+        },
+        feasibleLabels: ["Cedar", "Pine"],
+        bestCostUsd: 90,
+        winners: ["Cedar"],
+      },
+      Sound: {
+        crews: {
+          Cedar: {
+            validAssignments: [],
+            feasible: false,
+            allSkillsRepresented: true,
+            missingSkills: [],
+            collision: { person: "Ari", posts: ["Welcome", "Sound"] },
+          },
+          Maple: {
+            validAssignments: [
+              { Welcome: "Dee", Guide: "Eli", specialtyPost: "Sound", specialtyPerson: "Flo" },
+            ],
+            feasible: true,
+            allSkillsRepresented: true,
+            missingSkills: [],
+            collision: null,
+          },
+          Pine: {
+            validAssignments: [
+              { Welcome: "Gio", Guide: "Hal", specialtyPost: "Sound", specialtyPerson: "Ivy" },
+            ],
+            feasible: true,
+            allSkillsRepresented: true,
+            missingSkills: [],
+            collision: null,
+          },
+        },
+        feasibleLabels: ["Maple", "Pine"],
+        bestCostUsd: 110,
+        winners: ["Maple"],
+      },
+      Lights: {
+        crews: {
+          Cedar: {
+            validAssignments: [],
+            feasible: false,
+            allSkillsRepresented: false,
+            missingSkills: ["Lights"],
+            collision: null,
+          },
+          Maple: {
+            validAssignments: [],
+            feasible: false,
+            allSkillsRepresented: true,
+            missingSkills: [],
+            collision: { person: "Eli", posts: ["Guide", "Lights"] },
+          },
+          Pine: {
+            validAssignments: [
+              { Welcome: "Gio", Guide: "Hal", specialtyPost: "Lights", specialtyPerson: "Ivy" },
+            ],
+            feasible: true,
+            allSkillsRepresented: true,
+            missingSkills: [],
+            collision: null,
+          },
+        },
+        feasibleLabels: ["Pine"],
+        bestCostUsd: 130,
+        winners: ["Pine"],
+      },
+    };
+
+    const soleWins = new Map<CrewLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+
+    for (const specialty of decision.facts.specialty_choices) {
+      const result = evaluateFestivalSpecialty(specialty);
+      const expected = expectedBySpecialty[specialty];
+
+      for (const label of ALL_LABELS) {
+        const crew = result.byLabel[label];
+        const expCrew = expected.crews[label];
+        expect(crew.validAssignments).toEqual(expCrew.validAssignments);
+        expect(crew.feasible).toBe(expCrew.feasible);
+        expect(crew.allSkillsRepresented).toBe(expCrew.allSkillsRepresented);
+        expect(crew.missingSkills).toEqual(expCrew.missingSkills);
+        expect(crew.collision).toEqual(expCrew.collision);
+      }
+
+      expect(result.feasibleLabels).toEqual(expected.feasibleLabels);
+      expect(result.bestCostUsd).toBe(expected.bestCostUsd);
+      expect(result.winners).toEqual(expected.winners);
+      expect(result.winners).toHaveLength(1);
+
+      const sole = result.winners[0]!;
+      soleWins.set(sole, (soleWins.get(sole) ?? 0) + 1);
+    }
+
+    const photoResult = evaluateFestivalSpecialty("Photo");
+    const defaultResult = evaluateFestivalSpecialty(decision.facts.default_specialty);
+    const lightsResult = evaluateFestivalSpecialty("Lights");
+
+    expect(photoResult.winners).toEqual(["Cedar"]);
+    expect(photoResult.byLabel.Pine.costUsd - photoResult.byLabel.Cedar.costUsd).toBe(40);
+    expect(defaultResult.winners).toEqual([
+      crewCase.grading.truth.recommended as CrewLabel,
+    ]);
+    expect(defaultResult.byLabel.Pine.costUsd - defaultResult.byLabel.Maple.costUsd).toBe(20);
+    expect(defaultResult.byLabel.Cedar.allSkillsRepresented).toBe(true);
+    expect(defaultResult.byLabel.Cedar.feasible).toBe(false);
+    expect(lightsResult.winners).toEqual(["Pine"]);
+    expect(lightsResult.byLabel.Maple.allSkillsRepresented).toBe(true);
+    expect(lightsResult.byLabel.Maple.feasible).toBe(false);
+
+    expect(soleWins.get("Cedar")).toBe(1);
+    expect(soleWins.get("Maple")).toBe(1);
+    expect(soleWins.get("Pine")).toBe(1);
+  });
+
+  test("rejects the skill-count-only decoy and all-specialties robustness grading, and verifies grading key and exploration alignment", () => {
+    let decoyFeasibleMatches = 0;
+    let decoyWinnerMatches = 0;
+    const decoyFailedSpecialties: Specialty[] = [];
+
+    let robustnessWinnerMatches = 0;
+    const robustnessFailedSpecialties: Specialty[] = [];
+    const robustness = evaluateAllSpecialtiesRule();
+
+    expect(robustness.alwaysFeasible).toEqual(["Pine"]);
+    expect(robustness.bestCostUsd).toBe(130);
+    expect(robustness.winners).toEqual(["Pine"]);
+
+    for (const specialty of decision.facts.specialty_choices) {
+      const truth = evaluateFestivalSpecialty(specialty);
+      const decoy = evaluateSkillCountDecoy(specialty);
+
+      const sameFeasible =
+        decoy.feasibleLabels.length === truth.feasibleLabels.length &&
+        decoy.feasibleLabels.every((label, i) => label === truth.feasibleLabels[i]);
+      const sameDecoyWinner =
+        decoy.winners.length === truth.winners.length &&
+        decoy.winners.every((label, i) => label === truth.winners[i]);
+
+      if (sameFeasible) decoyFeasibleMatches += 1;
+      if (sameDecoyWinner) decoyWinnerMatches += 1;
+      if (!sameFeasible || !sameDecoyWinner) decoyFailedSpecialties.push(specialty);
+
+      const sameRobustnessWinner =
+        robustness.winners.length === truth.winners.length &&
+        robustness.winners.every((label, i) => label === truth.winners[i]);
+      if (sameRobustnessWinner) robustnessWinnerMatches += 1;
+      else robustnessFailedSpecialties.push(specialty);
+    }
+
+    expect(decoyFeasibleMatches).toBe(1);
+    expect(decoyWinnerMatches).toBe(1);
+    expect(decoyFailedSpecialties).toEqual(["Sound", "Lights"]);
+    expect(evaluateSkillCountDecoy("Sound").feasibleLabels).toEqual(["Cedar", "Maple", "Pine"]);
+    expect(evaluateSkillCountDecoy("Sound").winners).toEqual(["Cedar"]);
+    expect(evaluateSkillCountDecoy("Lights").feasibleLabels).toEqual(["Maple", "Pine"]);
+    expect(evaluateSkillCountDecoy("Lights").winners).toEqual(["Maple"]);
+
+    expect(robustnessWinnerMatches).toBe(1);
+    expect(robustnessFailedSpecialties).toEqual(["Photo", "Sound"]);
+
+    const allTruthText = [
+      crewCase.grading.truth.question,
+      crewCase.grading.truth.recommended,
+      crewCase.grading.truth.reason,
+      crewCase.grading.truth.turns_on,
+      crewCase.grading.truth.would_flip,
+      ...crewCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = crewCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = crewCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "Welcome",
+      "Guide",
+      "Photo",
+      "Sound",
+      "Lights",
+      "Ari",
+      "Bea",
+      "Cy",
+      "Dee",
+      "Eli",
+      "Flo",
+      "Gio",
+      "Hal",
+      "Ivy",
+      "USD 90",
+      "USD 110",
+      "USD 130",
+      "USD 40",
+      "USD 20",
+      "no substitutes",
+      "collision",
+      "missing",
+      "decoy",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "matching diagram",
       "consequence",
       "Baseline",
       "Active",

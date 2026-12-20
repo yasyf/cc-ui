@@ -1,0 +1,141 @@
+{
+  "id": "invented-festival-crew",
+  "kind_of_decision": "Distinct-person simultaneous post assignment: choosing the cheapest three-person festival crew that covers Welcome, Guide, and one selected specialty with one person per post and nobody doubled, rather than checking roster skill counts alone",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the community festival, three simultaneous post names, specialty selector, three crew names, nine volunteer first names, skill rosters, per-event USD prices, rules, and quoted line are made up for this case. No real person, festival, crew, organization, or decision is named.",
+    "drive": "Harborlight Community Festival: choosing the cheapest crew covering three simultaneous posts (Welcome, Guide, and one selected specialty) with one distinct person per post, nobody doubled, and no substitutes.",
+    "asked_on": "Sun Dec 20, 2:55 PM",
+    "why_now": "Harborlight Community Festival must staff three simultaneous posts at the same time—Welcome, Guide, and one selected specialty chosen strictly from Photo, Sound (default), or Lights—using one hired three-person crew, with one person per post, nobody doubled across two posts, and no substitutes. Grade each selected specialty as the active requirement rather than requiring one crew to cover all three specialties at once. Costs are in USD per event across three crews under exact whole unnumbered labels: Cedar costs USD 90 per event with Ari (Welcome, Sound), Bea (Guide), and Cy (Photo); Maple costs USD 110 per event with Dee (Welcome), Eli (Guide, Lights), and Flo (Sound); and Pine costs USD 130 per event with Gio (Welcome), Hal (Guide), and Ivy (Photo, Sound, Lights). At default specialty Sound, skill counts alone create a trap: Cedar has three people and every required skill represented on its roster (Welcome via Ari, Guide via Bea, Sound via Ari), yet Cedar is impossible because Ari is the sole member able to cover both Welcome and Sound simultaneously while Cy has only Photo—so Ari would have to be in two places at once (a named person collision on Ari). Rejecting impossible Cedar leaves Maple and Pine feasible on default Sound, where Maple (USD 110: Dee -> Welcome, Eli -> Guide, Flo -> Sound) beats Pine (USD 130: Gio -> Welcome, Hal -> Guide, Ivy -> Sound) by USD 20 and wins. Switching the specialty flips the feasible set and cheapest winner across all three crews: on Photo, Cedar (USD 90: Ari -> Welcome, Bea -> Guide, Cy -> Photo) and Pine (USD 130: Gio -> Welcome, Hal -> Guide, Ivy -> Photo) are feasible while Maple lacks the missing skill Photo, so Cedar wins by USD 40; on default Sound, Maple and Pine are feasible while Cedar fails on the Ari collision (Welcome + Sound), so Maple wins by USD 20; on Lights, Pine (USD 130: Gio -> Welcome, Hal -> Guide, Ivy -> Lights) is the sole feasible crew and winner because Cedar lacks the missing skill Lights and Maple fails on the Eli collision (Eli is needed for both Guide and Lights simultaneously despite all three skills appearing on Maple's roster, since Flo has only Sound). A skill-count-only decoy checks only that each required skill appears at least once on a three-person roster without distinct-person matching: it wrongly marks Cedar feasible and picks impossible Cedar (USD 90) on default Sound and wrongly marks Maple feasible and picks impossible Maple (USD 110) on Lights, matching truth on only 1 of 3 settings (Photo). Conversely, an all-specialties robustness rule requiring one crew to cover all three specialties at once would reject Cedar on Photo and Maple on default Sound to pick Pine (USD 130) everywhere, matching the selected-specialty winner on only 1 of 3 settings (Lights).",
+    "what_it_is_for": {
+      "quote": "Hire the cheapest crew that puts three different people on Welcome, Guide, and the event's specialty at the same time—nobody can cover two posts at once, no substitutes, and picking here records our choice rather than booking a crew.",
+      "who_and_when": "The festival operations lead, in the weekend staffing brief (invented)."
+    },
+    "facts": {
+      "event": "Harborlight Community Festival",
+      "currency": "USD",
+      "cost_unit": "USD per event",
+      "simultaneous_posts_count": 3,
+      "fixed_posts": ["Welcome", "Guide"],
+      "specialty_choices": ["Photo", "Sound", "Lights"],
+      "default_specialty": "Sound",
+      "one_person_per_post": true,
+      "nobody_doubled": true,
+      "no_substitutes": true,
+      "grade_selected_specialty_not_all_at_once": true,
+      "objective": "cheapest_feasible_distinct_person_crew",
+      "tie_breaker": null
+    },
+    "rules": {
+      "goal": "Pick one crew—among exact whole unnumbered labels Cedar, Maple, and Pine—that covers all three simultaneous posts (Welcome, Guide, and the selected specialty from Photo, default Sound, or Lights) for the lowest cost in USD per event, with one person per post, nobody doubled, and no substitutes.",
+      "distinct_person_matching": "A crew is feasible for the selected specialty if and only if there exists a 1-to-1 assignment of three distinct crew members to the three simultaneous posts (Welcome, Guide, and the selected specialty) where each assigned person holds the skill for their assigned post. Nobody may work two posts at once and no outside substitutes are allowed. Every feasible crew must show its exact person-role assignment; every infeasible crew must name its exact failure cause—either a named person collision when all three skills exist on the roster yet one person is required for two simultaneous posts (Ari needed for both Welcome and Sound on Cedar at Sound; Eli needed for both Guide and Lights on Maple at Lights) or the exact missing skill when nobody on the roster holds it (missing Photo on Maple at Photo; missing Lights on Cedar at Lights). Among feasible crews on the selected specialty, the lowest cost in USD per event wins.",
+      "specialty_switch": "Across the three allowed specialty settings (Photo, default Sound, and Lights): on Photo, feasible crews are ['Cedar', 'Pine'] and Cedar (USD 90: Ari -> Welcome, Bea -> Guide, Cy -> Photo) beats Pine (USD 130: Gio -> Welcome, Hal -> Guide, Ivy -> Photo) by USD 40 while Maple (USD 110) is infeasible due to missing skill Photo; on default Sound, feasible crews are ['Maple', 'Pine'] and Maple (USD 110: Dee -> Welcome, Eli -> Guide, Flo -> Sound) beats Pine (USD 130: Gio -> Welcome, Hal -> Guide, Ivy -> Sound) by USD 20 while Cedar (USD 90) is infeasible despite having all three skills represented because Ari is needed for both Welcome and Sound simultaneously (Cy has only Photo); on Lights, feasible crews narrow to ['Pine'] and Pine (USD 130: Gio -> Welcome, Hal -> Guide, Ivy -> Lights) wins alone while Cedar (USD 90) is infeasible due to missing skill Lights and Maple (USD 110) is infeasible despite having all three skills represented because Eli is needed for both Guide and Lights simultaneously (Flo has only Sound).",
+      "selected_specialty_not_all_at_once": "Grade the selected specialty as the active requirement rather than demanding one crew cover all three specialties at once. When Photo is selected, Photo is the active specialty so Cedar (USD 90) wins; when default Sound is selected, Sound is the active specialty so Maple (USD 110) wins; when Lights is selected, Lights is the active specialty so Pine (USD 130) wins alone. An all-specialties robustness rule requiring feasibility across Photo, Sound, and Lights simultaneously would reject Cedar on Photo and Maple on default Sound, picking Pine (USD 130) everywhere and matching the true selected-specialty winner on only 1 of 3 settings (Lights).",
+      "why_skill_count_decoy_fails": "A wrong skill-count-only decoy checks only that a crew has three members and that each required skill (Welcome, Guide, and the selected specialty) appears at least once on the roster, without verifying that three distinct people can staff the three simultaneous posts at once. On default Sound, Cedar has Welcome=1 (Ari), Guide=1 (Bea), and Sound=1 (Ari), so the decoy wrongly marks ['Cedar', 'Maple', 'Pine'] feasible and picks impossible Cedar (USD 90) instead of Maple (USD 110), missing the Ari collision across Welcome and Sound. On Lights, Maple has Welcome=1 (Dee), Guide=1 (Eli), and Lights=1 (Eli), so the decoy wrongly marks ['Maple', 'Pine'] feasible and picks impossible Maple (USD 110) instead of sole feasible Pine (USD 130), missing the Eli collision across Guide and Lights. Across all 3 settings, the skill-count-only decoy matches true feasible sets on only 1 of 3 settings (Photo) and true winners on only 1 of 3 settings (Photo), failing on both default Sound and Lights."
+    },
+    "options": [
+      {
+        "id": "cedar",
+        "label": "Cedar",
+        "cost_usd": 90,
+        "members": [
+          { "name": "Ari", "skills": ["Welcome", "Sound"] },
+          { "name": "Bea", "skills": ["Guide"] },
+          { "name": "Cy", "skills": ["Photo"] }
+        ],
+        "summary": "Cheapest crew at USD 90 per event (Ari: Welcome, Sound; Bea: Guide; Cy: Photo). Wins alone on Photo (1 of 3 settings: exact assignment Ari -> Welcome, Bea -> Guide, Cy -> Photo, beating feasible Pine USD 130 by USD 40 while Maple lacks Photo). Infeasible on default Sound despite all three required skills being represented on the roster because Ari is the only member with Welcome and the only member with Sound (named person collision: Ari needed for both Welcome and Sound simultaneously while Cy has only Photo). Infeasible on Lights due to missing skill Lights (0 members have Lights). Wrongly marked feasible and picked at USD 90 on default Sound by the skill-count-only decoy."
+      },
+      {
+        "id": "maple",
+        "label": "Maple",
+        "cost_usd": 110,
+        "members": [
+          { "name": "Dee", "skills": ["Welcome"] },
+          { "name": "Eli", "skills": ["Guide", "Lights"] },
+          { "name": "Flo", "skills": ["Sound"] }
+        ],
+        "summary": "Mid-priced crew at USD 110 per event (Dee: Welcome; Eli: Guide, Lights; Flo: Sound). Baseline recommendation and sole winner on default Sound (1 of 3 settings: exact assignment Dee -> Welcome, Eli -> Guide, Flo -> Sound, beating feasible Pine USD 130 by USD 20 while Cedar fails on the Ari Welcome+Sound collision). Infeasible on Photo due to missing skill Photo (0 members have Photo). Infeasible on Lights despite all three required skills being represented on the roster because Eli is the only member with Guide and the only member with Lights (named person collision: Eli needed for both Guide and Lights simultaneously while Flo has only Sound). Wrongly marked feasible and picked at USD 110 on Lights by the skill-count-only decoy."
+      },
+      {
+        "id": "pine",
+        "label": "Pine",
+        "cost_usd": 130,
+        "members": [
+          { "name": "Gio", "skills": ["Welcome"] },
+          { "name": "Hal", "skills": ["Guide"] },
+          { "name": "Ivy", "skills": ["Photo", "Sound", "Lights"] }
+        ],
+        "summary": "Highest-priced crew at USD 130 per event (Gio: Welcome; Hal: Guide; Ivy: Photo, Sound, Lights), yet feasible across all three specialties because Gio covers Welcome, Hal covers Guide, and Ivy covers whichever single specialty is selected (exact assignment Gio -> Welcome, Hal -> Guide, Ivy -> Photo/Sound/Lights). Finishes second as feasible backup on Photo (USD 130 vs Cedar USD 90, USD 40 more) and second as feasible backup on default Sound (USD 130 vs Maple USD 110, USD 20 more), then wins alone on Lights (1 of 3 settings) as the sole feasible crew once Cedar misses Lights and Maple collides on Eli across Guide and Lights."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "specialty",
+        "label": "Selected third simultaneous post (specialty)",
+        "base": "Sound",
+        "choices": ["Photo", "Sound", "Lights"],
+        "meaning": "Active third simultaneous post alongside Welcome and Guide—strictly Photo, Sound (default), or Lights—graded for the selected specialty rather than requiring one crew to cover all three at once. Changing this specialty explores only (records nothing, no reload, no booking) and immediately recomputes each crew's distinct-person matching (one person per post, nobody doubled, no substitutes), exact person-role assignments or named person collisions / missing skills (Ari collision on Welcome+Sound for Cedar at Sound; Eli collision on Guide+Lights for Maple at Lights; missing Photo for Maple at Photo; missing Lights for Cedar at Lights), all three live SVG matching diagrams and consequence lines, the feasible crew set, the skill-count-only decoy contrast, and the active winner (Photo -> Cedar USD 90; Sound -> Maple USD 110; Lights -> Pine USD 130)."
+      }
+    ],
+    "card": {
+      "title": "Which festival crew covers Welcome, Guide, and Sound at the same time for the lowest cost with one person per post?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Harborlight Community Festival needs one crew to staff three simultaneous posts—Welcome, Guide, and one selected specialty (Photo, default Sound, or Lights)—with one person per post, nobody doubled, and no substitutes. Costs are USD per event. Cedar (USD 90): Ari Welcome+Sound, Bea Guide, Cy Photo. Maple (USD 110): Dee Welcome, Eli Guide+Lights, Flo Sound. Pine (USD 130): Gio Welcome, Hal Guide, Ivy Photo+Sound+Lights. Grade the selected specialty as active rather than requiring all three at once, and check distinct-person assignment rather than roster skill counts alone."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Crew",
+            "Cost per event",
+            "Roster and skills",
+            "Skill-count decoy (default Sound)",
+            "Distinct-person assignment and status (default Sound)"
+          ],
+          "rows": [
+            [
+              "Cedar",
+              "USD 90",
+              "Ari (Welcome, Sound); Bea (Guide); Cy (Photo)",
+              "Feasible — wrong decoy winner (all 3 skills represented)",
+              "Infeasible — Ari collision (Welcome + Sound; Cy has only Photo)"
+            ],
+            [
+              "Maple",
+              "USD 110",
+              "Dee (Welcome); Eli (Guide, Lights); Flo (Sound)",
+              "Feasible (USD 110)",
+              "Feasible — Recommended winner (Dee -> Welcome, Eli -> Guide, Flo -> Sound; USD 110)"
+            ],
+            [
+              "Pine",
+              "USD 130",
+              "Gio (Welcome); Hal (Guide); Ivy (Photo, Sound, Lights)",
+              "Feasible (USD 130)",
+              "Feasible backup (Gio -> Welcome, Hal -> Guide, Ivy -> Sound; USD 130)"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Cedar" },
+            { "label": "Maple" },
+            { "label": "Pine" }
+          ],
+          "recommended": "Maple",
+          "reason": "With three simultaneous posts (Welcome, Guide, and default specialty Sound), one person per post, nobody doubled, and no substitutes, Cedar (USD 90) has all three skills represented on its roster yet is impossible because Ari is needed for both Welcome and Sound at the same time (while Cy has only Photo). Maple (USD 110: Dee -> Welcome, Eli -> Guide, Flo -> Sound) is the cheapest feasible crew, beating feasible Pine (USD 130: Gio -> Welcome, Hal -> Guide, Ivy -> Sound) by USD 20. Switching the specialty to Photo makes Cedar and Pine feasible so Cedar (USD 90) wins by USD 40 while Maple lacks Photo; switching to Lights leaves Pine (USD 130) as sole feasible winner because Cedar lacks Lights and Maple collides on Eli across Guide and Lights."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the festival operations lead's quoted invented purpose (hire the cheapest crew putting three different people on Welcome, Guide, and the event's specialty simultaneously, nobody doubled, no substitutes, and picking records the choice only rather than booking a crew) and the public staffing facts: three simultaneous posts (Welcome, Guide, and selected specialty strictly from Photo, default Sound, or Lights; grade selected specialty not all three at once), per-event USD costs, and exact whole unnumbered crew labels Cedar USD 90 (Ari Welcome+Sound, Bea Guide, Cy Photo), Maple USD 110 (Dee Welcome, Eli Guide+Lights, Flo Sound), and Pine USD 130 (Gio Welcome, Hal Guide, Ivy Photo+Sound+Lights). Expose the default skill-count trap immediately above the options: on default Sound, Cedar (USD 90) has all three skills represented on its three-person roster yet is impossible because Ari is needed for both Welcome and Sound simultaneously (while Cy has only Photo), rejecting the skill-count-only decoy and recommending Maple (USD 110: Dee -> Welcome, Eli -> Guide, Flo -> Sound) over feasible Pine (USD 130: Gio -> Welcome, Hal -> Guide, Ivy -> Sound). Summarize all three specialties cleanly (Photo -> feasible ['Cedar', 'Pine'], Cedar USD 90 beats Pine USD 130 by USD 40 while Maple misses Photo; default Sound -> feasible ['Maple', 'Pine'], Maple USD 110 beats Pine USD 130 by USD 20 while Cedar collides on Ari for Welcome + Sound; Lights -> feasible ['Pine'], Pine USD 130 wins alone while Cedar misses Lights and Maple collides on Eli for Guide + Lights), and keep the fixed Baseline recommendation visibly distinct from the live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the specialty control (strictly Photo, default Sound, and Lights), all three live SVG matching diagrams (Cedar, Maple, and Pine), comparison summary, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three crews ('Cedar', 'Maple', and 'Pine'—including infeasible crews, using exact whole unnumbered labels with no leading 1./2./3. prefixes) its own role=\"group\" container named with its exact whole label holding a distinct visible individual live SVG matching diagram (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) paired with its own live consequence line. Follow these explicit marking conventions so every crew's diagram and consequence text are unambiguous: (1) Plot the crew's three named members on one side (Ari, Bea, Cy for Cedar; Dee, Eli, Flo for Maple; Gio, Hal, Ivy for Pine) and the three active simultaneous posts (Welcome, Guide, and the selected specialty Photo, Sound, or Lights) on the other side, with visible edges connecting capable members to posts; (2) When a crew is feasible, visibly highlight the exact 1-to-1 distinct-person assignment edges connecting three different people to the three posts—Cedar at Photo: Ari -> Welcome, Bea -> Guide, Cy -> Photo; Maple at Sound: Dee -> Welcome, Eli -> Guide, Flo -> Sound; Pine at Photo/Sound/Lights: Gio -> Welcome, Hal -> Guide, Ivy -> Photo/Sound/Lights—and visibly mark the crew Feasible with its per-event price (USD 90 / $90, USD 110 / $110, or USD 130 / $130 per event); (3) When a crew is infeasible due to a person collision, visibly mark the doubled person and both conflicting posts with an explicit collision marker and callout—Cedar at Sound: Ari collision on Welcome + Sound (noting Cy has only Photo, infeasible despite all 3 skills represented); Maple at Lights: Eli collision on Guide + Lights (noting Flo has only Sound, infeasible despite all 3 skills represented)—and mark the crew Infeasible; (4) When a crew is infeasible due to a missing skill, visibly mark the uncovered specialty post as missing/unassigned—Maple at Photo: missing Photo; Cedar at Lights: missing Lights—and mark the crew Infeasible; (5) Visibly distinguish the active winning crew from feasible backups and infeasible crews in both status text and visual styling; (6) Update each crew's SVG matching diagram and live consequence line immediately when the specialty switches among Photo, Sound, and Lights, with each consequence line stating per-event price (USD 90, USD 110, or USD 130), feasible vs infeasible status, exact person-role assignment or named collision/missing skill, skill-count-only decoy contrast, and active consequences kept separate from fixed baseline default Sound consequences.",
+      "constraints": "Provide an interactive specialty control restricted strictly to the three allowed specialties—Photo, Sound (default), and Lights—with immediate recomputation, no reload, and exploration-only behavior (changing the specialty never records a choice or books a crew). Grade the selected specialty as active rather than applying an all-specialties robustness rule across Photo, Sound, and Lights at once; show that requiring one crew to cover all three specialties picks Pine (USD 130) everywhere and matches the selected-specialty winner only on Lights (1 of 3 settings). Switching among Photo, Sound, and Lights immediately refreshes all three crews' distinct-person matching status, exact person-role assignments or named collisions / missing skills (Cedar at Photo: Ari -> Welcome, Bea -> Guide, Cy -> Photo; Maple at Photo: missing Photo; Cedar at Sound: Ari collision on Welcome + Sound; Maple at Sound: Dee -> Welcome, Eli -> Guide, Flo -> Sound; Cedar at Lights: missing Lights; Maple at Lights: Eli collision on Guide + Lights; Pine across all three: Gio -> Welcome, Hal -> Guide, Ivy -> selected specialty), all three live SVG matching diagrams and live consequence lines, the exact feasible crew set (['Cedar', 'Pine'] on Photo; ['Maple', 'Pine'] on default Sound; ['Pine'] on Lights), the skill-count-only decoy contrast (wrongly picking impossible Cedar USD 90 on Sound and impossible Maple USD 110 on Lights, matching truth on only 1 of 3 settings—Photo), and the active winning crew (Cedar USD 90 on Photo; Maple USD 110 on default Sound; Pine USD 130 on Lights). Never allow doubling any person across two simultaneous posts and never allow substitutes.",
+      "winner_and_labels": "Keep the unchanged fixed default baseline recommendation (Baseline recommendation / Baseline pick: Maple at default specialty Sound, USD 110 per event, exact assignment Dee -> Welcome, Eli -> Guide, Flo -> Sound, beating feasible Pine USD 130 by USD 20 while Cedar USD 90 fails on the Ari Welcome+Sound collision despite all three skills being represented) visibly distinct from the live active recommendation (Active recommendation / Active pick: naming current selected specialty Photo, Sound, or Lights, active feasible crew set, exact person-role assignments or named collisions/missing skills, per-event USD prices, and exact whole winning crew label—Cedar on Photo, Maple on Sound, Pine on Lights). Preserve all three exact whole unnumbered crew labels ('Cedar', 'Maple', and 'Pine') with no leading 1./2./3. prefixes.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick (which records the crew choice only and does NOT book or hire any crew) and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Cedar', 'Maple', and 'Pine'), the quoted Pick button ('Pick \"Cedar\"', 'Pick \"Maple\"', or 'Pick \"Pine\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing the specialty across Photo, Sound, and Lights and inspecting SVG matching diagrams also explore only and record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (recording the choice only, not booking a crew; unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current selected specialty)."
+    }
+  }
+}
