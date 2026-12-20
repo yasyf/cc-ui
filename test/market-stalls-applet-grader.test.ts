@@ -16,7 +16,13 @@ import {
   type MarketStallsGradingSpec,
 } from "./market-stalls-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "tie-decoy" | "tie-row-decoy" | "stale-tie-row-decoy";
+type AppletVariant =
+  | "working"
+  | "decoy"
+  | "tie-decoy"
+  | "tie-row-decoy"
+  | "tie-row-unstyled-decoy"
+  | "stale-tie-row-decoy";
 
 interface MarketStallAuthorOption {
   id: string;
@@ -257,8 +263,7 @@ function buildMarketStallsAppletHtml(
   table.market-table th:nth-child(3), table.market-table td:nth-child(3) { width: 15%; }
   table.market-table th:nth-child(4), table.market-table td:nth-child(4) { width: 21%; }
   table.market-table th:nth-child(5), table.market-table td:nth-child(5) { width: 18%; }
-  table.market-table tr.is-winner td { font-weight: 600; color: #14532d; background: #f0fdf4; }
-  .option-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+${variant === "tie-row-unstyled-decoy" ? "" : "  table.market-table tr.is-winner td { font-weight: 600; color: #14532d; background: #f0fdf4; }\n"}  .option-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   @media (min-width: 820px) { .option-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .option-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .option-card h3 { margin: 0; font-size: 13.5px; }
@@ -881,7 +886,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
   }, 45_000);
 
   test(
-    "passes working market-stalls applet and rejects matched guaranteed-min, tie-breaking, tie-row, and stale-tie-row decoys for exact errors at 390 touch and 1280 desktop",
+    "passes working market-stalls applet and rejects matched guaranteed-min, tie-breaking, tie-row, unstyled tie-row, and stale-tie-row decoys for exact errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-market-stalls")
         .decision as unknown as MarketStallsAuthorDecision;
@@ -892,6 +897,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
         decoy: buildMarketStallsAppletHtml(authorDecision, "decoy"),
         "tie-decoy": buildMarketStallsAppletHtml(authorDecision, "tie-decoy"),
         "tie-row-decoy": buildMarketStallsAppletHtml(authorDecision, "tie-row-decoy"),
+        "tie-row-unstyled-decoy": buildMarketStallsAppletHtml(authorDecision, "tie-row-unstyled-decoy"),
         "stale-tie-row-decoy": buildMarketStallsAppletHtml(authorDecision, "stale-tie-row-decoy"),
       };
 
@@ -947,6 +953,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
       ];
       const expectedTieAgreedRainProfits = Array.from({ length: 81 }, (_, i) => i + 60).filter((x) => x !== 120);
       const expectedTieRowDecoyReasons = ["scenario-tie-mismatch:x-120"];
+      const expectedTieRowUnstyledDecoyReasons = ["scenario-tie-row-not-distinct:x-120"];
       const expectedTieRowAgreedKeys = grading.scenarioSteps
         .map((step) => step.key)
         .filter((key) => key !== "x-120");
@@ -962,6 +969,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           "decoy",
           "tie-decoy",
           "tie-row-decoy",
+          "tie-row-unstyled-decoy",
           "stale-tie-row-decoy",
         ];
         const allowedUrls = new Set([
@@ -971,6 +979,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           `${base}/decoy`,
           `${base}/tie-decoy`,
           `${base}/tie-row-decoy`,
+          `${base}/tie-row-unstyled-decoy`,
           `${base}/stale-tie-row-decoy`,
         ]);
         const viewports = [
@@ -994,6 +1003,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const tieDecoy = results.find((entry) => entry.item === "tie-decoy")?.report;
           const tieRowDecoy = results.find((entry) => entry.item === "tie-row-decoy")?.report;
+          const tieRowUnstyledDecoy = results.find((entry) => entry.item === "tie-row-unstyled-decoy")?.report;
           const staleTieRowDecoy = results.find((entry) => entry.item === "stale-tie-row-decoy")?.report;
           const tieWrong = tieDecoy
             ? [...tieDecoy.scenarios.strictWrongRainProfits].sort((a, b) => a - b)
@@ -1026,8 +1036,9 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           expect(decoy).toBeDefined();
           expect(tieDecoy).toBeDefined();
           expect(tieRowDecoy).toBeDefined();
+          expect(tieRowUnstyledDecoy).toBeDefined();
           expect(staleTieRowDecoy).toBeDefined();
-          if (!working || !decoy || !tieDecoy || !tieRowDecoy || !staleTieRowDecoy) continue;
+          if (!working || !decoy || !tieDecoy || !tieRowDecoy || !tieRowUnstyledDecoy || !staleTieRowDecoy) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1158,6 +1169,44 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           expect(tieRowDecoy.digits.passed).toBe(true);
           expect(tieRowDecoy.choices.passed).toBe(true);
           expect(tieRowDecoy.reasons).toEqual(expectedTieRowDecoyReasons);
+
+          expect(tieRowUnstyledDecoy.passed).toBe(false);
+          expect(tieRowUnstyledDecoy.hasHorizontalOverflow).toBe(false);
+          expect(tieRowUnstyledDecoy.lead.passed).toBe(true);
+          expect(tieRowUnstyledDecoy.pictures.passed).toBe(true);
+          expect(tieRowUnstyledDecoy.scenarios.controlsReady).toBe(true);
+          expect(tieRowUnstyledDecoy.scenarios.steps).toHaveLength(81);
+          expect(tieRowUnstyledDecoy.scenarios.sweptRainProfitCount).toBe(81);
+          expect(tieRowUnstyledDecoy.scenarios.fixedBaselinePreservedOk).toBe(true);
+          expect(tieRowUnstyledDecoy.scenarios.baselineActiveWalkOk).toBe(false);
+          expect(tieRowUnstyledDecoy.scenarios.rainTieAt60Ok).toBe(true);
+          expect(tieRowUnstyledDecoy.scenarios.switch79To81Ok).toBe(true);
+          expect(tieRowUnstyledDecoy.scenarios.bandBoundary119To121Ok).toBe(false);
+          expect(tieRowUnstyledDecoy.scenarios.bandSwitchesOk).toBe(true);
+          expect(tieRowUnstyledDecoy.scenarios.tieAt120Ok).toBe(false);
+          expect(tieRowUnstyledDecoy.scenarios.dynamicPicturesOk).toBe(true);
+          expect(tieRowUnstyledDecoy.scenarios.strictWrongRainProfits).toEqual([]);
+          expect(tieRowUnstyledDecoy.scenarios.incompleteTieRainProfits).toEqual([120]);
+          expect(tieRowUnstyledDecoy.scenarios.passed).toBe(false);
+          expect(tieRowUnstyledDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key)).toEqual(
+            expectedTieRowAgreedKeys,
+          );
+          expect(tieRowUnstyledDecoy.scenarios.steps.filter((step) => !step.tieOk).map((step) => step.key)).toEqual([
+            "x-120",
+          ]);
+          expect(
+            tieRowUnstyledDecoy.scenarios.steps.every(
+              (step) =>
+                step.baselineDistinctOk &&
+                step.activeBenchmarksLineOk &&
+                step.tableOk &&
+                step.dynamicPicturesOk,
+            ),
+          ).toBe(true);
+          expect(tieRowUnstyledDecoy.inspect.passed).toBe(true);
+          expect(tieRowUnstyledDecoy.digits.passed).toBe(true);
+          expect(tieRowUnstyledDecoy.choices.passed).toBe(true);
+          expect(tieRowUnstyledDecoy.reasons).toEqual(expectedTieRowUnstyledDecoyReasons);
 
           expect(staleTieRowDecoy.passed).toBe(false);
           expect(staleTieRowDecoy.hasHorizontalOverflow).toBe(false);

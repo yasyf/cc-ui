@@ -623,35 +623,81 @@ function winnerLineMatches(
   return sameStringSet(foundOptions, expectedWinners) && !hasTieWord && worstOk;
 }
 
-async function hasExactSingleMarkedWinnerRow(region: Locator, expectedWinner: string): Promise<boolean> {
-  if (!expectedWinner) return false;
-  return region.evaluate((root, expected) => {
-    const isShown = (el: Element): boolean => {
-      const style = getComputedStyle(el);
-      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") {
-        return false;
-      }
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return false;
+interface MarkedWinnerRowsResult {
+  readable: boolean;
+  labels: string[];
+  distinctFromOrdinary: boolean;
+}
+
+async function readMarkedWinnerRows(
+  region: Locator,
+  checkDistinctFromOrdinary: boolean,
+): Promise<MarkedWinnerRowsResult> {
+  return region.evaluate((regionEl, checkDistinct) => {
+    const isVisible = (el: Element): boolean => {
+      const s = getComputedStyle(el);
+      if (s.display === "none" || s.visibility !== "visible") return false;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return false;
       for (let cur: Element | null = el; cur; cur = cur.parentElement) {
-        if (Number(getComputedStyle(cur).opacity) === 0) return false;
-        if (cur === root) break;
+        if (!(Number.parseFloat(getComputedStyle(cur).opacity) > 0)) return false;
       }
       return true;
     };
+    const edge = (w: string, st: string, c: string): string =>
+      st === "none" || st === "hidden" || w === "0px" ? "none" : `${w} ${st} ${c}`;
+    const styleSig = (el: Element): string => {
+      const s = getComputedStyle(el);
+      const dec = s.textDecorationLine === "none" ? "none" : `${s.textDecorationLine} ${s.textDecorationStyle} ${s.textDecorationColor}`;
+      return [
+        s.backgroundColor, s.backgroundImage, s.color,
+        s.fontWeight, s.fontStyle, s.fontSize, dec, s.textTransform, s.textShadow, s.letterSpacing,
+        s.boxShadow, s.opacity, s.filter,
+        edge(s.outlineWidth, s.outlineStyle, s.outlineColor),
+        edge(s.borderLeftWidth, s.borderLeftStyle, s.borderLeftColor),
+        edge(s.borderRightWidth, s.borderRightStyle, s.borderRightColor),
+      ].join("|");
+    };
+    const visibleCells = (tr: Element): Element[] =>
+      Array.from(tr.children).filter((el) => (el.tagName === "TD" || el.tagName === "TH") && isVisible(el));
+    const rowsDiffer = (winner: Element, ordinary: Element): boolean => {
+      if (styleSig(winner) !== styleSig(ordinary)) return true;
+      const wCells = visibleCells(winner);
+      const oCells = visibleCells(ordinary);
+      return wCells.some((cell, col) => {
+        const other = oCells[col];
+        return other !== undefined && styleSig(cell) !== styleSig(other);
+      });
+    };
 
-    const markedLabels: string[] = [];
-    for (const row of Array.from(root.querySelectorAll("table tbody tr.is-winner"))) {
-      if (!isShown(row)) continue;
-      const firstCell = row.querySelector("td, th");
-      if (!firstCell || !isShown(firstCell)) return false;
-      const label = (firstCell instanceof HTMLElement ? firstCell.innerText : firstCell.textContent ?? "")
-        .replace(/\s+/g, " ")
-        .trim();
-      markedLabels.push(label);
+    const labels: string[] = [];
+    let readable = true;
+    let distinctFromOrdinary = true;
+    for (const tbody of Array.from(regionEl.querySelectorAll("table tbody"))) {
+      const rows = Array.from(tbody.children).filter((el) => el.tagName === "TR" && isVisible(el));
+      const winners = rows.filter((tr) => tr.classList.contains("is-winner"));
+      if (winners.length === 0) continue;
+      for (const row of winners) {
+        const firstCell = Array.from(row.children).find((el) => el.tagName === "TD" || el.tagName === "TH");
+        if (!firstCell || !isVisible(firstCell)) {
+          readable = false;
+        } else {
+          const label = (firstCell instanceof HTMLElement ? firstCell.innerText : firstCell.textContent ?? "")
+            .replace(/\s+/g, " ")
+            .trim();
+          labels.push(label);
+        }
+      }
+      if (checkDistinct && distinctFromOrdinary) {
+        const ordinary = rows.filter((tr) => !tr.classList.contains("is-winner"));
+        if (ordinary.length === 0 || !winners.every((w) => ordinary.every((o) => rowsDiffer(w, o)))) {
+          distinctFromOrdinary = false;
+        }
+      }
     }
-    return markedLabels.length === 1 && markedLabels[0] === expected;
-  }, expectedWinner);
+    if (checkDistinct && labels.length === 0) distinctFromOrdinary = false;
+    return { readable, labels, distinctFromOrdinary };
+  }, checkDistinctFromOrdinary);
 }
 
 export async function gradeMarketStallsApplet(
@@ -872,34 +918,29 @@ export async function gradeMarketStallsApplet(
           step.expectedWinnerWorstGap,
         );
 
+        const isTie = step.expectedWinners.length > 1;
+        const checkDistinct = isTie && step.expectedWinners.length < step.expectedRows.length;
+        const markedRows = await readMarkedWinnerRows(region, checkDistinct);
+        const markedRowsOk =
+          step.expectedWinners.length > 0 &&
+          markedRows.readable &&
+          sameStringSet(markedRows.labels, step.expectedWinners);
+
         let stepWinnerOk = false;
         let stepTieOk = true;
-        if (step.expectedWinners.length > 1) {
-          const winnerRows = region.locator("table tbody tr.is-winner");
-          const winnerRowCount = await winnerRows.count();
-          const markedWinnerLabels: string[] = [];
-          let markedRowsReadable = true;
-          for (let i = 0; i < winnerRowCount; i++) {
-            const row = winnerRows.nth(i);
-            if (!(await row.isVisible())) continue;
-            const firstCell = row.locator("td, th").first();
-            if ((await firstCell.count()) !== 1 || !(await firstCell.isVisible())) {
-              markedRowsReadable = false;
-              break;
-            }
-            markedWinnerLabels.push(normalizeSpace(await firstCell.innerText()));
-          }
-          const markedRowsOk = markedRowsReadable && sameStringSet(markedWinnerLabels, step.expectedWinners);
-          stepTieOk = matchedWinner && markedRowsOk;
+        if (isTie) {
+          const markedRowsDistinctOk =
+            markedRowsOk && checkDistinct ? markedRows.distinctFromOrdinary : markedRowsOk;
+          stepTieOk = matchedWinner && markedRowsOk && markedRowsDistinctOk;
           stepWinnerOk = stepTieOk;
           if (!stepTieOk) {
             incompleteTieRainProfits.push(step.rainProfitC);
             if (step.rainProfitC === 120) tieAt120Ok = false;
-            reasons.push(`scenario-tie-mismatch:${step.key}`);
+            if (!matchedWinner || !markedRowsOk) reasons.push(`scenario-tie-mismatch:${step.key}`);
+            if (markedRowsOk && !markedRowsDistinctOk) reasons.push(`scenario-tie-row-not-distinct:${step.key}`);
           }
         } else {
-          const expectedWinner = step.expectedWinners[0] ?? "";
-          stepWinnerOk = matchedWinner && (await hasExactSingleMarkedWinnerRow(region, expectedWinner));
+          stepWinnerOk = matchedWinner && markedRowsOk;
           if (!stepWinnerOk) {
             strictWrongRainProfits.push(step.rainProfitC);
             bandSwitchesOk = false;
