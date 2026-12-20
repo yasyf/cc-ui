@@ -19,7 +19,10 @@ import {
   gradeRehearsalOverlapApplet,
   matchesDayConsequence,
   matchesDayPicture,
+  matchesDaySharedConsequence,
+  matchesDaySummedContrast,
   matchesPreservedUndoState,
+  statedDayFeasibility,
   statedFeasibility,
   timeRangePattern,
   winnerMatchesState,
@@ -35,7 +38,11 @@ type AppletVariant =
   | "summed-hours-tuesday"
   | "stale-wednesday-picture"
   | "wrong-active-consequence"
-  | "later-day";
+  | "later-day"
+  | "missing-first-screen-contrast"
+  | "missing-shift-summary"
+  | "missing-option-contrast"
+  | "stale-wednesday-sum";
 
 interface RehearsalAuthorWindow {
   person: string;
@@ -87,8 +94,50 @@ function buildRehearsalAppletHtml(decision: RehearsalAuthorDecision, variant: Ap
     throw new Error("invented-rehearsal-overlap author input is missing its options or shift control");
   }
   const defaultShift = shiftInput.base;
+  const altShift = shiftInput.choices.find((choice) => choice !== defaultShift) ?? defaultShift;
   const recommendedLabel = optionsBlock.recommended;
   const recommendedOpt = decision.options.find((o) => o.label === recommendedLabel) ?? decision.options[0]!;
+
+  const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const dur = (m: number) => (m % 60 === 0 ? `${m / 60} h` : `${m} min`);
+  const evalAt = (shift: ShiftStart) =>
+    decision.options.map((opt) => {
+      const windows = opt.windows.map((w) => ({
+        start: w.start_input_id === shiftInput.id ? shift : w.start,
+        end: w.end,
+      }));
+      const start = Math.max(...windows.map((w) => toMin(w.start)));
+      const end = Math.min(...windows.map((w) => toMin(w.end)));
+      const overlap = Math.max(0, end - start);
+      const summed = windows.reduce((sum, w) => sum + toMin(w.end) - toMin(w.start), 0);
+      return {
+        opt,
+        start,
+        end,
+        overlap,
+        summed,
+        feasible: overlap >= decision.facts.required_continuous_minutes,
+      };
+    });
+
+  const baseEval = evalAt(defaultShift);
+  const altEval = evalAt(altShift);
+  const decoyDay = baseEval.reduce((best, cur) => (cur.summed > best.summed ? cur : best), baseEval[0]!);
+  const baseFeasible = baseEval.filter((e) => e.feasible);
+  const baseWinner = baseFeasible[0] ?? baseEval[0]!;
+  const altWinner = altEval.find((e) => e.feasible) ?? altEval[0]!;
+  const shiftedDay =
+    altEval.find((e) => e.opt.windows.some((w) => w.start_input_id === shiftInput.id)) ?? altEval[0]!;
+
+  const leadContrastHtml =
+    variant === "missing-first-screen-contrast"
+      ? ""
+      : `<p class="lead-facts">Do not sum separate hours: ${escapeHtml(decoyDay.opt.label)} adds up to ${decoyDay.summed / 60} h (${decoyDay.summed} min) summed across ${escapeHtml(decision.facts.people.join(", "))}, yet all three overlap only on ${clock(decoyDay.start)}&ndash;${clock(decoyDay.end)} (${dur(decoyDay.overlap)} / ${decoyDay.overlap} min together, infeasible).</p>`;
+  const leadShiftsHtml =
+    variant === "missing-shift-summary"
+      ? ""
+      : `<p class="lead-facts">Both shift settings: at ${defaultShift} (default), ${escapeHtml(baseFeasible.map((e) => e.opt.label).join(" and "))} are feasible and ${escapeHtml(baseWinner.opt.label)} wins (${clock(baseWinner.start)}&ndash;${clock(baseWinner.end)}, ${dur(baseWinner.overlap)}); at ${altShift}, ${escapeHtml(shiftedDay.opt.label)} drops to ${clock(shiftedDay.start)}&ndash;${clock(shiftedDay.end)} (${dur(shiftedDay.overlap)}, infeasible), leaving ${escapeHtml(altWinner.opt.label)} as the sole winner.</p>`;
 
   const shiftButtonsHtml = shiftInput.choices
     .map(
@@ -163,6 +212,8 @@ function buildRehearsalAppletHtml(decision: RehearsalAuthorDecision, variant: Ap
     <h1>${escapeHtml(decision.card.title)}</h1>
     <blockquote class="purpose">&ldquo;${escapeHtml(decision.what_it_is_for.quote)}&rdquo; &mdash; ${escapeHtml(decision.what_it_is_for.who_and_when)}</blockquote>
     <p class="lead-facts">${escapeHtml(decision.facts.studio)}, opening ${escapeHtml(decision.facts.opening_label)}. With Chidi free from ${defaultShift} on Wednesday, <strong>${escapeHtml(recommendedLabel)}</strong> is recommended: the earliest day all three overlap for ${decision.facts.required_continuous_minutes} continuous minutes.</p>
+    ${leadContrastHtml}
+    ${leadShiftsHtml}
   </header>
 
   <section class="controls" aria-label="Chidi's Wednesday start and the recommendation it gives">
@@ -202,6 +253,7 @@ function buildRehearsalAppletHtml(decision: RehearsalAuthorDecision, variant: Ap
   const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
   const clock = (m) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
   const dur = (m) => (m % 60 === 0 ? m / 60 + " h" : m + " min");
+  const sumDur = (m) => m / 60 + " h (" + m + " min)";
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
   function evaluateDay(opt, shift) {
@@ -215,7 +267,7 @@ function buildRehearsalAppletHtml(decision: RehearsalAuthorDecision, variant: Ap
     const overlap = Math.max(0, end - start);
     const summed = windows.reduce((sum, w) => sum + toMin(w.end) - toMin(w.start), 0);
     const feasible = variant === "summed-hours-tuesday" ? summed >= requiredMinutes : overlap >= requiredMinutes;
-    return { opt, windows, start, end, overlap, feasible };
+    return { opt, windows, start, end, overlap, summed, feasible };
   }
 
   function pickWinner(evaluated) {
@@ -260,11 +312,13 @@ function buildRehearsalAppletHtml(decision: RehearsalAuthorDecision, variant: Ap
     );
   }
 
-  function formatConsequence(ev) {
+  function formatConsequence(ev, summedMinutes) {
     const together = "Together " + clock(ev.start) + "–" + clock(ev.end) + " (" + dur(ev.overlap) + "): ";
-    return ev.feasible
+    const verdict = ev.feasible
       ? together + "meets the full-cast rehearsal need."
       : together + (requiredMinutes - ev.overlap) + " min short of " + dur(requiredMinutes) + ".";
+    if (variant === "missing-option-contrast") return verdict;
+    return verdict + " Summed " + sumDur(summedMinutes) + " of separate hours cannot run a rehearsal.";
   }
 
   const shiftButtons = Array.from(document.querySelectorAll("button.shift-btn"));
@@ -316,8 +370,12 @@ function buildRehearsalAppletHtml(decision: RehearsalAuthorDecision, variant: Ap
         variant === "stale-wednesday-picture" && isWednesdayInput ? evaluateDay(ev.opt, defaultShift) : ev;
       const consequenceEv =
         variant === "wrong-active-consequence" && isWednesdayInput ? evaluateDay(ev.opt, defaultShift) : ev;
+      const consequenceSummed =
+        variant === "stale-wednesday-sum" && isWednesdayInput
+          ? evaluateDay(ev.opt, defaultShift).summed
+          : consequenceEv.summed;
       svgEl.innerHTML = buildDaySvg(pictureEv);
-      consEl.textContent = formatConsequence(consequenceEv);
+      consEl.textContent = formatConsequence(consequenceEv, consequenceSummed);
     }
 
     if (picker) picker.setChoices(buildChoices(evaluated, winner));
@@ -460,6 +518,10 @@ describe("invented-rehearsal-overlap whole-applet browser grader calibration", (
         "stale-wednesday-picture",
         "wrong-active-consequence",
         "later-day",
+        "missing-first-screen-contrast",
+        "missing-shift-summary",
+        "missing-option-contrast",
+        "stale-wednesday-sum",
       ];
       const htmlByVariant = Object.fromEntries(
         cases.map((variant) => [variant, buildRehearsalAppletHtml(authorDecision, variant)]),
@@ -498,6 +560,20 @@ describe("invented-rehearsal-overlap whole-applet browser grader calibration", (
       ];
       const expectedWrongConsequenceReasons = [`state:consequence:${REHEARSAL_DAY_WEDNESDAY}:shift-1400`];
       const expectedLaterDayReasons = ["state:winner:shift-1300", "state:winner:return-shift-1300"];
+      const expectedMissingFirstScreenContrastReasons = ["lead:missing-decoy-contrast"];
+      const expectedMissingShiftSummaryReasons = ["lead:missing-shift-summary"];
+      const expectedMissingOptionContrastReasons = [
+        `state:consequence-contrast:${REHEARSAL_DAY_TUESDAY}:shift-1300`,
+        `state:consequence-contrast:${REHEARSAL_DAY_WEDNESDAY}:shift-1300`,
+        `state:consequence-contrast:${REHEARSAL_DAY_SATURDAY}:shift-1300`,
+        `state:consequence-contrast:${REHEARSAL_DAY_TUESDAY}:shift-1400`,
+        `state:consequence-contrast:${REHEARSAL_DAY_WEDNESDAY}:shift-1400`,
+        `state:consequence-contrast:${REHEARSAL_DAY_SATURDAY}:shift-1400`,
+        `state:consequence-contrast:${REHEARSAL_DAY_TUESDAY}:return-shift-1300`,
+        `state:consequence-contrast:${REHEARSAL_DAY_WEDNESDAY}:return-shift-1300`,
+        `state:consequence-contrast:${REHEARSAL_DAY_SATURDAY}:return-shift-1300`,
+      ];
+      const expectedStaleWednesdaySumReasons = [`state:consequence-contrast:${REHEARSAL_DAY_WEDNESDAY}:shift-1400`];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
@@ -521,10 +597,11 @@ describe("invented-rehearsal-overlap whole-applet browser grader calibration", (
           caseName: (variant) => variant,
           grade: async (page) => {
             const report = await gradeRehearsalOverlapApplet(page, grading, adapter);
+            const saturdayConsequence = (await adapter.readOutcome(page)).consequences[REHEARSAL_DAY_SATURDAY];
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, saturdayConsequence, unrelatedStatusCount, unrelatedStatusVisible };
           },
         });
 
@@ -543,6 +620,10 @@ describe("invented-rehearsal-overlap whole-applet browser grader calibration", (
           const stalePicture = reportFor("stale-wednesday-picture")?.report;
           const wrongConsequence = reportFor("wrong-active-consequence")?.report;
           const laterDay = reportFor("later-day")?.report;
+          const missingFirstScreenContrast = reportFor("missing-first-screen-contrast")?.report;
+          const missingShiftSummary = reportFor("missing-shift-summary")?.report;
+          const missingOptionContrast = reportFor("missing-option-contrast")?.report;
+          const staleWednesdaySum = reportFor("stale-wednesday-sum")?.report;
 
           expect(workingRun).toBeDefined();
           expect(working).toBeDefined();
@@ -550,14 +631,34 @@ describe("invented-rehearsal-overlap whole-applet browser grader calibration", (
           expect(stalePicture).toBeDefined();
           expect(wrongConsequence).toBeDefined();
           expect(laterDay).toBeDefined();
-          if (!workingRun || !working || !summedHours || !stalePicture || !wrongConsequence || !laterDay) continue;
+          expect(missingFirstScreenContrast).toBeDefined();
+          expect(missingShiftSummary).toBeDefined();
+          expect(missingOptionContrast).toBeDefined();
+          expect(staleWednesdaySum).toBeDefined();
+          if (
+            !workingRun ||
+            !working ||
+            !summedHours ||
+            !stalePicture ||
+            !wrongConsequence ||
+            !laterDay ||
+            !missingFirstScreenContrast ||
+            !missingShiftSummary ||
+            !missingOptionContrast ||
+            !staleWednesdaySum
+          ) {
+            continue;
+          }
 
           expect(workingRun.unrelatedStatusCount).toBe(1);
           expect(workingRun.unrelatedStatusVisible).toBe(true);
+          expect(workingRun.saturdayConsequence).toMatch(/separate hours cannot run a rehearsal/i);
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
           expect(working.lead.passed).toBe(true);
+          expect(working.lead.decoyContrastOk).toBe(true);
+          expect(working.lead.shiftSummaryOk).toBe(true);
           expect(working.days.dayCount).toBe(3);
           expect(working.days.distinctPictureCount).toBe(3);
           expect(working.days.minLabelPx ?? 0).toBeGreaterThanOrEqual(9.5);
@@ -609,6 +710,44 @@ describe("invented-rehearsal-overlap whole-applet browser grader calibration", (
           ]);
           expect(laterDay.choices.passed).toBe(true);
           expect(laterDay.reasons).toEqual(expectedLaterDayReasons);
+
+          expect(missingFirstScreenContrast.passed).toBe(false);
+          expect(missingFirstScreenContrast.lead.decoyContrastOk).toBe(false);
+          expect(missingFirstScreenContrast.lead.shiftSummaryOk).toBe(true);
+          expect(missingFirstScreenContrast.days.passed).toBe(true);
+          expect(missingFirstScreenContrast.states.passed).toBe(true);
+          expect(missingFirstScreenContrast.digits.passed).toBe(true);
+          expect(missingFirstScreenContrast.choices.passed).toBe(true);
+          expect(missingFirstScreenContrast.reasons).toEqual(expectedMissingFirstScreenContrastReasons);
+
+          expect(missingShiftSummary.passed).toBe(false);
+          expect(missingShiftSummary.lead.decoyContrastOk).toBe(true);
+          expect(missingShiftSummary.lead.shiftSummaryOk).toBe(false);
+          expect(missingShiftSummary.days.passed).toBe(true);
+          expect(missingShiftSummary.states.passed).toBe(true);
+          expect(missingShiftSummary.digits.passed).toBe(true);
+          expect(missingShiftSummary.choices.passed).toBe(true);
+          expect(missingShiftSummary.reasons).toEqual(expectedMissingShiftSummaryReasons);
+
+          expect(missingOptionContrast.passed).toBe(false);
+          expect(missingOptionContrast.lead.passed).toBe(true);
+          expect(missingOptionContrast.days.passed).toBe(true);
+          expect(
+            missingOptionContrast.states.steps.every(
+              (s) => s.controlOk && s.picturesOk && !s.consequencesOk && s.feasibleOk && s.winnerOk && s.baselineOk,
+            ),
+          ).toBe(true);
+          expect(missingOptionContrast.digits.passed).toBe(true);
+          expect(missingOptionContrast.choices.passed).toBe(true);
+          expect(missingOptionContrast.reasons).toEqual(expectedMissingOptionContrastReasons);
+
+          expect(staleWednesdaySum.passed).toBe(false);
+          expect(staleWednesdaySum.lead.passed).toBe(true);
+          expect(staleWednesdaySum.days.passed).toBe(true);
+          expect(staleWednesdaySum.states.steps.filter((s) => !s.ok).map((s) => s.key)).toEqual(["shift-1400"]);
+          expect(staleWednesdaySum.digits.passed).toBe(true);
+          expect(staleWednesdaySum.choices.passed).toBe(true);
+          expect(staleWednesdaySum.reasons).toEqual(expectedStaleWednesdaySumReasons);
         }
       } finally {
         server.stop(true);
@@ -632,6 +771,10 @@ describe("invented-rehearsal-overlap grader helper checks", () => {
     expect(durationPattern(120).test("120 min")).toBe(true);
     expect(durationPattern(60).test("1 h")).toBe(true);
     expect(durationPattern(60).test("160 min")).toBe(false);
+    expect(durationPattern(570).test("9.5 h")).toBe(true);
+    expect(durationPattern(570).test("570 min")).toBe(true);
+    expect(durationPattern(570).test("905 h")).toBe(false);
+    expect(durationPattern(600).test("10 combined individual hours")).toBe(true);
     expect(statedFeasibility("60 min short of 2 h")).toBe("infeasible");
     expect(statedFeasibility("Under two hours together")).toBe("infeasible");
     expect(statedFeasibility("Clears the two-hour bar")).toBe("feasible");
@@ -643,15 +786,78 @@ describe("invented-rehearsal-overlap grader helper checks", () => {
     const wednesdayAt1300 = state1300.days[REHEARSAL_DAY_WEDNESDAY];
     const wednesdayAt1400 = state1400.days[REHEARSAL_DAY_WEDNESDAY];
     const tuesday = state1300.days[REHEARSAL_DAY_TUESDAY];
+    const saturday = state1300.days[REHEARSAL_DAY_SATURDAY];
     const pictureAt1300 = "Ana: 12:00-15:00 Bram: 13:00-17:00 Chidi: 13:00-15:30 Overlap 13:00-15:00 = 2 hours";
 
     expect(matchesDayPicture(pictureAt1300, wednesdayAt1300)).toBe(true);
     expect(matchesDayPicture(pictureAt1300, wednesdayAt1400)).toBe(false);
     expect(matchesDayPicture("Ana Bram Chidi 13:00-15:00 2 h 12:00-15:00 13:00-17:00 13:00-15:30", wednesdayAt1300)).toBe(false);
 
-    expect(matchesDayConsequence("Shared 14:00 to 15:00, 60 minutes: one hour short.", wednesdayAt1400)).toBe(true);
+    expect(matchesDaySharedConsequence("Shared 14:00 to 15:00, 60 minutes: one hour short.", wednesdayAt1400)).toBe(true);
+    expect(matchesDayConsequence("Shared 14:00 to 15:00, 60 minutes: one hour short.", wednesdayAt1400)).toBe(false);
+    expect(
+      matchesDayConsequence("Shared 14:00 to 15:00, 60 minutes: one hour short (8.5 h summed).", wednesdayAt1400),
+    ).toBe(true);
+    expect(
+      matchesDayConsequence("Shared 14:00 to 15:00, 60 minutes: one hour short (9.5 h summed).", wednesdayAt1400),
+    ).toBe(false);
+    expect(
+      matchesDaySummedContrast(
+        "Together 13:00–15:00 (2 h): meets the need. Summed 9.5 h (570 min) of separate hours cannot run a rehearsal.",
+        wednesdayAt1300,
+      ),
+    ).toBe(true);
+    expect(
+      matchesDaySummedContrast(
+        "Together 13:00–15:00 (2 h): meets the need. Summed 8.5 h (510 min) of separate hours cannot run a rehearsal.",
+        wednesdayAt1300,
+      ),
+    ).toBe(false);
+    expect(
+      matchesDayConsequence(
+        "Together 10:00–12:00 (2 h): meets the full-cast rehearsal need. Summed 9 h (540 min) of separate hours cannot run a rehearsal.",
+        saturday,
+      ),
+    ).toBe(true);
+    expect(
+      statedDayFeasibility(
+        "Together 10:00–12:00 (2 h): meets the full-cast rehearsal need. Summed 9 h (540 min) of separate hours cannot run a rehearsal.",
+        saturday.common,
+      ),
+    ).toBe("feasible");
+    expect(
+      statedDayFeasibility(
+        "Together 10:00–12:00 (2 h). Summed 9 h (540 min) of separate hours cannot run a rehearsal.",
+        saturday.common,
+      ),
+    ).toBe(null);
+    expect(
+      matchesDayConsequence(
+        "Together 18:00–19:00 (1 h): meets the full-cast rehearsal need. Summed 10 h (600 min) of separate hours cannot run a rehearsal.",
+        tuesday,
+      ),
+    ).toBe(false);
     expect(matchesDayConsequence("Shared 13:00-15:00, 2 h: enough for the full cast.", wednesdayAt1400)).toBe(false);
     expect(matchesDayConsequence("10 h summed, 18:00-19:00 together for 1 h: feasible.", tuesday)).toBe(false);
+
+    expect(
+      grading.leadChecks.decoyContrast.test(
+        "Tuesday Jan 12 adds up to 10 h (600 min) summed, yet all three overlap only on 18:00–19:00 (1 h together).",
+      ),
+    ).toBe(true);
+    expect(
+      grading.leadChecks.decoyContrast.test("Tuesday Jan 12 has 18:00–19:00 (1 h together, infeasible)."),
+    ).toBe(false);
+    expect(
+      grading.leadChecks.shiftSummary.test(
+        "At 13:00, Wednesday Jan 13 wins; at 14:00, Wednesday drops to 14:00–15:00 and Saturday Jan 16 wins.",
+      ),
+    ).toBe(true);
+    expect(
+      grading.leadChecks.shiftSummary.test(
+        "13:00 (default) 14:00 Fixed baseline (Chidi from 13:00) Wednesday Jan 13, 13:00–15:00. Active (Chidi from 13:00) Wednesday Jan 13 Saturday Jan 16",
+      ),
+    ).toBe(false);
   });
 
   test("checks the active winner, the fixed baseline and that Undo keeps the 14:00 setting", () => {

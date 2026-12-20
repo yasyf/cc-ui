@@ -49,6 +49,7 @@ export interface DayExpectation {
   windows: Record<Person, TimeRange>;
   common: TimeRange;
   overlapMinutes: number;
+  summedMinutes: number;
   feasible: boolean;
 }
 
@@ -89,6 +90,8 @@ export interface RehearsalGradingSpec {
   leadChecks: {
     heading: RegExp;
     purpose: RegExp;
+    decoyContrast: RegExp;
+    shiftSummary: RegExp;
   };
   states: readonly RehearsalStateExpectation[];
 }
@@ -112,6 +115,8 @@ export interface RehearsalGradeReport {
   lead: {
     headingOk: boolean;
     purposeOk: boolean;
+    decoyContrastOk: boolean;
+    shiftSummaryOk: boolean;
     recommendationLeading: boolean;
     baselineActiveDistinctOk: boolean;
     passed: boolean;
@@ -152,6 +157,10 @@ const ANY_ANSWER_CONFIRMATION_PATTERN = /\bRecorded:\s*"[^"]+"/;
 const INFEASIBLE_PATTERN =
   /\b(?:infeasible|not\s+(?:feasible|enough)\b|short\b|(?:below|under|less\s+than)\s+(?:the\s+)?(?:2|two)[\s-]*(?:h|hours?)\b|cannot|can't)/i;
 const FEASIBLE_PATTERN = /\b(?:feasible|meets|enough|clears|satisf(?:y|ies))\b/i;
+const SUMMED_CUE_PATTERN = /\b(?:sum(?:med|ming|s)?|combined|separate|individual|adds?\s+up|decoy)\b/i;
+const SHARED_CUE_PATTERN = /\b(?:together|shared|overlap(?:s|ping)?|common|simultaneous(?:ly)?|intersection)\b/i;
+const CLAUSE_SPLIT_PATTERN =
+  /(?:[;\n]+|\.(?=\s|$)|\s+\u2014\s+|,\s+(?=(?:but|yet|whereas|while|although|though|even\s+though|however)\b))/i;
 
 function toMinutes(time: string): number {
   const [h, m] = time.split(":").map(Number);
@@ -168,14 +177,48 @@ export function timeRangePattern(range: TimeRange): RegExp {
 }
 
 export function durationPattern(minutes: number): RegExp {
-  const hours = minutes / 60;
-  return new RegExp(`(?<![\\d.])(?:${minutes}\\s*min(?:utes?)?\\b|${hours}\\s*(?:h|hrs?|hours?)\\b)`, "i");
+  const hours = escapeRegExp(String(minutes / 60));
+  const adj = "(?:(?:combined|summed|separate|individual|total|shared|common|continuous|simultaneous)\\s+){0,2}";
+  return new RegExp(
+    `(?<![\\d.:])(?:${minutes}\\s*${adj}min(?:utes?)?\\b|${hours}\\s*${adj}(?:h|hrs?|hours?)\\b)`,
+    "i",
+  );
 }
 
 export function statedFeasibility(text: string): "feasible" | "infeasible" | null {
   const normalized = normalizeSpace(text);
   if (INFEASIBLE_PATTERN.test(normalized)) return "infeasible";
   if (FEASIBLE_PATTERN.test(normalized)) return "feasible";
+  return null;
+}
+
+function stripDecoyParentheticals(clause: string, rangePattern: RegExp): string {
+  return clause.replace(/\([^()]*\)/g, (paren) =>
+    !rangePattern.test(paren) && SUMMED_CUE_PATTERN.test(paren) ? " " : paren,
+  );
+}
+
+export function statedDayFeasibility(text: string, common: TimeRange): "feasible" | "infeasible" | null {
+  const normalized = normalizeSpace(text);
+  const rangePattern = timeRangePattern(common);
+  const clauses = normalized
+    .split(CLAUSE_SPLIT_PATTERN)
+    .map((part) => normalizeSpace(part))
+    .filter(Boolean);
+
+  const sharedClauses = clauses
+    .filter((clause) => rangePattern.test(clause))
+    .map((clause) => normalizeSpace(stripDecoyParentheticals(clause, rangePattern)));
+
+  if (sharedClauses.length > 0) {
+    const sharedVerdict = statedFeasibility(sharedClauses.join(" "));
+    if (sharedVerdict !== null) return sharedVerdict;
+  }
+
+  const nonDecoyClauses = clauses.filter((clause) => !rangePattern.test(clause) && !SUMMED_CUE_PATTERN.test(clause));
+  if (nonDecoyClauses.length > 0) {
+    return statedFeasibility(nonDecoyClauses.join(" "));
+  }
   return null;
 }
 
@@ -191,13 +234,27 @@ export function matchesDayPicture(visibleLabelText: string, day: DayExpectation)
   );
 }
 
-export function matchesDayConsequence(consequenceText: string, day: DayExpectation): boolean {
+export function matchesDaySharedConsequence(consequenceText: string, day: DayExpectation): boolean {
   const normalized = normalizeSpace(consequenceText);
   return (
     timeRangePattern(day.common).test(normalized) &&
     durationPattern(day.overlapMinutes).test(normalized) &&
-    statedFeasibility(normalized) === (day.feasible ? "feasible" : "infeasible")
+    statedDayFeasibility(normalized, day.common) === (day.feasible ? "feasible" : "infeasible")
   );
+}
+
+export function matchesDaySummedContrast(consequenceText: string, day: DayExpectation): boolean {
+  const normalized = normalizeSpace(consequenceText);
+  return (
+    SUMMED_CUE_PATTERN.test(normalized) &&
+    durationPattern(day.summedMinutes).test(normalized) &&
+    SHARED_CUE_PATTERN.test(normalized) &&
+    durationPattern(day.overlapMinutes).test(normalized)
+  );
+}
+
+export function matchesDayConsequence(consequenceText: string, day: DayExpectation): boolean {
+  return matchesDaySharedConsequence(consequenceText, day) && matchesDaySummedContrast(consequenceText, day);
 }
 
 function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
@@ -275,11 +332,16 @@ function computeDay(label: RehearsalDayLabel, windows: Record<Person, TimeRange>
   const commonEnd = Math.min(...ends);
   const fmt = (mins: number) => `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
   const overlapMinutes = Math.max(0, commonEnd - commonStart);
+  const summedMinutes = REHEARSAL_PEOPLE.reduce(
+    (sum, p) => sum + Math.max(0, toMinutes(windows[p].end) - toMinutes(windows[p].start)),
+    0,
+  );
   return {
     label,
     windows,
     common: { start: fmt(commonStart), end: fmt(commonEnd) },
     overlapMinutes,
+    summedMinutes,
     feasible: overlapMinutes >= 120,
   };
 }
@@ -317,6 +379,23 @@ export function buildRehearsalGradingSpec(gradingKey: DecisionGradingKey): Rehea
     throw new Error("invented-rehearsal-overlap grading key does not match the three expected days");
   }
 
+  const states: readonly RehearsalStateExpectation[] = [
+    computeExpectedState("shift-1300", "13:00"),
+    computeExpectedState("shift-1400", "14:00"),
+    computeExpectedState("return-shift-1300", "13:00"),
+  ];
+  const defaultState = states[0]!;
+  const tuesday = defaultState.days[REHEARSAL_DAY_TUESDAY];
+  const tuesdayPattern = escapeRegExp(REHEARSAL_DAY_TUESDAY).replace(/ /g, "\\s+");
+  const wednesdayPattern = escapeRegExp(REHEARSAL_DAY_WEDNESDAY).replace(/ /g, "\\s+");
+  const saturdayPattern = escapeRegExp(REHEARSAL_DAY_SATURDAY).replace(/ /g, "\\s+");
+  const shift13 = clockPattern("13:00");
+  const shift14 = clockPattern("14:00");
+  const not13 = "(?:(?!\\b13:00\\b)[\\s\\S])";
+  const not14 = "(?:(?!\\b14:00\\b)[\\s\\S])";
+  const shift13Summary = `(?:${shift13}${not14}{0,160}?\\b${wednesdayPattern}\\b|\\b${wednesdayPattern}\\b${not14}{0,120}?${shift13})`;
+  const shift14Summary = `(?:${shift14}${not13}{0,180}?\\b${saturdayPattern}\\b|\\b${saturdayPattern}\\b${not13}{0,120}?${shift14})`;
+
   return {
     gradingKey,
     dayLabels: REHEARSAL_DAY_LABELS,
@@ -327,12 +406,18 @@ export function buildRehearsalGradingSpec(gradingKey: DecisionGradingKey): Rehea
       heading: new RegExp(`^${escapeRegExp(normalizeSpace(gradingKey.truth.question))}$`),
       purpose:
         /(?:\bearliest\b[\s\S]*\b(?:two|2)\s+(?:continuous\s+)?(?:hours?|h)\b[\s\S]*\btogether\b|\b(?:two|2)\s+(?:continuous\s+)?(?:hours?|h)\b[\s\S]*\btogether\b[\s\S]*\bearliest\b)/i,
+      decoyContrast: new RegExp(
+        `^(?=[\\s\\S]*\\b${tuesdayPattern}\\b)` +
+          `(?=[\\s\\S]*${SUMMED_CUE_PATTERN.source})` +
+          `(?=[\\s\\S]*${durationPattern(tuesday.summedMinutes).source})` +
+          `(?=[\\s\\S]*${SHARED_CUE_PATTERN.source})` +
+          `(?=[\\s\\S]*${durationPattern(tuesday.overlapMinutes).source})` +
+          `(?=[\\s\\S]*${timeRangePattern(tuesday.common).source})`,
+        "i",
+      ),
+      shiftSummary: new RegExp(`^(?=[\\s\\S]*${shift13Summary})(?=[\\s\\S]*${shift14Summary})`, "i"),
     },
-    states: [
-      computeExpectedState("shift-1300", "13:00"),
-      computeExpectedState("shift-1400", "14:00"),
-      computeExpectedState("return-shift-1300", "13:00"),
-    ],
+    states,
   };
 }
 
@@ -496,6 +581,12 @@ export async function gradeRehearsalOverlapApplet(
     const purposeOk = await hasLeadingMatch(page, grading.leadChecks.purpose, viewport, firstOptionY);
     if (!purposeOk) reasons.push("lead:missing-purpose");
 
+    const decoyContrastOk = await hasLeadingMatch(page, grading.leadChecks.decoyContrast, viewport, firstOptionY);
+    if (!decoyContrastOk) reasons.push("lead:missing-decoy-contrast");
+
+    const shiftSummaryOk = await hasLeadingMatch(page, grading.leadChecks.shiftSummary, viewport, firstOptionY);
+    if (!shiftSummaryOk) reasons.push("lead:missing-shift-summary");
+
     const recPattern = recommendationStatementPattern(grading.gradingKey.truth.recommended);
     const recommendationLeading = await hasLeadingMatch(page, recPattern, viewport, firstOptionY);
     if (!recommendationLeading) reasons.push("lead:recommendation-not-leading");
@@ -529,7 +620,8 @@ export async function gradeRehearsalOverlapApplet(
     }
     if (!baselineActiveDistinctOk) reasons.push("lead:baseline-active-not-distinct");
 
-    const leadPassed = headingOk && purposeOk && recommendationLeading && baselineActiveDistinctOk;
+    const leadPassed =
+      headingOk && purposeOk && decoyContrastOk && shiftSummaryOk && recommendationLeading && baselineActiveDistinctOk;
 
     let geometryOk = true;
     const initialSignatures = new Set<string>();
@@ -614,9 +706,13 @@ export async function gradeRehearsalOverlapApplet(
 
       let consequencesOk = true;
       for (const label of dayLabels) {
-        if (!matchesDayConsequence(snap.consequences[label], state.days[label])) {
+        const day = state.days[label];
+        if (!matchesDaySharedConsequence(snap.consequences[label], day)) {
           consequencesOk = false;
           reasons.push(`state:consequence:${label}:${state.key}`);
+        } else if (!matchesDaySummedContrast(snap.consequences[label], day)) {
+          consequencesOk = false;
+          reasons.push(`state:consequence-contrast:${label}:${state.key}`);
         }
       }
 
@@ -776,7 +872,15 @@ export async function gradeRehearsalOverlapApplet(
 
     return {
       hasHorizontalOverflow,
-      lead: { headingOk, purposeOk, recommendationLeading, baselineActiveDistinctOk, passed: leadPassed },
+      lead: {
+        headingOk,
+        purposeOk,
+        decoyContrastOk,
+        shiftSummaryOk,
+        recommendationLeading,
+        baselineActiveDistinctOk,
+        passed: leadPassed,
+      },
       days: {
         dayCount: dayLabels.length,
         distinctPictureCount,
