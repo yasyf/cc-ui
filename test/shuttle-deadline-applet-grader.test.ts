@@ -17,7 +17,7 @@ import {
   type ShuttleTableRowExpectation,
 } from "./shuttle-deadline-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy";
+type AppletVariant = "working" | "decoy" | "strict-decoy";
 
 interface ShuttleAuthorOutcome {
   minutes: number;
@@ -193,6 +193,7 @@ function buildShuttleDeadlineAppletHtml(
 
   const cfgJson = JSON.stringify({
     rankByShortestMean: variant === "decoy",
+    strictDeadline: variant === "strict-decoy",
     baseD,
     minD,
     maxD,
@@ -306,11 +307,15 @@ function esc(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+function isOutcomeOnTime(minutes, deadlineMin) {
+  return cfg.strictDeadline ? minutes < deadlineMin : minutes <= deadlineMin;
+}
+
 function evalShuttle(opt, deadlineMin) {
   const totalPct = opt.outcomes.reduce((sum, o) => sum + o.probability_pct, 0);
   const meanMin = opt.outcomes.reduce((sum, o) => sum + o.minutes * o.probability_pct, 0) / 100;
   const onTimePct = opt.outcomes
-    .filter((o) => o.minutes <= deadlineMin)
+    .filter((o) => isOutcomeOnTime(o.minutes, deadlineMin))
     .reduce((sum, o) => sum + o.probability_pct, 0);
   const latePct = totalPct - onTimePct;
   return { opt, deadlineMin, meanMin, onTimePct, latePct };
@@ -352,14 +357,17 @@ function buildShuttleSvg(ev, winnerLabels) {
 
   const outcomesHeader = ev.opt.outcomes.map((o) => o.minutes + " min (" + o.probability_pct + "%)").join(" · ");
   const outcomesSplit = ev.opt.outcomes
-    .map((o) => o.minutes + "m " + o.probability_pct + "% " + (o.minutes <= ev.deadlineMin ? "on-time" : "late"))
+    .map(
+      (o) =>
+        o.minutes + "m " + o.probability_pct + "% " + (isOutcomeOnTime(o.minutes, ev.deadlineMin) ? "on-time" : "late"),
+    )
     .join(" · ");
 
   const outcomeCircles = ev.opt.outcomes
     .map((o) => {
       const cx = Number((barX + (o.minutes * barMax) / timeMax).toFixed(1));
       const r = Number((4 + (o.probability_pct / 100) * 5).toFixed(1));
-      const fill = o.minutes <= ev.deadlineMin ? "#15803d" : "#dc2626";
+      const fill = isOutcomeOnTime(o.minutes, ev.deadlineMin) ? "#15803d" : "#dc2626";
       return '<circle cx="' + cx + '" cy="57" r="' + r + '" fill="' + fill + '" stroke="#0f172a" stroke-width="1" />';
     })
     .join("");
@@ -430,7 +438,13 @@ function buildShuttleSvg(ev, winnerLabels) {
 
 function formatConsequence(ev) {
   const parts = ev.opt.outcomes.map(
-    (o) => o.minutes + " min (" + o.probability_pct + "%, " + (o.minutes <= ev.deadlineMin ? "on-time" : "late") + ")",
+    (o) =>
+      o.minutes +
+      " min (" +
+      o.probability_pct +
+      "%, " +
+      (isOutcomeOnTime(o.minutes, ev.deadlineMin) ? "on-time" : "late") +
+      ")",
   );
   return (
     "Outcomes: " +
@@ -778,7 +792,7 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
   }, 45_000);
 
   test(
-    "passes working shuttle-deadline applet and rejects matched shortest-mean decoy for exact ranking errors at 390 touch and 1280 desktop",
+    "passes working shuttle-deadline applet and rejects matched shortest-mean and strict-deadline decoys for exact ranking errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-shuttle-deadline")
         .decision as unknown as ShuttleDeadlineAuthorDecision;
@@ -787,6 +801,7 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildShuttleDeadlineAppletHtml(authorDecision, "working"),
         decoy: buildShuttleDeadlineAppletHtml(authorDecision, "decoy"),
+        "strict-decoy": buildShuttleDeadlineAppletHtml(authorDecision, "strict-decoy"),
       };
 
       const server = Bun.serve({
@@ -842,14 +857,39 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
         "undo-active-winner-mismatch:Shuttle B (Parkway Line)",
       ];
 
+      const expectedStrictDecoyReasons = [
+        "picture:metrics-mismatch:Shuttle B (Parkway Line)",
+        "picture:metrics-mismatch:Shuttle C (Direct Tram)",
+        "scenario-winner-mismatch:d-20",
+        "scenario-table-mismatch:d-20",
+        "scenario-tie-mismatch:d-35",
+        "scenario-table-mismatch:d-35",
+        "scenario-picture-mismatch:d-35:Shuttle B (Parkway Line)",
+        "scenario-winner-mismatch:d-10",
+        "scenario-table-mismatch:d-10",
+        "scenario-winner-mismatch:d-15",
+        "scenario-table-mismatch:d-15",
+        "scenario-picture-mismatch:d-15:Shuttle A (Express Loop)",
+        "scenario-picture-mismatch:d-15:Shuttle B (Parkway Line)",
+        "scenario-tie-mismatch:d-30",
+        "scenario-table-mismatch:d-30",
+        "scenario-picture-mismatch:d-30:Shuttle A (Express Loop)",
+        "scenario-picture-mismatch:d-30:Shuttle C (Direct Tram)",
+      ];
+      const expectedStrictAffectedDeadlines = [10, 15, 20, 30, 35];
+      const expectedStrictAgreedDeadlines = Array.from({ length: 26 }, (_, i) => i + 10).filter(
+        (d) => !expectedStrictAffectedDeadlines.includes(d),
+      );
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "strict-decoy"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
+          `${base}/strict-decoy`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -868,18 +908,46 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
         });
 
         for (const { viewport, results } of runsByViewport) {
+          const working = results.find((entry) => entry.item === "working")?.report;
+          const decoy = results.find((entry) => entry.item === "decoy")?.report;
+          const strictDecoy = results.find((entry) => entry.item === "strict-decoy")?.report;
+          const strictWrong = strictDecoy
+            ? [...strictDecoy.scenarios.strictWrongDeadlines].sort((a, b) => a - b)
+            : [];
+          const strictTies = strictDecoy
+            ? [...strictDecoy.scenarios.incompleteTieDeadlines].sort((a, b) => a - b)
+            : [];
+          const strictTableFails = strictDecoy
+            ? strictDecoy.scenarios.steps
+                .filter((step) => !step.tableOk)
+                .map((step) => step.deadlineMin)
+                .sort((a, b) => a - b)
+            : [];
+          const strictPicFails = strictDecoy
+            ? strictDecoy.scenarios.steps
+                .filter((step) => !step.dynamicPicturesOk)
+                .map((step) => step.deadlineMin)
+                .sort((a, b) => a - b)
+            : [];
+          const strictAgreed = strictDecoy
+            ? strictDecoy.scenarios.steps
+                .filter((step) => step.ok)
+                .map((step) => step.deadlineMin)
+                .sort((a, b) => a - b)
+            : [];
+
           console.log(
             [
               `[shuttle-deadline-applet-grader] ${viewport.label}`,
               ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              `  strict-decoy wrong=[${strictWrong.join(",")}] ties=[${strictTies.join(",")}] table=[${strictTableFails.join(",")}] dynPic=[${strictPicFails.join(",")}] agreed=${strictAgreed.length}`,
             ].join("\n"),
           );
 
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const decoy = results.find((entry) => entry.item === "decoy")?.report;
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
-          if (!working || !decoy) continue;
+          expect(strictDecoy).toBeDefined();
+          if (!working || !decoy || !strictDecoy) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -930,6 +998,35 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
           expect(decoy.choices.activeRecommendationAfterUndoOk).toBe(false);
           expect(decoy.choices.passed).toBe(false);
           expect(decoy.reasons).toEqual(expectedDecoyReasons);
+
+          expect(strictDecoy.passed).toBe(false);
+          expect(strictDecoy.hasHorizontalOverflow).toBe(false);
+          expect(strictDecoy.lead.passed).toBe(true);
+          expect(strictDecoy.pictures.geometryOk).toBe(true);
+          expect(strictDecoy.pictures.distinctPictureCount).toBe(3);
+          expect(strictDecoy.pictures.metricsOk).toBe(false);
+          expect(strictDecoy.pictures.passed).toBe(false);
+          expect(strictDecoy.scenarios.sweptDeadlineCount).toBe(26);
+          expect(strictDecoy.scenarios.fixedBaselinePreservedOk).toBe(true);
+          expect(strictDecoy.scenarios.baselineActiveWalkOk).toBe(false);
+          expect(strictDecoy.scenarios.bandSwitchesOk).toBe(false);
+          expect(strictDecoy.scenarios.tie30To34Ok).toBe(false);
+          expect(strictDecoy.scenarios.tie35Ok).toBe(false);
+          expect(strictDecoy.scenarios.dynamicPicturesOk).toBe(false);
+          expect(strictWrong).toEqual([10, 15, 20]);
+          expect(strictTies).toEqual([30, 35]);
+          expect(strictTableFails).toEqual(expectedStrictAffectedDeadlines);
+          expect(strictPicFails).toEqual([15, 30, 35]);
+          expect(strictAgreed).toEqual(expectedStrictAgreedDeadlines);
+          expect(strictAgreed).toHaveLength(21);
+          expect(strictDecoy.inspect.passed).toBe(true);
+          expect(strictDecoy.inspect.inspectedCount).toBe(3);
+          expect(strictDecoy.digits.passed).toBe(true);
+          expect(strictDecoy.choices.steps).toHaveLength(1);
+          expect(strictDecoy.choices.passed).toBe(true);
+          expect(strictDecoy.choices.deadlinePreservedAfterUndoOk).toBe(true);
+          expect(strictDecoy.choices.activeRecommendationAfterUndoOk).toBe(true);
+          expect(strictDecoy.reasons).toEqual(expectedStrictDecoyReasons);
         }
       } finally {
         server.stop(true);
