@@ -4,7 +4,7 @@ import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
-import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
+import { guardRequiredScreenRuns, runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import {
   gradeQuietApplet,
   type ExpectedCheckInWake,
@@ -1692,6 +1692,7 @@ async function runIsolatedFaultGroup(
   grading: QuietGradingSpec,
   groupTitle: string,
   cases: readonly IsolatedFaultCase[],
+  proveScreenOmissions: boolean,
 ): Promise<void> {
   const htmlByVariant = new Map<string, string>();
   for (const item of cases) {
@@ -1734,7 +1735,11 @@ async function runIsolatedFaultGroup(
       grade: (page) => gradeQuietApplet(page, grading),
     });
 
-    for (const { viewport: vp, results } of runsByViewport) {
+    for (const { viewport: vp, results } of guardRequiredScreenRuns(
+      runsByViewport,
+      "quiet-applet-grader",
+      proveScreenOmissions,
+    )) {
       const lines = [
         `[quiet-applet-grader] isolated (${groupTitle}) ${vp.label}`,
         ...results.map(({ item, report }) => formatVariantSummary(item.variant, report)),
@@ -1953,7 +1958,7 @@ describe("invented-quiet-hours whole-applet grader calibration", () => {
     120_000,
   );
 
-  for (const group of ISOLATED_FAULT_GROUPS) {
+  for (const [groupIndex, group] of ISOLATED_FAULT_GROUPS.entries()) {
     test(
       `isolates single-fault rejections for ${group.title} at 390 touch and 1280 desktop`,
       async () => {
@@ -1963,7 +1968,7 @@ describe("invented-quiet-hours whole-applet grader calibration", () => {
           variant,
           expectedReason: ISOLATED_EXPECTED_REASONS[variant],
         }));
-        await runIsolatedFaultGroup(browser, authorDecision, grading, group.title, cases);
+        await runIsolatedFaultGroup(browser, authorDecision, grading, group.title, cases, groupIndex === 0);
       },
       180_000,
     );
