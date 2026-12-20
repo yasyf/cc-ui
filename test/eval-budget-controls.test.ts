@@ -362,7 +362,7 @@ describe("eval-budget browser break-even control calibration", () => {
 
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "same black-box probe passes the working usage control and rejects a visually identical frozen lookalike",

@@ -1236,7 +1236,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "passes working reference and rejects initially matched stale and strict-wait decoys for exact reasons at 390 touch and 1280 desktop",
