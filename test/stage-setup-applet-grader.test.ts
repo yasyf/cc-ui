@@ -17,7 +17,7 @@ import {
   type StageWaitingTrack,
 } from "./stage-setup-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy";
+type AppletVariant = "working" | "decoy" | "tie-decoy";
 
 interface StageAuthorTrack {
   id: "scenery" | "lights";
@@ -183,6 +183,7 @@ function buildStageSetupAppletHtml(decision: StageAuthorDecision, variant: Apple
 
   const cfgJson = JSON.stringify({
     sumParallelWork: variant === "decoy",
+    breakTiesToFirst: variant === "tie-decoy",
     sceneryBase,
     baseLights,
     minL,
@@ -321,7 +322,8 @@ function evalPlan(opt, lightsBase) {
 
 function rankPlans(evaluated) {
   const minFinish = Math.min(...evaluated.map((e) => e.finishMin));
-  const winners = evaluated.filter((e) => e.finishMin === minFinish);
+  const best = evaluated.filter((e) => e.finishMin === minFinish);
+  const winners = cfg.breakTiesToFirst ? best.slice(0, 1) : best;
   return { minFinish, winners };
 }
 
@@ -786,7 +788,7 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
   }, 45_000);
 
   test(
-    "passes working parallel schedule and rejects matched summed-work decoy for exact scheduling reasons at 390 touch and 1280 desktop",
+    "passes working parallel schedule and rejects matched summed-work and tie-breaking decoys for exact reasons at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-stage-setup").decision as unknown as StageAuthorDecision;
       const grading = buildStageSetupGradingSpec(loadDecisionGrading("invented-stage-setup"));
@@ -794,6 +796,7 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildStageSetupAppletHtml(authorDecision, "working"),
         decoy: buildStageSetupAppletHtml(authorDecision, "decoy"),
+        "tie-decoy": buildStageSetupAppletHtml(authorDecision, "tie-decoy"),
       };
 
       const server = Bun.serve({
@@ -843,6 +846,15 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
         "scenario-timeline-mismatch:l-24:Split help (-3 min each)",
       ];
 
+      const expectedTieDecoyReasons = [
+        "scenario-tie-mismatch:l-17",
+        "scenario-timeline-mismatch:l-17:Accelerate scenery (-8 min)",
+        "scenario-timeline-mismatch:l-17:Split help (-3 min each)",
+        "scenario-tie-mismatch:l-23",
+        "scenario-timeline-mismatch:l-23:Accelerate lights (-8 min)",
+        "scenario-timeline-mismatch:l-23:Split help (-3 min each)",
+      ];
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
@@ -854,6 +866,7 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
           label: string;
           working: StageSetupGradeReport;
           decoy: StageSetupGradeReport;
+          tieDecoy: StageSetupGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -863,7 +876,10 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
           const decoy = await withReadyPage(browser, `${base}/decoy`, vp, (page) =>
             gradeStageSetupApplet(page, grading),
           );
-          resultsByViewport.push({ label: vp.label, working, decoy });
+          const tieDecoy = await withReadyPage(browser, `${base}/tie-decoy`, vp, (page) =>
+            gradeStageSetupApplet(page, grading),
+          );
+          resultsByViewport.push({ label: vp.label, working, decoy, tieDecoy });
         }
 
         for (const res of resultsByViewport) {
@@ -872,6 +888,7 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
               `[stage-setup-applet-grader] ${res.label}`,
               formatVariantSummary("working", res.working),
               formatVariantSummary("decoy", res.decoy),
+              formatVariantSummary("tie-decoy", res.tieDecoy),
             ].join("\n"),
           );
         }
@@ -899,6 +916,19 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
           expect(res.decoy.digits.passed).toBe(true);
           expect(res.decoy.choices.passed).toBe(true);
           expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
+
+          expect(res.tieDecoy.passed).toBe(false);
+          expect(res.tieDecoy.scenarios.tieAt17Ok).toBe(false);
+          expect(res.tieDecoy.scenarios.noWaitSplitAt20Ok).toBe(true);
+          expect(res.tieDecoy.scenarios.tieAt23Ok).toBe(false);
+          expect(res.tieDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key)).toEqual([
+            "l-16",
+            "l-18",
+            "l-20",
+            "l-22",
+            "l-24",
+          ]);
+          expect(res.tieDecoy.reasons).toEqual(expectedTieDecoyReasons);
         }
       } finally {
         server.stop(true);
