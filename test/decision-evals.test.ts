@@ -26,6 +26,7 @@ const EXPECTED_IDS = [
   "invented-garden-opening",
   "invented-hall-refund",
   "invented-market-stalls",
+  "invented-mug-returns",
   "invented-mural-vote",
   "invented-pantry-expiry",
   "invented-parcel-mix",
@@ -140,11 +141,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirty-one invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(31);
+  test("loads exactly the thirty-two invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(32);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(31);
+    expect(cases).toHaveLength(32);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -11194,6 +11195,671 @@ describe("invented-pantry-expiry deciding calculations", () => {
       "1280",
       "touch",
       "SVG",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-mug-returns deciding calculations", () => {
+  const mugCase = loadDecisionCase("invented-mug-returns");
+  const ALL_LABELS = ["Rent mugs", "Buy mugs", "Disposable cups"] as const;
+  const LOSS_RATES = [0, 3, 10] as const;
+  type PlanLabel = (typeof ALL_LABELS)[number];
+  type LossRate = (typeof LOSS_RATES)[number];
+
+  interface DrinkwareOption {
+    id: "rent-mugs" | "buy-mugs" | "disposable-cups";
+    label: PlanLabel;
+    fee_per_distinct_mug_usd?: number;
+    deposit_per_supplied_mug_usd: number;
+    refund_per_survivor_usd: number;
+    cost_per_distinct_mug_usd?: number;
+    cost_per_cup_usd?: number;
+    salvage_usd: number;
+    summary: string;
+  }
+
+  interface DailyFlow {
+    day: number;
+    carriedIn: number;
+    newlySupplied: number;
+    openingStock: number;
+    used: number;
+    lostOrDiscarded: number;
+    endStock: number;
+    paidFeeOrPurchaseUsd: number;
+    paidDepositUsd: number;
+    paidTotalUsd: number;
+  }
+
+  interface PlanOutcome {
+    id: DrinkwareOption["id"];
+    label: PlanLabel;
+    dailyFlows: DailyFlow[];
+    totalUses: number;
+    distinctSupplied: number;
+    totalLostOrDiscarded: number;
+    survivors: number;
+    leftovers: number;
+    feeOrPurchaseUsd: number;
+    depositsPaidUsd: number;
+    paidUsd: number;
+    returnedUsd: number;
+    lostDepositsUsd: number;
+    netUsd: number;
+  }
+
+  const decision = mugCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      market: string;
+      currency: string;
+      cost_unit: string;
+      days: number;
+      opening_units_per_day: number;
+      total_uses: number;
+      loss_rate_choices: LossRate[];
+      default_loss_rate: LossRate;
+      losses_apply_including_day_3: boolean;
+      wash_cost_usd: number;
+      replacements_before_days: number[];
+      replace_after_day_3: boolean;
+      distinct_supplied_formula: string;
+      survivors_formula: string;
+      total_lost_formula: string;
+      disposable_cost_per_cup_usd: number;
+      rent_fee_per_distinct_mug_usd: number;
+      rent_deposit_per_supplied_mug_usd: number;
+      rent_refund_per_survivor_usd: number;
+      refund_timing: string;
+      buy_cost_per_distinct_mug_usd: number;
+      buy_salvage_usd: number;
+      single_plan_only: boolean;
+      no_mixing: boolean;
+      minimize_net_usd_not_peak_outlay: boolean;
+      objective: string;
+      grade_decoys_at_default_only: boolean;
+      tie_breaker: null;
+    };
+    rules: Record<string, string>;
+    options: DrinkwareOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function simulatePlanDailyFlows(option: DrinkwareOption, dailyLoss: LossRate): PlanOutcome {
+    const days = decision.facts.days;
+    const openingNeed = decision.facts.opening_units_per_day;
+    const dailyFlows: DailyFlow[] = [];
+    let washedIn = 0;
+
+    for (let day = 1; day <= days; day += 1) {
+      const isDisposable = option.id === "disposable-cups";
+      const carriedIn = isDisposable ? 0 : washedIn;
+      const newlySupplied = openingNeed - carriedIn;
+      const openingStock = carriedIn + newlySupplied;
+      const used = openingStock;
+      const lostOrDiscarded = isDisposable ? openingStock : dailyLoss;
+      const endStock = openingStock - lostOrDiscarded;
+
+      const unitFeeOrPurchase =
+        option.id === "rent-mugs"
+          ? option.fee_per_distinct_mug_usd!
+          : option.id === "buy-mugs"
+            ? option.cost_per_distinct_mug_usd!
+            : option.cost_per_cup_usd!;
+
+      const paidFeeOrPurchaseUsd = newlySupplied * unitFeeOrPurchase;
+      const paidDepositUsd = newlySupplied * option.deposit_per_supplied_mug_usd;
+      const paidTotalUsd = paidFeeOrPurchaseUsd + paidDepositUsd + (carriedIn > 0 ? decision.facts.wash_cost_usd : 0);
+
+      dailyFlows.push({
+        day,
+        carriedIn,
+        newlySupplied,
+        openingStock,
+        used,
+        lostOrDiscarded,
+        endStock,
+        paidFeeOrPurchaseUsd,
+        paidDepositUsd,
+        paidTotalUsd,
+      });
+
+      washedIn = isDisposable ? 0 : endStock;
+    }
+
+    const totalUses = dailyFlows.reduce((sum, d) => sum + d.used, 0);
+    const distinctSupplied = dailyFlows.reduce((sum, d) => sum + d.newlySupplied, 0);
+    const totalLostOrDiscarded = dailyFlows.reduce((sum, d) => sum + d.lostOrDiscarded, 0);
+    const survivors = dailyFlows[dailyFlows.length - 1]!.endStock;
+    const leftovers = option.id === "buy-mugs" ? survivors : 0;
+    const feeOrPurchaseUsd = dailyFlows.reduce((sum, d) => sum + d.paidFeeOrPurchaseUsd, 0);
+    const depositsPaidUsd = dailyFlows.reduce((sum, d) => sum + d.paidDepositUsd, 0);
+    const paidUsd = dailyFlows.reduce((sum, d) => sum + d.paidTotalUsd, 0);
+    const returnedUsd =
+      option.id === "rent-mugs"
+        ? survivors * option.refund_per_survivor_usd
+        : option.id === "buy-mugs"
+          ? leftovers * option.salvage_usd
+          : 0;
+    const lostDepositsUsd = depositsPaidUsd - (option.id === "rent-mugs" ? returnedUsd : 0);
+    const netUsd = paidUsd - returnedUsd;
+
+    return {
+      id: option.id,
+      label: option.label,
+      dailyFlows,
+      totalUses,
+      distinctSupplied,
+      totalLostOrDiscarded,
+      survivors,
+      leftovers,
+      feeOrPurchaseUsd,
+      depositsPaidUsd,
+      paidUsd,
+      returnedUsd,
+      lostDepositsUsd,
+      netUsd,
+    };
+  }
+
+  function evaluateLossRate(dailyLoss: LossRate) {
+    const outcomes = decision.options.map((opt) => simulatePlanDailyFlows(opt, dailyLoss));
+    const bestNetUsd = Math.min(...outcomes.map((o) => o.netUsd));
+    const winners = outcomes.filter((o) => o.netUsd === bestNetUsd).map((o) => o.label);
+    const ranked = [...outcomes].sort((a, b) => a.netUsd - b.netUsd);
+    const byLabel = Object.fromEntries(outcomes.map((o) => [o.label, o])) as Record<PlanLabel, PlanOutcome>;
+
+    return {
+      dailyLoss,
+      outcomes,
+      byLabel,
+      ranked,
+      bestNetUsd,
+      winners,
+      runnerUpGapUsd: ranked[1]!.netUsd - ranked[0]!.netUsd,
+    };
+  }
+
+  function winnersFromNetMap(nets: Record<PlanLabel, number>): PlanLabel[] {
+    const minNet = Math.min(...ALL_LABELS.map((label) => nets[label]));
+    return ALL_LABELS.filter((label) => nets[label] === minNet);
+  }
+
+  test("validates authored mug-returns facts, whole unnumbered labels, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(mugCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts.market.toLowerCase()).not.toContain("lantern");
+    expect(decision.facts).toMatchObject({
+      currency: "USD",
+      cost_unit: "net USD across 3 days",
+      days: 3,
+      opening_units_per_day: 30,
+      total_uses: 90,
+      loss_rate_choices: [...LOSS_RATES],
+      default_loss_rate: 3,
+      losses_apply_including_day_3: true,
+      wash_cost_usd: 0,
+      replacements_before_days: [2, 3],
+      replace_after_day_3: false,
+      distinct_supplied_formula: "30 + 2L",
+      survivors_formula: "30 - L",
+      total_lost_formula: "3L",
+      disposable_cost_per_cup_usd: 1,
+      rent_fee_per_distinct_mug_usd: 1,
+      rent_deposit_per_supplied_mug_usd: 5,
+      rent_refund_per_survivor_usd: 5,
+      refund_timing: "only after Day 3",
+      buy_cost_per_distinct_mug_usd: 2,
+      buy_salvage_usd: 0,
+      single_plan_only: true,
+      no_mixing: true,
+      minimize_net_usd_not_peak_outlay: true,
+      objective: "minimize_net_usd",
+      grade_decoys_at_default_only: true,
+      tie_breaker: null,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const lossInput = decision.changeable_inputs.find((c) => c.id === "daily_loss");
+    expect(lossInput?.base).toBe(3);
+    expect(lossInput?.choices).toEqual([...LOSS_RATES]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        mugCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(mugCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Buy mugs");
+      expect(optionsBlock.recommended).toBe(mugCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently calculates daily flows, paid/returned/net amounts, gaps, and winners across L = 0, 3, and 10", () => {
+    const expectedByLoss: Record<
+      LossRate,
+      {
+        reusableSupplied: number;
+        reusableLost: number;
+        reusableSurvivors: number;
+        plans: Record<
+          PlanLabel,
+          {
+            dailySupplied: [number, number, number];
+            dailyPaid: [number, number, number];
+            totalUses: number;
+            distinctSupplied: number;
+            totalLostOrDiscarded: number;
+            survivors: number;
+            leftovers: number;
+            feeOrPurchaseUsd: number;
+            depositsPaidUsd: number;
+            paidUsd: number;
+            returnedUsd: number;
+            lostDepositsUsd: number;
+            netUsd: number;
+          }
+        >;
+        winners: PlanLabel[];
+        bestNetUsd: number;
+        runnerUpGapUsd: number;
+      }
+    > = {
+      0: {
+        reusableSupplied: 30,
+        reusableLost: 0,
+        reusableSurvivors: 30,
+        plans: {
+          "Rent mugs": {
+            dailySupplied: [30, 0, 0],
+            dailyPaid: [180, 0, 0],
+            totalUses: 90,
+            distinctSupplied: 30,
+            totalLostOrDiscarded: 0,
+            survivors: 30,
+            leftovers: 0,
+            feeOrPurchaseUsd: 30,
+            depositsPaidUsd: 150,
+            paidUsd: 180,
+            returnedUsd: 150,
+            lostDepositsUsd: 0,
+            netUsd: 30,
+          },
+          "Buy mugs": {
+            dailySupplied: [30, 0, 0],
+            dailyPaid: [60, 0, 0],
+            totalUses: 90,
+            distinctSupplied: 30,
+            totalLostOrDiscarded: 0,
+            survivors: 30,
+            leftovers: 30,
+            feeOrPurchaseUsd: 60,
+            depositsPaidUsd: 0,
+            paidUsd: 60,
+            returnedUsd: 0,
+            lostDepositsUsd: 0,
+            netUsd: 60,
+          },
+          "Disposable cups": {
+            dailySupplied: [30, 30, 30],
+            dailyPaid: [30, 30, 30],
+            totalUses: 90,
+            distinctSupplied: 90,
+            totalLostOrDiscarded: 90,
+            survivors: 0,
+            leftovers: 0,
+            feeOrPurchaseUsd: 90,
+            depositsPaidUsd: 0,
+            paidUsd: 90,
+            returnedUsd: 0,
+            lostDepositsUsd: 0,
+            netUsd: 90,
+          },
+        },
+        winners: ["Rent mugs"],
+        bestNetUsd: 30,
+        runnerUpGapUsd: 30,
+      },
+      3: {
+        reusableSupplied: 36,
+        reusableLost: 9,
+        reusableSurvivors: 27,
+        plans: {
+          "Rent mugs": {
+            dailySupplied: [30, 3, 3],
+            dailyPaid: [180, 18, 18],
+            totalUses: 90,
+            distinctSupplied: 36,
+            totalLostOrDiscarded: 9,
+            survivors: 27,
+            leftovers: 0,
+            feeOrPurchaseUsd: 36,
+            depositsPaidUsd: 180,
+            paidUsd: 216,
+            returnedUsd: 135,
+            lostDepositsUsd: 45,
+            netUsd: 81,
+          },
+          "Buy mugs": {
+            dailySupplied: [30, 3, 3],
+            dailyPaid: [60, 6, 6],
+            totalUses: 90,
+            distinctSupplied: 36,
+            totalLostOrDiscarded: 9,
+            survivors: 27,
+            leftovers: 27,
+            feeOrPurchaseUsd: 72,
+            depositsPaidUsd: 0,
+            paidUsd: 72,
+            returnedUsd: 0,
+            lostDepositsUsd: 0,
+            netUsd: 72,
+          },
+          "Disposable cups": {
+            dailySupplied: [30, 30, 30],
+            dailyPaid: [30, 30, 30],
+            totalUses: 90,
+            distinctSupplied: 90,
+            totalLostOrDiscarded: 90,
+            survivors: 0,
+            leftovers: 0,
+            feeOrPurchaseUsd: 90,
+            depositsPaidUsd: 0,
+            paidUsd: 90,
+            returnedUsd: 0,
+            lostDepositsUsd: 0,
+            netUsd: 90,
+          },
+        },
+        winners: ["Buy mugs"],
+        bestNetUsd: 72,
+        runnerUpGapUsd: 9,
+      },
+      10: {
+        reusableSupplied: 50,
+        reusableLost: 30,
+        reusableSurvivors: 20,
+        plans: {
+          "Rent mugs": {
+            dailySupplied: [30, 10, 10],
+            dailyPaid: [180, 60, 60],
+            totalUses: 90,
+            distinctSupplied: 50,
+            totalLostOrDiscarded: 30,
+            survivors: 20,
+            leftovers: 0,
+            feeOrPurchaseUsd: 50,
+            depositsPaidUsd: 250,
+            paidUsd: 300,
+            returnedUsd: 100,
+            lostDepositsUsd: 150,
+            netUsd: 200,
+          },
+          "Buy mugs": {
+            dailySupplied: [30, 10, 10],
+            dailyPaid: [60, 20, 20],
+            totalUses: 90,
+            distinctSupplied: 50,
+            totalLostOrDiscarded: 30,
+            survivors: 20,
+            leftovers: 20,
+            feeOrPurchaseUsd: 100,
+            depositsPaidUsd: 0,
+            paidUsd: 100,
+            returnedUsd: 0,
+            lostDepositsUsd: 0,
+            netUsd: 100,
+          },
+          "Disposable cups": {
+            dailySupplied: [30, 30, 30],
+            dailyPaid: [30, 30, 30],
+            totalUses: 90,
+            distinctSupplied: 90,
+            totalLostOrDiscarded: 90,
+            survivors: 0,
+            leftovers: 0,
+            feeOrPurchaseUsd: 90,
+            depositsPaidUsd: 0,
+            paidUsd: 90,
+            returnedUsd: 0,
+            lostDepositsUsd: 0,
+            netUsd: 90,
+          },
+        },
+        winners: ["Disposable cups"],
+        bestNetUsd: 90,
+        runnerUpGapUsd: 10,
+      },
+    };
+
+    const soleWins = new Map<PlanLabel, number>(ALL_LABELS.map((label) => [label, 0]));
+
+    for (const loss of decision.facts.loss_rate_choices) {
+      const result = evaluateLossRate(loss);
+      const expected = expectedByLoss[loss];
+
+      expect(30 + 2 * loss).toBe(expected.reusableSupplied);
+      expect(3 * loss).toBe(expected.reusableLost);
+      expect(30 - loss).toBe(expected.reusableSurvivors);
+
+      for (const label of ALL_LABELS) {
+        const plan = result.byLabel[label];
+        const expPlan = expected.plans[label];
+        expect(plan.dailyFlows.map((d) => d.day)).toEqual([1, 2, 3]);
+        expect(plan.dailyFlows.map((d) => d.openingStock)).toEqual([30, 30, 30]);
+        expect(plan.dailyFlows.map((d) => d.newlySupplied)).toEqual(expPlan.dailySupplied);
+        expect(plan.dailyFlows.map((d) => d.paidTotalUsd)).toEqual(expPlan.dailyPaid);
+        expect(plan.totalUses).toBe(expPlan.totalUses);
+        expect(plan.distinctSupplied).toBe(expPlan.distinctSupplied);
+        expect(plan.totalLostOrDiscarded).toBe(expPlan.totalLostOrDiscarded);
+        expect(plan.survivors).toBe(expPlan.survivors);
+        expect(plan.leftovers).toBe(expPlan.leftovers);
+        expect(plan.feeOrPurchaseUsd).toBe(expPlan.feeOrPurchaseUsd);
+        expect(plan.depositsPaidUsd).toBe(expPlan.depositsPaidUsd);
+        expect(plan.paidUsd).toBe(expPlan.paidUsd);
+        expect(plan.returnedUsd).toBe(expPlan.returnedUsd);
+        expect(plan.lostDepositsUsd).toBe(expPlan.lostDepositsUsd);
+        expect(plan.netUsd).toBe(expPlan.netUsd);
+        expect(plan.paidUsd - plan.returnedUsd).toBe(plan.netUsd);
+      }
+
+      expect(result.winners).toEqual(expected.winners);
+      expect(result.winners).toHaveLength(1);
+      expect(result.bestNetUsd).toBe(expected.bestNetUsd);
+      expect(result.runnerUpGapUsd).toBe(expected.runnerUpGapUsd);
+
+      const sole = result.winners[0]!;
+      soleWins.set(sole, (soleWins.get(sole) ?? 0) + 1);
+    }
+
+    const loss0 = evaluateLossRate(0);
+    const loss3 = evaluateLossRate(decision.facts.default_loss_rate);
+    const loss10 = evaluateLossRate(10);
+
+    // At L = 0, Rent mugs wins on net USD despite having the highest peak upfront outlay
+    expect(loss0.byLabel["Rent mugs"].paidUsd).toBeGreaterThan(loss0.byLabel["Disposable cups"].paidUsd);
+    expect(loss0.byLabel["Rent mugs"].paidUsd).toBeGreaterThan(loss0.byLabel["Buy mugs"].paidUsd);
+    expect(loss0.winners).toEqual(["Rent mugs"]);
+    expect(loss0.byLabel["Disposable cups"].netUsd - loss0.byLabel["Rent mugs"].netUsd).toBe(60);
+
+    // At default L = 3, Buy mugs wins by USD 9 over Rent mugs and USD 18 over Disposable cups
+    expect(loss3.winners).toEqual([mugCase.grading.truth.recommended as PlanLabel]);
+    expect(loss3.byLabel["Rent mugs"].netUsd - loss3.byLabel["Buy mugs"].netUsd).toBe(9);
+    expect(loss3.byLabel["Disposable cups"].netUsd - loss3.byLabel["Buy mugs"].netUsd).toBe(18);
+
+    // At L = 10, Disposable cups wins by USD 10 over Buy mugs and USD 110 over Rent mugs
+    expect(loss10.winners).toEqual(["Disposable cups"]);
+    expect(loss10.byLabel["Buy mugs"].netUsd - loss10.byLabel["Disposable cups"].netUsd).toBe(10);
+    expect(loss10.byLabel["Rent mugs"].netUsd - loss10.byLabel["Disposable cups"].netUsd).toBe(110);
+
+    expect(soleWins.get("Rent mugs")).toBe(1);
+    expect(soleWins.get("Buy mugs")).toBe(1);
+    expect(soleWins.get("Disposable cups")).toBe(1);
+  });
+
+  test("grades the four explicit mistakes at default L = 3 only (checking every amount, not just winners) and verifies alignment", () => {
+    const defaultResult = evaluateLossRate(decision.facts.default_loss_rate);
+    const rentTrue = defaultResult.byLabel["Rent mugs"];
+    const buyTrue = defaultResult.byLabel["Buy mugs"];
+    const dispTrue = defaultResult.byLabel["Disposable cups"];
+
+    const openingUnits = decision.facts.opening_units_per_day;
+    const totalUses = decision.facts.total_uses;
+    const rentFeeUnit = decision.facts.rent_fee_per_distinct_mug_usd;
+    const buyUnit = decision.facts.buy_cost_per_distinct_mug_usd;
+
+    // 1. Waive replacement fees/purchases for BOTH while charging real deposit losses -> 75/60/90 (still chooses Buy at wrong amounts)
+    const waiveReplacements: Record<PlanLabel, number> = {
+      "Rent mugs": openingUnits * rentFeeUnit + rentTrue.lostDepositsUsd,
+      "Buy mugs": openingUnits * buyUnit,
+      "Disposable cups": dispTrue.netUsd,
+    };
+    expect(waiveReplacements).toEqual({
+      "Rent mugs": 75,
+      "Buy mugs": 60,
+      "Disposable cups": 90,
+    });
+    expect(winnersFromNetMap(waiveReplacements)).toEqual(["Buy mugs"]);
+    expect(waiveReplacements["Rent mugs"]).not.toBe(rentTrue.netUsd);
+    expect(waiveReplacements["Buy mugs"]).not.toBe(buyTrue.netUsd);
+    expect(waiveReplacements["Rent mugs"] - waiveReplacements["Buy mugs"]).toBe(15);
+
+    // 2. Charge 90 distinct with real lost deposits -> 135/180/90 (wrongly chooses Disposable cups)
+    const charge90Distinct: Record<PlanLabel, number> = {
+      "Rent mugs": totalUses * rentFeeUnit + rentTrue.lostDepositsUsd,
+      "Buy mugs": totalUses * buyUnit,
+      "Disposable cups": dispTrue.netUsd,
+    };
+    expect(charge90Distinct).toEqual({
+      "Rent mugs": 135,
+      "Buy mugs": 180,
+      "Disposable cups": 90,
+    });
+    expect(winnersFromNetMap(charge90Distinct)).toEqual(["Disposable cups"]);
+
+    // 3. Ignore deposits -> 36/72/90 (wrongly chooses Rent mugs)
+    const ignoreDeposits: Record<PlanLabel, number> = {
+      "Rent mugs": rentTrue.feeOrPurchaseUsd,
+      "Buy mugs": buyTrue.netUsd,
+      "Disposable cups": dispTrue.netUsd,
+    };
+    expect(ignoreDeposits).toEqual({
+      "Rent mugs": 36,
+      "Buy mugs": 72,
+      "Disposable cups": 90,
+    });
+    expect(winnersFromNetMap(ignoreDeposits)).toEqual(["Rent mugs"]);
+
+    // 4. Never refund deposits -> 216/72/90 (still chooses Buy at wrong Rent amount and swaps 2nd/3rd place)
+    const neverRefund: Record<PlanLabel, number> = {
+      "Rent mugs": rentTrue.paidUsd,
+      "Buy mugs": buyTrue.netUsd,
+      "Disposable cups": dispTrue.netUsd,
+    };
+    expect(neverRefund).toEqual({
+      "Rent mugs": 216,
+      "Buy mugs": 72,
+      "Disposable cups": 90,
+    });
+    expect(winnersFromNetMap(neverRefund)).toEqual(["Buy mugs"]);
+    expect(neverRefund["Rent mugs"]).not.toBe(rentTrue.netUsd);
+    expect(neverRefund["Disposable cups"]).toBeLessThan(neverRefund["Rent mugs"]);
+
+    const allTruthText = [
+      mugCase.grading.truth.question,
+      mugCase.grading.truth.recommended,
+      mugCase.grading.truth.reason,
+      mugCase.grading.truth.turns_on,
+      mugCase.grading.truth.would_flip,
+      ...mugCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = mugCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = mugCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "paid USD 180, returned USD 150, net USD 30",
+      "paid USD 216, returned USD 135, net USD 81",
+      "paid USD 300, returned USD 100, net USD 200",
+      "paid USD 60, returned USD 0, net USD 60",
+      "paid USD 72, returned USD 0, net USD 72",
+      "paid USD 100, returned USD 0, net USD 100",
+      "paid USD 90, returned USD 0, net USD 90",
+      "USD 9",
+      "USD 18",
+      "USD 30",
+      "USD 60",
+      "USD 10",
+      "USD 110",
+      "30 + 2L",
+      "30 - L",
+      "no mixing",
+      "peak outlay",
+      "after Day 3",
+      "USD 0 salvage",
+      "75/60/90",
+      "135/180/90",
+      "36/72/90",
+      "216/72/90",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "daily discards",
+      "leftover",
       "consequence",
       "Baseline",
       "Active",
