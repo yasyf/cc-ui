@@ -185,6 +185,9 @@
         "The real launch opt-in share.",
         "Whether minutes per user fall or rise once summaries reach non-beta users."
       ]
+    },
+    "exploration": {
+      "per_option": "Give each option its own distinct picture showing its own consequences across the low, mid, and high January scenarios and through March—where a ceiling stops summaries and leaves minutes unserved, where a pace switch moves to Studio, where Studio locks in its minimum term, or where an alert without a ceiling leaves a runaway uncapped."
     }
   }
 }

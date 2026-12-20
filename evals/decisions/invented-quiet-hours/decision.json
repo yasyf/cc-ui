@@ -224,6 +224,9 @@
         "not_covered_by_your_rules": "4 night alerts came from vendor status pages (a06, a14, a19, a27), which never say who is hurt or when something breaks; none needed you last week",
         "replay_script": "derived: each option's rule applied to night_alerts; failed orders = 40 an hour x (minutes from 01:12 to fix), rounded"
       }
+    },
+    "exploration": {
+      "per_option": "Give each option its own distinct picture across the week's quiet-hours nights showing its own replay consequences—which night alerts wake you, which wakes are for nothing, which alerts wait for the morning summary or check-ins, and the resulting checkout failed orders, export promise, and sign-in outcomes."
     }
   }
 }
