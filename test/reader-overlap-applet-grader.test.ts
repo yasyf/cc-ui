@@ -4,7 +4,9 @@ import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
+  baselineLineMatches,
   gradeReaderOverlapApplet,
   type OverlapInputAxis,
   type OverlapOptionStatus,
@@ -857,20 +859,20 @@ function buildReaderOverlapGradingSpec(gradingKey: DecisionGradingKey): ReaderOv
     pickTargetLabel: "Package C (Podcast & Bookmarks)",
     leadChecks: {
       heading:
-        /which\s+equal-cost\s+festival\s+outreach\s+package\s+reaches\s+the\s+most\s+distinct\s+readers[\s\S]*X\s*=\s*35[\s\S]*Y\s*=\s*10/i,
+        /which\s+equal-cost\s+festival\s+outreach\s+package\s+reaches\s+the\s+most\s+distinct\s+readers[\s\S]*X\s*=\s*35(?!\d|[.,]\d)[\s\S]*Y\s*=\s*10(?!\d|[.,]\d)/i,
       purpose:
         /reach\s+the\s+most\s+distinct\s+readers[\s\S]*one\s+outreach\s+package[\s\S]*count\s+anyone\s+who\s+sees\s+both\s+channels\s+once,\s*not\s+twice[\s\S]*festival\s+publicity\s+lead/i,
       stakes: [
-        /raw\s+totals\s+mislead[\s\S]*Package\s+A\s*\(Newsletter\s*&\s*Posters\)[\s\S]*110[\s\S]*100[\s\S]*85[\s\S]*1,?170\s+of\s+2,?346[\s\S]*1,?176[\s\S]*1,?130[\s\S]*46/i,
-        /X\s*=\s*35,\s*Y\s*=\s*10[\s\S]*Package\s+A\s*\(Newsletter\s*&\s*Posters\)[\s\S]*last[\s\S]*75\s+distinct\s+readers/i,
-        /Package\s+B\s*\(Radio\s*&\s*Flyers\)[\s\S]*90\s+distinct\s+readers[\s\S]*Package\s+C\s*\(Podcast\s*&\s*Bookmarks\)[\s\S]*80[\s\S]*Package\s+A\s*\(Newsletter\s*&\s*Posters\)[\s\S]*75/i,
+        /raw\s+totals\s+mislead[\s\S]*Package\s+A\s*\(Newsletter\s*&\s*Posters\)[\s\S]*(?<![\d.,])110(?!\d|[.,]\d)[\s\S]*(?<![\d.,])100(?!\d|[.,]\d)[\s\S]*(?<![\d.,])85(?!\d|[.,]\d)[\s\S]*(?<![\d.,])1,?170\s+of\s+2,?346(?!\d|[.,]\d)[\s\S]*(?<![\d.,])1,?176(?!\d|[.,]\d)[\s\S]*(?<![\d.,])1,?130(?!\d|[.,]\d)[\s\S]*(?<![\d.,])46(?!\d|[.,]\d)/i,
+        /X\s*=\s*35,\s*Y\s*=\s*10(?!\d|[.,]\d)[\s\S]*Package\s+A\s*\(Newsletter\s*&\s*Posters\)[\s\S]*last[\s\S]*(?<![\d.,])75\s+distinct\s+readers/i,
+        /Package\s+B\s*\(Radio\s*&\s*Flyers\)[\s\S]*(?<![\d.,])90\s+distinct\s+readers[\s\S]*Package\s+C\s*\(Podcast\s*&\s*Bookmarks\)[\s\S]*(?<![\d.,])80(?!\d|[.,]\d)[\s\S]*Package\s+A\s*\(Newsletter\s*&\s*Posters\)[\s\S]*(?<![\d.,])75(?!\d|[.,]\d)/i,
       ],
       baselineDistinction:
-        /baseline\s+recommendation[\s\S]*X\s*=\s*35,\s*Y\s*=\s*10[\s\S]*90\s+distinct\s+readers[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
+        /baseline\s+recommendation[\s\S]*X\s*=\s*35,\s*Y\s*=\s*10(?!\d|[.,]\d)[\s\S]*(?<![\d.,])90\s+distinct\s+readers[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
       flipCaveat: [
-        /two-way\s+ties[\s\S]*X\s*=\s*Y\s*\+\s*10[\s\S]*X\s*=\s*30[\s\S]*Y\s*=\s*20/i,
-        /Package\s+C\s+wins\s+X\s*>=\s*31\s+and\s+Y\s*>=\s*21/i,
-        /three-way\s+tie[\s\S]*X\s*=\s*30,\s*Y\s*=\s*20[\s\S]*80/i,
+        /two-way\s+ties[\s\S]*X\s*=\s*Y\s*\+\s*10(?!\d|[.,]\d)[\s\S]*X\s*=\s*30(?!\d|[.,]\d)[\s\S]*Y\s*=\s*20(?!\d|[.,]\d)/i,
+        /Package\s+C\s+wins\s+X\s*>=\s*31\s+and\s+Y\s*>=\s*21(?!\d|[.,]\d)/i,
+        /three-way\s+tie[\s\S]*X\s*=\s*30,\s*Y\s*=\s*20(?!\d|[.,]\d)[\s\S]*(?<![\d.,])80(?!\d|[.,]\d)/i,
       ],
     },
     optionPictures: buildPictureExpectations(baselineOverlapA, baselineOverlapB, false),
@@ -1022,4 +1024,62 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("reader-overlap", () => {
+  const grading = buildReaderOverlapGradingSpec(loadDecisionGrading("invented-reader-overlap"));
+  const headingText =
+    "Which equal-cost festival outreach package reaches the most distinct readers when shared overlap is X = 35 for Package A and Y = 10 for Package B?";
+  const stakes0Text =
+    "Why raw totals mislead: Adding channels without subtracting shared readers always picks Package A (Newsletter & Posters) (110 vs 100 and 85), matching distinct reach on only 1,170 of 2,346 (X, Y) pairs (failing 1,176: 1,130 strictly wrong plus 46 ties).";
+  const stakes1Text =
+    "At X = 35, Y = 10, Package A (Newsletter & Posters) drops to last at 75 distinct readers.";
+  const baselineLead =
+    "Baseline recommendation (at X = 35, Y = 10): Package B (Radio & Flyers) is recommended at 90 distinct readers (50 / 10 / 30) ahead of Package C (Podcast & Bookmarks) at 80 and Package A (Newsletter & Posters) at 75, kept visibly separate from the active recommendation as X and Y change.";
+  const flip0Text = "two-way ties A & B (X = Y + 10, Y <= 19), A & C (X = 30, Y >= 21), B & C (Y = 20, X >= 31)";
+  const flip1Text = "Package C wins X >= 31 and Y >= 21.";
+  const flip2Text = "three-way tie at X = 30, Y = 20 (all 80).";
+  const baselineLineText =
+    "Baseline recommendation (X = 35, Y = 10): Package B (Radio & Flyers) — 90 distinct readers (50 first-only, 10 shared, 30 second-only).";
+  const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+  const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
+  const s2 = patternAt(grading.leadChecks.stakes, 2, "stakes");
+  const f0 = patternAt(grading.leadChecks.flipCaveat, 0, "flipCaveat");
+  const f1 = patternAt(grading.leadChecks.flipCaveat, 1, "flipCaveat");
+  const f2 = patternAt(grading.leadChecks.flipCaveat, 2, "flipCaveat");
+  const checkBaselineLine = (text: string) =>
+    baselineLineMatches(
+      text,
+      grading.baselineOverlapA,
+      grading.baselineOverlapB,
+      grading.gradingKey.truth.recommended,
+      grading.baselineUniqueReaders,
+    );
+  return [
+    { label: "heading", token: "X = 35", nearMiss: "X = 350", check: grading.leadChecks.heading, validText: headingText },
+    { label: "heading", token: "Y = 10", nearMiss: "Y = 100", check: grading.leadChecks.heading, validText: headingText },
+    { label: "stakes[0]", token: "110", nearMiss: "1110", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "100", nearMiss: "1100", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "85", nearMiss: "185", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "1,170 of 2,346", nearMiss: "11,170 of 2,346", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "1,170 of 2,346", nearMiss: "1,170 of 2,3460", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "1,176", nearMiss: "11,176", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "1,130", nearMiss: "11,130", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "46", nearMiss: "146", check: s0, validText: stakes0Text, mutateFrom: "plus 46 ties", mutateTo: "plus 146 ties" },
+    { label: "stakes[1]", token: "Y = 10", nearMiss: "Y = 100", check: s1, validText: stakes1Text },
+    { label: "stakes[1]", token: "75 distinct readers", nearMiss: "175 distinct readers", check: s1, validText: stakes1Text },
+    { label: "stakes[2]", token: "90 distinct readers", nearMiss: "190 distinct readers", check: s2, validText: baselineLead },
+    { label: "stakes[2]", token: "80", nearMiss: "180", check: s2, validText: baselineLead, mutateFrom: "at 80", mutateTo: "at 180" },
+    { label: "stakes[2]", token: "75", nearMiss: "175", check: s2, validText: baselineLead, mutateFrom: "at 75,", mutateTo: "at 175," },
+    { label: "baselineDistinction", token: "Y = 10", nearMiss: "Y = 100", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "baselineDistinction", token: "90 distinct readers", nearMiss: "190 distinct readers", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "flipCaveat[0]", token: "+ 10", nearMiss: "+ 100", check: f0, validText: flip0Text },
+    { label: "flipCaveat[0]", token: "X = 30", nearMiss: "X = 300", check: f0, validText: flip0Text },
+    { label: "flipCaveat[0]", token: "Y = 20", nearMiss: "Y = 200", check: f0, validText: flip0Text },
+    { label: "flipCaveat[1]", token: "Y >= 21", nearMiss: "Y >= 210", check: f1, validText: flip1Text },
+    { label: "flipCaveat[2]", token: "Y = 20", nearMiss: "Y = 200", check: f2, validText: flip2Text },
+    { label: "flipCaveat[2]", token: "80", nearMiss: "180", check: f2, validText: flip2Text },
+    { label: "baselineLineMatches", token: "90 distinct readers", nearMiss: "1.90 distinct readers", check: checkBaselineLine, validText: baselineLineText },
+    { label: "baselineLineMatches", token: "90 distinct readers", nearMiss: "v90 distinct readers", check: checkBaselineLine, validText: baselineLineText },
+  ];
 });

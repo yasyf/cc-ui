@@ -211,6 +211,15 @@ async function readRegionLines(region: Locator): Promise<string[]> {
     .filter(Boolean);
 }
 
+export function buildBaselineLinePattern(
+  grading: Pick<PrintCutoverGradingSpec, "baselineRecommendedUsd" | "gradingKey">,
+): RegExp {
+  return new RegExp(
+    `Baseline\\s+recommendation[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*\\$${grading.baselineRecommendedUsd}\\b(?![.,]\\d)`,
+    "i",
+  );
+}
+
 export async function gradePrintCutoverApplet(
   page: Page,
   grading: PrintCutoverGradingSpec,
@@ -386,10 +395,7 @@ export async function gradePrintCutoverApplet(
       dynamicTimelinesOk = false;
     } else {
       const beforeScenarios = await readEventLog(page);
-      const baselineLinePattern = new RegExp(
-        `Baseline\\s+recommendation[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*\\$${grading.baselineRecommendedUsd}\\b`,
-        "i",
-      );
+      const baselineLinePattern = buildBaselineLinePattern(grading);
 
       for (const step of grading.scenarioSteps) {
         if (step.viaPreset) {

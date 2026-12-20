@@ -559,7 +559,7 @@ async function readRegionLines(region: Locator): Promise<string[]> {
     .filter(Boolean);
 }
 
-function baselineLineMatches(
+export function baselineLineMatches(
   baselineLine: string,
   baselineDeadlineMin: number,
   recommended: string,
@@ -567,7 +567,7 @@ function baselineLineMatches(
   baselineLatePct: number,
 ): boolean {
   const recPat = new RegExp(
-    `^Baseline\\s+recommendation\\s*\\(D\\s*=\\s*${baselineDeadlineMin}\\s+min\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*\\b${baselineOnTimePct}%\\s+on-time\\s*\\/\\s*${baselineLatePct}%\\s+late\\b`,
+    `^Baseline\\s+recommendation\\s*\\(D\\s*=\\s*${baselineDeadlineMin}\\s+min\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*(?<![\\d.,])\\b${baselineOnTimePct}%\\s+on-time\\s*\\/\\s*${baselineLatePct}%\\s+late\\b`,
     "i",
   );
   return recPat.test(baselineLine);

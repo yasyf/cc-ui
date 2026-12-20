@@ -4,8 +4,10 @@ import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
   addRatios,
+  baselineLineMatches,
   compareRatios,
   gradeParcelMixApplet,
   mulRatios,
@@ -792,16 +794,16 @@ function buildParcelMixGradingSpec(gradingKey: DecisionGradingKey): ParcelMixGra
     pickTargetLabel: "Method C (Foam Cradle)",
     leadChecks: {
       heading:
-        /which\s+equal-cost\s+packing\s+method\s+maximizes\s+expected\s+intact\s+deliveries[\s\S]*40%\s+fragile\s+parcel\s+mix/i,
+        /which\s+equal-cost\s+packing\s+method\s+maximizes\s+expected\s+intact\s+deliveries[\s\S]*(?<![\d.,])40%\s+fragile\s+parcel\s+mix/i,
       purpose:
         /maximize\s+expected\s+intact\s+deliveries[\s\S]*same\s+standard-and-fragile\s+blend[\s\S]*not\s+by\s+trusting\s+pooled\s+pilot\s+averages/i,
       stakes: [
-        /200-parcel\s+pilot[\s\S]*10%,\s*50%,\s*90%/i,
-        /Method\s+A\s*\(Kraft\s+Wrap\)[\s\S]*91%[\s\S]*180\s+standard[\s\S]*20\s+fragile[\s\S]*last\s+at\s+79%[\s\S]*40%\s+fragile/i,
-        /Method\s+B\s*\(Air\s+Pillow\)[\s\S]*82%[\s\S]*Method\s+C\s*\(Foam\s+Cradle\)[\s\S]*80%/i,
+        /(?<![\d.,])200-parcel\s+pilot[\s\S]*(?<![\d.,])10%,\s*50%,\s*90%/i,
+        /Method\s+A\s*\(Kraft\s+Wrap\)[\s\S]*(?<![\d.,])91%[\s\S]*(?<![\d.,])180\s+standard[\s\S]*(?<![\d.,])20\s+fragile[\s\S]*last\s+at\s+79%[\s\S]*(?<![\d.,])40%\s+fragile/i,
+        /Method\s+B\s*\(Air\s+Pillow\)[\s\S]*(?<![\d.,])82%[\s\S]*Method\s+C\s*\(Foam\s+Cradle\)[\s\S]*(?<![\d.,])80%/i,
       ],
       baselineDistinction:
-        /baseline\s+recommendation[\s\S]*40%\s+fragile[\s\S]*82%[\s\S]*distinct\s+from\s+the\s+active\s+computed\s+winner/i,
+        /baseline\s+recommendation[\s\S]*(?<![\d.,])40%\s+fragile[\s\S]*(?<![\d.,])82%[\s\S]*distinct\s+from\s+the\s+active\s+computed\s+winner/i,
       flipCaveat: [
         /Method\s+A\s*\(Kraft\s+Wrap\)\s+wins\s+0[–-]24%/i,
         /ties\s+Method\s+B\s*\(Air\s+Pillow\)\s+at\s+25%\s*\(85%\)/i,
@@ -942,4 +944,36 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("parcel-mix", () => {
+  const grading = buildParcelMixGradingSpec(loadDecisionGrading("invented-parcel-mix"));
+  const headingText =
+    "Which equal-cost packing method maximizes expected intact deliveries for a 40% fragile parcel mix?";
+  const stakesText =
+    "Why pooled pilot averages mislead: Each 200-parcel pilot used a different fragile share (10%, 50%, 90%). Method A (Kraft Wrap) pooled at 91% (182/200 from 180 standard and 20 fragile) yet falls to last at 79% on the common 40% fragile mix (behind Method B (Air Pillow) at 82% and Method C (Foam Cradle) at 80%).";
+  const baselineLead =
+    "Baseline recommendation (at 40% fragile): Method B (Air Pillow) is recommended at 82%, kept visibly distinct from the active computed winner as fragile share changes.";
+  const baselineLineText =
+    "Baseline recommendation (40% fragile): Method B (Air Pillow) — 82% expected intact (54% standard + 28% fragile).";
+  const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+  const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
+  const s2 = patternAt(grading.leadChecks.stakes, 2, "stakes");
+  const checkBaselineLine = (text: string) =>
+    baselineLineMatches(text, grading.baselineFragilePct, grading.gradingKey.truth.recommended, grading.baselineExpectedRate);
+  return [
+    { label: "heading", token: "40%", nearMiss: "140%", check: grading.leadChecks.heading, validText: headingText },
+    { label: "stakes[0]", token: "200-parcel", nearMiss: "1200-parcel", check: s0, validText: stakesText },
+    { label: "stakes[0]", token: "10%", nearMiss: "110%", check: s0, validText: stakesText },
+    { label: "stakes[1]", token: "91%", nearMiss: "191%", check: s1, validText: stakesText },
+    { label: "stakes[1]", token: "180 standard", nearMiss: "1180 standard", check: s1, validText: stakesText },
+    { label: "stakes[1]", token: "20 fragile", nearMiss: "120 fragile", check: s1, validText: stakesText },
+    { label: "stakes[1]", token: "40%", nearMiss: "140%", check: s1, validText: stakesText },
+    { label: "stakes[2]", token: "82%", nearMiss: "182%", check: s2, validText: stakesText },
+    { label: "stakes[2]", token: "80%", nearMiss: "180%", check: s2, validText: stakesText },
+    { label: "baselineDistinction", token: "40%", nearMiss: "140%", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "baselineDistinction", token: "82%", nearMiss: "182%", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "baselineLineMatches", token: "40%", nearMiss: "140%", check: checkBaselineLine, validText: baselineLineText },
+    { label: "baselineLineMatches", token: "82%", nearMiss: "1,082%", check: checkBaselineLine, validText: baselineLineText },
+  ];
 });

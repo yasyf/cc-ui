@@ -4,7 +4,9 @@ import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
+  baselineLineMatches,
   compareRatios,
   gradeBakeryBoxesApplet,
   reduceRatio,
@@ -806,17 +808,17 @@ function buildBakeryBoxesGradingSpec(gradingKey: DecisionGradingKey): BakeryBoxe
       purpose:
         /spend\s+the\s+least\s+actual\s+money[\s\S]*every\s+person\s+one\s+roll[\s\S]*whole\s+boxes[\s\S]*lowest\s+per-roll\s+sticker\s+price[\s\S]*office\s+coordinator/i,
       stakes: [
-        /prorating\s+fractional\s+boxes[\s\S]*Large\s+box\s*\(Millstone\s+Bakery\)[\s\S]*\$1\.3125\/roll[\s\S]*\$22\.3125[\s\S]*6\s+of\s+32[\s\S]*26\s+of\s+32/i,
-        /16\s+to\s+17[\s\S]*second\s+16-roll\s+box[\s\S]*\$21[\s\S]*\$42[\s\S]*15\s+extra/i,
-        /Small\s+box\s*\(Clover\s+Bakery\)[\s\S]*\$27[\s\S]*Medium\s+box\s*\(Hearth\s+Bakery\)[\s\S]*\$28[\s\S]*Large\s+box\s*\(Millstone\s+Bakery\)[\s\S]*\$42/i,
+        /prorating\s+fractional\s+boxes[\s\S]*Large\s+box\s*\(Millstone\s+Bakery\)[\s\S]*\$1\.3125\/roll[\s\S]*\$22\.3125(?!\d|[.,]\d)[\s\S]*(?<![\d.,])6\s+of\s+32(?!\d|[.,]\d)[\s\S]*(?<![\d.,])26\s+of\s+32(?!\d|[.,]\d)/i,
+        /(?<![\d.,])16\s+to\s+17(?!\d|[.,]\d)[\s\S]*second\s+16-roll\s+box[\s\S]*\$21(?!\d|[.,]\d)[\s\S]*\$42(?!\d|[.,]\d)[\s\S]*(?<![\d.,])15\s+extra/i,
+        /Small\s+box\s*\(Clover\s+Bakery\)[\s\S]*\$27(?!\d|[.,]\d)[\s\S]*Medium\s+box\s*\(Hearth\s+Bakery\)[\s\S]*\$28(?!\d|[.,]\d)[\s\S]*Large\s+box\s*\(Millstone\s+Bakery\)[\s\S]*\$42(?!\d|[.,]\d)/i,
       ],
       baselineDistinction:
-        /baseline\s+recommendation[\s\S]*N\s*=\s*17[\s\S]*\$27[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
+        /baseline\s+recommendation[\s\S]*N\s*=\s*17(?!\d|[.,]\d)[\s\S]*\$27(?!\d|[.,]\d)[\s\S]*separate\s+from\s+the\s+active\s+recommendation/i,
       flipCaveat: [
-        /Small\s+box\s*\(Clover\s+Bakery\)\s+wins\s+1[–-]6,\s*11[–-]12,\s*17[–-]18,\s*21[–-]24/i,
-        /Medium\s+box\s*\(Hearth\s+Bakery\)\s+wins\s+7[–-]10,\s*19[–-]20/i,
-        /Large\s+box\s*\(Millstone\s+Bakery\)\s+wins\s+13[–-]16,\s*31[–-]32/i,
-        /Medium\s+box\s*\(Hearth\s+Bakery\)\s+and\s+Large\s+box\s*\(Millstone\s+Bakery\)\s+tie\s+at\s+\$42\s+across\s+25[–-]30/i,
+        /Small\s+box\s*\(Clover\s+Bakery\)\s+wins\s+1[–-]6,\s*11[–-]12,\s*17[–-]18,\s*21[–-]24(?!\d|[.,]\d)/i,
+        /Medium\s+box\s*\(Hearth\s+Bakery\)\s+wins\s+7[–-]10,\s*19[–-]20(?!\d|[.,]\d)/i,
+        /Large\s+box\s*\(Millstone\s+Bakery\)\s+wins\s+13[–-]16,\s*31[–-]32(?!\d|[.,]\d)/i,
+        /Medium\s+box\s*\(Hearth\s+Bakery\)\s+and\s+Large\s+box\s*\(Millstone\s+Bakery\)\s+tie\s+at\s+\$42\s+across\s+25[–-]30(?!\d|[.,]\d)/i,
       ],
     },
     optionPictures: buildPictureExpectations(17),
@@ -954,4 +956,50 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("bakery-boxes", () => {
+  const grading = buildBakeryBoxesGradingSpec(loadDecisionGrading("invented-bakery-boxes"));
+  const stakes0Text =
+    "Why unit price misleads: Prorating fractional boxes always picks Large box (Millstone Bakery) ($1.3125/roll, $22.3125 prorated at N = 17), matching whole boxes on only 6 of 32 headcounts (failing 26 of 32).";
+  const stakes1Text =
+    "Crossing N = 16 to 17 forces a second 16-roll box, jumping Large box (Millstone Bakery) from $21 (0 extra) to $42 (15 extra) and last place.";
+  const baselineLead =
+    "Baseline recommendation (at N = 17): Small box (Clover Bakery) is recommended at $27 (3 boxes, 1 extra) ahead of Medium box (Hearth Bakery) at $28 and Large box (Millstone Bakery) at $42, kept visibly separate from the active recommendation as N changes.";
+  const flipText =
+    "Winner ranges (N = 1–32): Small box (Clover Bakery) wins 1–6, 11–12, 17–18, 21–24; Medium box (Hearth Bakery) wins 7–10, 19–20; Large box (Millstone Bakery) wins 13–16, 31–32; Medium box (Hearth Bakery) and Large box (Millstone Bakery) tie at $42 across 25–30.";
+  const baselineLineText =
+    "Baseline recommendation (N = 17): Small box (Clover Bakery) — $27 (3 boxes, 17 served, 1 extra).";
+  const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+  const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
+  const s2 = patternAt(grading.leadChecks.stakes, 2, "stakes");
+  const f0 = patternAt(grading.leadChecks.flipCaveat, 0, "flipCaveat");
+  const f1 = patternAt(grading.leadChecks.flipCaveat, 1, "flipCaveat");
+  const f2 = patternAt(grading.leadChecks.flipCaveat, 2, "flipCaveat");
+  const f3 = patternAt(grading.leadChecks.flipCaveat, 3, "flipCaveat");
+  const checkBaselineLine = (text: string) =>
+    baselineLineMatches(text, grading.baselinePeopleCount, grading.gradingKey.truth.recommended, grading.baselineCostUsd);
+  return [
+    { label: "stakes[0]", token: "$22.3125", nearMiss: "$22.31250", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "6 of 32", nearMiss: "16 of 32", check: s0, validText: stakes0Text, mutateFrom: "only 6 of 32", mutateTo: "only 16 of 32" },
+    { label: "stakes[0]", token: "6 of 32", nearMiss: "6 of 320", check: s0, validText: stakes0Text, mutateFrom: "only 6 of 32", mutateTo: "only 6 of 320" },
+    { label: "stakes[0]", token: "26 of 32", nearMiss: "126 of 32", check: s0, validText: stakes0Text },
+    { label: "stakes[0]", token: "26 of 32", nearMiss: "26 of 320", check: s0, validText: stakes0Text },
+    { label: "stakes[1]", token: "16 to 17", nearMiss: "116 to 17", check: s1, validText: stakes1Text },
+    { label: "stakes[1]", token: "16 to 17", nearMiss: "16 to 170", check: s1, validText: stakes1Text },
+    { label: "stakes[1]", token: "$21", nearMiss: "$210", check: s1, validText: stakes1Text },
+    { label: "stakes[1]", token: "$42", nearMiss: "$420", check: s1, validText: stakes1Text },
+    { label: "stakes[1]", token: "15 extra", nearMiss: "115 extra", check: s1, validText: stakes1Text },
+    { label: "stakes[2]", token: "$27", nearMiss: "$270", check: s2, validText: baselineLead },
+    { label: "stakes[2]", token: "$28", nearMiss: "$280", check: s2, validText: baselineLead },
+    { label: "stakes[2]", token: "$42", nearMiss: "$420", check: s2, validText: baselineLead },
+    { label: "baselineDistinction", token: "N = 17", nearMiss: "N = 170", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "baselineDistinction", token: "$27", nearMiss: "$270", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "flipCaveat[0]", token: "21–24", nearMiss: "21–240", check: f0, validText: flipText },
+    { label: "flipCaveat[1]", token: "19–20", nearMiss: "19–200", check: f1, validText: flipText },
+    { label: "flipCaveat[2]", token: "31–32", nearMiss: "31–320", check: f2, validText: flipText },
+    { label: "flipCaveat[3]", token: "25–30", nearMiss: "25–300", check: f3, validText: flipText },
+    { label: "baselineLineMatches", token: "$27", nearMiss: "$27.50", check: checkBaselineLine, validText: baselineLineText },
+    { label: "baselineLineMatches", token: "$27", nearMiss: "$27k", check: checkBaselineLine, validText: baselineLineText },
+  ];
 });

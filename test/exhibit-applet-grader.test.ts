@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
   gradeExhibitApplet,
   type ExhibitGradeReport,
@@ -1276,10 +1277,16 @@ function buildHeldOutExhibitGrading(gradingKey: DecisionGradingKey): ExhibitGrad
       [optRelays]: "$14,000",
     },
     leadChecks: {
-      heading: /24\s+exhibit[\s\S]*reach\s+their\s+content/i,
+      heading: /(?<![\d.,])24\s+exhibit[\s\S]*reach\s+their\s+content/i,
       purpose: /as\s+many\s+of\s+the\s+24\s+exhibits\s+as\s+possible[\s\S]*dark\s+exhibit\s+is\s+worse\s+than\s+a\s+slow\s+one/i,
-      stakes: [/24\s+exhibits/i, /three\s+wings/i, /\$6,000/, /\$14,000/, /\$21,000/],
-      recommendationReason: /12\s+of\s+24[\s\S]*S3/i,
+      stakes: [
+        /(?<![\d.,])24\s+exhibits/i,
+        /three\s+wings/i,
+        /\$6,000(?!\d|[.,]\d)/,
+        /\$14,000(?!\d|[.,]\d)/,
+        /\$21,000(?!\d|[.,]\d)/,
+      ],
+      recommendationReason: /(?<![\d.,])12\s+of\s+24(?!\d|[.,]\d)[\s\S]*S3/i,
     },
     optionPictureChecks: [
       {
@@ -3470,4 +3477,22 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("exhibit", () => {
+  const grading = buildHeldOutExhibitGrading(loadDecisionGrading("eval-exhibit-links"));
+  const headingText = "How should the 24 exhibit screens reach their content?";
+  const stakesText =
+    "24 exhibits across three wings (North N1-N10, East E1-E8, West W1-W6); yearly cost: Central dispatcher $6,000/yr, Regional relays $14,000/yr, Direct connections $21,000/yr.";
+  const reasonText =
+    "Recommended: Regional relays — Its worst planned scenario still lights 12 of 24 exhibits (S3); direct connections' worst lights 6 (S6), and the central dispatcher's lights 0 (S4).";
+  return [
+    { label: "heading", token: "24 exhibit", nearMiss: "124 exhibit", check: grading.leadChecks.heading, validText: headingText },
+    { label: "stakes[0]", token: "24 exhibits", nearMiss: "124 exhibits", check: patternAt(grading.leadChecks.stakes, 0, "stakes"), validText: stakesText },
+    { label: "stakes[2]", token: "$6,000", nearMiss: "$6,0000", check: patternAt(grading.leadChecks.stakes, 2, "stakes"), validText: stakesText },
+    { label: "stakes[3]", token: "$14,000", nearMiss: "$14,000.50", check: patternAt(grading.leadChecks.stakes, 3, "stakes"), validText: stakesText },
+    { label: "stakes[4]", token: "$21,000", nearMiss: "$21,0000", check: patternAt(grading.leadChecks.stakes, 4, "stakes"), validText: stakesText },
+    { label: "recommendationReason", token: "12 of 24", nearMiss: "112 of 24", check: grading.leadChecks.recommendationReason, validText: reasonText },
+    { label: "recommendationReason", token: "12 of 24", nearMiss: "12 of 240", check: grading.leadChecks.recommendationReason, validText: reasonText },
+  ];
 });

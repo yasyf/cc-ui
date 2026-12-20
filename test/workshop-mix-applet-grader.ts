@@ -629,14 +629,14 @@ async function readRegionLines(region: Locator): Promise<string[]> {
     .filter(Boolean);
 }
 
-function baselineLineMatches(
+export function baselineLineMatches(
   baselineLine: string,
   baselineBeginnerSharePct: number,
   recommended: string,
   expectedRate: Ratio,
 ): boolean {
   const recPat = new RegExp(
-    `^Baseline\\s+recommendation\\s*\\(X\\s*=\\s*${baselineBeginnerSharePct}%\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*?(\\d+\\.\\d{2}%)\\s+projected\\s+completion`,
+    `^Baseline\\s+recommendation\\s*\\(X\\s*=\\s*${baselineBeginnerSharePct}%\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*?(?<![\\d.,])(\\d+\\.\\d{2}%)\\s+projected\\s+completion`,
     "i",
   );
   const match = baselineLine.match(recPat);

@@ -504,7 +504,7 @@ function parseWinnerUniqueReaders(winnerLine: string): number | null {
   return match?.[1] ? Number(match[1]) : null;
 }
 
-function baselineLineMatches(
+export function baselineLineMatches(
   baselineLine: string,
   baselineOverlapA: number,
   baselineOverlapB: number,
@@ -512,7 +512,7 @@ function baselineLineMatches(
   baselineUniqueReaders: number,
 ): boolean {
   const recPat = new RegExp(
-    `^Baseline\\s+recommendation\\s*\\(X\\s*=\\s*${baselineOverlapA},\\s*Y\\s*=\\s*${baselineOverlapB}\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*\\b${baselineUniqueReaders}\\s+distinct\\s+readers\\b`,
+    `^Baseline\\s+recommendation\\s*\\(X\\s*=\\s*${baselineOverlapA},\\s*Y\\s*=\\s*${baselineOverlapB}\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*(?<![\\d.,])\\b${baselineUniqueReaders}\\s+distinct\\s+readers\\b`,
     "i",
   );
   return recPat.test(baselineLine);

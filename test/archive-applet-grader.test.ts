@@ -3,7 +3,9 @@ import { join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
+  buildBaselineLinePattern,
   gradeArchiveApplet,
   gradeArchiveNoFit,
   type ArchiveGradeReport,
@@ -1047,21 +1049,27 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
     baselinePurgedGb: 3000,
     baselineRecommendedCents: 25_200,
     leadChecks: {
-      heading: /which\s+tarn\s+cloud\s+tier.*40,000\s+gb/i,
+      heading: /which\s+tarn\s+cloud\s+tier.*(?<![\d.,])40,000\s+gb/i,
       purpose: /old\s+photos\s+must\s+come\s+back\s+fast[\s\S]*never\s+leave\s+the\s+eu[\s\S]*spend\s+as\s+little\s+as\s+we\s+can/i,
       limits: [/stay\s+in\s+the\s+eu/i, /restore\s+starts\s+within\s+60\s+seconds/i, /at\s+least\s+11\s+nines/i],
       baselineDistinction: /baseline\s+recommendation[\s\S]*distinct\s+from\s+the\s+current\s+computed\s+cheapest/i,
     },
     explanationChecks: {
-      deepUs: [/deep\s+\(us\)/i, /\$74\.00/, /us\s+region|fails\s+eu/i, /12\s+hours/i],
-      oneYearHold: [/cold,\s+one-year\s+hold\s+\(eu\)/i, /\$0\.003/, /\$100\.50/, /\$265\.50/, /\$13\.50/],
-      crossing: [/cold\s+\(eu\)/i, /flat-rate\s+\(eu\)/i, /3,?100\s+gb/i, /\$300\.00/, /moves\s+with\s+purges/i],
+      deepUs: [/deep\s+\(us\)/i, /\$74\.00(?!\d|[.,]\d)/, /us\s+region|fails\s+eu/i, /(?<![\d.,])12\s+hours/i],
+      oneYearHold: [
+        /cold,\s+one-year\s+hold\s+\(eu\)/i,
+        /\$0\.003(?!\d|[.,]\d)/,
+        /\$100\.50(?!\d|[.,]\d)/,
+        /\$265\.50(?!\d|[.,]\d)/,
+        /\$13\.50(?!\d|[.,]\d)/,
+      ],
+      crossing: [/cold\s+\(eu\)/i, /flat-rate\s+\(eu\)/i, /(?<![\d.,])3,?100\s+gb/i, /\$300\.00(?!\d|[.,]\d)/, /moves\s+with\s+purges/i],
       fittingOrder: [
-        /cold\s+\(eu\)\s+\$252\.00/i,
-        /cold,\s+one-year\s+hold\s+\(eu\)\s+\$265\.50/i,
-        /flat-rate\s+\(eu\)\s+\$300\.00/i,
-        /cool\s+\(eu\)\s+\$515\.00/i,
-        /standard\s+\(eu\)\s+\$920\.00/i,
+        /cold\s+\(eu\)\s+\$252\.00(?!\d|[.,]\d)/i,
+        /cold,\s+one-year\s+hold\s+\(eu\)\s+\$265\.50(?!\d|[.,]\d)/i,
+        /flat-rate\s+\(eu\)\s+\$300\.00(?!\d|[.,]\d)/i,
+        /cool\s+\(eu\)\s+\$515\.00(?!\d|[.,]\d)/i,
+        /standard\s+\(eu\)\s+\$920\.00(?!\d|[.,]\d)/i,
       ],
     },
     optionPictures,
@@ -1601,4 +1609,33 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
     },
     180_000,
   );
+});
+
+describeNumericLeadChecks("archive", () => {
+  const grading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
+  const headingText = "Which Tarn Cloud tier should hold Fernlight's 40,000 GB of old backups?";
+  const deepText = "Deep (US) is $74.00 a month and fails EU and 12 hours restore.";
+  const holdText = "Cold, one-year hold (EU) charges $0.003/GB, totals $265.50 ($100.50 early-delete), $13.50 more.";
+  const crossText = "Cold (EU) crosses Flat-rate (EU) at 3,100 GB ($300.00) and moves with purges.";
+  const fitText =
+    "Cold (EU) $252.00, Cold, one-year hold (EU) $265.50, Flat-rate (EU) $300.00, Cool (EU) $515.00, Standard (EU) $920.00.";
+  const baselineLineText = "Baseline recommendation (at base usage and limits): Cold (EU) — $252.00/month.";
+  const baselineLinePat = buildBaselineLinePattern(grading);
+  return [
+    { label: "heading", token: "40,000 GB", nearMiss: "140,000 GB", check: grading.leadChecks.heading, validText: headingText },
+    { label: "explanationChecks.deepUs[1]", token: "$74.00", nearMiss: "$74.005", check: patternAt(grading.explanationChecks.deepUs, 1, "deepUs"), validText: deepText },
+    { label: "explanationChecks.deepUs[3]", token: "12 hours", nearMiss: "112 hours", check: patternAt(grading.explanationChecks.deepUs, 3, "deepUs"), validText: deepText },
+    { label: "explanationChecks.oneYearHold[1]", token: "$0.003", nearMiss: "$0.0035", check: patternAt(grading.explanationChecks.oneYearHold, 1, "oneYearHold"), validText: holdText },
+    { label: "explanationChecks.oneYearHold[2]", token: "$100.50", nearMiss: "$100.505", check: patternAt(grading.explanationChecks.oneYearHold, 2, "oneYearHold"), validText: holdText },
+    { label: "explanationChecks.oneYearHold[3]", token: "$265.50", nearMiss: "$265.505", check: patternAt(grading.explanationChecks.oneYearHold, 3, "oneYearHold"), validText: holdText },
+    { label: "explanationChecks.oneYearHold[4]", token: "$13.50", nearMiss: "$13.505", check: patternAt(grading.explanationChecks.oneYearHold, 4, "oneYearHold"), validText: holdText },
+    { label: "explanationChecks.crossing[2]", token: "3,100 GB", nearMiss: "13,100 GB", check: patternAt(grading.explanationChecks.crossing, 2, "crossing"), validText: crossText },
+    { label: "explanationChecks.crossing[3]", token: "$300.00", nearMiss: "$300.005", check: patternAt(grading.explanationChecks.crossing, 3, "crossing"), validText: crossText },
+    { label: "explanationChecks.fittingOrder[0]", token: "$252.00", nearMiss: "$252.005", check: patternAt(grading.explanationChecks.fittingOrder, 0, "fittingOrder"), validText: fitText },
+    { label: "explanationChecks.fittingOrder[1]", token: "$265.50", nearMiss: "$265.505", check: patternAt(grading.explanationChecks.fittingOrder, 1, "fittingOrder"), validText: fitText },
+    { label: "explanationChecks.fittingOrder[2]", token: "$300.00", nearMiss: "$300.005", check: patternAt(grading.explanationChecks.fittingOrder, 2, "fittingOrder"), validText: fitText },
+    { label: "explanationChecks.fittingOrder[3]", token: "$515.00", nearMiss: "$515.005", check: patternAt(grading.explanationChecks.fittingOrder, 3, "fittingOrder"), validText: fitText },
+    { label: "explanationChecks.fittingOrder[4]", token: "$920.00", nearMiss: "$920.005", check: patternAt(grading.explanationChecks.fittingOrder, 4, "fittingOrder"), validText: fitText },
+    { label: "baselineLinePattern", token: "$252.00", nearMiss: "$252.005", check: baselineLinePat, validText: baselineLineText },
+  ];
 });

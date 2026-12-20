@@ -501,14 +501,14 @@ function parseWinnerCostUsd(winnerLine: string): number | null {
   return match?.[1] ? Number(match[1]) : null;
 }
 
-function baselineLineMatches(
+export function baselineLineMatches(
   baselineLine: string,
   baselinePeopleCount: number,
   recommended: string,
   baselineCostUsd: number,
 ): boolean {
   const recPat = new RegExp(
-    `^Baseline\\s+recommendation\\s*\\(N\\s*=\\s*${baselinePeopleCount}\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*\\$${baselineCostUsd}\\b`,
+    `^Baseline\\s+recommendation\\s*\\(N\\s*=\\s*${baselinePeopleCount}\\)[\\s\\S]*${escapeRegExp(recommended)}[\\s\\S]*\\$${baselineCostUsd}\\b(?![.,]\\d)`,
     "i",
   );
   return recPat.test(baselineLine);

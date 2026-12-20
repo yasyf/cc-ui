@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import { runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import {
   gradeGardenApplet,
@@ -1490,11 +1491,11 @@ function buildGardenGradingSpec(gradingKey: DecisionGradingKey): GardenGradingSp
     leadChecks: {
       heading: /which\s+features.*opening\s+saturday/i,
       purpose: /grow\s+something\s+or\s+meet\s+someone[\s\S]*not\s+burn\s+out/i,
-      stakes: [/sat\s+jan\s+23|opening\s+saturday/i, /fri\s+jan\s+8/i],
+      stakes: [/sat\s+jan\s+23(?!\d|[.,]\d)|opening\s+saturday/i, /fri\s+jan\s+8(?!\d|[.,]\d)/i],
       twoSidedFlip: [
-        /0\s+spare|all\s+150\s+hours/i,
-        /9\s+sign-ups[\s\S]*market\s+day/i,
-        /11\s+sign-ups[\s\S]*unnamed\s+24-point/i,
+        /(?<![\d.,])0\s+spare|all\s+150\s+hours/i,
+        /(?<![\d.,])9\s+sign-ups[\s\S]*market\s+day/i,
+        /(?<![\d.,])11\s+sign-ups[\s\S]*unnamed\s+24-point/i,
       ],
     },
     policyChecks: {
@@ -2539,4 +2540,45 @@ describe("invented-garden-opening isolated single-fault grader checks", () => {
       180_000,
     );
   }
+});
+
+describeNumericLeadChecks("garden", () => {
+  const grading = buildGardenGradingSpec(loadDecisionGrading("invented-garden-opening"));
+  return [
+    {
+      label: "stakes[0]",
+      token: "Sat Jan 23",
+      nearMiss: "Sat Jan 230",
+      check: patternAt(grading.leadChecks.stakes, 0, "stakes"),
+      validText: "The garden opens on Sat Jan 23.",
+    },
+    {
+      label: "stakes[1]",
+      token: "Fri Jan 8",
+      nearMiss: "Fri Jan 80",
+      check: patternAt(grading.leadChecks.stakes, 1, "stakes"),
+      validText: "Sign-ups close Fri Jan 8, and scope cannot change after.",
+    },
+    {
+      label: "twoSidedFlip[0]",
+      token: "0 spare",
+      nearMiss: "10 spare",
+      check: patternAt(grading.leadChecks.twoSidedFlip, 0, "twoSidedFlip"),
+      validText: "Kids' day uses the budget with 0 spare and wins only at 10 sign-ups.",
+    },
+    {
+      label: "twoSidedFlip[1]",
+      token: "9 sign-ups",
+      nearMiss: "19 sign-ups",
+      check: patternAt(grading.leadChecks.twoSidedFlip, 1, "twoSidedFlip"),
+      validText: "One fewer volunteer (9 sign-ups, 135 hours) flips the winner to Market day.",
+    },
+    {
+      label: "twoSidedFlip[2]",
+      token: "11 sign-ups",
+      nearMiss: "111 sign-ups",
+      check: patternAt(grading.leadChecks.twoSidedFlip, 2, "twoSidedFlip"),
+      validText: "One more volunteer (11 sign-ups, 165 hours) flips it to an unnamed 24-point bundle.",
+    },
+  ];
 });

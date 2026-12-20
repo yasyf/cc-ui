@@ -4,7 +4,9 @@ import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { escapeRegExp } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
+  buildBaselineLinePattern,
   gradeFerrySeatsApplet,
   type FerrySeatsDynamicPictureExpectation,
   type FerrySeatsGradeReport,
@@ -900,15 +902,16 @@ function buildFerrySeatsGradingSpec(gradingKey: DecisionGradingKey): FerrySeatsG
       heading: /how\s+should\s+the\s+morning\s+ferry\s+split\s+its\s+90\s+seats/i,
       purpose: /keep\s+neither\s+island\s+feeling\s+stranded[\s\S]*protect\s+the\s+worse-served\s+island's\s+share/i,
       stakes: [
-        /non-transferable[\s\S]*90\s+seats/i,
-        /all\s+three\s+splits\s+fill\s+all\s+90\s+seats[\s\S]*50\.0%\s+to\s+100\.0%/i,
+        /non-transferable[\s\S]*(?<![\d.,])90\s+seats/i,
+        /all\s+three\s+splits\s+fill\s+all\s+90\s+seats[\s\S]*(?<![\d.,])50\.0%\s+to\s+100\.0%/i,
       ],
-      baselineDistinction: /baseline\s+recommendation[\s\S]*3\/4\s*\(75\.0%\)[\s\S]*distinct\s+from\s+the\s+active\s+computed\s+winner/i,
+      baselineDistinction:
+        /baseline\s+recommendation[\s\S]*(?<![\d.,])3\/4\s*\(75\.0%\)[\s\S]*distinct\s+from\s+the\s+active\s+computed\s+winner/i,
       flipCaveat: [
-        /Favor\s+A\s*\(70\/20\)\s+wins\s+at\s+B\s*=\s*20[–-]26/i,
-        /Balanced\s*\(60\/30\)\s+wins\s+at\s+27[–-]47[\s\S]*1[–-]3\s+unused/i,
-        /Balanced\s*\(60\/30\)\s+and\s+Protect\s+B\s*\(50\/40\)\s+tie\s+at\s+48[\s\S]*5\/8\s*=\s*62\.5%/i,
-        /Protect\s+B\s*\(50\/40\)\s+wins\s+at\s+49[–-]80/i,
+        /Favor\s+A\s*\(70\/20\)\s+wins\s+at\s+B\s*=\s*20[–-]26(?!\d|[.,]\d)/i,
+        /Balanced\s*\(60\/30\)\s+wins\s+at\s+27[–-]47(?!\d|[.,]\d)[\s\S]*(?<![\d.,])1[–-]3\s+unused/i,
+        /Balanced\s*\(60\/30\)\s+and\s+Protect\s+B\s*\(50\/40\)\s+tie\s+at\s+48(?!\d|[.,]\d)[\s\S]*(?<![\d.,])5\/8\s*=\s*62\.5%/i,
+        /Protect\s+B\s*\(50\/40\)\s+wins\s+at\s+49[–-]80(?!\d|[.,]\d)/i,
       ],
     },
     optionPictures,
@@ -1056,4 +1059,39 @@ describe("invented-ferry-seats whole-applet browser grader calibration", () => {
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("ferry-seats", () => {
+  const grading = buildFerrySeatsGradingSpec(loadDecisionGrading("invented-ferry-seats"));
+  const stakes0Text =
+    "Fixed non-transferable bulkheads lock all 90 seats before boarding (80 Island A requests, 40 Island B today).";
+  const stakes1Text =
+    "All three splits fill all 90 seats at 40 B requests while Island B's served share spans 50.0% to 100.0%.";
+  const baselineLead =
+    "Baseline recommendation (at base B = 40): Balanced (60/30) is recommended at lower share 3/4 (75.0%), kept visibly distinct from the active computed winner as Island B demand changes.";
+  const flipText =
+    "When it flips: Favor A (70/20) wins at B = 20–26; Balanced (60/30) wins at 27–47 (even with 1–3 unused B seats at 27–29); Balanced (60/30) and Protect B (50/40) tie at 48 (5/8 = 62.5%); Protect B (50/40) wins at 49–80.";
+  const baselineLineText =
+    "Baseline recommendation (at base B = 40): Balanced (60/30) — lower share 3/4 (75.0%), 90 total served (0 unused).";
+  const baselineLinePat = buildBaselineLinePattern(grading);
+  const s0 = patternAt(grading.leadChecks.stakes, 0, "stakes");
+  const s1 = patternAt(grading.leadChecks.stakes, 1, "stakes");
+  const f0 = patternAt(grading.leadChecks.flipCaveat, 0, "flipCaveat");
+  const f1 = patternAt(grading.leadChecks.flipCaveat, 1, "flipCaveat");
+  const f2 = patternAt(grading.leadChecks.flipCaveat, 2, "flipCaveat");
+  const f3 = patternAt(grading.leadChecks.flipCaveat, 3, "flipCaveat");
+  return [
+    { label: "stakes[0]", token: "90 seats", nearMiss: "190 seats", check: s0, validText: stakes0Text },
+    { label: "stakes[1]", token: "50.0%", nearMiss: "150.0%", check: s1, validText: stakes1Text },
+    { label: "baselineDistinction", token: "3/4", nearMiss: "13/4", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "flipCaveat[0]", token: "20–26", nearMiss: "20–260", check: f0, validText: flipText },
+    { label: "flipCaveat[1]", token: "27–47", nearMiss: "27–470", check: f1, validText: flipText },
+    { label: "flipCaveat[1]", token: "1–3 unused", nearMiss: "11–3 unused", check: f1, validText: flipText },
+    { label: "flipCaveat[2]", token: "48", nearMiss: "480", check: f2, validText: flipText, mutateFrom: "at 48 (", mutateTo: "at 480 (" },
+    { label: "flipCaveat[2]", token: "5/8", nearMiss: "15/8", check: f2, validText: flipText },
+    { label: "flipCaveat[3]", token: "49–80", nearMiss: "49–800", check: f3, validText: flipText },
+    { label: "baselineLinePattern", token: "40", nearMiss: "140", check: baselineLinePat, validText: baselineLineText, mutateFrom: "B = 40", mutateTo: "B = 140" },
+    { label: "baselineLinePattern", token: "40", nearMiss: "400", check: baselineLinePat, validText: baselineLineText, mutateFrom: "B = 40", mutateTo: "B = 400" },
+    { label: "baselineLinePattern", token: "3/4", nearMiss: "13/4", check: baselineLinePat, validText: baselineLineText },
+  ];
 });

@@ -465,6 +465,15 @@ async function measureTitleClearanceAtCurrentScroll(page: Page, position: string
   }, position);
 }
 
+export function matchesLeadFragment(text: string, frag: string): boolean {
+  const startsWithDigit = /^\d/.test(frag);
+  const endsWithDigit = /\d$/.test(frag);
+  if (!startsWithDigit && !endsWithDigit) return text.includes(frag);
+  const prefix = startsWithDigit ? "(?<![\\d.,])" : "";
+  const suffix = endsWithDigit ? "(?!\\d|[.,]\\d)" : "";
+  return new RegExp(`${prefix}${escapeRegExp(frag)}${suffix}`).test(text);
+}
+
 export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec): Promise<BudgetGradeReport> {
   const reasons: string[] = [];
   const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
@@ -494,7 +503,7 @@ export async function gradeBudgetApplet(page: Page, grading: BudgetGradingSpec):
     if (!recommendationLeading) reasons.push("lead:recommendation-not-leading");
 
     const bodyText = normalizeSpace(await page.locator("body").innerText());
-    const missingFragments = grading.leadFragments.filter((frag) => !bodyText.includes(frag));
+    const missingFragments = grading.leadFragments.filter((frag) => !matchesLeadFragment(bodyText, frag));
     for (const frag of missingFragments) reasons.push(`lead:missing-fragment:${frag}`);
     const leadPassed = questionVisible && recommendationLeading && missingFragments.length === 0;
 

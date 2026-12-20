@@ -414,6 +414,15 @@ async function readRegionLines(region: Locator): Promise<string[]> {
     .filter(Boolean);
 }
 
+export function buildBaselineLinePattern(
+  grading: Pick<StageSetupGradingSpec, "baselineLightsMin" | "baselineFinishMin" | "gradingKey">,
+): RegExp {
+  return new RegExp(
+    `Baseline\\s+recommendation[\\s\\S]*L\\s*=\\s*${grading.baselineLightsMin}(?!\\d|[.,]\\d)[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*(?<![\\d.,])${grading.baselineFinishMin}\\s*min`,
+    "i",
+  );
+}
+
 export async function gradeStageSetupApplet(
   page: Page,
   grading: StageSetupGradingSpec,
@@ -586,10 +595,7 @@ export async function gradeStageSetupApplet(
       dynamicTimelinesOk = false;
     } else {
       const beforeScenarios = await readEventLog(page);
-      const baselineLinePattern = new RegExp(
-        `Baseline\\s+recommendation[\\s\\S]*L\\s*=\\s*${grading.baselineLightsMin}[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*${grading.baselineFinishMin}\\s*min`,
-        "i",
-      );
+      const baselineLinePattern = buildBaselineLinePattern(grading);
 
       for (const step of grading.scenarioSteps) {
         if (step.viaPreset) {

@@ -3,7 +3,9 @@ import { join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import { getBrowser } from "./browser.ts";
+import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
+  buildBaselineLinePattern,
   gradePrintCutoverApplet,
   type PrintCutoverDynamicTimelineExpectation,
   type PrintCutoverGradeReport,
@@ -713,16 +715,16 @@ function buildPrintCutoverGradingSpec(gradingKey: DecisionGradingKey): PrintCuto
       purpose: /keep\s+changeover\s+costs\s+low[\s\S]*last\s+clean\s+way\s+back[\s\S]*new\s+plates\s+turn\s+out\s+flawed/i,
       stakes: [
         /acid-wash\s+reclaim\s+tank[\s\S]*stripped\s+permanently/i,
-        /\$200\b[\s\S]*replacement\s+set/i,
+        /\$200\b(?![.,]\d)[\s\S]*replacement\s+set/i,
         /\$0\s+extra/i,
       ],
-      baselineDistinction: /baseline\s+recommendation[\s\S]*\$30\b[\s\S]*distinct\s+from\s+the\s+current\s+computed\s+winner/i,
+      baselineDistinction: /baseline\s+recommendation[\s\S]*\$30\b(?![.,]\d)[\s\S]*distinct\s+from\s+the\s+current\s+computed\s+winner/i,
       flipCaveat: [
-        /p\s*=\s*20%[\s\S]*\$60\b[\s\S]*later\s+recycling/i,
-        /p\s*=\s*25%[\s\S]*\$60\b[\s\S]*\$70\b/i,
+        /p\s*=\s*20%[\s\S]*\$60\b(?![.,]\d)[\s\S]*later\s+recycling/i,
+        /p\s*=\s*25%[\s\S]*\$60\b(?![.,]\d)[\s\S]*\$70\b(?![.,]\d)/i,
       ],
     },
-    dominanceChecks: [/strictly\s+dominated[\s\S]*\$20\b/i],
+    dominanceChecks: [/strictly\s+dominated[\s\S]*\$20\b(?![.,]\d)/i],
     optionTimelines,
     minTimelineLabelPx: 9.5,
     presetPcts: [5, 20, 25],
@@ -868,4 +870,36 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
     },
     120_000,
   );
+});
+
+describeNumericLeadChecks("print-cutover", () => {
+  const grading = buildPrintCutoverGradingSpec(loadDecisionGrading("invented-print-cutover"));
+  const stakes1Text = "Stripping the old plates forces a $200 replacement set.";
+  const baselineLead =
+    "Baseline recommendation (at base p = 5%): Recycle after proof run (15 min) is recommended at $30 ($20 waiting + $10 expected hidden-defect remake), kept visibly distinct from the current computed winner as p changes.";
+  const flip0Text =
+    "At p = 20% it ties Keep until full run finishes (30 min) at $60 and the tie rule favors later recycling.";
+  const flip1Text = "At p = 25% Keep until full run finishes (30 min) wins $60 vs $70.";
+  const dominanceText =
+    "Recycle at changeover (0 min) is strictly dominated by Recycle after proof run (15 min) by $20 at every p.";
+  const baselineLineText =
+    "Baseline recommendation (at base p = 5%): Recycle after proof run (15 min) — $30 expected total ($20 wait + $10 hidden remake).";
+  const baselineLinePat = buildBaselineLinePattern(grading);
+  const f1 = patternAt(grading.leadChecks.flipCaveat, 1, "flipCaveat");
+  return [
+    { label: "stakes[1]", token: "$200", nearMiss: "$200.50", check: patternAt(grading.leadChecks.stakes, 1, "stakes"), validText: stakes1Text },
+    { label: "stakes[1]", token: "$200", nearMiss: "$200k", check: patternAt(grading.leadChecks.stakes, 1, "stakes"), validText: stakes1Text },
+    { label: "baselineDistinction", token: "$30", nearMiss: "$30.50", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "baselineDistinction", token: "$30", nearMiss: "$30k", check: grading.leadChecks.baselineDistinction, validText: baselineLead },
+    { label: "flipCaveat[0]", token: "$60", nearMiss: "$60.50", check: patternAt(grading.leadChecks.flipCaveat, 0, "flipCaveat"), validText: flip0Text },
+    { label: "flipCaveat[0]", token: "$60", nearMiss: "$60k", check: patternAt(grading.leadChecks.flipCaveat, 0, "flipCaveat"), validText: flip0Text },
+    { label: "flipCaveat[1]", token: "$60", nearMiss: "$60.50", check: f1, validText: flip1Text },
+    { label: "flipCaveat[1]", token: "$60", nearMiss: "$60k", check: f1, validText: flip1Text },
+    { label: "flipCaveat[1]", token: "$70", nearMiss: "$70.50", check: f1, validText: flip1Text },
+    { label: "flipCaveat[1]", token: "$70", nearMiss: "$70k", check: f1, validText: flip1Text },
+    { label: "dominanceChecks[0]", token: "$20", nearMiss: "$20.50", check: patternAt(grading.dominanceChecks, 0, "dominanceChecks"), validText: dominanceText },
+    { label: "dominanceChecks[0]", token: "$20", nearMiss: "$20k", check: patternAt(grading.dominanceChecks, 0, "dominanceChecks"), validText: dominanceText },
+    { label: "baselineLinePattern", token: "$30", nearMiss: "$30.50", check: baselineLinePat, validText: baselineLineText },
+    { label: "baselineLinePattern", token: "$30", nearMiss: "$30k", check: baselineLinePat, validText: baselineLineText },
+  ];
 });
