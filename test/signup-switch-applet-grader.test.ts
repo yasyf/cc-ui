@@ -10,10 +10,15 @@ import {
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
+  SIGNUP_OPT_1,
+  SIGNUP_OPT_2,
+  SIGNUP_OPT_4,
   SIGNUP_OPT_7,
   SIGNUP_OPT_8,
   buildSignupSwitchGradingSpec,
   gradeSignupSwitchApplet,
+  matchesExpectedAmbiguous,
+  matchesOption3OnConsequence,
   type NarrowingFilter,
   type NarrowingOutcomeSnapshot,
   type SignupSwitchGradeReport,
@@ -202,7 +207,6 @@ function buildSignupSwitchAppletHtml(decision: SignupAuthorDecision, variant: Ap
     <div class="lead-facts">
       <p>Baseline recommendation (Monday evening typist unavailable): <strong>${escapeHtml(recommendedLabel)}</strong> is recommended as the only setup guaranteeing both goals. Porch-box paper slips reach Thursday&apos;s merged door list directly with no Monday evening typist needed.</p>
       <p>Compatible path matches stay separate from guaranteed success: paper-only door list + form refuses duplicate surnames is an unoffered path with 0 matches, and <strong>${escapeHtml(ambiguousOpt.label)}</strong> overlaps both merged duplicate paths without guaranteeing success.</p>
-      <p>The fixed baseline recommendation stays visibly separate from the active guaranteed set as you narrow choices in any order or toggle the Monday evening typist.</p>
     </div>
   </header>
 
@@ -946,4 +950,82 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
     },
     120_000,
   );
+});
+
+describe("invented-signup-switch grader helper checks", () => {
+  test("rejects stale Option 3 wording, allows optional Option 8 ambiguity without duplicate filter, drops fifth lead requirement, and accepts fixture consequence wording", () => {
+    const grading = buildSignupSwitchGradingSpec(loadDecisionGrading("invented-signup-switch"));
+
+    expect(
+      matchesOption3OnConsequence(
+        "Blocked: needs the Monday evening typist (unavailable by default), so paper slips cannot be typed before Thursday; not guaranteed.",
+        grading.typistCheck,
+      ),
+    ).toBe(false);
+    expect(
+      matchesOption3OnConsequence(
+        "Not guaranteed even if the Monday evening typist is available.",
+        grading.typistCheck,
+      ),
+    ).toBe(false);
+    expect(
+      matchesOption3OnConsequence(
+        "Guaranteed: Monday evening typist available, joint guaranteed alongside Parallel weeks: merged door list with door slip check (no tie breaker).",
+        grading.typistCheck,
+      ),
+    ).toBe(true);
+
+    const stepsByKey = new Map(grading.narrowingSteps.map((step) => [step.key, step]));
+    for (const key of [
+      "unfiltered",
+      "clear-after-single-day",
+      "parallel",
+      "parallel-merged",
+      "reverse-to-parallel",
+      "clear-final",
+    ]) {
+      const step = stepsByKey.get(key);
+      expect(step).toBeDefined();
+      if (!step) continue;
+      expect(matchesExpectedAmbiguous([], step.expectedMatched, step)).toBe(true);
+      expect(matchesExpectedAmbiguous([SIGNUP_OPT_8], step.expectedMatched, step)).toBe(true);
+      expect(matchesExpectedAmbiguous([SIGNUP_OPT_7], step.expectedMatched, step)).toBe(false);
+      expect(matchesExpectedAmbiguous([SIGNUP_OPT_7, SIGNUP_OPT_8], step.expectedMatched, step)).toBe(false);
+      expect(
+        matchesExpectedAmbiguous(
+          [SIGNUP_OPT_8],
+          step.expectedMatched.filter((label) => label !== SIGNUP_OPT_8),
+          step,
+        ),
+      ).toBe(false);
+    }
+    for (const key of [
+      "parallel-merged-door",
+      "parallel-merged-form",
+      "parallel-door-first",
+      "parallel-form-first",
+    ]) {
+      const step = stepsByKey.get(key);
+      expect(step).toBeDefined();
+      if (!step) continue;
+      expect(matchesExpectedAmbiguous([SIGNUP_OPT_8], step.expectedMatched, step)).toBe(true);
+      expect(matchesExpectedAmbiguous([], step.expectedMatched, step)).toBe(false);
+    }
+
+    expect(grading.leadChecks.decisiveFacts).toHaveLength(4);
+
+    const pictureByLabel = new Map(grading.optionPictures.map((pic) => [pic.label, pic]));
+    const opt1 = pictureByLabel.get(SIGNUP_OPT_1);
+    const opt2 = pictureByLabel.get(SIGNUP_OPT_2);
+    const opt4 = pictureByLabel.get(SIGNUP_OPT_4);
+    expect(opt1?.consequencePatterns.every((pat) => pat.test("Fails the no-phone-required goal"))).toBe(true);
+    expect(
+      opt2?.consequencePatterns.every((pat) => pat.test("Fails because the hall is locked every day except Thursday")),
+    ).toBe(true);
+    expect(
+      opt4?.consequencePatterns.every((pat) =>
+        pat.test("Misses households that signed up online; never guaranteed."),
+      ),
+    ).toBe(true);
+  });
 });

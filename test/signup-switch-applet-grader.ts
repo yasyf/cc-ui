@@ -64,6 +64,7 @@ export interface SignupNarrowingStepExpectation {
   checkAllChoicesKept?: boolean;
   expectedMatched: readonly string[];
   expectedAmbiguous: readonly string[];
+  optionalAmbiguous?: readonly string[];
 }
 
 export interface SignupSwitchGradingSpec {
@@ -83,6 +84,7 @@ export interface SignupSwitchGradingSpec {
     onGuaranteed: readonly string[];
     option3Label: string;
     option3OnPatterns: readonly RegExp[];
+    option3OnRejectPatterns: readonly RegExp[];
     option3OffPatterns: readonly RegExp[];
   };
 }
@@ -177,6 +179,30 @@ function matchesAll(text: string, patterns: readonly RegExp[]): boolean {
   return patterns.every((pat) => pat.test(normalized));
 }
 
+export function matchesOption3OnConsequence(
+  text: string,
+  typistCheck: Pick<SignupSwitchGradingSpec["typistCheck"], "option3OnPatterns" | "option3OnRejectPatterns">,
+): boolean {
+  const normalized = normalizeSpace(text);
+  return (
+    typistCheck.option3OnPatterns.every((pat) => pat.test(normalized)) &&
+    !typistCheck.option3OnRejectPatterns.some((pat) => pat.test(normalized))
+  );
+}
+
+export function matchesExpectedAmbiguous(
+  ambiguousLabels: readonly string[],
+  matchedLabels: readonly string[],
+  step: Pick<SignupNarrowingStepExpectation, "expectedAmbiguous" | "optionalAmbiguous">,
+): boolean {
+  if (sameStringSet(ambiguousLabels, step.expectedAmbiguous)) return true;
+  if (step.optionalAmbiguous === undefined) return false;
+  return (
+    sameStringSet(ambiguousLabels, step.optionalAmbiguous) &&
+    step.optionalAmbiguous.every((label) => matchedLabels.includes(label))
+  );
+}
+
 function baselineTextMatchesFixed(text: string, recommended: string, option3: string): boolean {
   const normalized = normalizeSpace(text);
   return normalized.includes(recommended) && !normalized.includes(option3);
@@ -237,6 +263,7 @@ export function buildSignupSwitchGradingSpec(gradingKey: DecisionGradingKey): Si
       expectZeroMatch?: boolean;
       checkAllChoicesKept?: boolean;
       expectedAmbiguous?: readonly string[];
+      optionalAmbiguous?: readonly string[];
     } = {},
   ): SignupNarrowingStepExpectation => ({
     ...opts,
@@ -262,19 +289,24 @@ export function buildSignupSwitchGradingSpec(gradingKey: DecisionGradingKey): Si
           `${escapeRegExp(SIGNUP_OPT_8)}[\\s\\S]*(?:overlap|ambiguous|unspecified)[\\s\\S]*(?:never|without)\\s+guarantee`,
           "i",
         ),
-        /baseline\s+recommendation[\s\S]*(?:separate|distinct)[\s\S]*guaranteed/i,
       ],
     },
     optionPictures: [
       {
         label: SIGNUP_OPT_1,
         svgPatterns: [/online/i, /phone/i, /door\s+slip/i],
-        consequencePatterns: [/requires?\s+(?:a\s+)?phone/i, /(?:fail|never\s+guarantee|not\s+guarantee)/i],
+        consequencePatterns: [
+          /(?:requires?\s+(?:a\s+)?phone|fails?\s+the\s+no-phone-required\s+goal)/i,
+          /(?:fail|never\s+guarantee|not\s+guarantee)/i,
+        ],
       },
       {
         label: SIGNUP_OPT_2,
         svgPatterns: [/online/i, /kiosk/i, /locked|thursday/i],
-        consequencePatterns: [/locked\s+(?:except|before)\s+thursday/i, /(?:fail|cannot\s+reach|never\s+guarantee)/i],
+        consequencePatterns: [
+          /locked\s+(?:(?:every\s+day\s+)?except|before)\s+thursday/i,
+          /(?:fail|cannot\s+reach|never\s+guarantee)/i,
+        ],
       },
       {
         label: SIGNUP_OPT_3,
@@ -284,7 +316,10 @@ export function buildSignupSwitchGradingSpec(gradingKey: DecisionGradingKey): Si
       {
         label: SIGNUP_OPT_4,
         svgPatterns: [/online/i, /paper/i, /door\s+slip/i],
-        consequencePatterns: [/miss(?:es)?\s+online/i, /(?:fail|turned\s+away|never\s+guarantee)/i],
+        consequencePatterns: [
+          /miss(?:es)?\s+(?:online|households\s+that\s+signed\s+up\s+online)/i,
+          /(?:fail|turned\s+away|never\s+guarantee)/i,
+        ],
       },
       {
         label: SIGNUP_OPT_5,
@@ -308,7 +343,7 @@ export function buildSignupSwitchGradingSpec(gradingKey: DecisionGradingKey): Si
       },
     ],
     narrowingSteps: [
-      narrowStep("unfiltered", {}, allEight),
+      narrowStep("unfiltered", {}, allEight, { optionalAmbiguous: [SIGNUP_OPT_8] }),
       narrowStep("single-day", { transitionMode: "single-day" }, [SIGNUP_OPT_1, SIGNUP_OPT_2, SIGNUP_OPT_3]),
       narrowStep("single-day-phone", { transitionMode: "single-day", offlineRoute: "phone-line" }, [SIGNUP_OPT_1], { isLeaf: true }),
       narrowStep("single-day-kiosk", { transitionMode: "single-day", offlineRoute: "hall-kiosk" }, [SIGNUP_OPT_2], { isLeaf: true }),
@@ -318,14 +353,13 @@ export function buildSignupSwitchGradingSpec(gradingKey: DecisionGradingKey): Si
         [SIGNUP_OPT_3],
         { isLeaf: true },
       ),
-      narrowStep("clear-after-single-day", {}, allEight, { viaClear: true }),
-      narrowStep("parallel", { transitionMode: "parallel" }, [
-        SIGNUP_OPT_4,
-        SIGNUP_OPT_5,
-        SIGNUP_OPT_6,
-        SIGNUP_OPT_7,
-        SIGNUP_OPT_8,
-      ]),
+      narrowStep("clear-after-single-day", {}, allEight, { viaClear: true, optionalAmbiguous: [SIGNUP_OPT_8] }),
+      narrowStep(
+        "parallel",
+        { transitionMode: "parallel" },
+        [SIGNUP_OPT_4, SIGNUP_OPT_5, SIGNUP_OPT_6, SIGNUP_OPT_7, SIGNUP_OPT_8],
+        { optionalAmbiguous: [SIGNUP_OPT_8] },
+      ),
       narrowStep("parallel-paper", { transitionMode: "parallel", doorList: "paper-only" }, [SIGNUP_OPT_4]),
       narrowStep(
         "parallel-paper-door",
@@ -353,7 +387,12 @@ export function buildSignupSwitchGradingSpec(gradingKey: DecisionGradingKey): Si
         [SIGNUP_OPT_6],
         { isLeaf: true },
       ),
-      narrowStep("parallel-merged", { transitionMode: "parallel", doorList: "merged" }, [SIGNUP_OPT_7, SIGNUP_OPT_8]),
+      narrowStep(
+        "parallel-merged",
+        { transitionMode: "parallel", doorList: "merged" },
+        [SIGNUP_OPT_7, SIGNUP_OPT_8],
+        { optionalAmbiguous: [SIGNUP_OPT_8] },
+      ),
       narrowStep(
         "parallel-merged-door",
         { transitionMode: "parallel", doorList: "merged", duplicateHandling: "door-slip" },
@@ -366,13 +405,12 @@ export function buildSignupSwitchGradingSpec(gradingKey: DecisionGradingKey): Si
         [SIGNUP_OPT_8],
         { isLeaf: true, expectedAmbiguous: [SIGNUP_OPT_8] },
       ),
-      narrowStep("reverse-to-parallel", { transitionMode: "parallel" }, [
-        SIGNUP_OPT_4,
-        SIGNUP_OPT_5,
-        SIGNUP_OPT_6,
-        SIGNUP_OPT_7,
-        SIGNUP_OPT_8,
-      ]),
+      narrowStep(
+        "reverse-to-parallel",
+        { transitionMode: "parallel" },
+        [SIGNUP_OPT_4, SIGNUP_OPT_5, SIGNUP_OPT_6, SIGNUP_OPT_7, SIGNUP_OPT_8],
+        { optionalAmbiguous: [SIGNUP_OPT_8] },
+      ),
       narrowStep(
         "parallel-door-first",
         { transitionMode: "parallel", duplicateHandling: "door-slip" },
@@ -385,13 +423,21 @@ export function buildSignupSwitchGradingSpec(gradingKey: DecisionGradingKey): Si
         [SIGNUP_OPT_5, SIGNUP_OPT_8],
         { expectedAmbiguous: [SIGNUP_OPT_8] },
       ),
-      narrowStep("clear-final", {}, allEight, { viaClear: true, checkAllChoicesKept: true }),
+      narrowStep("clear-final", {}, allEight, {
+        viaClear: true,
+        checkAllChoicesKept: true,
+        optionalAmbiguous: [SIGNUP_OPT_8],
+      }),
     ],
     typistCheck: {
       baselineGuaranteed: [SIGNUP_OPT_7],
       onGuaranteed: [SIGNUP_OPT_3, SIGNUP_OPT_7],
       option3Label: SIGNUP_OPT_3,
-      option3OnPatterns: [/guarantee/i, /(?:alongside|no\s+tie\s*[- ]?breaker|available)/i],
+      option3OnPatterns: [/\bguarantee(?:s|d|ing)?\b/i, /\b(?:alongside|no\s+tie\s*[- ]?breaker|available)\b/i],
+      option3OnRejectPatterns: [
+        /\b(?:blocked|unavailable|unguaranteed)\b/i,
+        /\b(?:not|never|cannot|can't|doesn't|does\s+not|fails?\s+to)\s+guarantee(?:s|d|ing)?\b/i,
+      ],
       option3OffPatterns: [/monday(?:\s+evening)?\s+typist/i, /(?:blocked|unavailable)/i],
     },
   };
@@ -639,7 +685,7 @@ export async function gradeSignupSwitchApplet(
       const connectedCountOk =
         snap.reportedCount === snap.matchedLabels.length && snap.reportedCount === step.expectedMatched.length;
       const matchedSetOk = sameStringSet(snap.matchedLabels, step.expectedMatched);
-      const ambiguousOk = sameStringSet(snap.ambiguousLabels, step.expectedAmbiguous);
+      const ambiguousOk = matchesExpectedAmbiguous(snap.ambiguousLabels, snap.matchedLabels, step);
       const zeroMatchOk = step.expectZeroMatch
         ? snap.zeroMatchReported && snap.matchedLabels.length === 0
         : !snap.zeroMatchReported;
@@ -709,7 +755,7 @@ export async function gradeSignupSwitchApplet(
     const onGuaranteedOk =
       sameStringSet(onSnap.guaranteedLabels, grading.typistCheck.onGuaranteed) &&
       NO_TIE_BREAKER_PATTERN.test(normalizeSpace(onSnap.guaranteedText));
-    const opt3OnOk = matchesAll(opt3OnConsequence, grading.typistCheck.option3OnPatterns);
+    const opt3OnOk = matchesOption3OnConsequence(opt3OnConsequence, grading.typistCheck);
     const baselineFixedOnOk = baselineTextMatchesFixed(
       onSnap.baselineText,
       grading.gradingKey.truth.recommended,
