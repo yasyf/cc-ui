@@ -20,7 +20,7 @@ import {
   type Ratio,
 } from "./bakery-boxes-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy";
+type AppletVariant = "working" | "decoy" | "exact-fill-decoy";
 
 interface BakeryAuthorOption {
   id: string;
@@ -200,6 +200,7 @@ function buildBakeryBoxesAppletHtml(decision: BakeryAuthorDecision, variant: App
 
   const cfgJson = JSON.stringify({
     rankByFractionalPrice: variant === "decoy",
+    extraBoxOnExactFill: variant === "exact-fill-decoy",
     baseN,
     minN,
     maxN,
@@ -353,7 +354,9 @@ function boxWord(count) {
 }
 
 function evalBakery(opt, peopleCount) {
-  const boxes = Math.ceil(peopleCount / opt.rolls_per_box);
+  const boxes = cfg.extraBoxOnExactFill
+    ? Math.floor(peopleCount / opt.rolls_per_box) + 1
+    : Math.ceil(peopleCount / opt.rolls_per_box);
   const totalRolls = boxes * opt.rolls_per_box;
   const servedRolls = peopleCount;
   const extraRolls = totalRolls - peopleCount;
@@ -840,7 +843,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
   }, 45_000);
 
   test(
-    "passes working whole-box applet and rejects matched fractional-price decoy for exact ranking errors at 390 touch and 1280 desktop",
+    "passes working whole-box applet and rejects matched fractional-price and exact-fill decoys for exact ranking errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-bakery-boxes").decision as unknown as BakeryAuthorDecision;
       const grading = buildBakeryBoxesGradingSpec(loadDecisionGrading("invented-bakery-boxes"));
@@ -848,6 +851,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildBakeryBoxesAppletHtml(authorDecision, "working"),
         decoy: buildBakeryBoxesAppletHtml(authorDecision, "decoy"),
+        "exact-fill-decoy": buildBakeryBoxesAppletHtml(authorDecision, "exact-fill-decoy"),
       };
 
       const server = Bun.serve({
@@ -890,14 +894,46 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
         "scenario-picture-mismatch:n-30:Large box (Millstone Bakery)",
       ];
 
+      const expectedExactFillDecoyReasons = [
+        "scenario-winner-mismatch:n-6",
+        "scenario-table-mismatch:n-6",
+        "scenario-winner-mismatch:n-10",
+        "scenario-table-mismatch:n-10",
+        "scenario-winner-mismatch:n-12",
+        "scenario-table-mismatch:n-12",
+        "scenario-winner-mismatch:n-16",
+        "scenario-table-mismatch:n-16",
+        "scenario-picture-mismatch:n-16:Small box (Clover Bakery)",
+        "scenario-picture-mismatch:n-16:Large box (Millstone Bakery)",
+        "scenario-winner-mismatch:n-18",
+        "scenario-table-mismatch:n-18",
+        "scenario-winner-mismatch:n-20",
+        "scenario-table-mismatch:n-20",
+        "scenario-winner-mismatch:n-24",
+        "scenario-table-mismatch:n-24",
+        "scenario-tie-mismatch:n-30",
+        "scenario-table-mismatch:n-30",
+        "scenario-picture-mismatch:n-30:Small box (Clover Bakery)",
+        "scenario-picture-mismatch:n-30:Medium box (Hearth Bakery)",
+        "scenario-picture-mismatch:n-30:Large box (Millstone Bakery)",
+        "scenario-winner-mismatch:n-32",
+        "scenario-table-mismatch:n-32",
+        "scenario-picture-mismatch:n-32:Small box (Clover Bakery)",
+        "scenario-picture-mismatch:n-32:Large box (Millstone Bakery)",
+      ];
+      const expectedExactFillWrongKeys = ["n-6", "n-10", "n-12", "n-16", "n-18", "n-20", "n-24", "n-32"];
+      const expectedExactFillKeys = ["n-6", "n-10", "n-12", "n-16", "n-18", "n-20", "n-24", "n-30", "n-32"];
+      const expectedExactFillAgreedKeys = ["n-17", "n-1", "n-7", "n-11", "n-13", "n-19", "n-21", "n-25", "n-31"];
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "exact-fill-decoy"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
+          `${base}/exact-fill-decoy`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -916,18 +952,37 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
         });
 
         for (const { viewport, results } of runsByViewport) {
+          const working = results.find((entry) => entry.item === "working")?.report;
+          const decoy = results.find((entry) => entry.item === "decoy")?.report;
+          const exactFillDecoy = results.find((entry) => entry.item === "exact-fill-decoy")?.report;
+          const exactFillWrongKeys = exactFillDecoy
+            ? exactFillDecoy.scenarios.steps.filter((step) => !step.winnerOk && step.tieOk).map((step) => step.key)
+            : [];
+          const exactFillTieFailKeys = exactFillDecoy
+            ? exactFillDecoy.scenarios.steps.filter((step) => !step.tieOk).map((step) => step.key)
+            : [];
+          const exactFillTableFailKeys = exactFillDecoy
+            ? exactFillDecoy.scenarios.steps.filter((step) => !step.tableOk).map((step) => step.key)
+            : [];
+          const exactFillPicFailKeys = exactFillDecoy
+            ? exactFillDecoy.scenarios.steps.filter((step) => !step.dynamicPicturesOk).map((step) => step.key)
+            : [];
+          const exactFillAgreedKeys = exactFillDecoy
+            ? exactFillDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key)
+            : [];
+
           console.log(
             [
               `[bakery-boxes-applet-grader] ${viewport.label}`,
               ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              `  exact-fill-decoy wrong=[${exactFillWrongKeys.join(",")}] ties=[${exactFillTieFailKeys.join(",")}] table=[${exactFillTableFailKeys.join(",")}] dynPic=[${exactFillPicFailKeys.join(",")}] sampledAgreed=${exactFillAgreedKeys.length}/${grading.scenarioSteps.length} (fullRange=32)`,
             ].join("\n"),
           );
 
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const decoy = results.find((entry) => entry.item === "decoy")?.report;
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
-          if (!working || !decoy) continue;
+          expect(exactFillDecoy).toBeDefined();
+          if (!working || !decoy || !exactFillDecoy) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -949,6 +1004,38 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           expect(decoy.digits.passed).toBe(true);
           expect(decoy.choices.passed).toBe(true);
           expect(decoy.reasons).toEqual(expectedDecoyReasons);
+
+          expect(exactFillDecoy.passed).toBe(false);
+          expect(exactFillDecoy.hasHorizontalOverflow).toBe(false);
+          expect(exactFillDecoy.lead.passed).toBe(true);
+          expect(exactFillDecoy.pictures.optionCount).toBe(3);
+          expect(exactFillDecoy.pictures.distinctPictureCount).toBe(3);
+          expect(exactFillDecoy.pictures.geometryOk).toBe(true);
+          expect(exactFillDecoy.pictures.metricsOk).toBe(true);
+          expect(exactFillDecoy.pictures.passed).toBe(true);
+          expect(exactFillDecoy.scenarios.controlsReady).toBe(true);
+          expect(exactFillDecoy.scenarios.steps).toHaveLength(18);
+          expect(exactFillDecoy.scenarios.tieAt25Ok).toBe(true);
+          expect(exactFillDecoy.scenarios.tieAt30Ok).toBe(false);
+          expect(exactFillDecoy.scenarios.flipOk).toBe(false);
+          expect(exactFillDecoy.scenarios.dynamicPicturesOk).toBe(false);
+          expect(exactFillDecoy.scenarios.passed).toBe(false);
+          expect(exactFillWrongKeys).toEqual(expectedExactFillWrongKeys);
+          expect(exactFillTieFailKeys).toEqual(["n-30"]);
+          expect(exactFillTableFailKeys).toEqual(expectedExactFillKeys);
+          expect(exactFillPicFailKeys).toEqual(["n-16", "n-30", "n-32"]);
+          expect(exactFillAgreedKeys).toEqual(expectedExactFillAgreedKeys);
+          expect(exactFillAgreedKeys).toHaveLength(9);
+          expect(
+            exactFillDecoy.scenarios.steps.every((step) => step.baselineDistinctOk && step.headcountLineOk),
+          ).toBe(true);
+          expect(exactFillDecoy.digits.passed).toBe(true);
+          expect(exactFillDecoy.choices.steps).toHaveLength(1);
+          expect(exactFillDecoy.choices.steps[0]?.eventMatched).toBe(true);
+          expect(exactFillDecoy.choices.steps[0]?.confirmationMatched).toBe(true);
+          expect(exactFillDecoy.choices.headcountPreservedAfterUndoOk).toBe(true);
+          expect(exactFillDecoy.choices.passed).toBe(true);
+          expect(exactFillDecoy.reasons).toEqual(expectedExactFillDecoyReasons);
         }
       } finally {
         server.stop(true);
