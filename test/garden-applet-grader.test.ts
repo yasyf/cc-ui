@@ -1831,7 +1831,7 @@ describe("invented-garden-opening whole-applet browser grader calibration", () =
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "passes working reference and rejects initially matched stale decoy for exact reasons at 390 touch and 1280 desktop",
@@ -2154,7 +2154,7 @@ describe("invented-garden-opening plan clarity and layout regressions", () => {
   let browser: Browser;
   beforeAll(async () => {
     browser = await getBrowser();
-  }, 20_000);
+  }, 45_000);
 
   test(
     "verifies dynamic winner picture, surfaced constraints, over-budget distinction, Pick clearance, and 1-6 badges with single-fault regressions at 390 touch and 1280 desktop",

@@ -98,7 +98,7 @@ async function runQuietProbe(browser: Browser, html: string) {
 
 describe("invented-quiet-hours rule hold calibration", () => {
   let browser: Browser;
-  beforeAll(async () => { browser = await getBrowser(); }, 20_000);
+  beforeAll(async () => { browser = await getBrowser(); }, 45_000);
   test("same probe passes working rule-hold view and rejects missed lapse just past 55 min", async () => {
     const decision = loadDecisionInput("invented-quiet-hours").decision as unknown as QuietDecision;
     const working = await runQuietProbe(browser, buildQuietViewHtml(decision, false));

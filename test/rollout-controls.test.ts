@@ -97,7 +97,7 @@ async function runRolloutProbe(browser: Browser, html: string) {
 
 describe("eval-rollout deadline consequence calibration", () => {
   let browser: Browser;
-  beforeAll(async () => { browser = await getBrowser(); }, 20_000);
+  beforeAll(async () => { browser = await getBrowser(); }, 45_000);
   test("same probe passes working rollout view and rejects view that claims on time past deadline", async () => {
     const evidence = (loadDecisionInput("eval-rollout").decision as unknown as { evidence: RolloutEvidence }).evidence;
     const working = await runRolloutProbe(browser, buildRolloutViewHtml(evidence, false));
