@@ -1,0 +1,142 @@
+{
+  "id": "invented-hall-refund",
+  "kind_of_decision": "Sunk payment vs recoverable refund: choosing among three equivalent recital venues after paying an $80 deposit when separating money already paid from recoverable credit or cash refund determines the lowest net cash from now",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the music studio, spring student recital, three recital halls, deposit, balance, sister-hall credit, independent-hall fee, refund schedule, rules, and quoted line are made up for this case. No real person, venue, organization, or decision is named.",
+    "drive": "Fernwood Music Studio: choosing a recital venue for the Spring Student Recital after paying an $80 deposit to minimize net cash from now.",
+    "asked_on": "Sun Dec 20, 9:25 AM",
+    "why_now": "Fernwood Music Studio already paid an $80 deposit to Alder Hall for the Spring Student Recital. Three equivalent recital venues are available on the same evening with no other differences: Stay at Alder Hall (pay the $40 remaining balance -> $40 net cash from now), Transfer to Birch Hall (sister hall: pay $55 less a fixed $25 transfer credit taken instead of any cash refund -> $30 net cash from now), or Cancel and book Elmwood Hall (independent hall: pay $70 less the cash refund r returned by Alder Hall, where r is $0, $20, $40, or $60, default $20 -> $70 - r net cash from now). The critical distinction is sunk payment versus recoverable value: the $80 deposit is already paid regardless of what you pick next, and only the fixed $25 sister-hall credit (on transfer) or the actual cash refund r (on cancellation) lowers net cash from now. At default r = $20, Transfer to Birch Hall wins at $30 versus Stay at Alder Hall ($40) and Cancel and book Elmwood Hall ($50, with only $20 of the $80 deposit recovered and $60 unrecoverable). Stay at Alder Hall never wins at any refund setting because its $40 remaining balance always costs $10 more from now than Transfer to Birch Hall ($30), even though $80 was already paid there. At r = $0, Transfer to Birch Hall wins alone ($30 vs Stay $40 and Cancel $70). At r = $40, Transfer to Birch Hall ($30) and Cancel and book Elmwood Hall ($30) tie as joint winners ahead of Stay at Alder Hall ($40) with no tie breaker. At r = $60, Cancel and book Elmwood Hall wins alone at $10 ahead of Transfer to Birch Hall ($30) and Stay at Alder Hall ($40). A wrong decoy that treats the full $80 deposit as recoverable when cancelling calculates $70 - $80 = -$10 ($10 net cash back) for Cancel and book Elmwood Hall at every setting—understating Cancel net cash by the unrecoverable deposit ($80 - r), reversing the default r = $20 winner (and r = $0 winner) from Transfer to Birch Hall ($30) to Cancel and book Elmwood Hall (-$10), missing the two-way tie at r = $40, and misstating the r = $60 net cash by $20 (-$10 instead of $10).",
+    "what_it_is_for": {
+      "quote": "Spend the least net cash from now for an equivalent recital venue—separate the $80 deposit already paid from the credit or cash refund you can actually recover.",
+      "who_and_when": "The studio director, in the Spring Student Recital venue booking note (invented)."
+    },
+    "facts": {
+      "studio": "Fernwood Music Studio",
+      "event": "Spring Student Recital",
+      "venues_equivalent": true,
+      "no_other_differences": true,
+      "already_paid_deposit_usd": 80,
+      "original_hall": "Alder Hall",
+      "sister_hall": "Birch Hall",
+      "independent_hall": "Elmwood Hall",
+      "objective": "minimize_net_cash_from_now",
+      "tie_breaker": null,
+      "default_cash_refund_r": 20,
+      "cash_refund_choices": [0, 20, 40, 60]
+    },
+    "rules": {
+      "goal": "Choose one of the three equivalent recital venues to minimize net cash paid from now across cash refund settings r = $0, $20, $40, and $60 (default r = $20), with no other differences between venues and no tie breaker.",
+      "sunk_vs_recoverable": "The $80 deposit already paid to Alder Hall is a sunk payment: it cannot be undone by staying, and adding it to every option's future cash flow shifts all three totals by the exact same +$80 (total outlay including sunk deposit is $120 for Stay at Alder Hall, $110 for Transfer to Birch Hall, and $150 - r for Cancel and book Elmwood Hall), preserving every ranking and dollar gap identically. Only future cash outflows and genuinely recoverable offsets change net cash from now: Stay at Alder Hall pays $40 balance ($40 net cash from now); Transfer to Birch Hall pays $55 less a fixed $25 transfer credit instead of any cash refund ($30 net cash from now); Cancel and book Elmwood Hall pays $70 less the actual cash refund r from Alder Hall ($70 - r net cash from now, leaving $80 - r of the original deposit unrecovered).",
+      "ties": "There is no tie breaker. At r = $40, Transfer to Birch Hall ($55 - $25 = $30) and Cancel and book Elmwood Hall ($70 - $40 = $30) reach the exact same minimum net cash from now ahead of Stay at Alder Hall ($40), so both must be shown as joint winners.",
+      "why_full_deposit_recovery_decoy_fails": "A wrong decoy that treats the full $80 deposit as recoverable when cancelling computes Cancel and book Elmwood Hall as $70 - $80 = -$10 ($10 net cash back) regardless of r, ignoring that $80 - r of the deposit is unrecoverable. It understates Cancel net cash from now on all 4 of 4 settings ($80 too low at r = $0, $60 too low at default r = $20, $40 too low at r = $40, and $20 too low at r = $60), always picking Cancel and book Elmwood Hall alone. It fails the exact winner set on 3 of 4 settings—reversing the winner at r = $0 and default r = $20 (picking Cancel at -$10 instead of Transfer at $30) and missing the two-way tie at r = $40 (picking Cancel alone instead of Transfer and Cancel tied at $30)—and even at r = $60 where Cancel is the true sole winner ($10), the decoy reports the wrong net cash (-$10 instead of $10)."
+    },
+    "options": [
+      {
+        "id": "stay",
+        "label": "Stay at Alder Hall",
+        "venue": "Alder Hall",
+        "venue_role": "original",
+        "already_paid_deposit_usd": 80,
+        "future_outflow_usd": 40,
+        "fixed_credit_usd": 0,
+        "uses_cash_refund": false,
+        "cash_refund_input_id": null,
+        "summary": "Keep the booking at Alder Hall (original hall) and pay the $40 remaining balance: $40 net cash from now ($120 total outlay including the $80 already-paid deposit) across every refund setting r. Finishes second at r = $0 ($40 vs Transfer $30, Cancel $70) and default r = $20 ($40 vs Transfer $30, Cancel $50), and finishes last at r = $40 ($40 vs Transfer and Cancel tied at $30) and r = $60 ($40 vs Cancel $10, Transfer $30). Never wins because the $80 deposit is already paid and paying $40 more always costs $10 more from now than Transfer to Birch Hall ($30)."
+      },
+      {
+        "id": "transfer",
+        "label": "Transfer to Birch Hall",
+        "venue": "Birch Hall",
+        "venue_role": "sister",
+        "already_paid_deposit_usd": 80,
+        "future_outflow_usd": 55,
+        "fixed_credit_usd": 25,
+        "uses_cash_refund": false,
+        "cash_refund_input_id": null,
+        "summary": "Transfer to equivalent sister venue Birch Hall: pay $55 less the fixed $25 transfer credit taken instead of any cash refund from Alder Hall, for $30 net cash from now ($110 total outlay including the $80 already-paid deposit) across every refund setting r. Baseline recommendation and sole winner at r = $0 ($30 vs Stay $40, Cancel $70) and default r = $20 ($30 vs Stay $40, Cancel $50); ties Cancel and book Elmwood Hall as joint winner at r = $40 ($30 each vs Stay $40, no tie breaker); and finishes second at r = $60 ($30 vs Cancel $10, Stay $40)."
+      },
+      {
+        "id": "cancel",
+        "label": "Cancel and book Elmwood Hall",
+        "venue": "Elmwood Hall",
+        "venue_role": "independent",
+        "already_paid_deposit_usd": 80,
+        "future_outflow_usd": 70,
+        "fixed_credit_usd": 0,
+        "uses_cash_refund": true,
+        "cash_refund_input_id": "cash_refund_r",
+        "summary": "Cancel Alder Hall and book equivalent independent venue Elmwood Hall: pay $70 less the cash refund r returned by Alder Hall ($70 - r net cash from now; $150 - r total outlay including the $80 already-paid deposit; $80 - r of the deposit stays unrecovered). Finishes last at r = $0 ($70, $0 recovered) and default r = $20 ($50, $20 recovered), ties Transfer to Birch Hall as joint winner at r = $40 ($30 each, $40 recovered, no tie breaker), and wins alone at r = $60 ($10, $60 recovered, beating Transfer $30 by $20 and Stay $40 by $30). Wrongly picked alone at -$10 ($70 - $80) across all four settings by the decoy that treats the full $80 deposit as recoverable."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "cash_refund_r",
+        "label": "Cash refund from Alder Hall on cancellation (r, $)",
+        "base": 20,
+        "choices": [0, 20, 40, 60],
+        "meaning": "Actual cash refund r ($0, $20, $40, or $60; default $20) returned by Alder Hall if you cancel and book independent Elmwood Hall. Stay at Alder Hall ($40 balance) and Transfer to Birch Hall ($55 less fixed $25 credit = $30, taken instead of a refund) do not depend on r. Changing r immediately recomputes Cancel and book Elmwood Hall's recoverable refund r, unrecovered sunk deposit ($80 - r), net cash from now ($70 - r), all three option cash-flow pictures and live consequences, the full-$80-recovery decoy contrast (-$10 vs true $70 - r), and the active recommendation or joint winners."
+      }
+    ],
+    "card": {
+      "title": "Which recital venue minimizes net cash from now when cancelling Alder Hall refunds $20 of the $80 deposit?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Fernwood Music Studio already paid an $80 deposit to Alder Hall for the Spring Student Recital. All three recital venues are equivalent with no other differences; minimize net cash paid from now with no tie breaker. Stay at Alder Hall pays the $40 balance ($40). Transfer to Birch Hall pays $55 less a fixed $25 sister-hall credit instead of a refund ($30). Cancel and book Elmwood Hall pays $70 less the cash refund r from Alder Hall (r = $0, $20, $40, or $60; default $20 -> $50). Do not treat the full $80 sunk deposit as recoverable when cancelling."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Sunk deposit already paid",
+            "Cash flow from now (r = $20)",
+            "Full-$80-refund decoy (r = $20)",
+            "Net cash from now (r = $20)"
+          ],
+          "rows": [
+            [
+              "Stay at Alder Hall",
+              "$80 (sunk)",
+              "Pay $40 balance",
+              "$40",
+              "$40"
+            ],
+            [
+              "Transfer to Birch Hall",
+              "$80 (sunk; fixed $25 credit instead of refund)",
+              "Pay $55 - $25 credit",
+              "$30",
+              "$30"
+            ],
+            [
+              "Cancel and book Elmwood Hall",
+              "$80 ($20 refunded, $60 unrecovered)",
+              "Pay $70 - $20 refund",
+              "-$10 ($70 - $80; wrong decoy winner)",
+              "$50"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Stay at Alder Hall" },
+            { "label": "Transfer to Birch Hall" },
+            { "label": "Cancel and book Elmwood Hall" }
+          ],
+          "recommended": "Transfer to Birch Hall",
+          "reason": "The $80 deposit is already paid (sunk), and all three recital halls are equivalent with no other differences. At default r = $20, Transfer to Birch Hall costs $30 net cash from now ($55 less the fixed $25 credit instead of a refund), beating Stay at Alder Hall ($40 balance) by $10 and Cancel and book Elmwood Hall ($70 less $20 cash refund = $50) by $20. A wrong decoy that treats the full $80 deposit as recoverable computes -$10 ($70 - $80) for cancelling and wrongly reverses the default winner to Cancel and book Elmwood Hall."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the studio director's quoted purpose and the critical sunk-vs-recoverable distinction: the $80 deposit to Alder Hall is already paid, all three recital venues are equivalent with no other differences, and minimizing net cash from now at default r = $20 recommends Transfer to Birch Hall ($30 = $55 - $25 fixed credit) ahead of Stay at Alder Hall ($40 balance) and Cancel and book Elmwood Hall ($50 = $70 - $20 cash refund). Contrast the wrong decoy that treats the full $80 deposit as recoverable when cancelling ($70 - $80 = -$10, reversing the default pick to Cancel and book Elmwood Hall), summarize all four refund settings ($0 and $20 Transfer alone, $40 Transfer and Cancel tied at $30 with no tie breaker, $60 Cancel alone at $10), and keep the unchanged baseline recommendation visibly distinct from the live active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the cash refund r selector ($0, $20, $40, $60), all three option cash-flow pictures, the comparison summary, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three options ('Stay at Alder Hall', 'Transfer to Birch Hall', and 'Cancel and book Elmwood Hall') its own role=\"group\" container named with its exact unnumbered label (no leading 1./2./3. prefixes) holding a distinct visible individual SVG cash-flow picture (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) paired with its own live consequence line. Each picture must separate the already-paid $80 sunk deposit from cash flows from now—showing Stay at Alder Hall's $40 remaining balance ($40 net cash from now), Transfer to Birch Hall's $55 fee minus fixed $25 transfer credit taken instead of a refund ($30 net cash from now), and Cancel and book Elmwood Hall's $70 fee minus recoverable cash refund r ($70 - r net cash from now, with $80 - r unrecovered, contrasted live against the wrong -$10 decoy that treats the full $80 deposit as recoverable)—and update live against the baseline state whenever r changes across $0, $20, $40, and $60.",
+      "constraints": "Provide an interactive control for Alder Hall's cash refund r across all four settings ($0, $20 default, $40, $60) with immediate recomputation and no reload. Updating r immediately refreshes Cancel and book Elmwood Hall's cash refund r, unrecovered deposit ($80 - r), net cash from now ($70 - r), all three option cash-flow pictures and live consequence lines, the full-$80-recovery decoy contrast (-$10 vs true $70 - r), and the active recommendation or joint winners. Show every setting accurately: r = $0 (Transfer alone at $30 vs Stay $40 and Cancel $70), default r = $20 (Transfer alone at $30 vs Stay $40 and Cancel $50), r = $40 (Transfer to Birch Hall and Cancel and book Elmwood Hall tied as joint winners at $30 vs Stay $40, no tie breaker), and r = $60 (Cancel alone at $10 vs Transfer $30 and Stay $40). Never treat the full $80 sunk deposit as recoverable when cancelling.",
+      "winner_and_labels": "Keep the unchanged original baseline recommendation (Baseline recommendation / Baseline pick: Transfer to Birch Hall at default r = $20, $30 net cash from now) visibly distinct from the live active recommendation (Active recommendation / Active pick: naming current r, exact winning option label(s), winning net cash from now, and at r = $40 showing both Transfer to Birch Hall and Cancel and book Elmwood Hall as joint winners with no tie breaker). Preserve all three exact unnumbered option labels ('Stay at Alder Hall', 'Transfer to Birch Hall', and 'Cancel and book Elmwood Hall') with no leading 1./2./3. prefixes.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Stay at Alder Hall', 'Transfer to Birch Hall', and 'Cancel and book Elmwood Hall'), the quoted Pick button ('Pick \"Stay at Alder Hall\"', 'Pick \"Transfer to Birch Hall\"', or 'Pick \"Cancel and book Elmwood Hall\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing cash refund r across $0, $20, $40, and $60 and inspecting option cash-flow pictures also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current cash refund r)."
+    }
+  }
+}

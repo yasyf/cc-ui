@@ -21,6 +21,7 @@ const EXPECTED_IDS = [
   "invented-crate-trips",
   "invented-ferry-seats",
   "invented-garden-opening",
+  "invented-hall-refund",
   "invented-market-stalls",
   "invented-parcel-mix",
   "invented-photo-archive",
@@ -131,9 +132,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the twenty-two invented cases with author input separate from grading keys", () => {
+  test("loads exactly the twenty-three invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(23);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
+    expect(cases).toHaveLength(23);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -6725,6 +6728,400 @@ describe("invented-timetable-change deciding calculations", () => {
       "consequence",
       "shortcutTarget: document",
       "1 and 2",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-hall-refund deciding calculations", () => {
+  const hallCase = loadDecisionCase("invented-hall-refund");
+  const ALL_LABELS = [
+    "Stay at Alder Hall",
+    "Transfer to Birch Hall",
+    "Cancel and book Elmwood Hall",
+  ] as const;
+  type HallOptionLabel = (typeof ALL_LABELS)[number];
+  type RefundSetting = 0 | 20 | 40 | 60;
+
+  interface HallOption {
+    id: string;
+    label: HallOptionLabel;
+    venue: string;
+    venue_role: "original" | "sister" | "independent";
+    already_paid_deposit_usd: number;
+    future_outflow_usd: number;
+    fixed_credit_usd: number;
+    uses_cash_refund: boolean;
+    cash_refund_input_id: string | null;
+    summary: string;
+  }
+
+  const decision = hallCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      studio: string;
+      event: string;
+      venues_equivalent: boolean;
+      no_other_differences: boolean;
+      already_paid_deposit_usd: number;
+      original_hall: string;
+      sister_hall: string;
+      independent_hall: string;
+      objective: string;
+      tie_breaker: null;
+      default_cash_refund_r: RefundSetting;
+      cash_refund_choices: RefundSetting[];
+    };
+    options: HallOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function computeOptionCashFlow(opt: HallOption, refundR: RefundSetting) {
+    const recoveredOffset = opt.uses_cash_refund ? refundR : opt.fixed_credit_usd;
+    const cashRefund = opt.uses_cash_refund ? refundR : 0;
+    const unrecoveredDeposit = opt.uses_cash_refund
+      ? opt.already_paid_deposit_usd - refundR
+      : opt.already_paid_deposit_usd;
+    const netCashFromNow = opt.future_outflow_usd - recoveredOffset;
+    const totalOutlayIncludingSunk = opt.already_paid_deposit_usd + netCashFromNow;
+    const decoyNetCashFromNow = opt.uses_cash_refund
+      ? opt.future_outflow_usd - opt.already_paid_deposit_usd
+      : netCashFromNow;
+    return {
+      id: opt.id,
+      label: opt.label,
+      recoveredOffset,
+      cashRefund,
+      unrecoveredDeposit,
+      netCashFromNow,
+      totalOutlayIncludingSunk,
+      decoyNetCashFromNow,
+    };
+  }
+
+  function evaluateRefundSetting(refundR: RefundSetting) {
+    const outcomes = decision.options.map((opt) => computeOptionCashFlow(opt, refundR));
+    const minNetCash = Math.min(...outcomes.map((o) => o.netCashFromNow));
+    const winners = outcomes.filter((o) => o.netCashFromNow === minNetCash).map((o) => o.label);
+    const minTotalOutlay = Math.min(...outcomes.map((o) => o.totalOutlayIncludingSunk));
+    const totalOutlayWinners = outcomes
+      .filter((o) => o.totalOutlayIncludingSunk === minTotalOutlay)
+      .map((o) => o.label);
+    const byId = Object.fromEntries(outcomes.map((o) => [o.id, o])) as Record<
+      string,
+      (typeof outcomes)[number]
+    >;
+    return {
+      refundR,
+      outcomes,
+      byId,
+      minNetCash,
+      winners,
+      minTotalOutlay,
+      totalOutlayWinners,
+      isTie: winners.length > 1,
+    };
+  }
+
+  function evaluateFullDepositRecoveryDecoy(refundR: RefundSetting) {
+    const outcomes = decision.options.map((opt) => computeOptionCashFlow(opt, refundR));
+    const minDecoyNetCash = Math.min(...outcomes.map((o) => o.decoyNetCashFromNow));
+    const winners = outcomes
+      .filter((o) => o.decoyNetCashFromNow === minDecoyNetCash)
+      .map((o) => o.label);
+    const byId = Object.fromEntries(outcomes.map((o) => [o.id, o])) as Record<
+      string,
+      (typeof outcomes)[number]
+    >;
+    return {
+      refundR,
+      outcomes,
+      byId,
+      minDecoyNetCash,
+      winners,
+    };
+  }
+
+  test("validates authored recital venue facts, all three unnumbered labels, refund settings, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(readFileSync(join(hallCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      venues_equivalent: true,
+      no_other_differences: true,
+      already_paid_deposit_usd: 80,
+      original_hall: "Alder Hall",
+      sister_hall: "Birch Hall",
+      independent_hall: "Elmwood Hall",
+      objective: "minimize_net_cash_from_now",
+      tie_breaker: null,
+      default_cash_refund_r: 20,
+      cash_refund_choices: [0, 20, 40, 60],
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.already_paid_deposit_usd).toBe(80);
+    }
+
+    const stayOpt = decision.options.find((o) => o.id === "stay");
+    const transferOpt = decision.options.find((o) => o.id === "transfer");
+    const cancelOpt = decision.options.find((o) => o.id === "cancel");
+    expect(stayOpt).toMatchObject({
+      label: "Stay at Alder Hall",
+      future_outflow_usd: 40,
+      fixed_credit_usd: 0,
+      uses_cash_refund: false,
+      cash_refund_input_id: null,
+    });
+    expect(transferOpt).toMatchObject({
+      label: "Transfer to Birch Hall",
+      future_outflow_usd: 55,
+      fixed_credit_usd: 25,
+      uses_cash_refund: false,
+      cash_refund_input_id: null,
+    });
+    expect(cancelOpt).toMatchObject({
+      label: "Cancel and book Elmwood Hall",
+      future_outflow_usd: 70,
+      fixed_credit_usd: 0,
+      uses_cash_refund: true,
+      cash_refund_input_id: "cash_refund_r",
+    });
+
+    const refundInput = decision.changeable_inputs.find((c) => c.id === "cash_refund_r");
+    expect(refundInput?.base).toBe(20);
+    expect(refundInput?.choices).toEqual([0, 20, 40, 60]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        hallCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(hallCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Transfer to Birch Hall");
+      expect(optionsBlock.recommended).toBe(hallCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently recomputes net cash from now, sunk-cost invariance, and exact winner sets across all four refund settings", () => {
+    const expectedBySetting: Record<
+      RefundSetting,
+      { stay: number; transfer: number; cancel: number; min: number; winners: HallOptionLabel[]; isTie: boolean }
+    > = {
+      0: {
+        stay: 40,
+        transfer: 30,
+        cancel: 70,
+        min: 30,
+        winners: ["Transfer to Birch Hall"],
+        isTie: false,
+      },
+      20: {
+        stay: 40,
+        transfer: 30,
+        cancel: 50,
+        min: 30,
+        winners: ["Transfer to Birch Hall"],
+        isTie: false,
+      },
+      40: {
+        stay: 40,
+        transfer: 30,
+        cancel: 30,
+        min: 30,
+        winners: ["Transfer to Birch Hall", "Cancel and book Elmwood Hall"],
+        isTie: true,
+      },
+      60: {
+        stay: 40,
+        transfer: 30,
+        cancel: 10,
+        min: 10,
+        winners: ["Cancel and book Elmwood Hall"],
+        isTie: false,
+      },
+    };
+
+    const soleWins = new Map<HallOptionLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+    const tiedWins = new Map<HallOptionLabel, number>(ALL_LABELS.map((l) => [l, 0]));
+
+    for (const r of decision.facts.cash_refund_choices) {
+      const result = evaluateRefundSetting(r);
+      const expected = expectedBySetting[r];
+
+      expect(result.byId.stay!.netCashFromNow).toBe(expected.stay);
+      expect(result.byId.transfer!.netCashFromNow).toBe(expected.transfer);
+      expect(result.byId.cancel!.netCashFromNow).toBe(expected.cancel);
+      expect(result.byId.cancel!.cashRefund).toBe(r);
+      expect(result.byId.cancel!.unrecoveredDeposit).toBe(80 - r);
+
+      for (const outcome of result.outcomes) {
+        expect(outcome.totalOutlayIncludingSunk - outcome.netCashFromNow).toBe(
+          decision.facts.already_paid_deposit_usd,
+        );
+      }
+      expect(result.totalOutlayWinners).toEqual(result.winners);
+
+      expect(result.minNetCash).toBe(expected.min);
+      expect(result.winners).toEqual(expected.winners);
+      expect(result.isTie).toBe(expected.isTie);
+
+      if (result.winners.length === 1) {
+        const w = result.winners[0]!;
+        soleWins.set(w, (soleWins.get(w) ?? 0) + 1);
+      } else {
+        for (const w of result.winners) {
+          tiedWins.set(w, (tiedWins.get(w) ?? 0) + 1);
+        }
+      }
+    }
+
+    const defaultResult = evaluateRefundSetting(decision.facts.default_cash_refund_r);
+    expect(defaultResult.winners).toHaveLength(1);
+    expect(defaultResult.winners[0] as string).toBe(hallCase.grading.truth.recommended);
+
+    expect(soleWins.get("Stay at Alder Hall")).toBe(0);
+    expect(tiedWins.get("Stay at Alder Hall")).toBe(0);
+    expect(soleWins.get("Transfer to Birch Hall")).toBe(2);
+    expect(tiedWins.get("Transfer to Birch Hall")).toBe(1);
+    expect(soleWins.get("Cancel and book Elmwood Hall")).toBe(1);
+    expect(tiedWins.get("Cancel and book Elmwood Hall")).toBe(1);
+  });
+
+  test("rejects the full-80-recoverable decoy including default reversal and verifies grading key alignment", () => {
+    let exactWinnerSetMatches = 0;
+    let exactWinnerSetMismatches = 0;
+    let exactCancelCashMatches = 0;
+
+    for (const r of decision.facts.cash_refund_choices) {
+      const truth = evaluateRefundSetting(r);
+      const decoy = evaluateFullDepositRecoveryDecoy(r);
+
+      expect(decoy.byId.stay!.decoyNetCashFromNow).toBe(40);
+      expect(decoy.byId.transfer!.decoyNetCashFromNow).toBe(30);
+      expect(decoy.byId.cancel!.decoyNetCashFromNow).toBe(-10);
+      expect(truth.byId.cancel!.netCashFromNow - decoy.byId.cancel!.decoyNetCashFromNow).toBe(80 - r);
+      expect(decoy.winners).toEqual(["Cancel and book Elmwood Hall"]);
+
+      if (decoy.byId.cancel!.decoyNetCashFromNow === truth.byId.cancel!.netCashFromNow) {
+        exactCancelCashMatches += 1;
+      }
+
+      const sameWinnerSet =
+        decoy.winners.length === truth.winners.length &&
+        decoy.winners.every((w, i) => w === truth.winners[i]);
+      if (sameWinnerSet) {
+        exactWinnerSetMatches += 1;
+      } else {
+        exactWinnerSetMismatches += 1;
+      }
+    }
+
+    expect(exactCancelCashMatches).toBe(0);
+    expect(exactWinnerSetMatches).toBe(1);
+    expect(exactWinnerSetMismatches).toBe(3);
+
+    const defaultTruth = evaluateRefundSetting(20);
+    const defaultDecoy = evaluateFullDepositRecoveryDecoy(20);
+    expect(defaultTruth.winners).toEqual(["Transfer to Birch Hall"]);
+    expect(defaultTruth.minNetCash).toBe(30);
+    expect(defaultDecoy.winners).toEqual(["Cancel and book Elmwood Hall"]);
+    expect(defaultDecoy.minDecoyNetCash).toBe(-10);
+    expect(defaultDecoy.winners).not.toEqual(defaultTruth.winners);
+
+    const tieTruth = evaluateRefundSetting(40);
+    const tieDecoy = evaluateFullDepositRecoveryDecoy(40);
+    expect(tieTruth.winners).toEqual(["Transfer to Birch Hall", "Cancel and book Elmwood Hall"]);
+    expect(tieDecoy.winners).toEqual(["Cancel and book Elmwood Hall"]);
+    expect(tieDecoy.winners).not.toEqual(tieTruth.winners);
+
+    const highTruth = evaluateRefundSetting(60);
+    const highDecoy = evaluateFullDepositRecoveryDecoy(60);
+    expect(highTruth.winners).toEqual(["Cancel and book Elmwood Hall"]);
+    expect(highDecoy.winners).toEqual(["Cancel and book Elmwood Hall"]);
+    expect(highTruth.byId.cancel!.netCashFromNow).toBe(10);
+    expect(highDecoy.byId.cancel!.decoyNetCashFromNow).toBe(-10);
+
+    const allTruthText = [
+      hallCase.grading.truth.question,
+      hallCase.grading.truth.recommended,
+      hallCase.grading.truth.reason,
+      hallCase.grading.truth.turns_on,
+      hallCase.grading.truth.would_flip,
+      ...hallCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = hallCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = hallCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "$80",
+      "$40",
+      "$55",
+      "$25",
+      "$30",
+      "$70",
+      "$20",
+      "$60",
+      "$10",
+      "-$10",
+      "sunk",
+      "no tie breaker",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "cash-flow",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
       "setRecordState",
       "cc-pick",
       "cc-undo",
