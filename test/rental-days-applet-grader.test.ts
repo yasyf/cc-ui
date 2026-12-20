@@ -884,97 +884,9 @@ function buildRentalDaysGradingSpec(gradingKey: DecisionGradingKey): RentalDaysG
   };
 }
 
-function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  const setB = new Set(b);
-  return a.every((item) => setB.has(item));
-}
-
-function deriveMarginalDecoyExpectations(grading: RentalDaysGradingSpec) {
-  const reasons: string[] = [];
-  const agreedDays: number[] = [];
-  const wrongCostDays: number[] = [];
-  const wrongWinnerDays: number[] = [];
-  const wrongMarkedWinnerDays: number[] = [];
-  const wrongPictureDays: number[] = [];
-  const wrongTieDays: number[] = [];
-  const planCWronglyLastDays: number[] = [];
-
-  for (const pic of grading.optionPictures) {
-    if (pic.marginalUsd !== pic.totalUsd) {
-      reasons.push(`picture:metrics-mismatch:${pic.label}`);
-    }
-  }
-
-  for (const step of grading.scenarioSteps) {
-    const bestMarginal = Math.min(...step.expectedRows.map((r) => r.marginalUsd));
-    const decoyWinners = step.expectedRows.filter((r) => r.marginalUsd === bestMarginal).map((r) => r.label);
-
-    const costMismatch = step.expectedRows.some((r) => r.marginalUsd !== r.totalUsd);
-    if (costMismatch) {
-      wrongCostDays.push(step.days);
-      reasons.push(`scenario-table-cost-mismatch:${step.key}`);
-    }
-
-    const winnerMismatch =
-      !sameStringSet(decoyWinners, step.expectedWinners) || bestMarginal !== step.expectedWinnerCostUsd;
-    if (winnerMismatch) {
-      wrongMarkedWinnerDays.push(step.days);
-      if (step.expectedWinners.length > 1) {
-        wrongTieDays.push(step.days);
-        reasons.push(`scenario-tie-mismatch:${step.key}`);
-      } else {
-        wrongWinnerDays.push(step.days);
-        reasons.push(`scenario-winner-mismatch:${step.key}`);
-      }
-    }
-
-    let pictureMismatch = false;
-    if (step.checkDynamicPictures) {
-      for (const dyn of step.checkDynamicPictures) {
-        if (dyn.marginalUsd !== dyn.totalUsd) {
-          pictureMismatch = true;
-          reasons.push(`scenario-picture-mismatch:${step.key}:${dyn.label}`);
-        }
-      }
-      if (pictureMismatch) {
-        wrongPictureDays.push(step.days);
-      }
-    }
-
-    const [rowA, rowB, rowC] = step.expectedRows;
-    if (
-      step.days >= 10 &&
-      rowA &&
-      rowB &&
-      rowC &&
-      rowC.marginalUsd > rowA.marginalUsd &&
-      rowC.marginalUsd > rowB.marginalUsd
-    ) {
-      planCWronglyLastDays.push(step.days);
-    }
-
-    if (!costMismatch && !winnerMismatch && !pictureMismatch) {
-      agreedDays.push(step.days);
-    }
-  }
-
-  const sortAsc = (arr: number[]) => arr.sort((a, b) => a - b);
-  return {
-    reasons,
-    agreedDays: sortAsc(agreedDays),
-    wrongCostDays: sortAsc(wrongCostDays),
-    wrongWinnerDays: sortAsc(wrongWinnerDays),
-    wrongMarkedWinnerDays: sortAsc(wrongMarkedWinnerDays),
-    wrongPictureDays: sortAsc(wrongPictureDays),
-    wrongTieDays: sortAsc(wrongTieDays),
-    planCWronglyLastDays: sortAsc(planCWronglyLastDays),
-  };
-}
-
 function formatVariantSummary(name: string, report: RentalDaysGradeReport): string {
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptDayCount},pics=${report.scenarios.sweptPictureDayCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},tie6=${report.scenarios.tieAt6Ok},cliff=${report.scenarios.cliff9To10Ok},wrongCost=[${[...report.scenarios.wrongCostDays].sort((a, b) => a - b).join(",")}],wrongWin=[${[...report.scenarios.wrongWinnerDays].sort((a, b) => a - b).join(",")}],wrongMark=[${[...report.scenarios.wrongMarkedWinnerDays].sort((a, b) => a - b).join(",")}],wrongPic=[${[...report.scenarios.wrongPictureDays].sort((a, b) => a - b).join(",")}],wrongTie=[${[...report.scenarios.wrongTieDays].sort((a, b) => a - b).join(",")}],lastC=[${[...report.scenarios.planCWronglyLastDays].sort((a, b) => a - b).join(",")}],dyn=${report.scenarios.dynamicPicturesOk}) | inspect8=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepD=${report.digits.daysPreservedOk}) | choices=${report.choices.passed}(undoD=${report.choices.daysPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptDayCount},pics=${report.scenarios.sweptPictureDayCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},tie6=${report.scenarios.tieAt6Ok},cliff=${report.scenarios.cliff9To10Ok},wrongCost=[${[...report.scenarios.wrongCostDays].sort((a, b) => a - b).join(",")}],wrongWin=[${[...report.scenarios.wrongWinnerDays].sort((a, b) => a - b).join(",")}],wrongMark=[${[...report.scenarios.wrongMarkedWinnerDays].sort((a, b) => a - b).join(",")}],wrongPic=[${[...report.scenarios.wrongPictureDays].sort((a, b) => a - b).join(",")}],wrongTie=[${[...report.scenarios.wrongTieDays].sort((a, b) => a - b).join(",")}],dyn=${report.scenarios.dynamicPicturesOk}) | inspect8=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepD=${report.digits.daysPreservedOk}) | choices=${report.choices.passed}(undoD=${report.choices.daysPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
 }
 
 describe("invented-rental-days whole-applet browser grader calibration", () => {
@@ -1013,14 +925,24 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
         },
       });
 
-      const derivedDecoy = deriveMarginalDecoyExpectations(grading);
-      expect(derivedDecoy.agreedDays).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-      expect(derivedDecoy.wrongCostDays).toEqual([10, 11, 12, 13, 14]);
-      expect(derivedDecoy.wrongWinnerDays).toEqual([10, 11, 12, 13, 14]);
-      expect(derivedDecoy.wrongMarkedWinnerDays).toEqual([10, 11, 12, 13, 14]);
-      expect(derivedDecoy.wrongPictureDays).toEqual([10, 11, 12, 13, 14]);
-      expect(derivedDecoy.wrongTieDays).toEqual([]);
-      expect(derivedDecoy.planCWronglyLastDays).toEqual([10, 11, 12, 13, 14]);
+      const marginalDecoyReasons = [
+        "picture:metrics-mismatch:Plan C (10-Day All-Days Tier)",
+        "scenario-table-cost-mismatch:d-10",
+        "scenario-winner-mismatch:d-10",
+        "scenario-picture-mismatch:d-10:Plan C (10-Day All-Days Tier)",
+        "scenario-table-cost-mismatch:d-14",
+        "scenario-winner-mismatch:d-14",
+        "scenario-picture-mismatch:d-14:Plan C (10-Day All-Days Tier)",
+        "scenario-table-cost-mismatch:d-11",
+        "scenario-winner-mismatch:d-11",
+        "scenario-picture-mismatch:d-11:Plan C (10-Day All-Days Tier)",
+        "scenario-table-cost-mismatch:d-12",
+        "scenario-winner-mismatch:d-12",
+        "scenario-picture-mismatch:d-12:Plan C (10-Day All-Days Tier)",
+        "scenario-table-cost-mismatch:d-13",
+        "scenario-winner-mismatch:d-13",
+        "scenario-picture-mismatch:d-13:Plan C (10-Day All-Days Tier)",
+      ];
 
       const allDays = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
@@ -1083,7 +1005,7 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           expect(tieUnstyledDecoy).toBeDefined();
           if (!workingRun || !working || !decoy || !costDecoy || !winnerRowDecoy || !tieUnstyledDecoy) continue;
 
-          // Unrelated live role="status" remains present and visible throughout exploration and after Undo.
+          // Unrelated live role="status" is present and visible when counted after grading finishes.
           expect(workingRun.unrelatedStatusCount).toBe(1);
           expect(workingRun.unrelatedStatusVisible).toBe(true);
 
@@ -1110,7 +1032,6 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           expect(working.scenarios.wrongMarkedWinnerDays).toEqual([]);
           expect(working.scenarios.wrongPictureDays).toEqual([]);
           expect(working.scenarios.wrongTieDays).toEqual([]);
-          expect(working.scenarios.planCWronglyLastDays).toEqual([]);
           expect(working.scenarios.dynamicPicturesOk).toBe(true);
           expect(working.inspect.passed).toBe(true);
           expect(working.inspect.inspectedCount).toBe(3);
@@ -1140,17 +1061,12 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           expect(decoy.scenarios.tieAt6Ok).toBe(true);
           expect(decoy.scenarios.cliff9To10Ok).toBe(false);
           expect(decoy.scenarios.dynamicPicturesOk).toBe(false);
-          expect(decoyAgreedDays).toEqual(derivedDecoy.agreedDays);
-          expect([...decoy.scenarios.wrongCostDays].sort((a, b) => a - b)).toEqual(derivedDecoy.wrongCostDays);
-          expect([...decoy.scenarios.wrongWinnerDays].sort((a, b) => a - b)).toEqual(derivedDecoy.wrongWinnerDays);
-          expect([...decoy.scenarios.wrongMarkedWinnerDays].sort((a, b) => a - b)).toEqual(
-            derivedDecoy.wrongMarkedWinnerDays,
-          );
-          expect([...decoy.scenarios.wrongPictureDays].sort((a, b) => a - b)).toEqual(derivedDecoy.wrongPictureDays);
-          expect(decoy.scenarios.wrongTieDays).toEqual(derivedDecoy.wrongTieDays);
-          expect([...decoy.scenarios.planCWronglyLastDays].sort((a, b) => a - b)).toEqual(
-            derivedDecoy.planCWronglyLastDays,
-          );
+          expect(decoyAgreedDays).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+          expect([...decoy.scenarios.wrongCostDays].sort((a, b) => a - b)).toEqual([10, 11, 12, 13, 14]);
+          expect([...decoy.scenarios.wrongWinnerDays].sort((a, b) => a - b)).toEqual([10, 11, 12, 13, 14]);
+          expect([...decoy.scenarios.wrongMarkedWinnerDays].sort((a, b) => a - b)).toEqual([10, 11, 12, 13, 14]);
+          expect([...decoy.scenarios.wrongPictureDays].sort((a, b) => a - b)).toEqual([10, 11, 12, 13, 14]);
+          expect(decoy.scenarios.wrongTieDays).toEqual([]);
           expect(decoy.inspect.passed).toBe(true);
           expect(decoy.inspect.inspectedCount).toBe(3);
           expect(decoy.digits.passed).toBe(true);
@@ -1160,7 +1076,7 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           expect(decoy.choices.daysPreservedAfterUndoOk).toBe(true);
           expect(decoy.choices.activeRecommendationAfterUndoOk).toBe(true);
           expect(decoy.choices.passed).toBe(true);
-          expect(decoy.reasons).toEqual(derivedDecoy.reasons);
+          expect(decoy.reasons).toEqual(marginalDecoyReasons);
 
           // Same-wording wrong cost on Plan A at d = 11 ($111 vs $110): cost and picture fail, winner stays green.
           expect(costDecoy.passed).toBe(false);

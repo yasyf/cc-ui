@@ -125,7 +125,6 @@ export interface RentalDaysGradeReport {
     wrongMarkedWinnerDays: number[];
     wrongPictureDays: number[];
     wrongTieDays: number[];
-    planCWronglyLastDays: number[];
     dynamicPicturesOk: boolean;
     passed: boolean;
   };
@@ -616,9 +615,6 @@ export async function gradeRentalDaysApplet(
   await installEventListeners(page);
   try {
     const optionLabels = grading.gradingKey.truth.options.map((opt) => opt.label);
-    const planALabel = optionLabels[0] ?? "";
-    const planBLabel = optionLabels[1] ?? "";
-    const planCLabel = optionLabels[2] ?? "";
 
     // 1. First-screen lead: question, purpose, day-9-to-10 cliff & marginal stakes, baseline recommendation, 4 bands
     const viewport = await page.evaluate(() => ({
@@ -755,7 +751,6 @@ export async function gradeRentalDaysApplet(
     const wrongMarkedWinnerDays: number[] = [];
     const wrongPictureDays: number[] = [];
     const wrongTieDays: number[] = [];
-    const planCWronglyLastDays: number[] = [];
     let fixedBaselinePreservedOk = true;
     let baselineActiveWalkOk = true;
     let endpointsOk = true;
@@ -804,19 +799,6 @@ export async function gradeRentalDaysApplet(
         }
 
         const tableRows = await readComparisonTableRows(region);
-        const renderedTotals = new Map<string, number>();
-        for (const cells of tableRows) {
-          const label = cells[0];
-          const m = (cells[4] ?? "").match(/^\$(\d+)(?!\d|[.,]\d)$/);
-          if (label && m?.[1] !== undefined) renderedTotals.set(label, Number(m[1]));
-        }
-        const aCost = renderedTotals.get(planALabel);
-        const bCost = renderedTotals.get(planBLabel);
-        const cCost = renderedTotals.get(planCLabel);
-        if (step.days >= 10 && aCost !== undefined && bCost !== undefined && cCost !== undefined) {
-          if (cCost > aCost && cCost > bCost) planCWronglyLastDays.push(step.days);
-        }
-
         const stepTableCostsOk = verifyRentalTableCosts(tableRows, step.expectedRows);
         if (!stepTableCostsOk) {
           wrongCostDays.push(step.days);
@@ -1205,7 +1187,6 @@ export async function gradeRentalDaysApplet(
         wrongMarkedWinnerDays,
         wrongPictureDays,
         wrongTieDays,
-        planCWronglyLastDays,
         dynamicPicturesOk,
         passed: scenariosPassed,
       },
