@@ -508,7 +508,11 @@ function createReferenceFestivalCrewAdapter(): FestivalCrewPageAdapter {
         const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
         const visibleText = (el: Element | null): string =>
           el instanceof HTMLElement ? norm(el.innerText) : norm(el?.textContent);
-        const specialtyIn = (text: string) => text.match(/\bspecialty\s+(Photo|Sound|Lights)\b/i)?.[1] ?? null;
+        // innerText applies CSS text-transform (e.g. uppercase headings), so restore canonical case.
+        const specialtyIn = (text: string) => {
+          const found = text.match(/\bspecialty\s+(Photo|Sound|Lights)\b/i)?.[1];
+          return found ? found.charAt(0).toUpperCase() + found.slice(1).toLowerCase() : null;
+        };
         const soleLabelIn = (text: string): string | null => {
           const found = labels.filter((label) => text.includes(label));
           return found.length === 1 ? found[0]! : null;
