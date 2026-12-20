@@ -56,7 +56,22 @@ jobs:
           ./node_modules/.bin/playwright-core install ffmpeg
           echo "EXHIBIT_REVIEW_MEDIA_DIR=${media_dir}" >> "$GITHUB_ENV"
       - name: Test
-        run: bun test --path-ignore-patterns=test/garden-applet-grader.test.ts --path-ignore-patterns=test/quiet-applet-grader.test.ts
+        run: >-
+          bun test --path-ignore-patterns=test/garden-applet-grader.test.ts --path-ignore-patterns=test/quiet-applet-grader.test.ts
+          --path-ignore-patterns=test/archive-applet-grader.test.ts
+          --path-ignore-patterns=test/assembly-throughput-applet-grader.test.ts
+          --path-ignore-patterns=test/bakery-boxes-applet-grader.test.ts
+          --path-ignore-patterns=test/crate-trips-applet-grader.test.ts
+          --path-ignore-patterns=test/ferry-seats-applet-grader.test.ts
+          --path-ignore-patterns=test/market-stalls-applet-grader.test.ts
+          --path-ignore-patterns=test/parcel-mix-applet-grader.test.ts
+          --path-ignore-patterns=test/print-cutover-applet-grader.test.ts
+          --path-ignore-patterns=test/reader-overlap-applet-grader.test.ts
+          --path-ignore-patterns=test/rental-days-applet-grader.test.ts
+          --path-ignore-patterns=test/shared-outage-applet-grader.test.ts
+          --path-ignore-patterns=test/shuttle-deadline-applet-grader.test.ts
+          --path-ignore-patterns=test/stage-setup-applet-grader.test.ts
+          --path-ignore-patterns=test/workshop-mix-applet-grader.test.ts
       - name: Verify budget review media
         if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
@@ -301,10 +316,37 @@ jobs:
         run: bun install
       - name: Test
         run: bun test ./test/quiet-applet-grader.test.ts
+  applets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.14'
+      - name: Install dependencies
+        run: bun install
+      - name: Test
+        run: >-
+          bun test
+          ./test/archive-applet-grader.test.ts
+          ./test/assembly-throughput-applet-grader.test.ts
+          ./test/bakery-boxes-applet-grader.test.ts
+          ./test/crate-trips-applet-grader.test.ts
+          ./test/ferry-seats-applet-grader.test.ts
+          ./test/market-stalls-applet-grader.test.ts
+          ./test/parcel-mix-applet-grader.test.ts
+          ./test/print-cutover-applet-grader.test.ts
+          ./test/reader-overlap-applet-grader.test.ts
+          ./test/rental-days-applet-grader.test.ts
+          ./test/shared-outage-applet-grader.test.ts
+          ./test/shuttle-deadline-applet-grader.test.ts
+          ./test/stage-setup-applet-grader.test.ts
+          ./test/workshop-mix-applet-grader.test.ts
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [suite, garden, quiet]
+    needs: [suite, garden, quiet, applets]
     if: ${{ always() }}
     steps:
       - name: Verify test jobs succeeded
@@ -312,8 +354,9 @@ jobs:
           SUITE_RESULT: ${{ needs.suite.result }}
           GARDEN_RESULT: ${{ needs.garden.result }}
           QUIET_RESULT: ${{ needs.quiet.result }}
+          APPLETS_RESULT: ${{ needs.applets.result }}
         run: |
-          if [ "$SUITE_RESULT" != "success" ] || [ "$GARDEN_RESULT" != "success" ] || [ "$QUIET_RESULT" != "success" ]; then
-            echo "Required test jobs failed: suite=${SUITE_RESULT}, garden=${GARDEN_RESULT}, quiet=${QUIET_RESULT}" >&2
+          if [ "$SUITE_RESULT" != "success" ] || [ "$GARDEN_RESULT" != "success" ] || [ "$QUIET_RESULT" != "success" ] || [ "$APPLETS_RESULT" != "success" ]; then
+            echo "Required test jobs failed: suite=${SUITE_RESULT}, garden=${GARDEN_RESULT}, quiet=${QUIET_RESULT}, applets=${APPLETS_RESULT}" >&2
             exit 1
           fi
