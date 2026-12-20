@@ -15,6 +15,7 @@ const EXPECTED_IDS = [
   "eval-budget",
   "eval-exhibit-links",
   "eval-rollout",
+  "invented-assembly-throughput",
   "invented-bakery-boxes",
   "invented-ferry-seats",
   "invented-garden-opening",
@@ -126,7 +127,7 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the seventeen invented cases with author input separate from grading keys", () => {
+  test("loads exactly the eighteen invented cases with author input separate from grading keys", () => {
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
@@ -4877,6 +4878,394 @@ describe("invented-shared-outage deciding calculations", () => {
       "Pick",
       "Undo",
       "Shared circuit outage q and projection setup comparison",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-assembly-throughput deciding calculations", () => {
+  const throughputCase = loadDecisionCase("invented-assembly-throughput");
+  interface AssemblyOption {
+    id: string;
+    label: string;
+    station1_min: number;
+    station2_min: number | null;
+    station2_input_id: string | null;
+    summary: string;
+  }
+  const decision = throughputCase.input.decision as {
+    assembly: {
+      one_line_only: boolean;
+      equal_cost_options: boolean;
+      sequential_stations: number;
+      separate_concurrent_workers: boolean;
+      unlimited_buffers: boolean;
+      unlimited_demand: boolean;
+      no_downtime: boolean;
+      objective: string;
+      tie_breaker: string | null;
+      base_station2_min: number;
+      min_station2_min: number;
+      max_station2_min: number;
+    };
+    options: AssemblyOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: number;
+      range: [number, number];
+      step: number;
+      presets: number[];
+    }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const LINE_A = "Line A (Fast Prep, Slow Pack)";
+  const LINE_B = "Line B (Balanced Stations)";
+  const LINE_C = "Line C (Adjustable Pack)";
+
+  function formatRate2(cycleMin: number): string {
+    const hundredths = Math.floor((6000 * 2 + cycleMin) / (2 * cycleMin));
+    return `${Math.floor(hundredths / 100)}.${String(hundredths % 100).padStart(2, "0")}`;
+  }
+
+  function formatRateCell(cycleMin: number): string {
+    const rounded = formatRate2(cycleMin);
+    if (60 % cycleMin === 0) return `${rounded} kits/hr`;
+    return `${rounded} kits/hr (${formatRatio(reduceRatio(60, cycleMin))})`;
+  }
+
+  // Independent exact integer/rational oracle derived solely from station times A(2,8), B(6,6), C(4,x).
+  function oracleSetting(x: number) {
+    const raw: Array<{ label: string; s1: number; s2: number }> = [
+      { label: LINE_A, s1: 2, s2: 8 },
+      { label: LINE_B, s1: 6, s2: 6 },
+      { label: LINE_C, s1: 4, s2: x },
+    ];
+    const entries = raw.map((item) => {
+      const cycleMin = Math.max(item.s1, item.s2);
+      const firstKitMin = item.s1 + item.s2;
+      return {
+        ...item,
+        cycleMin,
+        rate: reduceRatio(60, cycleMin),
+        firstKitMin,
+        decoyRate: reduceRatio(60, firstKitMin),
+      };
+    });
+
+    const trueOrderedByRate = [...entries].sort((a, b) => compareRatios(b.rate, a.rate));
+    const trueOrderedByCycle = [...entries].sort((a, b) => a.cycleMin - b.cycleMin);
+    expect(trueOrderedByRate.map((e) => e.label)).toEqual(trueOrderedByCycle.map((e) => e.label));
+    const bestRate = trueOrderedByRate[0]!.rate;
+    const trueWinners = entries.filter((e) => compareRatios(e.rate, bestRate) === 0).map((e) => e.label);
+
+    const decoyOrderedBySum = [...entries].sort((a, b) => a.firstKitMin - b.firstKitMin);
+    const decoyOrderedByRate = [...entries].sort((a, b) => compareRatios(b.decoyRate, a.decoyRate));
+    expect(decoyOrderedBySum.map((e) => e.label)).toEqual(decoyOrderedByRate.map((e) => e.label));
+    const bestFirstKitMin = decoyOrderedBySum[0]!.firstKitMin;
+    const decoyWinners = entries.filter((e) => e.firstKitMin === bestFirstKitMin).map((e) => e.label);
+
+    return {
+      entries,
+      trueOrderedLabels: trueOrderedByRate.map((e) => e.label),
+      trueWinners,
+      decoyOrderedLabels: decoyOrderedBySum.map((e) => e.label),
+      decoyWinners,
+    };
+  }
+
+  function evaluateLine(opt: AssemblyOption, x: number) {
+    const s1 = opt.station1_min;
+    const s2 = opt.station2_min ?? x;
+    const cycleMin = Math.max(s1, s2);
+    const firstKitMin = s1 + s2;
+    return {
+      label: opt.label,
+      s1,
+      s2,
+      cycleMin,
+      rate: reduceRatio(60, cycleMin),
+      firstKitMin,
+      decoyRate: reduceRatio(60, firstKitMin),
+    };
+  }
+
+  function rankThroughput(x: number) {
+    const evaluated = decision.options.map((opt) => evaluateLine(opt, x));
+    const ordered = [...evaluated].sort((a, b) => compareRatios(b.rate, a.rate));
+    const best = ordered[0]!;
+    const winners = evaluated.filter((e) => compareRatios(e.rate, best.rate) === 0).map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  function rankFirstKitDecoy(x: number) {
+    const evaluated = decision.options.map((opt) => evaluateLine(opt, x));
+    const ordered = [...evaluated].sort((a, b) => a.firstKitMin - b.firstKitMin);
+    const best = ordered[0]!;
+    const winners = evaluated.filter((e) => e.firstKitMin === best.firstKitMin).map((e) => e.label);
+    return { evaluated, ordered, best, winners };
+  }
+
+  test("validates schema, pipeline rules, card rows, and default x = 7 reversal vs first-kit decoy A", () => {
+    const rawGrading = JSON.parse(readFileSync(join(throughputCase.dir, "grading.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.assembly).toEqual({
+      one_line_only: true,
+      equal_cost_options: true,
+      sequential_stations: 2,
+      separate_concurrent_workers: true,
+      unlimited_buffers: true,
+      unlimited_demand: true,
+      no_downtime: true,
+      objective: "maximize_steady_state_throughput",
+      tie_breaker: null,
+      base_station2_min: 7,
+      min_station2_min: 4,
+      max_station2_min: 12,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(
+      decision.options.map((o) => [o.station1_min, o.station2_min, o.station2_input_id]),
+    ).toEqual([
+      [2, 8, null],
+      [6, 6, null],
+      [4, null, "line_c_station2_min"],
+    ]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    expect(decision.changeable_inputs.map((c) => [c.id, c.base, c.range, c.step, c.presets])).toEqual([
+      ["line_c_station2_min", 7, [4, 12], 1, [4, 5, 6, 7, 8, 9, 12]],
+    ]);
+
+    const at7 = rankThroughput(7);
+    const decoy7 = rankFirstKitDecoy(7);
+    const oracle7 = oracleSetting(7);
+
+    expect(at7.evaluated.map((e) => e.cycleMin)).toEqual([8, 6, 7]);
+    expect(at7.evaluated.map((e) => formatRatio(e.rate))).toEqual(["15/2", "10/1", "60/7"]);
+    expect(at7.evaluated.map((e) => formatRate2(e.cycleMin))).toEqual(["7.50", "10.00", "8.57"]);
+    expect(at7.ordered.map((e) => e.label)).toEqual([LINE_B, LINE_C, LINE_A]);
+    expect(at7.winners).toEqual([LINE_B]);
+    expect(at7.ordered.map((e) => e.label)).toEqual(oracle7.trueOrderedLabels);
+
+    // Default reversal: minimizing first-kit sum (A 10, C 11, B 12) completely reverses B > C > A to A > C > B.
+    expect(decoy7.evaluated.map((e) => e.firstKitMin)).toEqual([10, 12, 11]);
+    expect(decoy7.evaluated.map((e) => formatRatio(e.decoyRate))).toEqual(["6/1", "5/1", "60/11"]);
+    expect(decoy7.ordered.map((e) => e.label)).toEqual([LINE_A, LINE_C, LINE_B]);
+    expect(decoy7.ordered.map((e) => e.label)).toEqual([...at7.ordered.map((e) => e.label)].reverse());
+    expect(decoy7.winners).toEqual([LINE_A]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      for (let i = 0; i < tableBlock.rows.length; i++) {
+        const [optLabel, stationsText, decoyText, cycleText, rateText] = tableBlock.rows[i]!;
+        const opt = decision.options[i]!;
+        const ev = at7.evaluated[i]!;
+        expect(optLabel).toBe(opt.label);
+        expect(stationsText).toBe(`${ev.s1} min, ${ev.s2} min`);
+        expect(decoyText).toBe(
+          decoy7.winners.includes(opt.label)
+            ? `${ev.firstKitMin} min (first-kit decoy winner)`
+            : `${ev.firstKitMin} min`,
+        );
+        expect(cycleText).toBe(`${ev.cycleMin} min`);
+        expect(rateText).toBe(formatRateCell(ev.cycleMin));
+      }
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(decision.options.map((o) => o.label));
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        throughputCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(throughputCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe(throughputCase.grading.truth.recommended);
+      expect(optionsBlock.recommended).toBe(LINE_B);
+      expect(at7.winners).toEqual([optionsBlock.recommended]);
+    }
+  });
+
+  test("independently verifies all 9 settings with exact integer oracle, x = 6 tie, winners, default reversal, decoy, and key alignment", () => {
+    const counts: Record<string, number> = {
+      [LINE_C]: 0,
+      [`${LINE_B}|${LINE_C}`]: 0,
+      [LINE_B]: 0,
+    };
+    const switchXs: number[] = [];
+    let prevKey = "";
+    let totalSettings = 0;
+    let decoyMatches = 0;
+    let decoyWrong = 0;
+    let decoyBWins = 0;
+    let trueAWins = 0;
+    let decoyStrictLastPicks = 0;
+
+    for (let x = 4; x <= 12; x++) {
+      totalSettings++;
+      const oracle = oracleSetting(x);
+      const res = rankThroughput(x);
+      const decoy = rankFirstKitDecoy(x);
+
+      expect(res.evaluated.map((e) => e.cycleMin)).toEqual(oracle.entries.map((e) => e.cycleMin));
+      expect(res.evaluated.map((e) => e.rate)).toEqual(oracle.entries.map((e) => e.rate));
+      expect(res.evaluated.map((e) => e.firstKitMin)).toEqual(oracle.entries.map((e) => e.firstKitMin));
+      expect(res.evaluated.map((e) => e.decoyRate)).toEqual(oracle.entries.map((e) => e.decoyRate));
+
+      expect(res.ordered.map((e) => e.label)).toEqual(oracle.trueOrderedLabels);
+      expect(res.winners).toEqual(oracle.trueWinners);
+      expect(decoy.ordered.map((e) => e.label)).toEqual(oracle.decoyOrderedLabels);
+      expect(decoy.winners).toEqual(oracle.decoyWinners);
+
+      const expectedWinners = x <= 5 ? [LINE_C] : x === 6 ? [LINE_B, LINE_C] : [LINE_B];
+      expect(res.winners).toEqual(expectedWinners);
+
+      const expectedDecoyWinners = x <= 5 ? [LINE_C] : x === 6 ? [LINE_A, LINE_C] : [LINE_A];
+      expect(decoy.winners).toEqual(expectedDecoyWinners);
+
+      if (res.winners.includes(LINE_A)) trueAWins++;
+      if (decoy.winners.includes(LINE_B)) decoyBWins++;
+
+      const winnerKey = res.winners.join("|");
+      if (prevKey && winnerKey !== prevKey) switchXs.push(x);
+      prevKey = winnerKey;
+      counts[winnerKey] = (counts[winnerKey] ?? 0) + 1;
+
+      if (decoy.winners.join("|") === winnerKey) {
+        decoyMatches++;
+      } else {
+        decoyWrong++;
+        const worstCycle = Math.max(...res.evaluated.map((e) => e.cycleMin));
+        const strictWorst = res.evaluated.filter((e) => e.cycleMin === worstCycle);
+        if (
+          decoy.winners.length === 1 &&
+          strictWorst.length === 1 &&
+          strictWorst[0]!.label === decoy.winners[0]
+        ) {
+          decoyStrictLastPicks++;
+        }
+      }
+    }
+
+    expect(totalSettings).toBe(9);
+    expect(switchXs).toEqual([6, 7]);
+    expect(counts).toEqual({
+      [LINE_C]: 2,
+      [`${LINE_B}|${LINE_C}`]: 1,
+      [LINE_B]: 6,
+    });
+    expect(trueAWins).toBe(0);
+    expect(decoyBWins).toBe(0);
+    expect(decoyMatches).toBe(2);
+    expect(decoyWrong).toBe(7);
+    expect(decoyStrictLastPicks).toBe(1);
+
+    // Explicit x = 6 tie check (B and C tie at 6 min / 10 kits/hr; decoy wrongly ties A and C at 10 min and puts B last).
+    const at6 = oracleSetting(6);
+    expect(at6.trueWinners).toEqual([LINE_B, LINE_C]);
+    expect(at6.decoyWinners).toEqual([LINE_A, LINE_C]);
+    expect(at6.decoyOrderedLabels[2]).toBe(LINE_B);
+
+    // Explicit secondary tie at x = 8 (A and C tie for 2nd at 8 min / 7.50 kits/hr) and flip at x = 9 (C strictly last).
+    const at8 = oracleSetting(8);
+    expect(at8.trueWinners).toEqual([LINE_B]);
+    expect(compareRatios(at8.entries[0]!.rate, at8.entries[2]!.rate)).toBe(0);
+    const at9 = oracleSetting(9);
+    expect(at9.trueOrderedLabels).toEqual([LINE_B, LINE_A, LINE_C]);
+
+    const allNine: Array<[number, [number, number, number], string, string, string[], string[]]> = [
+      [4, [8, 6, 4], "15/1", "15.00", [LINE_C], [LINE_C]],
+      [5, [8, 6, 5], "12/1", "12.00", [LINE_C], [LINE_C]],
+      [6, [8, 6, 6], "10/1", "10.00", [LINE_B, LINE_C], [LINE_A, LINE_C]],
+      [7, [8, 6, 7], "60/7", "8.57", [LINE_B], [LINE_A]],
+      [8, [8, 6, 8], "15/2", "7.50", [LINE_B], [LINE_A]],
+      [9, [8, 6, 9], "20/3", "6.67", [LINE_B], [LINE_A]],
+      [10, [8, 6, 10], "6/1", "6.00", [LINE_B], [LINE_A]],
+      [11, [8, 6, 11], "60/11", "5.45", [LINE_B], [LINE_A]],
+      [12, [8, 6, 12], "5/1", "5.00", [LINE_B], [LINE_A]],
+    ];
+    for (const [x, expectedCycles, expectedCRatio, expectedCRate2, expectedWinners, expectedDecoy] of allNine) {
+      const res = rankThroughput(x);
+      const decoy = rankFirstKitDecoy(x);
+      expect(res.evaluated.map((e) => e.cycleMin)).toEqual(expectedCycles);
+      expect(formatRatio(res.evaluated[2]!.rate)).toBe(expectedCRatio);
+      expect(formatRate2(res.evaluated[2]!.cycleMin)).toBe(expectedCRate2);
+      expect(res.winners).toEqual(expectedWinners);
+      expect(decoy.winners).toEqual(expectedDecoy);
+    }
+
+    const allTruthText = [
+      throughputCase.grading.truth.question,
+      throughputCase.grading.truth.recommended,
+      throughputCase.grading.truth.reason,
+      throughputCase.grading.truth.turns_on,
+      throughputCase.grading.truth.would_flip,
+      ...throughputCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = throughputCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = throughputCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      "10.00",
+      "8.57",
+      "60/7",
+      "7.50",
+      "15.00",
+      "12.00",
+      "6.67",
+      "5.00",
+      "bottleneck",
+      "first-kit",
+      "joint winners",
+      "no tie breaker",
+      "exact",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "desktop",
+      "picture",
+      "consequences",
+      "Baseline",
+      "Active",
+      "is-winner",
+      "shortcutTarget: document",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "preserving",
+      "Pick",
+      "Undo",
+      "Line C Station 2 time x and throughput comparison",
     ]) {
       expect(allTasksText).toContain(token);
       expect(allMustText).toContain(token);
