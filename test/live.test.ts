@@ -622,9 +622,6 @@ describe("live updates, events, and sandboxed custom block", () => {
           el.addEventListener("cc-model", (e) => {
             w.__hostModelRequests = (w.__hostModelRequests ?? 0) + 1;
             const { id } = (e as CustomEvent).detail;
-            el.completeResponse(id, { delta: "All 5 tasks " });
-            el.completeResponse(id, { delta: "tracked." });
-            el.completeResponse(id, { done: true });
           });
           el.rows = rows;
           el.doc = doc;
