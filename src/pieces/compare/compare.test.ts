@@ -471,6 +471,58 @@ describe("gallery browser verification and eleven-option digit regression", () =
 
           expect(seenSnapshots.size).toBe(3);
 
+          // Exercise horizontal keyboard focus across billing chips without applying a filter
+          const fleetOptionIds = FLEET.options.map((o) => o.id);
+          const fleetAlternativeIds = fleetOptionIds.filter((id) => id !== "reserved-plus-spot");
+          const readChipFocusState = () =>
+            page.evaluate(() => {
+              const stage = document.getElementById("piece-stage")!;
+              const shadow = stage.shadowRoot!;
+              const root = shadow.querySelector<HTMLElement>("[data-compare-root]")!;
+              const active = document.activeElement === stage ? shadow.activeElement : null;
+              return {
+                focusedDiffId: active?.getAttribute("data-diff-id") ?? null,
+                focusedDiffVal: active?.getAttribute("data-diff-val") ?? null,
+                pressedDiffs: Array.from(
+                  shadow.querySelectorAll<HTMLButtonElement>('[data-diff-id][aria-pressed="true"]'),
+                  (btn) => `${btn.dataset.diffId ?? ""}:${btn.dataset.diffVal ?? ""}`,
+                ),
+                crumbCount: shadow.querySelectorAll("[data-clear-diff]").length,
+                pinnedId: root.dataset.pinnedId ?? "",
+                comparedId: root.dataset.comparedId ?? "",
+                optionIds: Array.from(
+                  shadow.querySelectorAll<HTMLButtonElement>("[data-compare-option]"),
+                  (btn) => btn.dataset.compareOption ?? "",
+                ),
+                alternativeIds: Array.from(
+                  shadow.querySelectorAll<HTMLButtonElement>(".cmp-rail > .cmp-opt-list [data-compare-option]"),
+                  (btn) => btn.dataset.compareOption ?? "",
+                ),
+              };
+            });
+          const expectedChipState = (focusedDiffVal: string) => ({
+            focusedDiffId: "billing",
+            focusedDiffVal,
+            pressedDiffs: ["billing:", "burst:"],
+            crumbCount: 0,
+            pinnedId: "reserved-plus-spot",
+            comparedId: "pure-on-demand",
+            optionIds: fleetOptionIds,
+            alternativeIds: fleetAlternativeIds,
+          });
+
+          await page.evaluate(() => {
+            const shadow = document.getElementById("piece-stage")!.shadowRoot!;
+            shadow.querySelector<HTMLButtonElement>('[data-diff-id="billing"][data-diff-val="hybrid"]')!.focus();
+          });
+          expect(await readChipFocusState()).toEqual(expectedChipState("hybrid"));
+
+          await page.keyboard.press("ArrowRight");
+          expect(await readChipFocusState()).toEqual(expectedChipState("per-minute"));
+
+          await page.keyboard.press("ArrowLeft");
+          expect(await readChipFocusState()).toEqual(expectedChipState("hybrid"));
+
           // Exercise narrowing + Backspace undo on fleet
           await page.evaluate(() => {
             const shadow = document.getElementById("piece-stage")!.shadowRoot!;
