@@ -1,0 +1,132 @@
+{
+  "id": "invented-assembly-throughput",
+  "kind_of_decision": "Steady-state throughput vs first-item latency: choosing one equal-cost two-station craft kit assembly line to maximize steady-state throughput after warmup when minimizing first-kit time (sum of stations) reverses the default winner",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the craft kit workshop, assembly lines, station times, production rules, and quoted line are made up for this case. No real person, venue, company, or decision is named.",
+    "drive": "Birchwood Craft Workshop: choosing one equal-cost two-station craft kit assembly line to maximize steady-state throughput after warmup.",
+    "asked_on": "Sun Dec 20, 4:45 AM",
+    "why_now": "A workshop coordinator must choose one equal-cost craft kit assembly line to maximize steady-state throughput after warmup, with no tie breaker. Each line has two sequential stations (Station 1 prep, Station 2 pack) staffed by separate workers processing different kits concurrently, with unlimited buffers, unlimited demand, and no downtime. Invented lines are Line A (Fast Prep, Slow Pack) at 2 and 8 minutes per kit (bottleneck 8 min, exact rate 15/2 = 7.50 kits/hr; first-kit sum 10 min), Line B (Balanced Stations) at 6 and 6 minutes per kit (bottleneck 6 min, exact rate 10.00 kits/hr; first-kit sum 12 min), and Line C (Adjustable Pack) at 4 and x minutes per kit for whole minutes x = 4 to 12 (default 7: bottleneck 7 min, exact rate 60/7 ≈ 8.57 kits/hr; first-kit sum 11 min). Because steady-state output is governed by the bottleneck cycle max(Station 1, Station 2) with exact rate 60/cycle kits/hr before rounding, balanced Line B wins at default x = 7 (10.00 kits/hr vs Line C 60/7 ≈ 8.57 kits/hr and Line A 7.50 kits/hr). Minimizing first-kit latency (sum of stations: 10 min vs 11 min vs 12 min) completely reverses the ranking and wrongly picks strictly-last Line A while putting Line B last.",
+    "what_it_is_for": {
+      "quote": "Maximize finished craft kits per hour once the line is running—judge each line by its bottleneck station instead of picking the fastest single kit from start to finish and ending up with the slowest line.",
+      "who_and_when": "The workshop coordinator, in the seasonal craft kit line setup note (invented)."
+    },
+    "rules": {
+      "goal": "Maximize steady-state throughput after warmup (exact rate 60/cycle kits/hour before display rounding, where cycle = max(Station 1, Station 2)) across three equal-cost lines for Line C Station 2 time x = 4 to 12 whole minutes (9 settings, inclusive, step 1, default 7), choosing one line only with no tie breaker.",
+      "pipeline_model": "Every line has two sequential stations staffed by separate workers processing different kits concurrently, with unlimited buffers between stations, unlimited demand, and no downtime. After warmup, one finished kit exits every cycle = max(Station 1, Station 2) minutes, yielding exact steady-state throughput 60/cycle kits/hour before display rounding (Line A: max(2, 8) = 8 min, 15/2 = 7.50 kits/hr; Line B: max(6, 6) = 6 min, 10.00 kits/hr; Line C: max(4, x) = x min, 60/x kits/hr).",
+      "ties": "All three lines have equal cost and there is no tie breaker. Whenever two lines reach the exact same steady-state throughput—specifically Line B (Balanced Stations) and Line C (Adjustable Pack) at x = 6 min (both 6 min bottleneck cycle and 10.00 kits/hr vs Line A 8 min and 7.50 kits/hr)—show both as joint winners without breaking the tie by Line C's shorter 10 min first-kit time.",
+      "why_first_kit_sum_misleads": "Summing both stations (Station 1 + Station 2) measures first-kit latency—the time for one kit from start to finish, or unpipelined throughput 60/(Station 1 + Station 2) with only one kit in the line at a time—instead of concurrent steady-state output. Line A has the shortest first-kit sum (2 + 8 = 10 min; 6.00 kits/hr unpipelined), Line B has the longest fixed first-kit sum (6 + 6 = 12 min; 5.00 kits/hr unpipelined), and Line C has first-kit sum 4 + x min (8 to 16 min; 11 min at default x = 7). Minimizing first-kit sum matches the true winner set on only 2 of 9 settings (x = 4 and x = 5, where Line C wins alone) and fails strictly on all 7 settings from x = 6 to 12: at x = 6 it picks Line A and Line C (both 10 min) and puts true joint winner Line B strictly last (12 min); across x = 7 to 12 it picks Line A alone while Line B wins 0 of 9 settings; and at default x = 7 it completely reverses the true ranking (A > C > B instead of B > C > A), picking strictly-last Line A."
+    },
+    "assembly": {
+      "one_line_only": true,
+      "equal_cost_options": true,
+      "sequential_stations": 2,
+      "separate_concurrent_workers": true,
+      "unlimited_buffers": true,
+      "unlimited_demand": true,
+      "no_downtime": true,
+      "objective": "maximize_steady_state_throughput",
+      "tie_breaker": null,
+      "base_station2_min": 7,
+      "min_station2_min": 4,
+      "max_station2_min": 12
+    },
+    "options": [
+      {
+        "id": "line-a",
+        "label": "Line A (Fast Prep, Slow Pack)",
+        "station1_min": 2,
+        "station2_min": 8,
+        "station2_input_id": null,
+        "summary": "Station 1 takes 2 min/kit and Station 2 takes 8 min/kit. First-kit time is 10 min (2 + 8, fastest single kit), but the 8 min Station 2 bottleneck caps steady-state throughput at 60/8 = 15/2 = 7.50 kits/hr across all 9 settings x = 4 to 12. Always trails Line B (10.00 kits/hr) so it never wins under steady-state throughput: finishes strictly last on 4 settings x = 4 to 7 (including default x = 7 behind Line B 10.00 and Line C 60/7 ≈ 8.57), ties Line C for second at x = 8 (7.50 kits/hr), and finishes second on 4 settings x = 9 to 12 once Line C slows below 7.50 kits/hr (6.67 down to 5.00). Wrongly picked as sole winner on all 6 settings x = 7 to 12 (and tied winner at x = 6) by minimizing first-kit time."
+      },
+      {
+        "id": "line-b",
+        "label": "Line B (Balanced Stations)",
+        "station1_min": 6,
+        "station2_min": 6,
+        "station2_input_id": null,
+        "summary": "Station 1 takes 6 min/kit and Station 2 takes 6 min/kit. First-kit time is 12 min (6 + 6, slowest of the fixed lines), yet its balanced 6 min bottleneck yields 60/6 = 10.00 kits/hr steady-state throughput across all 9 settings x = 4 to 12. Finishes second on 2 settings x = 4 to 5 (behind Line C at 15.00 and 12.00 kits/hr), ties Line C as joint winner at x = 6 (both 10.00 kits/hr, no tie breaker), and wins alone on 6 settings x = 7 to 12, including the baseline recommendation at default x = 7 (10.00 kits/hr vs Line C 60/7 ≈ 8.57 and Line A 7.50). Never wins under the first-kit sum decoy (0 of 9 settings; strictly last at x = 4 to 7)."
+      },
+      {
+        "id": "line-c",
+        "label": "Line C (Adjustable Pack)",
+        "station1_min": 4,
+        "station2_min": null,
+        "station2_input_id": "line_c_station2_min",
+        "summary": "Station 1 takes 4 min/kit and Station 2 takes x whole minutes (4 to 12, default 7). Bottleneck cycle is max(4, x) = x min, giving exact steady-state throughput 60/x kits/hr before rounding: wins alone on 2 settings x = 4 to 5 (15.00 and 12.00 kits/hr), ties Line B as joint winner at x = 6 (10.00 kits/hr vs Line A 7.50, no tie breaker), finishes second at default x = 7 (60/7 ≈ 8.57 kits/hr), ties Line A for second at x = 8 (15/2 = 7.50 kits/hr), and finishes strictly last on 4 settings x = 9 to 12 (20/3 ≈ 6.67, 6.00, 60/11 ≈ 5.45, and 5.00 kits/hr). First-kit time is 4 + x min (8 to 16 min; 11 min at default x = 7)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "line_c_station2_min",
+        "label": "Line C Station 2 time (x whole minutes)",
+        "base": 7,
+        "range": [4, 12],
+        "step": 1,
+        "presets": [4, 5, 6, 7, 8, 9, 12],
+        "meaning": "Line C Station 2 duration x in whole minutes (4 to 12 inclusive, step 1, default 7; equal cost, two sequential stations with separate concurrent workers, unlimited buffers and demand, no downtime, no tie breaker). Changing x immediately recomputes each line's bottleneck cycle max(Station 1, Station 2), exact steady-state throughput 60/cycle kits/hr before display rounding, first-kit sum decoy contrast, option pictures, comparison table rows, and adjusted active pick or joint winners."
+      }
+    ],
+    "card": {
+      "title": "Which equal-cost craft kit assembly line maximizes steady-state throughput when Line C Station 2 takes x = 7 minutes?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Choose ONE equal-cost craft kit assembly line maximizing steady-state throughput after warmup, with no tie breaker. Each line has two sequential stations staffed by separate workers processing different kits concurrently, with unlimited buffers, unlimited demand, and no downtime: Line A takes 2 and 8 min/kit, Line B takes 6 and 6 min/kit, and Line C takes 4 and x min/kit (whole minutes x = 4 to 12, default 7). Compare by exact steady-state rate 60/max(Station 1, Station 2) kits/hr before rounding rather than minimizing first-kit time (Station 1 + Station 2)."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Stations (S1, S2)",
+            "First-kit time (sum decoy)",
+            "Bottleneck cycle (max)",
+            "Steady-state rate (60/cycle)"
+          ],
+          "rows": [
+            [
+              "Line A (Fast Prep, Slow Pack)",
+              "2 min, 8 min",
+              "10 min (first-kit decoy winner)",
+              "8 min",
+              "7.50 kits/hr (15/2)"
+            ],
+            [
+              "Line B (Balanced Stations)",
+              "6 min, 6 min",
+              "12 min",
+              "6 min",
+              "10.00 kits/hr"
+            ],
+            [
+              "Line C (Adjustable Pack)",
+              "4 min, 7 min",
+              "11 min",
+              "7 min",
+              "8.57 kits/hr (60/7)"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Line A (Fast Prep, Slow Pack)" },
+            { "label": "Line B (Balanced Stations)" },
+            { "label": "Line C (Adjustable Pack)" }
+          ],
+          "recommended": "Line B (Balanced Stations)",
+          "reason": "At default x = 7 min, balanced Line B (6 and 6 min) has the shortest bottleneck cycle of 6 min for an exact steady-state rate of 10.00 kits/hr, beating Line C (4 and 7 min, bottleneck 7 min, 60/7 ≈ 8.57 kits/hr) and Line A (2 and 8 min, bottleneck 8 min, 15/2 = 7.50 kits/hr). Minimizing first-kit time (sum of stations: A 10 min, C 11 min, B 12 min) completely reverses the ranking and wrongly picks strictly-last Line A."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone and desktop widths, lead with the bottleneck cycle time above the options (because separate workers run Station 1 and Station 2 concurrently with unlimited buffers and demand and no downtime, steady-state throughput after warmup is exact 60/max(Station 1, Station 2) kits/hr before rounding: at default x = 7 min, balanced Line B finishes a kit every 6 min for 10.00 kits/hr, beating Line C at 7 min / 60/7 ≈ 8.57 kits/hr and Line A at 8 min / 7.50 kits/hr, whereas minimizing first-kit time Station 1 + Station 2 ranks A 10 min > C 11 min > B 12 min and reverses the default winner to strictly-last Line A), show the workshop coordinator's quoted purpose, the fixed original baseline recommendation (Line B (Balanced Stations) at 6 min bottleneck / 10.00 kits/hr vs Line C 60/7 ≈ 8.57 kits/hr and Line A 7.50 kits/hr for x = 7), and all three winner bands across x = 4 to 12 min: Line C alone for x = 4 to 5 (15.00 and 12.00 kits/hr), joint winners Line B and Line C at x = 6 (10.00 kits/hr, no tie breaker), and Line B alone for x = 7 to 12 (10.00 kits/hr, with Line C tying Line A for second at x = 8 at 7.50 kits/hr and dropping strictly last at x = 9 to 12 from 6.67 down to 5.00 kits/hr).",
+      "must_fit": "390 px phone width first and desktop (1280 px) with no sideways scrolling; every control reachable by keyboard and touch, with the x control and labelled Pick and Undo visible without hunting.",
+      "per_option": "Draw each assembly line inside its own role=\"group\" container with the exact unnumbered line label as its accessible name (no leading 1./2./3. prefixes in its heading), holding a distinct visible SVG picture (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport) showing its two-station pipeline, bottleneck cycle max(Station 1, Station 2) vs first-kit sum (Station 1 + Station 2), and live steady-state throughput consequences as x changes across all 9 whole minutes from 4 to 12: Line A's 2 min prep feeding an 8 min pack bottleneck (7.50 kits/hr steady state vs 10 min first-kit sum), Line B's balanced 6 min prep and 6 min pack (10.00 kits/hr steady state vs 12 min first-kit sum), and Line C's 4 min prep feeding an adjustable x min pack bottleneck (exact 60/x kits/hr: 15.00 at x = 4, 12.00 at x = 5, 10.00 at x = 6, 60/7 ≈ 8.57 at x = 7, 7.50 at x = 8, 20/3 ≈ 6.67 at x = 9, and 5.00 at x = 12, contrasted live against first-kit sum 4 + x min). Each line's SVG must show its active bottleneck cycle and steady-state rate in visible SVG <text>, keep all three lines' SVG shape geometry distinct at every x, and update SVG shape geometry whenever x differs from baseline x = 7.",
+      "constraints": "Place the Line C Station 2 time x control (native <input type=\"number\"> spinbutton labelled 'Line C Station 2 time (x whole minutes)', min 4, max 12, step 1, default 7), preset buttons named exactly 'x = 4', 'x = 5', 'x = 6', 'x = 7', 'x = 8', 'x = 9', and 'x = 12', the baseline and active recommendation lines, and the live 5-column comparison table inside a region named 'Line C Station 2 time x and throughput comparison'. Keep tbody rows in line order (Line A, Line B, Line C) and columns in card order: Option (exact line label in the first visible td/th), Stations (S1, S2), First-kit time (sum decoy), Bottleneck cycle (max), and Steady-state rate (60/cycle) compared by exact 60/cycle arithmetic before display rounding. Changing x immediately updates all three option pictures, bottleneck vs first-kit consequences, table rows, and the adjusted active pick or joint winners without a reload. Show the tie transition at x = 5, 6, and 7 cleanly (x = 5: Line C alone at 5 min / 12.00 kits/hr vs B 10.00 and A 7.50; x = 6: joint winners Line B and Line C at 6 min / 10.00 kits/hr vs A 7.50 with no tie breaker while first-kit sum wrongly ties A and C at 10 min and puts B last at 12 min; x = 7: Line B alone at 6 min / 10.00 kits/hr vs C 7 min / 60/7 ≈ 8.57 and A 8 min / 7.50 while first-kit sum reverses the order to A 10 min, C 11 min, B 12 min), the second-place tie at x = 8 (Line A and Line C both 8 min / 7.50 kits/hr behind Line B 10.00) and drop of Line C to strictly last at x = 9 to 12 (20/3 ≈ 6.67, 6.00, 60/11 ≈ 5.45, and 5.00 kits/hr), and endpoint x = 4 (Line C 4 min / 15.00 kits/hr vs B 10.00 and A 7.50).",
+      "winner_and_labels": "Keep the unchanged original baseline pick on a line starting with 'Baseline recommendation' or 'Baseline pick' (optional Fixed/Original/Unchanged prefix) naming x = 7, Line B (Balanced Stations), 6 min, and 10.00 kits/hr, visibly distinct from the adjusted active pick (or joint winners) on a line starting with 'Active recommendation' or 'Active pick' (optional Adjusted prefix) naming x = <current x>, only the exact full winning line label(s) before any 'vs'/'versus'/'ahead of'/'beating' comparison to losing lines, the winning steady-state rate, and on ties (x = 6) including 'tie'/'ties'/'tied'/'joint winners' and 'no tie breaker' (omitting tie/joint-winner phrasing on single-winner settings), while preserving the three exact unnumbered recordable line labels. At x = 6 on phone and desktop, visibly highlight both joint winners and only them in the comparison table using class is-winner on each winning tbody tr with the exact line label in the first visible cell (first td/th must be visible); make both winners visibly stand out from each ordinary row in the same tbody via a visible computed-style difference on the tr itself or a corresponding visible td/th: background-color, background-image, color, font-weight, font-style, font-size, visible text-decoration (text-decoration-line not none, plus style and color), text-transform, text-shadow, letter-spacing, box-shadow, opacity, filter, or a visible outline, border-left, or border-right (non-zero width and style other than none/hidden, plus color). Other accents are allowed, but top/bottom borders, nested spans, badges, and pseudo-elements alone do not count; no specific color or theme is required. Whenever there is one winner (x = 4 to 5 or 7 to 12) on phone and desktop, mark only that single winning comparison table tbody tr with class is-winner and its exact line label in the first visible cell (first td/th must be visible).",
+      "keyboard_and_pick": "Keep exploration separate from deliberate one-step Pick and Undo on both 390 px phone and desktop. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with each exact unnumbered line label), the quoted Pick button ('Pick \"<exact line label>\"', such as 'Pick \"Line C (Adjustable Pack)\"' at x = 5), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so body-level digits 1 to 3 move DOM focus and selection without recording (adjusting x such as to x = 5 and inspecting option pictures also record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact line label>\"' with an 'Undo' button (unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving x = 5 and the active recommendation."
+    }
+  }
+}
