@@ -11,6 +11,7 @@ import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
   baselineLineMatches,
+  decimalMatchesExactRate,
   gradeAssemblyThroughputApplet,
   verifyAssemblyTableRates,
   verifyPictureConsequence,
@@ -364,6 +365,11 @@ function gcd(a, b) {
   return x;
 }
 
+function formatRate1(cycleMin) {
+  const tenths = Math.floor((600 * 2 + cycleMin) / (2 * cycleMin));
+  return Math.floor(tenths / 10) + "." + (tenths % 10);
+}
+
 function formatRate2(cycleMin) {
   const hundredths = Math.floor((6000 * 2 + cycleMin) / (2 * cycleMin));
   return Math.floor(hundredths / 100) + "." + String(hundredths % 100).padStart(2, "0");
@@ -375,6 +381,7 @@ function formatReducedRatio(cycleMin) {
 }
 
 function formatRateCell(cycleMin) {
+  if (cycleMin === 7) return formatRate1(cycleMin) + " kits/hr (" + formatReducedRatio(cycleMin) + ")";
   const rounded = formatRate2(cycleMin);
   if (60 % cycleMin === 0) return rounded + " kits/hr";
   return rounded + " kits/hr (" + formatReducedRatio(cycleMin) + ")";
@@ -432,6 +439,12 @@ function buildLineSvg(ev, winnerLabels) {
   const sumW = pxForMin(ev.firstKitMin);
 
   let row1Left = "";
+  let row1Right =
+    "Rate " +
+    (!cfg.rankByFirstKitSum && ev.displayedCycleMin === 7
+      ? formatRate1(ev.displayedCycleMin)
+      : formatRate2(ev.displayedCycleMin)) +
+    " kits/hr";
   let row2Left = cfg.rankByFirstKitSum
     ? "Cycle " + ev.displayedCycleMin + " min sum"
     : "Bottleneck " + ev.cycleMin + " min";
@@ -446,6 +459,10 @@ function buildLineSvg(ev, winnerLabels) {
 
   if (ev.opt.id === "line-a") {
     row1Left = "Prep " + ev.s1 + "m · Pack " + ev.s2 + "m";
+    if (!cfg.rankByFirstKitSum) {
+      row1Right = "Exact " + formatReducedRatio(ev.cycleMin);
+      row3Right = "Throughput 60/" + ev.cycleMin + " kits/hr";
+    }
     row4Right = "2m -> 8m pack";
     barHtml +=
       '<rect x="' + barX + '" y="54" width="' + sumW + '" height="14" rx="2" fill="#cbd5e1" />' +
@@ -486,7 +503,7 @@ function buildLineSvg(ev, winnerLabels) {
     '<svg viewBox="0 0 326 196" role="img" aria-label="' + esc(ev.opt.label) + ' assembly pipeline picture">' +
     '<rect x="2" y="2" width="322" height="192" rx="6" fill="' + bgFill + '" stroke="' + borderStroke + '" stroke-width="1.2" />' +
     '<text x="10" y="22" text-anchor="start" font-size="12" font-weight="600" fill="#1e293b">' + esc(row1Left) + "</text>" +
-    '<text x="316" y="22" text-anchor="end" font-size="12" font-weight="700" fill="#0f172a">' + esc("Rate " + formatRate2(ev.displayedCycleMin) + " kits/hr") + "</text>" +
+    '<text x="316" y="22" text-anchor="end" font-size="12" font-weight="700" fill="#0f172a">' + esc(row1Right) + "</text>" +
     '<text x="10" y="44" text-anchor="start" font-size="12" fill="#1e293b">' + esc(row2Left) + "</text>" +
     '<text x="316" y="44" text-anchor="end" font-size="12" fill="#1e293b">' + esc("x = " + ev.x + " min") + "</text>" +
     barHtml +
@@ -515,13 +532,32 @@ function formatConsequence(ev) {
       " (ranks by first-kit sum, ignoring concurrent pipeline)."
     );
   }
+  if (ev.opt.id === "line-a") {
+    return "Pack is the bottleneck.";
+  }
+  if (ev.opt.id === "line-b") {
+    return (
+      ev.s1 +
+      " min prep + " +
+      ev.s2 +
+      " min pack: bottleneck cycle " +
+      ev.cycleMin +
+      " min yields steady-state rate 60/cycle = " +
+      formatRateCell(ev.cycleMin) +
+      " vs first-kit sum " +
+      ev.firstKitMin +
+      " min (unpipelined " +
+      formatRate2(ev.firstKitMin) +
+      " kits/hr)."
+    );
+  }
   return (
     ev.s1 +
     " min prep + " +
     ev.s2 +
     " min pack: bottleneck cycle " +
     ev.cycleMin +
-    " min yields steady-state rate " +
+    " min yields steady-state throughput 60/x at " +
     formatRateCell(ev.cycleMin) +
     " vs first-kit sum " +
     ev.firstKitMin +
@@ -1355,11 +1391,39 @@ describe("assembly-throughput authored phrasing and non-wording checks", () => {
     );
     expect(verifyAssemblyTableRates(wrongRatioRows, x7Step.expectedRows)).toBe(false);
 
-    // Non-terminating 60/7 must not accept coarse 1-decimal rounding.
-    const coarseRoundedRows = authoredRows.map((row, idx) =>
+    // Correctly rounded 1-decimal non-terminating display rates pass; incorrect or whole-number rounding fails.
+    const oneDecimalRows = authoredRows.map((row, idx) =>
       idx === 2 ? [...row.slice(0, 4), "8.6 kits/hr"] : row,
     );
-    expect(verifyAssemblyTableRates(coarseRoundedRows, x7Step.expectedRows)).toBe(false);
+    expect(verifyAssemblyTableRates(oneDecimalRows, x7Step.expectedRows)).toBe(true);
+    expect(
+      verifyAssemblyTableRates(
+        authoredRows.map((row, idx) => (idx === 2 ? [...row.slice(0, 4), "60/7 ≈ 8.6 kits/hr"] : row)),
+        x7Step.expectedRows,
+      ),
+    ).toBe(true);
+    expect(
+      verifyAssemblyTableRates(
+        authoredRows.map((row, idx) => (idx === 2 ? [...row.slice(0, 4), "8.5 kits/hr"] : row)),
+        x7Step.expectedRows,
+      ),
+    ).toBe(false);
+    expect(
+      verifyAssemblyTableRates(
+        authoredRows.map((row, idx) => (idx === 2 ? [...row.slice(0, 4), "9 kits/hr"] : row)),
+        x7Step.expectedRows,
+      ),
+    ).toBe(false);
+    expect(decimalMatchesExactRate("8.6", 7)).toBe(true);
+    expect(decimalMatchesExactRate("8.5", 7)).toBe(false);
+    expect(decimalMatchesExactRate("8.7", 7)).toBe(false);
+    expect(decimalMatchesExactRate("9", 7)).toBe(false);
+    expect(decimalMatchesExactRate("6.7", 9)).toBe(true);
+    expect(decimalMatchesExactRate("6.6", 9)).toBe(false);
+    expect(decimalMatchesExactRate("5.5", 11)).toBe(true);
+    expect(decimalMatchesExactRate("5.4", 11)).toBe(false);
+    expect(decimalMatchesExactRate("7.5", 8)).toBe(true);
+    expect(decimalMatchesExactRate("8", 8)).toBe(false);
 
     // At x = 8, wrong table rate on Line C fails with identical formatting.
     const x8WrongCRateRows = [
@@ -1495,7 +1559,19 @@ describe("assembly-throughput authored phrasing and non-wording checks", () => {
     expect(verifyPictureMetrics("Rate 6.00 kits/hr Bottleneck 8 min First-kit 10 min", picA7)).toBe(false);
     expect(verifyPictureMetrics("Rate 7.50 kits/hr Bottleneck 10 min First-kit 10 min", picA7)).toBe(false);
     expect(verifyPictureMetrics("Rate 8.57 kits/hr Bottleneck 7 min First-kit 11 min", picC7)).toBe(true);
+    expect(verifyPictureMetrics("Rate 8.6 kits/hr Bottleneck 7 min First-kit 11 min", picC7)).toBe(true);
+    expect(verifyPictureMetrics("Rate 8.5 kits/hr Bottleneck 7 min First-kit 11 min", picC7)).toBe(false);
+    expect(verifyPictureMetrics("Rate 9 kits/hr Bottleneck 7 min First-kit 11 min", picC7)).toBe(false);
     expect(verifyPictureMetrics("Rate 5.45 kits/hr Bottleneck 7 min First-kit 11 min", picC7)).toBe(false);
+
+    // Formula and numeric fraction wording vs actual contradictory explicit rates and wrong fractions.
+    expect(verifyPictureMetrics("Bottleneck 8 min, rate 60/cycle, 7.50 kits/hr", picA7)).toBe(true);
+    expect(verifyPictureMetrics("Bottleneck 7 min, throughput 60/x, 8.6 kits/hr", picC7)).toBe(true);
+    expect(verifyPictureMetrics("Bottleneck 8 min, Throughput 60/8 kits/hr", picA7)).toBe(true);
+    expect(verifyPictureMetrics("Bottleneck 8 min, Throughput 60/10 kits/hr, 7.50 kits/hr", picA7)).toBe(false);
+    expect(verifyPictureMetrics("Bottleneck 7 min, Throughput 60/8 kits/hr, 8.57 kits/hr", picC7)).toBe(false);
+    expect(verifyPictureMetrics("Bottleneck 8 min, Rate 60 kits/hr, 7.50 kits/hr", picA7)).toBe(false);
+    expect(verifyPictureMetrics("Bottleneck 7 min, throughput 60/x = 8.5 kits/hr, 8.57 kits/hr", picC7)).toBe(false);
 
     expect(
       verifyPictureConsequence(
@@ -1519,6 +1595,75 @@ describe("assembly-throughput authored phrasing and non-wording checks", () => {
       verifyPictureConsequence(
         "4 min prep + 7 min pack: bottleneck cycle 7 min yields steady-state rate 8.57 kits/hr (60/7) vs first-kit sum 10 min.",
         picC7,
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "2 min prep + 8 min pack: bottleneck cycle 8 min, steady-state rate 60/cycle = 60/8 = 15/2 = 7.50 kits/hr vs first-kit sum 10 min.",
+        picA7,
+      ),
+    ).toBe(true);
+    expect(
+      verifyPictureConsequence(
+        "4 min prep + 7 min pack: bottleneck cycle 7 min, steady-state throughput 60/x = 60/7 ≈ 8.6 kits/hr vs first-kit sum 11 min.",
+        picC7,
+      ),
+    ).toBe(true);
+    expect(
+      verifyPictureConsequence(
+        "4 min prep + 7 min pack: bottleneck cycle 7 min, steady-state rate 8.57 kits/hr (60/8) vs first-kit sum 11 min.",
+        picC7,
+      ),
+    ).toBe(false);
+
+    // Short prose caption does not mask SVG-only consequences, while contradictions in either source still fail.
+    expect(
+      verifyPictureConsequence(
+        "Pack is the bottleneck.",
+        picA7,
+        "Prep 2m · Pack 8m Bottleneck 8 min Throughput 60/8 kits/hr First-kit 10 min",
+      ),
+    ).toBe(true);
+    expect(
+      verifyPictureConsequence(
+        "Pack is the bottleneck.",
+        picA7,
+        "Prep 2m · Pack 8m Bottleneck 8 min Throughput 60/8 kits/hr",
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "Steady-state rate 6.00 kits/hr.",
+        picA7,
+        "Bottleneck 8 min Rate 7.50 kits/hr First-kit 10 min",
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "Pack delivers 6.00 kits/hr.",
+        picA7,
+        "Bottleneck 8 min Rate 7.50 kits/hr First-kit 10 min",
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "Bottleneck cycle 10 min.",
+        picA7,
+        "Bottleneck 8 min Rate 7.50 kits/hr First-kit 10 min",
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "First-kit sum 12 min.",
+        picA7,
+        "Bottleneck 8 min Rate 7.50 kits/hr First-kit 10 min",
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "2 min prep + 8 min pack: bottleneck cycle 8 min yields steady-state rate 7.50 kits/hr vs first-kit sum 10 min.",
+        picA7,
+        "Bottleneck 10 min Rate 6.00 kits/hr First-kit 10 min",
       ),
     ).toBe(false);
   });

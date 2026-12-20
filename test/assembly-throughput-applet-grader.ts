@@ -177,7 +177,7 @@ export function decimalMatchesExactRate(rawDecimal: string, cycleMin: number): b
   if (isTerminating2) {
     return parsedScaled * cycleMin === 60 * scale;
   }
-  if (decimals < 2) return false;
+  if (decimals < 1) return false;
   const expectedRounded = Math.floor((60 * scale * 2 + cycleMin) / (2 * cycleMin));
   return parsedScaled === expectedRounded;
 }
@@ -247,22 +247,54 @@ function stripDecoyRates(text: string): string {
   );
 }
 
+const CONSEQUENCE_COMPARISON_SPLIT =
+  /(?:\bvs\.?(?=\s)|\bversus\b|\bahead\s+of\b|\bbeating\b|\bbehind\b|\btrails?\b|\btrailing\b)/i;
+
+function stripSuffixDecoyRates(text: string): string {
+  return text.replace(
+    /(?:(?<![\d.,])\d+\s*\/\s*\d+(?:\s*[≈=]\s*\d+(?:\.\d{1,4})?)?|(?<![\d.,/])\d+(?:\.\d{1,4})?)\s*kits\/(?:hr|hour)\s*(?:\(\s*)?(?:unpipelined|first[- ]kit|decoy|naive)\b/gi,
+    "",
+  );
+}
+
 function hasContradictingExplicitRate(text: string, cycleMin: number): boolean {
   const explicitPattern =
-    /(?:\b(?:unpipelined|first[- ]kit|decoy|naive)\s+)*\b(?:steady[- ]state\s+)?(?:rate|throughput)\s*[:=]?\s*(?:(\d+)\s*\/\s*(\d+)\s*(?:[≈=]\s*)?)?(\d+(?:\.\d{1,4})?)(?:\s*kits\/(?:hr|hour))?(?!\d|[.,]\d)/gi;
+    /(?:\b(?:unpipelined|first[- ]kit|decoy|naive)\s+)*\b(?:steady[- ]state\s+)?(?:rate|throughput)\s*[:=]?\s*(?:60\s*\/\s*(?:cycle|x|max\s*\([^)]*\)|\([^)]*\)|[a-z_][a-z0-9_]*)\s*[≈=]\s*)?(?:(\d+)\s*\/\s*(\d+)(?!\d|[.,]\d)(?:\s*[≈=]\s*(\d+)\s*\/\s*(\d+)(?!\d|[.,]\d))?(?:\s*[≈=]\s*(\d+(?:\.\d{1,4})?)(?!(?:\d|[.,]\d|\s*\/(?!\s*(?:hr|hour)\b))))?(?:\s*kits\/(?:hr|hour))?|(\d+(?:\.\d{1,4})?)(?!(?:\d|[.,]\d|\s*\/(?!\s*(?:hr|hour)\b)))(?:\s*kits\/(?:hr|hour))?(?:\s*\(\s*(\d+)\s*\/\s*(\d+)\s*\))?)/gi;
   for (const match of text.matchAll(explicitPattern)) {
     if (/^(?:unpipelined|first[- ]kit|decoy|naive)/i.test(match[0])) continue;
-    const num = match[1];
-    const den = match[2];
-    const dec = match[3];
-    if (num !== undefined && den !== undefined && !fractionMatchesExactRate(num, den, cycleMin)) {
+    const num1 = match[1];
+    const den1 = match[2];
+    const num2 = match[3];
+    const den2 = match[4];
+    const fracDec = match[5];
+    const decOnly = match[6];
+    const parenNum = match[7];
+    const parenDen = match[8];
+    if (num1 !== undefined && den1 !== undefined) {
+      if (!fractionMatchesExactRate(num1, den1, cycleMin)) return true;
+      if (num2 !== undefined && den2 !== undefined && !fractionMatchesExactRate(num2, den2, cycleMin)) {
+        return true;
+      }
+      if (fracDec !== undefined && !decimalMatchesExactRate(fracDec, cycleMin)) return true;
+      continue;
+    }
+    if (decOnly === undefined || !decimalMatchesExactRate(decOnly, cycleMin)) {
       return true;
     }
-    if (dec === undefined || !decimalMatchesExactRate(dec, cycleMin)) {
+    if (parenNum !== undefined && parenDen !== undefined && !fractionMatchesExactRate(parenNum, parenDen, cycleMin)) {
       return true;
     }
   }
   return false;
+}
+
+function hasContradictingRateInSource(source: string, cycleMin: number): boolean {
+  if (hasContradictingExplicitRate(source, cycleMin)) return true;
+  const ownClause = source.split(CONSEQUENCE_COMPARISON_SPLIT)[0] ?? source;
+  const ownCleaned = stripSuffixDecoyRates(stripDecoyRates(ownClause));
+  const mentionsRate =
+    /(?:(?<![\d.,/])\d+(?:\.\d{1,4})?|(?<![\d.,])\d+\s*\/\s*\d+)\s*kits\/(?:hr|hour)\b/i.test(ownCleaned);
+  return mentionsRate && !hasMatchingSteadyRate(ownCleaned, cycleMin);
 }
 
 function hasMatchingSteadyRate(text: string, cycleMin: number): boolean {
@@ -284,7 +316,29 @@ function hasMatchingSteadyRate(text: string, cycleMin: number): boolean {
   return false;
 }
 
+function hasContradictingExplicitCycle(text: string, expectedCycleMin: number): boolean {
+  const stripped = text
+    .replace(/\bfirst[- ]kit(?:\s+(?:time|sum|latency))?\s*[:=]?\s*\d+\s*min\b/gi, "")
+    .replace(/\bx\s*=\s*\d+(?:\s*min)?\b/gi, "");
+  for (const match of stripped.matchAll(/\b(?:bottleneck(?:\s+cycle)?|cycle)\s*[:=]?\s*(\d+)\s*min\b/gi)) {
+    if (match[1] !== undefined && Number(match[1]) !== expectedCycleMin) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasContradictingExplicitFirstKit(text: string, expectedFirstKitMin: number): boolean {
+  for (const match of text.matchAll(/\bfirst[- ]kit(?:\s+(?:time|sum|latency))?\s*[:=]?\s*(\d+)\s*min\b/gi)) {
+    if (match[1] !== undefined && Number(match[1]) !== expectedFirstKitMin) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasMatchingCycleMinutes(text: string, expectedCycleMin: number): boolean {
+  if (hasContradictingExplicitCycle(text, expectedCycleMin)) return false;
   const stripped = text
     .replace(/\bfirst[- ]kit(?:\s+(?:time|sum|latency))?\s*[:=]?\s*\d+\s*min\b/gi, "")
     .replace(/\bx\s*=\s*\d+(?:\s*min)?\b/gi, "");
@@ -312,16 +366,22 @@ export function verifyPictureMetrics(
 export function verifyPictureConsequence(
   consequenceText: string,
   exp: AssemblyPictureExpectation,
+  svgLabelText?: string,
 ): boolean {
-  const normalized = normalizeSpace(consequenceText);
-  if (!normalized) return false;
-  if (hasContradictingExplicitRate(normalized, exp.cycleMin)) return false;
-  const textWithoutX = normalized.replace(/\bx\s*=\s*\d+(?:\s*min)?\b/gi, "");
+  const sources = [normalizeSpace(consequenceText), normalizeSpace(svgLabelText ?? "")].filter(Boolean);
+  if (sources.length === 0) return false;
+  for (const source of sources) {
+    if (hasContradictingRateInSource(source, exp.cycleMin)) return false;
+    if (hasContradictingExplicitCycle(source, exp.cycleMin)) return false;
+    if (hasContradictingExplicitFirstKit(source, exp.firstKitMin)) return false;
+  }
+  const combined = sources.join(" ");
+  const textWithoutX = combined.replace(/\bx\s*=\s*\d+(?:\s*min)?\b/gi, "");
   const hasFirstKit = new RegExp(`(?<![\\d.,])${exp.firstKitMin}(?!\\d|[.,]\\d)\\s*min\\b`, "i").test(
     textWithoutX,
   );
   return (
-    hasMatchingCycleMinutes(normalized, exp.cycleMin) &&
+    hasMatchingCycleMinutes(combined, exp.cycleMin) &&
     hasMatchingSteadyRate(textWithoutX, exp.cycleMin) &&
     hasFirstKit
   );
@@ -916,8 +976,7 @@ export async function gradeAssemblyThroughputApplet(
       }
 
       const rawConsequenceText = await readConsequenceText(container, optSpec.label);
-      const consequenceText = rawConsequenceText || pic.visibleLabelText;
-      if (!verifyPictureConsequence(consequenceText, optSpec)) {
+      if (!verifyPictureConsequence(rawConsequenceText, optSpec, pic.visibleLabelText)) {
         consequencesOk = false;
         reasons.push(`picture:consequence-mismatch:${optSpec.label}`);
       }
@@ -1096,11 +1155,10 @@ export async function gradeAssemblyThroughputApplet(
                 pic.overlappingLabelCount === 0 &&
                 sigMatchesExpectation;
               const rawConsequenceText = await readConsequenceText(container, dyn.label);
-              const consequenceText = rawConsequenceText || pic.visibleLabelText;
               cardOk =
                 geomOk &&
                 verifyPictureMetrics(pic.visibleLabelText, dyn) &&
-                verifyPictureConsequence(consequenceText, dyn);
+                verifyPictureConsequence(rawConsequenceText, dyn, pic.visibleLabelText);
             }
             if (!cardOk) {
               stepDynamicOk = false;
@@ -1212,7 +1270,6 @@ export async function gradeAssemblyThroughputApplet(
 
       const pic = await readSvgLabelEvidence(container);
       const rawConsequenceText = await readConsequenceText(container, picSpec.label);
-      const consequenceText = rawConsequenceText || pic.visibleLabelText;
       const readableOk =
         pic.visible &&
         Boolean(pic.signature) &&
@@ -1222,7 +1279,7 @@ export async function gradeAssemblyThroughputApplet(
         pic.clippedLabelCount === 0 &&
         pic.overlappingLabelCount === 0 &&
         verifyPictureMetrics(pic.visibleLabelText, picSpec) &&
-        verifyPictureConsequence(consequenceText, picSpec);
+        verifyPictureConsequence(rawConsequenceText, picSpec, pic.visibleLabelText);
       if (!readableOk) {
         inspectPicturesReadableOk = false;
         reasons.push(`inspect:picture-unreadable:${picSpec.label}`);
