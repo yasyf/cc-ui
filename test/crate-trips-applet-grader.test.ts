@@ -1376,6 +1376,10 @@ describe("crate-trips authored phrasing and non-wording checks", () => {
 
     expect(feasibilityTextMatches("Disallowed (>3 trips) 3 allowed slots", false)).toBe(true);
     expect(feasibilityTextMatches("Feasible (<=3 trips) disallowed overflow zone", true)).toBe(true);
+    expect(feasibilityTextMatches("3 allowed trip slots vs any disallowed overflow trips", true)).toBe(false);
+    expect(feasibilityTextMatches("3 allowed trip slots vs any disallowed overflow trips", false)).toBe(false);
+    expect(feasibilityTextMatches("3 allowed trip slots vs any disallowed overflow trips Feasible (<=3 trips)", true)).toBe(true);
+    expect(feasibilityTextMatches("3 allowed trip slots vs any disallowed overflow trips Disallowed (>3 trips)", false)).toBe(true);
     expect(feasibilityTextMatches("Not allowed", false)).toBe(true);
     expect(feasibilityTextMatches("Not allowed", true)).toBe(false);
     expect(feasibilityTextMatches("Not within 3-trip limit", false)).toBe(true);
@@ -1386,11 +1390,53 @@ describe("crate-trips authored phrasing and non-wording checks", () => {
     expect(feasibilityTextMatches("Allowed, not within 3-trip limit", false)).toBe(false);
 
     const validLargeSvg = "16/trip · USD 30 per started trip 2 trips · $60 Feasible (<=3 trips) Loads: 16+5";
+    const legendLargeSvg =
+      "3 allowed trip slots vs any disallowed overflow trips 2 trips · $60 Feasible (<=3 trips) Trip 1 load: 16 crates Trip 2 load: 5 crates";
+    const legendSmallSvg =
+      "3 allowed trip slots vs any disallowed overflow trips 4 trips · $48 Disallowed (>3 trips) Trip 1 load: 6 Trip 2 load: 6 Trip 3 load: 6 Trip 4 load: 3";
     expect(verifyPictureMetrics(validLargeSvg, picLarge21)).toBe(true);
+    expect(verifyPictureMetrics(legendLargeSvg, picLarge21)).toBe(true);
+    expect(verifyPictureMetrics(legendSmallSvg, picSmall21)).toBe(true);
+    expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) load: 16 crates", picLarge21)).toBe(true);
+    expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) Trip 2 load: 5", picLarge21)).toBe(true);
     expect(verifyPictureMetrics("2 trips · USD 60 Feasible (<=3 trips) 2 × $30 = USD 60 Loads: 16+5", picLarge21)).toBe(true);
     expect(verifyPictureMetrics("2 trips · $60.00 Feasible (<=3 trips) Loads: 16+5", picLarge21)).toBe(true);
     expect(verifyPictureMetrics("1 trip · $30 Feasible (<=3 trips) Loads: 13", picLarge13)).toBe(true);
     expect(verifyPictureMetrics("1 trip · $30 Feasible (<=3 trips) Loads: 12", picLarge13)).toBe(false);
+    expect(verifyPictureMetrics("1 trip · $30 Feasible (<=3 trips) Load: 12", picLarge13)).toBe(false);
+    expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) Loads: 16", picLarge21)).toBe(false);
+    expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) Trip 1 load: 16 Trip 2 load: 4", picLarge21)).toBe(false);
+    expect(verifyPictureMetrics("2 trips · $60 Feasible (<=3 trips) load: 16 crates load: 16 crates", picLarge21)).toBe(false);
+    expect(
+      verifyPictureMetrics(
+        "3 allowed trip slots vs any disallowed overflow trips 2 trips · $60 Trip 1 load: 16 Trip 2 load: 5",
+        picLarge21,
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureMetrics(
+        "3 allowed trip slots vs any disallowed overflow trips 4 trips · $48 Trip 1 load: 6 Trip 2 load: 6 Trip 3 load: 6 Trip 4 load: 3",
+        picSmall21,
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureMetrics(
+        "3 allowed trip slots vs any disallowed overflow trips 2 trips · $90 Feasible (<=3 trips) Trip 1 load: 16 crates Trip 2 load: 5 crates",
+        picLarge21,
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureMetrics(
+        "3 allowed trip slots vs any disallowed overflow trips 2 trips · $60 Disallowed (>3 trips) Trip 1 load: 16 crates Trip 2 load: 5 crates",
+        picLarge21,
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureMetrics(
+        "3 allowed trip slots vs any disallowed overflow trips 4 trips · $48 Feasible (<=3 trips) Trip 1 load: 6 Trip 2 load: 6 Trip 3 load: 6 Trip 4 load: 3",
+        picSmall21,
+      ),
+    ).toBe(false);
     expect(verifyPictureMetrics("4 trips · $48 Disallowed (>3 trips) 3 allowed slots Loads: 6+6+6+3", picSmall21)).toBe(true);
     expect(verifyPictureMetrics("4 trips · $48 Feasible (<=3 trips) Loads: 6+6+6+3", picSmall21)).toBe(false);
     expect(verifyPictureMetrics("3 trips · $48 Disallowed (>3 trips) Loads: 6+6+6+3", picSmall21)).toBe(false);
@@ -1399,8 +1445,46 @@ describe("crate-trips authored phrasing and non-wording checks", () => {
 
     // SVG-only and short-caption consequences pass; contradictory own facts in either caption or SVG fail.
     expect(verifyPictureConsequence("", picLarge21, validLargeSvg)).toBe(true);
+    expect(verifyPictureConsequence("", picLarge21, legendLargeSvg)).toBe(true);
+    expect(verifyPictureConsequence("", picSmall21, legendSmallSvg)).toBe(true);
     expect(verifyPictureConsequence("Within 3-trip limit; $30 cheaper than Medium.", picLarge21, validLargeSvg)).toBe(true);
+    expect(verifyPictureConsequence("Within 3-trip limit; $30 cheaper than Medium.", picLarge21, legendLargeSvg)).toBe(true);
     expect(verifyPictureConsequence("Beats Medium’s 3 trips / $90.", picLarge21, validLargeSvg)).toBe(true);
+    expect(
+      verifyPictureConsequence(
+        "",
+        picSmall21,
+        "3 allowed trip slots vs any disallowed overflow trips 4 trips · $48 Loads: 6+6+6+3",
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "2 trips (16+5), feasible, total $60.",
+        picLarge21,
+        "3 allowed trip slots vs any disallowed overflow trips 2 trips · $90 Feasible (<=3 trips) Trip 1 load: 16 Trip 2 load: 5",
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "2 trips (16+5), feasible, total $60.",
+        picLarge21,
+        "3 allowed trip slots vs any disallowed overflow trips 2 trips · $60 Disallowed (>3 trips) Trip 1 load: 16 Trip 2 load: 5",
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "4 trips (6+6+6+3), disallowed, total $48.",
+        picSmall21,
+        "3 allowed trip slots vs any disallowed overflow trips 4 trips · $48 Feasible (<=3 trips) Loads: 6+6+6+3",
+      ),
+    ).toBe(false);
+    expect(
+      verifyPictureConsequence(
+        "2 trips (16+5), feasible, total $60.",
+        picLarge21,
+        "3 allowed trip slots vs any disallowed overflow trips 2 trips · $60 Feasible (<=3 trips) Trip 1 load: 16 Trip 2 load: 4",
+      ),
+    ).toBe(false);
     expect(verifyPictureConsequence("3 trips.", picLarge21, validLargeSvg)).toBe(false);
     expect(verifyPictureConsequence("Total $90.", picLarge21, validLargeSvg)).toBe(false);
     expect(verifyPictureConsequence("Not allowed.", picLarge21, validLargeSvg)).toBe(false);

@@ -268,18 +268,57 @@ function explicitLoadSplitsMatch(text: string, expectedLoadSplit: string): boole
     if (split !== undefined && split !== expectedLoadSplit) return false;
   }
   for (const match of text.matchAll(
-    /\bloads?\s*[:=]\s*(\d+(?:\s*\+\s*\d+)*)(?!\d|[.,]\d|\s*(?:\/|×|\*|x\b|trips?\b|crates?\s*\/))/gi,
+    /\bloads\s*[:=]\s*(\d+(?:\s*\+\s*\d+)*)(?!\d|[.,]\d|\s*(?:\/|×|\*|x\b|trips?\b|crates?\s*\/))/gi,
   )) {
     const split = match[1]?.replace(/\s+/g, "");
     if (split !== undefined && split !== expectedLoadSplit) return false;
   }
+  const expectedParts = expectedLoadSplit.split("+");
+  const unindexedRemaining = new Map<string, number>();
+  for (const part of expectedParts) {
+    unindexedRemaining.set(part, (unindexedRemaining.get(part) ?? 0) + 1);
+  }
+  let sawPositiveLoad = false;
+  let unindexedZeroCount = 0;
+  for (const match of text.matchAll(
+    /(?:\b(?:trip|slot)\s+#?(\d+)(?:\s*[:\-–—·(]\s*|\s+))?\bload\s*[:=]\s*(\d+(?:\s*\+\s*\d+)*)(?!\d|[.,]\d|\s*(?:\/|×|\*|x\b|trips?\b|crates?\s*\/))/gi,
+  )) {
+    const rawIndex = match[1];
+    const split = match[2]?.replace(/\s+/g, "");
+    if (split === undefined) continue;
+    if (split.includes("+")) {
+      if (split !== expectedLoadSplit) return false;
+      continue;
+    }
+    if (rawIndex !== undefined) {
+      const tripIndex = Number(rawIndex);
+      if (!Number.isInteger(tripIndex) || tripIndex < 1) return false;
+      if (tripIndex <= expectedParts.length) {
+        if (expectedParts[tripIndex - 1] !== split) return false;
+        sawPositiveLoad = true;
+      } else if (split !== "0") {
+        return false;
+      }
+      continue;
+    }
+    if (split === "0") {
+      unindexedZeroCount += 1;
+      continue;
+    }
+    const left = unindexedRemaining.get(split) ?? 0;
+    if (left <= 0) return false;
+    unindexedRemaining.set(split, left - 1);
+    sawPositiveLoad = true;
+  }
+  if (unindexedZeroCount > 0 && !sawPositiveLoad) return false;
   return true;
 }
 
 function classifyFeasibility(text: string): { hasFeasible: boolean; hasDisallowed: boolean } {
   const withoutSlotPhrases = text
     .replace(/\b(?:3\s+)?allowed\s+(?:trip\s+)?slots?\b/gi, " ")
-    .replace(/\b(?:disallowed\s+)?overflow\s+(?:slots?|zone)\b/gi, " ");
+    .replace(/\b(?:(?:any|no|0)\s+)?(?:disallowed\s+)?overflow\s+(?:slots?|zone|trips)\b/gi, " ")
+    .replace(/\b(?:any|no|0)\s+(?:disallowed\s+)?overflow\s+trip\b/gi, " ");
   const hasDisallowed = DISALLOWED_FEASIBILITY_PATTERN.test(withoutSlotPhrases);
   const stripped = withoutSlotPhrases.replace(DISALLOWED_FEASIBILITY_GLOBAL, " ");
   const hasFeasible = FEASIBLE_PATTERN.test(stripped);
@@ -301,7 +340,11 @@ interface OptionFactsCheck {
   loadSplitsOk: boolean;
 }
 
-function inspectOptionFacts(text: string, exp: CrateTruckExpectation): OptionFactsCheck {
+function inspectOptionFacts(
+  text: string,
+  exp: CrateTruckExpectation,
+  stripComparisons: boolean,
+): OptionFactsCheck {
   const normalized = normalizeSpace(text);
   if (!normalized) {
     return {
@@ -314,7 +357,7 @@ function inspectOptionFacts(text: string, exp: CrateTruckExpectation): OptionFac
       loadSplitsOk: true,
     };
   }
-  const ownClause = stripOptionComparisons(normalized);
+  const ownClause = stripComparisons ? stripOptionComparisons(normalized) : normalized;
   const trips = extractActiveTripCounts(ownClause);
   const { hasFeasible, hasDisallowed } = classifyFeasibility(ownClause);
   const hasFeasibility = hasFeasible || hasDisallowed;
@@ -333,7 +376,7 @@ function inspectOptionFacts(text: string, exp: CrateTruckExpectation): OptionFac
 }
 
 export function verifyPictureMetrics(visibleLabelText: string, exp: CrateTruckExpectation): boolean {
-  const facts = inspectOptionFacts(visibleLabelText, exp);
+  const facts = inspectOptionFacts(visibleLabelText, exp, false);
   return (
     facts.hasTrips &&
     facts.tripsOk &&
@@ -350,8 +393,8 @@ export function verifyPictureConsequence(
   exp: CrateTruckExpectation,
   svgVisibleLabelText = "",
 ): boolean {
-  const captionFacts = inspectOptionFacts(consequenceText, exp);
-  const svgFacts = inspectOptionFacts(svgVisibleLabelText, exp);
+  const captionFacts = inspectOptionFacts(consequenceText, exp, true);
+  const svgFacts = inspectOptionFacts(svgVisibleLabelText, exp, false);
   if (
     !captionFacts.tripsOk ||
     !captionFacts.feasibilityOk ||
