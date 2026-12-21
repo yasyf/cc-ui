@@ -937,10 +937,9 @@ function placer(hard, band = null, tight = false, single = false, boxes = null, 
       : spiral(size, mx, my, soft, "clear", maxReach, lead, pts, other, actOther, !(tight && single), prox);
     if (tight && bestClear && !best.ox && (!wide || outX(wide) > 0)) return keep(best.r);
     if (best && !wide && !(tight && single && (best.ox || best.n))) return keep(best.r);
-    const tied = wide
-      || spiral(size, mx, my, soft, "tied", maxReach, lead, pts, other, actOther, true, prox)
-      || (tight && single ? spiral(size, mx, my, soft, "tied", maxReach, lead, pts, other, actOther, false) : null);
-    const r = tied || spiral(size, mx, my, soft, null, maxReach, null, pts, other, actOther, true, prox);
+    const tied0 = (tight && wide && outX(wide) ? null : wide) || spiral(size, mx, my, soft, "tied", maxReach, lead, pts, other, actOther, true, prox);
+    const tied = tight && single && (!tied0 || outX(tied0)) ? (spiral(size, mx, my, soft, "tied", maxReach, lead, pts, other, actOther, false) || tied0) : tied0;
+    const r = (tight && tied && outX(tied) && wide && outX(wide) <= outX(tied) ? wide : tied) || (tight ? wide : null) || spiral(size, mx, my, soft, null, maxReach, null, pts, other, actOther, true, prox);
     if (!r) return best ? keep(best.r) : null;
     return keep(r, lead(r));
   };
