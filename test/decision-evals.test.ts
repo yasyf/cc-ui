@@ -14270,3 +14270,449 @@ describe("invented-tool-repair deciding calculations", () => {
     }
   });
 });
+
+describe("invented-layout-experience deciding calculations", () => {
+  const layoutCase = loadDecisionCase("invented-layout-experience");
+  const LAYOUT_LABELS = ["Assumption workbench", "Side-by-side matrix", "Timeline swapper"] as const;
+  const PLAN_IDS = ["early-block", "split-lanes", "late-block"] as const;
+  type LayoutLabel = (typeof LAYOUT_LABELS)[number];
+  type PlanId = (typeof PLAN_IDS)[number];
+
+  interface LanePlan {
+    id: PlanId;
+    label: "Early block" | "Split lanes" | "Late block";
+    meet_window: string;
+    club_lanes: number;
+    lap_lanes_during_meet: number;
+    peak_lap_capacity: number;
+    turned_away_at_default_30: number;
+    meet_end: string;
+    curfew_delta_minutes: number;
+    curfew_status: string;
+    overtime_usd: number;
+    post_meet_recovery_minutes: number;
+    post_meet_full_pool_window: string;
+  }
+
+  interface HumanFirstScreenFeedback {
+    automated_score: boolean;
+    author_rule: boolean;
+    mode: string;
+    viewports: number[];
+    protocol: string;
+    questions: string[];
+  }
+
+  const decision = layoutCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      venue: string;
+      shared_concrete_decision: {
+        title: string;
+        pool_lanes: number;
+        evening_window: string;
+        peak_lap_window: string;
+        bus_curfew: string;
+        closing_time: string;
+        default_peak_lap_swimmers: number;
+        peak_lap_swimmers_range: { min: number; max: number; step: number };
+        max_turned_away_cap: number;
+        lane_plans: LanePlan[];
+      };
+      viewports: number[];
+      same_facts_required_across_all_three: boolean;
+      tour_gate_allowed: boolean;
+      device_toggle_allowed: boolean;
+      repeated_screen_with_relabelled_tabs_allowed: boolean;
+      single_layout_pick_only: boolean;
+    };
+    rules: Record<string, string>;
+    options: Array<{
+      id: string;
+      label: LayoutLabel;
+      way_to_decide: string;
+      immediate_action: string;
+      observable_consequence: string;
+      summary: string;
+    }>;
+    changeable_inputs: Array<{
+      id: string;
+      layout_option: LayoutLabel;
+      base: unknown;
+      min?: number;
+      max?: number;
+      step?: number;
+      choices?: unknown[];
+    }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string; reason: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  const shared = decision.facts.shared_concrete_decision;
+
+  function parseClockMin(hhmm: string): number {
+    const [hStr, mStr] = hhmm.split(":");
+    return Number(hStr) * 60 + Number(mStr);
+  }
+
+  function parseWindow(range: string): [number, number] {
+    const parts = range.split("–");
+    expect(parts).toHaveLength(2);
+    return [parseClockMin(parts[0]!), parseClockMin(parts[1]!)];
+  }
+
+  function overlapMinutes(aStart: number, aEnd: number, bStart: number, bEnd: number): number {
+    return Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart));
+  }
+
+  function planById(id: PlanId): LanePlan {
+    const plan = shared.lane_plans.find((p) => p.id === id);
+    if (!plan) throw new Error(`Missing lane plan: ${id}`);
+    return plan;
+  }
+
+  function turnedAway(plan: LanePlan, swimmers: number): number {
+    return Math.max(0, swimmers - plan.peak_lap_capacity);
+  }
+
+  function recommendLanePlan(swimmers: number): {
+    winner: LanePlan;
+    curfewWarning: boolean;
+    turnedAwayByPlan: Record<PlanId, number>;
+  } {
+    const curfewMin = parseClockMin(shared.bus_curfew);
+    const turnedAwayByPlan = {} as Record<PlanId, number>;
+    for (const plan of shared.lane_plans) {
+      turnedAwayByPlan[plan.id] = turnedAway(plan, swimmers);
+    }
+    const capOk = shared.lane_plans.filter((p) => turnedAwayByPlan[p.id] <= shared.max_turned_away_cap);
+    const bothOk = capOk.filter((p) => parseClockMin(p.meet_end) <= curfewMin);
+    const pool = bothOk.length > 0 ? bothOk : capOk;
+    const ranked = [...pool].sort((a, b) => a.overtime_usd - b.overtime_usd);
+    const winner = ranked[0];
+    if (!winner) throw new Error(`No eligible lane plan at ${swimmers} swimmers`);
+    return {
+      winner,
+      curfewWarning: bothOk.length === 0,
+      turnedAwayByPlan,
+    };
+  }
+
+  function pairDeltasAtDefault(leftId: PlanId, rightId: PlanId) {
+    const left = planById(leftId);
+    const right = planById(rightId);
+    const d = shared.default_peak_lap_swimmers;
+    const curfewMin = parseClockMin(shared.bus_curfew);
+    const closingMin = parseClockMin(shared.closing_time);
+    const leftCurfewMargin = curfewMin - parseClockMin(left.meet_end);
+    const rightCurfewMargin = curfewMin - parseClockMin(right.meet_end);
+    const leftRecovery = closingMin - parseClockMin(left.meet_end);
+    const rightRecovery = closingMin - parseClockMin(right.meet_end);
+    return {
+      turnedAwayDiff: turnedAway(left, d) - turnedAway(right, d),
+      curfewMarginDiff: leftCurfewMargin - rightCurfewMargin,
+      overtimeDiff: left.overtime_usd - right.overtime_usd,
+      recoveryDiff: leftRecovery - rightRecovery,
+    };
+  }
+
+  test("validates authored layout-experience facts, step-1 turnout control, card alignment, and separate human feedback marker", () => {
+    const rawInputText = readFileSync(join(layoutCase.dir, "decision.json"), "utf8");
+    const rawGrading = JSON.parse(
+      readFileSync(join(layoutCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+
+    expect(decision.facts).toMatchObject({
+      venue: "Cedarbrook Aquatic Center",
+      viewports: [390, 1280],
+      same_facts_required_across_all_three: true,
+      tour_gate_allowed: false,
+      device_toggle_allowed: false,
+      repeated_screen_with_relabelled_tabs_allowed: false,
+      single_layout_pick_only: true,
+    });
+
+    expect("human_unaided_first_screen_check_separate" in decision.facts).toBe(false);
+    expect("human_unaided_first_screen_check" in decision.rules).toBe(false);
+    expect("human_unaided_first_screen_check" in decision.exploration).toBe(false);
+    expect(rawInputText).not.toMatch(/human\s+(?:unaided\s+)?first-screen/i);
+
+    const feedback = rawGrading.human_first_screen_feedback as HumanFirstScreenFeedback | undefined;
+    expect(feedback).toBeDefined();
+    if (!feedback) throw new Error("Missing human_first_screen_feedback");
+    expect(feedback.automated_score).toBe(false);
+    expect(feedback.author_rule).toBe(false);
+    expect(feedback.viewports).toEqual([390, 1280]);
+    expect(feedback.protocol.length).toBeGreaterThan(0);
+    expect(feedback.questions.length).toBeGreaterThanOrEqual(4);
+    for (const item of layoutCase.grading.must_let_him) {
+      expect(item).not.toMatch(/human\s+(?:unaided\s+)?first-screen/i);
+    }
+    for (const task of layoutCase.grading.tasks) {
+      expect(`${task.ask} ${task.answer}`).not.toMatch(/human\s+(?:unaided\s+)?first-screen/i);
+    }
+    expect(layoutCase.grading.truth.turns_on).not.toMatch(/human\s+(?:unaided\s+)?first-screen/i);
+
+    expect(shared.pool_lanes).toBe(6);
+    expect(shared.evening_window).toBe("16:00–21:00");
+    expect(shared.peak_lap_window).toBe("17:00–19:00");
+    expect(shared.bus_curfew).toBe("20:00");
+    expect(shared.closing_time).toBe("21:00");
+    expect(shared.default_peak_lap_swimmers).toBe(30);
+    expect(shared.max_turned_away_cap).toBe(6);
+    expect(shared.peak_lap_swimmers_range).toEqual({ min: 18, max: 48, step: 1 });
+
+    const turnoutInput = decision.changeable_inputs.find((c) => c.id === "expected_peak_lap_swimmers");
+    expect(turnoutInput).toMatchObject({
+      layout_option: "Assumption workbench",
+      base: 30,
+      min: 18,
+      max: 48,
+      step: 1,
+    });
+    const reachableTurnouts: number[] = [];
+    for (let d = turnoutInput!.min!; d <= turnoutInput!.max!; d += turnoutInput!.step!) {
+      reachableTurnouts.push(d);
+    }
+    expect(reachableTurnouts).toContain(31);
+    expect(reachableTurnouts).toContain(43);
+
+    const pairInput = decision.changeable_inputs.find((c) => c.id === "compared_plan_pair");
+    expect(pairInput?.base).toEqual(["early-block", "split-lanes"]);
+    expect(pairInput?.choices).toEqual([
+      ["early-block", "split-lanes"],
+      ["early-block", "late-block"],
+      ["split-lanes", "late-block"],
+    ]);
+
+    const timelineInput = decision.changeable_inputs.find((c) => c.id === "active_timeline_plan");
+    expect(timelineInput?.base).toBe("early-block");
+    expect(timelineInput?.choices).toEqual([...PLAN_IDS]);
+
+    expect(decision.options.map((o) => o.label)).toEqual([...LAYOUT_LABELS]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...LAYOUT_LABELS]);
+    }
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        layoutCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(layoutCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Assumption workbench");
+      expect(optionsBlock.recommended).toBe(layoutCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently derives lane-plan curfew margins, post-meet recovery, step-1 threshold flips, and positive paired deltas", () => {
+    const [eveningStart, eveningEnd] = parseWindow(shared.evening_window);
+    const [peakStart, peakEnd] = parseWindow(shared.peak_lap_window);
+    const curfewMin = parseClockMin(shared.bus_curfew);
+    const closingMin = parseClockMin(shared.closing_time);
+    expect(eveningEnd).toBe(closingMin);
+
+    const expectedPlans: Record<
+      PlanId,
+      {
+        label: LanePlan["label"];
+        curfewMargin: number;
+        recoveryMin: number;
+        peakOverlapMin: number;
+        turnedAwayAt30: number;
+        overtimeUsd: number;
+      }
+    > = {
+      "early-block": {
+        label: "Early block",
+        curfewMargin: 60,
+        recoveryMin: 120,
+        peakOverlapMin: 120,
+        turnedAwayAt30: 6,
+        overtimeUsd: 0,
+      },
+      "split-lanes": {
+        label: "Split lanes",
+        curfewMargin: 0,
+        recoveryMin: 60,
+        peakOverlapMin: 120,
+        turnedAwayAt30: 0,
+        overtimeUsd: 90,
+      },
+      "late-block": {
+        label: "Late block",
+        curfewMargin: -30,
+        recoveryMin: 30,
+        peakOverlapMin: 30,
+        turnedAwayAt30: 0,
+        overtimeUsd: 180,
+      },
+    };
+
+    expect(shared.lane_plans.map((p) => p.id)).toEqual([...PLAN_IDS]);
+    for (const plan of shared.lane_plans) {
+      const exp = expectedPlans[plan.id];
+      const [start, end] = parseWindow(plan.meet_window);
+      expect(plan.label).toBe(exp.label);
+      expect(plan.club_lanes + plan.lap_lanes_during_meet).toBe(shared.pool_lanes);
+      expect(start).toBeGreaterThanOrEqual(eveningStart);
+      expect(end).toBe(parseClockMin(plan.meet_end));
+      expect(end).toBeLessThanOrEqual(closingMin);
+      expect(curfewMin - end).toBe(exp.curfewMargin);
+      expect(plan.curfew_delta_minutes).toBe(exp.curfewMargin);
+      expect(closingMin - end).toBe(exp.recoveryMin);
+      expect(plan.post_meet_recovery_minutes).toBe(exp.recoveryMin);
+      expect(plan.post_meet_full_pool_window).toBe(`${plan.meet_end}–${shared.closing_time} (${exp.recoveryMin} min)`);
+      expect(overlapMinutes(start, end, peakStart, peakEnd)).toBe(exp.peakOverlapMin);
+      expect(turnedAway(plan, shared.default_peak_lap_swimmers)).toBe(exp.turnedAwayAt30);
+      expect(plan.turned_away_at_default_30).toBe(exp.turnedAwayAt30);
+      expect(plan.overtime_usd).toBe(exp.overtimeUsd);
+    }
+
+    const { min, max, step } = shared.peak_lap_swimmers_range;
+    const flips: Array<{ from: number; to: number; prev: LanePlan["label"]; next: LanePlan["label"] }> = [];
+    let prevWinner: LanePlan["label"] | null = null;
+    let prevD: number | null = null;
+    for (let d = min; d <= max; d += step) {
+      const res = recommendLanePlan(d);
+      if (d <= 30) {
+        expect(res.winner.label).toBe("Early block");
+        expect(res.curfewWarning).toBe(false);
+      } else if (d <= 42) {
+        expect(res.winner.label).toBe("Split lanes");
+        expect(res.curfewWarning).toBe(false);
+        expect(res.turnedAwayByPlan["early-block"]).toBeGreaterThan(shared.max_turned_away_cap);
+      } else {
+        expect(res.winner.label).toBe("Late block");
+        expect(res.curfewWarning).toBe(true);
+        expect(res.turnedAwayByPlan["split-lanes"]).toBeGreaterThan(shared.max_turned_away_cap);
+        expect(res.turnedAwayByPlan["late-block"]).toBe(0);
+      }
+      if (prevWinner !== null && prevD !== null && res.winner.label !== prevWinner) {
+        flips.push({ from: prevD, to: d, prev: prevWinner, next: res.winner.label });
+      }
+      prevWinner = res.winner.label;
+      prevD = d;
+    }
+    expect(flips).toEqual([
+      { from: 30, to: 31, prev: "Early block", next: "Split lanes" },
+      { from: 42, to: 43, prev: "Split lanes", next: "Late block" },
+    ]);
+
+    expect(pairDeltasAtDefault("early-block", "split-lanes")).toEqual({
+      turnedAwayDiff: 6,
+      curfewMarginDiff: 60,
+      overtimeDiff: -90,
+      recoveryDiff: 60,
+    });
+    expect(pairDeltasAtDefault("early-block", "late-block")).toEqual({
+      turnedAwayDiff: 6,
+      curfewMarginDiff: 90,
+      overtimeDiff: -180,
+      recoveryDiff: 90,
+    });
+    expect(pairDeltasAtDefault("split-lanes", "late-block")).toEqual({
+      turnedAwayDiff: 0,
+      curfewMarginDiff: 30,
+      overtimeDiff: -90,
+      recoveryDiff: 30,
+    });
+  });
+
+  test("verifies fixture prose alignment with positive curfew margins, Late block recovery, and required tokens", () => {
+    const rawInputText = readFileSync(join(layoutCase.dir, "decision.json"), "utf8");
+    const rawGradingText = readFileSync(join(layoutCase.dir, "grading.json"), "utf8");
+    const combinedText = `${rawInputText}\n${rawGradingText}`;
+
+    for (const stale of [
+      "21:30",
+      "past closing",
+      "past 21:00",
+      "no full-pool recovery",
+      "no recovery",
+      "-60 min",
+      "-90 min",
+      "-30 min",
+      "+120 min",
+    ]) {
+      expect(combinedText).not.toContain(stale);
+    }
+
+    const allTruthText = [
+      layoutCase.grading.truth.question,
+      layoutCase.grading.truth.recommended,
+      layoutCase.grading.truth.reason,
+      layoutCase.grading.truth.turns_on,
+      layoutCase.grading.truth.would_flip,
+      ...layoutCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = layoutCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = layoutCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...LAYOUT_LABELS,
+      "Early block",
+      "Split lanes",
+      "Late block",
+      "step 1",
+      "31",
+      "43",
+      "16:00–21:00",
+      "20:00",
+      "21:00",
+      "$0",
+      "$90",
+      "$180",
+      "390 px",
+      "1280 px",
+      "device toggle",
+      "tour gate",
+      "relabelled tabs",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of ["+60 min", "+90 min", "+30 min", "20:30–21:00"]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+    }
+
+    for (const token of [
+      "touch",
+      "SVG",
+      "Baseline",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
