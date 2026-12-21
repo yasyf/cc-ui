@@ -7818,4 +7818,200 @@ document.documentElement.dataset.ready = "1";
     },
     30_000,
   );
+
+  test(
+    "updating filterFn preserves ignored-digit Enter guard when query and logical focus stay unchanged at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const choicesJson = JSON.stringify(ELEVEN_CHOICES).replace(/</g, "\\u003c");
+      const pageHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
+</head><body>
+<div id="host"></div>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const mode = new URLSearchParams(location.search).get("mode");
+const picks = [];
+const pickEvents = [];
+host.addEventListener("cc-pick", (ev) => {
+  pickEvents.push({ id: ev.detail.id, label: ev.detail.label });
+});
+const keepAll = () => true;
+const handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  commitOnOptionEnter: true,
+  ...(mode === "new-fn" ? {} : { filterFn: keepAll }),
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apGuard = { handle, keepAll, picks, pickEvents };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      type ChoiceEvent = { id: string; label: string };
+      type GuardSnap = {
+        visibleIds: string[];
+        stateFocusedId: string | null;
+        focusedId: string | null;
+        ignoredDigits: string[];
+        noticeCount: number;
+        activeChoiceId: string | null;
+        status: string;
+        recordedId: string | null;
+        picks: ChoiceEvent[];
+        pickEvents: ChoiceEvent[];
+      };
+      type GuardWindow = {
+        __apGuard: {
+          handle: {
+            getState: () => {
+              focusedId: string | null;
+              ignoredDigits: string[];
+              recordState: { status: string; id?: string };
+            };
+            getFocused: () => { id: string } | null;
+            setFilter: (q: string) => void;
+            update: (patch: { filterFn: (choice: { id: string }) => boolean }) => void;
+          };
+          keepAll: (choice: { id: string }) => boolean;
+          picks: ChoiceEvent[];
+          pickEvents: ChoiceEvent[];
+        };
+      };
+
+      const allIds = ELEVEN_CHOICES.map((c) => c.id);
+      const modes: Array<"new-fn" | "same-fn" | "narrow-keep-focus"> = [
+        "new-fn",
+        "same-fn",
+        "narrow-keep-focus",
+      ];
+      const server = startRepoFileServer(repoRoot, { "/__test-filter-guard": pageHtml });
+      try {
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          try {
+            for (const mode of modes) {
+              const p = await context.newPage();
+              const errors: string[] = [];
+              p.on("pageerror", (err) => errors.push(err.message));
+              p.on("console", (msg) => {
+                if (msg.type() === "error") errors.push(msg.text());
+              });
+
+              const readSnap = (): Promise<GuardSnap> =>
+                p.evaluate(() => {
+                  const fix = (window as unknown as GuardWindow).__apGuard;
+                  const st = fix.handle.getState();
+                  const focused = fix.handle.getFocused();
+                  const active = document.activeElement;
+                  return {
+                    visibleIds: Array.from(
+                      document.querySelectorAll<HTMLElement>("[data-ap-choice-id]"),
+                      (el) => el.dataset.apChoiceId ?? "",
+                    ),
+                    stateFocusedId: st.focusedId,
+                    focusedId: focused ? focused.id : null,
+                    ignoredDigits: st.ignoredDigits.slice(),
+                    noticeCount: document.querySelectorAll("[data-ap-digit-notice]").length,
+                    activeChoiceId:
+                      active instanceof HTMLElement ? (active.dataset.apChoiceId ?? null) : null,
+                    status: st.recordState.status,
+                    recordedId: st.recordState.id ?? null,
+                    picks: fix.picks.slice(),
+                    pickEvents: fix.pickEvents.slice(),
+                  };
+                });
+
+              try {
+                await p.goto(`${server.baseUrl}/__test-filter-guard?mode=${mode}`, {
+                  waitUntil: "load",
+                });
+                await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
+
+                if (mode === "narrow-keep-focus") {
+                  await p.evaluate(() => {
+                    (window as unknown as GuardWindow).__apGuard.handle.setFilter("dual");
+                  });
+                }
+
+                await p.click('[data-ap-choice-id="opt-1"]');
+                await p.keyboard.press("1");
+                await p.keyboard.press("0");
+
+                await p.evaluate((m) => {
+                  const fix = (window as unknown as GuardWindow).__apGuard;
+                  if (m === "same-fn") {
+                    fix.handle.update({ filterFn: fix.keepAll });
+                  } else if (m === "narrow-keep-focus") {
+                    fix.handle.update({
+                      filterFn: (choice) => choice.id === "opt-1" || choice.id === "opt-4",
+                    });
+                  } else {
+                    fix.handle.update({ filterFn: () => true });
+                  }
+                }, mode);
+
+                const expectedVisible =
+                  mode === "narrow-keep-focus" ? ["opt-1", "opt-4"] : allIds;
+                expect(await readSnap()).toEqual({
+                  visibleIds: expectedVisible,
+                  stateFocusedId: "opt-1",
+                  focusedId: "opt-1",
+                  ignoredDigits: ["1", "0"],
+                  noticeCount: 1,
+                  activeChoiceId: null,
+                  status: "idle",
+                  recordedId: null,
+                  picks: [],
+                  pickEvents: [],
+                });
+
+                let activeChoiceId: string | null = null;
+                for (let tabs = 0; tabs < 6; tabs++) {
+                  await p.keyboard.press("Tab");
+                  activeChoiceId = await p.evaluate(() =>
+                    document.activeElement instanceof HTMLElement
+                      ? (document.activeElement.dataset.apChoiceId ?? null)
+                      : null,
+                  );
+                  if (activeChoiceId === "opt-1") break;
+                }
+                expect(activeChoiceId).toBe("opt-1");
+
+                await p.keyboard.press("Enter");
+                expect(await readSnap()).toEqual({
+                  visibleIds: expectedVisible,
+                  stateFocusedId: "opt-1",
+                  focusedId: "opt-1",
+                  ignoredDigits: ["1", "0"],
+                  noticeCount: 1,
+                  activeChoiceId: "opt-1",
+                  status: "idle",
+                  recordedId: null,
+                  picks: [],
+                  pickEvents: [],
+                });
+                expect(errors).toEqual([]);
+              } finally {
+                await p.close();
+              }
+            }
+          } finally {
+            await context.close();
+          }
+        }
+      } finally {
+        server.stop();
+      }
+    },
+    45_000,
+  );
 });
