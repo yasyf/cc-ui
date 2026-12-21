@@ -1,0 +1,132 @@
+{
+  "id": "invented-checkin-waits",
+  "kind_of_decision": "Pooled percentile wait comparison across unequal weekday and weekend visit splits: choosing ONE check-in plan (Front desk, Kiosk, or Phone-ahead) with the shortest wait at the chosen percentile (50th, default 90th, or 95th) by pooling each plan's own 20 observed visits with no reweighting and taking the one-based ceil(p*20/100) nearest rank",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the clinic, three check-in plans, 20 observed weekday and weekend wait-time visits per plan, percentile selector, rules, and quoted line are made up for this case. No real person, clinic, vendor, or decision is named.",
+    "drive": "Cedar Creek Clinic: choosing ONE check-in plan (Front desk, Kiosk, or Phone-ahead) that gives the shortest pooled wait in minutes at the chosen percentile (50th, default 90th, or 95th) of each plan's own 20 observed visits, pooling weekday and weekend visits with no reweighting and taking the one-based ceil(p*20/100) rank.",
+    "asked_on": "Sun Dec 20, 4:45 PM",
+    "why_now": "Cedar Creek Clinic timed 20 observed check-in visits under each of three exact whole unnumbered plans—Front desk, Kiosk, and Phone-ahead—split differently across weekdays and weekends: Front desk had 14 weekday visits [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 6, 8, 10] and 6 weekend visits [5, 12, 15, 20, 30, 45]; Kiosk had 10 weekday visits [4, 5, 6, 6, 7, 8, 9, 10, 12, 25] and 10 weekend visits [3, 4, 5, 5, 6, 6, 7, 8, 11, 40]; and Phone-ahead had 4 weekday visits [6, 9, 12, 16] and 16 weekend visits [7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 11, 11, 12, 13, 14, 15]. Pick ONE check-in plan with the shortest wait in minutes at the chosen percentile of each plan's own 20 observed visits, with NO reweighting between weekday and weekend visits. For each plan, pool its weekday and weekend minutes into all 20 observed visits, sort in ascending order (positions 1 to 20), and take the one-based rank ceil(p * 20 / 100)—the smallest minute value at or below which at least p% of that plan's observed visits waited. The percentile selector is restricted strictly to 50 (rank 10 of 20), 90 (default, rank 18 of 20), and 95 (rank 19 of 20). Pooled sorted 20-visit lists are: Front desk [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 6, 8, 10, 12, 15, 20, 30, 45]; Kiosk [3, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 8, 8, 9, 10, 11, 12, 25, 40]; and Phone-ahead [6, 7, 7, 8, 8, 8, 9, 9, 9, 9, 10, 10, 11, 11, 12, 12, 13, 14, 15, 16]. Taking ranks 10 / 18 / 19 flips the sole winner cleanly across all three plans with runner-up leads 2 / 2 / 10 min: at 50th percentile (rank 10), Front desk wins at 4 min, beating Kiosk (6 min) by 2 min and Phone-ahead (9 min) by 5 min; at default 90th percentile (rank 18), Kiosk wins at 12 min, beating Phone-ahead (14 min) by 2 min and Front desk (20 min) by 8 min; and at 95th percentile (rank 19), Phone-ahead wins at 15 min, beating Kiosk (25 min) by 10 min and Front desk (30 min) by 15 min. Compare every plan's exact percentile wait in minutes—not just the winner label—rejecting three explicit wrong methods: (1) wrong mean (pooled arithmetic mean 9.45 / 9.35 / 10.2 min for Front desk / Kiosk / Phone-ahead on every setting: crowns Kiosk on all three settings, reversing 50th and 95th, and at default 90th falsely still picks Kiosk while understating Kiosk 9.35 vs 12 min, Front desk 9.45 vs 20 min, and Phone-ahead 10.2 vs 14 min, reversing runner-up order, and shrinking Kiosk's lead from 2 min to 0.1 min); (2) unweighted average of subgroup nearest ranks (taking ceil(p*n/100) separately on weekday and weekend then averaging 50/50 -> 9.5 / 6.5 / 9 min at 50th, wrongly crowning Kiosk instead of Front desk; 26.5 / 11.5 / 15 min at default 90th, falsely still picking Kiosk with wrong waits and inflated 3.5 min lead; 27.5 / 32.5 / 15.5 min at 95th, falsely still picking Phone-ahead with wrong waits and reversed runner-ups); and (3) one rank too far (taking one-based rank ceil(p*20/100) + 1, i.e. positions 11 / 19 / 20 -> 5 / 7 / 10 min at 50th [right winner Front desk, wrong values +1 min each]; 30 / 25 / 15 min at default 90th [wrong winner Phone-ahead instead of Kiosk]; 45 / 40 / 16 min at 95th [right winner Phone-ahead, wrong values and inflated 24 min lead]).",
+    "what_it_is_for": {
+      "quote": "Pick ONE check-in plan for Cedar Creek Clinic with the shortest pooled wait at the chosen percentile of each plan's own 20 observed visits (no reweighting), and picking here records our check-in plan choice only rather than buying kiosk hardware, changing clinic staffing, or reconfiguring the phone line.",
+      "who_and_when": "The clinic operations lead, before rolling out the next quarter's check-in plan at Cedar Creek Clinic (invented)."
+    },
+    "facts": {
+      "clinic": "Cedar Creek Clinic",
+      "wait_unit": "minutes",
+      "observed_visits_per_plan": 20,
+      "percentile_choices": [50, 90, 95],
+      "default_percentile": 90,
+      "percentile_ranks_one_based": {
+        "50": 10,
+        "90": 18,
+        "95": 19
+      },
+      "pooling_rule": "pool_own_observed_visits_no_reweighting",
+      "rank_rule": "one_based_ceil_p_times_20_over_100",
+      "percentile_definition": "smallest_minutes_at_or_below_which_at_least_p_percent_waited",
+      "single_plan_only": true,
+      "objective": "minimize_pooled_percentile_wait_minutes",
+      "tie_breaker": null
+    },
+    "rules": {
+      "goal": "Pick ONE check-in plan—among exact whole unnumbered labels Front desk, Kiosk, and Phone-ahead—that achieves the shortest wait in minutes at the chosen percentile (50th, default 90th, or 95th) of each plan's own 20 observed visits, pooling weekday and weekend waits with no reweighting.",
+      "pooled_percentile_derivation": "For each plan, pool its weekday and weekend observed visits into one 20-visit list with NO reweighting, sort ascending into one-based positions 1..20, and take rank r = ceil(p * 20 / 100)—equivalently, the smallest minute value w at or below which at least p% (at least r of 20) of that plan's observed visits waited. At p = 50, r = ceil(50*20/100) = 10; at default p = 90, r = ceil(90*20/100) = 18; at p = 95, r = ceil(95*20/100) = 19. Pooled sorted 20-visit sequences: Front desk (14 weekday + 6 weekend) -> [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 6, 8, 10, 12, 15, 20, 30, 45], giving rank 10 = 4 min, rank 18 = 20 min, rank 19 = 30 min; Kiosk (10 weekday + 10 weekend) -> [3, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 8, 8, 9, 10, 11, 12, 25, 40], giving rank 10 = 6 min, rank 18 = 12 min, rank 19 = 25 min; Phone-ahead (4 weekday + 16 weekend) -> [6, 7, 7, 8, 8, 8, 9, 9, 9, 9, 10, 10, 11, 11, 12, 12, 13, 14, 15, 16], giving rank 10 = 9 min, rank 18 = 14 min, rank 19 = 15 min.",
+      "percentile_flips": "Switching the chosen percentile across 50, 90 (default), and 95 flips the sole winner cleanly across all three plans with runner-up leads 2 / 2 / 10 min: at 50th percentile (rank 10 of 20), Front desk (4 min) wins alone, beating Kiosk (6 min) by 2 min and Phone-ahead (9 min) by 5 min; at default 90th percentile (rank 18 of 20), Kiosk (12 min) wins alone, beating Phone-ahead (14 min) by 2 min and Front desk (20 min) by 8 min; and at 95th percentile (rank 19 of 20), Phone-ahead (15 min) wins alone, beating Kiosk (25 min) by 10 min and Front desk (30 min) by 15 min. Each plan wins alone on exactly 1 of the 3 allowed percentiles.",
+      "mistakes_to_reject": "Compare every plan's exact percentile wait in minutes—not just the winner label—rejecting three explicit wrong methods: (1) wrong mean (pooled arithmetic mean of each plan's 20 observed visits -> 9.45 / 9.35 / 10.2 min for Front desk / Kiosk / Phone-ahead on all three settings): crowns Kiosk on every setting (reversing 50th and 95th), and at default 90th falsely still picks Kiosk while understating Kiosk (9.35 vs 12 min), Front desk (9.45 vs 20 min), and Phone-ahead (10.2 vs 14 min), reversing runner-up order, and shrinking the lead from 2 min to 0.1 min; (2) unweighted average of subgroup nearest ranks (taking one-based ceil(p * n_group / 100) separately on weekday and weekend then averaging 50/50 -> 9.5 / 6.5 / 9 min at 50th, 26.5 / 11.5 / 15 min at 90th, 27.5 / 32.5 / 15.5 min at 95th): reweights unequal splits (14/6 and 4/16) and breaks pooling, wrongly crowning Kiosk at 50th instead of Front desk, falsely still picking Kiosk at default 90th with all three waits wrong and a 3.5 min gap, and falsely still picking Phone-ahead at 95th with all three waits wrong and reversed runner-ups; and (3) one rank too far (taking one-based rank ceil(p*20/100) + 1, i.e. 0-based index rank instead of rank - 1 -> ranks 11 / 19 / 20 giving 5 / 7 / 10 min at 50th, 30 / 25 / 15 min at 90th, and 45 / 40 / 16 min at 95th): gets the right winner with wrong values at 50th (Front desk 5 min vs 4 min, Kiosk 7 vs 6, Phone-ahead 10 vs 9) and at 95th (Phone-ahead 16 min vs 15 min, Kiosk 40 vs 25, Front desk 45 vs 30, inflating lead from 10 to 24 min) while crowning the wrong winner at default 90th (Phone-ahead 15 min instead of Kiosk 12 min).",
+      "display_conventions": "Publish and follow every graded requirement visibly across the page, tables, SVGs, and consequence lines: (1) use exact whole unnumbered plan labels 'Front desk', 'Kiosk', and 'Phone-ahead' with no leading 1./2./3. prefixes and no shortened labels; (2) lead above the options with the default 90th percentile recommendation (Kiosk 12 min, rank 18 of 20, beating Phone-ahead 14 min by 2 min and Front desk 20 min by 8 min) and both flips (50th rank 10 -> Front desk 4 min beating Kiosk 6 min by 2 min and Phone-ahead 9 min by 5 min; 95th rank 19 -> Phone-ahead 15 min beating Kiosk 25 min by 10 min and Front desk 30 min by 15 min); (3) render each plan inside its own role=\"group\" container holding its own distinct live SVG diagram showing all 20 pooled sorted visit positions (1..20) with the selected rank (10, 18, or 19) explicitly marked, paired with its exact wait in minutes, live consequence line, and gap in min to the active winner (or lead over runner-up); (4) visibly contrast all three wrong methods (wrong mean 9.45 / 9.35 / 10.2 min; unweighted average of subgroup nearest ranks 9.5/6.5/9, 26.5/11.5/15, 27.5/32.5/15.5; and one rank too far 5/7/10, 30/25/15, 45/40/16) across all plan values, not just winner labels; (5) keep the fixed default Baseline recommendation (90th percentile -> Kiosk 12 min) visually separate from the live Active recommendation; (6) fit both 390 px phone (touch) and 1280 px desktop with no sideways scrolling; and (7) wire shortcutTarget: document so bare digits 1, 2, and 3 explore without recording, separate from deliberate one-step Pick and Undo."
+    },
+    "options": [
+      {
+        "id": "front-desk",
+        "label": "Front desk",
+        "weekday_minutes": [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 6, 8, 10],
+        "weekend_minutes": [5, 12, 15, 20, 30, 45],
+        "summary": "14 weekday visits [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 6, 8, 10] and 6 weekend visits [5, 12, 15, 20, 30, 45], pooled with no reweighting into 20 sorted visits [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 6, 8, 10, 12, 15, 20, 30, 45] (pooled mean 9.45 min). Fastest for typical waits—sole winner at 50th percentile (rank 10 of 20 = 4 min), beating Kiosk (6 min) by 2 min and Phone-ahead (9 min) by 5 min. Long weekend tail pushes it to 3rd at default 90th percentile (rank 18 = 20 min, 8 min slower than Kiosk 12 min and 6 min slower than Phone-ahead 14 min) and 3rd at 95th percentile (rank 19 = 30 min, 15 min slower than Phone-ahead 15 min and 5 min slower than Kiosk 25 min)."
+      },
+      {
+        "id": "kiosk",
+        "label": "Kiosk",
+        "weekday_minutes": [4, 5, 6, 6, 7, 8, 9, 10, 12, 25],
+        "weekend_minutes": [3, 4, 5, 5, 6, 6, 7, 8, 11, 40],
+        "summary": "10 weekday visits [4, 5, 6, 6, 7, 8, 9, 10, 12, 25] and 10 weekend visits [3, 4, 5, 5, 6, 6, 7, 8, 11, 40], pooled with no reweighting into 20 sorted visits [3, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 8, 8, 9, 10, 11, 12, 25, 40] (pooled mean 9.35 min). Baseline recommendation and sole winner at default 90th percentile (rank 18 of 20 = 12 min), beating Phone-ahead (14 min) by 2 min and Front desk (20 min) by 8 min. Finishes 2nd at 50th percentile (rank 10 = 6 min, 2 min slower than Front desk 4 min) and 2nd at 95th percentile (rank 19 = 25 min, 10 min slower than Phone-ahead 15 min) because its two extreme tail spikes (25 and 40 min) sit right above rank 18."
+      },
+      {
+        "id": "phone-ahead",
+        "label": "Phone-ahead",
+        "weekday_minutes": [6, 9, 12, 16],
+        "weekend_minutes": [7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 11, 11, 12, 13, 14, 15],
+        "summary": "4 weekday visits [6, 9, 12, 16] and 16 weekend visits [7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 11, 11, 12, 13, 14, 15], pooled with no reweighting into 20 sorted visits [6, 7, 7, 8, 8, 8, 9, 9, 9, 9, 10, 10, 11, 11, 12, 12, 13, 14, 15, 16] (pooled mean 10.2 min). Tightest upper tail—sole winner at 95th percentile (rank 19 of 20 = 15 min), beating Kiosk (25 min) by 10 min and Front desk (30 min) by 15 min. Finishes 2nd at default 90th percentile (rank 18 = 14 min, 2 min slower than Kiosk 12 min and 6 min faster than Front desk 20 min) and 3rd at 50th percentile (rank 10 = 9 min, 5 min slower than Front desk 4 min)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "percentile",
+        "label": "Wait-time percentile (p)",
+        "base": 90,
+        "choices": [50, 90, 95],
+        "meaning": "Active percentile strictly restricted to 50 (rank 10 of 20), 90 (default, rank 18 of 20), or 95 (rank 19 of 20)—taking the one-based ceil(p * 20 / 100) position of each plan's own 20 pooled sorted visits with no reweighting (smallest minutes at or below which at least p% waited). Switching percentile explores only (records nothing, no reload, no hardware purchase or staffing change) and immediately recomputes the selected rank (10 / 18 / 19), every plan's exact wait in minutes (4/6/9, 20/12/14, 30/25/15), runner-up leads (2 / 2 / 10 min), all three distinct live SVG diagrams showing all 20 sorted positions with the selected rank marked, live consequence lines and gaps, decoy contrasts, and the active winner (50th -> Front desk 4 min; 90th -> Kiosk 12 min; 95th -> Phone-ahead 15 min) while keeping the fixed default Baseline recommendation (90th percentile -> Kiosk 12 min) intact."
+      }
+    ],
+    "card": {
+      "title": "Which check-in plan has the shortest 90th-percentile pooled wait across each plan's own 20 observed visits?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Cedar Creek Clinic logged 20 observed visits for each check-in plan—Front desk (14 weekday, 6 weekend), Kiosk (10 weekday, 10 weekend), and Phone-ahead (4 weekday, 16 weekend). Pool each plan's weekday and weekend waits with no reweighting, sort all 20 visits ascending, and take the one-based rank ceil(p * 20 / 100) (the smallest minutes at or below which at least p% waited) for p = 50 (rank 10), default 90 (rank 18), or 95 (rank 19)."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Plan",
+            "Observed weekday / weekend split (20 visits)",
+            "50th (rank 10)",
+            "Default 90th (rank 18)",
+            "95th (rank 19) and status"
+          ],
+          "rows": [
+            [
+              "Front desk",
+              "14 weekday [2,2,3,3,3,4,4,4,4,4,5,6,8,10] / 6 weekend [5,12,15,20,30,45]",
+              "4 min (wins by 2 min)",
+              "20 min (3rd, +8 min)",
+              "30 min (3rd, +15 min); wins at 50th only"
+            ],
+            [
+              "Kiosk",
+              "10 weekday [4,5,6,6,7,8,9,10,12,25] / 10 weekend [3,4,5,5,6,6,7,8,11,40]",
+              "6 min (2nd, +2 min)",
+              "12 min (recommended, wins by 2 min)",
+              "25 min (2nd, +10 min); wins at default 90th only"
+            ],
+            [
+              "Phone-ahead",
+              "4 weekday [6,9,12,16] / 16 weekend [7,7,8,8,8,9,9,9,10,10,11,11,12,13,14,15]",
+              "9 min (3rd, +5 min)",
+              "14 min (2nd, +2 min)",
+              "15 min (wins by 10 min); wins at 95th only"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Front desk" },
+            { "label": "Kiosk" },
+            { "label": "Phone-ahead" }
+          ],
+          "recommended": "Kiosk",
+          "reason": "Pooling each plan's own 20 observed weekday and weekend visits with no reweighting and taking one-based rank ceil(90 * 20 / 100) = 18 gives Kiosk 12 min, beating Phone-ahead (14 min) by 2 min and Front desk (20 min) by 8 min. Switching the chosen percentile flips the sole winner cleanly across all three plans: at 50th (rank 10), Front desk wins at 4 min (beating Kiosk 6 min by 2 min and Phone-ahead 9 min by 5 min); at 95th (rank 19), Phone-ahead wins at 15 min (beating Kiosk 25 min by 10 min and Front desk 30 min by 15 min)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the clinic operations lead's quoted invented purpose (pick ONE check-in plan with the shortest pooled wait at the chosen percentile of each plan's own 20 observed visits with no reweighting, and picking records choice only rather than buying kiosk hardware, changing clinic staffing, or reconfiguring the phone line) and the public Cedar Creek Clinic facts: exact whole unnumbered plan labels ('Front desk', 'Kiosk', and 'Phone-ahead'), 20 observed visits per plan pooled across weekday and weekend with no reweighting (Front desk 14 weekday / 6 weekend, Kiosk 10/10, Phone-ahead 4/16), one-based rank rule ceil(p * 20 / 100)—the smallest minutes at or below which at least p% waited—and percentile selector strictly 50 (rank 10), 90 (default, rank 18), or 95 (rank 19). Lead immediately above the options with the default 90th-percentile recommendation and both flips plus exact runner-up leads (2 / 2 / 10 min): at default 90th percentile (rank 18), Kiosk (12 min) beats Phone-ahead (14 min) by 2 min and Front desk (20 min) by 8 min; at 50th percentile (rank 10), Front desk flips to win (4 min, beating Kiosk 6 min by 2 min and Phone-ahead 9 min by 5 min); at 95th percentile (rank 19), Phone-ahead flips to win (15 min, beating Kiosk 25 min by 10 min and Front desk 30 min by 15 min). Summarize why all plan values must be compared against the three explicit wrong methods (wrong mean 9.45 / 9.35 / 10.2 min; unweighted average of subgroup nearest ranks 9.5/6.5/9, 26.5/11.5/15, 27.5/32.5/15.5; and one rank too far ranks 11/19/20 giving 5/7/10, 30/25/15, 45/40/16—right winner with wrong values at 50th and 95th, wrong winner at default 90th), and keep the fixed default Baseline recommendation visually separate from the live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the percentile control (strictly 50, default 90, and 95 only), all three distinct live SVG diagrams showing each plan's 20 pooled sorted positions with the selected rank (10, 18, or 19) marked, exact minutes, live consequence line and gap in min per plan, explicit decoy contrasts across all plan values, Baseline vs Active summaries, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three plans ('Front desk', 'Kiosk', and 'Phone-ahead'—using exact whole unnumbered labels with no leading 1./2./3. prefixes and never shortening them) its own role=\"group\" container named with its exact whole label holding its own distinct visible individual live SVG diagram (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting the viewport at both 390 px phone and 1280 px desktop) paired with its exact wait in minutes, its own live consequence line, and its exact gap in min to the active winner (or lead over the runner-up when winning). Each plan's SVG must be structurally distinct and plot all 20 of that plan's own pooled sorted visit positions (positions 1..20 in ascending minutes, no reweighting) with the active selected rank (rank 10 at 50th, rank 18 at 90th, rank 19 at 95th) explicitly marked and read out in minutes: (1) Front desk SVG plots its 20 sorted visits [2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 6, 8, 10, 12, 15, 20, 30, 45] (14 weekday, 6 weekend) marking rank 10 = 4 min, rank 18 = 20 min, or rank 19 = 30 min; (2) Kiosk SVG plots its 20 sorted visits [3, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 8, 8, 9, 10, 11, 12, 25, 40] (10 weekday, 10 weekend) marking rank 10 = 6 min, rank 18 = 12 min, or rank 19 = 25 min; and (3) Phone-ahead SVG plots its 20 sorted visits [6, 7, 7, 8, 8, 8, 9, 9, 9, 9, 10, 10, 11, 11, 12, 12, 13, 14, 15, 16] (4 weekday, 16 weekend) marking rank 10 = 9 min, rank 18 = 14 min, or rank 19 = 15 min. Each plan's live consequence line and SVG marker immediately update when the percentile switches among 50, 90, and 95, showing the selected rank out of 20, exact minutes, exact gap in min against the active winner (or lead over runner-up when winning), visible distinction between the active winner and runners-up, and active consequences kept clearly separate from fixed baseline default 90th-percentile consequences.",
+      "constraints": "Provide an interactive percentile selector restricted strictly to 50, 90 (default), and 95 only—with immediate recomputation, no reload, and exploration-only behavior (changing percentile never records a choice, purchases kiosk hardware, changes staffing, or reconfigures the phone line). Enforce ONE single check-in plan, pooling each plan's own 20 observed weekday and weekend visits with NO reweighting, sorting ascending into positions 1..20, and taking one-based rank ceil(p * 20 / 100) (the smallest minutes at or below which at least p% waited -> ranks 10 / 18 / 19). Switching percentile among 50, 90, and 95 immediately refreshes every plan's marked rank on its live 20-position sorted SVG, exact wait in minutes (50th: 4 / 6 / 9 min; 90th: 20 / 12 / 14 min; 95th: 30 / 25 / 15 min), live consequence lines and gaps (leads 2 / 2 / 10 min), contrasts against all three wrong methods (wrong mean 9.45 / 9.35 / 10.2 min; unweighted average of subgroup nearest ranks 9.5/6.5/9, 26.5/11.5/15, 27.5/32.5/15.5; one rank too far ranks 11/19/20 giving 5/7/10, 30/25/15, 45/40/16), and the active winning plan (50th -> Front desk; 90th -> Kiosk; 95th -> Phone-ahead).",
+      "winner_and_labels": "Keep the unchanged fixed default baseline recommendation (Baseline recommendation / Baseline pick: Kiosk at default 90th percentile, rank 18 of 20 = 12 min, beating Phone-ahead 14 min by 2 min and Front desk 20 min by 8 min) visibly separate from the live active recommendation (Active recommendation / Active pick: naming the current selected percentile 50, 90, or 95, rank 10 / 18 / 19 of 20, every plan's wait in minutes, exact runner-up gap 2 / 2 / 10 min, and exact whole winning label—Front desk at 50th, Kiosk at 90th, Phone-ahead at 95th). Preserve all three exact whole unnumbered plan labels ('Front desk', 'Kiosk', and 'Phone-ahead') with no leading 1./2./3. prefixes and no shortened labels.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick (which records the check-in plan choice only and does NOT buy kiosk hardware, change clinic staffing, or reconfigure the phone line) and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Front desk', 'Kiosk', and 'Phone-ahead'), the quoted Pick button ('Pick \"Front desk\"', 'Pick \"Kiosk\"', or 'Pick \"Phone-ahead\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing percentile across 50, 90, and 95 and inspecting the three live 20-position SVG diagrams also explore only and record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (recording the check-in plan choice only; unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current selected percentile)."
+    }
+  }
+}

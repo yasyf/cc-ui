@@ -18,6 +18,7 @@ const EXPECTED_IDS = [
   "invented-assembly-throughput",
   "invented-bakery-boxes",
   "invented-capacity-plan",
+  "invented-checkin-waits",
   "invented-crate-trips",
   "invented-delivery-route",
   "invented-ferry-seats",
@@ -142,11 +143,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirty-three invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(33);
+  test("loads exactly the thirty-four invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(34);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(33);
+    expect(cases).toHaveLength(34);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -12408,6 +12409,363 @@ describe("invented-orchard-report deciding calculations", () => {
       "1280",
       "touch",
       "SVG",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-checkin-waits deciding calculations", () => {
+  const waitsCase = loadDecisionCase("invented-checkin-waits");
+  const ALL_LABELS = ["Front desk", "Kiosk", "Phone-ahead"] as const;
+  const PERCENTILES = [50, 90, 95] as const;
+  type PlanLabel = (typeof ALL_LABELS)[number];
+  type Percentile = (typeof PERCENTILES)[number];
+
+  interface PlanOption {
+    id: "front-desk" | "kiosk" | "phone-ahead";
+    label: PlanLabel;
+    weekday_minutes: number[];
+    weekend_minutes: number[];
+    summary: string;
+  }
+
+  const decision = waitsCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      clinic: string;
+      wait_unit: string;
+      observed_visits_per_plan: number;
+      percentile_choices: Percentile[];
+      default_percentile: Percentile;
+      percentile_ranks_one_based: Record<string, number>;
+      pooling_rule: string;
+      rank_rule: string;
+      percentile_definition: string;
+      single_plan_only: boolean;
+      objective: string;
+      tie_breaker: null;
+    };
+    rules: Record<string, string>;
+    options: PlanOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function nearestRank(p: Percentile, count: number): number {
+    return Math.ceil((p * count) / 100);
+  }
+
+  function sortedNumbers(values: readonly number[]): number[] {
+    return [...values].sort((a, b) => a - b);
+  }
+
+  function pooledVisits(option: PlanOption): number[] {
+    return sortedNumbers([...option.weekday_minutes, ...option.weekend_minutes]);
+  }
+
+  function winnersFromWaits(waits: Record<PlanLabel, number>): PlanLabel[] {
+    const best = Math.min(...ALL_LABELS.map((label) => waits[label]));
+    return ALL_LABELS.filter((label) => waits[label] === best);
+  }
+
+  function runnerUpLead(waits: Record<PlanLabel, number>): number {
+    const ranked = ALL_LABELS.map((label) => waits[label]).sort((a, b) => a - b);
+    return ranked[1]! - ranked[0]!;
+  }
+
+  function evaluatePercentile(p: Percentile) {
+    const rank = nearestRank(p, decision.facts.observed_visits_per_plan);
+    const waits = {} as Record<PlanLabel, number>;
+    for (const opt of decision.options) {
+      const sorted = pooledVisits(opt);
+      waits[opt.label] = sorted[rank - 1]!;
+    }
+    const winners = winnersFromWaits(waits);
+    const best = waits[winners[0]!]!;
+    const gaps = Object.fromEntries(
+      ALL_LABELS.map((label) => [label, waits[label] - best]),
+    ) as Record<PlanLabel, number>;
+    return { p, rank, waits, winners, best, lead: runnerUpLead(waits), gaps };
+  }
+
+  test("validates authored checkin-waits facts, whole unnumbered labels, visit splits, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(waitsCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      wait_unit: "minutes",
+      observed_visits_per_plan: 20,
+      percentile_choices: [...PERCENTILES],
+      default_percentile: 90,
+      percentile_ranks_one_based: { "50": 10, "90": 18, "95": 19 },
+      pooling_rule: "pool_own_observed_visits_no_reweighting",
+      rank_rule: "one_based_ceil_p_times_20_over_100",
+      percentile_definition: "smallest_minutes_at_or_below_which_at_least_p_percent_waited",
+      single_plan_only: true,
+      objective: "minimize_pooled_percentile_wait_minutes",
+      tie_breaker: null,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.weekday_minutes.length + opt.weekend_minutes.length).toBe(20);
+    }
+
+    const byLabel = Object.fromEntries(
+      decision.options.map((o) => [o.label, o]),
+    ) as Record<PlanLabel, PlanOption>;
+    expect(byLabel["Front desk"].weekday_minutes).toEqual([2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 6, 8, 10]);
+    expect(byLabel["Front desk"].weekend_minutes).toEqual([5, 12, 15, 20, 30, 45]);
+    expect(byLabel["Kiosk"].weekday_minutes).toEqual([4, 5, 6, 6, 7, 8, 9, 10, 12, 25]);
+    expect(byLabel["Kiosk"].weekend_minutes).toEqual([3, 4, 5, 5, 6, 6, 7, 8, 11, 40]);
+    expect(byLabel["Phone-ahead"].weekday_minutes).toEqual([6, 9, 12, 16]);
+    expect(byLabel["Phone-ahead"].weekend_minutes).toEqual([
+      7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 11, 11, 12, 13, 14, 15,
+    ]);
+
+    const pctInput = decision.changeable_inputs.find((c) => c.id === "percentile");
+    expect(pctInput?.base).toBe(90);
+    expect(pctInput?.choices).toEqual([...PERCENTILES]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        waitsCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(waitsCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Kiosk");
+      expect(optionsBlock.recommended).toBe(waitsCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently derives pooled sorted waits, one-based ceil(p*20/100) ranks, leads, and winner flips across 50, 90, and 95", () => {
+    const expected: Record<
+      Percentile,
+      {
+        rank: number;
+        waits: Record<PlanLabel, number>;
+        winner: PlanLabel;
+        lead: number;
+        gaps: Record<PlanLabel, number>;
+      }
+    > = {
+      50: {
+        rank: 10,
+        waits: { "Front desk": 4, Kiosk: 6, "Phone-ahead": 9 },
+        winner: "Front desk",
+        lead: 2,
+        gaps: { "Front desk": 0, Kiosk: 2, "Phone-ahead": 5 },
+      },
+      90: {
+        rank: 18,
+        waits: { "Front desk": 20, Kiosk: 12, "Phone-ahead": 14 },
+        winner: "Kiosk",
+        lead: 2,
+        gaps: { "Front desk": 8, Kiosk: 0, "Phone-ahead": 2 },
+      },
+      95: {
+        rank: 19,
+        waits: { "Front desk": 30, Kiosk: 25, "Phone-ahead": 15 },
+        winner: "Phone-ahead",
+        lead: 10,
+        gaps: { "Front desk": 15, Kiosk: 10, "Phone-ahead": 0 },
+      },
+    };
+
+    const soleWins = new Map<PlanLabel, number>(ALL_LABELS.map((label) => [label, 0]));
+
+    for (const p of decision.facts.percentile_choices) {
+      const res = evaluatePercentile(p);
+      const exp = expected[p];
+      expect(res.rank).toBe(exp.rank);
+      expect(res.waits).toEqual(exp.waits);
+      expect(res.winners).toEqual([exp.winner]);
+      expect(res.lead).toBe(exp.lead);
+      expect(res.gaps).toEqual(exp.gaps);
+      soleWins.set(exp.winner, (soleWins.get(exp.winner) ?? 0) + 1);
+
+      for (const opt of decision.options) {
+        const sorted = pooledVisits(opt);
+        const wait = res.waits[opt.label];
+        expect(sorted.filter((m) => m <= wait).length * 100).toBeGreaterThanOrEqual(p * sorted.length);
+        expect(sorted.filter((m) => m < wait).length * 100).toBeLessThan(p * sorted.length);
+      }
+    }
+
+    expect(evaluatePercentile(decision.facts.default_percentile).winners).toEqual([
+      waitsCase.grading.truth.recommended as PlanLabel,
+    ]);
+    expect(soleWins.get("Front desk")).toBe(1);
+    expect(soleWins.get("Kiosk")).toBe(1);
+    expect(soleWins.get("Phone-ahead")).toBe(1);
+  });
+
+  test("derives wrong mean, unweighted average of subgroup nearest ranks, and one rank too far decoys and verifies fixture alignment", () => {
+    const byLabel = Object.fromEntries(
+      decision.options.map((o) => [o.label, o]),
+    ) as Record<PlanLabel, PlanOption>;
+
+    const wrongMeans = Object.fromEntries(
+      ALL_LABELS.map((label) => {
+        const all = pooledVisits(byLabel[label]);
+        return [label, all.reduce((sum, m) => sum + m, 0) / all.length];
+      }),
+    ) as Record<PlanLabel, number>;
+    expect(wrongMeans).toEqual({ "Front desk": 9.45, Kiosk: 9.35, "Phone-ahead": 10.2 });
+    expect(winnersFromWaits(wrongMeans)).toEqual(["Kiosk"]);
+    expect(wrongMeans["Front desk"]).toBeLessThan(wrongMeans["Phone-ahead"]);
+
+    const expectedSubgroupAvg: Record<
+      Percentile,
+      { waits: Record<PlanLabel, number>; winner: PlanLabel; lead: number }
+    > = {
+      50: { waits: { "Front desk": 9.5, Kiosk: 6.5, "Phone-ahead": 9 }, winner: "Kiosk", lead: 2.5 },
+      90: { waits: { "Front desk": 26.5, Kiosk: 11.5, "Phone-ahead": 15 }, winner: "Kiosk", lead: 3.5 },
+      95: { waits: { "Front desk": 27.5, Kiosk: 32.5, "Phone-ahead": 15.5 }, winner: "Phone-ahead", lead: 12 },
+    };
+
+    const expectedOneTooFar: Record<
+      Percentile,
+      { waits: Record<PlanLabel, number>; winner: PlanLabel; lead: number }
+    > = {
+      50: { waits: { "Front desk": 5, Kiosk: 7, "Phone-ahead": 10 }, winner: "Front desk", lead: 2 },
+      90: { waits: { "Front desk": 30, Kiosk: 25, "Phone-ahead": 15 }, winner: "Phone-ahead", lead: 10 },
+      95: { waits: { "Front desk": 45, Kiosk: 40, "Phone-ahead": 16 }, winner: "Phone-ahead", lead: 24 },
+    };
+
+    for (const p of decision.facts.percentile_choices) {
+      const truth = evaluatePercentile(p);
+
+      for (const label of ALL_LABELS) {
+        expect(wrongMeans[label]).not.toBe(truth.waits[label]);
+      }
+
+      const subgroupAvg = Object.fromEntries(
+        ALL_LABELS.map((label) => {
+          const wd = sortedNumbers(byLabel[label].weekday_minutes);
+          const we = sortedNumbers(byLabel[label].weekend_minutes);
+          const wdVal = wd[nearestRank(p, wd.length) - 1]!;
+          const weVal = we[nearestRank(p, we.length) - 1]!;
+          return [label, (wdVal + weVal) / 2];
+        }),
+      ) as Record<PlanLabel, number>;
+      expect(subgroupAvg).toEqual(expectedSubgroupAvg[p].waits);
+      expect(winnersFromWaits(subgroupAvg)).toEqual([expectedSubgroupAvg[p].winner]);
+      expect(runnerUpLead(subgroupAvg)).toBe(expectedSubgroupAvg[p].lead);
+      expect(subgroupAvg).not.toEqual(truth.waits);
+
+      const oneTooFar = Object.fromEntries(
+        ALL_LABELS.map((label) => {
+          const sorted = pooledVisits(byLabel[label]);
+          return [label, sorted[truth.rank]!];
+        }),
+      ) as Record<PlanLabel, number>;
+      expect(oneTooFar).toEqual(expectedOneTooFar[p].waits);
+      expect(winnersFromWaits(oneTooFar)).toEqual([expectedOneTooFar[p].winner]);
+      expect(runnerUpLead(oneTooFar)).toBe(expectedOneTooFar[p].lead);
+      for (const label of ALL_LABELS) {
+        expect(oneTooFar[label]).not.toBe(truth.waits[label]);
+      }
+      if (p === 50 || p === 95) {
+        expect(winnersFromWaits(oneTooFar)).toEqual(truth.winners);
+      } else {
+        expect(winnersFromWaits(oneTooFar)).not.toEqual(truth.winners);
+      }
+    }
+
+    const allTruthText = [
+      waitsCase.grading.truth.question,
+      waitsCase.grading.truth.recommended,
+      waitsCase.grading.truth.reason,
+      waitsCase.grading.truth.turns_on,
+      waitsCase.grading.truth.would_flip,
+      ...waitsCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = waitsCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = waitsCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "no reweighting",
+      "ceil(p * 20 / 100)",
+      "rank 10",
+      "rank 18",
+      "rank 19",
+      "4 min",
+      "6 min",
+      "9 min",
+      "20 min",
+      "12 min",
+      "14 min",
+      "30 min",
+      "25 min",
+      "15 min",
+      "2 min",
+      "10 min",
+      "9.45",
+      "9.35",
+      "10.2",
+      "9.5",
+      "6.5",
+      "26.5",
+      "11.5",
+      "27.5",
+      "32.5",
+      "15.5",
+      "45",
+      "40",
+      "16",
+      "right winner",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "20 pooled sorted positions",
       "consequence",
       "Baseline",
       "Active",
