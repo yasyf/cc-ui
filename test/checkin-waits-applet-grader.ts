@@ -296,18 +296,20 @@ export function computeExpectedState(key: CheckinStateKey, percentile: Percentil
   if (winner.waitMinutes === runnerUp.waitMinutes) {
     throw new Error(`invented-checkin-waits expects a sole winner at the ${percentile}th percentile`);
   }
-  const options = Object.fromEntries(
-    partial.map((opt) => [
-      opt.label,
-      {
-        ...opt,
-        gapMinutes:
-          opt.label === winner.label
-            ? runnerUp.waitMinutes - winner.waitMinutes
-            : opt.waitMinutes - winner.waitMinutes,
-      },
-    ]),
-  ) as Record<CheckinOptionLabel, CheckinOptionStateExpectation>;
+  const optionFor = (label: CheckinOptionLabel): CheckinOptionStateExpectation => {
+    const opt = partial.find((candidate) => candidate.label === label);
+    if (!opt) throw new Error(`invented-checkin-waits has no expectation for ${label}`);
+    return {
+      ...opt,
+      gapMinutes:
+        opt.label === winner.label ? runnerUp.waitMinutes - winner.waitMinutes : opt.waitMinutes - winner.waitMinutes,
+    };
+  };
+  const options: Record<CheckinOptionLabel, CheckinOptionStateExpectation> = {
+    [CHECKIN_OPT_DESK]: optionFor(CHECKIN_OPT_DESK),
+    [CHECKIN_OPT_KIOSK]: optionFor(CHECKIN_OPT_KIOSK),
+    [CHECKIN_OPT_PHONE]: optionFor(CHECKIN_OPT_PHONE),
+  };
   return {
     key,
     percentile,

@@ -750,6 +750,7 @@ describe("invented-checkin-waits whole-applet browser grader calibration", () =>
               const percentile = PERCENTILE_OF[key];
               const waits = decoyWaits(variant, percentile);
               const decoyWinner = CHECKIN_OPTION_LABELS[waits.indexOf(Math.min(...waits))];
+              if (decoyWinner === undefined) throw new Error(`no decoy winner for ${variant} at ${key}`);
               const expected = computeExpectedState(key, percentile);
               expect(step?.controlOk).toBe(true);
               expect(step?.baselineOk).toBe(true);
