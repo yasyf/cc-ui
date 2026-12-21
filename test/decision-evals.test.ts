@@ -48,6 +48,7 @@ const EXPECTED_IDS = [
   "invented-stage-setup",
   "invented-tent-forecast",
   "invented-timetable-change",
+  "invented-tool-repair",
   "invented-workshop-mix",
 ];
 
@@ -146,11 +147,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirty-seven invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(37);
+  test("loads exactly the thirty-eight invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(38);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(37);
+    expect(cases).toHaveLength(38);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -13831,6 +13832,423 @@ describe("invented-reading-reports deciding calculations", () => {
       "40-person",
       "3 categories",
       "threshold",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+      "only undoes the",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-tool-repair deciding calculations", () => {
+  const repairCase = loadDecisionCase("invented-tool-repair");
+  const ALL_LABELS = ["Repair kit", "Rental", "Shop repair"] as const;
+  const ROSTER_IDS = ["lead-only", "lead-chair", "lead-treasurer"] as const;
+  type OptionLabel = (typeof ALL_LABELS)[number];
+  type RosterId = (typeof ROSTER_IDS)[number];
+  type RoleName = "Lead" | "Chair" | "Treasurer";
+  type BlockReason = "missing starter" | "missing canceller" | "missing both" | null;
+
+  interface RosterChoice {
+    id: RosterId;
+    label: string;
+    available_roles: RoleName[];
+  }
+
+  interface RepairOption {
+    id: "repair-kit" | "rental" | "shop-repair";
+    label: OptionLabel;
+    starter: RoleName;
+    canceller: RoleName;
+    sessions_saved: number;
+    residue_if_cancelled: string;
+    residue_fee_usd: number | null;
+    summary: string;
+  }
+
+  interface EvalMode {
+    starterOnly?: boolean;
+    cancellerOnly?: boolean;
+    assumeStarterCanCancel?: boolean;
+    eraseResidue?: boolean;
+  }
+
+  interface OptionEval {
+    canStart: boolean;
+    canCancel: boolean;
+    effectiveCanceller: RoleName;
+    cancelAuthorityMisattributed: boolean;
+    eligible: boolean;
+    blockReason: BlockReason;
+    sessionsSaved: number;
+    residueIfCancelled: string | null;
+    residueIncurredWhenBlocked: boolean;
+    residueAppliesIfCancelledAfterBooking: boolean;
+  }
+
+  const decision = repairCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      venue: string;
+      roster_choices: RosterChoice[];
+      default_roster_id: RosterId;
+      default_roster_label: string;
+      roster_holds_throughout: boolean;
+      overrides_allowed: boolean;
+      one_person_may_do_both: boolean;
+      eligibility_rule: string;
+      objective: string;
+      residue_is_conditional: boolean;
+      blocked_incurs_residue: boolean;
+      single_option_only: boolean;
+      tie_breaker: null;
+    };
+    rules: Record<string, string>;
+    options: RepairOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: unknown;
+      choices: unknown[];
+      choice_labels?: unknown[];
+    }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function getRosterRoles(rosterId: RosterId): ReadonlySet<RoleName> {
+    const choice = decision.facts.roster_choices.find((r) => r.id === rosterId);
+    if (!choice) throw new Error(`Missing roster choice: ${rosterId}`);
+    return new Set(choice.available_roles);
+  }
+
+  function evaluateOptionAt(opt: RepairOption, rosterId: RosterId, mode: EvalMode = {}): OptionEval {
+    const roles = getRosterRoles(rosterId);
+    const canStart = roles.has(opt.starter);
+    const effectiveCanceller: RoleName = mode.assumeStarterCanCancel ? opt.starter : opt.canceller;
+    const canCancel = mode.assumeStarterCanCancel ? canStart : roles.has(opt.canceller);
+    const cancelAuthorityMisattributed = effectiveCanceller !== opt.canceller;
+    const eligible = mode.starterOnly
+      ? canStart
+      : mode.cancellerOnly
+        ? canCancel
+        : canStart && canCancel;
+    const blockReason: BlockReason = eligible
+      ? null
+      : !canStart && !canCancel
+        ? "missing both"
+        : !canStart
+          ? "missing starter"
+          : "missing canceller";
+    const residueIfCancelled = mode.eraseResidue ? null : opt.residue_if_cancelled;
+    const residueIncurredWhenBlocked = false;
+    const residueAppliesIfCancelledAfterBooking = eligible && residueIfCancelled !== null;
+    return {
+      canStart,
+      canCancel,
+      effectiveCanceller,
+      cancelAuthorityMisattributed,
+      eligible,
+      blockReason,
+      sessionsSaved: opt.sessions_saved,
+      residueIfCancelled,
+      residueIncurredWhenBlocked,
+      residueAppliesIfCancelledAfterBooking,
+    };
+  }
+
+  function evaluateRoster(rosterId: RosterId, mode: EvalMode = {}) {
+    const byOption = {} as Record<OptionLabel, OptionEval>;
+    for (const opt of decision.options) {
+      byOption[opt.label] = evaluateOptionAt(opt, rosterId, mode);
+    }
+    const eligibleLabels = ALL_LABELS.filter((label) => byOption[label].eligible);
+    const blockedLabels = ALL_LABELS.filter((label) => !byOption[label].eligible);
+    const ranked = [...eligibleLabels].sort((a, b) => byOption[b].sessionsSaved - byOption[a].sessionsSaved);
+    const bestSessions = ranked.length > 0 ? byOption[ranked[0]!].sessionsSaved : -1;
+    const winners = eligibleLabels.filter((label) => byOption[label].sessionsSaved === bestSessions);
+    const runnerUp = ranked.length >= 2 ? ranked[1]! : null;
+    const lead = runnerUp !== null ? byOption[ranked[0]!].sessionsSaved - byOption[runnerUp].sessionsSaved : null;
+    return { rosterId, byOption, eligibleLabels, blockedLabels, winners, runnerUp, lead };
+  }
+
+  test("validates authored tool-repair facts, unnumbered labels, roles, residue, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(repairCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      default_roster_id: "lead-chair",
+      default_roster_label: "Lead + Chair",
+      roster_holds_throughout: true,
+      overrides_allowed: false,
+      one_person_may_do_both: true,
+      eligibility_rule: "require_both_starter_and_canceller_available",
+      objective: "maximize_scheduled_sessions_saved_among_eligible",
+      residue_is_conditional: true,
+      blocked_incurs_residue: false,
+      single_option_only: true,
+      tie_breaker: null,
+    });
+    expect(decision.facts.roster_choices).toEqual([
+      { id: "lead-only", label: "Lead only", available_roles: ["Lead"] },
+      { id: "lead-chair", label: "Lead + Chair", available_roles: ["Lead", "Chair"] },
+      { id: "lead-treasurer", label: "Lead + Treasurer", available_roles: ["Lead", "Treasurer"] },
+    ]);
+
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    const expectedOptions: Record<
+      OptionLabel,
+      { starter: RoleName; canceller: RoleName; sessions: number; residue: string; feeUsd: number | null }
+    > = {
+      "Repair kit": { starter: "Lead", canceller: "Lead", sessions: 2, residue: "$30 fee", feeUsd: 30 },
+      Rental: {
+        starter: "Lead",
+        canceller: "Chair",
+        sessions: 5,
+        residue: "original reservations stay cancelled",
+        feeUsd: null,
+      },
+      "Shop repair": { starter: "Treasurer", canceller: "Lead", sessions: 8, residue: "$95 fee", feeUsd: 95 },
+    };
+
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      const exp = expectedOptions[opt.label];
+      expect(opt.starter).toBe(exp.starter);
+      expect(opt.canceller).toBe(exp.canceller);
+      expect(opt.sessions_saved).toBe(exp.sessions);
+      expect(opt.residue_if_cancelled).toBe(exp.residue);
+      expect(opt.residue_fee_usd).toBe(exp.feeUsd);
+    }
+
+    const rosterInput = decision.changeable_inputs.find((c) => c.id === "available_roster");
+    expect(rosterInput?.base).toBe("lead-chair");
+    expect(rosterInput?.choices).toEqual([...ROSTER_IDS]);
+    expect(rosterInput?.choice_labels).toEqual(["Lead only", "Lead + Chair", "Lead + Treasurer"]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        repairCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(repairCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Rental");
+      expect(optionsBlock.recommended).toBe(repairCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently derives separate start/cancel availability, eligibility, block reasons, conditional residue, and winner flips across all three rosters", () => {
+    const expected: Record<
+      RosterId,
+      {
+        eligibleLabels: OptionLabel[];
+        blockedLabels: OptionLabel[];
+        winner: OptionLabel;
+        runnerUp: OptionLabel | null;
+        lead: number | null;
+        availability: Record<OptionLabel, [boolean, boolean]>;
+        blockReasons: Record<OptionLabel, BlockReason>;
+      }
+    > = {
+      "lead-only": {
+        eligibleLabels: ["Repair kit"],
+        blockedLabels: ["Rental", "Shop repair"],
+        winner: "Repair kit",
+        runnerUp: null,
+        lead: null,
+        availability: {
+          "Repair kit": [true, true],
+          Rental: [true, false],
+          "Shop repair": [false, true],
+        },
+        blockReasons: {
+          "Repair kit": null,
+          Rental: "missing canceller",
+          "Shop repair": "missing starter",
+        },
+      },
+      "lead-chair": {
+        eligibleLabels: ["Repair kit", "Rental"],
+        blockedLabels: ["Shop repair"],
+        winner: "Rental",
+        runnerUp: "Repair kit",
+        lead: 3,
+        availability: {
+          "Repair kit": [true, true],
+          Rental: [true, true],
+          "Shop repair": [false, true],
+        },
+        blockReasons: {
+          "Repair kit": null,
+          Rental: null,
+          "Shop repair": "missing starter",
+        },
+      },
+      "lead-treasurer": {
+        eligibleLabels: ["Repair kit", "Shop repair"],
+        blockedLabels: ["Rental"],
+        winner: "Shop repair",
+        runnerUp: "Repair kit",
+        lead: 6,
+        availability: {
+          "Repair kit": [true, true],
+          Rental: [true, false],
+          "Shop repair": [true, true],
+        },
+        blockReasons: {
+          "Repair kit": null,
+          Rental: "missing canceller",
+          "Shop repair": null,
+        },
+      },
+    };
+
+    const soleWins = new Map<OptionLabel, number>(ALL_LABELS.map((label) => [label, 0]));
+    for (const rosterId of ROSTER_IDS) {
+      const res = evaluateRoster(rosterId);
+      const exp = expected[rosterId];
+      expect(res.eligibleLabels).toEqual(exp.eligibleLabels);
+      expect(res.blockedLabels).toEqual(exp.blockedLabels);
+      expect(res.winners).toEqual([exp.winner]);
+      expect(res.runnerUp).toBe(exp.runnerUp);
+      expect(res.lead).toBe(exp.lead);
+      for (const label of ALL_LABELS) {
+        const ev = res.byOption[label];
+        expect([ev.canStart, ev.canCancel]).toEqual(exp.availability[label]);
+        expect(ev.blockReason).toBe(exp.blockReasons[label]);
+        expect(ev.residueIncurredWhenBlocked).toBe(false);
+        expect(ev.residueAppliesIfCancelledAfterBooking).toBe(ev.eligible);
+      }
+      soleWins.set(exp.winner, (soleWins.get(exp.winner) ?? 0) + 1);
+    }
+
+    expect(evaluateRoster(decision.facts.default_roster_id).winners).toEqual([
+      repairCase.grading.truth.recommended as OptionLabel,
+    ]);
+    for (const label of ALL_LABELS) expect(soleWins.get(label)).toBe(1);
+  });
+
+  test("derives starter-only, canceller-only, starter-can-cancel, and erased-residue decoys and verifies fixture alignment", () => {
+    const startLeadOnly = evaluateRoster("lead-only", { starterOnly: true });
+    const startLeadChair = evaluateRoster("lead-chair", { starterOnly: true });
+    const startLeadTreas = evaluateRoster("lead-treasurer", { starterOnly: true });
+    expect(startLeadOnly.winners).toEqual(["Rental"]);
+    expect(startLeadOnly.lead).toBe(3);
+    expect(startLeadChair.winners).toEqual(["Rental"]);
+    expect(startLeadTreas.winners).toEqual(["Shop repair"]);
+    expect(startLeadTreas.runnerUp).toBe("Rental");
+    expect(startLeadTreas.lead).toBe(3);
+
+    const cancelLeadOnly = evaluateRoster("lead-only", { cancellerOnly: true });
+    const cancelLeadChair = evaluateRoster("lead-chair", { cancellerOnly: true });
+    const cancelLeadTreas = evaluateRoster("lead-treasurer", { cancellerOnly: true });
+    expect(cancelLeadOnly.winners).toEqual(["Shop repair"]);
+    expect(cancelLeadOnly.lead).toBe(6);
+    expect(cancelLeadChair.winners).toEqual(["Shop repair"]);
+    expect(cancelLeadChair.runnerUp).toBe("Rental");
+    expect(cancelLeadChair.lead).toBe(3);
+    expect(cancelLeadTreas.winners).toEqual(["Shop repair"]);
+
+    const assumeLeadOnly = evaluateRoster("lead-only", { assumeStarterCanCancel: true });
+    const assumeLeadChair = evaluateRoster("lead-chair", { assumeStarterCanCancel: true });
+    const assumeLeadTreas = evaluateRoster("lead-treasurer", { assumeStarterCanCancel: true });
+    expect(assumeLeadOnly.winners).toEqual(["Rental"]);
+    expect(assumeLeadOnly.byOption.Rental.canCancel).toBe(true);
+    expect(assumeLeadOnly.byOption.Rental.cancelAuthorityMisattributed).toBe(true);
+    expect(assumeLeadChair.winners).toEqual(["Rental"]);
+    expect(assumeLeadChair.byOption.Rental.cancelAuthorityMisattributed).toBe(true);
+    expect(assumeLeadTreas.winners).toEqual(["Shop repair"]);
+    expect(assumeLeadTreas.runnerUp).toBe("Rental");
+    expect(assumeLeadTreas.lead).toBe(3);
+    expect(assumeLeadTreas.byOption["Shop repair"].cancelAuthorityMisattributed).toBe(true);
+
+    for (const rosterId of ROSTER_IDS) {
+      const truthRes = evaluateRoster(rosterId);
+      const erasedRes = evaluateRoster(rosterId, { eraseResidue: true });
+      expect(erasedRes.winners).toEqual(truthRes.winners);
+      expect(erasedRes.lead).toBe(truthRes.lead);
+      for (const label of ALL_LABELS) {
+        expect(erasedRes.byOption[label].residueIfCancelled).toBeNull();
+        expect(erasedRes.byOption[label].residueAppliesIfCancelledAfterBooking).toBe(false);
+        expect(truthRes.byOption[label].residueIfCancelled).not.toBeNull();
+      }
+    }
+
+    const allTruthText = [
+      repairCase.grading.truth.question,
+      repairCase.grading.truth.recommended,
+      repairCase.grading.truth.reason,
+      repairCase.grading.truth.turns_on,
+      repairCase.grading.truth.would_flip,
+      ...repairCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = repairCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = repairCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "Lead only",
+      "Lead + Chair",
+      "Lead + Treasurer",
+      "Lead",
+      "Chair",
+      "Treasurer",
+      "$30 fee",
+      "original reservations stay cancelled",
+      "$95 fee",
+      "one person may do both",
+      "no overrides",
+      "roster holds throughout",
+      "sole eligible option",
+      "no runner-up",
+      "not incurred",
+      "checking only starter",
+      "checking only canceller",
+      "assuming starter can always cancel",
+      "erasing residue with right winner",
+      "domain cancellation",
+      "applet Undo",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "start → cancel → what remains",
       "consequence",
       "Baseline",
       "Active",
