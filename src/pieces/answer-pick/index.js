@@ -1434,7 +1434,8 @@ export function mountAnswerPick(host, options = {}) {
       if (typeof patch.showList === "boolean") showList = patch.showList;
       if (typeof patch.showPreview === "boolean") showPreview = patch.showPreview;
       if (typeof patch.filterable === "boolean" || patch.filterable === null) filterable = patch.filterable;
-      if (patch.filterFn !== undefined) filterFn = patch.filterFn;
+      const filterFnUpdated = "filterFn" in patch;
+      if (filterFnUpdated) filterFn = typeof patch.filterFn === "function" ? patch.filterFn : undefined;
       if (patch.onPick !== undefined) onPick = patch.onPick;
       if (patch.onFocus !== undefined) onFocus = patch.onFocus;
       if (patch.onUndo !== undefined) onUndo = patch.onUndo;
@@ -1447,6 +1448,15 @@ export function mountAnswerPick(host, options = {}) {
         state = reducePick(state, { type: "setChoices", choices: patch.choices, focusedId: patch.focusedId }, filterFn).state;
       } else if (patch.focusedId) {
         state = reducePick(state, { type: "focus", id: patch.focusedId }, filterFn).state;
+      }
+      if (filterFnUpdated && !patch.choices) {
+        const visible = getVisibleChoices(state, filterFn);
+        if (!state.focusedId || !visible.some((c) => c.id === state.focusedId)) {
+          const focusedId = visible.length > 0 ? visible[0].id : null;
+          if (focusedId !== state.focusedId) {
+            state = { ...state, focusedId, latchedChoiceId: null };
+          }
+        }
       }
       if (patch.recordState) {
         state = reducePick(
