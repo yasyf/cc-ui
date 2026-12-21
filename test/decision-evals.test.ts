@@ -28,6 +28,7 @@ const EXPECTED_IDS = [
   "invented-market-stalls",
   "invented-mug-returns",
   "invented-mural-vote",
+  "invented-orchard-report",
   "invented-pantry-expiry",
   "invented-parcel-mix",
   "invented-photo-archive",
@@ -141,11 +142,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirty-two invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(32);
+  test("loads exactly the thirty-three invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(33);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(32);
+    expect(cases).toHaveLength(33);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -11860,6 +11861,553 @@ describe("invented-mug-returns deciding calculations", () => {
       "SVG",
       "daily discards",
       "leftover",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-orchard-report deciding calculations", () => {
+  const orchardCase = loadDecisionCase("invented-orchard-report");
+  const ALL_LABELS = ["No report", "Field report", "Lab report"] as const;
+  const CREDIT_PRICES = [10, 20, 30] as const;
+  type PlanLabel = (typeof ALL_LABELS)[number];
+  type CreditPrice = (typeof CREDIT_PRICES)[number];
+  type OrchardAction = "cover" | "skip";
+
+  interface ReportOption {
+    id: "no-report" | "field-report" | "lab-report";
+    label: PlanLabel;
+    credits: number;
+    uses_report: boolean;
+    warn_given_frost_pct: number | null;
+    warn_given_frost_free_pct: number | null;
+    summary: string;
+  }
+
+  interface BranchEval {
+    frostCount: number;
+    frostFreeCount: number;
+    totalCount: number;
+    frostRatio: Ratio;
+    coverTotalUsd: number;
+    skipTotalUsd: number;
+    action: OrchardAction;
+    chosenCoverUsd: number;
+    chosenLossUsd: number;
+  }
+
+  interface PlanEval {
+    id: ReportOption["id"];
+    label: PlanLabel;
+    credits: number;
+    warnBranch: BranchEval | null;
+    clearBranch: BranchEval | null;
+    noReadingAction: OrchardAction | null;
+    expectedCoverUsd: number;
+    expectedLossUsd: number;
+    beforeFeeUsd: number;
+    feeUsd: number;
+    totalExpectedUsd: number;
+  }
+
+  const decision = orchardCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      orchard: string;
+      currency: string;
+      cost_unit: string;
+      hypothetical_seasons: number;
+      frost_prior_pct: number;
+      frost_free_prior_pct: number;
+      frost_seasons_of_200: number;
+      frost_free_seasons_of_200: number;
+      cover_cost_usd: number;
+      cover_prevents_all_loss: boolean;
+      skip_frost_loss_usd: number;
+      skip_frost_free_loss_usd: number;
+      credits_are_price_units_only: boolean;
+      credit_price_choices_usd: CreditPrice[];
+      default_credit_price_usd: CreditPrice;
+      fee_paid_once_regardless_of_reading: boolean;
+      warning_rates_are_conditional_on_actual_weather: boolean;
+      warning_rates_not_frost_odds_given_warning: boolean;
+      no_rounded_odds: boolean;
+      free_perfect_foresight_usd: number;
+      free_perfect_foresight_reference_only: boolean;
+      single_plan_only: boolean;
+      objective: string;
+      tie_breaker: null;
+    };
+    rules: Record<string, string>;
+    options: ReportOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function exactPctCount(baseCount: number, pct: number): number {
+    expect((baseCount * pct) % 100).toBe(0);
+    return (baseCount * pct) / 100;
+  }
+
+  function exactPerSeasonUsd(totalOverSeasonsUsd: number, seasons: number): number {
+    expect(totalOverSeasonsUsd % seasons).toBe(0);
+    return totalOverSeasonsUsd / seasons;
+  }
+
+  function evaluateBranch(frostCount: number, frostFreeCount: number): BranchEval {
+    const totalCount = frostCount + frostFreeCount;
+    const coverTotalUsd = totalCount * decision.facts.cover_cost_usd;
+    const skipTotalUsd =
+      frostCount * decision.facts.skip_frost_loss_usd +
+      frostFreeCount * decision.facts.skip_frost_free_loss_usd;
+    const action: OrchardAction = coverTotalUsd <= skipTotalUsd ? "cover" : "skip";
+    return {
+      frostCount,
+      frostFreeCount,
+      totalCount,
+      frostRatio: reduceRatio(frostCount, totalCount),
+      coverTotalUsd,
+      skipTotalUsd,
+      action,
+      chosenCoverUsd: action === "cover" ? coverTotalUsd : 0,
+      chosenLossUsd: action === "skip" ? skipTotalUsd : 0,
+    };
+  }
+
+  function evaluatePlan(option: ReportOption, creditPriceUsd: CreditPrice): PlanEval {
+    const seasons = decision.facts.hypothetical_seasons;
+    const frostSeasons = exactPctCount(seasons, decision.facts.frost_prior_pct);
+    const frostFreeSeasons = seasons - frostSeasons;
+    const feeUsd = option.credits * creditPriceUsd;
+
+    if (!option.uses_report) {
+      const priorBranch = evaluateBranch(frostSeasons, frostFreeSeasons);
+      const expectedCoverUsd = exactPerSeasonUsd(priorBranch.chosenCoverUsd, seasons);
+      const expectedLossUsd = exactPerSeasonUsd(priorBranch.chosenLossUsd, seasons);
+      const beforeFeeUsd = expectedCoverUsd + expectedLossUsd;
+      return {
+        id: option.id,
+        label: option.label,
+        credits: option.credits,
+        warnBranch: null,
+        clearBranch: null,
+        noReadingAction: priorBranch.action,
+        expectedCoverUsd,
+        expectedLossUsd,
+        beforeFeeUsd,
+        feeUsd,
+        totalExpectedUsd: beforeFeeUsd + feeUsd,
+      };
+    }
+
+    const frostWarn = exactPctCount(frostSeasons, option.warn_given_frost_pct!);
+    const frostClear = frostSeasons - frostWarn;
+    const frostFreeWarn = exactPctCount(frostFreeSeasons, option.warn_given_frost_free_pct!);
+    const frostFreeClear = frostFreeSeasons - frostFreeWarn;
+
+    const warnBranch = evaluateBranch(frostWarn, frostFreeWarn);
+    const clearBranch = evaluateBranch(frostClear, frostFreeClear);
+    const expectedCoverUsd = exactPerSeasonUsd(
+      warnBranch.chosenCoverUsd + clearBranch.chosenCoverUsd,
+      seasons,
+    );
+    const expectedLossUsd = exactPerSeasonUsd(
+      warnBranch.chosenLossUsd + clearBranch.chosenLossUsd,
+      seasons,
+    );
+    const beforeFeeUsd = expectedCoverUsd + expectedLossUsd;
+
+    return {
+      id: option.id,
+      label: option.label,
+      credits: option.credits,
+      warnBranch,
+      clearBranch,
+      noReadingAction: null,
+      expectedCoverUsd,
+      expectedLossUsd,
+      beforeFeeUsd,
+      feeUsd,
+      totalExpectedUsd: beforeFeeUsd + feeUsd,
+    };
+  }
+
+  function evaluateCreditPrice(creditPriceUsd: CreditPrice) {
+    const outcomes = decision.options.map((opt) => evaluatePlan(opt, creditPriceUsd));
+    const bestTotalUsd = Math.min(...outcomes.map((o) => o.totalExpectedUsd));
+    const winners = outcomes.filter((o) => o.totalExpectedUsd === bestTotalUsd).map((o) => o.label);
+    const ranked = [...outcomes].sort((a, b) => a.totalExpectedUsd - b.totalExpectedUsd);
+    const byLabel = Object.fromEntries(outcomes.map((o) => [o.label, o])) as Record<PlanLabel, PlanEval>;
+    return {
+      creditPriceUsd,
+      outcomes,
+      byLabel,
+      ranked,
+      bestTotalUsd,
+      winners,
+      runnerUpGapUsd: ranked[1]!.totalExpectedUsd - ranked[0]!.totalExpectedUsd,
+    };
+  }
+
+  function winnersFromTotals(totals: Record<PlanLabel, number>): PlanLabel[] {
+    const minTotal = Math.min(...ALL_LABELS.map((label) => totals[label]));
+    return ALL_LABELS.filter((label) => totals[label] === minTotal);
+  }
+
+  test("validates authored orchard-report facts, whole unnumbered labels, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(orchardCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      currency: "USD",
+      cost_unit: "expected USD per season including report fee",
+      hypothetical_seasons: 200,
+      frost_prior_pct: 30,
+      frost_free_prior_pct: 70,
+      frost_seasons_of_200: 60,
+      frost_free_seasons_of_200: 140,
+      cover_cost_usd: 200,
+      cover_prevents_all_loss: true,
+      skip_frost_loss_usd: 1000,
+      skip_frost_free_loss_usd: 0,
+      credits_are_price_units_only: true,
+      credit_price_choices_usd: [...CREDIT_PRICES],
+      default_credit_price_usd: 20,
+      fee_paid_once_regardless_of_reading: true,
+      warning_rates_are_conditional_on_actual_weather: true,
+      warning_rates_not_frost_odds_given_warning: true,
+      no_rounded_odds: true,
+      free_perfect_foresight_usd: 60,
+      free_perfect_foresight_reference_only: true,
+      single_plan_only: true,
+      objective: "minimize_expected_usd_including_fee",
+      tie_breaker: null,
+    });
+
+    expect(decision.options).toHaveLength(3);
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    expect(decision.options.map((o) => o.credits)).toEqual([0, 1, 6]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+
+    const priceInput = decision.changeable_inputs.find((c) => c.id === "credit_price_usd");
+    expect(priceInput?.base).toBe(20);
+    expect(priceInput?.choices).toEqual([...CREDIT_PRICES]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows).toHaveLength(3);
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        orchardCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(orchardCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Field report");
+      expect(optionsBlock.recommended).toBe(orchardCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently calculates exact 200-season counts, optimal actions, cost breakdowns, gaps, and winners across USD 10, 20, and 30 per credit", () => {
+    const seasons = decision.facts.hypothetical_seasons;
+    const frostSeasons = exactPctCount(seasons, decision.facts.frost_prior_pct);
+    const frostFreeSeasons = seasons - frostSeasons;
+    expect(frostSeasons).toBe(60);
+    expect(frostFreeSeasons).toBe(140);
+
+    // Free perfect foresight is reference only: cover on 60 frost seasons, skip on 140 frost-free, USD 0 fee
+    const freePerfectForesightUsd = exactPerSeasonUsd(
+      frostSeasons * decision.facts.cover_cost_usd,
+      seasons,
+    );
+    expect(freePerfectForesightUsd).toBe(60);
+    expect(freePerfectForesightUsd).toBe(decision.facts.free_perfect_foresight_usd);
+    expect(decision.options.some((o) => o.label.toLowerCase().includes("perfect"))).toBe(false);
+
+    const p20 = evaluateCreditPrice(decision.facts.default_credit_price_usd);
+
+    // Verify exact 200-season outcome counts, posterior frost odds (not warning rates), and optimal actions
+    const noRep = p20.byLabel["No report"];
+    expect(noRep.noReadingAction).toBe("cover");
+    expect([noRep.expectedCoverUsd, noRep.expectedLossUsd, noRep.beforeFeeUsd]).toEqual([200, 0, 200]);
+
+    const field = p20.byLabel["Field report"];
+    expect(field.warnBranch).toMatchObject({
+      frostCount: 42,
+      frostFreeCount: 42,
+      totalCount: 84,
+      frostRatio: { num: 1, den: 2 },
+      coverTotalUsd: 16_800,
+      skipTotalUsd: 42_000,
+      action: "cover",
+    });
+    expect(field.clearBranch).toMatchObject({
+      frostCount: 18,
+      frostFreeCount: 98,
+      totalCount: 116,
+      frostRatio: { num: 9, den: 58 },
+      coverTotalUsd: 23_200,
+      skipTotalUsd: 18_000,
+      action: "skip",
+    });
+    expect(formatRatio(field.warnBranch!.frostRatio)).toBe("1/2");
+    expect(formatRatio(field.clearBranch!.frostRatio)).toBe("9/58");
+    expect(compareRatios(field.warnBranch!.frostRatio, reduceRatio(70, 100))).not.toBe(0);
+    expect(compareRatios(field.clearBranch!.frostRatio, reduceRatio(30, 100))).not.toBe(0);
+    expect([field.expectedCoverUsd, field.expectedLossUsd, field.beforeFeeUsd]).toEqual([84, 90, 174]);
+
+    const lab = p20.byLabel["Lab report"];
+    expect(lab.warnBranch).toMatchObject({
+      frostCount: 57,
+      frostFreeCount: 7,
+      totalCount: 64,
+      frostRatio: { num: 57, den: 64 },
+      coverTotalUsd: 12_800,
+      skipTotalUsd: 57_000,
+      action: "cover",
+    });
+    expect(lab.clearBranch).toMatchObject({
+      frostCount: 3,
+      frostFreeCount: 133,
+      totalCount: 136,
+      frostRatio: { num: 3, den: 136 },
+      coverTotalUsd: 27_200,
+      skipTotalUsd: 3_000,
+      action: "skip",
+    });
+    expect(formatRatio(lab.warnBranch!.frostRatio)).toBe("57/64");
+    expect(formatRatio(lab.clearBranch!.frostRatio)).toBe("3/136");
+    expect(compareRatios(lab.warnBranch!.frostRatio, reduceRatio(95, 100))).not.toBe(0);
+    expect(compareRatios(lab.clearBranch!.frostRatio, reduceRatio(5, 100))).not.toBe(0);
+    expect([lab.expectedCoverUsd, lab.expectedLossUsd, lab.beforeFeeUsd]).toEqual([64, 15, 79]);
+
+    const expectedByPrice: Record<
+      CreditPrice,
+      {
+        fees: Record<PlanLabel, number>;
+        totals: Record<PlanLabel, number>;
+        winner: PlanLabel;
+        bestTotalUsd: number;
+        runnerUpGapUsd: number;
+      }
+    > = {
+      10: {
+        fees: { "No report": 0, "Field report": 10, "Lab report": 60 },
+        totals: { "No report": 200, "Field report": 184, "Lab report": 139 },
+        winner: "Lab report",
+        bestTotalUsd: 139,
+        runnerUpGapUsd: 45,
+      },
+      20: {
+        fees: { "No report": 0, "Field report": 20, "Lab report": 120 },
+        totals: { "No report": 200, "Field report": 194, "Lab report": 199 },
+        winner: "Field report",
+        bestTotalUsd: 194,
+        runnerUpGapUsd: 5,
+      },
+      30: {
+        fees: { "No report": 0, "Field report": 30, "Lab report": 180 },
+        totals: { "No report": 200, "Field report": 204, "Lab report": 259 },
+        winner: "No report",
+        bestTotalUsd: 200,
+        runnerUpGapUsd: 4,
+      },
+    };
+
+    const soleWins = new Map<PlanLabel, number>(ALL_LABELS.map((label) => [label, 0]));
+
+    for (const price of decision.facts.credit_price_choices_usd) {
+      const result = evaluateCreditPrice(price);
+      const exp = expectedByPrice[price];
+
+      for (const label of ALL_LABELS) {
+        const plan = result.byLabel[label];
+        expect(plan.feeUsd).toBe(exp.fees[label]);
+        expect(plan.totalExpectedUsd).toBe(exp.totals[label]);
+        expect(plan.expectedCoverUsd + plan.expectedLossUsd + plan.feeUsd).toBe(plan.totalExpectedUsd);
+      }
+
+      expect(result.winners).toEqual([exp.winner]);
+      expect(result.bestTotalUsd).toBe(exp.bestTotalUsd);
+      expect(result.runnerUpGapUsd).toBe(exp.runnerUpGapUsd);
+      soleWins.set(exp.winner, (soleWins.get(exp.winner) ?? 0) + 1);
+    }
+
+    expect(p20.winners).toEqual([orchardCase.grading.truth.recommended as PlanLabel]);
+    expect(soleWins.get("Lab report")).toBe(1);
+    expect(soleWins.get("Field report")).toBe(1);
+    expect(soleWins.get("No report")).toBe(1);
+  });
+
+  test("compares all plan totals and actions against decoys (ignore fees, perfect paid reports, pay then ignore readings) and verifies alignment", () => {
+    const seasons = decision.facts.hypothetical_seasons;
+    const frostSeasons = exactPctCount(seasons, decision.facts.frost_prior_pct);
+    const perfectBeforeFeeUsd = exactPerSeasonUsd(frostSeasons * decision.facts.cover_cost_usd, seasons);
+    const alwaysSkipBeforeFeeUsd = exactPerSeasonUsd(
+      frostSeasons * decision.facts.skip_frost_loss_usd,
+      seasons,
+    );
+    expect(perfectBeforeFeeUsd).toBe(60);
+    expect(alwaysSkipBeforeFeeUsd).toBe(300);
+
+    const expectedPerfectTotals: Record<CreditPrice, Record<PlanLabel, number>> = {
+      10: { "No report": 200, "Field report": 70, "Lab report": 120 },
+      20: { "No report": 200, "Field report": 80, "Lab report": 180 },
+      30: { "No report": 200, "Field report": 90, "Lab report": 240 },
+    };
+    const expectedIgnoreReadingsCoverTotals: Record<CreditPrice, Record<PlanLabel, number>> = {
+      10: { "No report": 200, "Field report": 210, "Lab report": 260 },
+      20: { "No report": 200, "Field report": 220, "Lab report": 320 },
+      30: { "No report": 200, "Field report": 230, "Lab report": 380 },
+    };
+
+    for (const price of decision.facts.credit_price_choices_usd) {
+      const truth = evaluateCreditPrice(price);
+      const noRepTrue = truth.byLabel["No report"];
+      const fieldTrue = truth.byLabel["Field report"];
+      const labTrue = truth.byLabel["Lab report"];
+
+      // 1. Ignore fees -> 200/174/79 on all settings (wrongly Lab at 20/30, wrong totals & gap at 10)
+      const ignoreFees: Record<PlanLabel, number> = {
+        "No report": noRepTrue.beforeFeeUsd,
+        "Field report": fieldTrue.beforeFeeUsd,
+        "Lab report": labTrue.beforeFeeUsd,
+      };
+      expect(ignoreFees).toEqual({ "No report": 200, "Field report": 174, "Lab report": 79 });
+      expect(winnersFromTotals(ignoreFees)).toEqual(["Lab report"]);
+      expect(ignoreFees["Field report"]).not.toBe(fieldTrue.totalExpectedUsd);
+      expect(ignoreFees["Lab report"]).not.toBe(labTrue.totalExpectedUsd);
+
+      // 2. Assume paid reports are perfect -> 200/70/120, 200/80/180 (default Field 80 falsely still wins), 200/90/240
+      const perfectPaid: Record<PlanLabel, number> = {
+        "No report": noRepTrue.totalExpectedUsd,
+        "Field report": perfectBeforeFeeUsd + fieldTrue.feeUsd,
+        "Lab report": perfectBeforeFeeUsd + labTrue.feeUsd,
+      };
+      expect(perfectPaid).toEqual(expectedPerfectTotals[price]);
+      expect(winnersFromTotals(perfectPaid)).toEqual(["Field report"]);
+      expect(perfectPaid["Field report"]).not.toBe(fieldTrue.totalExpectedUsd);
+      expect(perfectPaid["Lab report"]).not.toBe(labTrue.totalExpectedUsd);
+
+      // 3. Pay then ignore readings (cover always) -> 200/210/260, 200/220/320, 200/230/380 (wrong clear action & paid totals)
+      const ignoreReadingsCover: Record<PlanLabel, number> = {
+        "No report": noRepTrue.beforeFeeUsd + noRepTrue.feeUsd,
+        "Field report": noRepTrue.beforeFeeUsd + fieldTrue.feeUsd,
+        "Lab report": noRepTrue.beforeFeeUsd + labTrue.feeUsd,
+      };
+      expect(ignoreReadingsCover).toEqual(expectedIgnoreReadingsCoverTotals[price]);
+      expect(winnersFromTotals(ignoreReadingsCover)).toEqual(["No report"]);
+      expect(ignoreReadingsCover["Field report"]).not.toBe(fieldTrue.totalExpectedUsd);
+      expect(ignoreReadingsCover["Lab report"]).not.toBe(labTrue.totalExpectedUsd);
+      expect(fieldTrue.clearBranch!.action).toBe("skip");
+      expect(labTrue.clearBranch!.action).toBe("skip");
+    }
+
+    // Highlight default USD 20/credit where perfect paid Field at USD 80 falsely still wins
+    const defaultTruth = evaluateCreditPrice(20);
+    const defaultPerfectField = perfectBeforeFeeUsd + defaultTruth.byLabel["Field report"].feeUsd;
+    const defaultPerfectLab = perfectBeforeFeeUsd + defaultTruth.byLabel["Lab report"].feeUsd;
+    expect(defaultPerfectField).toBe(80);
+    expect(defaultTruth.winners).toEqual(["Field report"]);
+    expect(
+      winnersFromTotals({
+        "No report": defaultTruth.byLabel["No report"].totalExpectedUsd,
+        "Field report": defaultPerfectField,
+        "Lab report": defaultPerfectLab,
+      }),
+    ).toEqual(["Field report"]);
+    expect(defaultTruth.byLabel["Field report"].totalExpectedUsd - defaultPerfectField).toBe(114);
+    expect(defaultTruth.byLabel["Lab report"].totalExpectedUsd - defaultPerfectLab).toBe(19);
+    expect(defaultPerfectLab - defaultPerfectField).toBe(100);
+    expect(defaultTruth.runnerUpGapUsd).toBe(5);
+
+    const allTruthText = [
+      orchardCase.grading.truth.question,
+      orchardCase.grading.truth.recommended,
+      orchardCase.grading.truth.reason,
+      orchardCase.grading.truth.turns_on,
+      orchardCase.grading.truth.would_flip,
+      ...orchardCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = orchardCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = orchardCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "200",
+      "60",
+      "140",
+      "84",
+      "116",
+      "64",
+      "136",
+      "42",
+      "18",
+      "98",
+      "57",
+      "7",
+      "3",
+      "133",
+      "cover USD 200 + loss USD 0 + fee USD 0 = total USD 200",
+      "cover USD 84 + loss USD 90 + fee USD 20 = total USD 194",
+      "cover USD 64 + loss USD 15 + fee USD 120 = total USD 199",
+      "cover USD 64 + loss USD 15 + fee USD 60 = total USD 139",
+      "USD 45",
+      "USD 5",
+      "USD 4",
+      "reference only",
+      "no rounded odds",
+      "200/174/79",
+      "200/80/180",
+      "200/220/320",
+      "falsely still wins",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
       "consequence",
       "Baseline",
       "Active",
