@@ -38,6 +38,7 @@ const EXPECTED_IDS = [
   "invented-quiet-hours",
   "invented-rail-time",
   "invented-reader-overlap",
+  "invented-reading-reports",
   "invented-rehearsal-overlap",
   "invented-rental-days",
   "invented-seedling-floor",
@@ -145,11 +146,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirty-six invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(36);
+  test("loads exactly the thirty-seven invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(37);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(36);
+    expect(cases).toHaveLength(37);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -13464,6 +13465,372 @@ describe("invented-mural-restore deciding calculations", () => {
       "touch",
       "SVG",
       "timeline",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+      "only undoes the",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-reading-reports deciding calculations", () => {
+  const reportsCase = loadDecisionCase("invented-reading-reports");
+  const ALL_LABELS = ["Story hour", "Book buddies", "Summer pass"] as const;
+  const WEEKS = [2, 4, 6] as const;
+  type PilotLabel = (typeof ALL_LABELS)[number];
+  type ReportWeek = (typeof WEEKS)[number];
+
+  interface WeekCounts {
+    finished: number;
+    not_finished: number;
+    unreported: number;
+  }
+
+  interface WeekChoice {
+    id: string;
+    label: string;
+    week: ReportWeek;
+  }
+
+  interface PilotOption {
+    id: "story-hour" | "book-buddies" | "summer-pass";
+    label: PilotLabel;
+    participants: number;
+    reports_by_week: Record<string, WeekCounts>;
+    summary: string;
+  }
+
+  interface EvalMode {
+    missingAsFailures?: boolean;
+    ignoreEligibility?: boolean;
+  }
+
+  interface PilotEval {
+    finished: number;
+    notFinished: number;
+    unreported: number;
+    reported: number;
+    bounds: [number, number];
+    eligible: boolean;
+    shortfall: number;
+  }
+
+  const decision = reportsCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      venue: string;
+      participants_per_pilot: number;
+      min_confirmed_finishes: number;
+      outcomes_fixed_at_program_end: boolean;
+      reports_arrive_without_revision: boolean;
+      unknown_is_success_or_failure: boolean;
+      is_forecast: boolean;
+      week_choices: WeekChoice[];
+      default_week: ReportWeek;
+      default_week_label: string;
+      eligibility_rule: string;
+      bounds_rule: string;
+      objective: string;
+      single_pilot_only: boolean;
+      tie_breaker: null;
+    };
+    rules: Record<string, string>;
+    options: PilotOption[];
+    changeable_inputs: Array<{
+      id: string;
+      base: unknown;
+      choices: unknown[];
+      choice_labels?: unknown[];
+    }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function evaluatePilotAt(opt: PilotOption, week: ReportWeek, mode: EvalMode = {}): PilotEval {
+    const raw = opt.reports_by_week[String(week)]!;
+    const finished = raw.finished;
+    const notFinished = mode.missingAsFailures ? raw.not_finished + raw.unreported : raw.not_finished;
+    const unreported = mode.missingAsFailures ? 0 : raw.unreported;
+    const reported = finished + notFinished;
+    const bounds: [number, number] = [finished, finished + unreported];
+    const threshold = decision.facts.min_confirmed_finishes;
+    const eligible = mode.ignoreEligibility ? true : finished >= threshold;
+    const shortfall = Math.max(0, threshold - finished);
+    return { finished, notFinished, unreported, reported, bounds, eligible, shortfall };
+  }
+
+  function evaluateWeek(week: ReportWeek, mode: EvalMode = {}) {
+    const byPilot = {} as Record<PilotLabel, PilotEval>;
+    for (const opt of decision.options) {
+      byPilot[opt.label] = evaluatePilotAt(opt, week, mode);
+    }
+    const eligibleLabels = ALL_LABELS.filter((label) => byPilot[label].eligible);
+    const ranked = [...eligibleLabels].sort((a, b) => byPilot[b].bounds[1] - byPilot[a].bounds[1]);
+    const bestUpper = ranked.length > 0 ? byPilot[ranked[0]!].bounds[1] : -1;
+    const winners = eligibleLabels.filter((label) => byPilot[label].bounds[1] === bestUpper);
+    const runnerUp = ranked.length >= 2 ? ranked[1]! : null;
+    const lead = runnerUp !== null ? byPilot[ranked[0]!].bounds[1] - byPilot[runnerUp].bounds[1] : null;
+    return { week, byPilot, eligibleLabels, winners, runnerUp, lead };
+  }
+
+  function evaluateReportedRateWeek(week: ReportWeek) {
+    const rates = {} as Record<PilotLabel, Ratio>;
+    for (const opt of decision.options) {
+      const raw = opt.reports_by_week[String(week)]!;
+      rates[opt.label] = reduceRatio(raw.finished, raw.finished + raw.not_finished);
+    }
+    const ranked = [...ALL_LABELS].sort((a, b) => compareRatios(rates[b], rates[a]));
+    const winners = ALL_LABELS.filter((label) => compareRatios(rates[label], rates[ranked[0]!]) === 0);
+    return { week, rates, ranked, winners };
+  }
+
+  test("validates authored reading-reports facts, unnumbered labels, counts, monotonicity, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(reportsCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      participants_per_pilot: 40,
+      min_confirmed_finishes: 24,
+      outcomes_fixed_at_program_end: true,
+      reports_arrive_without_revision: true,
+      unknown_is_success_or_failure: false,
+      is_forecast: false,
+      default_week: 4,
+      default_week_label: "Week 4",
+      eligibility_rule: "at_least_24_confirmed_finishes",
+      bounds_rule: "closed_interval_finished_to_finished_plus_unreported",
+      objective: "maximize_possible_finishes_among_qualifiers",
+      single_pilot_only: true,
+      tie_breaker: null,
+    });
+    expect(decision.facts.week_choices).toEqual([
+      { id: "week-2", label: "Week 2", week: 2 },
+      { id: "week-4", label: "Week 4", week: 4 },
+      { id: "week-6", label: "Week 6", week: 6 },
+    ]);
+
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    const expectedCounts: Record<PilotLabel, Record<ReportWeek, [number, number, number]>> = {
+      "Story hour": { 2: [20, 6, 14], 4: [26, 8, 6], 6: [30, 9, 1] },
+      "Book buddies": { 2: [16, 4, 20], 4: [25, 5, 10], 6: [27, 12, 1] },
+      "Summer pass": { 2: [24, 14, 2], 4: [24, 14, 2], 6: [25, 14, 1] },
+    };
+
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.participants).toBe(decision.facts.participants_per_pilot);
+      let prevFinished = -1;
+      let prevNotFinished = -1;
+      let prevUnreported = Infinity;
+      let prevUpper = Infinity;
+      for (const week of WEEKS) {
+        const c = opt.reports_by_week[String(week)]!;
+        expect([c.finished, c.not_finished, c.unreported]).toEqual(expectedCounts[opt.label][week]);
+        expect(c.finished + c.not_finished + c.unreported).toBe(decision.facts.participants_per_pilot);
+        expect(c.finished).toBeGreaterThanOrEqual(prevFinished);
+        expect(c.not_finished).toBeGreaterThanOrEqual(prevNotFinished);
+        expect(c.unreported).toBeLessThanOrEqual(prevUnreported);
+        const upper = c.finished + c.unreported;
+        expect(upper).toBe(decision.facts.participants_per_pilot - c.not_finished);
+        expect(upper).toBeLessThanOrEqual(prevUpper);
+        prevFinished = c.finished;
+        prevNotFinished = c.not_finished;
+        prevUnreported = c.unreported;
+        prevUpper = upper;
+      }
+    }
+
+    const weekInput = decision.changeable_inputs.find((c) => c.id === "reports_through_week");
+    expect(weekInput?.base).toBe(4);
+    expect(weekInput?.choices).toEqual([...WEEKS]);
+    expect(weekInput?.choice_labels).toEqual(["Week 2", "Week 4", "Week 6"]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        reportsCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(reportsCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Book buddies");
+      expect(optionsBlock.recommended).toBe(reportsCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently derives bounds, eligibility, runner-up leads, sole-qualifier absence of runner-up, and winner flips across Weeks 2, 4, and 6", () => {
+    const expected: Record<
+      ReportWeek,
+      {
+        eligibleLabels: PilotLabel[];
+        winner: PilotLabel;
+        runnerUp: PilotLabel | null;
+        lead: number | null;
+        bounds: Record<PilotLabel, [number, number]>;
+        shortfalls: Record<PilotLabel, number>;
+      }
+    > = {
+      2: {
+        eligibleLabels: ["Summer pass"],
+        winner: "Summer pass",
+        runnerUp: null,
+        lead: null,
+        bounds: { "Story hour": [20, 34], "Book buddies": [16, 36], "Summer pass": [24, 26] },
+        shortfalls: { "Story hour": 4, "Book buddies": 8, "Summer pass": 0 },
+      },
+      4: {
+        eligibleLabels: ["Story hour", "Book buddies", "Summer pass"],
+        winner: "Book buddies",
+        runnerUp: "Story hour",
+        lead: 3,
+        bounds: { "Story hour": [26, 32], "Book buddies": [25, 35], "Summer pass": [24, 26] },
+        shortfalls: { "Story hour": 0, "Book buddies": 0, "Summer pass": 0 },
+      },
+      6: {
+        eligibleLabels: ["Story hour", "Book buddies", "Summer pass"],
+        winner: "Story hour",
+        runnerUp: "Book buddies",
+        lead: 3,
+        bounds: { "Story hour": [30, 31], "Book buddies": [27, 28], "Summer pass": [25, 26] },
+        shortfalls: { "Story hour": 0, "Book buddies": 0, "Summer pass": 0 },
+      },
+    };
+
+    const soleWins = new Map<PilotLabel, number>(ALL_LABELS.map((label) => [label, 0]));
+    for (const week of WEEKS) {
+      const res = evaluateWeek(week);
+      const exp = expected[week];
+      expect(res.eligibleLabels).toEqual(exp.eligibleLabels);
+      expect(res.winners).toEqual([exp.winner]);
+      expect(res.runnerUp).toBe(exp.runnerUp);
+      expect(res.lead).toBe(exp.lead);
+      for (const label of ALL_LABELS) {
+        expect(res.byPilot[label].bounds).toEqual(exp.bounds[label]);
+        expect(res.byPilot[label].shortfall).toBe(exp.shortfalls[label]);
+      }
+      soleWins.set(exp.winner, (soleWins.get(exp.winner) ?? 0) + 1);
+    }
+
+    expect(evaluateWeek(decision.facts.default_week).winners).toEqual([
+      reportsCase.grading.truth.recommended as PilotLabel,
+    ]);
+    for (const label of ALL_LABELS) expect(soleWins.get(label)).toBe(1);
+  });
+
+  test("derives missing-as-failures, drop-unknowns-from-denominator, and highest-ceiling-without-eligibility decoys and verifies fixture alignment", () => {
+    const failW2 = evaluateWeek(2, { missingAsFailures: true });
+    const failW4 = evaluateWeek(4, { missingAsFailures: true });
+    const failW6 = evaluateWeek(6, { missingAsFailures: true });
+    expect(failW2.winners).toEqual(["Summer pass"]);
+    expect(ALL_LABELS.map((l) => failW2.byPilot[l].bounds[1])).toEqual([20, 16, 24]);
+    expect(failW4.winners).toEqual(["Story hour"]);
+    expect(failW4.lead).toBe(1);
+    expect(ALL_LABELS.map((l) => failW4.byPilot[l].bounds[1])).toEqual([26, 25, 24]);
+    expect(failW6.winners).toEqual(["Story hour"]);
+    expect(ALL_LABELS.map((l) => failW6.byPilot[l].bounds[1])).toEqual([30, 27, 25]);
+
+    const rateW2 = evaluateReportedRateWeek(2);
+    const rateW4 = evaluateReportedRateWeek(4);
+    const rateW6 = evaluateReportedRateWeek(6);
+    expect(rateW2.winners).toEqual(["Book buddies"]);
+    expect(rateW2.ranked).toEqual(["Book buddies", "Story hour", "Summer pass"]);
+    expect(formatRatio(rateW2.rates["Book buddies"])).toBe("4/5");
+    expect(formatRatio(rateW2.rates["Story hour"])).toBe("10/13");
+    expect(formatRatio(rateW2.rates["Summer pass"])).toBe("12/19");
+    expect(rateW4.ranked).toEqual(["Book buddies", "Story hour", "Summer pass"]);
+    expect(formatRatio(rateW4.rates["Book buddies"])).toBe("5/6");
+    expect(formatRatio(rateW4.rates["Story hour"])).toBe("13/17");
+    expect(formatRatio(rateW4.rates["Summer pass"])).toBe("12/19");
+    expect(rateW6.ranked).toEqual(["Story hour", "Book buddies", "Summer pass"]);
+    expect(formatRatio(rateW6.rates["Story hour"])).toBe("10/13");
+    expect(formatRatio(rateW6.rates["Book buddies"])).toBe("9/13");
+    expect(formatRatio(rateW6.rates["Summer pass"])).toBe("25/39");
+    expect(compareRatios(rateW6.rates["Book buddies"], rateW4.rates["Book buddies"])).toBeLessThan(0);
+
+    const noGateW2 = evaluateWeek(2, { ignoreEligibility: true });
+    const noGateW4 = evaluateWeek(4, { ignoreEligibility: true });
+    const noGateW6 = evaluateWeek(6, { ignoreEligibility: true });
+    expect(noGateW2.winners).toEqual(["Book buddies"]);
+    expect(noGateW2.runnerUp).toBe("Story hour");
+    expect(noGateW2.byPilot["Book buddies"].bounds).toEqual([16, 36]);
+    expect(noGateW4.winners).toEqual(["Book buddies"]);
+    expect(noGateW6.winners).toEqual(["Story hour"]);
+
+    const allTruthText = [
+      reportsCase.grading.truth.question,
+      reportsCase.grading.truth.recommended,
+      reportsCase.grading.truth.reason,
+      reportsCase.grading.truth.turns_on,
+      reportsCase.grading.truth.would_flip,
+      ...reportsCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = reportsCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = reportsCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "Week 2",
+      "Week 4",
+      "Week 6",
+      "40",
+      "24",
+      "[20, 34]",
+      "[26, 32]",
+      "[30, 31]",
+      "[16, 36]",
+      "[25, 35]",
+      "[27, 28]",
+      "[24, 26]",
+      "[25, 26]",
+      "sole qualifier",
+      "no runner-up",
+      "not a forecast",
+      "neither success nor failure",
+      "missing as failures",
+      "dropping unknowns from denominator",
+      "using highest ceiling without eligibility",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "40-person",
+      "3 categories",
+      "threshold",
       "consequence",
       "Baseline",
       "Active",

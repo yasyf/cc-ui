@@ -1,0 +1,148 @@
+{
+  "id": "invented-reading-reports",
+  "kind_of_decision": "Bounding missing reports without counting unknowns as failures: choosing ONE completed reading pilot (Story hour, Book buddies, or Summer pass) from fixed 40-participant rosters as reports arrive without revision through Week 2, Week 4 (default), or Week 6, requiring at least 24 confirmed finishes and maximizing possible finishes [finished, finished + unknown] among qualifiers rather than forecasting, treating missing reports as failures, dropping unknowns from the denominator, or using highest ceiling without eligibility",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the public library, three completed reading pilots, fixed 40-participant rosters, weekly report arrivals, eligibility threshold, bounds policy, and quoted line are made up for this case. No real person, library, program, or decision is named.",
+    "drive": "Cedarvale Public Library: choosing ONE completed reading pilot (Story hour, Book buddies, or Summer pass) with fixed 40-participant rosters as reports arrive without revision through Week 2, Week 4 (default), or Week 6, requiring at least 24 confirmed finishes and maximizing possible finishes [finished, finished + unknown] among qualifiers.",
+    "asked_on": "Sun Dec 20, 6:02 PM",
+    "why_now": "Cedarvale Public Library finished three reading pilots with a fixed roster of 40 participants each—Story hour, Book buddies, and Summer pass. Participant outcomes were fixed at program end, and reports arrive later without revision so confirmed finished and not-finished counts never fall while unreported counts never rise; an unreported participant is unknown, neither success nor failure. The single selector is restricted strictly to reports received through Week 2, Week 4 (default), and Week 6. Under the stated policy (not a forecast), require at least 24 confirmed finishes (finished >= 24) and then maximize possible finishes among qualifiers using the exact feasible bounds [finished, finished + unknown]. Counts (finished / not finished / unreported) and bounds by week are: Story hour 20/6/14 [20, 34] at Week 2 (ineligible, 4 short of 24), 26/8/6 [26, 32] at Week 4 (eligible), 30/9/1 [30, 31] at Week 6 (eligible); Book buddies 16/4/20 [16, 36] at Week 2 (ineligible, 8 short of 24), 25/5/10 [25, 35] at Week 4 (eligible), 27/12/1 [27, 28] at Week 6 (eligible); Summer pass 24/14/2 [24, 26] at Week 2 (eligible, sole qualifier), 24/14/2 [24, 26] at Week 4 (eligible), 25/14/1 [25, 26] at Week 6 (eligible). The sole winner flips cleanly across all three weeks: at Week 2, Summer pass is the only eligible pilot and wins alone at [24, 26] with no runner-up (Story hour 4 short and Book buddies 8 short of 24 confirmed finishes); at default Week 4, all three qualify and Book buddies wins alone with 35 possible finishes [25, 35], beating runner-up Story hour [26, 32] (32 possible finishes) by 3 and Summer pass [24, 26] (26) by 9; and at Week 6, all three qualify and Story hour wins alone with 31 possible finishes [30, 31], beating runner-up Book buddies [27, 28] (28 possible finishes) by 3 and Summer pass [25, 26] (26) by 5. Reject three explicit mistakes: (1) missing as failures (collapsing bounds to confirmed finishes only -> flips default Week 4 to Story hour 26 vs Book buddies 25 vs Summer pass 24, and drops upper bounds to 24/20/16 at Week 2 and 30/27/25 at Week 6); (2) dropping unknowns from denominator (ranking reported rate finished / reported -> flips Week 2 to Book buddies 16/20 = 80% over Story hour 20/26 = 76.9% and Summer pass 24/38 = 63.2%, and turns bounds into unwarranted forecasts even though late reports dropped Book buddies from 25/30 = 83.3% at Week 4 to 27/39 = 69.2% at Week 6); and (3) using highest ceiling without eligibility (ignoring the 24 confirmed-finishes threshold -> flips Week 2 from sole qualifier Summer pass [24, 26] to ineligible Book buddies [16, 36] ahead of ineligible Story hour [20, 34]).",
+    "what_it_is_for": {
+      "quote": "Pick ONE completed reading pilot with at least 24 confirmed finishes that maximizes possible finishes under our stated bounds policy, keeping unreported participants separate from successes and failures rather than forecasting; picking records our pilot choice only, and applet Undo only undoes the pick, not the reports.",
+      "who_and_when": "The Cedarvale Public Library program coordinator, reviewing arriving reports to choose one pilot to renew (invented)."
+    },
+    "facts": {
+      "venue": "Cedarvale Public Library",
+      "participants_per_pilot": 40,
+      "min_confirmed_finishes": 24,
+      "outcomes_fixed_at_program_end": true,
+      "reports_arrive_without_revision": true,
+      "unknown_is_success_or_failure": false,
+      "is_forecast": false,
+      "week_choices": [
+        { "id": "week-2", "label": "Week 2", "week": 2 },
+        { "id": "week-4", "label": "Week 4", "week": 4 },
+        { "id": "week-6", "label": "Week 6", "week": 6 }
+      ],
+      "default_week": 4,
+      "default_week_label": "Week 4",
+      "eligibility_rule": "at_least_24_confirmed_finishes",
+      "bounds_rule": "closed_interval_finished_to_finished_plus_unreported",
+      "objective": "maximize_possible_finishes_among_qualifiers",
+      "single_pilot_only": true,
+      "tie_breaker": null
+    },
+    "rules": {
+      "goal": "Pick ONE completed reading pilot—among exact whole unnumbered labels Story hour, Book buddies, and Summer pass—with fixed 40-participant rosters as reports arrive without revision through Week 2, Week 4 (default), or Week 6, requiring at least 24 confirmed finishes and maximizing possible finishes [finished, finished + unknown] among qualifiers as a stated policy, not a forecast.",
+      "bounds_and_monotonicity": "Each pilot has 40 fixed participants whose outcomes were settled at program end; reports arrive without revision so across Weeks 2 -> 4 -> 6, finished and not finished are non-decreasing, unreported is non-increasing, and finished + not finished + unreported = 40 at every week. An unreported participant is unknown—neither success nor failure—giving exact feasible finish bounds [finished, finished + unknown] = [finished, 40 - not finished] that narrow monotonically (nested intervals) as reports arrive. Eligibility requires finished >= 24. Story hour: Week 2 = 20/6/14 -> [20, 34] (ineligible, 4 short of 24); Week 4 = 26/8/6 -> [26, 32] (eligible); Week 6 = 30/9/1 -> [30, 31] (eligible). Book buddies: Week 2 = 16/4/20 -> [16, 36] (ineligible, 8 short of 24); Week 4 = 25/5/10 -> [25, 35] (eligible); Week 6 = 27/12/1 -> [27, 28] (eligible). Summer pass: Week 2 = 24/14/2 -> [24, 26] (eligible); Week 4 = 24/14/2 -> [24, 26] (eligible); Week 6 = 25/14/1 -> [25, 26] (eligible).",
+      "week_flips": "Switching reports received through Week 2, Week 4 (default), and Week 6 flips the sole winner cleanly across all three pilots: at Week 2, Summer pass [24, 26] is the sole qualifier (no runner-up) while Story hour [20, 34] (4 short) and Book buddies [16, 36] (8 short) are ineligible; at default Week 4, all three qualify and Book buddies [25, 35] wins alone with 35 possible finishes, beating runner-up Story hour [26, 32] (32 possible finishes) by 3 and Summer pass [24, 26] (26) by 9; and at Week 6, all three qualify and Story hour [30, 31] wins alone with 31 possible finishes, beating runner-up Book buddies [27, 28] (28 possible finishes) by 3 and Summer pass [25, 26] (26) by 5. Each pilot wins alone on exactly 1 of the 3 weeks.",
+      "mistakes_to_reject": "Check eligibility, bounds, and counts—not just the winner label—rejecting three explicit mistakes: (1) missing as failures (counting unreported as not finished collapses bounds [finished, finished + unknown] to [finished, finished] -> flips default Week 4 from Book buddies 35 vs 32 to Story hour 26 vs 25 vs 24, and drops upper bounds to 24/20/16 at Week 2 and 30/27/25 at Week 6); (2) dropping unknowns from denominator (computing reported rate finished / (finished + not finished) -> flips Week 2 to ineligible Book buddies 16/20 = 80% over Story hour 20/26 = 76.9% and Summer pass 24/38 = 63.2%, and replaces feasible bounds with point-rate forecasts—25/30 = 83.3% vs 26/34 = 76.5% vs 24/38 = 63.2% at Week 4 and 30/39 = 76.9% vs 27/39 = 69.2% vs 25/39 = 64.1% at Week 6—despite Book buddies plunging from 83.3% to 69.2% when late not-finished reports arrive); and (3) using highest ceiling without eligibility (ranking finished + unknown while ignoring finished >= 24 -> flips Week 2 from sole qualifier Summer pass [24, 26] to ineligible Book buddies [16, 36], 8 short of 24, ahead of ineligible Story hour [20, 34], 4 short of 24).",
+      "display_conventions": "Publish every graded requirement visibly across the page, tables, 40-person SVG strips, and consequence lines: (1) use exact whole unnumbered pilot labels 'Story hour', 'Book buddies', and 'Summer pass' with no leading 1./2./3. prefixes and no shortened labels; (2) lead above the options with the default Week 4 recommendation (Book buddies [25, 35], 35 vs Story hour [26, 32] = 32, +3 possible finishes; Summer pass [24, 26]) and both flips (Week 2 -> Summer pass [24, 26] sole qualifier, no runner-up; Week 6 -> Story hour [30, 31], 31 vs Book buddies [27, 28] = 28, +3 possible finishes); (3) render each pilot inside its own role=\"group\" container named with its exact whole label holding its own distinct visible live labelled 40-person SVG strip showing all 3 categories (finished, unreported, not finished), exact bounds [finished, finished + unknown], and the 24 confirmed-finishes threshold, paired with its live eligibility and consequence line (explicitly no runner-up when sole qualifier at Week 2); (4) state explicitly that unknown is neither success nor failure and that the rule is a stated policy, not a forecast; (5) visibly contrast all three mistakes (missing as failures, dropping unknowns from denominator, using highest ceiling without eligibility); (6) keep fixed default Baseline (Week 4 -> Book buddies) visually separate from live Active recommendation; (7) fit 390 px phone (touch) and 1280 px desktop with no sideways scrolling; and (8) wire shortcutTarget: document so bare digits 1, 2, and 3 explore without recording, separate from deliberate one-step Pick (recording pilot choice only) and Undo (only undoes the pick, not the reports)."
+    },
+    "options": [
+      {
+        "id": "story-hour",
+        "label": "Story hour",
+        "participants": 40,
+        "reports_by_week": {
+          "2": { "finished": 20, "not_finished": 6, "unreported": 14 },
+          "4": { "finished": 26, "not_finished": 8, "unreported": 6 },
+          "6": { "finished": 30, "not_finished": 9, "unreported": 1 }
+        },
+        "summary": "Fixed 40 participants. Week 2: 20 finished / 6 not finished / 14 unreported -> bounds [20, 34] (ineligible, 4 short of 24 confirmed finishes). Default Week 4: 26/8/6 -> bounds [26, 32] (eligible, 2nd behind Book buddies 35 vs 32 by 3 possible finishes despite leading confirmed finishes 26 vs 25). Week 6: 30/9/1 -> bounds [30, 31] (eligible, sole winner: 31 vs Book buddies 28 by 3 and Summer pass 26 by 5)."
+      },
+      {
+        "id": "book-buddies",
+        "label": "Book buddies",
+        "participants": 40,
+        "reports_by_week": {
+          "2": { "finished": 16, "not_finished": 4, "unreported": 20 },
+          "4": { "finished": 25, "not_finished": 5, "unreported": 10 },
+          "6": { "finished": 27, "not_finished": 12, "unreported": 1 }
+        },
+        "summary": "Fixed 40 participants. Week 2: 16 finished / 4 not finished / 20 unreported -> bounds [16, 36] (ineligible, 8 short of 24 confirmed finishes despite the highest ceiling 36 and highest reported rate 16/20 = 80%). Default Week 4: 25/5/10 -> bounds [25, 35] (eligible, Baseline recommendation and sole winner: 35 possible finishes vs runner-up Story hour 32 by 3 and Summer pass 26 by 9). Week 6: 27/12/1 -> bounds [27, 28] (eligible, 2nd behind Story hour 31 vs 28 by 3 after 7 of 9 late reports were not finished)."
+      },
+      {
+        "id": "summer-pass",
+        "label": "Summer pass",
+        "participants": 40,
+        "reports_by_week": {
+          "2": { "finished": 24, "not_finished": 14, "unreported": 2 },
+          "4": { "finished": 24, "not_finished": 14, "unreported": 2 },
+          "6": { "finished": 25, "not_finished": 14, "unreported": 1 }
+        },
+        "summary": "Fixed 40 participants. Week 2: 24 finished / 14 not finished / 2 unreported -> bounds [24, 26] (only eligible pilot at Week 2; sole qualifier and sole winner with no runner-up). Default Week 4: 24/14/2 -> bounds [24, 26] (eligible, 3rd: 26 possible finishes, 9 behind Book buddies 35 and 6 behind Story hour 32). Week 6: 25/14/1 -> bounds [25, 26] (eligible, 3rd: 26 possible finishes, 5 behind Story hour 31 and 2 behind Book buddies 28)."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "reports_through_week",
+        "label": "Reports received through",
+        "base": 4,
+        "choices": [2, 4, 6],
+        "choice_labels": ["Week 2", "Week 4", "Week 6"],
+        "meaning": "Active cutoff for reports received without revision, strictly restricted to Week 2, Week 4 (default), or Week 6. Switching weeks explores only (records nothing, no reload, does not change reports) and immediately recomputes every pilot's 3 category counts (finished, not finished, unreported summing to 40), exact bounds [finished, finished + unknown], eligibility (finished >= 24), all three live labelled 40-person SVG strips with threshold 24, live consequences (no runner-up when sole qualifier at Week 2), wrong-method contrasts, and the active winner (Week 2 -> Summer pass; Week 4 -> Book buddies; Week 6 -> Story hour) while keeping fixed default Baseline (Week 4 -> Book buddies) intact."
+      }
+    ],
+    "card": {
+      "title": "Which reading pilot leads under the 24-finish policy through Week 4?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Cedarvale Public Library finished three 40-participant reading pilots (Story hour, Book buddies, Summer pass). Outcomes were fixed at program end and reports arrive without revision through Week 2, default Week 4, or Week 6; unknown is neither success nor failure. Stated policy (not a forecast): require at least 24 confirmed finishes, then maximize possible finishes [finished, finished + unknown] among qualifiers."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Pilot",
+            "Roster & policy bounds",
+            "Week 2",
+            "Default Week 4",
+            "Week 6 and status"
+          ],
+          "rows": [
+            [
+              "Story hour",
+              "40 fixed; bounds [finished, finished + unknown], threshold >= 24 confirmed",
+              "20/6/14 -> [20, 34] (ineligible, 4 short of 24)",
+              "26/8/6 -> [26, 32] (eligible, 2nd, -3 vs Book buddies 35)",
+              "30/9/1 -> [30, 31] (sole winner, 31 vs 28, +3); wins at Week 6 only"
+            ],
+            [
+              "Book buddies",
+              "40 fixed; bounds [finished, finished + unknown], threshold >= 24 confirmed",
+              "16/4/20 -> [16, 36] (ineligible, 8 short of 24)",
+              "25/5/10 -> [25, 35] (recommended, 35 vs 32, +3)",
+              "27/12/1 -> [27, 28] (eligible, 2nd, -3 vs Story hour 31); wins at Week 4 only"
+            ],
+            [
+              "Summer pass",
+              "40 fixed; bounds [finished, finished + unknown], threshold >= 24 confirmed",
+              "24/14/2 -> [24, 26] (only eligible, sole qualifier, no runner-up)",
+              "24/14/2 -> [24, 26] (eligible, 3rd, -9 vs Book buddies 35)",
+              "25/14/1 -> [25, 26] (eligible, 3rd, -5 vs Story hour 31); wins at Week 2 only"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Story hour" },
+            { "label": "Book buddies" },
+            { "label": "Summer pass" }
+          ],
+          "recommended": "Book buddies",
+          "reason": "Through default Week 4, all three pilots meet the 24 confirmed-finishes threshold and Book buddies leads possible finishes at 35 ([25, 35]) vs runner-up Story hour at 32 ([26, 32], +3) and Summer pass at 26 ([24, 26], +9) under the stated policy (not a forecast). Flips: Week 2 -> Summer pass ([24, 26], only eligible pilot, no runner-up); Week 6 -> Story hour ([30, 31], 31 vs Book buddies 28, +3)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the coordinator's quoted invented purpose (pick ONE completed reading pilot with at least 24 confirmed finishes that maximizes possible finishes under the stated bounds policy, keeping unreported separate from successes and failures rather than forecasting; picking records pilot choice only and applet Undo only undoes the pick, not the reports) and the Cedarvale Public Library facts: exact whole unnumbered labels ('Story hour', 'Book buddies', and 'Summer pass'), 40 fixed participants each, outcomes fixed at program end, reports arriving later without revision, unknown is neither success nor failure, stated policy (not a forecast) requiring >= 24 confirmed finishes then maximizing possible finishes [finished, finished + unknown], and single selector strictly Week 2, Week 4 (default), or Week 6. Lead immediately above the options with the default Week 4 recommendation (Book buddies [25, 35], 35 vs Story hour [26, 32] = 32, +3 possible finishes; Summer pass [24, 26]) and both flips (Week 2 -> Summer pass [24, 26] only eligible pilot, sole qualifier, no runner-up; Week 6 -> Story hour [30, 31], 31 vs Book buddies [27, 28] = 28, +3 possible finishes). Summarize why all three mistakes fail (missing as failures, dropping unknowns from denominator, using highest ceiling without eligibility), and keep fixed default Baseline visually separate from live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the single week selector (strictly Week 2, default Week 4, and Week 6 only), all three distinct live labelled 40-person SVG strips with 3 categories (finished, unreported, not finished), exact bounds [finished, finished + unknown] and 24-finish threshold, live eligibility and consequence lines (explicitly no runner-up when sole qualifier at Week 2), wrong-method contrasts, Baseline vs Active summaries, and labelled Pick and Undo (clarifying applet Undo only undoes the pick, not the reports) reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three pilots ('Story hour', 'Book buddies', and 'Summer pass'—exact whole unnumbered labels with no leading 1./2./3. prefixes and no shortened labels) its own role=\"group\" container named with its exact whole label holding its own distinct visible individual live labelled 40-person SVG strip (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting both 390 px phone and 1280 px desktop) paired with its own live eligibility and consequence line. Each 40-person SVG strip renders all 3 categories summing to 40 (finished, unreported/unknown, and not finished), explicitly marks the feasible finish bounds [finished, finished + unknown], and marks the 24 confirmed-finishes eligibility threshold on the 0–40 scale: (1) Story hour strip shows 20/6/14 [20, 34] (ineligible, 4 short of 24) at Week 2, 26/8/6 [26, 32] (eligible, 2nd, -3 vs 35) at Week 4, and 30/9/1 [30, 31] (eligible, Active winner, 31 vs 28, +3) at Week 6; (2) Book buddies strip shows 16/4/20 [16, 36] (ineligible, 8 short of 24) at Week 2, 25/5/10 [25, 35] (eligible, Active winner, 35 vs 32, +3) at Week 4, and 27/12/1 [27, 28] (eligible, 2nd, -3 vs 31) at Week 6; and (3) Summer pass strip shows 24/14/2 [24, 26] (only eligible, sole qualifier, no runner-up) at Week 2, 24/14/2 [24, 26] (eligible, 3rd, -9 vs 35) at Week 4, and 25/14/1 [25, 26] (eligible, 3rd, -5 vs 31) at Week 6. Every SVG strip and live consequence line updates immediately across Week 2, Week 4, and Week 6, distinguishes active winner from other eligible and ineligible options, explicitly states no runner-up when sole qualifier at Week 2, and keeps active consequences separate from fixed baseline default Week 4 consequences.",
+      "constraints": "Provide one single interactive selector for reports received through Week 2, Week 4 (default), or Week 6 only—with immediate recomputation, no reload, and exploration-only behavior (changing week never records a pick or alters reports). Enforce 40 fixed participants per pilot, outcomes fixed at program end with reports arriving without revision (monotonic non-decreasing finished and not finished, non-increasing unreported, nested bounds), unknown is neither success nor failure, eligibility finished >= 24, feasible bounds [finished, finished + unknown], maximizing possible finishes among qualifiers as a stated policy (not a forecast), and no runner-up when sole qualifier. Switching weeks immediately refreshes all three live 40-person SVG strips, 3 category counts, bounds, 24-finish threshold status, consequences, contrasts against all three mistakes (missing as failures, dropping unknowns from denominator, using highest ceiling without eligibility), and active winner (Week 2 -> Summer pass; Week 4 -> Book buddies; Week 6 -> Story hour).",
+      "winner_and_labels": "Keep the unchanged fixed default baseline recommendation (Baseline recommendation / Baseline pick: Book buddies at default Week 4 = [25, 35], 35 possible finishes vs runner-up Story hour [26, 32] = 32, +3, and Summer pass [24, 26] = 26) visibly separate from the live active recommendation (Active recommendation / Active pick: naming current selected Week 2, Week 4, or Week 6, eligible vs ineligible pilots, bounds, lead or no runner-up when sole qualifier, and exact whole winning label—Summer pass at Week 2, Book buddies at Week 4, Story hour at Week 6). Preserve exact whole unnumbered pilot labels ('Story hour', 'Book buddies', and 'Summer pass').",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick (which records the pilot choice only and does NOT edit reports or rosters) and applet Undo (which only undoes the recorded applet pick, NOT the reports) on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Story hour', 'Book buddies', and 'Summer pass'), the quoted Pick button ('Pick \"Story hour\"', 'Pick \"Book buddies\"', or 'Pick \"Summer pass\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing weeks across Week 2, Week 4, and Week 6 and inspecting the three live 40-person SVG strips also explore only and record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (recording pilot choice only; unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current selected week)."
+    }
+  }
+}
