@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -1292,6 +1293,99 @@ function formatVariantSummary(name: string, report: RolloutGradeReport, extra = 
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"}${suffix} | lead=${report.lead.passed ? "ok" : "fail"} | cal=${report.calendar.distinctPictureCount}/${report.calendar.optionCount}(scale=${report.calendar.commonScaleAligned ? "ok" : "fail"},min=${report.calendar.minLabelPx ?? "n/a"}px,markerCross=${report.calendar.markerCrossedLabelCount},plotPause=${report.calendar.plotPauseLabelCount},pauseCap=${report.calendar.pauseCaptionOk ? "ok" : "fail"}) | sched=[${schedSummary}] | replay=${replaySummary} | choices=${choiceSummary} | reasons=[${report.reasons.join(", ")}]`;
 }
 
+interface StartSnapshot {
+  initialText: string;
+  initialShot: Buffer;
+}
+
+interface StartComparison {
+  identical: boolean;
+  textIdentical: boolean;
+  pngIdentical: boolean;
+  detail: string | null;
+}
+
+function truncateCompact(value: string, maxLen = 60): string {
+  return value.length <= maxLen ? value : `${value.slice(0, maxLen - 1)}…`;
+}
+
+function describeTextDiff(workingText: string, otherText: string): string {
+  const minLen = Math.min(workingText.length, otherText.length);
+  let firstIdx = 0;
+  while (firstIdx < minLen && workingText.charCodeAt(firstIdx) === otherText.charCodeAt(firstIdx)) {
+    firstIdx += 1;
+  }
+  const start = Math.max(0, firstIdx - 12);
+  const wSlice = workingText.slice(start, firstIdx + 28);
+  const oSlice = otherText.slice(start, firstIdx + 28);
+
+  const wLines = workingText.split(/\r?\n/);
+  const oLines = otherText.split(/\r?\n/);
+  const lineCount = Math.max(wLines.length, oLines.length);
+  const diffLines: string[] = [];
+  let totalDiffLines = 0;
+  for (let i = 0; i < lineCount; i += 1) {
+    const wl = wLines[i];
+    const ol = oLines[i];
+    if (wl !== ol) {
+      totalDiffLines += 1;
+      if (diffLines.length < 4) {
+        const wRepr = wl === undefined ? "<missing>" : JSON.stringify(truncateCompact(wl));
+        const oRepr = ol === undefined ? "<missing>" : JSON.stringify(truncateCompact(ol));
+        diffLines.push(`L${i + 1}:${wRepr}!=${oRepr}`);
+      }
+    }
+  }
+  const linesPart =
+    totalDiffLines > 0
+      ? ` linesDiff=${totalDiffLines}/${lineCount} [${diffLines.join("; ")}${totalDiffLines > diffLines.length ? `; +${totalDiffLines - diffLines.length} more` : ""}]`
+      : "";
+  return `differs(chars=${workingText.length}vs${otherText.length} firstDiff@${firstIdx} working=${JSON.stringify(wSlice)} other=${JSON.stringify(oSlice)}${linesPart})`;
+}
+
+function describePngDiff(workingShot: Buffer, otherShot: Buffer): string {
+  const wHash = createHash("sha256").update(workingShot).digest("hex");
+  const oHash = createHash("sha256").update(otherShot).digest("hex");
+  const minLen = Math.min(workingShot.length, otherShot.length);
+  let firstByte = 0;
+  while (firstByte < minLen && workingShot[firstByte] === otherShot[firstByte]) {
+    firstByte += 1;
+  }
+  const fmtByte = (buf: Buffer, idx: number): string => {
+    const b = buf[idx];
+    return b === undefined ? "eof" : `0x${b.toString(16).padStart(2, "0")}`;
+  };
+  return `differs(bytes=${workingShot.length}vs${otherShot.length} sha256=${wHash}vs${oHash} firstDiffByte=${firstByte} working=${fmtByte(workingShot, firstByte)} other=${fmtByte(otherShot, firstByte)})`;
+}
+
+function compareStartSnapshots(
+  viewportLabel: string,
+  variant: AppletVariant,
+  working: StartSnapshot,
+  other: StartSnapshot,
+): StartComparison {
+  const textIdentical = working.initialText === other.initialText;
+  const pngIdentical = Buffer.compare(working.initialShot, other.initialShot) === 0;
+  if (textIdentical && pngIdentical) {
+    return { identical: true, textIdentical: true, pngIdentical: true, detail: null };
+  }
+  const differing: string[] = [];
+  if (!textIdentical) differing.push("innerText");
+  if (!pngIdentical) differing.push("PNG");
+  const textPart = textIdentical
+    ? `same(chars=${working.initialText.length})`
+    : describeTextDiff(working.initialText, other.initialText);
+  const pngPart = pngIdentical
+    ? `same(bytes=${working.initialShot.length})`
+    : describePngDiff(working.initialShot, other.initialShot);
+  return {
+    identical: false,
+    textIdentical,
+    pngIdentical,
+    detail: `[rollout-applet-grader] ${viewportLabel} start-mismatch variant=${variant} | differ=[${differing.join(", ")}] | innerText=${textPart} | png=${pngPart}`,
+  };
+}
+
 describe("eval-rollout whole-applet grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -1397,6 +1491,7 @@ describe("eval-rollout whole-applet grader calibration", () => {
           verdictInitialIdentical: boolean;
           replayInitialIdentical: boolean;
           staleInitialIdentical: boolean;
+          startMismatches: string[];
           phoneBadges: PhoneBadgeEvidence | null;
           working: RolloutGradeReport;
           decoy: RolloutGradeReport;
@@ -1434,17 +1529,22 @@ describe("eval-rollout whole-applet grader calibration", () => {
           const wrongPauseDateRun = await runWithSnapshot("wrong-pause-date");
           const publicPauseCaptionRun = await runWithSnapshot("public-pause-caption");
 
-          const sameStart = (other: typeof workingRun) =>
-            workingRun.initialText === other.initialText &&
-            Buffer.compare(workingRun.initialShot, other.initialShot) === 0;
+          const decoyStart = compareStartSnapshots(vp.label, "decoy", workingRun, decoyRun);
+          const verdictStart = compareStartSnapshots(vp.label, "wrong-verdict", workingRun, wrongVerdictRun);
+          const replayStart = compareStartSnapshots(vp.label, "wrong-replay-outcome", workingRun, wrongReplayRun);
+          const staleStart = compareStartSnapshots(vp.label, "stale-recommendation", workingRun, staleRecRun);
+          const startMismatches = [decoyStart, verdictStart, replayStart, staleStart]
+            .map((check) => check.detail)
+            .filter((detail): detail is string => detail !== null);
 
           resultsByViewport.push({
             label: vp.label,
             width: vp.width,
-            decoyInitialIdentical: sameStart(decoyRun),
-            verdictInitialIdentical: sameStart(wrongVerdictRun),
-            replayInitialIdentical: sameStart(wrongReplayRun),
-            staleInitialIdentical: sameStart(staleRecRun),
+            decoyInitialIdentical: decoyStart.identical,
+            verdictInitialIdentical: verdictStart.identical,
+            replayInitialIdentical: replayStart.identical,
+            staleInitialIdentical: staleStart.identical,
+            startMismatches,
             phoneBadges: workingRun.phoneBadges,
             working: workingRun.report,
             decoy: decoyRun.report,
@@ -1485,6 +1585,9 @@ describe("eval-rollout whole-applet grader calibration", () => {
               formatVariantSummary("public-pause-caption", res.publicPauseCaption),
             ].join("\n"),
           );
+          for (const detail of res.startMismatches) {
+            console.error(detail);
+          }
         }
 
         for (const res of resultsByViewport) {
@@ -1783,4 +1886,61 @@ describeNumericLeadChecks("rollout", () => {
       validText: switchText,
     },
   ];
+});
+
+describe("rollout start mismatch diagnosis", () => {
+  test("reports whether innerText, PNG, or both differ with compact text and byte details", () => {
+    const baseText = "Plan title\nRecommended: Staged\nDate: Jan 12";
+    const baseShot = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
+
+    const same = compareStartSnapshots("390x844 touch", "decoy", { initialText: baseText, initialShot: baseShot }, {
+      initialText: baseText,
+      initialShot: Buffer.from(baseShot),
+    });
+    expect(same).toEqual({ identical: true, textIdentical: true, pngIdentical: true, detail: null });
+
+    const textOnly = compareStartSnapshots(
+      "390x844 touch",
+      "decoy",
+      { initialText: baseText, initialShot: baseShot },
+      { initialText: "Plan title\nRecommended: All at once\nDate: Jan 12", initialShot: Buffer.from(baseShot) },
+    );
+    expect(textOnly.identical).toBe(false);
+    expect(textOnly.textIdentical).toBe(false);
+    expect(textOnly.pngIdentical).toBe(true);
+    expect(textOnly.detail).not.toBeNull();
+    expect(textOnly.detail!).toContain("differ=[innerText]");
+    expect(textOnly.detail!).toContain('L2:"Recommended: Staged"!="Recommended: All at once"');
+    expect(textOnly.detail!).toContain("firstDiff@24");
+    expect(textOnly.detail!).toContain("png=same(bytes=6)");
+
+    const pngOnly = compareStartSnapshots(
+      "390x844 touch",
+      "decoy",
+      { initialText: baseText, initialShot: baseShot },
+      { initialText: baseText, initialShot: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0b, 0x1a]) },
+    );
+    expect(pngOnly.identical).toBe(false);
+    expect(pngOnly.textIdentical).toBe(true);
+    expect(pngOnly.pngIdentical).toBe(false);
+    expect(pngOnly.detail).not.toBeNull();
+    expect(pngOnly.detail!).toContain("differ=[PNG]");
+    expect(pngOnly.detail!).toContain("innerText=same(chars=43)");
+    expect(pngOnly.detail!).toContain("bytes=6vs7");
+    expect(pngOnly.detail!).toContain("sha256=");
+    expect(pngOnly.detail!).toContain("firstDiffByte=5 working=0x0a other=0x0b");
+
+    const both = compareStartSnapshots(
+      "390x844 touch",
+      "wrong-verdict",
+      { initialText: baseText, initialShot: baseShot },
+      { initialText: `${baseText}\nExtra line`, initialShot: Buffer.from([0x89, 0x50, 0x4e, 0x47]) },
+    );
+    expect(both.identical).toBe(false);
+    expect(both.detail).not.toBeNull();
+    expect(both.detail!).toContain("differ=[innerText, PNG]");
+    expect(both.detail!).toContain('L4:<missing>!="Extra line"');
+    expect(both.detail!).toContain("bytes=6vs4");
+    expect(both.detail!).toContain("firstDiffByte=4 working=0x0d other=eof");
+  });
 });
