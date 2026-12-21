@@ -106,7 +106,7 @@ export function renderChartSvg(input: ChartBlock): string {
     const val = (niceMax * i) / 4;
     const y = padT + plotH - (val / niceMax) * plotH;
     grid.push(
-      `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#ecefe9"/><text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="#66706a">${Number.isInteger(val) ? val : val.toFixed(1)}</text>`,
+      `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--cc-line)" stroke-opacity="0.55"/><text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--cc-muted)">${Number.isInteger(val) ? val : val.toFixed(1)}</text>`,
     );
   }
 
@@ -122,7 +122,7 @@ export function renderChartSvg(input: ChartBlock): string {
       const cx = padL + ci * slotW + slotW / 2;
       if (ci % labelStride === 0) {
         const shortCat = cat.length > 12 ? `${cat.slice(0, 11)}…` : cat;
-        xLabels.push(`<text x="${cx}" y="${h - (xLabel ? 22 : 10)}" text-anchor="middle" font-size="10" fill="#66706a">${esc(shortCat)}</text>`);
+        xLabels.push(`<text x="${cx}" y="${h - (xLabel ? 22 : 10)}" text-anchor="middle" font-size="10" fill="var(--cc-muted)">${esc(shortCat)}</text>`);
       }
       seriesNames.forEach((ser, si) => {
         const datum = data.find((d) => String(d.x) === cat && (d.series ?? "value") === ser);
@@ -139,7 +139,7 @@ export function renderChartSvg(input: ChartBlock): string {
     xCats.forEach((cat, ci) => {
       if (ci % labelStride === 0 || ci === xCats.length - 1) {
         const shortCat = cat.length > 12 ? `${cat.slice(0, 11)}…` : cat;
-        xLabels.push(`<text x="${xPos(ci)}" y="${h - (xLabel ? 22 : 10)}" text-anchor="middle" font-size="10" fill="#66706a">${esc(shortCat)}</text>`);
+        xLabels.push(`<text x="${xPos(ci)}" y="${h - (xLabel ? 22 : 10)}" text-anchor="middle" font-size="10" fill="var(--cc-muted)">${esc(shortCat)}</text>`);
       }
     });
     seriesNames.forEach((ser, si) => {
@@ -169,13 +169,13 @@ export function renderChartSvg(input: ChartBlock): string {
       ? seriesNames
           .map(
             (ser, i) =>
-              `<rect x="${padL + i * 110}" y="8" width="10" height="10" rx="2" fill="${PALETTE[i % PALETTE.length]}"/><text x="${padL + i * 110 + 14}" y="17" font-size="10.5" fill="#424e46">${esc(ser)}</text>`,
+              `<rect x="${padL + i * 110}" y="8" width="10" height="10" rx="2" fill="${PALETTE[i % PALETTE.length]}"/><text x="${padL + i * 110 + 14}" y="17" font-size="10.5" fill="var(--cc-ink-2)">${esc(ser)}</text>`,
           )
           .join("")
       : "";
   const axisTitles =
-    (xLabel ? `<text x="${padL + plotW / 2}" y="${h - 4}" text-anchor="middle" font-size="10.5" fill="#66706a">${esc(xLabel)}</text>` : "") +
-    (yLabel ? `<text x="12" y="${padT + plotH / 2}" text-anchor="middle" font-size="10.5" fill="#66706a" transform="rotate(-90 12 ${padT + plotH / 2})">${esc(yLabel)}</text>` : "");
+    (xLabel ? `<text x="${padL + plotW / 2}" y="${h - 4}" text-anchor="middle" font-size="10.5" fill="var(--cc-muted)">${esc(xLabel)}</text>` : "") +
+    (yLabel ? `<text x="12" y="${padT + plotH / 2}" text-anchor="middle" font-size="10.5" fill="var(--cc-muted)" transform="rotate(-90 12 ${padT + plotH / 2})">${esc(yLabel)}</text>` : "");
 
-  return `<svg class="cc-svg-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Chart">${legend}${grid.join("")}<line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#cfd8d1"/>${shapes.join("")}${xLabels.join("")}${axisTitles}</svg>`;
+  return `<svg class="cc-svg-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Chart">${legend}${grid.join("")}<line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--cc-line)"/>${shapes.join("")}${xLabels.join("")}${axisTitles}</svg>`;
 }
