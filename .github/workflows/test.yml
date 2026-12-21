@@ -62,6 +62,7 @@ jobs:
           --path-ignore-patterns=test/assembly-throughput-applet-grader.test.ts
           --path-ignore-patterns=test/bakery-boxes-applet-grader.test.ts
           --path-ignore-patterns=test/capacity-plan-applet-grader.test.ts
+          --path-ignore-patterns=test/checkin-waits-applet-grader.test.ts
           --path-ignore-patterns=test/crate-trips-applet-grader.test.ts
           --path-ignore-patterns=test/delivery-route-applet-grader.test.ts
           --path-ignore-patterns=test/ferry-seats-applet-grader.test.ts
@@ -349,6 +350,7 @@ jobs:
           bun test
           ./test/assembly-throughput-applet-grader.test.ts
           ./test/bakery-boxes-applet-grader.test.ts
+          ./test/checkin-waits-applet-grader.test.ts
           ./test/crate-trips-applet-grader.test.ts
           ./test/delivery-route-applet-grader.test.ts
           ./test/ferry-seats-applet-grader.test.ts
