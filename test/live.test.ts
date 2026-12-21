@@ -7608,10 +7608,95 @@ describe("live updates, events, and sandboxed custom block", () => {
                 const overR = Math.max(0, b.right - cr.right);
                 return `${label} (left -${overL.toFixed(2)}px, right +${overR.toFixed(2)}px)`;
               };
+              const cutSides = (
+                [
+                  ["left", "--fl"],
+                  ["top", "--ft"],
+                  ["right", "--fr"],
+                  ["bottom", "--fb"],
+                ] as const
+              )
+                .filter(([, prop]) => parseFloat(svg.style.getPropertyValue(prop) || "0") > 0)
+                .map(([side]) => side);
+              const step7Group = stepLabels.find((g) => g.dataset.step === "6");
+              const step7Texts = step7Group
+                ? Array.from(step7Group.querySelectorAll<SVGTextElement>("text:not(.t-paper)")).filter((t) => Boolean(t.textContent?.trim()) && shown(t))
+                : [];
+              const step7Lines = step7Texts.flatMap((t) => {
+                const spans = Array.from(t.querySelectorAll<SVGTSpanElement>("tspan")).filter((s) => Boolean(s.textContent?.trim()));
+                return (spans.length ? spans : [t]).map((el) => ({ text: el.textContent?.trim() ?? "", rect: el.getBoundingClientRect() }));
+              });
+              const actualRoutePaths = Array.from(
+                svg.querySelectorAll<SVGPathElement>(".overview .link path, .overview .pathlayer > .step path"),
+              ).filter((p) => {
+                if (p.closest(".hl") || p.closest(".lead") || !painted(p, 0.05)) return false;
+                const cs = getComputedStyle(p);
+                return cs.stroke !== "none" && parseFloat(cs.strokeWidth || "0") > 0 && p.getTotalLength() > 15;
+              });
+              const segHitsRect = (ax: number, ay: number, bx: number, by: number, r: { left: number; right: number; top: number; bottom: number }) => {
+                let t0 = 0;
+                let t1 = 1;
+                const dx = bx - ax;
+                const dy = by - ay;
+                for (const [p, q] of [
+                  [-dx, ax - r.left],
+                  [dx, r.right - ax],
+                  [-dy, ay - r.top],
+                  [dy, r.bottom - ay],
+                ] as const) {
+                  if (Math.abs(p) < 1e-9) {
+                    if (q < 0) return false;
+                  } else {
+                    const t = q / p;
+                    if (p < 0) {
+                      if (t > t1) return false;
+                      if (t > t0) t0 = t;
+                    } else {
+                      if (t < t0) return false;
+                      if (t < t1) t1 = t;
+                    }
+                  }
+                }
+                return t0 <= t1;
+              };
+              const svgPt = svg.createSVGPoint();
+              const step7RouteHits: string[] = [];
+              for (const p of actualRoutePaths) {
+                const ctm = p.getScreenCTM();
+                if (!ctm) continue;
+                const len = p.getTotalLength();
+                const steps = Math.max(24, Math.ceil(len / 4));
+                const halfSw = (parseFloat(getComputedStyle(p).strokeWidth || "0") * scale) / 2;
+                const stepAttr = p.closest(".step")?.getAttribute("data-step");
+                const routeId = stepAttr != null ? `step-${Number(stepAttr) + 1}` : `link-${p.closest(".link")?.getAttribute("data-link") ?? "?"}`;
+                let prev: DOMPoint | null = null;
+                for (let i = 0; i <= steps; i += 1) {
+                  const raw = p.getPointAtLength((len * i) / steps);
+                  svgPt.x = raw.x;
+                  svgPt.y = raw.y;
+                  const cur = svgPt.matrixTransform(ctm);
+                  if (prev) {
+                    for (const ln of step7Lines) {
+                      const box = {
+                        left: ln.rect.left - halfSw,
+                        right: ln.rect.right + halfSw,
+                        top: ln.rect.top - halfSw,
+                        bottom: ln.rect.bottom + halfSw,
+                      };
+                      if (segHitsRect(prev.x, prev.y, cur.x, cur.y, box)) {
+                        const hit = `${ln.text} x ${routeId}`;
+                        if (!step7RouteHits.includes(hit)) step7RouteHits.push(hit);
+                      }
+                    }
+                  }
+                  prev = cur;
+                }
+              }
               return {
                 canvasW: Math.round(cr.width),
                 scale,
                 cut: smap.classList.contains("cut"),
+                cutSides,
                 noteCount: notes.length,
                 stepLabelCount: stepLabels.length,
                 minStepDiscPx: stepDiscTexts.length ? Math.min(...stepDiscTexts.map(px)) : 0,
@@ -7619,6 +7704,9 @@ describe("live updates, events, and sandboxed custom block", () => {
                 paintedNoteCount: paintedNotes.length,
                 paintedRouteCount: paintedRoutes.length,
                 paintedStepLabelCount: paintedStepLabels.length,
+                actualRouteCount: actualRoutePaths.length,
+                step7LineCount: step7Lines.length,
+                step7RouteHits,
                 titleOverX: overX(thesis.getBoundingClientRect()),
                 clippedBlocks: blocks.filter((g) => overX(g.getBoundingClientRect())).length,
                 clippedNotes: notes.filter((g) => overX(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
@@ -7639,12 +7727,18 @@ describe("live updates, events, and sandboxed custom block", () => {
             expect(res.scale, `${arch.name} at ${wantW}px: measured scale ${res.scale}`).toBeGreaterThanOrEqual(0.84 - 0.005);
             expect(res.minStepDiscPx, `${arch.name} at ${wantW}px: step disc px ${res.minStepDiscPx}`).toBeGreaterThanOrEqual(13 * 0.84 - 0.05);
             expect(res.minStepBodyPx, `${arch.name} at ${wantW}px: step body px ${res.minStepBodyPx}`).toBeGreaterThanOrEqual(15 * 0.84 - 0.05);
-            expect(res.cut).toBe(false);
+            expect(
+              res.cut,
+              `${arch.name} at ${wantW}px: cut=${res.cut} sides=[${res.cutSides.join(",")}] notes=[${res.clippedNotePlates.join("; ")}] routes=[${res.clippedRoutes.join("; ")}] steps=[${res.clippedPaintedSteps.join("; ")}]`,
+            ).toBe(false);
             expect(res.noteCount).toBe(4);
             expect(res.stepLabelCount).toBeGreaterThan(0);
             expect(res.paintedNoteCount).toBeGreaterThan(0);
             expect(res.paintedRouteCount).toBeGreaterThan(0);
             expect(res.paintedStepLabelCount).toBeGreaterThan(0);
+            expect(res.actualRouteCount, `${arch.name} at ${wantW}px: actual route paths`).toBeGreaterThan(0);
+            expect(res.step7LineCount, `${arch.name} at ${wantW}px: step 7 text lines`).toBeGreaterThan(0);
+            expect(res.step7RouteHits, `${arch.name} at ${wantW}px: step 7 text lines cross routes`).toEqual([]);
             expect(res.titleOverX).toBe(false);
             expect(res.clippedBlocks).toBe(0);
             expect(res.clippedNotes).toEqual([]);
