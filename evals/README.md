@@ -63,3 +63,6 @@ bun evals/check-pages.ts check evals/results/tune.json
 
 `evals/decisions/load.ts` loads and validates the separation; `test/decision-evals.test.ts` runs under `bun test` and recomputes each case's deciding calculations against the reviewed answers.
 
+**Check the first tap before replay.** For each option that promises an immediate result, start fresh at 390 px (touch) and 1280 px (pointer). Activate it once. The option and what happens next should be visible without another press or a manual scroll. Practice must not submit an answer; only the host records a real pick.
+
+For synchronous reveals, assert that [`checkFirstActivationVisibleEffect`](../test/applet-browser-helpers.ts) passes. Give it one visible, enabled `control`, a unique `expectedConsequence` string not already in view, and `useTouch`. It checks after two animation frames; for async results, wait for the actual completion signal instead. See the [working and broken examples](../test/visible-effect-checks.test.ts).
