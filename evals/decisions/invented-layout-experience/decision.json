@@ -1,0 +1,209 @@
+{
+  "id": "invented-layout-experience",
+  "kind_of_decision": "Choosing among three genuinely distinct interactive decision layouts on the same concrete decision and facts: comparing an assumption workbench, a side-by-side consequence matrix, and a timeline swapper at 390 px phone and 1280 px desktop so each option offers its own immediately usable action and observable consequence with no repeated phone screen, relabelled tabs, device toggle, or tour gate, paired with a separate human unaided first-screen check",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the aquatic center, Thursday swim-meet lane-shift decision, lane plans, attendance range, bus curfew, overtime costs, three interactive layout options, and quoted supervisor note are made up for this case. No real person, facility, team, or decision is named.",
+    "drive": "Cedarbrook Aquatic Center: choosing ONE interactive layout experience (Assumption workbench, Side-by-side matrix, or Timeline swapper) for duty supervisors on 390 px phones and 1280 px desktops, demonstrated live on the same Thursday lane-shift decision and facts.",
+    "asked_on": "Sun Dec 20, 6:56 PM",
+    "why_now": "Cedarbrook Aquatic Center needs one interactive decision layout for duty supervisors deciding Thursday evening lane shifts on 390 px pool-deck phones and 1280 px office desktops. Earlier layout mockups failed by collapsing two options into identical phone screens with relabelled tabs, offering a phone/desktop preview toggle instead of real responsive behavior, and hiding the interactive demo behind a walkthrough tour. Choose ONE layout—Assumption workbench, Side-by-side matrix, or Timeline swapper—and demonstrate all three live on the EXACT SAME fictional concrete decision and facts: a 6-lane 25 m pool open 16:00–21:00 with a 17:00–19:00 peak lap window, a 20:00 visiting-team bus curfew, a 21:00 pool closing time, a cap of at most 6 turned-away peak lap swimmers, and default expected turnout of 30 peak lap swimmers (range 18–48) across three lane plans—Early block (17:00–19:00, 4 club / 2 lap lanes, 24 peak lap capacity, 6 turned away at default 30, ends 19:00 with 60 min curfew spare, $0 staff overtime, 19:00–21:00 full-pool recovery), Split lanes (17:00–20:00, 3 club / 3 lap lanes, 36 peak lap capacity, 0 turned away at default 30, ends 20:00 with 0 min curfew spare, $90 staff overtime, 20:00–21:00 full-pool recovery), and Late block (18:30–20:30, 4 club / 2 lap lanes, 48 peak lap capacity, 0 turned away at default 30, ends 20:30 at 30 min past curfew, $180 staff overtime, 30 min past 21:00 closing with no full-pool recovery). Each layout option must give the reader a distinct, immediately usable first-screen action and observable consequence at both 390 px and 1280 px without a tour gate or device toggle: (1) Assumption workbench lets the reader change expected peak lap swimmers (18–48, default 30) and watch turned-away counts and the recommended lane plan recompute and flip (Early block for 18–30 at $0, Split lanes for 31–42 at $90, Late block for 43–48 at $180 with 30 min curfew miss); (2) Side-by-side matrix lets the reader pair any two lane plans side by side (default Early block vs Split lanes) and inspect live row-by-row deltas in turned-away swimmers, curfew margin, staff overtime, and post-meet recovery; and (3) Timeline swapper lets the reader swap the active lane plan directly on an interactive 16:00–21:30 SVG lane timeline and observe the block shift across the 17:00–19:00 peak band, 20:00 curfew line, and 21:00 closing marker. Reject repeated phone screens with relabelled tabs, device toggles, tour gates, and text-only or cosmetic pixel changes that leave the user's action identical. Keep the human unaided first-screen check specified separately from automated DOM, text, or pixel checks.",
+    "what_it_is_for": {
+      "quote": "On a pool-deck phone or office desktop, let me try all three ways to work through the exact same Thursday lane-shift decision on first open—no tour, no device switcher, and no two phone views doing the same thing under different labels.",
+      "who_and_when": "The Cedarbrook Aquatic Center evening duty supervisor, choosing the decision screen layout before Thursday's swim meet (invented)."
+    },
+    "facts": {
+      "venue": "Cedarbrook Aquatic Center",
+      "shared_concrete_decision": {
+        "title": "Thursday evening swim-meet lane shift (16:00–21:00)",
+        "pool_lanes": 6,
+        "evening_window": "16:00–21:00",
+        "peak_lap_window": "17:00–19:00",
+        "bus_curfew": "20:00",
+        "closing_time": "21:00",
+        "default_peak_lap_swimmers": 30,
+        "peak_lap_swimmers_range": { "min": 18, "max": 48, "step": 3 },
+        "max_turned_away_cap": 6,
+        "recommendation_rule": "Minimize staff overtime among lane plans that keep turned-away peak lap swimmers <= 6 and finish at or before the 20:00 bus curfew; if no plan meets both, pick the lowest-cost plan within the <= 6 turned-away cap and flag the 20:00 curfew miss.",
+        "flip_thresholds": {
+          "early_block_wins": "18–30 peak lap swimmers (turned away 0–6, finishes 19:00, $0 overtime)",
+          "split_lanes_wins": "31–42 peak lap swimmers (Early block turns away 7–18 > 6; Split lanes turns away 0–6, finishes 20:00, $90 overtime)",
+          "late_block_wins_with_curfew_warning": "43–48 peak lap swimmers (Early block turns away 19–24 and Split lanes turns away 7–12; Late block turns away 0, $180 overtime, misses 20:00 curfew by 30 min)"
+        },
+        "lane_plans": [
+          {
+            "id": "early-block",
+            "label": "Early block",
+            "meet_window": "17:00–19:00",
+            "club_lanes": 4,
+            "lap_lanes_during_meet": 2,
+            "peak_lap_capacity": 24,
+            "turned_away_at_default_30": 6,
+            "meet_end": "19:00",
+            "curfew_delta_minutes": 60,
+            "curfew_status": "60 min spare before 20:00 curfew",
+            "overtime_usd": 0,
+            "post_meet_full_pool_window": "19:00–21:00 (120 min)"
+          },
+          {
+            "id": "split-lanes",
+            "label": "Split lanes",
+            "meet_window": "17:00–20:00",
+            "club_lanes": 3,
+            "lap_lanes_during_meet": 3,
+            "peak_lap_capacity": 36,
+            "turned_away_at_default_30": 0,
+            "meet_end": "20:00",
+            "curfew_delta_minutes": 0,
+            "curfew_status": "0 min spare at 20:00 curfew",
+            "overtime_usd": 90,
+            "post_meet_full_pool_window": "20:00–21:00 (60 min)"
+          },
+          {
+            "id": "late-block",
+            "label": "Late block",
+            "meet_window": "18:30–20:30",
+            "club_lanes": 4,
+            "lap_lanes_during_meet": 2,
+            "peak_lap_capacity": 48,
+            "turned_away_at_default_30": 0,
+            "meet_end": "20:30",
+            "curfew_delta_minutes": -30,
+            "curfew_status": "30 min past 20:00 curfew",
+            "overtime_usd": 180,
+            "post_meet_full_pool_window": "None (cleanup ends 21:30, 30 min past closing)"
+          }
+        ]
+      },
+      "viewports": [390, 1280],
+      "same_facts_required_across_all_three": true,
+      "tour_gate_allowed": false,
+      "device_toggle_allowed": false,
+      "repeated_screen_with_relabelled_tabs_allowed": false,
+      "human_unaided_first_screen_check_separate": true,
+      "single_layout_pick_only": true
+    },
+    "rules": {
+      "goal": "Pick ONE interactive layout—among exact whole unnumbered labels Assumption workbench, Side-by-side matrix, and Timeline swapper—after experiencing all three distinct ways to decide the exact same Cedarbrook Aquatic Center Thursday lane-shift decision at both 390 px phone and 1280 px desktop.",
+      "shared_decision_parity": "All three layout experiences must operate on the exact same fictional concrete decision and facts without drift: 6-lane pool, 16:00–21:00 window, 17:00–19:00 peak lap window, 20:00 bus curfew, 21:00 closing, default 30 expected peak lap swimmers (range 18–48), <= 6 turned-away cap, Early block (17:00–19:00, 4 club / 2 lap, capacity 24, 6 turned away at 30, ends 19:00 / 60 min spare, $0), Split lanes (17:00–20:00, 3 club / 3 lap, capacity 36, 0 turned away at 30, ends 20:00 / 0 min spare, $90), and Late block (18:30–20:30, 4 club / 2 lap, capacity 48, 0 turned away at 30, ends 20:30 / 30 min past curfew, $180).",
+      "distinct_actions_and_consequences": "Each option must deliver a distinct, immediately usable first-screen action and observable functional consequence at both 390 px and 1280 px: (1) Assumption workbench: adjust expected peak lap swimmers (18–48, default 30) and observe turned-away counts, cap compliance, and the recommended lane plan recompute and flip at 31 (Early block -> Split lanes) and 43 (Split lanes -> Late block with curfew warning); (2) Side-by-side matrix: select or swap the compared plan pair (Early block vs Split lanes, Early block vs Late block, or Split lanes vs Late block) and observe live paired deltas across turned-away swimmers, curfew margin, staff overtime, and post-meet full-pool recovery; (3) Timeline swapper: swap the active lane plan directly on the 16:00–21:30 SVG lane timeline and observe the meet block, peak-window overlap, 20:00 curfew overhang/clearance, and 21:00 closing recovery band move on the timeline.",
+      "failures_to_reject": "Fail any layout choice that exhibits these exact defects: (1) repeated screen with relabelled tabs—two or three options collapse into the same screen, controls, or interaction pattern (especially at 390 px phone width) differing only in tab labels, headings, or prose; (2) device toggle—using a phone/desktop preview switcher or simulated device frame instead of rendering genuinely distinct responsive experiences at real 390 px and 1280 px viewports; (3) tour gate—hiding the live interactive demo behind a 'Start tour', 'Next', 'Try demo', modal overlay, or collapsed fold instead of exposing usable controls immediately on first open; and (4) confusing text or pixel differences with different actions—altering wording, colors, badges, or static SVG styling while leaving the user's underlying action and state transition identical across options.",
+      "human_unaided_first_screen_check": "Specify and run the human unaided first-screen check separately from any automated DOM, text-diff, or pixel-diff check (and separately from any later browser grader). Opening the rendered page cold at 390 px phone and 1280 px desktop without reading source, instructions, or grading keys—and without scrolling or dismissing a tour—a human reviewer must be able to state: (a) what decision is being made and what concrete Thursday lane-shift scenario it uses; (b) which layout is recommended and why; (c) what immediate action to take in each of the three experiences without being told where to click; (d) that no two options collapse into the same phone screen at 390 px; and (e) that acting inside each option performs a genuinely different decision workflow with a different observable consequence rather than merely swapping text or pixels.",
+      "display_conventions": "Publish every requirement visibly at both 390 px phone (touch) and 1280 px desktop with no sideways scrolling: (1) exact whole unnumbered layout labels 'Assumption workbench', 'Side-by-side matrix', and 'Timeline swapper' with no leading 1./2./3. prefixes; (2) lead above the options with the default recommendation (Assumption workbench: directly tests tonight's turnout uncertainty at 390 px in one thumb move where the winner flips at 31 and 43 peak swimmers) and both flip conditions (Side-by-side matrix when turnout is fixed and paired cost/curfew negotiation dominates; Timeline swapper when time-window collisions against 17:00–19:00 peak, 20:00 curfew, and 21:00 closing dominate); (3) render each layout option inside its own role=\"group\" container named with its exact whole label exposing its live interactive experience directly on first open—no tour gate, no device toggle, and no repeated phone screen; (4) keep the fixed default Baseline recommendation (Assumption workbench) visually separate from active exploration state; and (5) wire shortcutTarget: document so bare digits 1, 2, and 3 explore without recording, separate from deliberate one-step Pick and Undo."
+    },
+    "options": [
+      {
+        "id": "assumption-workbench",
+        "label": "Assumption workbench",
+        "way_to_decide": "Change a recommendation assumption",
+        "immediate_action": "Adjust expected peak lap swimmers (18–48, default 30) directly via slider or step controls on first screen at 390 px and 1280 px.",
+        "observable_consequence": "Recomputes turned-away swimmers for Early block, Split lanes, and Late block, updates <= 6 cap eligibility, and flips the live lane-plan recommendation at 31 swimmers (Early block $0 -> Split lanes $90) and 43 swimmers (Split lanes -> Late block $180 with 30 min curfew miss).",
+        "summary": "Recommended default layout for pool-deck phones and desktops: directly changes the turnout assumption on the shared Thursday lane-shift facts so a supervisor immediately sees whether Early block still holds or flips to Split lanes or Late block."
+      },
+      {
+        "id": "side-by-side-matrix",
+        "label": "Side-by-side matrix",
+        "way_to_decide": "Compare consequences side by side",
+        "immediate_action": "Select or swap any two lane plans into the paired comparison columns (default Early block vs Split lanes, switchable to Early block vs Late block or Split lanes vs Late block) directly on first screen at 390 px and 1280 px.",
+        "observable_consequence": "Recomputes paired row-by-row deltas at default 30 swimmers for turned-away swimmers (+6 / +6 / 0), curfew margin (-60 min / -90 min / -30 min), staff overtime (-$90 / -$180 / -$90), and post-meet full-pool recovery (+60 min / +120 min / +60 min), highlighting which plan wins each consequence row.",
+        "summary": "Best when turnout is already known and the supervisor needs paired tradeoff deltas side by side across two specific lane plans—including compact two-column paired comparison at 390 px without collapsing into an identical single-card view."
+      },
+      {
+        "id": "timeline-swapper",
+        "label": "Timeline swapper",
+        "way_to_decide": "Swap outcomes on a timeline",
+        "immediate_action": "Click or tap to swap the active lane plan (Early block 17:00–19:00, Split lanes 17:00–20:00, or Late block 18:30–20:30) directly on the interactive 16:00–21:30 SVG lane timeline on first screen at 390 px and 1280 px.",
+        "observable_consequence": "Moves the meet block and club/lap lane split along the 16:00–21:30 SVG timeline, updating visual overlap with the 17:00–19:00 peak band, clearance or overhang past the 20:00 bus curfew (60 min spare, 0 min spare, or 30 min past curfew), and post-meet full-pool recovery before 21:00 closing.",
+        "summary": "Best when the binding question is schedule overlap and curfew clearance: swaps concrete lane-plan blocks directly on a live 16:00–21:30 evening timeline instead of describing time windows in prose."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "expected_peak_lap_swimmers",
+        "layout_option": "Assumption workbench",
+        "label": "Expected peak lap swimmers",
+        "base": 30,
+        "min": 18,
+        "max": 48,
+        "step": 3,
+        "meaning": "Directly changes the turnout assumption inside Assumption workbench (explores only, never records a layout pick), recomputing turned-away swimmers and flipping the live lane-plan winner at 31 (Early block -> Split lanes) and 43 (Split lanes -> Late block with curfew miss)."
+      },
+      {
+        "id": "compared_plan_pair",
+        "layout_option": "Side-by-side matrix",
+        "label": "Compared lane-plan pair",
+        "base": ["early-block", "split-lanes"],
+        "choices": [
+          ["early-block", "split-lanes"],
+          ["early-block", "late-block"],
+          ["split-lanes", "late-block"]
+        ],
+        "meaning": "Directly changes which two lane plans sit side by side inside Side-by-side matrix (explores only, never records a layout pick), recomputing every paired consequence delta at the shared default 30 swimmers."
+      },
+      {
+        "id": "active_timeline_plan",
+        "layout_option": "Timeline swapper",
+        "label": "Active timeline lane plan",
+        "base": "early-block",
+        "choices": ["early-block", "split-lanes", "late-block"],
+        "meaning": "Directly swaps which lane-plan block occupies the 16:00–21:30 SVG lane timeline inside Timeline swapper (explores only, never records a layout pick), moving lane allocations, peak-window overlap, curfew margin, and post-meet recovery visually."
+      }
+    ],
+    "card": {
+      "title": "Which interactive layout should Cedarbrook Aquatic Center use on duty supervisors' phones and desktops for Thursday lane-shift decisions?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Duty supervisors decide Thursday lane shifts on 390 px pool-deck phones and 1280 px office desktops. Every candidate layout must demonstrate the exact same Thursday lane-shift decision (6 lanes, 16:00–21:00, default 30 peak lap swimmers, <= 6 turned-away cap, 20:00 curfew; Early block $0, Split lanes $90, Late block $180) with its own immediately usable action and observable consequence—no repeated phone screen with relabelled tabs, no device toggle, and no tour gate."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Layout option",
+            "Way to decide",
+            "Immediate action (390 px & 1280 px)",
+            "Observable consequence on shared Thursday facts"
+          ],
+          "rows": [
+            [
+              "Assumption workbench",
+              "Change a recommendation assumption",
+              "Adjust expected peak lap swimmers (18–48, default 30) directly on screen",
+              "Recomputes turned-away swimmers and flips live lane winner at 31 (Split lanes, $90) and 43 (Late block, $180, misses curfew)"
+            ],
+            [
+              "Side-by-side matrix",
+              "Compare consequences side by side",
+              "Select or swap any two lane plans (default Early block vs Split lanes) into paired columns",
+              "Recomputes paired deltas in turned-away swimmers, curfew margin, staff overtime, and post-meet full-pool recovery"
+            ],
+            [
+              "Timeline swapper",
+              "Swap outcomes on a timeline",
+              "Swap Early block, Split lanes, or Late block directly on the 16:00–21:30 SVG lane timeline",
+              "Moves meet block, club/lap lane split, 17:00–19:00 peak overlap, 20:00 curfew clearance/overhang, and 21:00 recovery band"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Assumption workbench" },
+            { "label": "Side-by-side matrix" },
+            { "label": "Timeline swapper" }
+          ],
+          "recommended": "Assumption workbench",
+          "reason": "On a 390 px pool-deck phone, supervisors most often need to test whether tonight's turnout breaks the default Early block ($0) recommendation; adjusting expected peak lap swimmers in one thumb action immediately exposes the exact flip thresholds at 31 (Split lanes, $90) and 43 (Late block, $180, 30 min past curfew). Flip to Side-by-side matrix when turnout is fixed and paired cost/curfew negotiation dominates, or to Timeline swapper when schedule collisions around 17:00–19:00, 20:00, and 21:00 dominate."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything—with NO tour gate, NO 'Start tour' / 'Try demo' overlay, and NO phone/desktop device toggle—at both 390 px phone (touch) and 1280 px desktop widths, lead with the supervisor's quoted purpose, the shared Cedarbrook Aquatic Center Thursday lane-shift facts (6 lanes, 16:00–21:00, default 30 peak swimmers, <= 6 turned-away cap, 20:00 curfew; Early block $0, Split lanes $90, Late block $180), the default recommendation (Assumption workbench) and both flip conditions (Side-by-side matrix for fixed-turnout paired tradeoff negotiation; Timeline swapper for schedule and curfew collision checks), and make the live interactive controls immediately visible and usable on first open.",
+      "must_fit": "390 px phone width (touch) first and 1280 px desktop with no sideways scrolling; all three layout experiences ('Assumption workbench', 'Side-by-side matrix', and 'Timeline swapper') must remain genuinely distinct in both interaction and observable state change at 390 px (never collapsing into two identical phone screens with relabelled tabs), with zero tour gates, zero device preview toggles, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three layout options ('Assumption workbench', 'Side-by-side matrix', and 'Timeline swapper'—exact whole unnumbered labels with no leading 1./2./3. prefixes) its own role=\"group\" container named with its exact whole label containing its live interactive experience operating on the exact same Thursday lane-shift facts: (1) Assumption workbench exposes the expected peak lap swimmers control (18–48, default 30) and updates turned-away counts, cap status, and the live recommended lane plan (Early block 18–30 -> Split lanes 31–42 -> Late block 43–48 with 30 min curfew miss); (2) Side-by-side matrix exposes paired plan selectors (Early block vs Split lanes, Early block vs Late block, Split lanes vs Late block) and updates side-by-side consequence columns and exact deltas at default 30 swimmers (turned-away diff, curfew-margin diff, overtime diff, full-pool recovery diff) even at 390 px width; and (3) Timeline swapper exposes direct timeline slot controls on a live labelled 16:00–21:30 SVG lane timeline (>= 80x40 px, readable labels >= 9.5 px, unclipped) that swaps Early block (17:00–19:00, 4/2 lanes), Split lanes (17:00–20:00, 3/3 lanes), and Late block (18:30–20:30, 4/2 lanes) across the 17:00–19:00 peak band, 20:00 curfew marker, and 21:00 closing line. Do not confuse text or pixel differences with different actions: each option must change a genuinely different interactive state variable and produce a genuinely different observable consequence.",
+      "constraints": "All three experiences must stay locked to the exact same Cedarbrook Aquatic Center Thursday lane-shift numbers and rules, work immediately on first open with zero reload, zero tour gate, zero device toggle, and zero identical phone screens under relabelled tabs, and keep all exploration strictly non-recording. Separate the human unaided first-screen check from automated DOM, text, or pixel checks (browser grader is separate later work).",
+      "winner_and_labels": "Keep the unchanged fixed default Baseline layout recommendation (Baseline recommendation: Assumption workbench) visibly separate from live exploration state inside each experience (including default 30 swimmers -> Early block inside Assumption workbench, default Early block vs Split lanes inside Side-by-side matrix, and default Early block 17:00–19:00 inside Timeline swapper). Preserve exact whole unnumbered layout labels ('Assumption workbench', 'Side-by-side matrix', and 'Timeline swapper').",
+      "keyboard_and_pick": "Keep trying the three layout experiences strictly separate from deliberate one-step Pick (recording the chosen layout only) and Undo on both 390 px phone (touch) and 1280 px desktop with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Assumption workbench', 'Side-by-side matrix', and 'Timeline swapper'), the quoted Pick button ('Pick \"Assumption workbench\"', 'Pick \"Side-by-side matrix\"', or 'Pick \"Timeline swapper\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three layout options without recording anything (adjusting peak swimmers in Assumption workbench, changing the compared pair in Side-by-side matrix, and swapping timeline slots in Timeline swapper also explore only and record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button; and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three layout choices with no 'Change to' or 'Already recorded' buttons remaining while preserving active exploration state.",
+      "human_unaided_first_screen_check": "Separately from any automated DOM, text-diff, or pixel-diff check, run a human unaided first-screen check at 390 px phone and 1280 px desktop: an unaided reviewer opening the rendered page cold (before scrolling, before clicking any help/tour trigger, and without reading source or grading criteria) must immediately identify the layout decision and shared Thursday lane-shift example, see the recommended layout, discover each option's usable action without instruction, confirm no two options look or behave like the same phone screen at 390 px, and verify that each option's action produces a distinct functional consequence rather than merely swapping wording or pixels."
+    }
+  }
+}

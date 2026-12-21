@@ -26,6 +26,7 @@ const EXPECTED_IDS = [
   "invented-funding-date",
   "invented-garden-opening",
   "invented-hall-refund",
+  "invented-layout-experience",
   "invented-market-stalls",
   "invented-mug-returns",
   "invented-mural-restore",
@@ -147,11 +148,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirty-eight invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(38);
+  test("loads exactly the thirty-nine invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(39);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(38);
+    expect(cases).toHaveLength(39);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
