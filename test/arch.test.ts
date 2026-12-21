@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { project, toMarkdown, validate } from '../src/arch-map.js';
 import type { ArchDoc } from '../src/arch-map.js';
@@ -240,5 +242,49 @@ describe('leader intersection geometry', () => {
     expect(ring.some((r) => leadHits(inner, r))).toBe(false);
     const blocked = [...ring, [[-10, -1.5], [30, -1.5]]] as const;
     expect(blocked.some((r) => leadHits(inner, r))).toBe(true);
+  });
+});
+
+describe('tight label placement', () => {
+  test('prefers a contained route-crossing tied placement over an overflowing crossing-free wide placement', () => {
+    type Rect = { x: number; y: number; w: number; h: number };
+    type Pt = [number, number];
+    type Spot = { r: Rect; leader: [Pt, Pt] | null; cost: number };
+    type PlacerFn = (
+      hard: Rect[],
+      band?: { x0: number; x1: number } | null,
+      tight?: boolean,
+      single?: boolean,
+    ) => (size: { w: number; h: number }, pts: Pt[], soft: Pt[][], strict?: boolean) => Spot | null;
+
+    const src = readFileSync(resolve(import.meta.dir, '..', 'src', 'system-map.js'), 'utf8')
+      .replace(/^import\s+\{\s*leadHits\s*\}\s+from\s+["']\.\/lib\/route-geom\.js["'];\s*/m, '')
+      .replace(/^export\s+(?=function\s+)/gm, '');
+    const placer = (
+      new Function('leadHits', `"use strict";\n${src}\nreturn placer;`) as unknown as (fn: typeof leadHits) => PlacerFn
+    )(leadHits);
+
+    const band = { x0: 0, x1: 100 };
+    const size = { w: 40, h: 20 };
+    const pts: Pt[] = [[50, 0], [50, 40]];
+    const bars: Pt[][] = Array.from({ length: 17 }, (_, i): Pt[] => [[-600, -120 + i * 18], [700, -120 + i * 18]]);
+    const soft: Pt[][] = [pts, ...bars];
+    const hard: Rect[] = [
+      { x: -700, y: -700, w: 1500, h: 571 },
+      { x: 0, y: 168, w: 100, h: 600 },
+    ];
+
+    const wideOnly = placer(hard, null, true, true)(size, pts, soft, true);
+    expect(wideOnly).not.toBeNull();
+    expect(wideOnly!.cost).toBe(0);
+    expect(wideOnly!.leader).not.toBeNull();
+    expect(wideOnly!.r.x < band.x0 || wideOnly!.r.x + wideOnly!.r.w > band.x1).toBe(true);
+
+    const tightSpot = placer(hard, band, true, true)(size, pts, soft, true);
+    expect(tightSpot).not.toBeNull();
+    expect(tightSpot!.leader).not.toBeNull();
+    expect(tightSpot!.cost).toBeGreaterThan(0);
+    expect(tightSpot!.r.x).toBeGreaterThanOrEqual(band.x0);
+    expect(tightSpot!.r.x + tightSpot!.r.w).toBeLessThanOrEqual(band.x1);
   });
 });
