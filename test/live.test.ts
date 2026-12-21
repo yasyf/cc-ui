@@ -7550,14 +7550,19 @@ describe("live updates, events, and sandboxed custom block", () => {
                 }
                 return true;
               };
-              const alpha = (c: string) => {
+              const alpha = (c: string): number => {
                 if (!c || c === "none" || c === "transparent") return 0;
                 const slash = c.match(/\/\s*([0-9.]+)\s*\)/);
                 if (slash) return Number(slash[1]);
                 const m = c.match(/rgba?\(([^)]+)\)/);
                 if (!m) return 1;
-                const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
-                return parts.length >= 4 ? parts[3] : 1;
+                const channels = m[1];
+                if (channels === undefined) throw new Error(`Missing color channels in ${c}`);
+                const parts = channels.split(/[\s,/]+/).filter(Boolean).map(Number);
+                if (parts.length < 4) return 1;
+                const value = parts[3];
+                if (value === undefined) throw new Error(`Missing alpha channel in ${c}`);
+                return value;
               };
               const painted = (el: Element, minOpacity = 0.35) => {
                 if (!shown(el, minOpacity)) return false;
