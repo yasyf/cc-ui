@@ -612,7 +612,7 @@ function tracks(routes, obs = null) {
   }
 }
 
-function placer(hard, band = null, tight = false, single = false, boxes = null) {
+function placer(hard, band = null, tight = false, single = false, boxes = null, routeNotes = false) {
   const taken = hard.map((r) => ({ ...r }));
   const leads = [];
   const outX = (r) => (band ? Math.max(0, band.x0 - r.x) + Math.max(0, r.x + r.w - band.x1) : 0);
@@ -774,10 +774,11 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
       } else if (tight) {
         for (const o of taken) { add(o.x - size.w - 0.5, 1); add(o.x + o.w + 0.5, 1); }
       }
-      if (prox) {
+      if (prox || (tight && single && routeNotes)) {
+        const gap = prox ? 1 : 2;
         for (const p of soft) {
           for (let i = 0; i < p.length - 1; i++) {
-            if (Math.abs(p[i][0] - p[i + 1][0]) < 1) { add(p[i][0] - size.w - 1, 1); add(p[i][0] + 1, 1); }
+            if (Math.abs(p[i][0] - p[i + 1][0]) < 1) { add(p[i][0] - size.w - gap, 1); add(p[i][0] + gap, 1); }
           }
         }
       }
@@ -789,6 +790,7 @@ function placer(hard, band = null, tight = false, single = false, boxes = null) 
         if (cy < yLo - lim || cy > yHi + lim) return;
         if (!ys.some((u) => Math.abs(u - y) < tol)) ys.push(y);
       };
+      if (tight && single && routeNotes) addY(my - size.h / 2, 1);
       for (const o of taken) {
         for (const y of single ? [o.y + o.h + 0.5, o.y - size.h - 0.5, o.y + o.h + 10, o.y - size.h - 10] : [o.y + o.h + 0.5, o.y - size.h - 0.5, o.y + o.h, o.y - size.h]) addY(y);
       }
@@ -2671,7 +2673,7 @@ class Board {
     const leadLen = (s) => (s?.leader ? Math.hypot(s.leader[1][0] - s.leader[0][0], s.leader[1][1] - s.leader[0][1]) : s ? 0 : Infinity);
     if (!spot || spot.cost > 0 || spot.leader || oxOf(spot) > 0) {
       const widths = [...this.railCorridors(pts, soft)];
-      if (this.st.stack && this.band && (!spot || oxOf(spot) > 0 || spot.cost > 0)) {
+      if (this.st.stack && this.band && (this.routeNoteStack() || !spot || oxOf(spot) > 0 || spot.cost > 0)) {
         const baseW = sw || this.L.labelW;
         const minW = Math.max(44, Math.ceil(Math.max(0, ...rows.map((r) => (r.text ? maxWord(r.text, ty) - (r.n != null ? 28 : 0) : 0)))));
         for (const nw of [Math.round((baseW + minW) / 2), minW]) if (nw < baseW && !widths.includes(nw)) widths.push(nw);
@@ -2745,6 +2747,10 @@ class Board {
     return { size, spot };
   }
 
+  routeNoteStack() {
+    return !!(this.st.stack && this.G?.colX?.length === 1 && (this.B.callouts || []).some((c) => c.link));
+  }
+
   frameBand() {
     const fw = this.frameW();
     if (!fw || !this.G?.colX?.length) return null;
@@ -2772,7 +2778,7 @@ class Board {
     let x0 = base.x0;
     let x1 = base.x1;
     if (this.st.stack && this.G.colX.length === 1 && rx0 < this.G.colX[0] - 26 && x1 - x0 < viewW) {
-      x1 = Math.min(x0 + viewW, Math.max(x1, this.G.colX[0] - 26 + fw));
+      x1 = Math.min(x0 + viewW, Math.max(x1, this.routeNoteStack() ? this.G.colX[0] + this.G.colW[0] + 116 : this.G.colX[0] - 26 + fw));
     }
     const spts = this.storyRoutePts({ x0, x1 });
     if (!spts.length) return { x0, x1 };
@@ -2809,7 +2815,7 @@ class Board {
   drawLinks() {
     const B = this.B;
     const single = this.st.stack && this.G.colX.length === 1;
-    const place = placer(this.obstacles(), this.band || this.stackBand(), this.st.stack, single, single ? Object.values(this.G.box) : null);
+    const place = placer(this.obstacles(), this.band || this.stackBand(), this.st.stack, single, single ? Object.values(this.G.box) : null, this.routeNoteStack());
     this.place = place;
     this.placed = [];
     const edges = this.G.frames.map(({ rect: f }) => [[f.x, f.y], [f.x + f.w, f.y], [f.x + f.w, f.y + f.h], [f.x, f.y + f.h], [f.x, f.y]]);
@@ -3194,7 +3200,7 @@ class Board {
     for (const e of this.labEls || []) if (!e.g.classList.contains("gone")) hard.push(this.boxOf(e.g));
     const inBand = !!(this.band && (this.st.stack || this.wideInline()));
     const single = this.st.stack && this.G.colX.length === 1;
-    const place = placer(hard, this.band || this.stackBand() || this.dialogBand(), this.st.stack || inBand, single, single ? Object.values(this.G.box) : null);
+    const place = placer(hard, this.band || this.stackBand() || this.dialogBand(), this.st.stack || inBand, single, single ? Object.values(this.G.box) : null, this.routeNoteStack());
     const linkDirs = {};
     p.steps.forEach((s) => {
       if (s.from !== s.to) {
