@@ -7478,4 +7478,165 @@ document.documentElement.dataset.ready = "1";
     },
     45_000,
   );
+
+  test(
+    "mountAnswerPick forwards initial filter to createPickState and renders filtered choices at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const choices: PickChoice[] = [
+        { id: "c-1", label: "Meadow path" },
+        { id: "c-2", label: "Cedar trail" },
+        { id: "c-3", label: "Harbor loop" },
+        { id: "c-4", label: "Birch trail" },
+        { id: "c-5", label: "River bridge" },
+        { id: "c-6", label: "Summit ridge" },
+      ];
+      const choicesJson = JSON.stringify(choices).replace(/</g, "\\u003c");
+      const pageHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," />
+</head><body>
+<div id="host-match"></div>
+<div id="host-empty"></div>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const choices = ${choicesJson};
+const matched = mountAnswerPick(document.getElementById("host-match"), {
+  choices,
+  filter: "trail",
+});
+const empty = mountAnswerPick(document.getElementById("host-empty"), {
+  choices,
+  filter: "unmatched",
+});
+window.__apInitialFilter = { matched, empty };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      type FilterSnap = {
+        stateFilter: string;
+        stateFocusedId: string | null;
+        focusedId: string | null;
+        inputValue: string;
+        countText: string | null;
+        clearHidden: boolean;
+        visibleIds: string[];
+        hintCount: number;
+        commitTargetId: string | null;
+        commitDisabled: boolean;
+        emptyText: string | null;
+      };
+
+      const server = startRepoFileServer(repoRoot, { "/__test-initial-filter": pageHtml });
+      try {
+        for (const vp of [
+          { width: 390, height: 844 },
+          { width: 1280, height: 900 },
+        ]) {
+          const context = await browser.newContext({ viewport: vp });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+          try {
+            await page.goto(`${server.baseUrl}/__test-initial-filter`, { waitUntil: "load" });
+            await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+
+            const readHost = (hostId: string, key: "matched" | "empty"): Promise<FilterSnap> =>
+              page.evaluate(
+                ({ id, handleKey }) => {
+                  type Handle = {
+                    getState: () => { filter: string; focusedId: string | null };
+                    getFocused: () => { id: string } | null;
+                  };
+                  const handles = (
+                    window as unknown as { __apInitialFilter: { matched: Handle; empty: Handle } }
+                  ).__apInitialFilter;
+                  const host = document.getElementById(id);
+                  if (!host) throw new Error(`missing host ${id}`);
+                  const handle = handles[handleKey];
+                  const st = handle.getState();
+                  const focused = handle.getFocused();
+                  const input = host.querySelector<HTMLInputElement>("[data-ap-filter]");
+                  const count = host.querySelector<HTMLElement>("[data-ap-count]");
+                  const clearBtn = host.querySelector<HTMLButtonElement>('.cc-ap-toolbar [data-ap-action="clear-filter"]');
+                  const commitBtn = host.querySelector<HTMLButtonElement>("[data-ap-commit]");
+                  const emptySpan = host.querySelector<HTMLElement>(".cc-ap-empty span");
+                  return {
+                    stateFilter: st.filter,
+                    stateFocusedId: st.focusedId,
+                    focusedId: focused ? focused.id : null,
+                    inputValue: input ? input.value : "",
+                    countText: count?.textContent ?? null,
+                    clearHidden: clearBtn ? clearBtn.hidden : true,
+                    visibleIds: Array.from(
+                      host.querySelectorAll<HTMLElement>("[data-ap-choice-id]"),
+                      (el) => el.dataset.apChoiceId ?? "",
+                    ),
+                    hintCount: host.querySelectorAll("[data-ap-focus-hint]").length,
+                    commitTargetId: commitBtn?.dataset.apTargetId ?? null,
+                    commitDisabled: commitBtn ? commitBtn.disabled : true,
+                    emptyText: emptySpan?.textContent ?? null,
+                  };
+                },
+                { id: hostId, handleKey: key },
+              );
+
+            expect(await readHost("host-match", "matched")).toEqual({
+              stateFilter: "trail",
+              stateFocusedId: "c-2",
+              focusedId: "c-2",
+              inputValue: "trail",
+              countText: "2 of 6",
+              clearHidden: false,
+              visibleIds: ["c-2", "c-4"],
+              hintCount: 0,
+              commitTargetId: "c-2",
+              commitDisabled: false,
+              emptyText: null,
+            });
+
+            expect(await readHost("host-empty", "empty")).toEqual({
+              stateFilter: "unmatched",
+              stateFocusedId: null,
+              focusedId: null,
+              inputValue: "unmatched",
+              countText: "0 of 6",
+              clearHidden: false,
+              visibleIds: [],
+              hintCount: 0,
+              commitTargetId: null,
+              commitDisabled: true,
+              emptyText: 'No choice matches "unmatched".',
+            });
+
+            await page.click('#host-match .cc-ap-toolbar [data-ap-action="clear-filter"]');
+            expect(await readHost("host-match", "matched")).toEqual({
+              stateFilter: "",
+              stateFocusedId: "c-2",
+              focusedId: "c-2",
+              inputValue: "",
+              countText: "6 of 6",
+              clearHidden: true,
+              visibleIds: ["c-1", "c-2", "c-3", "c-4", "c-5", "c-6"],
+              hintCount: 6,
+              commitTargetId: "c-2",
+              commitDisabled: false,
+              emptyText: null,
+            });
+
+            expect(errors).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        }
+      } finally {
+        server.stop();
+      }
+    },
+    30_000,
+  );
 });
