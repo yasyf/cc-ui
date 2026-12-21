@@ -1,0 +1,143 @@
+{
+  "id": "invented-tool-repair",
+  "kind_of_decision": "Separate authority to start vs reverse and consequences that survive cancellation: choosing ONE workshop printer option (Repair kit, Rental, or Shop repair) under a fixed roster holding throughout (Lead only, default Lead + Chair, or Lead + Treasurer) with no overrides, requiring BOTH the authorized starter and authorized canceller available (one person may do both) and maximizing scheduled sessions saved while showing start and cancel availability separately even for blocked choices and keeping conditional irreversible cancellation residue distinct from applet Undo",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the tool library, workshop printer outage, three options, fixed roster selector, starter and canceller authority rules, scheduled sessions saved, cancellation residue, and quoted line are made up for this case. No real person, library, vendor, or decision is named.",
+    "drive": "Oakridge Tool Library: choosing ONE replacement workshop printer or repair option (Repair kit, Rental, or Shop repair) under a single roster holding throughout (Lead only, default Lead + Chair, or Lead + Treasurer) with no overrides, requiring both start and cancel authority available (one person may do both) and maximizing scheduled sessions saved.",
+    "asked_on": "Sun Dec 20, 6:24 PM",
+    "why_now": "Oakridge Tool Library needs a replacement workshop printer or repair for upcoming workshops. Choose exactly ONE option—Repair kit, Rental, or Shop repair—under one roster selector restricted strictly to Lead only, Lead + Chair (default), and Lead + Treasurer. The selected roster holds throughout both starting and any later cancellation, with no overrides. Each option has exactly one authorized starter, one authorized canceller, scheduled sessions saved if completed, and conditional irreversible residue if cancelled after booking: Repair kit (starter Lead / canceller Lead / 2 scheduled sessions saved / $30 fee if cancelled after booking); Rental (starter Lead / canceller Chair / 5 scheduled sessions saved / original reservations stay cancelled if cancelled after booking); and Shop repair (starter Treasurer / canceller Lead / 8 scheduled sessions saved / $95 fee if cancelled after booking). Under the policy, require BOTH authorized roles available on the roster (one person may do both, as Lead does for Repair kit), then maximize scheduled sessions saved among eligible options. Show start and cancel availability separately even for blocked choices; cancellation residue is conditional—incurred only if an eligible option is booked and later cancelled in the domain, NOT incurred by a blocked choice. Distinguish domain cancellation (which requires the authorized canceller and leaves irreversible residue) from applet Undo (which only undoes the recorded applet pick). The sole winner flips cleanly across all three rosters: at Lead only, Repair kit wins alone (2 sessions saved, sole eligible option, no runner-up, conditional $30 fee) while Rental (start available via Lead, cancel unavailable—Chair missing) and Shop repair (start unavailable—Treasurer missing, cancel available via Lead) are blocked with conditional residue not incurred; at default Lead + Chair, Rental wins alone (5 sessions saved) over runner-up Repair kit (2 sessions saved, +3 sessions; conditional original reservations stay cancelled vs $30 fee) while Shop repair (start unavailable—Treasurer missing, cancel available via Lead) is blocked with conditional $95 fee not incurred; and at Lead + Treasurer, Shop repair wins alone (8 sessions saved) over runner-up Repair kit (2 sessions saved, +6 sessions; conditional $95 fee vs $30 fee) while Rental (start available via Lead, cancel unavailable—Chair missing) is blocked with conditional residue not incurred. Reject four explicit mistakes: (1) checking only starter (flips Lead only to blocked Rental 5 vs 2 and wrongly marks blocked Rental eligible as runner-up at Lead + Treasurer); (2) checking only canceller (flips Lead only to blocked Shop repair 8 vs 2 and flips default Lead + Chair to blocked Shop repair 8 vs 5); (3) assuming starter can always cancel (falsely grants Lead cancel authority on Rental, flipping Lead only to Rental 5 vs 2 and shrinking Shop repair's Lead + Treasurer margin over Repair kit from +6 to +3 over blocked Rental, while misattributing Shop repair cancel authority to Treasurer); and (4) erasing residue with right winner (picks Repair kit / Rental / Shop repair while dropping or hiding the conditional $30 fee, original reservations stay cancelled, and $95 fee that survive domain cancellation).",
+    "what_it_is_for": {
+      "quote": "Pick ONE workshop printer option whose authorized starter and authorized canceller are both on the roster (one person may do both, no overrides) to maximize scheduled sessions saved, keeping start availability, cancel availability, and conditional irreversible cancellation residue visible; picking records our option choice only, and applet Undo only undoes the pick, not a booking or domain cancellation.",
+      "who_and_when": "The Oakridge Tool Library shop steward, reviewing the fixed shift roster before authorizing a printer repair or rental (invented)."
+    },
+    "facts": {
+      "venue": "Oakridge Tool Library",
+      "roster_choices": [
+        { "id": "lead-only", "label": "Lead only", "available_roles": ["Lead"] },
+        { "id": "lead-chair", "label": "Lead + Chair", "available_roles": ["Lead", "Chair"] },
+        { "id": "lead-treasurer", "label": "Lead + Treasurer", "available_roles": ["Lead", "Treasurer"] }
+      ],
+      "default_roster_id": "lead-chair",
+      "default_roster_label": "Lead + Chair",
+      "roster_holds_throughout": true,
+      "overrides_allowed": false,
+      "one_person_may_do_both": true,
+      "eligibility_rule": "require_both_starter_and_canceller_available",
+      "objective": "maximize_scheduled_sessions_saved_among_eligible",
+      "residue_is_conditional": true,
+      "blocked_incurs_residue": false,
+      "single_option_only": true,
+      "tie_breaker": null
+    },
+    "rules": {
+      "goal": "Pick ONE workshop printer option—among exact whole unnumbered labels Repair kit, Rental, and Shop repair—under one fixed roster holding throughout (Lead only, default Lead + Chair, or Lead + Treasurer) with no overrides, requiring both the authorized starter and authorized canceller available (one person may do both) and maximizing scheduled sessions saved while showing start availability, cancel availability, and conditional irreversible residue separately.",
+      "authority_and_residue": "Each option has one authorized starter, one authorized canceller, scheduled sessions saved if completed, and conditional irreversible residue if cancelled after booking: Repair kit (Lead / Lead / 2 / $30 fee), Rental (Lead / Chair / 5 / original reservations stay cancelled), Shop repair (Treasurer / Lead / 8 / $95 fee). No overrides exist and the selected roster holds throughout. An option is eligible iff roster includes starter AND roster includes canceller (one person may hold both roles, as Lead does on Repair kit). Display start availability and cancel availability separately even when an option is blocked: Rental at Lead only and Lead + Treasurer has start available (Lead) but cancel unavailable (Chair missing); Shop repair at Lead only and Lead + Chair has start unavailable (Treasurer missing) but cancel available (Lead). Irreversible residue is conditional: incurred only if an eligible option is booked and then cancelled in the domain, NOT incurred simply by completing and NOT incurred by a blocked choice. Domain cancellation is distinct from applet Undo: domain cancellation requires the authorized canceller and leaves residue behind, whereas applet Undo only undoes the recorded applet pick.",
+      "roster_flips": "Switching the roster across Lead only, default Lead + Chair, and Lead + Treasurer flips the sole winner cleanly across all three options: at Lead only, Repair kit is the sole eligible option and wins alone (2 sessions saved, no runner-up; conditional $30 fee) while Rental (can start, cannot cancel—Chair missing) and Shop repair (cannot start—Treasurer missing, can cancel) are blocked with no residue incurred; at default Lead + Chair, Rental wins alone (5 sessions saved) beating runner-up Repair kit (2 sessions saved) by +3 sessions (conditional original reservations stay cancelled vs $30 fee) while Shop repair is blocked (cannot start—Treasurer missing, can cancel); and at Lead + Treasurer, Shop repair wins alone (8 sessions saved) beating runner-up Repair kit (2 sessions saved) by +6 sessions (conditional $95 fee vs $30 fee) while Rental is blocked (can start, cannot cancel—Chair missing). Each option wins alone on exactly 1 of the 3 rosters.",
+      "mistakes_to_reject": "Check both roles, block reasons, and conditional residue—not just the winner label—rejecting four explicit mistakes: (1) checking only starter (ignores canceller availability -> flips Lead only from Repair kit 2 to blocked Rental 5 [+3] despite Chair missing, and wrongly marks blocked Rental eligible as runner-up at Lead + Treasurer, shrinking Shop repair's lead from +6 over Repair kit to +3 over Rental); (2) checking only canceller (ignores starter availability -> flips Lead only from Repair kit 2 to blocked Shop repair 8 [+6] and flips default Lead + Chair from Rental 5 to blocked Shop repair 8 [+3 over Rental] despite Treasurer missing); (3) assuming starter can always cancel (conflates cancel authority with start authority -> falsely marks Rental cancellable by Lead, flipping Lead only to Rental 5 [+3], falsely adding Rental as runner-up at Lead + Treasurer, and misattributing cancel authority on Rental to Lead and on Shop repair to Treasurer even when eligible); and (4) erasing residue with right winner (selects Repair kit, Rental, and Shop repair across the three rosters while dropping or hiding the conditional irreversible residue—$30 fee, original reservations stay cancelled, $95 fee—or treating domain cancellation as a clean rollback like applet Undo).",
+      "display_conventions": "Publish every graded requirement visibly across the page, table, per-option visuals, and consequence lines: (1) use exact whole unnumbered option labels 'Repair kit', 'Rental', and 'Shop repair' with no leading 1./2./3. prefixes and no shortened labels; (2) lead above the options with the default Lead + Chair recommendation (Rental: 5 sessions saved vs runner-up Repair kit 2, +3 sessions; conditional original reservations stay cancelled vs $30 fee; Shop repair blocked—missing starter Treasurer) and both flips (Lead only -> Repair kit 2 sessions saved, sole eligible option, no runner-up; Lead + Treasurer -> Shop repair 8 sessions saved vs runner-up Repair kit 2, +6 sessions); (3) render each option inside its own role=\"group\" container named with its exact whole label holding its own distinct visible live labelled SVG visual showing start → cancel → what remains (separate start availability, separate cancel availability even for blocked choices, and conditional irreversible residue marked not incurred when blocked), paired with its live eligibility and consequence line (explicitly no runner-up when sole eligible option at Lead only); (4) explicitly distinguish domain cancellation (requires authorized canceller, leaves irreversible residue) from applet Undo (only undoes the recorded applet pick, not a booking or domain cancellation); (5) visibly contrast all four mistakes (checking only starter, checking only canceller, assuming starter can always cancel, erasing residue with right winner); (6) keep fixed default Baseline (Lead + Chair -> Rental) visually separate from live Active recommendation; (7) fit 390 px phone (touch) and 1280 px desktop with no sideways scrolling; and (8) wire shortcutTarget: document so bare digits 1, 2, and 3 explore without recording, separate from deliberate one-step Pick (recording option choice only) and Undo (only undoes the pick, not a booking or domain cancellation)."
+    },
+    "options": [
+      {
+        "id": "repair-kit",
+        "label": "Repair kit",
+        "starter": "Lead",
+        "canceller": "Lead",
+        "sessions_saved": 2,
+        "residue_if_cancelled": "$30 fee",
+        "residue_fee_usd": 30,
+        "summary": "Starter Lead / canceller Lead (one person may do both); saves 2 scheduled sessions if completed; conditional irreversible residue if cancelled after booking: $30 fee. Eligible on all three rosters. Sole winner at Lead only (2 sessions saved, sole eligible option, no runner-up); runner-up at default Lead + Chair (2 vs Rental 5, -3 sessions) and at Lead + Treasurer (2 vs Shop repair 8, -6 sessions)."
+      },
+      {
+        "id": "rental",
+        "label": "Rental",
+        "starter": "Lead",
+        "canceller": "Chair",
+        "sessions_saved": 5,
+        "residue_if_cancelled": "original reservations stay cancelled",
+        "residue_fee_usd": null,
+        "summary": "Starter Lead / canceller Chair; saves 5 scheduled sessions if completed; conditional irreversible residue if cancelled after booking: original reservations stay cancelled. Baseline recommendation and sole winner at default Lead + Chair (5 vs runner-up Repair kit 2, +3 sessions). Blocked at Lead only and Lead + Treasurer because start is available (Lead) but cancel is unavailable (Chair missing); conditional residue not incurred when blocked."
+      },
+      {
+        "id": "shop-repair",
+        "label": "Shop repair",
+        "starter": "Treasurer",
+        "canceller": "Lead",
+        "sessions_saved": 8,
+        "residue_if_cancelled": "$95 fee",
+        "residue_fee_usd": 95,
+        "summary": "Starter Treasurer / canceller Lead; saves 8 scheduled sessions if completed; conditional irreversible residue if cancelled after booking: $95 fee. Sole winner at Lead + Treasurer (8 vs runner-up Repair kit 2, +6 sessions). Blocked at Lead only and default Lead + Chair because start is unavailable (Treasurer missing) even though cancel is available (Lead); conditional $95 fee not incurred when blocked."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "available_roster",
+        "label": "Available roster",
+        "base": "lead-chair",
+        "choices": ["lead-only", "lead-chair", "lead-treasurer"],
+        "choice_labels": ["Lead only", "Lead + Chair", "Lead + Treasurer"],
+        "meaning": "Active shift roster holding throughout starting and any later domain cancellation, strictly restricted to Lead only, Lead + Chair (default), or Lead + Treasurer with no overrides. Switching rosters explores only (records nothing, no reload, does not book or cancel anything) and immediately recomputes every option's separate start availability, cancel availability, eligibility (both required, one person may do both), conditional residue status (not incurred when blocked), all three live labelled start → cancel → what remains SVG visuals, live consequences (no runner-up when sole eligible option at Lead only), wrong-method contrasts, and active winner (Lead only -> Repair kit; Lead + Chair -> Rental; Lead + Treasurer -> Shop repair) while keeping fixed default Baseline (Lead + Chair -> Rental) intact."
+      }
+    ],
+    "card": {
+      "title": "Which workshop printer option leads under the Lead + Chair roster?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Oakridge Tool Library needs a replacement workshop printer or repair. One fixed roster holds throughout—Lead only, default Lead + Chair, or Lead + Treasurer—with no overrides. Policy: require BOTH authorized starter and authorized canceller available (one person may do both), then maximize scheduled sessions saved. Start and cancel availability stay separate even on blocked choices, and irreversible cancellation residue is conditional (not incurred by blocked choices) and distinct from applet Undo."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Option",
+            "Start / cancel & conditional residue",
+            "Lead only",
+            "Default Lead + Chair",
+            "Lead + Treasurer"
+          ],
+          "rows": [
+            [
+              "Repair kit",
+              "Start: Lead | Cancel: Lead (same person allowed) | 2 sessions | If cancelled: $30 fee",
+              "Eligible (sole winner, 2 sessions, no runner-up; if cancelled: $30 fee)",
+              "Eligible (2nd, 2 vs Rental 5, -3 sessions; if cancelled: $30 fee)",
+              "Eligible (2nd, 2 vs Shop repair 8, -6 sessions; if cancelled: $30 fee)"
+            ],
+            [
+              "Rental",
+              "Start: Lead | Cancel: Chair | 5 sessions | If cancelled: original reservations stay cancelled",
+              "Blocked (start available: Lead; cancel unavailable: Chair missing; residue not incurred)",
+              "Eligible (recommended, 5 vs Repair kit 2, +3 sessions; if cancelled: original reservations stay cancelled)",
+              "Blocked (start available: Lead; cancel unavailable: Chair missing; residue not incurred)"
+            ],
+            [
+              "Shop repair",
+              "Start: Treasurer | Cancel: Lead | 8 sessions | If cancelled: $95 fee",
+              "Blocked (start unavailable: Treasurer missing; cancel available: Lead; residue not incurred)",
+              "Blocked (start unavailable: Treasurer missing; cancel available: Lead; residue not incurred)",
+              "Eligible (sole winner, 8 vs Repair kit 2, +6 sessions; if cancelled: $95 fee)"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Repair kit" },
+            { "label": "Rental" },
+            { "label": "Shop repair" }
+          ],
+          "recommended": "Rental",
+          "reason": "Under default Lead + Chair, both Rental (Lead/Chair, 5 sessions saved) and Repair kit (Lead/Lead, 2 sessions saved) have both roles available while Shop repair is blocked (start unavailable—Treasurer missing, though canceller Lead is available, conditional $95 fee not incurred). Rental leads by +3 sessions with conditional residue 'original reservations stay cancelled' if cancelled after booking (vs $30 fee for Repair kit). Flips: Lead only -> Repair kit alone (2 sessions, sole eligible option, no runner-up); Lead + Treasurer -> Shop repair (8 vs Repair kit 2, +6 sessions, conditional $95 fee)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the steward's quoted invented purpose (pick ONE workshop printer option whose starter and canceller are both on the roster with no overrides to maximize scheduled sessions saved, keeping start availability, cancel availability, and conditional irreversible cancellation residue visible; picking records option choice only and applet Undo only undoes the pick, not a booking or domain cancellation) and the Oakridge Tool Library facts: exact whole unnumbered labels ('Repair kit', 'Rental', and 'Shop repair'), single roster selector strictly Lead only, Lead + Chair (default), or Lead + Treasurer holding throughout, policy requiring BOTH roles available (one person may do both) then maximizing scheduled sessions saved, separate start and cancel availability even for blocked choices, conditional residue not incurred by blocked choices, and explicit distinction between domain cancellation and applet Undo. Lead immediately above the options with the default Lead + Chair recommendation (Rental: 5 sessions saved vs runner-up Repair kit 2, +3 sessions; conditional original reservations stay cancelled vs $30 fee; Shop repair blocked—Treasurer missing, $95 fee not incurred) and both flips (Lead only -> Repair kit: 2 sessions saved, sole eligible option, no runner-up, conditional $30 fee; Lead + Treasurer -> Shop repair: 8 sessions saved vs runner-up Repair kit 2, +6 sessions, conditional $95 fee). Summarize why all four mistakes fail (checking only starter, checking only canceller, assuming starter can always cancel, erasing residue with right winner), and keep fixed default Baseline visually separate from live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the single roster selector (strictly Lead only, default Lead + Chair, and Lead + Treasurer only), all three distinct live labelled start → cancel → what remains SVG visuals showing separate start and cancel availability even when blocked plus conditional residue (not incurred when blocked), live eligibility and consequence lines (explicitly no runner-up when sole eligible option at Lead only), wrong-method contrasts, Baseline vs Active summaries, explicit distinction between domain cancellation and applet Undo, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three options ('Repair kit', 'Rental', and 'Shop repair'—exact whole unnumbered labels with no leading 1./2./3. prefixes and no shortened labels) its own role=\"group\" container named with its exact whole label holding its own distinct visible individual live labelled SVG visual (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting both 390 px phone and 1280 px desktop) showing the three-stage chain start → cancel → what remains paired with its own live eligibility and consequence line. Every SVG visual explicitly shows: (a) authorized starter and live start availability; (b) authorized canceller and live cancel availability separately—even when the option is blocked; and (c) conditional irreversible residue if cancelled after booking ('what remains'), marked not incurred when blocked: (1) Repair kit (Lead → Lead → $30 fee; 2 sessions) is eligible on all three rosters—Active winner alone (no runner-up) at Lead only, 2nd (-3 vs Rental 5) at default Lead + Chair, and 2nd (-6 vs Shop repair 8) at Lead + Treasurer; (2) Rental (Lead → Chair → original reservations stay cancelled; 5 sessions) is eligible and Active winner (+3 vs Repair kit 2) at default Lead + Chair, and blocked at Lead only and Lead + Treasurer with start available (Lead), cancel unavailable (Chair missing), and conditional residue not incurred; (3) Shop repair (Treasurer → Lead → $95 fee; 8 sessions) is eligible and Active winner (+6 vs Repair kit 2) at Lead + Treasurer, and blocked at Lead only and default Lead + Chair with start unavailable (Treasurer missing), cancel available (Lead), and conditional $95 fee not incurred. Every visual and consequence line updates immediately across all three rosters, distinguishes domain cancellation from applet Undo, and keeps active consequences separate from fixed baseline default Lead + Chair consequences.",
+      "constraints": "Provide one single interactive selector for the fixed shift roster strictly among Lead only, Lead + Chair (default), and Lead + Treasurer—with immediate recomputation, no reload, and exploration-only behavior (switching rosters never records a pick, never books, and never cancels). Enforce roster holds throughout, no overrides, policy requiring BOTH starter and canceller available (one person may do both), maximizing scheduled sessions saved among eligible options, separate start and cancel availability even for blocked choices, conditional residue not incurred by blocked choices, no runner-up when sole eligible option at Lead only, and explicit separation of domain cancellation from applet Undo. Switching rosters immediately refreshes all three live start → cancel → what remains SVG visuals, eligibility, consequences, contrasts against all four mistakes (checking only starter, checking only canceller, assuming starter can always cancel, erasing residue with right winner), and active winner (Lead only -> Repair kit; Lead + Chair -> Rental; Lead + Treasurer -> Shop repair).",
+      "winner_and_labels": "Keep the unchanged fixed default baseline recommendation (Baseline recommendation / Baseline pick: Rental at default Lead + Chair = 5 sessions saved vs runner-up Repair kit 2, +3 sessions; conditional original reservations stay cancelled vs $30 fee; Shop repair blocked) visibly separate from the live active recommendation (Active recommendation / Active pick: naming current selected Lead only, Lead + Chair, or Lead + Treasurer, eligible vs blocked options with separate start/cancel status, conditional residue, lead or no runner-up when sole eligible option, and exact whole winning label—Repair kit at Lead only, Rental at Lead + Chair, Shop repair at Lead + Treasurer). Preserve exact whole unnumbered option labels ('Repair kit', 'Rental', and 'Shop repair').",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick (recording the option choice only, never booking or cancelling in the workshop) and applet Undo (which only undoes the recorded applet pick—NOT a domain cancellation, booking, or irreversible residue) on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Repair kit', 'Rental', and 'Shop repair'), the quoted Pick button ('Pick \"Repair kit\"', 'Pick \"Rental\"', or 'Pick \"Shop repair\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing rosters across Lead only, Lead + Chair, and Lead + Treasurer and inspecting the three live start → cancel → what remains SVG visuals also explore only and record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (recording option choice only; unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current selected roster)."
+    }
+  }
+}
