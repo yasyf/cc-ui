@@ -630,6 +630,7 @@ export function mountAnswerPick(host, options = {}) {
     choices: options.choices || [],
     focusedId: options.focusedId,
     recordState: options.recordState,
+    filter: options.filter,
     openChooserWhenRecorded: options.openChooserWhenRecorded,
     digitFocus: options.digitFocus,
     commitOnOptionEnter: options.commitOnOptionEnter,
