@@ -88,6 +88,7 @@ jobs:
           --path-ignore-patterns=test/stage-setup-applet-grader.test.ts
           --path-ignore-patterns=test/tent-forecast-applet-grader.test.ts
           --path-ignore-patterns=test/timetable-change-applet-grader.test.ts
+          --path-ignore-patterns=test/tool-repair-applet-grader.test.ts
           --path-ignore-patterns=test/workshop-mix-applet-grader.test.ts
       - name: Verify budget review media
         if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -378,6 +379,7 @@ jobs:
           ./test/stage-setup-applet-grader.test.ts
           ./test/tent-forecast-applet-grader.test.ts
           ./test/timetable-change-applet-grader.test.ts
+          ./test/tool-repair-applet-grader.test.ts
           ./test/workshop-mix-applet-grader.test.ts
   test:
     runs-on: ubuntu-latest
