@@ -613,3 +613,262 @@ export function guardRequiredScreenRuns<TRun extends { readonly viewport: Isolat
   }
   return checked;
 }
+
+export interface ViewportRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+export type FirstActivationEffectReason =
+  | "control-missing"
+  | "control-ambiguous"
+  | "control-not-visible"
+  | "control-disabled"
+  | "control-out-of-view"
+  | "control-obscured"
+  | "consequence-already-visible"
+  | "consequence-missing"
+  | "consequence-not-visible"
+  | "consequence-out-of-view"
+  | "consequence-obscured";
+
+export interface FirstActivationEffectOptions {
+  control: Locator;
+  expectedConsequence: string | RegExp;
+  useTouch: boolean;
+  consequenceScope?: Locator;
+}
+
+export interface FirstActivationEffectResult {
+  passed: boolean;
+  reason: FirstActivationEffectReason | null;
+  controlRect: ViewportRect | null;
+  consequenceRect: ViewportRect | null;
+  consequenceText: string | null;
+  viewport: { width: number; height: number };
+  scrollBefore: { x: number; y: number };
+  scrollAfter: { x: number; y: number };
+}
+
+interface ElementViewMetrics {
+  visibleByStyle: boolean;
+  rect: ViewportRect;
+  inView: boolean;
+  hitOk: boolean;
+  hitPoint: { x: number; y: number };
+}
+
+type ConsequenceStatus = "missing" | "not-visible" | "out-of-view" | "obscured" | "in-view";
+
+interface ConsequenceInspection {
+  status: ConsequenceStatus;
+  rect: ViewportRect | null;
+  text: string | null;
+}
+
+const toConsequencePattern = (expected: string | RegExp): RegExp => {
+  if (expected instanceof RegExp) return new RegExp(expected.source, expected.flags.replace(/[gy]/g, ""));
+  const normalized = normalizeSpace(expected);
+  if (!normalized) throw new Error("expectedConsequence must not be empty");
+  return new RegExp(escapeRegExp(normalized).replace(/ /g, "\\s+"));
+};
+
+async function readElementViewMetrics(locator: Locator, allowAncestorHit: boolean): Promise<ElementViewMetrics> {
+  return locator.evaluate((el, allowAncestor) => {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    const round1 = (n: number) => Math.round(n * 10) / 10;
+    let visibleByStyle =
+      style.display !== "none" &&
+      style.visibility !== "hidden" &&
+      style.visibility !== "collapse" &&
+      Number(style.opacity) > 0 &&
+      rect.width > 0 &&
+      rect.height > 0;
+
+    let clipLeft = rect.left;
+    let clipRight = rect.right;
+    let clipTop = rect.top;
+    let clipBottom = rect.bottom;
+    const clipsAxis = (v: string) => v === "hidden" || v === "clip" || v === "scroll" || v === "auto";
+    const nextAncestor = (node: Element): Element | null => {
+      if (node.parentElement) return node.parentElement;
+      const root = node.getRootNode();
+      return root instanceof ShadowRoot ? root.host : null;
+    };
+
+    let clipByAncestors = style.position !== "fixed";
+    for (let anc = nextAncestor(el); anc; anc = nextAncestor(anc)) {
+      const ancStyle = getComputedStyle(anc);
+      if (Number(ancStyle.opacity) <= 0) visibleByStyle = false;
+      if (clipByAncestors && anc !== document.documentElement && anc !== document.body) {
+        const ancRect = anc.getBoundingClientRect();
+        if (clipsAxis(ancStyle.overflowX)) {
+          clipLeft = Math.max(clipLeft, ancRect.left);
+          clipRight = Math.min(clipRight, ancRect.right);
+        }
+        if (clipsAxis(ancStyle.overflowY)) {
+          clipTop = Math.max(clipTop, ancRect.top);
+          clipBottom = Math.min(clipBottom, ancRect.bottom);
+        }
+      }
+      if (ancStyle.position === "fixed") clipByAncestors = false;
+    }
+
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    const inView =
+      visibleByStyle &&
+      Math.max(0, clipRight - clipLeft) >= rect.width - 1 &&
+      Math.max(0, clipBottom - clipTop) >= rect.height - 1 &&
+      clipLeft >= -1 &&
+      clipRight <= vw + 1 &&
+      clipTop >= -1 &&
+      clipBottom <= vh + 1;
+
+    const cx = Math.min(Math.max((clipLeft + clipRight) / 2, 0), Math.max(0, vw - 1));
+    const cy = Math.min(Math.max((clipTop + clipBottom) / 2, 0), Math.max(0, vh - 1));
+    let hit: Element | null = inView ? document.elementFromPoint(cx, cy) : null;
+    while (hit && hit.shadowRoot && typeof hit.shadowRoot.elementFromPoint === "function") {
+      const inner = hit.shadowRoot.elementFromPoint(cx, cy);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+
+    return {
+      visibleByStyle,
+      rect: {
+        left: round1(rect.left),
+        right: round1(rect.right),
+        top: round1(rect.top),
+        bottom: round1(rect.bottom),
+        width: round1(rect.width),
+        height: round1(rect.height),
+      },
+      inView,
+      hitOk: hit !== null && (el.contains(hit) || (allowAncestor && hit.contains(el))),
+      hitPoint: { x: cx, y: cy },
+    };
+  }, allowAncestorHit);
+}
+
+async function inspectConsequence(scope: Page | Locator, pattern: RegExp): Promise<ConsequenceInspection> {
+  const matches = scope.getByText(pattern);
+  const count = await matches.count();
+  if (count === 0) return { status: "missing", rect: null, text: null };
+
+  let firstOutOfView: { rect: ViewportRect; text: string } | null = null;
+  let firstObscured: { rect: ViewportRect; text: string } | null = null;
+  let sawNotVisible = false;
+
+  for (let i = 0; i < count; i += 1) {
+    const candidate = matches.nth(i);
+    if (!(await candidate.isVisible())) {
+      sawNotVisible = true;
+      continue;
+    }
+    const text = normalizeSpace(await candidate.innerText());
+    if (!pattern.test(text)) {
+      sawNotVisible = true;
+      continue;
+    }
+    const metrics = await readElementViewMetrics(candidate, true);
+    if (!metrics.visibleByStyle) {
+      sawNotVisible = true;
+      continue;
+    }
+    if (!metrics.inView) {
+      if (!firstOutOfView) firstOutOfView = { rect: metrics.rect, text };
+      continue;
+    }
+    if (!metrics.hitOk) {
+      if (!firstObscured) firstObscured = { rect: metrics.rect, text };
+      continue;
+    }
+    return { status: "in-view", rect: metrics.rect, text };
+  }
+
+  if (firstObscured) return { status: "obscured", ...firstObscured };
+  if (firstOutOfView) return { status: "out-of-view", ...firstOutOfView };
+  return { status: sawNotVisible ? "not-visible" : "missing", rect: null, text: null };
+}
+
+export async function checkFirstActivationVisibleEffect(
+  options: FirstActivationEffectOptions,
+): Promise<FirstActivationEffectResult> {
+  const { control, expectedConsequence, useTouch, consequenceScope } = options;
+  const page = control.page();
+  const scope: Page | Locator = consequenceScope ?? page;
+  const pattern = toConsequencePattern(expectedConsequence);
+
+  const readState = () =>
+    page.evaluate(() => ({
+      viewport: { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight },
+      scroll: { x: window.scrollX, y: window.scrollY },
+    }));
+
+  const beforeState = await readState();
+  const finish = (
+    reason: FirstActivationEffectReason | null,
+    extra: Partial<Pick<FirstActivationEffectResult, "controlRect" | "consequenceRect" | "consequenceText" | "viewport" | "scrollAfter">> = {},
+  ): FirstActivationEffectResult => ({
+    passed: reason === null,
+    reason,
+    controlRect: extra.controlRect ?? null,
+    consequenceRect: extra.consequenceRect ?? null,
+    consequenceText: extra.consequenceText ?? null,
+    viewport: extra.viewport ?? beforeState.viewport,
+    scrollBefore: beforeState.scroll,
+    scrollAfter: extra.scrollAfter ?? beforeState.scroll,
+  });
+
+  const controlCount = await control.count();
+  if (controlCount === 0) return finish("control-missing");
+  if (controlCount > 1) return finish("control-ambiguous");
+  if (!(await control.isVisible())) return finish("control-not-visible");
+  if (!(await control.isEnabled())) return finish("control-disabled");
+
+  const controlMetrics = await readElementViewMetrics(control, false);
+  if (!controlMetrics.visibleByStyle) return finish("control-not-visible", { controlRect: controlMetrics.rect });
+  if (!controlMetrics.inView) return finish("control-out-of-view", { controlRect: controlMetrics.rect });
+  if (!controlMetrics.hitOk) return finish("control-obscured", { controlRect: controlMetrics.rect });
+
+  const beforeConsequence = await inspectConsequence(scope, pattern);
+  if (beforeConsequence.status === "in-view") {
+    return finish("consequence-already-visible", {
+      controlRect: controlMetrics.rect,
+      consequenceRect: beforeConsequence.rect,
+      consequenceText: beforeConsequence.text,
+    });
+  }
+
+  if (useTouch) await page.touchscreen.tap(controlMetrics.hitPoint.x, controlMetrics.hitPoint.y);
+  else await page.mouse.click(controlMetrics.hitPoint.x, controlMetrics.hitPoint.y);
+
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+
+  const afterState = await readState();
+  const afterConsequence = await inspectConsequence(scope, pattern);
+  const failureReason: FirstActivationEffectReason | null =
+    afterConsequence.status === "in-view"
+      ? null
+      : afterConsequence.status === "missing"
+        ? "consequence-missing"
+        : afterConsequence.status === "not-visible"
+          ? "consequence-not-visible"
+          : afterConsequence.status === "out-of-view"
+            ? "consequence-out-of-view"
+            : "consequence-obscured";
+
+  return finish(failureReason, {
+    controlRect: controlMetrics.rect,
+    consequenceRect: afterConsequence.rect,
+    consequenceText: afterConsequence.text,
+    viewport: afterState.viewport,
+    scrollAfter: afterState.scroll,
+  });
+}
