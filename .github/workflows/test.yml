@@ -78,6 +78,7 @@ jobs:
           --path-ignore-patterns=test/print-cutover-applet-grader.test.ts
           --path-ignore-patterns=test/rail-time-applet-grader.test.ts
           --path-ignore-patterns=test/reader-overlap-applet-grader.test.ts
+          --path-ignore-patterns=test/reading-reports-applet-grader.test.ts
           --path-ignore-patterns=test/rehearsal-overlap-applet-grader.test.ts
           --path-ignore-patterns=test/rental-days-applet-grader.test.ts
           --path-ignore-patterns=test/seedling-floor-applet-grader.test.ts
@@ -367,6 +368,7 @@ jobs:
           ./test/print-cutover-applet-grader.test.ts
           ./test/rail-time-applet-grader.test.ts
           ./test/reader-overlap-applet-grader.test.ts
+          ./test/reading-reports-applet-grader.test.ts
           ./test/rehearsal-overlap-applet-grader.test.ts
           ./test/rental-days-applet-grader.test.ts
           ./test/seedling-floor-applet-grader.test.ts
