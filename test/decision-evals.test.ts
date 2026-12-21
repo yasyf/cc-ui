@@ -28,6 +28,7 @@ const EXPECTED_IDS = [
   "invented-hall-refund",
   "invented-market-stalls",
   "invented-mug-returns",
+  "invented-mural-restore",
   "invented-mural-vote",
   "invented-orchard-report",
   "invented-pantry-expiry",
@@ -144,11 +145,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirty-five invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(35);
+  test("loads exactly the thirty-six invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(36);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(35);
+    expect(cases).toHaveLength(36);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -13073,6 +13074,409 @@ describe("invented-rail-time deciding calculations", () => {
       "Pick",
       "Undo",
       "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-mural-restore deciding calculations", () => {
+  const muralCase = loadDecisionCase("invented-mural-restore");
+  const ALL_LABELS = ["Snapshot restore", "Panel reset", "Manual repair on copy"] as const;
+  const PROJECTION_OFFSETS = [10, 20, 33] as const;
+  type PlanLabel = (typeof ALL_LABELS)[number];
+  type ProjectionOffset = (typeof PROJECTION_OFFSETS)[number];
+
+  interface ProjectionChoice {
+    id: string;
+    label: string;
+    offset_hours: ProjectionOffset;
+  }
+
+  interface PlanOption {
+    id: "snapshot-restore" | "panel-reset" | "manual-repair";
+    label: PlanLabel;
+    duration_hours: number;
+    finish_label: string;
+    finish_offset_hours: number;
+    shown_if_on_time: number;
+    revert_window_start_hours: number | null;
+    revert_window_end_exclusive_hours: number | null;
+    revert_window_end_label: string | null;
+    revert_cancels_restore: boolean;
+    permanent_loss_offset_hours: number | null;
+    permanent_loss_label: string | null;
+    eventual_loss_edits: number;
+    summary: string;
+  }
+
+  interface EvalMode {
+    confuseRecoverableWithShown?: boolean;
+    exclusiveFinish?: boolean;
+    missingExpiry?: boolean;
+    ignoreLateness?: boolean;
+  }
+
+  interface PlanEval {
+    eligible: boolean;
+    slackHours: number;
+    counts: { shown: number; recoverable: number; gone: number } | null;
+    eventualLoss: number;
+  }
+
+  const decision = muralCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      venue: string;
+      start_label: string;
+      start_offset_hours: number;
+      edits_since_snapshot: number;
+      damaged_panel_edits: number;
+      undamaged_panel_edits: number;
+      projection_choices: ProjectionChoice[];
+      default_projection_label: string;
+      default_projection_offset_hours: ProjectionOffset;
+      finish_rule: string;
+      late_rule: string;
+      damaged_or_unfinished_can_project: boolean;
+      single_plan_only: boolean;
+      switching_allowed: boolean;
+      revert_assumed: boolean;
+      objective: string;
+      tie_breaker: null;
+    };
+    rules: Record<string, string>;
+    options: PlanOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[]; offsets_hours?: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function formatFromThu09(offsetHours: number): string {
+    const totalHours = 9 + offsetHours;
+    const dayIdx = Math.floor(totalHours / 24);
+    const hour = totalHours % 24;
+    const days = ["Thu", "Fri", "Sat"] as const;
+    return `${days[dayIdx]!} ${String(hour).padStart(2, "0")}:00`;
+  }
+
+  function evaluatePlanAt(opt: PlanOption, projectionHours: number, mode: EvalMode = {}): PlanEval {
+    const slackHours = projectionHours - opt.finish_offset_hours;
+    const eligible = mode.ignoreLateness
+      ? true
+      : mode.exclusiveFinish
+        ? opt.finish_offset_hours < projectionHours
+        : opt.finish_offset_hours <= projectionHours;
+    const eventualLoss =
+      mode.missingExpiry && opt.revert_window_end_exclusive_hours !== null ? 0 : opt.eventual_loss_edits;
+    if (!eligible) {
+      return { eligible: false, slackHours, counts: null, eventualLoss };
+    }
+    const revertOpen =
+      opt.revert_window_start_hours !== null && opt.revert_window_end_exclusive_hours !== null
+        ? mode.missingExpiry
+          ? projectionHours >= opt.revert_window_start_hours
+          : projectionHours >= opt.revert_window_start_hours &&
+            projectionHours < opt.revert_window_end_exclusive_hours
+        : false;
+    const absent = decision.facts.edits_since_snapshot - opt.shown_if_on_time;
+    const recoverable = revertOpen ? absent : 0;
+    const gone = absent - recoverable;
+    const shown = mode.confuseRecoverableWithShown ? opt.shown_if_on_time + recoverable : opt.shown_if_on_time;
+    return { eligible: true, slackHours, counts: { shown, recoverable, gone }, eventualLoss };
+  }
+
+  function evaluateDeadline(projectionHours: number, mode: EvalMode = {}) {
+    const byPlan = {} as Record<PlanLabel, PlanEval>;
+    for (const opt of decision.options) {
+      byPlan[opt.label] = evaluatePlanAt(opt, projectionHours, mode);
+    }
+    const eligibleLabels = ALL_LABELS.filter((label) => byPlan[label].eligible);
+    let bestShown = -1;
+    for (const label of eligibleLabels) {
+      const shown = byPlan[label].counts!.shown;
+      if (shown > bestShown) bestShown = shown;
+    }
+    const winners = eligibleLabels.filter((label) => byPlan[label].counts!.shown === bestShown);
+    const rankedShown = eligibleLabels.map((label) => byPlan[label].counts!.shown).sort((a, b) => b - a);
+    const lead = rankedShown.length >= 2 ? rankedShown[0]! - rankedShown[1]! : null;
+    return { projectionHours, byPlan, eligibleLabels, winners, lead };
+  }
+
+  test("validates authored mural-restore facts, unnumbered labels, timelines, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(muralCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      start_label: "Thu 09:00",
+      start_offset_hours: 0,
+      edits_since_snapshot: 14,
+      damaged_panel_edits: 6,
+      undamaged_panel_edits: 8,
+      default_projection_label: "Fri 05:00",
+      default_projection_offset_hours: 20,
+      finish_rule: "inclusive_finish_at_or_before_projection",
+      late_rule: "ineligible_no_projected_counts",
+      damaged_or_unfinished_can_project: false,
+      single_plan_only: true,
+      switching_allowed: false,
+      revert_assumed: false,
+      objective: "maximize_edits_shown_in_finished_projection",
+      tie_breaker: null,
+    });
+    expect(decision.facts.damaged_panel_edits + decision.facts.undamaged_panel_edits).toBe(
+      decision.facts.edits_since_snapshot,
+    );
+    expect(decision.facts.projection_choices).toEqual([
+      { id: "thu-19", label: "Thu 19:00", offset_hours: 10 },
+      { id: "fri-05", label: "Fri 05:00", offset_hours: 20 },
+      { id: "fri-18", label: "Fri 18:00", offset_hours: 33 },
+    ]);
+    for (const choice of decision.facts.projection_choices) {
+      expect(formatFromThu09(choice.offset_hours)).toBe(choice.label);
+    }
+
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+      expect(opt.finish_offset_hours).toBe(decision.facts.start_offset_hours + opt.duration_hours);
+      expect(formatFromThu09(opt.finish_offset_hours)).toBe(opt.finish_label);
+      if (opt.revert_window_end_exclusive_hours !== null) {
+        expect(opt.revert_window_end_label).toBe(formatFromThu09(opt.revert_window_end_exclusive_hours));
+      }
+      if (opt.permanent_loss_offset_hours !== null) {
+        expect(opt.permanent_loss_label).toBe(formatFromThu09(opt.permanent_loss_offset_hours));
+      }
+    }
+    expect(
+      decision.options.map((o) => [
+        o.label,
+        o.duration_hours,
+        o.finish_label,
+        o.shown_if_on_time,
+        o.revert_window_start_hours,
+        o.revert_window_end_exclusive_hours,
+        o.revert_cancels_restore,
+        o.permanent_loss_label,
+        o.eventual_loss_edits,
+      ]),
+    ).toEqual([
+      ["Snapshot restore", 6, "Thu 15:00", 0, 6, 12, true, "Thu 21:00", 14],
+      ["Panel reset", 20, "Fri 05:00", 8, null, null, false, "Fri 05:00", 6],
+      ["Manual repair on copy", 30, "Fri 15:00", 14, null, null, false, null, 0],
+    ]);
+
+    const projInput = decision.changeable_inputs.find((c) => c.id === "projection_deadline");
+    expect(projInput?.base).toBe("Fri 05:00");
+    expect(projInput?.choices).toEqual(["Thu 19:00", "Fri 05:00", "Fri 18:00"]);
+    expect(projInput?.offsets_hours).toEqual([...PROJECTION_OFFSETS]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        muralCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(muralCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Panel reset");
+      expect(optionsBlock.recommended).toBe(muralCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently derives eligibility, slack/lateness, separate counts, boundaries, leads, and winner flips across Thu 19:00, Fri 05:00, and Fri 18:00", () => {
+    const expected: Record<
+      ProjectionOffset,
+      {
+        winner: PlanLabel;
+        lead: number | null;
+        plans: Record<PlanLabel, PlanEval>;
+      }
+    > = {
+      10: {
+        winner: "Snapshot restore",
+        lead: null,
+        plans: {
+          "Snapshot restore": { eligible: true, slackHours: 4, counts: { shown: 0, recoverable: 14, gone: 0 }, eventualLoss: 14 },
+          "Panel reset": { eligible: false, slackHours: -10, counts: null, eventualLoss: 6 },
+          "Manual repair on copy": { eligible: false, slackHours: -20, counts: null, eventualLoss: 0 },
+        },
+      },
+      20: {
+        winner: "Panel reset",
+        lead: 8,
+        plans: {
+          "Snapshot restore": { eligible: true, slackHours: 14, counts: { shown: 0, recoverable: 0, gone: 14 }, eventualLoss: 14 },
+          "Panel reset": { eligible: true, slackHours: 0, counts: { shown: 8, recoverable: 0, gone: 6 }, eventualLoss: 6 },
+          "Manual repair on copy": { eligible: false, slackHours: -10, counts: null, eventualLoss: 0 },
+        },
+      },
+      33: {
+        winner: "Manual repair on copy",
+        lead: 6,
+        plans: {
+          "Snapshot restore": { eligible: true, slackHours: 27, counts: { shown: 0, recoverable: 0, gone: 14 }, eventualLoss: 14 },
+          "Panel reset": { eligible: true, slackHours: 13, counts: { shown: 8, recoverable: 0, gone: 6 }, eventualLoss: 6 },
+          "Manual repair on copy": { eligible: true, slackHours: 3, counts: { shown: 14, recoverable: 0, gone: 0 }, eventualLoss: 0 },
+        },
+      },
+    };
+
+    const soleWins = new Map<PlanLabel, number>(ALL_LABELS.map((label) => [label, 0]));
+    for (const choice of decision.facts.projection_choices) {
+      const res = evaluateDeadline(choice.offset_hours);
+      const exp = expected[choice.offset_hours];
+      expect(res.winners).toEqual([exp.winner]);
+      expect(res.lead).toBe(exp.lead);
+      expect(res.byPlan).toEqual(exp.plans);
+      for (const label of ALL_LABELS) {
+        const plan = res.byPlan[label];
+        if (plan.eligible) {
+          expect(plan.counts).not.toBeNull();
+          expect(plan.counts!.shown + plan.counts!.recoverable + plan.counts!.gone).toBe(
+            decision.facts.edits_since_snapshot,
+          );
+        } else {
+          expect(plan.counts).toBeNull();
+        }
+      }
+      soleWins.set(exp.winner, (soleWins.get(exp.winner) ?? 0) + 1);
+    }
+
+    const panelReset = decision.options.find((o) => o.label === "Panel reset")!;
+    expect(panelReset.finish_offset_hours * 60).toBe(decision.facts.default_projection_offset_hours * 60);
+    expect(panelReset.finish_offset_hours * 60 + 1).toBeGreaterThan(
+      decision.facts.default_projection_offset_hours * 60,
+    );
+
+    const snapshot = decision.options.find((o) => o.label === "Snapshot restore")!;
+    expect(evaluatePlanAt(snapshot, 12 - 1 / 60).counts).toEqual({ shown: 0, recoverable: 14, gone: 0 });
+    expect(evaluatePlanAt(snapshot, 12).counts).toEqual({ shown: 0, recoverable: 0, gone: 14 });
+
+    expect(evaluateDeadline(decision.facts.default_projection_offset_hours).winners).toEqual([
+      muralCase.grading.truth.recommended as PlanLabel,
+    ]);
+    for (const label of ALL_LABELS) expect(soleWins.get(label)).toBe(1);
+  });
+
+  test("derives confusing recoverable with shown, exclusive finish, missing expiry, and ignoring lateness decoys and verifies fixture alignment", () => {
+    const recThu = evaluateDeadline(10, { confuseRecoverableWithShown: true });
+    expect(recThu.winners).toEqual(["Snapshot restore"]);
+    expect(recThu.byPlan["Snapshot restore"].counts?.shown).toBe(14);
+    expect(evaluateDeadline(10).byPlan["Snapshot restore"].counts?.shown).toBe(0);
+
+    const exclThu = evaluateDeadline(10, { exclusiveFinish: true });
+    const exclFri05 = evaluateDeadline(20, { exclusiveFinish: true });
+    const exclFri18 = evaluateDeadline(33, { exclusiveFinish: true });
+    expect(exclThu.winners).toEqual(["Snapshot restore"]);
+    expect(exclFri05.byPlan["Panel reset"].eligible).toBe(false);
+    expect(exclFri05.winners).toEqual(["Snapshot restore"]);
+    expect(exclFri18.winners).toEqual(["Manual repair on copy"]);
+
+    const noExpThu = evaluateDeadline(10, { missingExpiry: true });
+    const noExpAt21 = evaluateDeadline(12, { missingExpiry: true });
+    const noExpFri05 = evaluateDeadline(20, { missingExpiry: true });
+    const noExpFri18 = evaluateDeadline(33, { missingExpiry: true });
+    expect(noExpThu.byPlan["Snapshot restore"].eventualLoss).toBe(0);
+    expect(noExpAt21.byPlan["Snapshot restore"].counts).toEqual({ shown: 0, recoverable: 14, gone: 0 });
+    expect(noExpFri05.winners).toEqual(["Panel reset"]);
+    expect(noExpFri05.byPlan["Snapshot restore"].counts).toEqual({ shown: 0, recoverable: 14, gone: 0 });
+    expect(noExpFri05.byPlan["Snapshot restore"].eventualLoss).toBe(0);
+    expect(noExpFri18.winners).toEqual(["Manual repair on copy"]);
+    expect(noExpFri18.byPlan["Snapshot restore"].counts).toEqual({ shown: 0, recoverable: 14, gone: 0 });
+    expect(evaluateDeadline(20, { confuseRecoverableWithShown: true, missingExpiry: true }).winners).toEqual([
+      "Snapshot restore",
+    ]);
+    expect(evaluateDeadline(33, { confuseRecoverableWithShown: true, missingExpiry: true }).winners).toEqual([
+      "Snapshot restore",
+      "Manual repair on copy",
+    ]);
+
+    const noLateThu = evaluateDeadline(10, { ignoreLateness: true });
+    const noLateFri05 = evaluateDeadline(20, { ignoreLateness: true });
+    const noLateFri18 = evaluateDeadline(33, { ignoreLateness: true });
+    expect(noLateThu.byPlan["Panel reset"].counts?.shown).toBe(8);
+    expect(noLateThu.byPlan["Manual repair on copy"].counts?.shown).toBe(14);
+    expect(noLateThu.winners).toEqual(["Manual repair on copy"]);
+    expect(noLateFri05.byPlan["Manual repair on copy"].counts?.shown).toBe(14);
+    expect(noLateFri05.winners).toEqual(["Manual repair on copy"]);
+    expect(noLateFri18.winners).toEqual(["Manual repair on copy"]);
+
+    const allTruthText = [
+      muralCase.grading.truth.question,
+      muralCase.grading.truth.recommended,
+      muralCase.grading.truth.reason,
+      muralCase.grading.truth.turns_on,
+      muralCase.grading.truth.would_flip,
+      ...muralCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = muralCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = muralCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "Thu 09:00",
+      "Thu 15:00",
+      "Thu 19:00",
+      "Thu 21:00",
+      "Fri 05:00",
+      "Fri 15:00",
+      "Fri 18:00",
+      "0h spare",
+      "1 minute slip misses",
+      "3h spare",
+      "4h spare",
+      "10h late",
+      "20h late",
+      "no projected counts",
+      "recoverable",
+      "eventual loss",
+      "confusing recoverable with shown",
+      "exclusive finish",
+      "missing expiry",
+      "ignoring lateness",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "timeline",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+      "only undoes the",
     ]) {
       expect(allTasksText).toContain(token);
       expect(allMustText).toContain(token);

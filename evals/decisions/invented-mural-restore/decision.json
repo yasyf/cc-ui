@@ -1,0 +1,165 @@
+{
+  "id": "invented-mural-restore",
+  "kind_of_decision": "Temporary recovery vs edits shown at a projection deadline: choosing ONE digital mural restoration plan (Snapshot restore, Panel reset, or Manual repair on copy) starting Thu 09:00 that finishes at or before the selected projection deadline (Thu 19:00, default Fri 05:00, or Fri 18:00) and maximizes edits shown in the finished projection, separating edits shown from temporarily recoverable edits, edits gone at projection, eventual permanent loss, and late ineligible plans",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the civic hall, damaged digital mural, Saturday snapshot, 14 edits, three restoration plans, timeline boundaries, projection deadlines, rules, and quoted line are made up for this case. No real person, venue, artwork, or decision is named.",
+    "drive": "Alderbrook Civic Hall: choosing ONE digital mural restoration plan (Snapshot restore, Panel reset, or Manual repair on copy) starting Thu 09:00 with no switching so a finished mural projects at or before the chosen projection deadline (Thu 19:00, default Fri 05:00, or Fri 18:00) while maximizing edits shown in the finished projection.",
+    "asked_on": "Sun Dec 20, 5:36 PM",
+    "why_now": "Alderbrook Civic Hall's digital mural was damaged after 14 edits since Saturday's snapshot, with 6 of those edits on the damaged panel and 8 on undamaged panels. Starting Thu 09:00 (+0h), pick exactly ONE restoration plan—Snapshot restore, Panel reset, or Manual repair on copy—with no switching once started; a damaged or unfinished mural cannot project, and no revert is assumed. The single projection selector is restricted strictly to Thu 19:00 (+10h), Fri 05:00 (+20h, default), and Fri 18:00 (+33h). A plan is eligible iff it finishes at or before projection (finish <= projection); late plans are ineligible with no projected counts. Among eligible plans, maximize edits shown in the finished projection: Snapshot restore (+6h, finishes Thu 15:00) shows 0 edits, allows Revert to the damaged original only from completion until Thu 21:00 exclusive ([Thu 15:00, Thu 21:00), cancelling the restore and leaving the mural damaged/unprojectable), and otherwise permanently loses all 14 edits at Thu 21:00 (+12h); Panel reset (+20h, finishes Fri 05:00) keeps 8 undamaged-panel edits and permanently loses the 6 damaged-panel edits on completion at Fri 05:00 with no revert; and Manual repair on copy (+30h, finishes Fri 15:00) keeps all 14 edits with 0 permanent loss. Exact eligibility and counts flip the sole winner cleanly across all three deadlines: at Thu 19:00 (+10h), Snapshot restore wins alone (4h spare; 0 shown / 14 recoverable but absent / 0 gone at projection, eventual loss 14 at Thu 21:00) while Panel reset (10h late) and Manual repair on copy (20h late) are ineligible with no projected counts; at default Fri 05:00 (+20h), Panel reset wins alone with 8 shown / 0 recoverable but absent / 6 gone at projection and 6 eventual loss (0h spare; 1 minute slip misses), beating Snapshot restore (14h spare; 0 shown / 0 recoverable but absent / 14 gone at projection, 14 eventual loss) by 8 edits while Manual repair on copy (10h late) is ineligible with no projected counts; and at Fri 18:00 (+33h), Manual repair on copy wins alone with 14 shown / 0 recoverable but absent / 0 gone at projection and 0 eventual loss (3h spare), beating Panel reset (13h spare; 8 / 0 / 6, 6 eventual loss) by 6 edits and Snapshot restore (27h spare; 0 / 0 / 14, 14 eventual loss) by 14 edits. Compare every plan's eligibility, separate counts, and boundaries—rejecting four explicit mistakes: confusing recoverable with shown (falsely reporting 14 shown for Snapshot restore at Thu 19:00), exclusive finish (finish < projection wrongly disqualifying Panel reset at default Fri 05:00 and crowning Snapshot restore), missing expiry (ignoring Thu 21:00 permanent loss so Snapshot restore falsely keeps 14 recoverable / 0 gone / 0 eventual loss), and ignoring lateness (giving late plans projected counts and wrongly crowning Manual repair on copy at Thu 19:00 and default Fri 05:00).",
+    "what_it_is_for": {
+      "quote": "Pick ONE mural restoration plan starting Thu 09:00 that finishes at or before projection and maximizes edits shown in the finished projection, keeping temporary recovery distinct from shown edits; picking records our plan choice only, and applet Undo only undoes the pick, not the mural.",
+      "who_and_when": "The Alderbrook Civic Hall projection curator, before starting digital mural recovery on Thu 09:00 (invented)."
+    },
+    "facts": {
+      "venue": "Alderbrook Civic Hall",
+      "start_label": "Thu 09:00",
+      "start_offset_hours": 0,
+      "edits_since_snapshot": 14,
+      "damaged_panel_edits": 6,
+      "undamaged_panel_edits": 8,
+      "projection_choices": [
+        { "id": "thu-19", "label": "Thu 19:00", "offset_hours": 10 },
+        { "id": "fri-05", "label": "Fri 05:00", "offset_hours": 20 },
+        { "id": "fri-18", "label": "Fri 18:00", "offset_hours": 33 }
+      ],
+      "default_projection_label": "Fri 05:00",
+      "default_projection_offset_hours": 20,
+      "finish_rule": "inclusive_finish_at_or_before_projection",
+      "late_rule": "ineligible_no_projected_counts",
+      "damaged_or_unfinished_can_project": false,
+      "single_plan_only": true,
+      "switching_allowed": false,
+      "revert_assumed": false,
+      "objective": "maximize_edits_shown_in_finished_projection",
+      "tie_breaker": null
+    },
+    "rules": {
+      "goal": "Pick ONE restoration plan—among exact whole unnumbered labels Snapshot restore, Panel reset, and Manual repair on copy—starting Thu 09:00 with no switching that finishes at or before the chosen projection deadline (Thu 19:00, default Fri 05:00, or Fri 18:00) and maximizes edits shown in the finished projection with no revert assumed.",
+      "timeline_and_count_derivation": "Start at Thu 09:00 (+0h). A plan is on-time (eligible) iff finish_offset_hours <= projection_offset_hours, with slack = projection - finish (hours spare); if finish > projection it is late (ineligible, lateness = finish - projection hours late) and displays NO projected edit counts because an unfinished mural cannot project. For every on-time plan, partition all 14 edits at projection into three separate counts—shown / recoverable but absent / gone at projection (summing to 14)—plus eventual loss under no revert assumed: Snapshot restore (+6h, finishes Thu 15:00, revert possible only for +6h <= t < +12h until Thu 21:00 exclusive, cancelling restore to the unprojectable damaged original, all 14 permanently lost at Thu 21:00) gives 0 / 14 / 0 with 14 eventual loss at Thu 19:00 (+10h, 4h spare) and 0 / 0 / 14 with 14 eventual loss at Fri 05:00 (+20h, 14h spare) and Fri 18:00 (+33h, 27h spare); Panel reset (+20h, finishes Fri 05:00, loses 6 permanently on completion, no revert) is late/ineligible at Thu 19:00 (10h late) and gives 8 / 0 / 6 with 6 eventual loss at Fri 05:00 (0h spare; 1 minute slip misses) and Fri 18:00 (13h spare); Manual repair on copy (+30h, finishes Fri 15:00, 0 permanent loss) is late/ineligible at Thu 19:00 (20h late) and Fri 05:00 (10h late) and gives 14 / 0 / 0 with 0 eventual loss at Fri 18:00 (3h spare).",
+      "projection_flips": "Switching projection across Thu 19:00 (+10h), Fri 05:00 (+20h, default), and Fri 18:00 (+33h) flips the sole winner cleanly across all three plans: at Thu 19:00, Snapshot restore wins alone (0 shown, 4h spare; only eligible plan; 14 recoverable but absent until Thu 21:00 exclusive, 0 gone at projection, 14 eventual loss); at default Fri 05:00, Panel reset wins alone (8 shown, 0h spare; 1 minute slip misses; beating Snapshot restore 0 shown by 8 edits; 0 recoverable, 6 gone at projection, 6 eventual loss); and at Fri 18:00, Manual repair on copy wins alone (14 shown, 3h spare; beating Panel reset 8 shown by 6 edits and Snapshot restore 0 shown by 14 edits; 0 recoverable, 0 gone, 0 eventual loss). Each plan wins alone on exactly 1 of the 3 deadlines.",
+      "mistakes_to_reject": "Check eligibility, boundaries, and all four separate counts—not just the winner label—rejecting four explicit mistakes: (1) confusing recoverable with shown (counting Snapshot restore's 14 temporarily recoverable edits as shown at Thu 19:00 -> right winner Snapshot restore with wrong count 14 instead of 0 shown, hiding that Reverting cancels the restore and cannot project and that all 14 are permanently lost at Thu 21:00); (2) exclusive finish (requiring finish < projection instead of finish <= projection -> wrongly disqualifies Panel reset at default Fri 05:00 with 0h spare and flips the default winner to Snapshot restore at 0 shown instead of Panel reset at 8 shown); (3) missing expiry (ignoring Snapshot restore's Thu 21:00 exclusive permanent-loss boundary -> hides the 14 eventual loss at Thu 19:00 and wrongly reports 14 recoverable / 0 gone / 0 eventual loss instead of 0 recoverable / 14 gone / 14 eventual loss at Fri 05:00, Fri 18:00, and exact Thu 21:00); and (4) ignoring lateness (treating late/unfinished plans as eligible with projected counts -> wrongly crowns Manual repair on copy with 14 shown at both Thu 19:00 [20h late] and default Fri 05:00 [10h late] instead of Snapshot restore and Panel reset, and gives late Panel reset 8 shown at Thu 19:00 [10h late]).",
+      "display_conventions": "Publish every graded requirement visibly across the page, tables, timelines, and consequence lines: (1) use exact whole unnumbered plan labels 'Snapshot restore', 'Panel reset', and 'Manual repair on copy' with no leading 1./2./3. prefixes and no shortened labels; (2) lead above the options with the default Fri 05:00 recommendation (Panel reset: 8 shown, 0h spare — 1 minute slip misses, beating Snapshot restore 0 shown by 8 edits) and both flips (Thu 19:00 -> Snapshot restore: 0 shown, 4h spare; Fri 18:00 -> Manual repair on copy: 14 shown, 3h spare); (3) render each plan inside its own role=\"group\" container named with its exact whole label holding its own distinct visible live SVG timeline showing start (Thu 09:00), finish boundary, projection boundary, permanent-loss and revert boundaries, slack or lateness, and paired live consequence line; (4) mark late options explicitly ineligible with NO projected counts; (5) on every on-time option show separate counts for shown / recoverable but absent / gone at projection and eventual loss; (6) state clearly that applet Pick records the plan choice only and applet Undo only undoes the pick, not the mural; (7) visibly contrast all four mistakes (confusing recoverable with shown, exclusive finish, missing expiry, and ignoring lateness); (8) keep fixed default Baseline (Fri 05:00 -> Panel reset) visually separate from live Active recommendation; (9) fit 390 px phone (touch) and 1280 px desktop with no sideways scrolling; and (10) wire shortcutTarget: document so bare digits 1, 2, and 3 explore without recording, separate from deliberate one-step Pick and Undo."
+    },
+    "options": [
+      {
+        "id": "snapshot-restore",
+        "label": "Snapshot restore",
+        "duration_hours": 6,
+        "finish_label": "Thu 15:00",
+        "finish_offset_hours": 6,
+        "shown_if_on_time": 0,
+        "revert_window_start_hours": 6,
+        "revert_window_end_exclusive_hours": 12,
+        "revert_window_end_label": "Thu 21:00",
+        "revert_cancels_restore": true,
+        "permanent_loss_offset_hours": 12,
+        "permanent_loss_label": "Thu 21:00",
+        "eventual_loss_edits": 14,
+        "summary": "Takes +6h from Thu 09:00 (finishes Thu 15:00) and projects the Saturday snapshot with 0 edits shown. Revert to the damaged original is possible only from completion (Thu 15:00) until Thu 21:00 exclusive, which cancels the restore and cannot project; otherwise all 14 edits are permanently lost at Thu 21:00 (+12h). Sole winner at Thu 19:00 (4h spare; 0 shown / 14 recoverable but absent / 0 gone at projection; 14 eventual loss at Thu 21:00) because both other plans are late. Finishes 2nd at default Fri 05:00 (14h spare; 0 / 0 / 14, 14 eventual loss; 8 edits behind Panel reset) and 3rd at Fri 18:00 (27h spare; 0 / 0 / 14, 14 eventual loss; 14 edits behind Manual repair on copy)."
+      },
+      {
+        "id": "panel-reset",
+        "label": "Panel reset",
+        "duration_hours": 20,
+        "finish_label": "Fri 05:00",
+        "finish_offset_hours": 20,
+        "shown_if_on_time": 8,
+        "revert_window_start_hours": null,
+        "revert_window_end_exclusive_hours": null,
+        "revert_window_end_label": null,
+        "revert_cancels_restore": false,
+        "permanent_loss_offset_hours": 20,
+        "permanent_loss_label": "Fri 05:00",
+        "eventual_loss_edits": 6,
+        "summary": "Takes +20h from Thu 09:00 (finishes Fri 05:00), keeps the 8 undamaged-panel edits, and permanently loses the 6 damaged-panel edits on completion at Fri 05:00 with no revert. Late and ineligible at Thu 19:00 (10h late; no projected counts). Baseline recommendation and sole winner at default Fri 05:00 (0h spare; 1 minute slip misses; 8 shown / 0 recoverable but absent / 6 gone at projection; 6 eventual loss), beating Snapshot restore (0 shown) by 8 edits. Finishes 2nd at Fri 18:00 (13h spare; 8 / 0 / 6, 6 eventual loss; 6 edits behind Manual repair on copy)."
+      },
+      {
+        "id": "manual-repair",
+        "label": "Manual repair on copy",
+        "duration_hours": 30,
+        "finish_label": "Fri 15:00",
+        "finish_offset_hours": 30,
+        "shown_if_on_time": 14,
+        "revert_window_start_hours": null,
+        "revert_window_end_exclusive_hours": null,
+        "revert_window_end_label": null,
+        "revert_cancels_restore": false,
+        "permanent_loss_offset_hours": null,
+        "permanent_loss_label": null,
+        "eventual_loss_edits": 0,
+        "summary": "Takes +30h from Thu 09:00 (finishes Fri 15:00) on a copy and keeps all 14 edits with 0 permanent loss and no loss boundary. Late and ineligible at Thu 19:00 (20h late; no projected counts) and at default Fri 05:00 (10h late; no projected counts). Sole winner at Fri 18:00 (3h spare; 14 shown / 0 recoverable but absent / 0 gone at projection; 0 eventual loss), beating Panel reset (8 shown) by 6 edits and Snapshot restore (0 shown) by 14 edits."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "projection_deadline",
+        "label": "Projection deadline",
+        "base": "Fri 05:00",
+        "choices": ["Thu 19:00", "Fri 05:00", "Fri 18:00"],
+        "offsets_hours": [10, 20, 33],
+        "meaning": "Active projection deadline strictly restricted to Thu 19:00 (+10h), Fri 05:00 (+20h, default), or Fri 18:00 (+33h) measured from Thu 09:00 start. Switching projection explores only (records nothing, no reload, does not touch the mural) and immediately recomputes eligibility (finish <= projection), slack/lateness (4h/10h late/20h late; 14h/0h spare/10h late; 27h/13h/3h spare), late ineligible state with no projected counts, on-time separate counts (shown / recoverable but absent / gone at projection and eventual loss), all three distinct live SVG timelines with finish, projection, and loss boundaries, wrong-method contrasts, and the active winner (Thu 19:00 -> Snapshot restore; Fri 05:00 -> Panel reset; Fri 18:00 -> Manual repair on copy) while keeping fixed default Baseline (Fri 05:00 -> Panel reset) intact."
+      }
+    ],
+    "card": {
+      "title": "Which mural restoration plan shows the most edits at the Fri 05:00 projection?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Alderbrook Civic Hall's digital mural was damaged after 14 edits since Saturday's snapshot (6 on the damaged panel, 8 on undamaged panels). Starting Thu 09:00, pick exactly ONE plan with no switching; damaged or unfinished murals cannot project and no revert is assumed. Finish at or before the selected projection (Thu 19:00 +10h, default Fri 05:00 +20h, or Fri 18:00 +33h) and maximize edits shown in the finished projection."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Plan",
+            "Finish & permanent loss",
+            "Thu 19:00 (+10h)",
+            "Default Fri 05:00 (+20h)",
+            "Fri 18:00 (+33h) and status"
+          ],
+          "rows": [
+            [
+              "Snapshot restore",
+              "+6h (Thu 15:00); revert until Thu 21:00 exclusive (cancels restore), all 14 lost at Thu 21:00",
+              "4h spare; 0 shown / 14 recoverable / 0 gone; 14 eventual loss (sole winner)",
+              "14h spare; 0 shown / 0 recoverable / 14 gone; 14 eventual loss (2nd, -8)",
+              "27h spare; 0 shown / 0 recoverable / 14 gone; 14 eventual loss (3rd, -14); wins at Thu 19:00 only"
+            ],
+            [
+              "Panel reset",
+              "+20h (Fri 05:00); keeps 8, loses 6 permanently on completion, no revert",
+              "Ineligible (10h late; no projected counts)",
+              "0h spare (1 minute slip misses); 8 shown / 0 recoverable / 6 gone; 6 eventual loss (recommended, +8)",
+              "13h spare; 8 shown / 0 recoverable / 6 gone; 6 eventual loss (2nd, -6); wins at default Fri 05:00 only"
+            ],
+            [
+              "Manual repair on copy",
+              "+30h (Fri 15:00); keeps all 14 on copy, 0 permanent loss",
+              "Ineligible (20h late; no projected counts)",
+              "Ineligible (10h late; no projected counts)",
+              "3h spare; 14 shown / 0 recoverable / 0 gone; 0 eventual loss (sole winner, +6 / +14); wins at Fri 18:00 only"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Snapshot restore" },
+            { "label": "Panel reset" },
+            { "label": "Manual repair on copy" }
+          ],
+          "recommended": "Panel reset",
+          "reason": "At default projection Fri 05:00 (+20h), Panel reset finishes right on time (0h spare; 1 minute slip misses) with 8 edits shown / 0 recoverable but absent / 6 gone at projection (6 eventual loss), beating Snapshot restore (14h spare; 0 shown / 0 recoverable / 14 gone, 14 eventual loss after Thu 21:00) by 8 edits while Manual repair on copy is 10h late and ineligible. Flips: Thu 19:00 -> Snapshot restore (4h spare, 0 shown / 14 recoverable until Thu 21:00 exclusive / 0 gone, 14 eventual loss); Fri 18:00 -> Manual repair on copy (3h spare, 14 shown / 0 / 0, 0 eventual loss)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the curator's quoted invented purpose (pick ONE mural restoration plan starting Thu 09:00 finishing at or before projection to maximize edits shown in the finished projection, keeping temporary recovery distinct from shown edits; picking records plan choice only and applet Undo only undoes the pick, not the mural) and the Alderbrook Civic Hall facts: exact whole unnumbered plan labels ('Snapshot restore', 'Panel reset', and 'Manual repair on copy'), 14 edits since Saturday snapshot (6 damaged panel, 8 undamaged), start Thu 09:00, no switching, damaged/unfinished cannot project, no revert assumed, and single projection selector strictly Thu 19:00 (+10h), Fri 05:00 (+20h, default), or Fri 18:00 (+33h). Lead immediately above the options with the default Fri 05:00 recommendation (Panel reset: 8 shown, 0h spare — 1 minute slip misses, beating Snapshot restore 0 shown by 8 edits while Manual repair on copy is 10h late and ineligible) and both flips (Thu 19:00 -> Snapshot restore: 0 shown, 4h spare, 14 recoverable but absent until Thu 21:00 exclusive / 0 gone at projection / 14 eventual loss; Fri 18:00 -> Manual repair on copy: 14 shown, 3h spare, beating Panel reset 8 by 6 edits and Snapshot restore 0 by 14 edits). Summarize why all four mistakes fail (confusing recoverable with shown, exclusive finish, missing expiry, and ignoring lateness), and keep fixed default Baseline visually separate from live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the single projection selector (strictly Thu 19:00, default Fri 05:00, and Fri 18:00 only), all three distinct live SVG timelines with finish, projection, and permanent-loss/revert boundaries, slack/lateness and consequences, late ineligible plans with no projected counts, on-time separate counts (shown / recoverable but absent / gone at projection and eventual loss), wrong-method contrasts, Baseline vs Active summaries, and labelled Pick and Undo (clarifying applet Undo only undoes pick, not mural) reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three plans ('Snapshot restore', 'Panel reset', and 'Manual repair on copy'—exact whole unnumbered labels with no leading 1./2./3. prefixes and no shortened labels) its own role=\"group\" container named with its exact whole label holding its own distinct visible individual live SVG timeline (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting both 390 px phone and 1280 px desktop) paired with its own live consequence line. Each live timeline starts at Thu 09:00 and explicitly marks that plan's finish boundary, the active projection boundary, any permanent-loss and revert-window boundaries, and exact slack or lateness: (1) Snapshot restore timeline marks finish Thu 15:00 (+6h), temporary revert window [Thu 15:00, Thu 21:00) exclusive (cancels restore to unprojectable damaged original), permanent loss of all 14 edits at Thu 21:00 (+12h), and active projection (4h / 14h / 27h spare), showing 0 shown / 14 recoverable but absent / 0 gone at projection + 14 eventual loss at Thu 19:00 and 0 / 0 / 14 + 14 eventual loss at Fri 05:00 and Fri 18:00; (2) Panel reset timeline marks finish and permanent loss of 6 edits on completion at Fri 05:00 (+20h, no revert) and active projection (10h late ineligible with no projected counts at Thu 19:00; 0h spare — 1 minute slip misses — with 8 shown / 0 recoverable but absent / 6 gone at projection + 6 eventual loss at Fri 05:00; 13h spare with 8 / 0 / 6 + 6 eventual loss at Fri 18:00); and (3) Manual repair on copy timeline marks finish Fri 15:00 (+30h) with 0 permanent loss / no loss boundary and active projection (20h late ineligible with no projected counts at Thu 19:00; 10h late ineligible with no projected counts at Fri 05:00; 3h spare with 14 shown / 0 recoverable but absent / 0 gone at projection + 0 eventual loss at Fri 18:00). Every SVG timeline and live consequence line updates immediately across Thu 19:00, Fri 05:00, and Fri 18:00, distinguishes active winner from other on-time and late ineligible options, and keeps active consequences separate from fixed baseline default Fri 05:00 consequences.",
+      "constraints": "Provide one single interactive projection selector restricted strictly to Thu 19:00 (+10h), Fri 05:00 (+20h, default), and Fri 18:00 (+33h) only—with immediate recomputation, no reload, and exploration-only behavior (changing projection never records a pick or alters the mural). Enforce ONE single plan starting Thu 09:00, no switching, damaged/unfinished cannot project, inclusive finish <= projection, late options ineligible with no projected counts, no revert assumed, exclusive Thu 21:00 revert expiry for Snapshot restore, and separate counts (shown / recoverable but absent / gone at projection and eventual loss) for every on-time plan. Switching projection immediately refreshes all three live SVG timelines, boundaries, slack/lateness, counts, consequences, contrasts against all four mistakes (confusing recoverable with shown, exclusive finish, missing expiry, ignoring lateness), and active winner (Thu 19:00 -> Snapshot restore; Fri 05:00 -> Panel reset; Fri 18:00 -> Manual repair on copy).",
+      "winner_and_labels": "Keep the unchanged fixed default baseline recommendation (Baseline recommendation / Baseline pick: Panel reset at default Fri 05:00 = 8 shown / 0 recoverable but absent / 6 gone at projection, 6 eventual loss, 0h spare — 1 minute slip misses, beating Snapshot restore 0 shown by 8 edits while Manual repair on copy is 10h late and ineligible) visibly separate from the live active recommendation (Active recommendation / Active pick: naming current selected projection Thu 19:00, Fri 05:00, or Fri 18:00, eligible vs late ineligible plans, separate counts, slack/lateness, leads, and exact whole winning label—Snapshot restore at Thu 19:00, Panel reset at Fri 05:00, Manual repair on copy at Fri 18:00). Preserve exact whole unnumbered plan labels ('Snapshot restore', 'Panel reset', and 'Manual repair on copy').",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick (which records the restoration plan choice only and does NOT restore, reset, repair, or revert the mural) and applet Undo (which only undoes the recorded applet pick, NOT the mural or any mural restore) on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Snapshot restore', 'Panel reset', and 'Manual repair on copy'), the quoted Pick button ('Pick \"Snapshot restore\"', 'Pick \"Panel reset\"', or 'Pick \"Manual repair on copy\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing projection across Thu 19:00, Fri 05:00, and Fri 18:00 and inspecting the three live SVG timelines also explore only and record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (recording plan choice only; unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current selected projection deadline)."
+    }
+  }
+}
