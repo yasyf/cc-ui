@@ -1,0 +1,132 @@
+{
+  "id": "invented-rail-time",
+  "kind_of_decision": "Equal-distance speed averaging for rail round trips: choosing ONE rail service (Local, Regional, or Express) with the shortest total round-trip time in minutes across one-way distance d (10 km, default 30 km, or 60 km—same distance each way) by adding one fixed wait before outbound only plus exact leg minutes 60 * d / speed for outbound and return, rather than averaging speeds arithmetically, skipping the wait, or charging the wait twice",
+  "source": "invented",
+  "decision": {
+    "public_safe": "Invented end to end: the rail corridor, three rail services, outbound and return speeds, fixed pre-outbound waits, one-way distance choices, rules, and quoted line are made up for this case. No real person, railway, agency, or decision is named.",
+    "drive": "Meadowbrook Rail: choosing ONE rail service (Local, Regional, or Express) with the shortest total round-trip time in minutes for a same-distance round trip of one-way distance d (10 km, default 30 km, or 60 km), adding one fixed wait before outbound only plus exact leg minutes 60 * d / speed outbound and return with no other time.",
+    "asked_on": "Sun Dec 20, 5:04 PM",
+    "why_now": "Meadowbrook Rail runs three exact whole unnumbered services—Local, Regional, and Express—over the same one-way distance d outbound and d return (round trip 2 * d) with no other time beyond one fixed wait before outbound only and exact running minutes 60 * d / speed per leg: Local runs 40 km/h outbound and 120 km/h return with +0 min wait (harmonic mean running speed 60 km/h); Regional runs 60 km/h outbound and 120 km/h return with +10 min wait (harmonic mean 80 km/h); and Express runs 90 km/h outbound and 180 km/h return with +28 min wait (harmonic mean 120 km/h). The one-way distance selector is restricted strictly to d = 10 km, 30 km (default), and 60 km. Exact totals wait + 60 * d / outbound + 60 * d / return flip the sole winner cleanly across all three services with runner-up leads 5 / 3 / 12 min: at d = 10 km, Local takes 0 + 15 + 5 = 20 min, Regional takes 10 + 10 + 5 = 25 min, and Express takes 28 + 20/3 (6.666…) + 10/3 (3.333…) = 38 min (Local wins at 20 min, beating Regional by 5 min and Express by 18 min); at default d = 30 km, Local takes 0 + 45 + 15 = 60 min, Regional takes 10 + 30 + 15 = 55 min, and Express takes 28 + 20 + 10 = 58 min (Regional wins at 55 min, beating Express by 3 min and Local by 5 min); and at d = 60 km, Local takes 0 + 90 + 30 = 120 min, Regional takes 10 + 60 + 30 = 100 min, and Express takes 28 + 40 + 20 = 88 min (Express wins at 88 min, beating Regional by 12 min and Local by 32 min). Compare every service's exact total minutes—not just the winner label—rejecting three explicit wrong methods: (1) wrong arithmetic mean speed ((outbound + return) / 2 = 80 / 90 / 135 km/h applied to 2 * d -> 15 / 23.333… / 36.888… min at 10 km [right winner Local, wrong figures on all three, inflated 8.333… min lead]; 45 / 50 / 54.666… min at default 30 km [wrong winner Local instead of Regional 55 min]; and 90 / 90 / 81.333… min at 60 km [right winner Express, wrong figures on all three, false Local/Regional tie at 90 min, shrunk 8.666… min lead]); (2) skipping the fixed wait before outbound (20/15/10 min at 10 km, 60/45/30 min at default 30 km, and 120/90/60 min at 60 km: crowns Express on all three settings, wrong winner at 10 and 30 km, and right winner with wrong figures and inflated 30 min lead at 60 km); and (3) charging the fixed wait twice (20/35/66 min at 10 km, 60/65/86 min at default 30 km, and 120/110/116 min at 60 km: right winner Local with wrong figures and inflated 15 min lead at 10 km, wrong winner Local at default 30 km, and wrong winner Regional at 60 km).",
+    "what_it_is_for": {
+      "quote": "Pick ONE rail service for Meadowbrook Rail with the shortest total round-trip time at the chosen one-way distance (same distance each way, one fixed wait before outbound only, no other time), and picking here records our rail service choice only rather than buying tickets, reserving seats, or changing the timetable.",
+      "who_and_when": "A Meadowbrook Rail commuter choosing a service before setting a recurring round-trip commute (invented)."
+    },
+    "facts": {
+      "corridor": "Meadowbrook Rail",
+      "distance_unit": "km",
+      "speed_unit": "km/h",
+      "time_unit": "minutes",
+      "one_way_distance_choices_km": [10, 30, 60],
+      "default_one_way_distance_km": 30,
+      "same_distance_each_way": true,
+      "leg_time_rule": "exact_60_times_d_over_speed_minutes",
+      "wait_rule": "one_fixed_wait_before_outbound_only",
+      "other_time_minutes": 0,
+      "single_service_only": true,
+      "objective": "minimize_total_round_trip_minutes",
+      "tie_breaker": null
+    },
+    "rules": {
+      "goal": "Pick ONE rail service—among exact whole unnumbered labels Local, Regional, and Express—that achieves the shortest total round-trip time in minutes for a same-distance round trip of one-way distance d (10 km, default 30 km, or 60 km), adding one fixed wait before outbound only plus exact leg minutes 60 * d / speed for outbound and return with no other time.",
+      "equal_distance_derivation": "For one-way distance d km each way (round-trip distance 2 * d), compute each leg independently as exact minutes 60 * d / speed—equivalently harmonic mean running speed 2 * outbound * return / (outbound + return) (Local 60 km/h, Regional 80 km/h, Express 120 km/h)—and add the single fixed wait before outbound only, with no wait before return and no other time. Local (40/120 km/h, +0 min): d=10 -> 0 + 15 + 5 = 20 min; d=30 -> 0 + 45 + 15 = 60 min; d=60 -> 0 + 90 + 30 = 120 min. Regional (60/120 km/h, +10 min): d=10 -> 10 + 10 + 5 = 25 min; d=30 -> 10 + 30 + 15 = 55 min; d=60 -> 10 + 60 + 30 = 100 min. Express (90/180 km/h, +28 min): d=10 -> 28 + 20/3 (6.666…) + 10/3 (3.333…) = 38 min; d=30 -> 28 + 20 + 10 = 58 min; d=60 -> 28 + 40 + 20 = 88 min.",
+      "distance_flips": "Switching one-way distance across 10, 30 (default), and 60 km flips the sole winner cleanly across all three services with runner-up leads 5 / 3 / 12 min (Local/Regional tie at 20 km = 40 min; Regional/Express tie at 36 km = 64 min): at 10 km, Local (20 min) wins alone, beating Regional (25 min) by 5 min and Express (38 min) by 18 min; at default 30 km, Regional (55 min) wins alone, beating Express (58 min) by 3 min and Local (60 min) by 5 min; and at 60 km, Express (88 min) wins alone, beating Regional (100 min) by 12 min and Local (120 min) by 32 min. Each service wins alone on exactly 1 of the 3 allowed distances.",
+      "mistakes_to_reject": "Compare every service's exact total minutes—not just the winner label—rejecting three explicit wrong methods: (1) wrong arithmetic mean speed (averaging outbound and return km/h as 80 / 90 / 135 km/h over 2 * d gives wait + 120 * d / arith_speed -> 15 / 70/3 (23.333…) / 332/9 (36.888…) min at 10 km [right winner Local, wrong figures on all three, lead 25/3 = 8.333… min instead of 5 min]; 45 / 50 / 164/3 (54.666…) min at default 30 km [wrong winner Local instead of Regional 55 min, jumping from 3rd to 1st]; and 90 / 90 / 244/3 (81.333…) min at 60 km [right winner Express, wrong figures on all three, false Local/Regional tie at 90 min, lead 26/3 = 8.666… min instead of 12 min]); (2) skipping the fixed wait before outbound (20/15/10 min at 10 km, 60/45/30 min at default 30 km, 120/90/60 min at 60 km: crowns Express on all three settings, wrong winner at 10 and 30 km, and right winner Express with wrong figures for Regional 90 vs 100 and Express 60 vs 88 and inflated 30 min lead at 60 km); and (3) charging the fixed wait twice before both outbound and return (20/35/66 min at 10 km, 60/65/86 min at default 30 km, 120/110/116 min at 60 km: right winner Local with wrong figures for Regional 35 vs 25 and Express 66 vs 38 and inflated 15 min lead at 10 km, wrong winner Local at default 30 km, and wrong winner Regional at 60 km).",
+      "display_conventions": "Publish and follow every graded requirement visibly across the page, tables, SVGs, and consequence lines: (1) use exact whole unnumbered service labels 'Local', 'Regional', and 'Express' with no leading 1./2./3. prefixes and no shortened labels; (2) lead above the options with the default 30 km recommendation (Regional 55 min, beating Express 58 min by 3 min and Local 60 min by 5 min) and both flips (10 km -> Local 20 min beating Regional 25 min by 5 min and Express 38 min by 18 min; 60 km -> Express 88 min beating Regional 100 min by 12 min and Local 120 min by 32 min); (3) render each service inside its own role=\"group\" container holding its own distinct live SVG diagram with labelled pre-outbound wait minutes, outbound leg minutes, and return leg minutes (exact 60 * d / speed per leg), paired with its live consequence line showing total round-trip minutes and gap in min to the active winner (or lead over runner-up); (4) visibly contrast all three wrong methods across all service values (wrong arithmetic mean speed 15/23.333…/36.888…, 45/50/54.666…, 90/90/81.333…; skipping wait 20/15/10, 60/45/30, 120/90/60; charging wait twice 20/35/66, 60/65/86, 120/110/116); (5) keep the fixed default Baseline recommendation (30 km -> Regional 55 min) visually separate from the live Active recommendation; (6) fit both 390 px phone (touch) and 1280 px desktop with no sideways scrolling; and (7) wire shortcutTarget: document so bare digits 1, 2, and 3 explore without recording, separate from deliberate one-step Pick and Undo."
+    },
+    "options": [
+      {
+        "id": "local",
+        "label": "Local",
+        "outbound_kmh": 40,
+        "return_kmh": 120,
+        "outbound_wait_minutes": 0,
+        "summary": "40 km/h outbound, 120 km/h return, +0 min fixed wait before outbound only (harmonic mean running speed 60 km/h, not arithmetic mean 80 km/h). Fastest on short trips—sole winner at 10 km (0 + 15 + 5 = 20 min), beating Regional (25 min) by 5 min and Express (38 min) by 18 min. Slow outbound speed pushes it to 3rd at default 30 km (0 + 45 + 15 = 60 min, 5 min slower than Regional 55 min and 2 min slower than Express 58 min) and 3rd at 60 km (0 + 90 + 30 = 120 min, 32 min slower than Express 88 min and 20 min slower than Regional 100 min)."
+      },
+      {
+        "id": "regional",
+        "label": "Regional",
+        "outbound_kmh": 60,
+        "return_kmh": 120,
+        "outbound_wait_minutes": 10,
+        "summary": "60 km/h outbound, 120 km/h return, +10 min fixed wait before outbound only (harmonic mean running speed 80 km/h, not arithmetic mean 90 km/h). Baseline recommendation and sole winner at default 30 km (10 + 30 + 15 = 55 min), beating Express (58 min) by 3 min and Local (60 min) by 5 min. Finishes 2nd at 10 km (10 + 10 + 5 = 25 min, 5 min slower than Local 20 min) and 2nd at 60 km (10 + 60 + 30 = 100 min, 12 min slower than Express 88 min)."
+      },
+      {
+        "id": "express",
+        "label": "Express",
+        "outbound_kmh": 90,
+        "return_kmh": 180,
+        "outbound_wait_minutes": 28,
+        "summary": "90 km/h outbound, 180 km/h return, +28 min fixed wait before outbound only (harmonic mean running speed 120 km/h, not arithmetic mean 135 km/h). Fastest on long trips—sole winner at 60 km (28 + 40 + 20 = 88 min), beating Regional (100 min) by 12 min and Local (120 min) by 32 min. Finishes 2nd at default 30 km (28 + 20 + 10 = 58 min, 3 min slower than Regional 55 min and 2 min faster than Local 60 min) and 3rd at 10 km (28 + 20/3 + 10/3 = 38 min, 18 min slower than Local 20 min) because the 28 min fixed wait dominates short rides."
+      }
+    ],
+    "changeable_inputs": [
+      {
+        "id": "one_way_distance_km",
+        "label": "One-way distance (d, km)",
+        "base": 30,
+        "choices": [10, 30, 60],
+        "meaning": "Active one-way distance strictly restricted to 10 km, 30 km (default), or 60 km—same distance d outbound and d return (2 * d round trip), one fixed wait before outbound only, exact leg minutes 60 * d / speed, no other time. Switching distance explores only (records nothing, no reload, no ticket purchase or timetable change) and immediately recomputes every service's outbound and return leg minutes, totals (20/25/38, 60/55/58, 120/100/88 min), runner-up leads (5 / 3 / 12 min), all three distinct live SVG diagrams with labelled wait and both leg minutes, live consequence lines with total and gap, wrong-method contrasts, and the active winner (10 km -> Local 20 min; 30 km -> Regional 55 min; 60 km -> Express 88 min) while keeping the fixed default Baseline recommendation (30 km -> Regional 55 min) intact."
+      }
+    ],
+    "card": {
+      "title": "Which rail service has the shortest total round-trip time at 30 km each way?",
+      "blocks": [
+        {
+          "kind": "text",
+          "text": "Meadowbrook Rail offers three services for a same-distance round trip of one-way distance d (10 km, default 30 km, or 60 km): Local (40/120 km/h, +0 min wait), Regional (60/120 km/h, +10 min wait), and Express (90/180 km/h, +28 min wait). Each wait applies once before outbound only with no other time, and each leg takes exact 60 * d / speed minutes."
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Service",
+            "Outbound / return km/h and fixed wait",
+            "10 km each way",
+            "Default 30 km each way",
+            "60 km each way and status"
+          ],
+          "rows": [
+            [
+              "Local",
+              "40 / 120 km/h, +0 min before outbound only",
+              "20 min (0 + 15 + 5; wins by 5 min)",
+              "60 min (0 + 45 + 15; 3rd, +5 min)",
+              "120 min (0 + 90 + 30; 3rd, +32 min); wins at 10 km only"
+            ],
+            [
+              "Regional",
+              "60 / 120 km/h, +10 min before outbound only",
+              "25 min (10 + 10 + 5; 2nd, +5 min)",
+              "55 min (10 + 30 + 15; recommended, wins by 3 min)",
+              "100 min (10 + 60 + 30; 2nd, +12 min); wins at default 30 km only"
+            ],
+            [
+              "Express",
+              "90 / 180 km/h, +28 min before outbound only",
+              "38 min (28 + 6.666… + 3.333…; 3rd, +18 min)",
+              "58 min (28 + 20 + 10; 2nd, +3 min)",
+              "88 min (28 + 40 + 20; wins by 12 min); wins at 60 km only"
+            ]
+          ]
+        },
+        {
+          "kind": "options",
+          "options": [
+            { "label": "Local" },
+            { "label": "Regional" },
+            { "label": "Express" }
+          ],
+          "recommended": "Regional",
+          "reason": "Adding one fixed pre-outbound wait to exact equal-distance leg minutes 60 * d / speed at default 30 km each way gives Regional 10 + 30 + 15 = 55 min, beating Express (28 + 20 + 10 = 58 min) by 3 min and Local (0 + 45 + 15 = 60 min) by 5 min. Switching one-way distance flips the sole winner cleanly across all three services: at 10 km, Local wins at 20 min (beating Regional 25 min by 5 min and Express 38 min by 18 min); at 60 km, Express wins at 88 min (beating Regional 100 min by 12 min and Local 120 min by 32 min)."
+        }
+      ]
+    },
+    "exploration": {
+      "first_screen": "Display the exact card question as the single visible level-1 heading (<h1>) above the options. Before scrolling or opening anything, at both 390 px phone (touch) and desktop (1280 px) widths, lead with the commuter's quoted invented purpose (pick ONE rail service with the shortest total round-trip time at the chosen one-way distance—same distance each way, one fixed wait before outbound only, no other time—and picking records choice only rather than buying tickets, reserving seats, or changing the timetable) and the public Meadowbrook Rail facts: exact whole unnumbered service labels ('Local', 'Regional', and 'Express'), outbound/return speeds and pre-outbound waits (Local 40/120 km/h +0 min, Regional 60/120 km/h +10 min, Express 90/180 km/h +28 min), exact leg rule 60 * d / speed minutes per leg (harmonic mean running speeds 60 / 80 / 120 km/h), and distance selector strictly 10, 30 (default), or 60 km. Lead immediately above the options with the default 30 km recommendation and both flips plus exact runner-up leads (5 / 3 / 12 min): at default 30 km, Regional (55 min) beats Express (58 min) by 3 min and Local (60 min) by 5 min; at 10 km, Local flips to win (20 min, beating Regional 25 min by 5 min and Express 38 min by 18 min); at 60 km, Express flips to win (88 min, beating Regional 100 min by 12 min and Local 120 min by 32 min). Summarize why all service totals must be compared against all three wrong methods (wrong arithmetic mean speed 15/23.333…/36.888… at 10 km [right winner Local, wrong figures], 45/50/54.666… at default 30 km [wrong winner Local], and 90/90/81.333… at 60 km [right winner Express, wrong figures]; skipping wait 20/15/10, 60/45/30, 120/90/60; charging wait twice 20/35/66, 60/65/86, 120/110/116), and keep the fixed default Baseline recommendation visually separate from the live Active recommendation.",
+      "must_fit": "390 px phone width (touch) first and desktop (1280 px) with no sideways scrolling; the one-way distance control (strictly 10, default 30, and 60 km only), all three distinct live SVG diagrams with labelled wait and both leg minutes, live consequence line showing total and gap in min per service, explicit wrong-method contrasts across all service totals, Baseline vs Active summaries, and labelled Pick and Undo reachable by keyboard and touch without hunting.",
+      "per_option": "Give each of the three services ('Local', 'Regional', and 'Express'—using exact whole unnumbered labels with no leading 1./2./3. prefixes and never shortening them) its own role=\"group\" container named with its exact whole label holding its own distinct visible individual live SVG diagram (>= 80x40 px, readable labels >= 9.5 px, unclipped, non-overlapping, fitting both 390 px phone and 1280 px desktop) paired with its own live consequence line showing total round-trip minutes and exact gap in min to the active winner (or lead over runner-up when winning). Each service's SVG must be structurally distinct and show labelled pre-outbound wait minutes, outbound leg minutes, and return leg minutes (exact 60 * d / speed per leg, with no return wait): (1) Local SVG shows wait 0 min + outbound 15 / 45 / 90 min + return 5 / 15 / 30 min = total 20 / 60 / 120 min across d = 10 / 30 / 60 km; (2) Regional SVG shows wait 10 min + outbound 10 / 30 / 60 min + return 5 / 15 / 30 min = total 25 / 55 / 100 min across d = 10 / 30 / 60 km; and (3) Express SVG shows wait 28 min + outbound 20/3 (6.666…) / 20 / 40 min + return 10/3 (3.333…) / 10 / 20 min = total 38 / 58 / 88 min across d = 10 / 30 / 60 km. Each service's SVG segments, labelled wait and leg minutes, and live consequence line immediately update when distance switches among 10, 30, and 60 km, distinguish the active winner from runners-up, and keep active consequences clearly separate from fixed baseline default 30 km consequences.",
+      "constraints": "Provide an interactive one-way distance selector restricted strictly to 10, 30 (default), and 60 km only—with immediate recomputation, no reload, and exploration-only behavior (changing distance never records a choice, buys tickets, reserves seats, or changes the timetable). Enforce ONE single rail service, same distance d each way, one fixed wait before outbound only, exact 60 * d / speed minutes per leg, and no other time. Switching distance among 10, 30, and 60 km immediately refreshes every service's live SVG with labelled wait, outbound leg, and return leg minutes, exact total minutes (10 km: 20/25/38 min; 30 km: 60/55/58 min; 60 km: 120/100/88 min), live consequence lines and gaps (leads 5 / 3 / 12 min), contrasts against all three wrong methods (wrong arithmetic mean speed 15/23.333…/36.888…, 45/50/54.666…, 90/90/81.333…; skipping wait 20/15/10, 60/45/30, 120/90/60; charging wait twice 20/35/66, 60/65/86, 120/110/116), and the active winning service (10 km -> Local; 30 km -> Regional; 60 km -> Express).",
+      "winner_and_labels": "Keep the unchanged fixed default baseline recommendation (Baseline recommendation / Baseline pick: Regional at default 30 km each way = 55 min, beating Express 58 min by 3 min and Local 60 min by 5 min) visibly separate from the live active recommendation (Active recommendation / Active pick: naming the current selected one-way distance 10, 30, or 60 km, every service's total minutes, exact runner-up gap 5 / 3 / 12 min, and exact whole winning label—Local at 10 km, Regional at 30 km, Express at 60 km). Preserve all three exact whole unnumbered service labels ('Local', 'Regional', and 'Express') with no leading 1./2./3. prefixes and no shortened labels.",
+      "keyboard_and_pick": "Keep exploration strictly separate from deliberate one-step Pick (which records the rail service choice only and does NOT buy tickets, reserve seats, or change the timetable) and Undo on both 390 px phone (touch) and desktop (1280 px) with no sideways scrolling. answer-pick supplies the default choice controls (role=\"option\" or role=\"radio\" whose accessible names start with 'Local', 'Regional', and 'Express'), the quoted Pick button ('Pick \"Local\"', 'Pick \"Regional\"', or 'Pick \"Express\"'), the 'Undo' button, default non-committing option Enter (unless commitOnOptionEnter is enabled), and the cc-pick event ({ id, label }), while the page wires host behavior: pass shortcutTarget: document so page-wide body-level bare digits 1, 2, and 3 move DOM focus and selection across the three choices without recording anything (changing one-way distance across 10, 30, and 60 km and inspecting the three live SVG diagrams also explore only and record nothing); in onPick call setRecordState({ status: \"recorded\", id, label }) so one visible role=\"status\" confirmation shows 'Recorded: \"<exact option label>\"' with an 'Undo' button (recording the rail service choice only; unrelated live role=\"status\" regions are allowed); and in onUndo clear recorded state with setRecordState({ status: \"idle\" }) and dispatch a bubbling, composed cc-undo event with matching { id, label }, clearing the Recorded confirmation and restoring all three choices with no 'Change to' or 'Already recorded' buttons remaining while preserving the active exploration state (current selected one-way distance)."
+    }
+  }
+}

@@ -35,6 +35,7 @@ const EXPECTED_IDS = [
   "invented-photo-archive",
   "invented-print-cutover",
   "invented-quiet-hours",
+  "invented-rail-time",
   "invented-reader-overlap",
   "invented-rehearsal-overlap",
   "invented-rental-days",
@@ -143,11 +144,11 @@ function formatWholePct(r: Ratio): string {
 }
 
 describe("decision eval cases loader and separation", () => {
-  test("loads exactly the thirty-four invented cases with author input separate from grading keys", () => {
-    expect(EXPECTED_IDS).toHaveLength(34);
+  test("loads exactly the thirty-five invented cases with author input separate from grading keys", () => {
+    expect(EXPECTED_IDS).toHaveLength(35);
     expect(listDecisionCaseIds()).toEqual(EXPECTED_IDS);
     const cases = loadDecisionCases();
-    expect(cases).toHaveLength(34);
+    expect(cases).toHaveLength(35);
     expect(cases.map((c) => c.id)).toEqual(EXPECTED_IDS);
 
     for (const c of cases) {
@@ -12766,6 +12767,300 @@ describe("invented-checkin-waits deciding calculations", () => {
       "touch",
       "SVG",
       "20 pooled sorted positions",
+      "consequence",
+      "Baseline",
+      "Active",
+      "shortcutTarget: document",
+      "1, 2, and 3",
+      "setRecordState",
+      "cc-pick",
+      "cc-undo",
+      "commitOnOptionEnter",
+      "Pick",
+      "Undo",
+      "Recorded:",
+    ]) {
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+  });
+});
+
+describe("invented-rail-time deciding calculations", () => {
+  const railCase = loadDecisionCase("invented-rail-time");
+  const ALL_LABELS = ["Local", "Regional", "Express"] as const;
+  const DISTANCES = [10, 30, 60] as const;
+  type ServiceLabel = (typeof ALL_LABELS)[number];
+  type DistanceKm = (typeof DISTANCES)[number];
+
+  interface ServiceOption {
+    id: "local" | "regional" | "express";
+    label: ServiceLabel;
+    outbound_kmh: number;
+    return_kmh: number;
+    outbound_wait_minutes: number;
+    summary: string;
+  }
+
+  const decision = railCase.input.decision as {
+    what_it_is_for: { quote: string; who_and_when: string };
+    facts: {
+      corridor: string;
+      distance_unit: string;
+      speed_unit: string;
+      time_unit: string;
+      one_way_distance_choices_km: DistanceKm[];
+      default_one_way_distance_km: DistanceKm;
+      same_distance_each_way: boolean;
+      leg_time_rule: string;
+      wait_rule: string;
+      other_time_minutes: number;
+      single_service_only: boolean;
+      objective: string;
+      tie_breaker: null;
+    };
+    rules: Record<string, string>;
+    options: ServiceOption[];
+    changeable_inputs: Array<{ id: string; base: unknown; choices: unknown[] }>;
+    card: {
+      title: string;
+      blocks: Array<
+        | { kind: "text"; text: string }
+        | { kind: "table"; columns: string[]; rows: Array<[string, string, string, string, string]> }
+        | { kind: "options"; options: Array<{ label: string }>; recommended: string }
+      >;
+    };
+    exploration: Record<string, string>;
+  };
+
+  function exactInt(r: Ratio): number {
+    expect(r.den).toBe(1);
+    return r.num;
+  }
+
+  function winnersFromRatios(totals: Record<ServiceLabel, Ratio>): ServiceLabel[] {
+    let best = totals[ALL_LABELS[0]];
+    for (const label of ALL_LABELS.slice(1)) {
+      if (compareRatios(totals[label], best) < 0) best = totals[label];
+    }
+    return ALL_LABELS.filter((label) => compareRatios(totals[label], best) === 0);
+  }
+
+  function runnerUpLead(totals: Record<ServiceLabel, Ratio>): Ratio {
+    const ranked = ALL_LABELS.map((label) => totals[label]).sort(compareRatios);
+    return addRatios(ranked[1]!, { num: -ranked[0]!.num, den: ranked[0]!.den });
+  }
+
+  function evaluateDistance(d: DistanceKm) {
+    const totals = {} as Record<ServiceLabel, Ratio>;
+    const legs = {} as Record<ServiceLabel, { wait: number; out: Ratio; ret: Ratio }>;
+    for (const opt of decision.options) {
+      const out = reduceRatio(60 * d, opt.outbound_kmh);
+      const ret = reduceRatio(60 * d, opt.return_kmh);
+      const wait = { num: opt.outbound_wait_minutes, den: 1 };
+      totals[opt.label] = addRatios(wait, addRatios(out, ret));
+      legs[opt.label] = { wait: opt.outbound_wait_minutes, out, ret };
+    }
+    const winners = winnersFromRatios(totals);
+    const best = exactInt(totals[winners[0]!]);
+    const intTotals = Object.fromEntries(
+      ALL_LABELS.map((label) => [label, exactInt(totals[label])]),
+    ) as Record<ServiceLabel, number>;
+    const gaps = Object.fromEntries(
+      ALL_LABELS.map((label) => [label, intTotals[label] - best]),
+    ) as Record<ServiceLabel, number>;
+    return { d, legs, totals: intTotals, winners, lead: exactInt(runnerUpLead(totals)), gaps };
+  }
+
+  test("validates authored rail-time facts, unnumbered labels, speeds/waits, and card alignment with grading truth", () => {
+    const rawGrading = JSON.parse(
+      readFileSync(join(railCase.dir, "grading.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect("how_to_recompute" in rawGrading).toBe(false);
+    expect(decision.what_it_is_for.quote.length).toBeGreaterThan(0);
+    expect(decision.facts).toMatchObject({
+      distance_unit: "km",
+      speed_unit: "km/h",
+      time_unit: "minutes",
+      one_way_distance_choices_km: [...DISTANCES],
+      default_one_way_distance_km: 30,
+      same_distance_each_way: true,
+      leg_time_rule: "exact_60_times_d_over_speed_minutes",
+      wait_rule: "one_fixed_wait_before_outbound_only",
+      other_time_minutes: 0,
+      single_service_only: true,
+      objective: "minimize_total_round_trip_minutes",
+      tie_breaker: null,
+    });
+
+    expect(decision.options.map((o) => o.label)).toEqual([...ALL_LABELS]);
+    for (const opt of decision.options) {
+      expect(/^\s*\d+[\s.):-]/.test(opt.label)).toBe(false);
+    }
+    expect(
+      decision.options.map((o) => [o.label, o.outbound_kmh, o.return_kmh, o.outbound_wait_minutes]),
+    ).toEqual([
+      ["Local", 40, 120, 0],
+      ["Regional", 60, 120, 10],
+      ["Express", 90, 180, 28],
+    ]);
+
+    const distInput = decision.changeable_inputs.find((c) => c.id === "one_way_distance_km");
+    expect(distInput?.base).toBe(30);
+    expect(distInput?.choices).toEqual([...DISTANCES]);
+
+    const tableBlock = decision.card.blocks.find((b) => b.kind === "table");
+    const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+    expect(tableBlock?.kind).toBe("table");
+    expect(optionsBlock?.kind).toBe("options");
+    if (tableBlock?.kind === "table") {
+      expect(tableBlock.rows.map((r) => r[0])).toEqual([...ALL_LABELS]);
+    }
+    if (optionsBlock?.kind === "options") {
+      expect(optionsBlock.options.map((o) => o.label)).toEqual(
+        railCase.grading.truth.options.map((o) => o.label),
+      );
+      expect(decision.card.title).toBe(railCase.grading.truth.question);
+      expect(optionsBlock.recommended).toBe("Regional");
+      expect(optionsBlock.recommended).toBe(railCase.grading.truth.recommended);
+    }
+  });
+
+  test("independently derives exact leg minutes, harmonic speeds, totals, leads, and winner flips across 10, 30, and 60 km", () => {
+    const expectedHarmonic: Record<ServiceLabel, number> = { Local: 60, Regional: 80, Express: 120 };
+    for (const opt of decision.options) {
+      const harmonic = reduceRatio(2 * opt.outbound_kmh * opt.return_kmh, opt.outbound_kmh + opt.return_kmh);
+      expect(exactInt(harmonic)).toBe(expectedHarmonic[opt.label]);
+    }
+
+    const expected: Record<
+      DistanceKm,
+      { totals: Record<ServiceLabel, number>; winner: ServiceLabel; lead: number; gaps: Record<ServiceLabel, number> }
+    > = {
+      10: { totals: { Local: 20, Regional: 25, Express: 38 }, winner: "Local", lead: 5, gaps: { Local: 0, Regional: 5, Express: 18 } },
+      30: { totals: { Local: 60, Regional: 55, Express: 58 }, winner: "Regional", lead: 3, gaps: { Local: 5, Regional: 0, Express: 3 } },
+      60: { totals: { Local: 120, Regional: 100, Express: 88 }, winner: "Express", lead: 12, gaps: { Local: 32, Regional: 12, Express: 0 } },
+    };
+
+    const soleWins = new Map<ServiceLabel, number>(ALL_LABELS.map((label) => [label, 0]));
+    for (const d of decision.facts.one_way_distance_choices_km) {
+      const res = evaluateDistance(d);
+      const exp = expected[d];
+      expect(res.totals).toEqual(exp.totals);
+      expect(res.winners).toEqual([exp.winner]);
+      expect(res.lead).toBe(exp.lead);
+      expect(res.gaps).toEqual(exp.gaps);
+      soleWins.set(exp.winner, (soleWins.get(exp.winner) ?? 0) + 1);
+    }
+
+    expect(formatRatio(evaluateDistance(10).legs.Express.out)).toBe("20/3");
+    expect(formatRatio(evaluateDistance(10).legs.Express.ret)).toBe("10/3");
+    expect(evaluateDistance(decision.facts.default_one_way_distance_km).winners).toEqual([
+      railCase.grading.truth.recommended as ServiceLabel,
+    ]);
+    for (const label of ALL_LABELS) expect(soleWins.get(label)).toBe(1);
+  });
+
+  test("derives wrong arithmetic mean speed, skipped wait, and doubled wait decoys and verifies fixture alignment", () => {
+    const expArith: Record<DistanceKm, { ratios: Record<ServiceLabel, string>; winner: ServiceLabel; lead: string }> = {
+      10: { ratios: { Local: "15/1", Regional: "70/3", Express: "332/9" }, winner: "Local", lead: "25/3" },
+      30: { ratios: { Local: "45/1", Regional: "50/1", Express: "164/3" }, winner: "Local", lead: "5/1" },
+      60: { ratios: { Local: "90/1", Regional: "90/1", Express: "244/3" }, winner: "Express", lead: "26/3" },
+    };
+    const expSkip: Record<DistanceKm, { totals: Record<ServiceLabel, number>; winner: ServiceLabel; lead: number }> = {
+      10: { totals: { Local: 20, Regional: 15, Express: 10 }, winner: "Express", lead: 5 },
+      30: { totals: { Local: 60, Regional: 45, Express: 30 }, winner: "Express", lead: 15 },
+      60: { totals: { Local: 120, Regional: 90, Express: 60 }, winner: "Express", lead: 30 },
+    };
+    const expTwice: Record<DistanceKm, { totals: Record<ServiceLabel, number>; winner: ServiceLabel; lead: number }> = {
+      10: { totals: { Local: 20, Regional: 35, Express: 66 }, winner: "Local", lead: 15 },
+      30: { totals: { Local: 60, Regional: 65, Express: 86 }, winner: "Local", lead: 5 },
+      60: { totals: { Local: 120, Regional: 110, Express: 116 }, winner: "Regional", lead: 6 },
+    };
+
+    for (const d of decision.facts.one_way_distance_choices_km) {
+      const truth = evaluateDistance(d);
+      const arith = {} as Record<ServiceLabel, Ratio>;
+      const skip = {} as Record<ServiceLabel, Ratio>;
+      const twice = {} as Record<ServiceLabel, Ratio>;
+      for (const opt of decision.options) {
+        const running = addRatios(truth.legs[opt.label].out, truth.legs[opt.label].ret);
+        const w = { num: opt.outbound_wait_minutes, den: 1 };
+        arith[opt.label] = addRatios(w, reduceRatio(240 * d, opt.outbound_kmh + opt.return_kmh));
+        skip[opt.label] = running;
+        twice[opt.label] = addRatios({ num: 2 * opt.outbound_wait_minutes, den: 1 }, running);
+      }
+
+      expect(Object.fromEntries(ALL_LABELS.map((l) => [l, formatRatio(arith[l])]))).toEqual(expArith[d].ratios);
+      expect(winnersFromRatios(arith)).toEqual([expArith[d].winner]);
+      expect(formatRatio(runnerUpLead(arith))).toBe(expArith[d].lead);
+      for (const l of ALL_LABELS) expect(compareRatios(arith[l], { num: truth.totals[l], den: 1 })).not.toBe(0);
+      expect(winnersFromRatios(arith)).toEqual(d === 30 ? ["Local"] : truth.winners);
+
+      expect(Object.fromEntries(ALL_LABELS.map((l) => [l, exactInt(skip[l])]))).toEqual(expSkip[d].totals);
+      expect(winnersFromRatios(skip)).toEqual([expSkip[d].winner]);
+      expect(exactInt(runnerUpLead(skip))).toBe(expSkip[d].lead);
+
+      expect(Object.fromEntries(ALL_LABELS.map((l) => [l, exactInt(twice[l])]))).toEqual(expTwice[d].totals);
+      expect(winnersFromRatios(twice)).toEqual([expTwice[d].winner]);
+      expect(exactInt(runnerUpLead(twice))).toBe(expTwice[d].lead);
+    }
+
+    const allTruthText = [
+      railCase.grading.truth.question,
+      railCase.grading.truth.recommended,
+      railCase.grading.truth.reason,
+      railCase.grading.truth.turns_on,
+      railCase.grading.truth.would_flip,
+      ...railCase.grading.truth.options.map((o) => `${o.label} ${o.costs} ${o.follows}`),
+    ].join(" ");
+    const allTasksText = railCase.grading.tasks.map((t) => `${t.ask} ${t.answer}`).join(" ");
+    const allMustText = railCase.grading.must_let_him.join(" ");
+    const allExplorationText = Object.values(decision.exploration).join(" ");
+
+    for (const token of [
+      ...ALL_LABELS,
+      "60 * d / speed",
+      "before outbound only",
+      "20 min",
+      "25 min",
+      "38 min",
+      "60 min",
+      "55 min",
+      "58 min",
+      "120 min",
+      "100 min",
+      "88 min",
+      "5 min",
+      "3 min",
+      "12 min",
+      "23.333…",
+      "36.888…",
+      "54.666…",
+      "81.333…",
+      "20/15/10",
+      "60/45/30",
+      "120/90/60",
+      "20/35/66",
+      "60/65/86",
+      "120/110/116",
+      "right winner",
+    ]) {
+      expect(allTruthText).toContain(token);
+      expect(allTasksText).toContain(token);
+      expect(allMustText).toContain(token);
+      expect(allExplorationText).toContain(token);
+    }
+
+    for (const token of [
+      "390",
+      "1280",
+      "touch",
+      "SVG",
+      "wait",
+      "outbound",
+      "return",
       "consequence",
       "Baseline",
       "Active",
