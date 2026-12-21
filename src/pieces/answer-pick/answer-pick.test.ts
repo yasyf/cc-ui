@@ -7820,7 +7820,7 @@ document.documentElement.dataset.ready = "1";
   );
 
   test(
-    "updating filterFn preserves ignored-digit Enter guard when query and logical focus stay unchanged at 390 and 1280",
+    "updating filterFn preserves ignored-digit Enter guard across reconciliation moves while same-query setFilter resets ignored digits at 390 and 1280",
     async () => {
       const repoRoot = resolve(import.meta.dir, "..", "..", "..");
       const choicesJson = JSON.stringify(ELEVEN_CHOICES).replace(/</g, "\\u003c");
@@ -7842,8 +7842,8 @@ host.addEventListener("cc-pick", (ev) => {
 const keepAll = () => true;
 const handle = mountAnswerPick(host, {
   choices: ${choicesJson},
-  commitOnOptionEnter: true,
-  ...(mode === "new-fn" ? {} : { filterFn: keepAll }),
+  ...(mode === "plain-same-query" ? {} : { commitOnOptionEnter: true }),
+  ...(mode === "new-fn" || mode === "plain-same-query" ? {} : { filterFn: keepAll }),
   onPick(choice) {
     picks.push({ id: choice.id, label: choice.label });
     handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
@@ -7885,11 +7885,9 @@ document.documentElement.dataset.ready = "1";
       };
 
       const allIds = ELEVEN_CHOICES.map((c) => c.id);
-      const modes: Array<"new-fn" | "same-fn" | "narrow-keep-focus"> = [
-        "new-fn",
-        "same-fn",
-        "narrow-keep-focus",
-      ];
+      const modes: Array<
+        "new-fn" | "same-fn" | "narrow-keep-focus" | "round-trip" | "plain-same-query"
+      > = ["new-fn", "same-fn", "narrow-keep-focus", "round-trip", "plain-same-query"];
       const server = startRepoFileServer(repoRoot, { "/__test-filter-guard": pageHtml });
       try {
         for (const vp of [
@@ -7930,13 +7928,98 @@ document.documentElement.dataset.ready = "1";
                   };
                 });
 
+              const tabToChoice = async (choiceId: string) => {
+                let activeChoiceId: string | null = null;
+                for (let tabs = 0; tabs < 6; tabs++) {
+                  await p.keyboard.press("Tab");
+                  activeChoiceId = await p.evaluate(() =>
+                    document.activeElement instanceof HTMLElement
+                      ? (document.activeElement.dataset.apChoiceId ?? null)
+                      : null,
+                  );
+                  if (activeChoiceId === choiceId) break;
+                }
+                expect(activeChoiceId).toBe(choiceId);
+              };
+
               try {
                 await p.goto(`${server.baseUrl}/__test-filter-guard?mode=${mode}`, {
                   waitUntil: "load",
                 });
                 await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
 
-                if (mode === "narrow-keep-focus") {
+                if (mode === "plain-same-query") {
+                  await p.click('[data-ap-choice-id="opt-1"]');
+                  await p.keyboard.press("1");
+                  await p.keyboard.press("0");
+                  expect(await readSnap()).toEqual({
+                    visibleIds: allIds,
+                    stateFocusedId: "opt-1",
+                    focusedId: "opt-1",
+                    ignoredDigits: ["1", "0"],
+                    noticeCount: 1,
+                    activeChoiceId: "opt-1",
+                    status: "idle",
+                    recordedId: null,
+                    picks: [],
+                    pickEvents: [],
+                  });
+
+                  await p.evaluate(() => {
+                    (window as unknown as GuardWindow).__apGuard.handle.setFilter("");
+                  });
+                  expect(await readSnap()).toEqual({
+                    visibleIds: allIds,
+                    stateFocusedId: "opt-1",
+                    focusedId: "opt-1",
+                    ignoredDigits: [],
+                    noticeCount: 0,
+                    activeChoiceId: null,
+                    status: "idle",
+                    recordedId: null,
+                    picks: [],
+                    pickEvents: [],
+                  });
+
+                  await p.evaluate(() => {
+                    (window as unknown as GuardWindow).__apGuard.handle.setFilter("dual");
+                  });
+                  await p.click('[data-ap-choice-id="opt-1"]');
+                  await p.keyboard.press("1");
+                  await p.keyboard.press("0");
+                  expect(await readSnap()).toEqual({
+                    visibleIds: ["opt-1", "opt-4"],
+                    stateFocusedId: "opt-1",
+                    focusedId: "opt-1",
+                    ignoredDigits: ["1", "0"],
+                    noticeCount: 1,
+                    activeChoiceId: "opt-1",
+                    status: "idle",
+                    recordedId: null,
+                    picks: [],
+                    pickEvents: [],
+                  });
+
+                  await p.evaluate(() => {
+                    (window as unknown as GuardWindow).__apGuard.handle.setFilter("dual");
+                  });
+                  expect(await readSnap()).toEqual({
+                    visibleIds: ["opt-1", "opt-4"],
+                    stateFocusedId: "opt-1",
+                    focusedId: "opt-1",
+                    ignoredDigits: [],
+                    noticeCount: 0,
+                    activeChoiceId: null,
+                    status: "idle",
+                    recordedId: null,
+                    picks: [],
+                    pickEvents: [],
+                  });
+                  expect(errors).toEqual([]);
+                  continue;
+                }
+
+                if (mode === "narrow-keep-focus" || mode === "round-trip") {
                   await p.evaluate(() => {
                     (window as unknown as GuardWindow).__apGuard.handle.setFilter("dual");
                   });
@@ -7946,21 +8029,66 @@ document.documentElement.dataset.ready = "1";
                 await p.keyboard.press("1");
                 await p.keyboard.press("0");
 
-                await p.evaluate((m) => {
-                  const fix = (window as unknown as GuardWindow).__apGuard;
-                  if (m === "same-fn") {
-                    fix.handle.update({ filterFn: fix.keepAll });
-                  } else if (m === "narrow-keep-focus") {
-                    fix.handle.update({
-                      filterFn: (choice) => choice.id === "opt-1" || choice.id === "opt-4",
+                if (mode === "round-trip") {
+                  await p.evaluate(() => {
+                    (window as unknown as GuardWindow).__apGuard.handle.update({
+                      filterFn: (choice) => choice.id === "opt-4",
                     });
-                  } else {
-                    fix.handle.update({ filterFn: () => true });
-                  }
-                }, mode);
+                  });
+                  expect(await readSnap()).toEqual({
+                    visibleIds: ["opt-4"],
+                    stateFocusedId: "opt-4",
+                    focusedId: "opt-4",
+                    ignoredDigits: ["1", "0"],
+                    noticeCount: 1,
+                    activeChoiceId: null,
+                    status: "idle",
+                    recordedId: null,
+                    picks: [],
+                    pickEvents: [],
+                  });
+
+                  await tabToChoice("opt-4");
+                  await p.keyboard.press("Enter");
+                  expect(await readSnap()).toEqual({
+                    visibleIds: ["opt-4"],
+                    stateFocusedId: "opt-4",
+                    focusedId: "opt-4",
+                    ignoredDigits: ["1", "0"],
+                    noticeCount: 1,
+                    activeChoiceId: "opt-4",
+                    status: "idle",
+                    recordedId: null,
+                    picks: [],
+                    pickEvents: [],
+                  });
+
+                  await p.evaluate(() => {
+                    (window as unknown as GuardWindow).__apGuard.handle.update({
+                      filterFn: (choice) => choice.id === "opt-1",
+                    });
+                  });
+                } else {
+                  await p.evaluate((m) => {
+                    const fix = (window as unknown as GuardWindow).__apGuard;
+                    if (m === "same-fn") {
+                      fix.handle.update({ filterFn: fix.keepAll });
+                    } else if (m === "narrow-keep-focus") {
+                      fix.handle.update({
+                        filterFn: (choice) => choice.id === "opt-1" || choice.id === "opt-4",
+                      });
+                    } else {
+                      fix.handle.update({ filterFn: () => true });
+                    }
+                  }, mode);
+                }
 
                 const expectedVisible =
-                  mode === "narrow-keep-focus" ? ["opt-1", "opt-4"] : allIds;
+                  mode === "narrow-keep-focus"
+                    ? ["opt-1", "opt-4"]
+                    : mode === "round-trip"
+                      ? ["opt-1"]
+                      : allIds;
                 expect(await readSnap()).toEqual({
                   visibleIds: expectedVisible,
                   stateFocusedId: "opt-1",
@@ -7974,18 +8102,7 @@ document.documentElement.dataset.ready = "1";
                   pickEvents: [],
                 });
 
-                let activeChoiceId: string | null = null;
-                for (let tabs = 0; tabs < 6; tabs++) {
-                  await p.keyboard.press("Tab");
-                  activeChoiceId = await p.evaluate(() =>
-                    document.activeElement instanceof HTMLElement
-                      ? (document.activeElement.dataset.apChoiceId ?? null)
-                      : null,
-                  );
-                  if (activeChoiceId === "opt-1") break;
-                }
-                expect(activeChoiceId).toBe("opt-1");
-
+                await tabToChoice("opt-1");
                 await p.keyboard.press("Enter");
                 expect(await readSnap()).toEqual({
                   visibleIds: expectedVisible,
@@ -7999,6 +8116,24 @@ document.documentElement.dataset.ready = "1";
                   picks: [],
                   pickEvents: [],
                 });
+
+                if (mode === "round-trip") {
+                  await p.evaluate(() => {
+                    (window as unknown as GuardWindow).__apGuard.handle.setFilter("dual");
+                  });
+                  expect(await readSnap()).toEqual({
+                    visibleIds: ["opt-1"],
+                    stateFocusedId: "opt-1",
+                    focusedId: "opt-1",
+                    ignoredDigits: [],
+                    noticeCount: 0,
+                    activeChoiceId: null,
+                    status: "idle",
+                    recordedId: null,
+                    picks: [],
+                    pickEvents: [],
+                  });
+                }
                 expect(errors).toEqual([]);
               } finally {
                 await p.close();

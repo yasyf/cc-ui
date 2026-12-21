@@ -1450,7 +1450,13 @@ export function mountAnswerPick(host, options = {}) {
         state = reducePick(state, { type: "focus", id: patch.focusedId }, filterFn).state;
       }
       if (filterFnUpdated && !patch.choices) {
-        state = reducePick(state, { type: "filter", query: state.filter }, filterFn).state;
+        const visible = getVisibleChoices(state, filterFn);
+        if (!state.focusedId || !visible.some((c) => c.id === state.focusedId)) {
+          const focusedId = visible.length > 0 ? visible[0].id : null;
+          if (focusedId !== state.focusedId) {
+            state = { ...state, focusedId, latchedChoiceId: null };
+          }
+        }
       }
       if (patch.recordState) {
         state = reducePick(

@@ -242,8 +242,6 @@ export function reducePick(state, action, customFilter) {
       focusedId = visible.length > 0 ? visible[0].id : null;
     }
     const changed = focusedId !== state.focusedId;
-    const queryChanged = query !== state.filter;
-    if (!changed && !queryChanged) return { state };
     const nextState = {
       ...state,
       filter: query,
