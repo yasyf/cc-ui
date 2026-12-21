@@ -327,7 +327,11 @@ jobs:
       - name: Install dependencies
         run: bun install
       - name: Test
-        run: bun test ./test/quiet-applet-grader.test.ts
+        run: >-
+          bun test
+          ./test/archive-applet-grader.test.ts
+          ./test/capacity-plan-applet-grader.test.ts
+          ./test/quiet-applet-grader.test.ts
   applets:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -341,10 +345,8 @@ jobs:
       - name: Test
         run: >-
           bun test
-          ./test/archive-applet-grader.test.ts
           ./test/assembly-throughput-applet-grader.test.ts
           ./test/bakery-boxes-applet-grader.test.ts
-          ./test/capacity-plan-applet-grader.test.ts
           ./test/crate-trips-applet-grader.test.ts
           ./test/delivery-route-applet-grader.test.ts
           ./test/ferry-seats-applet-grader.test.ts
