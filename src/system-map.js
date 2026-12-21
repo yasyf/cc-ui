@@ -3818,6 +3818,12 @@ class Board {
     return grow(this.union([...Object.values(this.G.box), ...this.G.frames.map((f) => f.rect), ...(title ? [title] : [])]), m);
   }
 
+  tallSpan(E, m = this.margin()) {
+    const core = this.coreBox(m);
+    const full = grow(E, Math.min(m, 2));
+    return full.w > core.w ? full : core;
+  }
+
   sizeCanvas(print) {
     const m = this.margin();
     if (print) {
@@ -3833,7 +3839,7 @@ class Board {
     const h = e.h + m * 2;
     this.canvas.style.aspectRatio = "";
     const cw = this.canvas.getBoundingClientRect().width;
-    const floor = !this.o.compact && this.st.layout === "tall" && cw ? Math.min(READ, cw / this.coreBox(m).w) : READ;
+    const floor = !this.o.compact && this.st.layout === "tall" && cw ? Math.min(READ, cw / this.tallSpan(e, m).w) : READ;
     const k = this.o.compact ? cw / w : Math.max(cw / w, floor);
     const maxScale = this.fitInline() && (this.st.cols > 0 || this.st.layout === "tall") ? 1 : 1.25;
     this.canvas.style.height = `${Math.ceil(this.o.fill ? this.maxH() : this.fitInline() ? Math.min(h * k, h * maxScale) : Math.min(this.maxH(), h * k, h * 1.25))}px`;
@@ -3859,17 +3865,12 @@ class Board {
     const tall = this.st.layout === "tall";
     const t = this.G.thesis;
     const title = t.lines.length ? { x: t.x, y: t.y, w: Math.max(...t.lines.map((ln) => measure(ln, this.ty.thesis))), h: t.lines.length * this.ty.thesis.lh } : null;
-    const core = this.coreBox(m);
-    const floor = tall ? Math.min(READ, r.width / core.w) : READ;
-    const span = r.width / box.w >= floor ? box : core;
+    const minSpan = tall ? this.tallSpan(E, m) : null;
+    const floor = tall ? Math.min(READ, r.width / minSpan.w) : READ;
+    const span = tall && r.width / box.w < floor ? minSpan : box;
     const at = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : clamp(v, lo, hi));
     const focus = sb && this.wideInline() && title ? this.union([sb, title]) : sb;
-    const tallXFor = (w) => {
-      if (!sb) return box.w <= w ? box.x + box.w / 2 - w / 2 : at(box.x + box.w / 2 - w / 2, core.x + core.w - w, core.x);
-      return focus && core.w <= w
-        ? at(focus.x + focus.w / 2 - w / 2, Math.max(box.x, core.x + core.w - w), Math.min(box.x + box.w - w, core.x))
-        : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w);
-    };
+    const tallXFor = (w) => E.x + E.w / 2 - w / 2;
     if (this.o.dialog && tall) {
       const k = Math.min(1, Math.max(floor, r.width / box.w));
       const scrollH = Math.ceil(box.h * k);

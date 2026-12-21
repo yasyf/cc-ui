@@ -7405,4 +7405,185 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  test(
+    "narrow 276px and 278px phone story maps keep edge notes and step labels inside horizontal bounds at readable scale",
+    async () => {
+      const nodes: ArchDoc["nodes"] = [
+        { id: "furnace", kind: "worker", name: "Glory furnace", role: "Keeps glass molten" },
+        { id: "bench", kind: "actor", name: "Blowing bench", role: "Shapes each piece" },
+        { id: "annealer", kind: "store", medium: "memory", name: "Annealing oven", role: "Cools pieces slowly" },
+        { id: "cutter", kind: "worker", name: "Cold cutter", role: "Trims the rims" },
+        { id: "wheel", kind: "worker", name: "Polish wheel", role: "Buffs the edges" },
+        { id: "kiln", kind: "log", medium: "disk", name: "Kiln logbook", role: "Records each firing" },
+        { id: "shelf", kind: "app", name: "Gallery shelf", role: "Shows the finished work" },
+      ];
+      const weekSteps = [
+        { from: "shelf", to: "bench", say: "Takes a commission for six tall vases" },
+        { from: "furnace", to: "bench", say: "Hands over a gather of clear glass" },
+        { from: "bench", to: "annealer", say: "Sets the first hot vase in the oven" },
+        { from: "furnace", to: "kiln", say: "Logs the furnace heat at the hour" },
+        { from: "annealer", to: "kiln", say: "Logs the cooling curve overnight" },
+        { from: "annealer", to: "cutter", say: "Moves the cooled vase to the cutter" },
+        { from: "cutter", to: "bench", say: "Sends a cracked rim back to be redone" },
+        { from: "furnace", to: "bench", say: "Gathers fresh glass for the second try" },
+        { from: "bench", to: "annealer", say: "Sets the new vase in to cool slowly" },
+        { from: "annealer", to: "cutter", say: "Passes the vase on once it is cold" },
+        { from: "cutter", to: "wheel", say: "Trims the rim flat for polishing" },
+        { from: "wheel", to: "annealer", say: "Rewarms one vase with a hazy lip" },
+        { from: "wheel", to: "shelf", say: "Places six polished vases on show" },
+        { from: "kiln", to: "shelf", say: "Prints the firing record on the tag" },
+      ];
+      const chainWeekSteps = [
+        ...weekSteps.slice(0, 3),
+        { from: "bench", to: "kiln", say: "Counts the pieces into the logbook" },
+        { from: "kiln", to: "furnace", say: "Books the next firing for the morning" },
+        ...weekSteps.slice(5, 13),
+        { from: "shelf", to: "kiln", say: "Enters each sale in the kiln logbook" },
+      ];
+      const crackSteps = [
+        { from: "cutter", to: "bench", say: "Sends it back" },
+        { from: "furnace", to: "bench", say: "Regathers" },
+        { from: "bench", to: "annealer", say: "Recools" },
+        { from: "annealer", to: "cutter", say: "Retrims" },
+      ];
+      const wordyArch: ArchDoc = {
+        arch: 1,
+        name: "Glass studio",
+        title: "Molten glass is blown, cooled, cut and polished, and the logbook follows every firing to the shelf",
+        nodes,
+        edges: [
+          { from: "furnace", to: "bench", label: "gather" },
+          { from: "bench", to: "annealer", label: "hot piece" },
+          { from: "annealer", to: "cutter", label: "cooled" },
+          { from: "cutter", to: "wheel", label: "trimmed" },
+          { from: "wheel", to: "shelf", label: "polished" },
+          { from: "furnace", to: "kiln", label: "temperature", kind: "async" },
+          { from: "annealer", to: "kiln", label: "cool curve", kind: "async" },
+          { from: "cutter", to: "bench", label: "cracked rim", kind: "control" },
+          { from: "shelf", to: "bench", label: "commission", kind: "control" },
+          { from: "wheel", to: "annealer", label: "rewarm", kind: "control" },
+          { from: "kiln", to: "shelf", label: "provenance" },
+          { from: "furnace", to: "annealer", label: "spare heat" },
+        ],
+        notes: [
+          { edge: { from: "shelf", to: "bench" }, text: "Commissions need six weeks from order to shelf" },
+          { edge: { from: "cutter", to: "bench" }, text: "About one rim in five cracks and goes back" },
+          { edge: { from: "wheel", to: "annealer" }, text: "Only vases with a hazy lip are rewarmed" },
+          { edge: { from: "kiln", to: "shelf" }, text: "Every tag carries the firing date and heat" },
+        ],
+        stories: [
+          { id: "week", label: "Commission week", tone: "ok", steps: weekSteps },
+          { id: "crack", label: "Cracked batch", tone: "fail", steps: crackSteps },
+        ],
+      };
+      const chainArch: ArchDoc = {
+        arch: 1,
+        name: "Glass studio line",
+        title: "One line from the furnace to the logbook, with commissions, cracks and the next firing looping back",
+        nodes,
+        edges: [
+          { from: "furnace", to: "bench", label: "gather" },
+          { from: "bench", to: "annealer", label: "hot piece" },
+          { from: "annealer", to: "cutter", label: "cooled" },
+          { from: "cutter", to: "wheel", label: "trimmed" },
+          { from: "wheel", to: "shelf", label: "polished" },
+          { from: "shelf", to: "kiln", label: "sale entry" },
+          { from: "kiln", to: "furnace", label: "next firing", kind: "control" },
+          { from: "shelf", to: "bench", label: "commission", kind: "control" },
+          { from: "cutter", to: "bench", label: "cracked rim", kind: "control" },
+          { from: "wheel", to: "annealer", label: "rewarm", kind: "control" },
+          { from: "furnace", to: "annealer", label: "spare heat" },
+          { from: "bench", to: "kiln", label: "piece count", kind: "async" },
+        ],
+        notes: [
+          { edge: { from: "kiln", to: "furnace" }, text: "Fires again at dawn" },
+          { edge: { from: "shelf", to: "bench" }, text: "Six weeks lead time" },
+          { edge: { from: "cutter", to: "bench" }, text: "One in five cracks" },
+          { edge: { from: "wheel", to: "annealer" }, text: "Hazy lips only" },
+        ],
+        stories: [
+          { id: "week", label: "Commission week", tone: "ok", steps: chainWeekSteps },
+          { id: "crack", label: "Cracked batch", tone: "fail", steps: crackSteps },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      try {
+        const page = await context.newPage();
+        for (const { outerPad, wantW } of [
+          { outerPad: 41, wantW: 276 },
+          { outerPad: 40, wantW: 278 },
+        ]) {
+          for (const arch of [wordyArch, chainArch]) {
+            await page.goto(server.url, { waitUntil: "load" });
+            await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+            await page.evaluate(
+              ({ d, pad }) => {
+                const main = document.querySelector("main")!;
+                main.style.padding = `12px ${pad}px`;
+                main.style.maxWidth = "none";
+                (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = { title: d.title, blocks: [{ kind: "diagram", arch: d }] };
+              },
+              { d: arch, pad: outerPad },
+            );
+            await page.waitForFunction(
+              () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+            );
+            await page.evaluate(() => {
+              const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap")!;
+              smap.classList.add("still");
+              smap.querySelector<HTMLButtonElement>('.smap-chip[data-s="week"]')!.click();
+            });
+            const res = await page.evaluate(async () => {
+              await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const host = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("[data-cc-arch-key]")!;
+              const smap = host.querySelector<HTMLElement>(".smap")!;
+              const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
+              const cr = host.querySelector<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+              const scale = cr.width / svg.viewBox.baseVal.width;
+              const overX = (r: DOMRect) => r.left < cr.left - 0.5 || r.right > cr.right + 0.5;
+              const notes = Array.from(svg.querySelectorAll<SVGGElement>(".overview .note"));
+              const stepLabels = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).filter((g) => Boolean(g.querySelector("text")));
+              const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
+              const thesis = svg.querySelector<SVGGElement>(".overview .thesis")!;
+              const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text")).filter((t) => {
+                if (!t.textContent?.trim()) return false;
+                for (let n: Element | null = t; n && n !== svg; n = n.parentElement) {
+                  const cs = getComputedStyle(n);
+                  if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
+                }
+                return true;
+              });
+              return {
+                canvasW: Math.round(cr.width),
+                scale,
+                cut: smap.classList.contains("cut"),
+                noteCount: notes.length,
+                stepLabelCount: stepLabels.length,
+                titleOverX: overX(thesis.getBoundingClientRect()),
+                clippedBlocks: blocks.filter((g) => overX(g.getBoundingClientRect())).length,
+                clippedNotes: notes.filter((g) => overX(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+                clippedSteps: stepLabels.filter((g) => overX(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+                clippedTexts: texts.filter((t) => overX(t.getBoundingClientRect())).map((t) => t.textContent?.trim() ?? ""),
+              };
+            });
+            expect(res.canvasW).toBe(wantW);
+            expect(res.scale).toBeGreaterThanOrEqual(0.75);
+            expect(res.cut).toBe(false);
+            expect(res.noteCount).toBe(4);
+            expect(res.stepLabelCount).toBeGreaterThan(0);
+            expect(res.titleOverX).toBe(false);
+            expect(res.clippedBlocks).toBe(0);
+            expect(res.clippedNotes).toEqual([]);
+            expect(res.clippedSteps).toEqual([]);
+            expect(res.clippedTexts).toEqual([]);
+          }
+        }
+      } finally {
+        await context.close();
+      }
+    },
+    30_000,
+  );
 });
