@@ -17,6 +17,14 @@
     "./system-map": {
       "types": "./dist/types/system-map.d.ts",
       "default": "./dist/system-map.js"
+    },
+    "./answer-pick": {
+      "types": "./src/pieces/answer-pick/index.d.ts",
+      "default": "./src/pieces/answer-pick/index.js"
+    },
+    "./compare": {
+      "types": "./src/pieces/compare/compare.d.ts",
+      "default": "./src/pieces/compare/compare.js"
     }
   },
   "bin": {

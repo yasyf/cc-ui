@@ -41,6 +41,24 @@ Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dis
 | `dist/system-map.js` | `cc-ui/system-map` | `mount`, `validate` |
 | `dist/arch-map.schema.json` | `cc-ui/arch-map/schema` | Draft 2020-12 schema for `arch/v1` documents |
 
+## Decision applet piece exports
+
+Decision applet pieces ship as typed ECMAScript source modules under `src/pieces/` (not standalone `dist/` release bundles) for authors bundling applets locally:
+
+| Source | Package export | Exports |
+| --- | --- | --- |
+| `src/pieces/answer-pick/index.js` | `cc-ui/answer-pick` | `mountAnswerPick`, state and validation helpers |
+| `src/pieces/compare/compare.js` | `cc-ui/compare` | `mount`, `STYLES`, state and validation helpers |
+
+```ts
+import { mountAnswerPick } from "cc-ui/answer-pick";
+import { mount as mountCompare } from "cc-ui/compare";
+```
+
+- **Bundle locally:** Import `cc-ui/answer-pick` and `cc-ui/compare` in your local applet build. Package specifier imports are not directly available at runtime inside an opaque sandboxed `<cc-page>` `custom` iframe (`<iframe sandbox="allow-scripts">`).
+- **Per-option visuals and consequences:** Pass `renderVisual(option, container, role)` to `mount(host, spec, { renderVisual })` from `cc-ui/compare` to draw each option's visual alongside its side-by-side consequences (`"pinned"` and `"compared"`).
+- **Host-owned recording:** `mountAnswerPick` manages exploration, filtering, focus, and confirmation callbacks (`onPick` / `cc-pick`, `onUndo`, `onChange`, `setRecordState`); the host application alone records real answers.
+
 ## Host embedding
 
 Load `dist/cc-page.js` as a standard module script and feed the element a document plus scoped live rows. Live updates patch the Shadow DOM in place by key so open `<details>`, typed drafts, checkboxes, and active tabs survive streamed updates.

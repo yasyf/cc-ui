@@ -2,6 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020";
+import { mountAnswerPick, type AnswerPickHandle, type MountAnswerPickOptions } from "cc-ui/answer-pick";
+import {
+  mount as mountCompare,
+  type CompareHandle,
+  type CompareMountOptions,
+  type CompareSpec,
+} from "cc-ui/compare";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE } from "../src/examples.ts";
 import { safeHref } from "../src/lib/dom.ts";
 import { PAGE_SCHEMA } from "../src/schema.ts";
@@ -349,6 +356,15 @@ describe("page.schema.json", () => {
 
     expect(systemMap.imports).toEqual([]);
     expect(systemMap.exports.sort()).toEqual(["mount", "validate"]);
+  });
+
+  test("package exports resolve cc-ui/answer-pick and cc-ui/compare mount functions", () => {
+    const answerPickMount: (host: Element, options?: MountAnswerPickOptions) => AnswerPickHandle = mountAnswerPick;
+    const compareMount: (host: HTMLElement, spec: CompareSpec, opts?: CompareMountOptions) => CompareHandle =
+      mountCompare;
+
+    expect(typeof answerPickMount).toBe("function");
+    expect(typeof compareMount).toBe("function");
   });
 
   test("inline forms for table tones, status items, path how-to, tasks, progress, timeline, and tab validate", () => {
