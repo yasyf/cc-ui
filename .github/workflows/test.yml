@@ -70,6 +70,7 @@ jobs:
           --path-ignore-patterns=test/hall-refund-applet-grader.test.ts
           --path-ignore-patterns=test/market-stalls-applet-grader.test.ts
           --path-ignore-patterns=test/mural-vote-applet-grader.test.ts
+          --path-ignore-patterns=test/orchard-report-applet-grader.test.ts
           --path-ignore-patterns=test/pantry-expiry-applet-grader.test.ts
           --path-ignore-patterns=test/parcel-mix-applet-grader.test.ts
           --path-ignore-patterns=test/print-cutover-applet-grader.test.ts
@@ -355,6 +356,7 @@ jobs:
           ./test/hall-refund-applet-grader.test.ts
           ./test/market-stalls-applet-grader.test.ts
           ./test/mural-vote-applet-grader.test.ts
+          ./test/orchard-report-applet-grader.test.ts
           ./test/pantry-expiry-applet-grader.test.ts
           ./test/parcel-mix-applet-grader.test.ts
           ./test/print-cutover-applet-grader.test.ts
