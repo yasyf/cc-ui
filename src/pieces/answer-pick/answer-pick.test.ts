@@ -7478,4 +7478,183 @@ document.documentElement.dataset.ready = "1";
     },
     45_000,
   );
+
+  test(
+    "updating filterFn while a filter is active reconciles focus to the first newly visible choice and keeps Pick enabled at 390 and 1280",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const choices: PickChoice[] = [
+        { id: "c-1", label: "Meadow path" },
+        { id: "c-2", label: "Ridge trail" },
+        { id: "c-3", label: "Creek bridge" },
+        { id: "c-4", label: "Pine overlook" },
+        { id: "c-5", label: "Cedar shelter" },
+        { id: "c-6", label: "Summit lookout" },
+      ];
+      const choicesJson = JSON.stringify(choices).replace(/</g, "\\u003c");
+      const pageHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," /><style>body{margin:0;padding:12px}</style>
+</head><body>
+<div id="host"></div>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const host = document.getElementById("host");
+const picks = [];
+const pickEvents = [];
+host.addEventListener("cc-pick", (ev) => {
+  pickEvents.push({ id: ev.detail.id, label: ev.detail.label });
+});
+const handle = mountAnswerPick(host, {
+  choices: ${choicesJson},
+  onPick(choice) {
+    picks.push({ id: choice.id, label: choice.label });
+    handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
+  },
+});
+window.__apFilterUpdate = { handle, picks, pickEvents };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      type ChoiceEvent = { id: string; label: string };
+      type Snap = {
+        visibleIds: string[];
+        selectedIds: string[];
+        stateFocusedId: string | null;
+        focusedId: string | null;
+        focusedLabel: string | null;
+        filterValue: string;
+        countText: string | null;
+        commitDisabled: boolean;
+        commitTargetId: string | null;
+        commitTargetLabel: string | null;
+        commitText: string | null;
+        status: string;
+        recordedId: string | null;
+        picks: ChoiceEvent[];
+        pickEvents: ChoiceEvent[];
+      };
+
+      const server = startRepoFileServer(repoRoot, { "/__test-filter-update-focus": pageHtml });
+      try {
+        for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+          const context = await browser.newContext({ viewport: vp });
+          const p = await context.newPage();
+          const errors: string[] = [];
+          p.on("pageerror", (err) => errors.push(err.message));
+          p.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+
+          const readSnap = (): Promise<Snap> =>
+            p.evaluate(() => {
+              const fix = (window as unknown as {
+                __apFilterUpdate: {
+                  handle: {
+                    getState: () => { focusedId: string | null; recordState: { status: string; id?: string } };
+                    getFocused: () => { id: string; label: string } | null;
+                  };
+                  picks: ChoiceEvent[];
+                  pickEvents: ChoiceEvent[];
+                };
+              }).__apFilterUpdate;
+              const st = fix.handle.getState();
+              const focused = fix.handle.getFocused();
+              const commitEl = document.querySelector<HTMLButtonElement>("[data-ap-commit]");
+              const filterEl = document.querySelector<HTMLInputElement>("[data-ap-filter]");
+              const countEl = document.querySelector<HTMLElement>("[data-ap-count]");
+              return {
+                visibleIds: Array.from(document.querySelectorAll<HTMLElement>("[data-ap-choice-id]"), (el) => el.dataset.apChoiceId ?? ""),
+                selectedIds: Array.from(document.querySelectorAll<HTMLElement>('[role="option"][aria-selected="true"]'), (el) => el.dataset.apChoiceId ?? ""),
+                stateFocusedId: st.focusedId,
+                focusedId: focused ? focused.id : null,
+                focusedLabel: focused ? focused.label : null,
+                filterValue: filterEl ? filterEl.value : "",
+                countText: countEl ? countEl.textContent : null,
+                commitDisabled: commitEl ? commitEl.disabled : true,
+                commitTargetId: commitEl?.dataset.apTargetId ?? null,
+                commitTargetLabel: commitEl?.dataset.apTargetLabel ?? null,
+                commitText: commitEl ? commitEl.textContent : null,
+                status: st.recordState.status,
+                recordedId: st.recordState.id ?? null,
+                picks: fix.picks.slice(),
+                pickEvents: fix.pickEvents.slice(),
+              };
+            });
+
+          try {
+            await p.goto(`${server.baseUrl}/__test-filter-update-focus`, { waitUntil: "load" });
+            await p.waitForFunction(() => document.documentElement.dataset.ready === "1");
+
+            await p.evaluate(() => {
+              const fix = (window as unknown as {
+                __apFilterUpdate: { handle: { setFilter: (q: string) => void } };
+              }).__apFilterUpdate;
+              fix.handle.setFilter("trail");
+            });
+            const afterFilter = await readSnap();
+            expect(afterFilter).toEqual({
+              visibleIds: ["c-2"],
+              selectedIds: ["c-2"],
+              stateFocusedId: "c-2",
+              focusedId: "c-2",
+              focusedLabel: "Ridge trail",
+              filterValue: "trail",
+              countText: "1 of 6",
+              commitDisabled: false,
+              commitTargetId: "c-2",
+              commitTargetLabel: "Ridge trail",
+              commitText: 'Pick "Ridge trail"',
+              status: "idle",
+              recordedId: null,
+              picks: [],
+              pickEvents: [],
+            });
+
+            await p.evaluate(() => {
+              const fix = (window as unknown as {
+                __apFilterUpdate: {
+                  handle: { update: (patch: { filterFn: (choice: { id: string }) => boolean }) => void };
+                };
+              }).__apFilterUpdate;
+              fix.handle.update({ filterFn: (choice) => choice.id === "c-4" });
+            });
+            const afterUpdate = await readSnap();
+            expect(afterUpdate).toEqual({
+              visibleIds: ["c-4"],
+              selectedIds: ["c-4"],
+              stateFocusedId: "c-4",
+              focusedId: "c-4",
+              focusedLabel: "Pine overlook",
+              filterValue: "trail",
+              countText: "1 of 6",
+              commitDisabled: false,
+              commitTargetId: "c-4",
+              commitTargetLabel: "Pine overlook",
+              commitText: 'Pick "Pine overlook"',
+              status: "idle",
+              recordedId: null,
+              picks: [],
+              pickEvents: [],
+            });
+
+            await p.click("[data-ap-commit]");
+            const afterPick = await readSnap();
+            expect(afterPick.status).toBe("recorded");
+            expect(afterPick.recordedId).toBe("c-4");
+            expect(afterPick.picks).toEqual([{ id: "c-4", label: "Pine overlook" }]);
+            expect(afterPick.pickEvents).toEqual([{ id: "c-4", label: "Pine overlook" }]);
+            expect(errors).toEqual([]);
+          } finally {
+            await p.close();
+            await context.close();
+          }
+        }
+      } finally {
+        server.stop();
+      }
+    },
+    30_000,
+  );
 });

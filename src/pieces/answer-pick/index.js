@@ -1433,7 +1433,8 @@ export function mountAnswerPick(host, options = {}) {
       if (typeof patch.showList === "boolean") showList = patch.showList;
       if (typeof patch.showPreview === "boolean") showPreview = patch.showPreview;
       if (typeof patch.filterable === "boolean" || patch.filterable === null) filterable = patch.filterable;
-      if (patch.filterFn !== undefined) filterFn = patch.filterFn;
+      const filterFnUpdated = "filterFn" in patch;
+      if (filterFnUpdated) filterFn = typeof patch.filterFn === "function" ? patch.filterFn : undefined;
       if (patch.onPick !== undefined) onPick = patch.onPick;
       if (patch.onFocus !== undefined) onFocus = patch.onFocus;
       if (patch.onUndo !== undefined) onUndo = patch.onUndo;
@@ -1446,6 +1447,9 @@ export function mountAnswerPick(host, options = {}) {
         state = reducePick(state, { type: "setChoices", choices: patch.choices, focusedId: patch.focusedId }, filterFn).state;
       } else if (patch.focusedId) {
         state = reducePick(state, { type: "focus", id: patch.focusedId }, filterFn).state;
+      }
+      if (filterFnUpdated && !patch.choices) {
+        state = reducePick(state, { type: "filter", query: state.filter }, filterFn).state;
       }
       if (patch.recordState) {
         state = reducePick(
