@@ -613,3 +613,80 @@ export function guardRequiredScreenRuns<TRun extends { readonly viewport: Isolat
   }
   return checked;
 }
+
+export interface ViewportRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+export type FirstActivationEffectReason = "consequence-already-visible" | "consequence-missing" | "consequence-out-of-view";
+
+export interface FirstActivationEffectOptions {
+  control: Locator;
+  expectedConsequence: string;
+  useTouch: boolean;
+}
+
+export interface FirstActivationEffectResult {
+  passed: boolean;
+  reason: FirstActivationEffectReason | null;
+  consequenceRect: ViewportRect | null;
+}
+
+async function readViewportRect(locator: Locator): Promise<{ rect: ViewportRect; inView: boolean } | null> {
+  return locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    if (Number(getComputedStyle(el).opacity) <= 0 || r.width <= 0 || r.height <= 0) return null;
+    const n = (v: number) => Math.round(v * 10) / 10;
+    const { clientWidth: vw, clientHeight: vh } = document.documentElement;
+    return {
+      rect: { left: n(r.left), right: n(r.right), top: n(r.top), bottom: n(r.bottom), width: n(r.width), height: n(r.height) },
+      inView: r.left >= -1 && r.right <= vw + 1 && r.top >= -1 && r.bottom <= vh + 1,
+    };
+  });
+}
+
+async function inspectConsequence(page: Page, expected: string) {
+  const matches = page.getByText(expected);
+  const count = await matches.count();
+  let outOfViewRect: ViewportRect | null = null;
+  for (let i = 0; i < count; i += 1) {
+    const candidate = matches.nth(i);
+    if (!(await candidate.isVisible())) continue;
+    const box = await readViewportRect(candidate);
+    if (!box) continue;
+    if (box.inView) return { status: "in-view" as const, rect: box.rect };
+    outOfViewRect ??= box.rect;
+  }
+  return outOfViewRect ? { status: "out-of-view" as const, rect: outOfViewRect } : { status: "missing" as const, rect: null };
+}
+
+export async function checkFirstActivationVisibleEffect(
+  options: FirstActivationEffectOptions,
+): Promise<FirstActivationEffectResult> {
+  const { control, expectedConsequence, useTouch } = options;
+  if (!expectedConsequence.trim()) throw new Error("expectedConsequence must not be empty");
+  const controlCount = await control.count();
+  if (controlCount !== 1) throw new Error(`Expected 1 control match, got ${controlCount}`);
+  if (!(await control.isVisible()) || !(await control.isEnabled())) throw new Error("Control must be visible and enabled");
+  const controlBox = await readViewportRect(control);
+  if (!controlBox || !controlBox.inView) throw new Error("Control must be within the viewport before activation");
+
+  const page = control.page();
+  const before = await inspectConsequence(page, expectedConsequence);
+  if (before.status === "in-view") return { passed: false, reason: "consequence-already-visible", consequenceRect: before.rect };
+
+  const { left, right, top, bottom } = controlBox.rect;
+  if (useTouch) await page.touchscreen.tap((left + right) / 2, (top + bottom) / 2);
+  else await page.mouse.click((left + right) / 2, (top + bottom) / 2);
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+
+  const after = await inspectConsequence(page, expectedConsequence);
+  const reason: FirstActivationEffectReason | null =
+    after.status === "in-view" ? null : after.status === "out-of-view" ? "consequence-out-of-view" : "consequence-missing";
+  return { passed: reason === null, reason, consequenceRect: after.rect };
+}
