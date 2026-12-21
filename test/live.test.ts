@@ -7542,42 +7542,112 @@ describe("live updates, events, and sandboxed custom block", () => {
               const svg = host.querySelector<SVGSVGElement>("svg.smap-svg")!;
               const cr = host.querySelector<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
               const scale = cr.width / svg.viewBox.baseVal.width;
-              const overX = (r: DOMRect) => r.left < cr.left - 0.5 || r.right > cr.right + 0.5;
+              const overX = (r: { left: number; right: number }) => r.left < cr.left - 0.5 || r.right > cr.right + 0.5;
+              const shown = (el: Element, minOpacity = 0.35) => {
+                for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                  const cs = getComputedStyle(n);
+                  if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < minOpacity) return false;
+                }
+                return true;
+              };
+              const alpha = (c: string) => {
+                if (!c || c === "none" || c === "transparent") return 0;
+                const slash = c.match(/\/\s*([0-9.]+)\s*\)/);
+                if (slash) return Number(slash[1]);
+                const m = c.match(/rgba?\(([^)]+)\)/);
+                if (!m) return 1;
+                const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+                return parts.length >= 4 ? parts[3] : 1;
+              };
+              const painted = (el: Element, minOpacity = 0.35) => {
+                if (!shown(el, minOpacity)) return false;
+                const cs = getComputedStyle(el);
+                const hasFill = cs.fill !== "none" && !cs.fill.startsWith("url(") && alpha(cs.fill) * Number(cs.fillOpacity || 1) > 0.05;
+                const hasStroke = cs.stroke !== "none" && alpha(cs.stroke) * Number(cs.strokeOpacity || 1) > 0.05 && parseFloat(cs.strokeWidth || "0") > 0;
+                return hasFill || hasStroke;
+              };
+              const paintX = (el: Element) => {
+                const r = el.getBoundingClientRect();
+                const cs = getComputedStyle(el);
+                const sw =
+                  el.tagName.toLowerCase() !== "text" && cs.stroke !== "none" && alpha(cs.stroke) * Number(cs.strokeOpacity || 1) > 0.05
+                    ? parseFloat(cs.strokeWidth || "0")
+                    : 0;
+                const pad = (sw * scale) / 2;
+                return { left: r.left - pad, right: r.right + pad };
+              };
               const notes = Array.from(svg.querySelectorAll<SVGGElement>(".overview .note"));
               const stepLabels = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).filter((g) => Boolean(g.querySelector("text")));
               const blocks = Array.from(svg.querySelectorAll<SVGGElement>(".overview .block"));
               const thesis = svg.querySelector<SVGGElement>(".overview .thesis")!;
-              const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text")).filter((t) => {
-                if (!t.textContent?.trim()) return false;
-                for (let n: Element | null = t; n && n !== svg; n = n.parentElement) {
-                  const cs = getComputedStyle(n);
-                  if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.35) return false;
-                }
-                return true;
-              });
+              const texts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview text")).filter((t) => Boolean(t.textContent?.trim()) && shown(t));
+              const px = (t: SVGTextElement) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a;
+              const stepDiscTexts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text.t-paper")).filter(
+                (t) => Boolean(t.textContent?.trim()) && shown(t),
+              );
+              const stepBodyTexts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)")).filter(
+                (t) => Boolean(t.textContent?.trim()) && shown(t),
+              );
+              const paintedNotes = Array.from(svg.querySelectorAll<SVGElement>(".overview .note path, .overview .note rect, .overview .note text")).filter((el) =>
+                painted(el),
+              );
+              const paintedRoutes = Array.from(svg.querySelectorAll<SVGElement>(".overview .link path, .overview .pathlayer > .step path, .overview .lead path")).filter(
+                (el) => painted(el, 0.05),
+              );
+              const paintedStepLabels = Array.from(
+                svg.querySelectorAll<SVGElement>(".overview .pathlayer > .step circle, .overview .pathlayer > .step text, .overview .pathlayer > .step .lead path"),
+              ).filter((el) => painted(el));
+              const describeOver = (el: Element, label: string) => {
+                const b = paintX(el);
+                const overL = Math.max(0, cr.left - b.left);
+                const overR = Math.max(0, b.right - cr.right);
+                return `${label} (left -${overL.toFixed(2)}px, right +${overR.toFixed(2)}px)`;
+              };
               return {
                 canvasW: Math.round(cr.width),
                 scale,
                 cut: smap.classList.contains("cut"),
                 noteCount: notes.length,
                 stepLabelCount: stepLabels.length,
+                minStepDiscPx: stepDiscTexts.length ? Math.min(...stepDiscTexts.map(px)) : 0,
+                minStepBodyPx: stepBodyTexts.length ? Math.min(...stepBodyTexts.map(px)) : 0,
+                paintedNoteCount: paintedNotes.length,
+                paintedRouteCount: paintedRoutes.length,
+                paintedStepLabelCount: paintedStepLabels.length,
                 titleOverX: overX(thesis.getBoundingClientRect()),
                 clippedBlocks: blocks.filter((g) => overX(g.getBoundingClientRect())).length,
                 clippedNotes: notes.filter((g) => overX(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
                 clippedSteps: stepLabels.filter((g) => overX(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
                 clippedTexts: texts.filter((t) => overX(t.getBoundingClientRect())).map((t) => t.textContent?.trim() ?? ""),
+                clippedNotePlates: paintedNotes
+                  .filter((el) => overX(paintX(el)))
+                  .map((el) => describeOver(el, el.closest(".note")?.textContent?.trim() ?? el.tagName)),
+                clippedRoutes: paintedRoutes
+                  .filter((el) => overX(paintX(el)))
+                  .map((el) => describeOver(el, el.closest(".step")?.getAttribute("data-step") ?? el.closest(".link")?.getAttribute("data-link") ?? "lead")),
+                clippedPaintedSteps: paintedStepLabels
+                  .filter((el) => overX(paintX(el)))
+                  .map((el) => describeOver(el, el.closest(".step")?.textContent?.trim() ?? el.tagName)),
               };
             });
             expect(res.canvasW).toBe(wantW);
             expect(res.scale, `${arch.name} at ${wantW}px: measured scale ${res.scale}`).toBeGreaterThanOrEqual(0.84 - 0.005);
+            expect(res.minStepDiscPx, `${arch.name} at ${wantW}px: step disc px ${res.minStepDiscPx}`).toBeGreaterThanOrEqual(13 * 0.84 - 0.05);
+            expect(res.minStepBodyPx, `${arch.name} at ${wantW}px: step body px ${res.minStepBodyPx}`).toBeGreaterThanOrEqual(15 * 0.84 - 0.05);
             expect(res.cut).toBe(false);
             expect(res.noteCount).toBe(4);
             expect(res.stepLabelCount).toBeGreaterThan(0);
+            expect(res.paintedNoteCount).toBeGreaterThan(0);
+            expect(res.paintedRouteCount).toBeGreaterThan(0);
+            expect(res.paintedStepLabelCount).toBeGreaterThan(0);
             expect(res.titleOverX).toBe(false);
             expect(res.clippedBlocks).toBe(0);
             expect(res.clippedNotes).toEqual([]);
             expect(res.clippedSteps).toEqual([]);
             expect(res.clippedTexts).toEqual([]);
+            expect(res.clippedNotePlates).toEqual([]);
+            expect(res.clippedRoutes).toEqual([]);
+            expect(res.clippedPaintedSteps).toEqual([]);
           }
         }
       } finally {
