@@ -2689,9 +2689,10 @@ class Board {
         const chops = rows.some((r) => r.text && maxWord(r.text, ty) > nw + (r.n != null ? 28 : 0));
         const better =
           !spot ||
-          altSpot.cost < spot.cost ||
-          (altSpot.cost === spot.cost &&
-            (aox < sox || (!chops && aox === sox && (!altSpot.leader || leadLen(altSpot) + 12 < leadLen(spot)))));
+          aox < sox ||
+          (aox === sox &&
+            (altSpot.cost < spot.cost ||
+              (altSpot.cost === spot.cost && !chops && (!altSpot.leader || leadLen(altSpot) + 12 < leadLen(spot)))));
         if (better) {
           size = altSize;
           spot = altSpot;
@@ -3022,10 +3023,10 @@ class Board {
             const better = (aSpot, bSpot) => {
               if (!aSpot) return false;
               if (!bSpot) return true;
-              if (aSpot.cost !== bSpot.cost) return aSpot.cost < bSpot.cost;
               const ao = oxOf(aSpot);
               const bo = oxOf(bSpot);
               if (ao !== bo) return ao < bo;
+              if (aSpot.cost !== bSpot.cost) return aSpot.cost < bSpot.cost;
               if (aSpot.lc !== bSpot.lc) return aSpot.lc < bSpot.lc;
               return leadLen(aSpot) + 12 < leadLen(bSpot);
             };
@@ -4030,6 +4031,16 @@ class Board {
     return grow(this.union([...Object.values(this.G.box), ...this.G.frames.map((f) => f.rect), ...(title ? [title] : [])]), m);
   }
 
+  tallFull(E, m = this.margin()) {
+    const pad = Math.min(m, 2);
+    return this.st.stack ? this.union([E, this.coreBox(pad)]) : grow(E, pad);
+  }
+
+  tallSpan(E, m = this.margin(), full = this.tallFull(E, m)) {
+    const core = this.coreBox(m);
+    return full.w > core.w ? full : core;
+  }
+
   sizeCanvas(print) {
     const m = this.margin();
     if (print) {
@@ -4040,12 +4051,12 @@ class Board {
       this.canvas.style.height = "auto";
       return;
     }
-    const e = this.fitInline() ? this.extentBox() : this.G.ext;
+    const e = this.fitInline() || (!this.o.compact && this.st.layout === "tall") ? this.extentBox() : this.G.ext;
     const w = e.w + m * 2;
     const h = e.h + m * 2;
     this.canvas.style.aspectRatio = "";
     const cw = this.canvas.getBoundingClientRect().width;
-    const floor = !this.o.compact && this.st.layout === "tall" && cw ? Math.min(READ, cw / this.coreBox(m).w) : READ;
+    const floor = !this.o.compact && this.st.layout === "tall" && cw ? Math.min(READ, cw / this.tallSpan(e, m).w) : READ;
     const k = this.o.compact ? cw / w : Math.max(cw / w, floor);
     const maxScale = this.fitInline() && (this.st.cols > 0 || this.st.layout === "tall") ? 1 : 1.25;
     this.canvas.style.height = `${Math.ceil(this.o.fill ? this.maxH() : this.fitInline() ? Math.min(h * k, h * maxScale) : Math.min(this.maxH(), h * k, h * 1.25))}px`;
@@ -4071,18 +4082,13 @@ class Board {
     const tall = this.st.layout === "tall";
     const t = this.G.thesis;
     const title = t.lines.length ? { x: t.x, y: t.y, w: Math.max(...t.lines.map((ln) => measure(ln, this.ty.thesis))), h: t.lines.length * this.ty.thesis.lh } : null;
-    const core = this.coreBox(m);
-    const floor = tall ? Math.min(READ, r.width / core.w) : READ;
-    const span = r.width / box.w >= floor ? box : core;
+    const full = tall ? this.tallFull(E, m) : null;
+    const minSpan = tall ? this.tallSpan(E, m, full) : null;
+    const floor = tall ? Math.min(READ, r.width / minSpan.w) : READ;
+    const span = tall && r.width / box.w < floor ? minSpan : box;
     const at = (v, lo, hi) => (hi < lo ? (lo + hi) / 2 : clamp(v, lo, hi));
     const focus = sb && this.wideInline() && title ? this.union([sb, title]) : sb;
-    const tallXFor = (w) => {
-      if (E.w <= w) return E.x + E.w / 2 - w / 2;
-      if (!sb) return box.w <= w ? box.x + box.w / 2 - w / 2 : at(box.x + box.w / 2 - w / 2, core.x + core.w - w, core.x);
-      return focus && core.w <= w
-        ? at(focus.x + focus.w / 2 - w / 2, Math.max(box.x, core.x + core.w - w), Math.min(box.x + box.w - w, core.x))
-        : at(focus ? focus.x + focus.w / 2 - w / 2 : box.x, box.x, box.x + box.w - w);
-    };
+    const tallXFor = (w) => full.x + full.w / 2 - w / 2;
     if (this.o.dialog && tall) {
       const k = Math.min(1, Math.max(floor, r.width / box.w));
       const scrollH = Math.ceil(box.h * k);
