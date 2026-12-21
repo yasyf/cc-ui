@@ -7569,7 +7569,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               };
             });
             expect(res.canvasW).toBe(wantW);
-            expect(res.scale).toBeGreaterThanOrEqual(0.75);
+            expect(res.scale, `${arch.name} at ${wantW}px: measured scale ${res.scale}`).toBeGreaterThanOrEqual(0.84 - 0.005);
             expect(res.cut).toBe(false);
             expect(res.noteCount).toBe(4);
             expect(res.stepLabelCount).toBeGreaterThan(0);
