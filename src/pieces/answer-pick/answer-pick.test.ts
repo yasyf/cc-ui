@@ -10,6 +10,8 @@ import {
   createPickState,
   filterChoices,
   getFocusedChoice,
+  getVisibleChoices,
+  isChooserOpen,
   reducePick,
   shortcutHintForIndex,
   validateChoices,
@@ -251,6 +253,77 @@ describe("answer-pick pure decision rules", () => {
     expect(replacement.effect).toEqual({
       type: "pick",
       choice: { id: "opt-11", label: "Defer until contract renewal" },
+    });
+  });
+
+  test("getVisibleChoices, isChooserOpen, and hasInspect reflect filter, recordState, and inspect precedence", () => {
+    const base = createPickState({ choices: ELEVEN_CHOICES });
+    expect(getVisibleChoices(base).map((c) => c.id)).toEqual(ELEVEN_CHOICES.map((c) => c.id));
+    expect(isChooserOpen(base)).toBe(true);
+
+    const filtered = reducePick(base, { type: "filter", query: "maintenance" }).state;
+    expect(getVisibleChoices(filtered).map((c) => c.id)).toEqual(["opt-10"]);
+    const byGroup = getVisibleChoices(filtered, (choice, q) => (choice.group ?? "").toLowerCase().includes(q));
+    expect(byGroup.map((c) => c.id)).toEqual(["opt-9", "opt-10"]);
+
+    const empty = reducePick(base, { type: "filter", query: "no-match" }).state;
+    expect(getVisibleChoices(empty)).toEqual([]);
+
+    const pending = createPickState({
+      choices: ELEVEN_CHOICES,
+      recordState: { status: "pending", id: "opt-1", label: "Dual-write with backfill" },
+    });
+    expect(isChooserOpen(pending)).toBe(true);
+
+    const errored = createPickState({
+      choices: ELEVEN_CHOICES,
+      recordState: { status: "error", message: "Save failed" },
+    });
+    expect(isChooserOpen(errored)).toBe(true);
+
+    const recordedClosed = createPickState({
+      choices: ELEVEN_CHOICES,
+      recordState: { status: "recorded", id: "opt-2", label: "Shadow-read then cut over" },
+    });
+    expect(isChooserOpen(recordedClosed)).toBe(false);
+
+    const recordedOpen = createPickState({
+      choices: ELEVEN_CHOICES,
+      recordState: { status: "recorded", id: "opt-2", label: "Shadow-read then cut over" },
+      openChooserWhenRecorded: true,
+    });
+    expect(isChooserOpen(recordedOpen)).toBe(true);
+
+    const openedByChange = reducePick(recordedClosed, { type: "change" }).state;
+    expect(isChooserOpen(openedByChange)).toBe(true);
+    const closedByCancel = reducePick(openedByChange, { type: "cancelChange" }).state;
+    expect(isChooserOpen(closedByCancel)).toBe(false);
+
+    // hasInspect overrides commitOnOptionEnter on option Enter and stays silent when no choice is focused
+    const inspectState = createPickState({
+      choices: ELEVEN_CHOICES.slice(0, 3),
+      focusedId: "opt-2",
+      commitOnOptionEnter: true,
+      hasInspect: true,
+    });
+    expect(inspectState.hasInspect).toBe(true);
+    const inspectRes = reducePick(inspectState, { type: "key", key: "Enter", inInput: false, source: "option" });
+    expect(inspectRes.effect).toEqual({ type: "inspect", choice: ELEVEN_CHOICES[1]! });
+    expect(inspectRes.state.latchedChoiceId).toBeNull();
+
+    const emptyInspect = reducePick(inspectState, { type: "filter", query: "no-match" }).state;
+    expect(reducePick(emptyInspect, { type: "key", key: "Enter", inInput: false, source: "option" }).effect).toBeUndefined();
+
+    const commitState = createPickState({
+      choices: ELEVEN_CHOICES.slice(0, 3),
+      focusedId: "opt-2",
+      commitOnOptionEnter: true,
+      hasInspect: false,
+    });
+    const commitRes = reducePick(commitState, { type: "key", key: "Enter", inInput: false, source: "option" });
+    expect(commitRes.effect).toEqual({
+      type: "pick",
+      choice: { id: "opt-2", label: "Shadow-read then cut over" },
     });
   });
 });
@@ -8148,5 +8221,174 @@ document.documentElement.dataset.ready = "1";
       }
     },
     45_000,
+  );
+
+  test(
+    "mounted answer-pick supports setFocus, showList, showPreview, and hasInspect toggling via update",
+    async () => {
+      const repoRoot = resolve(import.meta.dir, "..", "..", "..");
+      const choices: PickChoice[] = [
+        { id: "c-1", label: "Alpha plan", summary: "Alpha summary", detail: "Alpha detail", cost: "$0" },
+        { id: "c-2", label: "Beta plan", summary: "Beta summary", detail: "Beta detail", cost: "$45" },
+        { id: "c-3", label: "Gamma plan", summary: "Gamma summary", detail: "Gamma detail", cost: "$90" },
+      ];
+      const choicesJson = JSON.stringify(choices).replace(/</g, "\\u003c");
+      const html = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," />
+</head><body>
+<div id="host"></div>
+<script type="module">
+import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const focusedLog = [];
+const pickedLog = [];
+const inspectedLog = [];
+const handle = mountAnswerPick(document.getElementById("host"), {
+  choices: ${choicesJson},
+  showList: false,
+  showPreview: false,
+  commitOnOptionEnter: true,
+  onFocus(choice) { focusedLog.push({ id: choice.id, label: choice.label }); },
+  onPick(choice) { pickedLog.push(choice); },
+  onInspect(choice) { inspectedLog.push({ id: choice.id, label: choice.label }); },
+});
+window.__apControls = { handle, focusedLog, pickedLog, inspectedLog };
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoFileServer(repoRoot, { "/__ap-controls.html": html });
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      const readState = () =>
+        page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: {
+                getState: () => { hasInspect: boolean; focusedId: string | null };
+                getFocused: () => { id: string; label: string } | null;
+              };
+              focusedLog: Array<{ id: string; label: string }>;
+              pickedLog: Array<{ id: string; label: string }>;
+            };
+          }).__apControls;
+          const list = document.querySelector<HTMLElement>("[data-ap-list]");
+          const preview = document.querySelector<HTMLElement>("[data-ap-preview]");
+          const bar = document.querySelector<HTMLElement>("[data-ap-bar]");
+          const commitBtn = document.querySelector<HTMLButtonElement>("[data-ap-commit]");
+          const kbd = commitBtn?.querySelector<HTMLElement>(".cc-ap-kbd");
+          const selectedOpt = document.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+          return {
+            hasInspect: api.handle.getState().hasInspect,
+            focusedId: api.handle.getFocused()?.id ?? null,
+            hasList: Boolean(list),
+            hasPreview: Boolean(preview),
+            hasPreviewLayout: Boolean(document.querySelector(".cc-ap-body.has-preview")),
+            previewTitle: preview?.querySelector(".cc-ap-preview-title")?.textContent ?? null,
+            previewText: preview?.querySelector(".cc-ap-preview-text")?.textContent ?? null,
+            previewCost: preview?.querySelector(".cc-ap-preview-cost")?.textContent ?? null,
+            selectedChoiceId: selectedOpt?.dataset.apChoiceId ?? null,
+            hasBar: Boolean(bar),
+            commitText: commitBtn?.textContent?.trim() ?? "",
+            commitEnterHint: kbd?.textContent ?? null,
+            focusedLog: [...api.focusedLog],
+            pickedLog: [...api.pickedLog],
+          };
+        });
+
+      try {
+        await page.goto(`${server.baseUrl}/__ap-controls.html`, { waitUntil: "load" });
+        await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+
+        // showList: false hides list/preview while keeping commit bar usable; hasInspect hides Enter hint
+        const initial = await readState();
+        expect(initial.hasInspect).toBe(true);
+        expect(initial.focusedId).toBe("c-1");
+        expect(initial.hasList).toBe(false);
+        expect(initial.hasPreview).toBe(false);
+        expect(initial.hasBar).toBe(true);
+        expect(initial.commitText).toBe('Pick "Alpha plan"');
+        expect(initial.commitEnterHint).toBeNull();
+
+        // setFocus updates focused choice and commit button; duplicate or unknown id is a no-op
+        await page.evaluate(() => {
+          const { handle } = (window as unknown as { __apControls: { handle: { setFocus: (id: string) => void } } }).__apControls;
+          handle.setFocus("c-3");
+          handle.setFocus("c-3");
+          handle.setFocus("missing-id");
+        });
+        const afterSetFocus = await readState();
+        expect(afterSetFocus.focusedId).toBe("c-3");
+        expect(afterSetFocus.commitText).toBe('Pick "Gamma plan"');
+        expect(afterSetFocus.focusedLog).toEqual([{ id: "c-3", label: "Gamma plan" }]);
+
+        // Enabling showList and showPreview renders both list and focused preview pane
+        await page.evaluate(() => {
+          const { handle } = (window as unknown as {
+            __apControls: { handle: { update: (patch: Record<string, unknown>) => void } };
+          }).__apControls;
+          handle.update({ showList: true, showPreview: true });
+        });
+        const withListAndPreview = await readState();
+        expect(withListAndPreview.hasList).toBe(true);
+        expect(withListAndPreview.hasPreview).toBe(true);
+        expect(withListAndPreview.hasPreviewLayout).toBe(true);
+        expect(withListAndPreview.selectedChoiceId).toBe("c-3");
+        expect(withListAndPreview.previewTitle).toBe("Gamma plan");
+        expect(withListAndPreview.previewText).toBe("Gamma detail");
+        expect(withListAndPreview.previewCost).toBe("$90");
+
+        // setFocus while visible updates both option selection and preview pane
+        await page.evaluate(() => {
+          const { handle } = (window as unknown as { __apControls: { handle: { setFocus: (id: string) => void } } }).__apControls;
+          handle.setFocus("c-2");
+        });
+        const afterSecondFocus = await readState();
+        expect(afterSecondFocus.selectedChoiceId).toBe("c-2");
+        expect(afterSecondFocus.previewTitle).toBe("Beta plan");
+        expect(afterSecondFocus.previewText).toBe("Beta detail");
+        expect(afterSecondFocus.previewCost).toBe("$45");
+        expect(afterSecondFocus.focusedLog).toEqual([
+          { id: "c-3", label: "Gamma plan" },
+          { id: "c-2", label: "Beta plan" },
+        ]);
+
+        // Clearing onInspect toggles hasInspect off (exposing Enter hint); hiding showPreview removes pane
+        await page.evaluate(() => {
+          const { handle } = (window as unknown as {
+            __apControls: { handle: { update: (patch: Record<string, unknown>) => void } };
+          }).__apControls;
+          handle.update({ showPreview: false, onInspect: null });
+        });
+        const afterUpdate = await readState();
+        expect(afterUpdate.hasPreview).toBe(false);
+        expect(afterUpdate.hasPreviewLayout).toBe(false);
+        expect(afterUpdate.hasInspect).toBe(false);
+        expect(afterUpdate.commitEnterHint).toBe("Enter");
+
+        // Hiding showList again keeps commit bar interactive
+        await page.evaluate(() => {
+          const { handle } = (window as unknown as {
+            __apControls: { handle: { update: (patch: Record<string, unknown>) => void } };
+          }).__apControls;
+          handle.update({ showList: false });
+        });
+        await page.click("[data-ap-commit]");
+        const afterCommit = await readState();
+        expect(afterCommit.hasList).toBe(false);
+        expect(afterCommit.pickedLog).toEqual([{ id: "c-2", label: "Beta plan" }]);
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+        server.stop();
+      }
+    },
+    30_000,
   );
 });
