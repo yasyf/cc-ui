@@ -829,7 +829,7 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
   {
     id: "chart",
     kind: "chart",
-    description: "SVG bar, line, or area chart (direct data or Vega-Lite spec).",
+    description: "SVG bar, line, or area chart from direct data or a top-level spec subset (categorical x, linear y; not full Vega-Lite).",
     doc: {
       title: "Proof Verification Latency",
       blocks: [
