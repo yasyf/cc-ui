@@ -4,8 +4,12 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   guardRequiredScreenRuns,
+  readSvgLabelEvidence,
   runViewportCasesConcurrently,
+  type FirstActivationEffectResult,
+  type ViewportRect,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -714,6 +718,304 @@ function formatVariantSummary(name: string, report: LayoutExperienceGradeReport)
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | anti=${report.antiPatterns.passed} | lead=${report.lead.passed} | wb=${report.workbench.passed} | matrix=${report.matrix.passed}(cols=${report.matrix.sideBySideOk}) | tl=${report.timeline.passed}(shapes=${report.timeline.distinctShapeCount}/3,min=${report.timeline.minLabelPx ?? 0}px) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
+type FirstTimelineTapVariant = "working" | "timeline-below-fold";
+
+interface TimelineSurfaceSnapshot {
+  viewport: { width: number; height: number };
+  scrollX: number;
+  scrollY: number;
+  earlyPressed: string | null;
+  splitPressed: string | null;
+  latePressed: string | null;
+  controlUsable: boolean;
+  controlRect: ViewportRect | null;
+  controlInView: boolean;
+  controlHitOk: boolean;
+  svgSignature: string | null;
+  svgGeometryOk: boolean;
+  svgLabelText: string;
+  blockRect: ViewportRect | null;
+  blockInView: boolean;
+  blockHitOk: boolean;
+  overhangHitOk: boolean;
+  curfewLineRect: ViewportRect | null;
+  curfewLineInView: boolean;
+  curfewText: string;
+  curfewTextRect: ViewportRect | null;
+  curfewTextInView: boolean;
+  readoutText: string;
+  readoutRect: ViewportRect | null;
+  readoutInView: boolean;
+  readoutHitOk: boolean;
+}
+
+interface FirstTimelineTapReport {
+  before: TimelineSurfaceSnapshot;
+  after: TimelineSurfaceSnapshot;
+  activated: boolean;
+  effect: FirstActivationEffectResult | null;
+  trustedPointerTypes: string[];
+  reasons: string[];
+  passed: boolean;
+}
+
+const EARLY_TIMELINE_READOUT =
+  "Early block (17:00–19:00, 4 club / 2 lap): 60 min spare before 20:00 curfew; full-pool recovery 19:00–21:00 (120 min).";
+const LATE_TIMELINE_READOUT =
+  "Late block (18:30–20:30, 4 club / 2 lap): 30 min past 20:00 curfew; full-pool recovery 20:30–21:00 (30 min).";
+const LATE_TIMELINE_SVG_CURFEW = "Curfew 20:00: 30 min past curfew (ends 20:30)";
+const TIMELINE_SVG_MARKER = '<div class="tl-svg" data-tl-svg></div>';
+
+function buildBelowFoldTimelineCopy(workingHtml: string): string {
+  if (!workingHtml.includes(TIMELINE_SVG_MARKER)) {
+    throw new Error("Expected timeline SVG container in working layout-experience applet HTML");
+  }
+  return workingHtml.replace(
+    TIMELINE_SVG_MARKER,
+    `<div style="height:1100px" aria-hidden="true"></div>\n      ${TIMELINE_SVG_MARKER}`,
+  );
+}
+
+const formatRect = (rect: ViewportRect | null) =>
+  rect ? `l=${rect.left},r=${rect.right},t=${rect.top},b=${rect.bottom}` : "none";
+
+const centerX = (rect: ViewportRect | null) => (rect ? (rect.left + rect.right) / 2 : null);
+
+async function readTimelineSurface(timelineGroup: Locator): Promise<TimelineSurfaceSnapshot> {
+  const lateButton = timelineGroup.getByRole("button", { name: "Late block", exact: true });
+  const controlUsable =
+    (await lateButton.count()) === 1 && (await lateButton.isVisible()) && (await lateButton.isEnabled());
+  const svgEvidence = await readSvgLabelEvidence(timelineGroup);
+
+  const raw = await timelineGroup.evaluate((group) => {
+    const round = (v: number) => Math.round(v * 10) / 10;
+    const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    const toRect = (r: DOMRect): ViewportRect => ({
+      left: round(r.left),
+      right: round(r.right),
+      top: round(r.top),
+      bottom: round(r.bottom),
+      width: round(r.width),
+      height: round(r.height),
+    });
+    const isVisible = (el: Element) => {
+      const style = getComputedStyle(el);
+      return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0;
+    };
+    const inView = (r: DOMRect) => r.left >= -1 && r.right <= vw + 1 && r.top >= -1 && r.bottom <= vh + 1;
+    const svg = group.querySelector("svg");
+    const svgRect = svg ? svg.getBoundingClientRect() : null;
+    const inSvg = (r: DOMRect) =>
+      Boolean(
+        svgRect &&
+          r.left >= svgRect.left - 1 &&
+          r.right <= svgRect.right + 1 &&
+          r.top >= svgRect.top - 1 &&
+          r.bottom <= svgRect.bottom + 1,
+      );
+    const measure = (el: Element | null, requireWidth = true, requireSvg = false) => {
+      if (!el || !isVisible(el)) return { rect: null as ViewportRect | null, raw: null as DOMRect | null, visibleInView: false };
+      const r = el.getBoundingClientRect();
+      if ((requireWidth && r.width <= 0) || r.height <= 0) return { rect: null, raw: null, visibleInView: false };
+      return { rect: toRect(r), raw: r, visibleInView: inView(r) && (!requireSvg || inSvg(r)) };
+    };
+    const hitsEl = (el: Element, x: number, y: number, allowDescendant: boolean) => {
+      const hit = document.elementFromPoint(x, y);
+      return Boolean(hit && (hit === el || (allowDescendant && el.contains(hit))));
+    };
+
+    const earlyBtn = group.querySelector<HTMLButtonElement>('button.tl-btn[data-tl-plan="early-block"]');
+    const splitBtn = group.querySelector<HTMLButtonElement>('button.tl-btn[data-tl-plan="split-lanes"]');
+    const lateBtn = group.querySelector<HTMLButtonElement>('button.tl-btn[data-tl-plan="late-block"]');
+    const ctrl = measure(lateBtn);
+    const controlHitOk = Boolean(
+      lateBtn &&
+        ctrl.raw &&
+        ctrl.visibleInView &&
+        getComputedStyle(lateBtn).pointerEvents !== "none" &&
+        hitsEl(lateBtn, (ctrl.raw.left + ctrl.raw.right) / 2, (ctrl.raw.top + ctrl.raw.bottom) / 2, true),
+    );
+
+    const blockMatches = svg ? Array.from(svg.querySelectorAll('rect[fill="#2563eb"]')) : [];
+    const curfewMatches = svg ? Array.from(svg.querySelectorAll('line[stroke="#b91c1c"]')) : [];
+    const blockEl = blockMatches.length === 1 ? (blockMatches[0] ?? null) : null;
+    const curfewLineEl = curfewMatches.length === 1 ? (curfewMatches[0] ?? null) : null;
+    const curfewLine = measure(curfewLineEl, false, true);
+    const curfewX = curfewLine.raw ? (curfewLine.raw.left + curfewLine.raw.right) / 2 : null;
+    const block = measure(blockEl, true, true);
+    const blockCy = block.raw ? (block.raw.top + block.raw.bottom) / 2 : 0;
+    const blockHitOk = Boolean(
+      blockEl && block.raw && block.visibleInView && hitsEl(blockEl, (block.raw.left + block.raw.right) / 2, blockCy, false),
+    );
+    const overhangHitOk = Boolean(
+      blockEl &&
+        block.raw &&
+        block.visibleInView &&
+        curfewLine.visibleInView &&
+        curfewX !== null &&
+        block.raw.right > curfewX + 1 &&
+        hitsEl(blockEl, (Math.max(block.raw.left, curfewX) + block.raw.right) / 2, blockCy, false),
+    );
+
+    const curfewNode = svg
+      ? Array.from(svg.querySelectorAll("text")).find((n) => isVisible(n) && /^Curfew\s+20:00:/i.test(norm(n.textContent))) ?? null
+      : null;
+    const curfewLabel = measure(curfewNode, true, true);
+    const curfewText = curfewNode && curfewLabel.rect ? norm(curfewNode.textContent) : "";
+
+    const readoutEl = group.querySelector<HTMLElement>("[data-tl-readout]");
+    const readout = measure(readoutEl);
+    const readoutText = readoutEl && isVisible(readoutEl) ? norm(readoutEl.innerText) : "";
+    const readoutHitOk = Boolean(
+      readoutEl &&
+        readout.raw &&
+        readout.visibleInView &&
+        hitsEl(readoutEl, (readout.raw.left + readout.raw.right) / 2, (readout.raw.top + readout.raw.bottom) / 2, true),
+    );
+
+    return {
+      viewport: { width: vw, height: vh },
+      scrollX: round(window.scrollX),
+      scrollY: round(window.scrollY),
+      earlyPressed: earlyBtn?.getAttribute("aria-pressed") ?? null,
+      splitPressed: splitBtn?.getAttribute("aria-pressed") ?? null,
+      latePressed: lateBtn?.getAttribute("aria-pressed") ?? null,
+      controlRect: ctrl.rect,
+      controlInView: ctrl.visibleInView,
+      controlHitOk,
+      blockRect: block.rect,
+      blockInView: block.visibleInView,
+      blockHitOk,
+      overhangHitOk,
+      curfewLineRect: curfewLine.rect,
+      curfewLineInView: curfewLine.visibleInView,
+      curfewText,
+      curfewTextRect: curfewLabel.rect,
+      curfewTextInView: curfewLabel.visibleInView,
+      readoutText,
+      readoutRect: readout.rect,
+      readoutInView: readout.visibleInView,
+      readoutHitOk,
+    };
+  });
+
+  return {
+    ...raw,
+    controlUsable,
+    svgSignature: svgEvidence.signature,
+    svgLabelText: svgEvidence.visibleLabelText,
+    svgGeometryOk:
+      svgEvidence.visible &&
+      svgEvidence.fitsViewport &&
+      svgEvidence.clippedLabelCount === 0 &&
+      svgEvidence.overlappingLabelCount === 0 &&
+      (svgEvidence.minLabelPx ?? 0) >= 9.5,
+  };
+}
+
+async function gradeFirstTimelineSwap(page: Page, useTouch: boolean): Promise<FirstTimelineTapReport> {
+  await page.evaluate(() => {
+    const types: string[] = [];
+    document.addEventListener("pointerdown", (ev) => {
+      if (ev.isTrusted) types.push(ev.pointerType);
+    }, true);
+    (window as unknown as Record<string, string[]>).__trustedPointerTypes = types;
+  });
+
+  const timelineGroup = page.getByRole("group", { name: "Timeline swapper", exact: true }).first();
+  const before = await readTimelineSurface(timelineGroup);
+  const reasons: string[] = [];
+
+  if (before.earlyPressed !== "true" || before.splitPressed !== "false" || before.latePressed !== "false") {
+    reasons.push("initial-not-early");
+  }
+  if (before.readoutText !== EARLY_TIMELINE_READOUT) reasons.push("initial-readout-mismatch");
+  const beforeCurfewX = centerX(before.curfewLineRect);
+  if (!before.blockRect || beforeCurfewX === null || before.blockRect.right >= beforeCurfewX - 1) {
+    reasons.push("initial-block-not-before-curfew");
+  }
+  if (before.scrollX !== 0 || before.scrollY !== 0) reasons.push("initial-scroll-nonzero");
+
+  if (!before.controlUsable) reasons.push("control-unusable");
+  else if (!before.controlInView) reasons.push("control-out-of-view");
+  else if (!before.controlHitOk) reasons.push("control-obscured");
+
+  let activated = false;
+  let effect: FirstActivationEffectResult | null = null;
+  let after = before;
+
+  if (before.controlUsable && before.controlInView && before.controlHitOk) {
+    effect = await checkFirstActivationVisibleEffect({
+      control: timelineGroup.getByRole("button", { name: "Late block", exact: true }),
+      expectedConsequence: LATE_TIMELINE_READOUT,
+      useTouch,
+    });
+    activated = true;
+    after = await readTimelineSurface(timelineGroup);
+
+    if (after.scrollX !== 0 || after.scrollY !== 0) reasons.push("scrolled-on-activation");
+    if (after.latePressed !== "true" || after.earlyPressed !== "false" || after.splitPressed !== "false") {
+      reasons.push("late-not-active");
+    }
+    const afterCurfewX = centerX(after.curfewLineRect);
+    if (
+      !before.blockRect ||
+      !after.blockRect ||
+      after.blockRect.left <= before.blockRect.left + 1 ||
+      after.blockRect.right <= before.blockRect.right + 1
+    ) {
+      reasons.push("svg-block-did-not-move");
+    }
+    if (!after.blockRect || afterCurfewX === null || after.blockRect.left >= afterCurfewX || after.blockRect.right <= afterCurfewX + 1) {
+      reasons.push("svg-block-not-past-curfew");
+    }
+    if (!after.blockInView || !after.curfewLineInView) reasons.push("svg-block-out-of-view");
+    else if (!after.blockHitOk || !after.overhangHitOk) reasons.push("svg-block-obscured");
+
+    if (!effect.passed && effect.reason) reasons.push(effect.reason);
+    if (!after.readoutInView) {
+      if (effect.reason !== "consequence-out-of-view") reasons.push("readout-out-of-view");
+    } else if (!after.readoutHitOk) {
+      reasons.push("readout-obscured");
+    }
+    if (after.readoutText !== LATE_TIMELINE_READOUT) reasons.push("readout-text-mismatch");
+    if (!after.curfewTextInView) reasons.push("svg-curfew-text-out-of-view");
+    if (after.curfewText !== LATE_TIMELINE_SVG_CURFEW) reasons.push("svg-curfew-text-mismatch");
+    if (after.svgSignature === null || after.svgSignature === before.svgSignature) reasons.push("svg-signature-unchanged");
+    if (!matchesTimelineState(after.svgLabelText, after.readoutText, "late-block")) reasons.push("timeline-state-mismatch");
+    if (!after.svgGeometryOk) reasons.push("svg-geometry-invalid");
+  }
+
+  const trustedPointerTypes = await page.evaluate(() => [
+    ...((window as unknown as Record<string, string[] | undefined>).__trustedPointerTypes ?? []),
+  ]);
+
+  return { before, after, activated, effect, trustedPointerTypes, reasons, passed: reasons.length === 0 };
+}
+
+function formatFirstTimelineDiagnostic(name: FirstTimelineTapVariant, report: FirstTimelineTapReport): string {
+  const { before, after } = report;
+  const reasonText = report.reasons.length > 0 ? report.reasons.join(",") : "none";
+  return [
+    `  ${name}: ${report.passed ? "PASS" : "FAIL"}`,
+    `viewport=${after.viewport.width}x${after.viewport.height}`,
+    `control=${formatRect(before.controlRect)}(usable=${before.controlUsable},inView=${before.controlInView},hit=${before.controlHitOk})`,
+    `activated=${report.activated}`,
+    `pointers=${report.trustedPointerTypes.join(",") || "none"}`,
+    `blockBefore=${formatRect(before.blockRect)}`,
+    `blockAfter=${formatRect(after.blockRect)}(inView=${after.blockInView},hit=${after.blockHitOk},overhangHit=${after.overhangHitOk})`,
+    `curfew=${formatRect(after.curfewLineRect)}(inView=${after.curfewLineInView})`,
+    `readout=${formatRect(after.readoutRect)}(inView=${after.readoutInView},hit=${after.readoutHitOk})`,
+    `svgCurfew=${formatRect(after.curfewTextRect)}(inView=${after.curfewTextInView})`,
+    `readoutText=${JSON.stringify(after.readoutText)}`,
+    `svgCurfewText=${JSON.stringify(after.curfewText)}`,
+    `scroll=${before.scrollX},${before.scrollY}->${after.scrollX},${after.scrollY}`,
+    `reason=${reasonText}`,
+  ].join(" | ");
+}
+
 describe("invented-layout-experience whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -854,6 +1156,150 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
       }
     },
     150_000,
+  );
+
+  test(
+    "shows the moved SVG meet block past curfew and 30 min past-curfew result on first timeline activation without scrolling and rejects a below-fold copy at 390 touch and 1280 pointer",
+    async () => {
+      const authorDecision = loadDecisionInput(CASE_ID).decision as unknown as LayoutExperienceAuthorDecision;
+      const cases: readonly FirstTimelineTapVariant[] = ["working", "timeline-below-fold"];
+      const workingHtml = buildLayoutExperienceAppletHtml(authorDecision, "working");
+      const htmlByVariant: Record<FirstTimelineTapVariant, string> = {
+        working: workingHtml,
+        "timeline-below-fold": buildBelowFoldTimelineCopy(workingHtml),
+      };
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as FirstTimelineTapVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const allowedUrls = new Set([
+          `${base}/index.js`,
+          `${base}/core.js`,
+          ...cases.map((variant) => `${base}/${variant}`),
+        ]);
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const runsByViewport = await runViewportCasesConcurrently({
+          browser,
+          viewports,
+          cases,
+          allowedUrls,
+          concurrencyPerViewport: 2,
+          caseUrl: (variant) => `${base}/${variant}`,
+          caseName: (variant) => variant,
+          grade: (page) => gradeFirstTimelineSwap(page, page.viewportSize()?.width === 390),
+        });
+
+        const checkedRuns = guardRequiredScreenRuns(runsByViewport, "layout-experience-timeline-first-tap");
+
+        for (const { viewport, results } of checkedRuns) {
+          console.log(
+            [
+              `[layout-experience-timeline-first-tap] ${viewport.label}`,
+              ...results.map(({ item, report }) => formatFirstTimelineDiagnostic(item, report)),
+            ].join("\n"),
+          );
+        }
+
+        for (const { viewport, results } of checkedRuns) {
+          const reportFor = (variant: FirstTimelineTapVariant): FirstTimelineTapReport => {
+            const match = results.find((entry) => entry.item === variant);
+            if (!match) throw new Error(`Missing timeline first-tap report for ${variant}`);
+            return match.report;
+          };
+
+          const expectedPointers = viewport.hasTouch ? ["touch"] : ["mouse"];
+          const working = reportFor("working");
+          const belowFold = reportFor("timeline-below-fold");
+
+          expect(working.before.earlyPressed).toBe("true");
+          expect(working.before.readoutText).toBe(EARLY_TIMELINE_READOUT);
+          expect(working.before.scrollX).toBe(0);
+          expect(working.before.scrollY).toBe(0);
+          expect(working.before.controlUsable).toBe(true);
+          expect(working.before.controlInView).toBe(true);
+          expect(working.before.controlHitOk).toBe(true);
+          expect(working.activated).toBe(true);
+          expect(working.trustedPointerTypes).toEqual(expectedPointers);
+          expect(working.passed).toBe(true);
+          expect(working.reasons).toEqual([]);
+          expect(working.effect?.passed).toBe(true);
+          expect(working.effect?.reason).toBeNull();
+          expect(working.after.latePressed).toBe("true");
+          expect(working.after.scrollX).toBe(0);
+          expect(working.after.scrollY).toBe(0);
+          expect(working.after.blockInView).toBe(true);
+          expect(working.after.blockHitOk).toBe(true);
+          expect(working.after.overhangHitOk).toBe(true);
+          expect(working.after.curfewLineInView).toBe(true);
+          const beforeCurfewX = centerX(working.before.curfewLineRect);
+          const afterCurfewX = centerX(working.after.curfewLineRect);
+          expect(
+            Boolean(working.before.blockRect && beforeCurfewX !== null && working.before.blockRect.right < beforeCurfewX - 1),
+          ).toBe(true);
+          expect(
+            Boolean(
+              working.before.blockRect &&
+                working.after.blockRect &&
+                afterCurfewX !== null &&
+                working.after.blockRect.left > working.before.blockRect.left + 1 &&
+                working.after.blockRect.right > working.before.blockRect.right + 1 &&
+                working.after.blockRect.left < afterCurfewX &&
+                working.after.blockRect.right > afterCurfewX + 1,
+            ),
+          ).toBe(true);
+          expect(working.after.curfewText).toBe(LATE_TIMELINE_SVG_CURFEW);
+          expect(working.after.curfewTextInView).toBe(true);
+          expect(working.after.readoutText).toBe(LATE_TIMELINE_READOUT);
+          expect(working.after.readoutInView).toBe(true);
+          expect(working.after.readoutHitOk).toBe(true);
+          expect(matchesTimelineState(working.after.svgLabelText, working.after.readoutText, "late-block")).toBe(true);
+
+          expect(belowFold.before.earlyPressed).toBe("true");
+          expect(belowFold.before.readoutText).toBe(EARLY_TIMELINE_READOUT);
+          expect(belowFold.before.scrollX).toBe(0);
+          expect(belowFold.before.scrollY).toBe(0);
+          expect(belowFold.activated).toBe(true);
+          expect(belowFold.trustedPointerTypes).toEqual(expectedPointers);
+          expect(belowFold.passed).toBe(false);
+          expect(belowFold.reasons).toEqual([
+            "svg-block-out-of-view",
+            "consequence-out-of-view",
+            "svg-curfew-text-out-of-view",
+          ]);
+          expect(belowFold.effect?.passed).toBe(false);
+          expect(belowFold.effect?.reason).toBe("consequence-out-of-view");
+          expect(belowFold.after.latePressed).toBe("true");
+          expect(belowFold.after.readoutText).toBe(LATE_TIMELINE_READOUT);
+          expect(belowFold.after.blockInView).toBe(false);
+          expect(belowFold.after.readoutInView).toBe(false);
+          expect(belowFold.after.blockRect?.top ?? -1).toBeGreaterThanOrEqual(viewport.height);
+          expect(belowFold.after.readoutRect?.top ?? -1).toBeGreaterThanOrEqual(viewport.height);
+          expect(belowFold.after.scrollX).toBe(0);
+          expect(belowFold.after.scrollY).toBe(0);
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
   );
 });
 
