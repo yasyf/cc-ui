@@ -128,8 +128,28 @@ Each link below opens the case's author-facing `decision.json` (keeping `grading
 
 - [`invented-quiet-hours`](decisions/invented-quiet-hours/decision.json) — personal notification rules (seven options) replayed over a week of night alerts
 - [`invented-signup-switch`](decisions/invented-signup-switch/decision.json) — narrowing eight stacked options with an unoffered zero-match path and an overlapping unspecified option
-- [`invented-layout-experience`](decisions/invented-layout-experience/decision.json) — comparing three distinct interactive decision layouts on the same concrete scenario at phone and desktop widths
+- [`invented-layout-experience`](decisions/invented-layout-experience/decision.json) — comparing three distinct interactive decision layouts on the same concrete scenario at phone and desktop widths ([worked example](#worked-example))
 
 **Check the first tap before replay.** For each option that promises an immediate result, start fresh at 390 px (touch) and 1280 px (pointer). Activate it once. The option and what happens next should be visible without another press or a manual scroll. Practice must not submit an answer; only the host records a real pick.
 
 For synchronous reveals, assert that [`checkFirstActivationVisibleEffect`](../test/applet-browser-helpers.ts) passes. Give it one visible, enabled `control`, a unique `expectedConsequence` string not already in view, and `useTouch`. It checks after two animation frames; for async results, wait for the actual completion signal instead. See the [working and broken examples](../test/visible-effect-checks.test.ts).
+
+### Worked example
+
+`invented-layout-experience` chooses one interactive layout, not a swim plan: all three layouts demonstrate the same Thursday lane-shift scenario live at 390 px and 1280 px.
+
+| Layout (explore only) | Control | Concrete outcome |
+| --- | --- | --- |
+| Assumption workbench | Turnout `30`→`31` | Early block exceeds the `<= 6` cap (`7` turned away), flipping to Split lanes (`$90`). |
+| Side-by-side matrix | Swap pair | Early block vs Late block: `+90 min` curfew margin, `-$180` overtime. |
+| Timeline swapper | Swap plan | SVG block moves across the `20:00` curfew (`60 min` spare to `30 min` past). |
+
+These controls and digits `1`–`3` explore without recording; only deliberate `Pick` records the chosen layout (`Undo` clears it).
+
+Broken contrast: `text-only-timeline` updates labels while keeping SVG geometry static, so the grader rejects it (`timeline:static-svg`) at 390 and 1280 px.
+
+Sources: [`decision.json`](decisions/invented-layout-experience/decision.json), [`grading.json`](decisions/invented-layout-experience/grading.json), [browser grader](../test/layout-experience-applet-grader.ts), [grader test](../test/layout-experience-applet-grader.test.ts).
+
+```bash
+bun test ./test/layout-experience-applet-grader.test.ts
+```
