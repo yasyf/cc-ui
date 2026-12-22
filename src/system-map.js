@@ -2981,6 +2981,7 @@ class Board {
   }
 
   drawCallouts() {
+    this.noteLeads = [];
     if (this.o.compact) return;
     const loose = [...this.B.paths.map((p) => p.steps), this.B.spine.steps].flatMap((steps) => steps.filter((s) => s.from !== s.to && this.linkFor(s.from, s.to) < 0).map((s) => this.loose(s.from, s.to, steps).pts));
     const soft = [...this.routes.filter(Boolean).map((x) => x.pts), ...Object.values(this.railPts), ...loose, ...this.storyRoutePts(this.band)];
@@ -3048,7 +3049,8 @@ class Board {
         if (!spot) return;
         this.placed.push(spot.r);
         if (spot.leader) this.R("k-ink3 lead", this.rc.line(spot.leader[0][0], spot.leader[0][1], spot.leader[1][0], spot.leader[1][1], this.O({ strokeWidth: 1.1, roughness: 0.4, strokeLineDash: [3, 4] })), this.layers.notes);
-        this.drawSticky(this.layers.notes, grow(spot.r, -4), note.lines, c.text);
+        const ng = this.drawSticky(this.layers.notes, grow(spot.r, -4), note.lines, c.text);
+        if (this.o.dialog && spot.leader) this.noteLeads.push({ g: ng, leader: spot.leader });
         return;
       }
       const r = this.G.box[c.block];
@@ -3201,6 +3203,7 @@ class Board {
     const inBand = !!(this.band && (this.st.stack || this.wideInline()));
     const single = this.st.stack && this.G.colX.length === 1;
     const place = placer(hard, this.band || this.stackBand() || this.dialogBand(), this.st.stack || inBand, single, single ? Object.values(this.G.box) : null, this.routeNoteStack());
+    if (this.o.dialog) for (const nl of this.noteLeads || []) place.commit({ r: this.boxOf(nl.g), leader: nl.leader });
     const linkDirs = {};
     p.steps.forEach((s) => {
       if (s.from !== s.to) {

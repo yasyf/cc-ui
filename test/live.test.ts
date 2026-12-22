@@ -7406,34 +7406,73 @@ describe("live updates, events, and sandboxed custom block", () => {
     30_000,
   );
 
+  const glassStudioNodes: ArchDoc["nodes"] = [
+    { id: "furnace", kind: "worker", name: "Glory furnace", role: "Keeps glass molten" },
+    { id: "bench", kind: "actor", name: "Blowing bench", role: "Shapes each piece" },
+    { id: "annealer", kind: "store", medium: "memory", name: "Annealing oven", role: "Cools pieces slowly" },
+    { id: "cutter", kind: "worker", name: "Cold cutter", role: "Trims the rims" },
+    { id: "wheel", kind: "worker", name: "Polish wheel", role: "Buffs the edges" },
+    { id: "kiln", kind: "log", medium: "disk", name: "Kiln logbook", role: "Records each firing" },
+    { id: "shelf", kind: "app", name: "Gallery shelf", role: "Shows the finished work" },
+  ];
+  const glassStudioWeekSteps = [
+    { from: "shelf", to: "bench", say: "Takes a commission for six tall vases" },
+    { from: "furnace", to: "bench", say: "Hands over a gather of clear glass" },
+    { from: "bench", to: "annealer", say: "Sets the first hot vase in the oven" },
+    { from: "furnace", to: "kiln", say: "Logs the furnace heat at the hour" },
+    { from: "annealer", to: "kiln", say: "Logs the cooling curve overnight" },
+    { from: "annealer", to: "cutter", say: "Moves the cooled vase to the cutter" },
+    { from: "cutter", to: "bench", say: "Sends a cracked rim back to be redone" },
+    { from: "furnace", to: "bench", say: "Gathers fresh glass for the second try" },
+    { from: "bench", to: "annealer", say: "Sets the new vase in to cool slowly" },
+    { from: "annealer", to: "cutter", say: "Passes the vase on once it is cold" },
+    { from: "cutter", to: "wheel", say: "Trims the rim flat for polishing" },
+    { from: "wheel", to: "annealer", say: "Rewarms one vase with a hazy lip" },
+    { from: "wheel", to: "shelf", say: "Places six polished vases on show" },
+    { from: "kiln", to: "shelf", say: "Prints the firing record on the tag" },
+  ];
+  const glassStudioCrackSteps = [
+    { from: "cutter", to: "bench", say: "Sends it back" },
+    { from: "furnace", to: "bench", say: "Regathers" },
+    { from: "bench", to: "annealer", say: "Recools" },
+    { from: "annealer", to: "cutter", say: "Retrims" },
+  ];
+  const glassStudioWordyArch: ArchDoc = {
+    arch: 1,
+    name: "Glass studio",
+    title: "Molten glass is blown, cooled, cut and polished, and the logbook follows every firing to the shelf",
+    nodes: glassStudioNodes,
+    edges: [
+      { from: "furnace", to: "bench", label: "gather" },
+      { from: "bench", to: "annealer", label: "hot piece" },
+      { from: "annealer", to: "cutter", label: "cooled" },
+      { from: "cutter", to: "wheel", label: "trimmed" },
+      { from: "wheel", to: "shelf", label: "polished" },
+      { from: "furnace", to: "kiln", label: "temperature", kind: "async" },
+      { from: "annealer", to: "kiln", label: "cool curve", kind: "async" },
+      { from: "cutter", to: "bench", label: "cracked rim", kind: "control" },
+      { from: "shelf", to: "bench", label: "commission", kind: "control" },
+      { from: "wheel", to: "annealer", label: "rewarm", kind: "control" },
+      { from: "kiln", to: "shelf", label: "provenance" },
+      { from: "furnace", to: "annealer", label: "spare heat" },
+    ],
+    notes: [
+      { edge: { from: "shelf", to: "bench" }, text: "Commissions need six weeks from order to shelf" },
+      { edge: { from: "cutter", to: "bench" }, text: "About one rim in five cracks and goes back" },
+      { edge: { from: "wheel", to: "annealer" }, text: "Only vases with a hazy lip are rewarmed" },
+      { edge: { from: "kiln", to: "shelf" }, text: "Every tag carries the firing date and heat" },
+    ],
+    stories: [
+      { id: "week", label: "Commission week", tone: "ok", steps: glassStudioWeekSteps },
+      { id: "crack", label: "Cracked batch", tone: "fail", steps: glassStudioCrackSteps },
+    ],
+  };
+
   test(
     "narrow 276px and 278px phone story maps keep edge notes and step labels inside horizontal bounds at readable scale",
     async () => {
-      const nodes: ArchDoc["nodes"] = [
-        { id: "furnace", kind: "worker", name: "Glory furnace", role: "Keeps glass molten" },
-        { id: "bench", kind: "actor", name: "Blowing bench", role: "Shapes each piece" },
-        { id: "annealer", kind: "store", medium: "memory", name: "Annealing oven", role: "Cools pieces slowly" },
-        { id: "cutter", kind: "worker", name: "Cold cutter", role: "Trims the rims" },
-        { id: "wheel", kind: "worker", name: "Polish wheel", role: "Buffs the edges" },
-        { id: "kiln", kind: "log", medium: "disk", name: "Kiln logbook", role: "Records each firing" },
-        { id: "shelf", kind: "app", name: "Gallery shelf", role: "Shows the finished work" },
-      ];
-      const weekSteps = [
-        { from: "shelf", to: "bench", say: "Takes a commission for six tall vases" },
-        { from: "furnace", to: "bench", say: "Hands over a gather of clear glass" },
-        { from: "bench", to: "annealer", say: "Sets the first hot vase in the oven" },
-        { from: "furnace", to: "kiln", say: "Logs the furnace heat at the hour" },
-        { from: "annealer", to: "kiln", say: "Logs the cooling curve overnight" },
-        { from: "annealer", to: "cutter", say: "Moves the cooled vase to the cutter" },
-        { from: "cutter", to: "bench", say: "Sends a cracked rim back to be redone" },
-        { from: "furnace", to: "bench", say: "Gathers fresh glass for the second try" },
-        { from: "bench", to: "annealer", say: "Sets the new vase in to cool slowly" },
-        { from: "annealer", to: "cutter", say: "Passes the vase on once it is cold" },
-        { from: "cutter", to: "wheel", say: "Trims the rim flat for polishing" },
-        { from: "wheel", to: "annealer", say: "Rewarms one vase with a hazy lip" },
-        { from: "wheel", to: "shelf", say: "Places six polished vases on show" },
-        { from: "kiln", to: "shelf", say: "Prints the firing record on the tag" },
-      ];
+      const nodes = glassStudioNodes;
+      const weekSteps = glassStudioWeekSteps;
       const chainWeekSteps = [
         ...weekSteps.slice(0, 3),
         { from: "bench", to: "kiln", say: "Counts the pieces into the logbook" },
@@ -7441,42 +7480,8 @@ describe("live updates, events, and sandboxed custom block", () => {
         ...weekSteps.slice(5, 13),
         { from: "shelf", to: "kiln", say: "Enters each sale in the kiln logbook" },
       ];
-      const crackSteps = [
-        { from: "cutter", to: "bench", say: "Sends it back" },
-        { from: "furnace", to: "bench", say: "Regathers" },
-        { from: "bench", to: "annealer", say: "Recools" },
-        { from: "annealer", to: "cutter", say: "Retrims" },
-      ];
-      const wordyArch: ArchDoc = {
-        arch: 1,
-        name: "Glass studio",
-        title: "Molten glass is blown, cooled, cut and polished, and the logbook follows every firing to the shelf",
-        nodes,
-        edges: [
-          { from: "furnace", to: "bench", label: "gather" },
-          { from: "bench", to: "annealer", label: "hot piece" },
-          { from: "annealer", to: "cutter", label: "cooled" },
-          { from: "cutter", to: "wheel", label: "trimmed" },
-          { from: "wheel", to: "shelf", label: "polished" },
-          { from: "furnace", to: "kiln", label: "temperature", kind: "async" },
-          { from: "annealer", to: "kiln", label: "cool curve", kind: "async" },
-          { from: "cutter", to: "bench", label: "cracked rim", kind: "control" },
-          { from: "shelf", to: "bench", label: "commission", kind: "control" },
-          { from: "wheel", to: "annealer", label: "rewarm", kind: "control" },
-          { from: "kiln", to: "shelf", label: "provenance" },
-          { from: "furnace", to: "annealer", label: "spare heat" },
-        ],
-        notes: [
-          { edge: { from: "shelf", to: "bench" }, text: "Commissions need six weeks from order to shelf" },
-          { edge: { from: "cutter", to: "bench" }, text: "About one rim in five cracks and goes back" },
-          { edge: { from: "wheel", to: "annealer" }, text: "Only vases with a hazy lip are rewarmed" },
-          { edge: { from: "kiln", to: "shelf" }, text: "Every tag carries the firing date and heat" },
-        ],
-        stories: [
-          { id: "week", label: "Commission week", tone: "ok", steps: weekSteps },
-          { id: "crack", label: "Cracked batch", tone: "fail", steps: crackSteps },
-        ],
-      };
+      const crackSteps = glassStudioCrackSteps;
+      const wordyArch = glassStudioWordyArch;
       const chainArch: ArchDoc = {
         arch: 1,
         name: "Glass studio line",
@@ -7755,4 +7760,249 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     30_000,
   );
+
+  for (const { outerPad, wantW } of [
+    { outerPad: 41, wantW: 276 },
+    { outerPad: 40, wantW: 278 },
+  ]) {
+    test(
+      `expanded phone dialog keeps foreign dashed leaders clear of wrapped step text from ${wantW}px column`,
+      async () => {
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate(
+            ({ d, pad }) => {
+              const main = document.querySelector("main")!;
+              main.style.padding = `12px ${pad}px`;
+              main.style.maxWidth = "none";
+              (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = {
+                title: d.title,
+                blocks: [{ kind: "diagram", arch: d }],
+              };
+            },
+            { d: glassStudioWordyArch, pad: outerPad },
+          );
+          await page.waitForFunction(
+            () => document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>("[data-cc-arch-key]")?.dataset.archState === "ready",
+          );
+          const inlineW = await page.evaluate(() => {
+            const smap = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".smap:not(.dialog)")!;
+            smap.classList.add("still");
+            return Math.round(smap.querySelector<HTMLElement>(".smap-canvas")!.getBoundingClientRect().width);
+          });
+          expect(inlineW).toBe(wantW);
+
+          await page.evaluate(() => {
+            document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap:not(.dialog) .smap-chip[data-s="week"]')!.click();
+          });
+          expect(await waitMapStable(page, { rootSels: [".smap:not(.dialog)"], storyId: "week", minSteps: 1, still: true })).toBe(true);
+
+          await page.evaluate(() => {
+            document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap:not(.dialog) .smap-chip[data-s="crack"]')!.click();
+          });
+          expect(await waitMapStable(page, { rootSels: [".smap:not(.dialog)"], storyId: "crack", minSteps: 1, still: true })).toBe(true);
+
+          await page.evaluate(() => {
+            document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('.smap:not(.dialog) .smap-tools button[data-z="open"]')!.click();
+          });
+          expect(await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: "crack", minSteps: 1, still: true })).toBe(true);
+
+          await page.evaluate(() => {
+            document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>('dialog.smap-dialog[open] .smap-chip[data-s="week"]')!.click();
+          });
+          expect(await waitMapStable(page, { rootSels: ["dialog.smap-dialog[open] > .smap"], storyId: "week", minSteps: 1, still: true })).toBe(true);
+
+          const res = await page.evaluate(async () => {
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            const dlg = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>("dialog.smap-dialog[open] > .smap")!;
+            const svg = dlg.querySelector<SVGSVGElement>("svg.smap-svg")!;
+            const cr = dlg.querySelector<HTMLElement>(".smap-canvas")!.getBoundingClientRect();
+            const scale = cr.width / svg.viewBox.baseVal.width;
+            const overX = (r: { left: number; right: number }) => r.left < cr.left - 0.5 || r.right > cr.right + 0.5;
+            const shown = (el: Element, minOpacity = 0.35) => {
+              for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < minOpacity) return false;
+              }
+              return true;
+            };
+            const alpha = (c: string): number => {
+              if (!c || c === "none" || c === "transparent") return 0;
+              const slashVal = c.match(/\/\s*([0-9.]+)\s*\)/)?.[1];
+              if (slashVal !== undefined) return Number(slashVal);
+              const channels = c.match(/rgba?\(([^)]+)\)/)?.[1];
+              if (channels === undefined) return 1;
+              const parts = channels.split(/[\s,/]+/).filter(Boolean).map(Number);
+              return parts.length < 4 ? 1 : (parts[3] ?? 1);
+            };
+            const paintedStroke = (p: SVGPathElement, minOpacity = 0.05) => {
+              if (!shown(p, minOpacity) || !p.getScreenCTM()) return false;
+              const cs = getComputedStyle(p);
+              const r = p.getBoundingClientRect();
+              return (
+                cs.stroke !== "none" &&
+                alpha(cs.stroke) * Number(cs.strokeOpacity || 1) > 0.05 &&
+                parseFloat(cs.strokeWidth || "0") > 0 &&
+                p.getTotalLength() > 2 &&
+                (r.width > 0 || r.height > 0)
+              );
+            };
+            const isDashed = (p: SVGPathElement) => {
+              const da = getComputedStyle(p).strokeDasharray;
+              if (!da || da === "none") return false;
+              const nums = (da.match(/[0-9.]+/g) ?? []).map(Number);
+              return nums.length >= 2 && nums.every((n) => n > 0);
+            };
+            const segHitsRect = (ax: number, ay: number, bx: number, by: number, r: { left: number; right: number; top: number; bottom: number }) => {
+              let t0 = 0;
+              let t1 = 1;
+              const dx = bx - ax;
+              const dy = by - ay;
+              for (const [p, q] of [
+                [-dx, ax - r.left],
+                [dx, r.right - ax],
+                [-dy, ay - r.top],
+                [dy, r.bottom - ay],
+              ] as const) {
+                if (Math.abs(p) < 1e-9) {
+                  if (q < 0) return false;
+                } else {
+                  const t = q / p;
+                  if (p < 0) {
+                    if (t > t1) return false;
+                    if (t > t0) t0 = t;
+                  } else {
+                    if (t < t0) return false;
+                    if (t < t1) t1 = t;
+                  }
+                }
+              }
+              return t0 <= t1;
+            };
+            const px = (t: SVGTextElement) => Number(t.getAttribute("font-size")) * t.getScreenCTM()!.a;
+            const stepGroups = Array.from(svg.querySelectorAll<SVGGElement>(".overview .pathlayer > .step")).filter((g) => Boolean(g.querySelector("text")) && shown(g));
+            const linesOf = (g: SVGGElement) =>
+              Array.from(g.querySelectorAll<SVGTextElement>("text:not(.t-paper)"))
+                .filter((t) => Boolean(t.textContent?.trim()) && shown(t))
+                .flatMap((t) => {
+                  const spans = Array.from(t.querySelectorAll<SVGTSpanElement>("tspan")).filter((s) => Boolean(s.textContent?.trim()));
+                  return (spans.length ? spans : [t]).map((el, idx) => ({ idx: idx + 1, text: el.textContent?.trim() ?? "", rect: el.getBoundingClientRect() }));
+                });
+            const step14Group = stepGroups.find((g) => g.dataset.step === "13");
+            const step14Lines = step14Group ? linesOf(step14Group) : [];
+            const leaderPaths = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .lead path")).filter((p) => paintedStroke(p, 0.05));
+            const tagNoteText = "Every tag carries the firing date and heat";
+            const tagNoteGroups = Array.from(svg.querySelectorAll<SVGGElement>(".overview .note")).filter(
+              (g) => shown(g) && linesOf(g).map((l) => l.text).join(" ") === tagNoteText,
+            );
+            const tagNoteGroup = tagNoteGroups.length === 1 ? tagNoteGroups[0] : undefined;
+            const prev = tagNoteGroup?.previousElementSibling;
+            const tagNoteLeadGroup = prev instanceof SVGGElement && prev.classList.contains("lead") ? prev : null;
+            const tagNoteLeaderPaths = tagNoteLeadGroup
+              ? Array.from(tagNoteLeadGroup.querySelectorAll<SVGPathElement>("path")).filter(
+                  (p) => paintedStroke(p, 0.35) && isDashed(p) && leaderPaths.includes(p) && step14Group != null && !step14Group.contains(p),
+                )
+              : [];
+            const routePaths = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .link path, .overview .pathlayer > .step path")).filter((p) => {
+              if (p.closest(".hl") || p.closest(".lead") || !shown(p, 0.05)) return false;
+              const cs = getComputedStyle(p);
+              return cs.stroke !== "none" && parseFloat(cs.strokeWidth || "0") > 0 && p.getTotalLength() > 15;
+            });
+            const svgPt = svg.createSVGPoint();
+            const sampleHits = (paths: SVGPathElement[], targets: Array<{ g: SVGGElement; id: string; lines: Array<{ idx: number; text: string; rect: DOMRect }> }>, skipOwn: boolean) => {
+              const hits: string[] = [];
+              for (const p of paths) {
+                const ctm = p.getScreenCTM();
+                if (!ctm) continue;
+                const len = p.getTotalLength();
+                const count = Math.max(24, Math.ceil(len / 2));
+                const halfSw = (parseFloat(getComputedStyle(p).strokeWidth || "0") * scale) / 2;
+                const ownerStep = p.closest(".step")?.getAttribute("data-step");
+                const srcId = tagNoteLeaderPaths.includes(p)
+                  ? "tag-note-lead"
+                  : ownerStep != null
+                    ? `step-${Number(ownerStep) + 1}`
+                    : p.closest(".overview > g")?.getAttribute("class") || "note-lead";
+                let prev: DOMPoint | null = null;
+                for (let i = 0; i <= count; i += 1) {
+                  const raw = p.getPointAtLength((len * i) / count);
+                  svgPt.x = raw.x;
+                  svgPt.y = raw.y;
+                  const cur = svgPt.matrixTransform(ctm);
+                  if (prev) {
+                    for (const target of targets) {
+                      if (skipOwn && target.g.contains(p)) continue;
+                      for (const ln of target.lines) {
+                        const box = {
+                          left: ln.rect.left - halfSw,
+                          right: ln.rect.right + halfSw,
+                          top: ln.rect.top - halfSw,
+                          bottom: ln.rect.bottom + halfSw,
+                        };
+                        if (segHitsRect(prev.x, prev.y, cur.x, cur.y, box)) {
+                          const hit = `${target.id} line ${ln.idx} "${ln.text}" x ${srcId}`;
+                          if (!hits.includes(hit)) hits.push(hit);
+                        }
+                      }
+                    }
+                  }
+                  prev = cur;
+                }
+              }
+              return hits;
+            };
+            const allTargets = stepGroups.map((g) => ({
+              g,
+              id: `step-${Number(g.dataset.step ?? "-1") + 1}`,
+              lines: linesOf(g),
+            }));
+            const step14Target = step14Group ? [{ g: step14Group, id: "step-14", lines: step14Lines }] : [];
+            const stepDiscTexts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text.t-paper")).filter(
+              (t) => Boolean(t.textContent?.trim()) && shown(t),
+            );
+            const stepBodyTexts = Array.from(svg.querySelectorAll<SVGTextElement>(".overview .pathlayer > .step text:not(.t-paper)")).filter(
+              (t) => Boolean(t.textContent?.trim()) && shown(t),
+            );
+            return {
+              dialogW: Math.round(cr.width),
+              scale,
+              minStepDiscPx: stepDiscTexts.length ? Math.min(...stepDiscTexts.map(px)) : 0,
+              minStepBodyPx: stepBodyTexts.length ? Math.min(...stepBodyTexts.map(px)) : 0,
+              step14Text: step14Lines.map((l) => l.text).join(" "),
+              step14LineCount: step14Lines.length,
+              tagNoteCount: tagNoteGroups.length,
+              tagNoteLeaderCount: tagNoteLeaderPaths.length,
+              foreignLeaderCount: step14Group ? leaderPaths.filter((p) => !step14Group.contains(p)).length : 0,
+              routeCount: routePaths.length,
+              step14LeaderHits: sampleHits(leaderPaths, step14Target, true),
+              allStepLeaderHits: sampleHits(leaderPaths, allTargets, true),
+              step14RouteHits: sampleHits(routePaths, step14Target, false),
+              clippedSteps: stepGroups.filter((g) => overX(g.getBoundingClientRect())).map((g) => g.textContent?.trim() ?? ""),
+            };
+          });
+
+          expect(res.dialogW).toBe(390);
+          expect(res.scale, `inline ${wantW}px -> expanded dialog scale ${res.scale}`).toBeGreaterThanOrEqual(0.84 - 0.005);
+          expect(res.minStepDiscPx, `inline ${wantW}px -> expanded disc px ${res.minStepDiscPx}`).toBeGreaterThanOrEqual(13 * 0.84 - 0.05);
+          expect(res.minStepBodyPx, `inline ${wantW}px -> expanded body px ${res.minStepBodyPx}`).toBeGreaterThanOrEqual(15 * 0.84 - 0.05);
+          expect(res.step14Text).toBe("Prints the firing record on the tag");
+          expect(res.step14LineCount, `inline ${wantW}px -> step 14 wrapped lines`).toBe(6);
+          expect(res.tagNoteCount, `inline ${wantW}px -> firing-date note visible`).toBe(1);
+          expect(res.tagNoteLeaderCount, `inline ${wantW}px -> firing-date note painted dashed connector measured`).toBe(1);
+          expect(res.foreignLeaderCount, `inline ${wantW}px -> visible foreign leaders`).toBeGreaterThan(0);
+          expect(res.routeCount, `inline ${wantW}px -> visible route paths`).toBeGreaterThan(0);
+          expect(res.step14LeaderHits, `inline ${wantW}px -> foreign dashed leader crosses step 14`).toEqual([]);
+          expect(res.allStepLeaderHits, `inline ${wantW}px -> foreign dashed leader crosses story step`).toEqual([]);
+          expect(res.step14RouteHits, `inline ${wantW}px -> route crosses step 14`).toEqual([]);
+          expect(res.clippedSteps, `inline ${wantW}px -> clipped dialog steps`).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      },
+      30_000,
+    );
+  }
 });
