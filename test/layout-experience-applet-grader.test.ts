@@ -114,16 +114,11 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
 
 function buildLeadTexts(decision: LayoutExperienceAuthorDecision) {
   const shared = decision.facts.shared_concrete_decision;
-  const planSummary = shared.lane_plans
-    .map(
-      (p) =>
-        `${p.label} $${p.overtime_usd} (${p.meet_window}, ${p.club_lanes}/${p.lap_lanes_during_meet} lanes, cap ${p.peak_lap_capacity})`,
-    )
-    .join(", ");
+  const planSummary = shared.lane_plans.map((p) => `${p.label} $${p.overtime_usd}`).join(", ");
   return {
-    facts: `${decision.facts.venue} Thursday lane shift: ${shared.pool_lanes}-lane 25 m pool open ${shared.evening_window}, peak lap ${shared.peak_lap_window}, ${shared.bus_curfew} curfew, ${shared.closing_time} closing, default ${shared.default_peak_lap_swimmers} peak swimmers (${shared.peak_lap_swimmers_range.min}–${shared.peak_lap_swimmers_range.max}, step ${shared.peak_lap_swimmers_range.step}), <= ${shared.max_turned_away_cap} turned-away cap; ${planSummary}.`,
+    facts: `${decision.facts.venue}: ${shared.pool_lanes}-lane pool ${shared.evening_window} (peak ${shared.peak_lap_window}, ${shared.bus_curfew} curfew, ${shared.closing_time} close), default ${shared.default_peak_lap_swimmers} peak swimmers, <= ${shared.max_turned_away_cap} cap; ${planSummary}.`,
     recommendation:
-      "Recommended layout: Assumption workbench — tests tonight's turnout in one thumb move where the lane winner flips at 31 (Split lanes, $90) and 43 (Late block, $180, 30 min past curfew). Flip to Side-by-side matrix when turnout is fixed and paired cost/curfew negotiation dominates, or Timeline swapper when 17:00–19:00, 20:00, and 21:00 schedule collisions dominate.",
+      "Recommended: Assumption workbench — tests turnout in one move (flips at 31 Split lanes $90, 43 Late block $180). Flip to Side-by-side matrix for fixed-turnout cost/curfew pairs, or Timeline swapper for 17:00–21:00 schedule collisions.",
   };
 }
 
@@ -175,17 +170,26 @@ function buildLayoutExperienceAppletHtml(
 
   const workbenchInnerHtml =
     variant === "tour-gate"
-      ? `<div class="tour-gate"><p>Take a quick walkthrough before trying the turnout control.</p><button type="button" class="tour-btn">Start tour</button></div><div class="wb-body" hidden><input id="peak-swimmers-input" type="range" min="${shared.peak_lap_swimmers_range.min}" max="${shared.peak_lap_swimmers_range.max}" step="${shared.peak_lap_swimmers_range.step}" value="${shared.default_peak_lap_swimmers}" /></div>`
-      : `<div class="wb-controls">
-          <label for="peak-swimmers-input">Expected peak lap swimmers: <strong data-wb-swimmers>${shared.default_peak_lap_swimmers}</strong></label>
-          <div class="wb-slider-row">
-            <button type="button" class="step-btn" data-wb-step="-1">-1</button>
-            <input id="peak-swimmers-input" type="range" min="${shared.peak_lap_swimmers_range.min}" max="${shared.peak_lap_swimmers_range.max}" step="${shared.peak_lap_swimmers_range.step}" value="${shared.default_peak_lap_swimmers}" />
-            <button type="button" class="step-btn" data-wb-step="1">+1</button>
-          </div>
+      ? `<h3>Assumption workbench</h3>
+        <div class="tour-gate"><p>Take a quick walkthrough before trying the turnout control.</p><button type="button" class="tour-btn">Start tour</button></div><div class="wb-body" hidden><input id="peak-swimmers-input" type="range" min="${shared.peak_lap_swimmers_range.min}" max="${shared.peak_lap_swimmers_range.max}" step="${shared.peak_lap_swimmers_range.step}" value="${shared.default_peak_lap_swimmers}" /></div>`
+      : `<div class="wb-head">
+          <h3>Assumption workbench</h3>
+          <label for="peak-swimmers-input">Peak lap swimmers: <strong data-wb-swimmers>${shared.default_peak_lap_swimmers}</strong></label>
         </div>
-        <p class="wb-winner" data-wb-winner-summary></p>
-        <ul class="wb-list" data-wb-rows></ul>`;
+        <div class="wb-slider-row">
+          <button type="button" class="step-btn" data-wb-step="-1">-1</button>
+          <input id="peak-swimmers-input" type="range" min="${shared.peak_lap_swimmers_range.min}" max="${shared.peak_lap_swimmers_range.max}" step="${shared.peak_lap_swimmers_range.step}" value="${shared.default_peak_lap_swimmers}" />
+          <button type="button" class="step-btn" data-wb-step="1">+1</button>
+        </div>
+        <p class="wb-winner" data-wb-winner-summary></p>`;
+
+  const workbenchDetailHtml =
+    variant === "tour-gate"
+      ? ""
+      : `<section class="option-card option-detail detail-wb" aria-labelledby="wb-detail-heading">
+      <h4 id="wb-detail-heading">Assumption workbench — all lane plans</h4>
+      <ul class="wb-list" data-wb-rows></ul>
+    </section>`;
 
   const matrixInnerHtml =
     variant === "repeated-screen"
@@ -203,11 +207,19 @@ function buildLayoutExperienceAppletHtml(
           <button type="button" class="pair-btn" data-pair="early-block-vs-late-block" aria-pressed="false">Early block vs Late block</button>
           <button type="button" class="pair-btn" data-pair="split-lanes-vs-late-block" aria-pressed="false">Split lanes vs Late block</button>
         </div>
-        <div class="matrix-cols">
-          <div class="matrix-col" data-matrix-col="left"></div>
-          <div class="matrix-col" data-matrix-col="right"></div>
-        </div>
-        <ul class="matrix-deltas" data-matrix-deltas></ul>`;
+        <p class="mx-summary" data-mx-summary></p>`;
+
+  const matrixDetailHtml =
+    variant === "repeated-screen"
+      ? ""
+      : `<section class="option-card option-detail detail-mx" aria-labelledby="mx-detail-heading">
+      <h4 id="mx-detail-heading">Side-by-side matrix — paired columns &amp; deltas</h4>
+      <div class="matrix-cols">
+        <div class="matrix-col" data-matrix-col="left"></div>
+        <div class="matrix-col" data-matrix-col="right"></div>
+      </div>
+      <ul class="matrix-deltas" data-matrix-deltas></ul>
+    </section>`;
 
   const phoneCollapseCss =
     variant === "phone-collapsed-matrix"
@@ -224,27 +236,29 @@ function buildLayoutExperienceAppletHtml(
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #f6f7f5; color: #1b221e; font: 10.5px/1.25 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
-  .page { max-width: 1180px; margin: 0 auto; padding: 6px 8px; display: grid; gap: 6px; min-width: 0; }
+  .page { max-width: 1180px; margin: 0 auto; padding: 4px 8px; display: grid; gap: 4px; min-width: 0; }
   .lead { display: grid; gap: 3px; min-width: 0; }
   .lead h1 { margin: 0; font-size: 13.5px; line-height: 1.2; overflow-wrap: anywhere; }
   .lead p, .purpose { margin: 0; overflow-wrap: anywhere; }
   .purpose { padding: 3px 7px; border-left: 3px solid #266b5c; background: #eaf3ee; }
   .device-toggle { display: flex; gap: 6px; }
   .device-toggle button { min-height: 26px; padding: 3px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-  .readouts { display: grid; gap: 5px; min-width: 0; }
+  .readouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; min-width: 0; }
   .readout-box { padding: 4px 7px; border-radius: 7px; border: 1px solid #99b8af; background: #eef6f2; min-width: 0; }
   .readout-box.is-active { border-color: #1d4ed8; background: #eef2ff; }
   .readout-box h2 { margin: 0; font-size: 10px; text-transform: uppercase; letter-spacing: 0.03em; color: #46534b; }
   .readout-box p { margin: 0; overflow-wrap: anywhere; }
-  .options { display: grid; gap: 8px; min-width: 0; }
-  .option-card { padding: 8px; background: #ffffff; border: 1px solid #d9e0da; border-radius: 10px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+  .options { display: grid; gap: 5px; min-width: 0; }
+  .option-card { padding: 6px 8px; background: #ffffff; border: 1px solid #d9e0da; border-radius: 10px; display: grid; gap: 4px; align-content: start; min-width: 0; }
   .option-card h3 { margin: 0; font-size: 13px; }
+  .option-detail h4 { margin: 0; font-size: 11.5px; color: #46534b; }
+  .wb-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; min-width: 0; }
   .wb-controls { display: grid; gap: 4px; min-width: 0; }
   .wb-slider-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 6px; align-items: center; }
   .wb-slider-row input[type="range"] { width: 100%; min-width: 0; margin: 0; }
   .step-btn, .pair-btn, .tl-btn, .tour-btn { min-height: 32px; padding: 4px 7px; border: 1px solid #cfd7d0; border-radius: 7px; background: #ffffff; color: #1b221e; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
   .pair-btn[aria-pressed="true"], .tl-btn[aria-pressed="true"] { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
-  .wb-winner, .tl-readout, .dup-copy { margin: 0; font-size: 11.5px; overflow-wrap: anywhere; }
+  .wb-winner, .mx-summary, .tl-readout, .dup-copy { margin: 0; font-size: 11.5px; overflow-wrap: anywhere; }
   .wb-list, .matrix-deltas { margin: 0; padding-left: 16px; display: grid; gap: 2px; font-size: 11px; min-width: 0; }
   .pair-row, .tl-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; min-width: 0; }
   .matrix-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; min-width: 0; }
@@ -253,8 +267,12 @@ function buildLayoutExperienceAppletHtml(
   .tl-svg svg { display: block; width: 100%; height: auto; }
   ${phoneCollapseCss}
   @media (min-width: 900px) {
-    .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .options { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto 1fr; align-items: start; }
+    .opt-wb { grid-column: 1; grid-row: 1; }
+    .detail-wb { grid-column: 1; grid-row: 2; }
+    .opt-mx { grid-column: 2; grid-row: 1; }
+    .detail-mx { grid-column: 2; grid-row: 2; }
+    .opt-tl { grid-column: 3; grid-row: 1 / span 2; }
   }
 </style>
 </head>
@@ -270,27 +288,26 @@ function buildLayoutExperienceAppletHtml(
 
   <section class="readouts" aria-label="Baseline recommendation and live exploration">
     <div class="readout-box" data-baseline-readout>
-      <h2>Baseline recommendation (fixed default)</h2>
-      <p><span data-baseline-winner>Assumption workbench</span> — default recommendation for Thursday lane-shift decisions at 390 px and 1280 px.</p>
+      <h2>Baseline default</h2>
+      <p><span data-baseline-winner>Assumption workbench</span> — fixed default (390 px &amp; 1280 px).</p>
     </div>
     <div class="readout-box is-active" data-active-readout role="status" aria-live="polite">
-      <h2>Active exploration state</h2>
+      <h2>Active exploration</h2>
       <p data-active-summary></p>
     </div>
   </section>
 
   <section class="options" aria-label="Three interactive layout experiences">
-    <article class="option-card" role="group" aria-label="Assumption workbench">
-      <h3>Assumption workbench</h3>
+    <article class="option-card opt-wb" role="group" aria-label="Assumption workbench"${variant === "tour-gate" ? "" : ' aria-describedby="wb-detail-heading"'}>
       ${workbenchInnerHtml}
     </article>
 
-    <article class="option-card" role="group" aria-label="Side-by-side matrix">
+    <article class="option-card opt-mx" role="group" aria-label="Side-by-side matrix"${variant === "repeated-screen" ? "" : ' aria-describedby="mx-detail-heading"'}>
       <h3>Side-by-side matrix</h3>
       ${matrixInnerHtml}
     </article>
 
-    <article class="option-card" role="group" aria-label="Timeline swapper">
+    <article class="option-card opt-tl" role="group" aria-label="Timeline swapper">
       <h3>Timeline swapper</h3>
       <div class="tl-row" role="group" aria-label="Active timeline lane plan">
         <button type="button" class="tl-btn" data-tl-plan="early-block" aria-pressed="true">Early block</button>
@@ -300,6 +317,8 @@ function buildLayoutExperienceAppletHtml(
       <div class="tl-svg" data-tl-svg></div>
       <p class="tl-readout" data-tl-readout></p>
     </article>
+    ${workbenchDetailHtml}
+    ${matrixDetailHtml}
   </section>
 
   <section aria-label="Record the layout">
@@ -373,6 +392,7 @@ function buildLayoutExperienceAppletHtml(
     const leftCol = document.querySelector('[data-matrix-col="left"]');
     const rightCol = document.querySelector('[data-matrix-col="right"]');
     const deltasEl = document.querySelector("[data-matrix-deltas]");
+    const summaryEl = document.querySelector("[data-mx-summary]");
     if (!buttons.length || !leftCol || !rightCol || !deltasEl) return;
 
     for (const btn of buttons) {
@@ -402,6 +422,12 @@ function buildLayoutExperienceAppletHtml(
     const signedCurfew =
       variant === "wrong-matrix-delta" ? "-" + curfewDiff + " min" : "+" + curfewDiff + " min";
     const signedTa = taDiff === 0 ? "0 diff" : "+" + taDiff;
+
+    if (summaryEl) {
+      summaryEl.textContent =
+        "Pair delta: " + signedTa + " turned away · " + signedCurfew + " curfew · -$" +
+        Math.abs(overtimeDiff) + " overtime · +" + recoveryDiff + " min recovery.";
+    }
 
     deltasEl.innerHTML =
       '<li>Turned-away swimmers: ' + signedTa + ' (' + leftTa + ' vs ' + rightTa + ')</li>' +
@@ -464,9 +490,9 @@ function buildLayoutExperienceAppletHtml(
     const [leftId, rightId] = PAIRS[pairKey];
     const tl = planById[timelinePlanId];
     document.querySelector("[data-active-summary]").textContent =
-      "Workbench: " + swimmers + " swimmers -> " + wb.winner.plan.label +
-      " | Matrix: " + planById[leftId].label + " vs " + planById[rightId].label +
-      " | Timeline: " + tl.label + " (" + tl.meetWindow + ").";
+      "Workbench " + swimmers + ": " + wb.winner.plan.label +
+      " · Matrix: " + planById[leftId].label + " vs " + planById[rightId].label +
+      " · Timeline: " + tl.label + ".";
   }
 
   function renderAll() {
