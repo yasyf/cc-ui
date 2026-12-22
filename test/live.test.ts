@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Browser } from "playwright-core";
-import { DEMO_NOW, DEMO_RUN_STEPS, DEMO_VIDEO_SRC, SHARED_ROWS } from "../src/examples.ts";
+import { BLOCK_EXAMPLES, DEMO_NOW, DEMO_RUN_STEPS, DEMO_VIDEO_SRC, SHARED_ROWS } from "../src/examples.ts";
 import { buildCustomSrcdoc } from "../src/lib/custom.ts";
 import { startAssetServer } from "../src/shot.ts";
 import type { ArchDoc, PageDoc } from "../src/types.ts";
@@ -8007,7 +8007,7 @@ describe("live updates, events, and sandboxed custom block", () => {
   }
 
   test(
-    "story block steps via step nav, Next/Back buttons, and j/k/Arrow keys with boundary clamping",
+    "story block steps via step nav, Next/Back buttons, and j/k/Arrow keys without hijacking Ask textarea",
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
@@ -8030,6 +8030,7 @@ describe("live updates, events, and sandboxed custom block", () => {
               { label: "Verify", text: "Check zero checksum drift after cutover." },
             ],
           },
+          { kind: "cards", title: "Decision", items: ["dec-401"], scope: "lane:shopdb-v2" },
         ],
       };
 
@@ -8051,11 +8052,15 @@ describe("live updates, events, and sandboxed custom block", () => {
       try {
         await page.goto(server.url, { waitUntil: "load" });
         await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
-        await page.evaluate((d) => {
-          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
-          el.tabIndex = 0;
-          el.doc = d;
-        }, doc);
+        await page.evaluate(
+          ({ d, rows }) => {
+            const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown; rows: unknown };
+            el.tabIndex = 0;
+            el.rows = rows;
+            el.doc = d;
+          },
+          { d: doc, rows: SHARED_ROWS },
+        );
 
         expect(await readStepper()).toEqual({
           activeIdx: 0,
@@ -8114,9 +8119,327 @@ describe("live updates, events, and sandboxed custom block", () => {
         await page.keyboard.press("k");
         expect((await readStepper()).activeIdx).toBe(0);
 
+        // Move to middle step so neither j nor k is at a boundary, then type j and k in the Ask textarea
+        await page.keyboard.press("j");
+        expect((await readStepper()).activeIdx).toBe(1);
+        const askReady = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const details = root.querySelector<HTMLDetailsElement>('details[data-key="ask-dec-401"]')!;
+          details.open = true;
+          const textarea = details.querySelector<HTMLTextAreaElement>("textarea")!;
+          textarea.focus();
+          const rect = textarea.getBoundingClientRect();
+          return {
+            visible: rect.width > 0 && rect.height > 0,
+            focused: root.activeElement === textarea,
+          };
+        });
+        expect(askReady).toEqual({ visible: true, focused: true });
+
+        const readAskDraft = () =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector("cc-page")!
+                .shadowRoot!.querySelector<HTMLTextAreaElement>('details[data-key="ask-dec-401"] textarea')!.value,
+          );
+
+        await page.keyboard.press("j");
+        expect(await readAskDraft()).toBe("j");
+        expect(await readStepper()).toEqual({
+          activeIdx: 1,
+          seenIndices: [0],
+          bodyText: "Route new traffic to the new cluster.",
+          footLabels: ["‹ Back", "Next: Verify ›"],
+        });
+
+        await page.keyboard.press("k");
+        expect(await readAskDraft()).toBe("jk");
+        expect(await readStepper()).toEqual({
+          activeIdx: 1,
+          seenIndices: [0],
+          bodyText: "Route new traffic to the new cluster.",
+          footLabels: ["‹ Back", "Next: Verify ›"],
+        });
+
         expect(errors).toEqual([]);
       } finally {
         await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "chart block displays labels and plotted bars inside chart bounds at 390px phone width",
+    async () => {
+      const chartDoc = BLOCK_EXAMPLES.find((e) => e.id === "chart")!.doc;
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      try {
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+        }, chartDoc);
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        });
+
+        const res = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const svg = root.querySelector<SVGSVGElement>("svg.cc-svg-chart")!;
+          const svgRect = svg.getBoundingClientRect();
+          const svgStyle = getComputedStyle(svg);
+          const inner = {
+            left: svgRect.left + (parseFloat(svgStyle.borderLeftWidth) || 0),
+            right: svgRect.right - (parseFloat(svgStyle.borderRightWidth) || 0),
+            top: svgRect.top + (parseFloat(svgStyle.borderTopWidth) || 0),
+            bottom: svgRect.bottom - (parseFloat(svgStyle.borderBottomWidth) || 0),
+          };
+          const withinChart = (r: DOMRect) =>
+            r.left >= inner.left - 0.5 &&
+            r.right <= inner.right + 0.5 &&
+            r.top >= inner.top - 0.5 &&
+            r.bottom <= inner.bottom + 0.5;
+          const isVisible = (el: Element) => {
+            const cs = getComputedStyle(el);
+            return cs.display !== "none" && cs.visibility !== "hidden" && Number(cs.opacity) > 0;
+          };
+
+          const labels = Array.from(svg.querySelectorAll<SVGTextElement>("text")).map((t) => {
+            const r = t.getBoundingClientRect();
+            return {
+              text: (t.textContent ?? "").trim(),
+              visible: isVisible(t) && r.width > 0 && r.height > 0,
+              insideChart: withinChart(r),
+              left: r.left,
+              right: r.right,
+              top: r.top,
+            };
+          });
+
+          const bars = Array.from(svg.querySelectorAll<SVGRectElement>("rect")).map((rect) => {
+            const r = rect.getBoundingClientRect();
+            const fill = getComputedStyle(rect).fill;
+            return {
+              title: (rect.querySelector("title")?.textContent ?? "").trim(),
+              visible: isVisible(rect) && fill !== "none" && fill !== "transparent" && r.width > 0 && r.height > 0,
+              insideChart: withinChart(r),
+              height: r.height,
+              left: r.left,
+              right: r.right,
+              bottom: r.bottom,
+            };
+          });
+
+          return {
+            docOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            svgVisible: isVisible(svg) && svgRect.width > 0 && svgRect.height > 0,
+            svgInViewport: svgRect.left >= 0 && svgRect.right <= window.innerWidth + 0.5,
+            labels,
+            bars,
+          };
+        });
+
+        expect(errors).toEqual([]);
+        expect(res.docOverflow).toBe(false);
+        expect(res.svgVisible).toBe(true);
+        expect(res.svgInViewport).toBe(true);
+
+        const labelTexts = res.labels.map((l) => l.text);
+        for (const expected of ["0", "1.5", "3", "4.5", "6", "wal_core", "mvcc_lock", "btree_key", "txn_log", "Module", "Seconds"]) {
+          expect(labelTexts).toContain(expected);
+        }
+        for (const label of res.labels) {
+          expect(label.visible).toBe(true);
+          expect(label.insideChart).toBe(true);
+        }
+
+        const catLabels = ["wal_core", "mvcc_lock", "btree_key", "txn_log"].map((name) => {
+          const hit = res.labels.find((l) => l.text === name);
+          if (!hit) throw new Error(`Missing category label ${name}`);
+          return hit;
+        });
+        for (let i = 1; i < catLabels.length; i++) {
+          expect(catLabels[i - 1]!.right).toBeLessThan(catLabels[i]!.left);
+        }
+
+        expect(res.bars.map((b) => b.title)).toEqual([
+          "wal_core: 4.2",
+          "mvcc_lock: 2.8",
+          "btree_key: 5.6",
+          "txn_log: 3.1",
+        ]);
+        for (let i = 0; i < res.bars.length; i++) {
+          const bar = res.bars[i]!;
+          const catLabel = catLabels[i]!;
+          expect(bar.visible).toBe(true);
+          expect(bar.insideChart).toBe(true);
+          expect(bar.bottom).toBeLessThan(catLabel.top);
+          const barCenter = (bar.left + bar.right) / 2;
+          const labelCenter = (catLabel.left + catLabel.right) / 2;
+          expect(Math.abs(barCenter - labelCenter)).toBeLessThan(4);
+        }
+        const [walBar, mvccBar, btreeBar, txnBar] = res.bars;
+        expect(btreeBar!.height).toBeGreaterThan(walBar!.height);
+        expect(walBar!.height).toBeGreaterThan(txnBar!.height);
+        expect(txnBar!.height).toBeGreaterThan(mvccBar!.height);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "compare block displays recommendation badge and signed points with their options at 1280px and 390px",
+    async () => {
+      const compareDoc = BLOCK_EXAMPLES.find((e) => e.id === "compare")!.doc;
+
+      for (const width of [1280, 390]) {
+        const context = await browser.newContext({
+          viewport: { width, height: width <= 480 ? 844 : 900 },
+          deviceScaleFactor: 2,
+        });
+        const page = await context.newPage();
+        const errors: string[] = [];
+        page.on("pageerror", (err) => errors.push(err.message));
+        page.on("console", (msg) => {
+          if (msg.type() === "error") errors.push(msg.text());
+        });
+
+        try {
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          }, compareDoc);
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          });
+
+          const res = await page.evaluate(() => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const isVisible = (el: Element) => {
+              const cs = getComputedStyle(el);
+              return cs.display !== "none" && cs.visibility !== "hidden" && Number(cs.opacity) > 0;
+            };
+            const cards = Array.from(root.querySelectorAll<HTMLElement>("article.cc-compare-card")).map((card) => {
+              const cardRect = card.getBoundingClientRect();
+              const cardStyle = getComputedStyle(card);
+              const badgeEl = card.querySelector<HTMLElement>(":scope > header .cc-rec");
+              const badgeRect = badgeEl?.getBoundingClientRect();
+              const badgeStyle = badgeEl ? getComputedStyle(badgeEl) : null;
+              const points = Array.from(card.querySelectorAll<HTMLLIElement>("ul.cc-compare-pts > li")).map((li) => {
+                const liRect = li.getBoundingClientRect();
+                const liStyle = getComputedStyle(li);
+                const markerStyle = getComputedStyle(li, "::marker");
+                return {
+                  text: (li.textContent ?? "").trim(),
+                  visible: isVisible(li) && liRect.width > 0 && liRect.height > 0,
+                  display: liStyle.display,
+                  textColor: liStyle.color,
+                  marker: markerStyle.content.replace(/^["']|["']$/g, "").trim(),
+                  markerColor: markerStyle.color,
+                  insideCardWithMarkerRoom:
+                    liRect.left > cardRect.left + 8 &&
+                    liRect.right <= cardRect.right + 0.5 &&
+                    liRect.top >= cardRect.top - 0.5 &&
+                    liRect.bottom <= cardRect.bottom + 0.5,
+                };
+              });
+              return {
+                title: (card.querySelector(":scope > header > strong")?.textContent ?? "").trim(),
+                consequence: (card.querySelector(":scope > p.cc-compare-text")?.textContent ?? "").trim(),
+                visible: isVisible(card) && cardRect.width > 0 && cardRect.height > 0,
+                inViewport: cardRect.left >= 0 && cardRect.right <= window.innerWidth + 0.5,
+                backgroundColor: cardStyle.backgroundColor,
+                borderColor: cardStyle.borderTopColor,
+                badge:
+                  badgeEl && badgeRect && badgeStyle
+                    ? {
+                        text: (badgeEl.textContent ?? "").trim(),
+                        visible: isVisible(badgeEl) && badgeRect.width > 0 && badgeRect.height > 0,
+                        color: badgeStyle.color,
+                        backgroundColor: badgeStyle.backgroundColor,
+                        insideCard:
+                          badgeRect.left >= cardRect.left - 0.5 &&
+                          badgeRect.right <= cardRect.right + 0.5 &&
+                          badgeRect.top >= cardRect.top - 0.5 &&
+                          badgeRect.bottom <= cardRect.bottom + 0.5,
+                      }
+                    : null,
+                points,
+              };
+            });
+
+            return {
+              docOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+              cards,
+            };
+          });
+
+          expect(errors).toEqual([]);
+          expect(res.docOverflow).toBe(false);
+          expect(res.cards).toHaveLength(2);
+
+          const [verus, kani] = res.cards;
+          if (!verus || !kani) throw new Error("Expected two compare option cards");
+
+          expect(verus.title).toBe("Verus");
+          expect(verus.consequence).toBe("Proves unbounded invariants on pure Rust modules in seconds.");
+          expect(verus.visible).toBe(true);
+          expect(verus.inViewport).toBe(true);
+          expect(verus.badge).not.toBeNull();
+          expect(verus.badge!.text).toBe("Recommended");
+          expect(verus.badge!.visible).toBe(true);
+          expect(verus.badge!.insideCard).toBe(true);
+          expect(verus.badge!.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+          expect(verus.badge!.color).not.toBe(verus.badge!.backgroundColor);
+
+          expect(kani.title).toBe("Kani");
+          expect(kani.consequence).toBe("Model-checks arbitrary Rust with bounded unwinding.");
+          expect(kani.visible).toBe(true);
+          expect(kani.inViewport).toBe(true);
+          expect(kani.badge).toBeNull();
+
+          expect(verus.backgroundColor).not.toBe(kani.backgroundColor);
+          expect(verus.borderColor).not.toBe(kani.borderColor);
+
+          expect(verus.points.map((p) => ({ sign: p.marker, text: p.text }))).toEqual([
+            { sign: "+", text: "4.2s proof runtime in CI" },
+            { sign: "+", text: "Zero runtime overhead" },
+            { sign: "−", text: "Requires isolating pure core from async I/O" },
+          ]);
+          expect(kani.points.map((p) => ({ sign: p.marker, text: p.text }))).toEqual([
+            { sign: "+", text: "Works on existing code without refactor" },
+            { sign: "−", text: "State explosion on queue depth > 4" },
+          ]);
+
+          const allPoints = [...verus.points, ...kani.points];
+          for (const pt of allPoints) {
+            expect(pt.visible).toBe(true);
+            expect(pt.display).toBe("list-item");
+            expect(pt.insideCardWithMarkerRoom).toBe(true);
+            expect(pt.markerColor).not.toBe(pt.textColor);
+          }
+          const plusColors = new Set(allPoints.filter((p) => p.marker === "+").map((p) => p.markerColor));
+          const minusColors = new Set(allPoints.filter((p) => p.marker === "−").map((p) => p.markerColor));
+          expect(plusColors.size).toBe(1);
+          expect(minusColors.size).toBe(1);
+          expect([...plusColors][0]).not.toBe([...minusColors][0]);
+        } finally {
+          await context.close();
+        }
       }
     },
     20_000,
