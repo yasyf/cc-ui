@@ -7829,6 +7829,33 @@ describe("live updates, events, and sandboxed custom block", () => {
               }
               return true;
             };
+            const alpha = (c: string): number => {
+              if (!c || c === "none" || c === "transparent") return 0;
+              const slashVal = c.match(/\/\s*([0-9.]+)\s*\)/)?.[1];
+              if (slashVal !== undefined) return Number(slashVal);
+              const channels = c.match(/rgba?\(([^)]+)\)/)?.[1];
+              if (channels === undefined) return 1;
+              const parts = channels.split(/[\s,/]+/).filter(Boolean).map(Number);
+              return parts.length < 4 ? 1 : (parts[3] ?? 1);
+            };
+            const paintedStroke = (p: SVGPathElement, minOpacity = 0.05) => {
+              if (!shown(p, minOpacity) || !p.getScreenCTM()) return false;
+              const cs = getComputedStyle(p);
+              const r = p.getBoundingClientRect();
+              return (
+                cs.stroke !== "none" &&
+                alpha(cs.stroke) * Number(cs.strokeOpacity || 1) > 0.05 &&
+                parseFloat(cs.strokeWidth || "0") > 0 &&
+                p.getTotalLength() > 2 &&
+                (r.width > 0 || r.height > 0)
+              );
+            };
+            const isDashed = (p: SVGPathElement) => {
+              const da = getComputedStyle(p).strokeDasharray;
+              if (!da || da === "none") return false;
+              const nums = (da.match(/[0-9.]+/g) ?? []).map(Number);
+              return nums.length >= 2 && nums.every((n) => n > 0);
+            };
             const segHitsRect = (ax: number, ay: number, bx: number, by: number, r: { left: number; right: number; top: number; bottom: number }) => {
               let t0 = 0;
               let t1 = 1;
@@ -7866,11 +7893,19 @@ describe("live updates, events, and sandboxed custom block", () => {
                 });
             const step14Group = stepGroups.find((g) => g.dataset.step === "13");
             const step14Lines = step14Group ? linesOf(step14Group) : [];
-            const leaderPaths = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .lead path")).filter((p) => {
-              if (!shown(p, 0.05)) return false;
-              const cs = getComputedStyle(p);
-              return cs.stroke !== "none" && parseFloat(cs.strokeWidth || "0") > 0 && p.getTotalLength() > 2;
-            });
+            const leaderPaths = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .lead path")).filter((p) => paintedStroke(p, 0.05));
+            const tagNoteText = "Every tag carries the firing date and heat";
+            const tagNoteGroups = Array.from(svg.querySelectorAll<SVGGElement>(".overview .note")).filter(
+              (g) => shown(g) && linesOf(g).map((l) => l.text).join(" ") === tagNoteText,
+            );
+            const tagNoteGroup = tagNoteGroups.length === 1 ? tagNoteGroups[0] : undefined;
+            const prev = tagNoteGroup?.previousElementSibling;
+            const tagNoteLeadGroup = prev instanceof SVGGElement && prev.classList.contains("lead") ? prev : null;
+            const tagNoteLeaderPaths = tagNoteLeadGroup
+              ? Array.from(tagNoteLeadGroup.querySelectorAll<SVGPathElement>("path")).filter(
+                  (p) => paintedStroke(p, 0.35) && isDashed(p) && leaderPaths.includes(p) && step14Group != null && !step14Group.contains(p),
+                )
+              : [];
             const routePaths = Array.from(svg.querySelectorAll<SVGPathElement>(".overview .link path, .overview .pathlayer > .step path")).filter((p) => {
               if (p.closest(".hl") || p.closest(".lead") || !shown(p, 0.05)) return false;
               const cs = getComputedStyle(p);
@@ -7886,7 +7921,11 @@ describe("live updates, events, and sandboxed custom block", () => {
                 const count = Math.max(24, Math.ceil(len / 2));
                 const halfSw = (parseFloat(getComputedStyle(p).strokeWidth || "0") * scale) / 2;
                 const ownerStep = p.closest(".step")?.getAttribute("data-step");
-                const srcId = ownerStep != null ? `step-${Number(ownerStep) + 1}` : p.closest(".overview > g")?.getAttribute("class") || "note-lead";
+                const srcId = tagNoteLeaderPaths.includes(p)
+                  ? "tag-note-lead"
+                  : ownerStep != null
+                    ? `step-${Number(ownerStep) + 1}`
+                    : p.closest(".overview > g")?.getAttribute("class") || "note-lead";
                 let prev: DOMPoint | null = null;
                 for (let i = 0; i <= count; i += 1) {
                   const raw = p.getPointAtLength((len * i) / count);
@@ -7934,6 +7973,8 @@ describe("live updates, events, and sandboxed custom block", () => {
               minStepBodyPx: stepBodyTexts.length ? Math.min(...stepBodyTexts.map(px)) : 0,
               step14Text: step14Lines.map((l) => l.text).join(" "),
               step14LineCount: step14Lines.length,
+              tagNoteCount: tagNoteGroups.length,
+              tagNoteLeaderCount: tagNoteLeaderPaths.length,
               foreignLeaderCount: step14Group ? leaderPaths.filter((p) => !step14Group.contains(p)).length : 0,
               routeCount: routePaths.length,
               step14LeaderHits: sampleHits(leaderPaths, step14Target, true),
@@ -7948,7 +7989,9 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(res.minStepDiscPx, `inline ${wantW}px -> expanded disc px ${res.minStepDiscPx}`).toBeGreaterThanOrEqual(13 * 0.84 - 0.05);
           expect(res.minStepBodyPx, `inline ${wantW}px -> expanded body px ${res.minStepBodyPx}`).toBeGreaterThanOrEqual(15 * 0.84 - 0.05);
           expect(res.step14Text).toBe("Prints the firing record on the tag");
-          expect(res.step14LineCount, `inline ${wantW}px -> step 14 wrapped lines`).toBeGreaterThanOrEqual(2);
+          expect(res.step14LineCount, `inline ${wantW}px -> step 14 wrapped lines`).toBe(6);
+          expect(res.tagNoteCount, `inline ${wantW}px -> firing-date note visible`).toBe(1);
+          expect(res.tagNoteLeaderCount, `inline ${wantW}px -> firing-date note painted dashed connector measured`).toBe(1);
           expect(res.foreignLeaderCount, `inline ${wantW}px -> visible foreign leaders`).toBeGreaterThan(0);
           expect(res.routeCount, `inline ${wantW}px -> visible route paths`).toBeGreaterThan(0);
           expect(res.step14LeaderHits, `inline ${wantW}px -> foreign dashed leader crosses step 14`).toEqual([]);
