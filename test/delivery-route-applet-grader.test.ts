@@ -825,7 +825,7 @@ describe("invented-delivery-route whole-applet browser grader calibration", () =
             expect(working.effect.consequenceRect.top).toBeGreaterThanOrEqual(-1);
             expect(working.effect.consequenceRect.bottom).toBeLessThanOrEqual(viewport.height + 1);
           }
-          expect(working.activeHeadingText).toBe("Active (closed: D-J)");
+          expect(working.activeHeadingText).toBe("ACTIVE (CLOSED: D-J)");
           expect(working.activeSummaryText).toBe(DJ_WINNER_SUMMARY);
           expect(working.baselineSummaryText).toContain("Hill");
           expect(working.djPressed).toBe("true");
@@ -839,7 +839,7 @@ describe("invented-delivery-route whole-applet browser grader calibration", () =
           expect(belowFold.effect.reason).toBe("consequence-out-of-view");
           expect(belowFold.effect.consequenceRect).not.toBeNull();
           expect(belowFold.effect.consequenceRect?.top ?? -1).toBeGreaterThanOrEqual(viewport.height);
-          expect(belowFold.activeHeadingText).toBe("Active (closed: D-J)");
+          expect(belowFold.activeHeadingText).toBe("ACTIVE (CLOSED: D-J)");
           expect(belowFold.activeSummaryText).toBe(DJ_WINNER_SUMMARY);
           expect(belowFold.djPressed).toBe("true");
           expect(belowFold.rsPressed).toBe("false");
