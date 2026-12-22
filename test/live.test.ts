@@ -7761,16 +7761,16 @@ describe("live updates, events, and sandboxed custom block", () => {
     30_000,
   );
 
-  test(
-    "expanded phone dialog keeps foreign dashed leaders clear of wrapped step text from 276px and 278px columns",
-    async () => {
-      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-      try {
-        const page = await context.newPage();
-        for (const { outerPad, wantW } of [
-          { outerPad: 41, wantW: 276 },
-          { outerPad: 40, wantW: 278 },
-        ]) {
+  for (const { outerPad, wantW } of [
+    { outerPad: 41, wantW: 276 },
+    { outerPad: 40, wantW: 278 },
+  ]) {
+    test(
+      `expanded phone dialog keeps foreign dashed leaders clear of wrapped step text from ${wantW}px column`,
+      async () => {
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
           await page.goto(server.url, { waitUntil: "load" });
           await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
           await page.evaluate(
@@ -7955,11 +7955,11 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(res.allStepLeaderHits, `inline ${wantW}px -> foreign dashed leader crosses story step`).toEqual([]);
           expect(res.step14RouteHits, `inline ${wantW}px -> route crosses step 14`).toEqual([]);
           expect(res.clippedSteps, `inline ${wantW}px -> clipped dialog steps`).toEqual([]);
+        } finally {
+          await context.close();
         }
-      } finally {
-        await context.close();
-      }
-    },
-    30_000,
-  );
+      },
+      30_000,
+    );
+  }
 });
