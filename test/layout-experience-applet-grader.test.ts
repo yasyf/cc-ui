@@ -944,7 +944,7 @@ describe("invented-layout-experience grader helper checks", () => {
       "Early block · 17:00–19:00 · 4 club / 2 lap 16:00 17:00 19:00 20:00 21:00 Peak 17:00–19:00: 120 min overlap Curfew 20:00: 60 min spare (ends 19:00) Recovery to 21:00: 19:00–21:00 (120 min)";
     const readoutText = "Early block (17:00–19:00, 4 club / 2 lap): 60 min spare before 20:00 curfew; full-pool recovery 19:00–21:00 (120 min).";
     expect(matchesTimelineState(svgText, readoutText, DEFAULT_TIMELINE_PLAN)).toBe(true);
-    expect(matchesTimelineState(svgText.replace("20:00", ""), readoutText, DEFAULT_TIMELINE_PLAN)).toBe(false);
+    expect(matchesTimelineState(svgText.replaceAll("20:00", ""), readoutText, DEFAULT_TIMELINE_PLAN)).toBe(false);
 
     const { leadChecks } = spec();
     const texts = lead();
