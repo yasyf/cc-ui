@@ -1,0 +1,958 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { join, resolve } from "node:path";
+import type { Browser, Locator, Page } from "playwright-core";
+import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
+import {
+  activateControl,
+  guardRequiredScreenRuns,
+  runViewportCasesConcurrently,
+} from "./applet-browser-helpers.ts";
+import { getBrowser } from "./browser.ts";
+import {
+  DEFAULT_PAIR_KEY,
+  DEFAULT_SWIMMERS,
+  DEFAULT_TIMELINE_PLAN,
+  LANE_PLANS,
+  LANE_PLAN_IDS,
+  LAYOUT_OPTION_LABELS,
+  PAIR_KEYS,
+  PAIR_PLANS,
+  SWIMMER_RANGE,
+  buildLayoutExperienceGradingSpec,
+  evaluatePairDeltas,
+  evaluateTurnout,
+  gradeLayoutExperienceApplet,
+  matchesMatrixDeltas,
+  matchesTimelineState,
+  matchesWorkbenchOutcome,
+  type BaselineSnapshot,
+  type LanePlanId,
+  type LanePlanLabel,
+  type LayoutExperienceGradeReport,
+  type LayoutExperiencePageAdapter,
+  type LayoutOptionLabel,
+  type MatrixSnapshot,
+  type PairKey,
+  type TimelineSnapshot,
+  type WorkbenchSnapshot,
+} from "./layout-experience-applet-grader.ts";
+
+const CASE_ID = "invented-layout-experience";
+
+type AppletVariant =
+  | "working"
+  | "tour-gate"
+  | "device-toggle"
+  | "repeated-screen"
+  | "phone-collapsed-matrix"
+  | "text-only-timeline"
+  | "wrong-turnout-flip"
+  | "wrong-matrix-delta";
+
+interface AuthorLanePlan {
+  id: LanePlanId;
+  label: LanePlanLabel;
+  meet_window: string;
+  club_lanes: number;
+  lap_lanes_during_meet: number;
+  peak_lap_capacity: number;
+  turned_away_at_default_30: number;
+  meet_end: string;
+  curfew_delta_minutes: number;
+  curfew_status: string;
+  overtime_usd: number;
+  post_meet_recovery_minutes: number;
+  post_meet_full_pool_window: string;
+}
+
+interface LayoutExperienceAuthorDecision {
+  what_it_is_for: { quote: string; who_and_when: string };
+  facts: {
+    venue: string;
+    shared_concrete_decision: {
+      title: string;
+      pool_lanes: number;
+      evening_window: string;
+      peak_lap_window: string;
+      bus_curfew: string;
+      closing_time: string;
+      default_peak_lap_swimmers: number;
+      peak_lap_swimmers_range: { min: number; max: number; step: number };
+      max_turned_away_cap: number;
+      lane_plans: AuthorLanePlan[];
+    };
+  };
+  options: Array<{
+    id: string;
+    label: LayoutOptionLabel;
+    way_to_decide: string;
+    immediate_action: string;
+    observable_consequence: string;
+    summary: string;
+  }>;
+  card: {
+    title: string;
+    blocks: Array<
+      | { kind: "text"; text: string }
+      | { kind: "table"; columns: string[]; rows: string[][] }
+      | { kind: "options"; options: Array<{ label: string }>; recommended: string; reason: string }
+    >;
+  };
+}
+
+const PIECE_DIR = resolve(import.meta.dir, "..", "src", "pieces", "answer-pick");
+const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
+const JS_HEADERS = { "content-type": "text/javascript; charset=utf-8" };
+const HTML_ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => HTML_ESC[ch] ?? ch);
+const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
+
+function buildLeadTexts(decision: LayoutExperienceAuthorDecision) {
+  const shared = decision.facts.shared_concrete_decision;
+  const planSummary = shared.lane_plans
+    .map(
+      (p) =>
+        `${p.label} $${p.overtime_usd} (${p.meet_window}, ${p.club_lanes}/${p.lap_lanes_during_meet} lanes, cap ${p.peak_lap_capacity})`,
+    )
+    .join(", ");
+  return {
+    facts: `${decision.facts.venue} Thursday lane shift: ${shared.pool_lanes}-lane 25 m pool open ${shared.evening_window}, peak lap ${shared.peak_lap_window}, ${shared.bus_curfew} curfew, ${shared.closing_time} closing, default ${shared.default_peak_lap_swimmers} peak swimmers (${shared.peak_lap_swimmers_range.min}–${shared.peak_lap_swimmers_range.max}, step ${shared.peak_lap_swimmers_range.step}), <= ${shared.max_turned_away_cap} turned-away cap; ${planSummary}.`,
+    recommendation:
+      "Recommended layout: Assumption workbench — tests tonight's turnout in one thumb move where the lane winner flips at 31 (Split lanes, $90) and 43 (Late block, $180, 30 min past curfew). Flip to Side-by-side matrix when turnout is fixed and paired cost/curfew negotiation dominates, or Timeline swapper when 17:00–19:00, 20:00, and 21:00 schedule collisions dominate.",
+  };
+}
+
+function buildLayoutExperienceAppletHtml(
+  decision: LayoutExperienceAuthorDecision,
+  variant: AppletVariant,
+): string {
+  const shared = decision.facts.shared_concrete_decision;
+  const lead = buildLeadTexts(decision);
+  const optionsBlock = decision.card.blocks.find((b) => b.kind === "options");
+  if (!optionsBlock || optionsBlock.kind !== "options" || decision.options.length !== 3) {
+    throw new Error(`${CASE_ID} author input is missing its options block`);
+  }
+  const recommendedOpt = decision.options.find((o) => o.label === optionsBlock.recommended) ?? decision.options[0]!;
+
+  const payload = {
+    variant,
+    recommendedId: recommendedOpt.id,
+    defaultSwimmers: shared.default_peak_lap_swimmers,
+    minSwimmers: shared.peak_lap_swimmers_range.min,
+    maxSwimmers: shared.peak_lap_swimmers_range.max,
+    stepSwimmers: shared.peak_lap_swimmers_range.step,
+    maxCap: shared.max_turned_away_cap,
+    plans: shared.lane_plans.map((p) => ({
+      id: p.id,
+      label: p.label,
+      meetWindow: p.meet_window,
+      clubLanes: p.club_lanes,
+      lapLanes: p.lap_lanes_during_meet,
+      capacity: p.peak_lap_capacity,
+      meetEnd: p.meet_end,
+      curfewDeltaMin: p.curfew_delta_minutes,
+      curfewStatus: p.curfew_status,
+      overtimeUsd: p.overtime_usd,
+      recoveryMin: p.post_meet_recovery_minutes,
+      recoveryWindow: p.post_meet_full_pool_window,
+    })),
+    options: decision.options.map((o) => ({
+      id: o.id,
+      label: o.label,
+      summary: o.summary,
+    })),
+  };
+
+  const deviceToggleHtml =
+    variant === "device-toggle"
+      ? `<div class="device-toggle" role="group" aria-label="Device preview"><button type="button" aria-pressed="true">Phone preview</button><button type="button" aria-pressed="false">Desktop preview</button></div>`
+      : "";
+
+  const workbenchInnerHtml =
+    variant === "tour-gate"
+      ? `<div class="tour-gate"><p>Take a quick walkthrough before trying the turnout control.</p><button type="button" class="tour-btn">Start tour</button></div><div class="wb-body" hidden><input id="peak-swimmers-input" type="range" min="${shared.peak_lap_swimmers_range.min}" max="${shared.peak_lap_swimmers_range.max}" step="${shared.peak_lap_swimmers_range.step}" value="${shared.default_peak_lap_swimmers}" /></div>`
+      : `<div class="wb-controls">
+          <label for="peak-swimmers-input">Expected peak lap swimmers: <strong data-wb-swimmers>${shared.default_peak_lap_swimmers}</strong></label>
+          <div class="wb-slider-row">
+            <button type="button" class="step-btn" data-wb-step="-1">-1</button>
+            <input id="peak-swimmers-input" type="range" min="${shared.peak_lap_swimmers_range.min}" max="${shared.peak_lap_swimmers_range.max}" step="${shared.peak_lap_swimmers_range.step}" value="${shared.default_peak_lap_swimmers}" />
+            <button type="button" class="step-btn" data-wb-step="1">+1</button>
+          </div>
+        </div>
+        <p class="wb-winner" data-wb-winner-summary></p>
+        <ul class="wb-list" data-wb-rows></ul>`;
+
+  const matrixInnerHtml =
+    variant === "repeated-screen"
+      ? `<div class="wb-controls">
+          <label for="dup-swimmers-input">Expected peak lap swimmers: <strong>${shared.default_peak_lap_swimmers}</strong></label>
+          <div class="wb-slider-row">
+            <button type="button" class="step-btn">-1</button>
+            <input id="dup-swimmers-input" type="range" min="${shared.peak_lap_swimmers_range.min}" max="${shared.peak_lap_swimmers_range.max}" step="${shared.peak_lap_swimmers_range.step}" value="${shared.default_peak_lap_swimmers}" />
+            <button type="button" class="step-btn">+1</button>
+          </div>
+        </div>
+        <p class="dup-copy">Repeated single-plan view under a relabelled tab.</p>`
+      : `<div class="pair-row" role="group" aria-label="Compared lane-plan pair">
+          <button type="button" class="pair-btn" data-pair="early-block-vs-split-lanes" aria-pressed="true">Early block vs Split lanes</button>
+          <button type="button" class="pair-btn" data-pair="early-block-vs-late-block" aria-pressed="false">Early block vs Late block</button>
+          <button type="button" class="pair-btn" data-pair="split-lanes-vs-late-block" aria-pressed="false">Split lanes vs Late block</button>
+        </div>
+        <div class="matrix-cols">
+          <div class="matrix-col" data-matrix-col="left"></div>
+          <div class="matrix-col" data-matrix-col="right"></div>
+        </div>
+        <ul class="matrix-deltas" data-matrix-deltas></ul>`;
+
+  const phoneCollapseCss =
+    variant === "phone-collapsed-matrix"
+      ? `@media (max-width: 600px) { .matrix-cols { grid-template-columns: minmax(0, 1fr); } }`
+      : "";
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>${escapeHtml(decision.card.title)}</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #f6f7f5; color: #1b221e; font: 10.5px/1.25 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .page { max-width: 1180px; margin: 0 auto; padding: 6px 8px; display: grid; gap: 6px; min-width: 0; }
+  .lead { display: grid; gap: 3px; min-width: 0; }
+  .lead h1 { margin: 0; font-size: 13.5px; line-height: 1.2; overflow-wrap: anywhere; }
+  .lead p, .purpose { margin: 0; overflow-wrap: anywhere; }
+  .purpose { padding: 3px 7px; border-left: 3px solid #266b5c; background: #eaf3ee; }
+  .device-toggle { display: flex; gap: 6px; }
+  .device-toggle button { min-height: 26px; padding: 3px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .readouts { display: grid; gap: 5px; min-width: 0; }
+  .readout-box { padding: 4px 7px; border-radius: 7px; border: 1px solid #99b8af; background: #eef6f2; min-width: 0; }
+  .readout-box.is-active { border-color: #1d4ed8; background: #eef2ff; }
+  .readout-box h2 { margin: 0; font-size: 10px; text-transform: uppercase; letter-spacing: 0.03em; color: #46534b; }
+  .readout-box p { margin: 0; overflow-wrap: anywhere; }
+  .options { display: grid; gap: 8px; min-width: 0; }
+  .option-card { padding: 8px; background: #ffffff; border: 1px solid #d9e0da; border-radius: 10px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+  .option-card h3 { margin: 0; font-size: 13px; }
+  .wb-controls { display: grid; gap: 4px; min-width: 0; }
+  .wb-slider-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 6px; align-items: center; }
+  .wb-slider-row input[type="range"] { width: 100%; min-width: 0; margin: 0; }
+  .step-btn, .pair-btn, .tl-btn, .tour-btn { min-height: 32px; padding: 4px 7px; border: 1px solid #cfd7d0; border-radius: 7px; background: #ffffff; color: #1b221e; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+  .pair-btn[aria-pressed="true"], .tl-btn[aria-pressed="true"] { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+  .wb-winner, .tl-readout, .dup-copy { margin: 0; font-size: 11.5px; overflow-wrap: anywhere; }
+  .wb-list, .matrix-deltas { margin: 0; padding-left: 16px; display: grid; gap: 2px; font-size: 11px; min-width: 0; }
+  .pair-row, .tl-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; min-width: 0; }
+  .matrix-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+  .matrix-col { padding: 6px; border: 1px solid #d9e0da; border-radius: 8px; background: #f9fbf9; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-size: 11px; }
+  .matrix-col strong { font-size: 11.5px; }
+  .tl-svg svg { display: block; width: 100%; height: auto; }
+  ${phoneCollapseCss}
+  @media (min-width: 900px) {
+    .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="lead">
+    <h1>${escapeHtml(decision.card.title)}</h1>
+    <blockquote class="purpose">&ldquo;${escapeHtml(decision.what_it_is_for.quote)}&rdquo;</blockquote>
+    <p class="lead-facts">${escapeHtml(lead.facts)}</p>
+    <p class="lead-rec">${escapeHtml(lead.recommendation)}</p>
+    ${deviceToggleHtml}
+  </header>
+
+  <section class="readouts" aria-label="Baseline recommendation and live exploration">
+    <div class="readout-box" data-baseline-readout>
+      <h2>Baseline recommendation (fixed default)</h2>
+      <p><span data-baseline-winner>Assumption workbench</span> — default recommendation for Thursday lane-shift decisions at 390 px and 1280 px.</p>
+    </div>
+    <div class="readout-box is-active" data-active-readout role="status" aria-live="polite">
+      <h2>Active exploration state</h2>
+      <p data-active-summary></p>
+    </div>
+  </section>
+
+  <section class="options" aria-label="Three interactive layout experiences">
+    <article class="option-card" role="group" aria-label="Assumption workbench">
+      <h3>Assumption workbench</h3>
+      ${workbenchInnerHtml}
+    </article>
+
+    <article class="option-card" role="group" aria-label="Side-by-side matrix">
+      <h3>Side-by-side matrix</h3>
+      ${matrixInnerHtml}
+    </article>
+
+    <article class="option-card" role="group" aria-label="Timeline swapper">
+      <h3>Timeline swapper</h3>
+      <div class="tl-row" role="group" aria-label="Active timeline lane plan">
+        <button type="button" class="tl-btn" data-tl-plan="early-block" aria-pressed="true">Early block</button>
+        <button type="button" class="tl-btn" data-tl-plan="split-lanes" aria-pressed="false">Split lanes</button>
+        <button type="button" class="tl-btn" data-tl-plan="late-block" aria-pressed="false">Late block</button>
+      </div>
+      <div class="tl-svg" data-tl-svg></div>
+      <p class="tl-readout" data-tl-readout></p>
+    </article>
+  </section>
+
+  <section aria-label="Record the layout">
+    <div id="answer-pick-host"></div>
+  </section>
+</main>
+
+<script type="module">
+  import { mountAnswerPick } from "/index.js";
+
+  const DATA = ${safeJson(payload)};
+  const { variant, recommendedId, defaultSwimmers, minSwimmers, maxSwimmers, maxCap, plans, options } = DATA;
+  const planById = Object.fromEntries(plans.map((p) => [p.id, p]));
+  const PAIRS = {
+    "early-block-vs-split-lanes": ["early-block", "split-lanes"],
+    "early-block-vs-late-block": ["early-block", "late-block"],
+    "split-lanes-vs-late-block": ["split-lanes", "late-block"],
+  };
+
+  let swimmers = defaultSwimmers;
+  let pairKey = "early-block-vs-split-lanes";
+  let timelinePlanId = "early-block";
+
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const turnedAway = (plan, count) => Math.max(0, count - plan.capacity);
+
+  function evaluateWorkbench(count) {
+    const rows = plans.map((p) => {
+      const ta = turnedAway(p, count);
+      return { plan: p, turnedAway: ta, capOk: ta <= maxCap };
+    });
+    if (variant === "wrong-turnout-flip" && count <= 37) {
+      return { rows, winner: rows[0], curfewWarning: false };
+    }
+    const capEligible = rows.filter((r) => r.capOk);
+    const bothEligible = capEligible.filter((r) => r.plan.curfewDeltaMin >= 0);
+    const pool = bothEligible.length > 0 ? bothEligible : capEligible;
+    const winner = [...pool].sort((a, b) => a.plan.overtimeUsd - b.plan.overtimeUsd)[0];
+    return { rows, winner, curfewWarning: bothEligible.length === 0 };
+  }
+
+  function renderWorkbench() {
+    const input = document.getElementById("peak-swimmers-input");
+    const swimmersOut = document.querySelector("[data-wb-swimmers]");
+    const summaryEl = document.querySelector("[data-wb-winner-summary]");
+    const rowsEl = document.querySelector("[data-wb-rows]");
+    if (!input || !swimmersOut || !summaryEl || !rowsEl) return;
+    input.value = String(swimmers);
+    swimmersOut.textContent = String(swimmers);
+    const res = evaluateWorkbench(swimmers);
+    const w = res.winner.plan;
+    const curfewPart = res.curfewWarning
+      ? "30 min past 20:00 curfew warning"
+      : w.curfewDeltaMin + " min curfew spare";
+    summaryEl.innerHTML =
+      'Live lane winner at ' + swimmers + ' swimmers: <strong data-wb-winner>' + esc(w.label) + '</strong> ($' +
+      w.overtimeUsd + ' overtime, ' + res.winner.turnedAway + ' turned away, ' + esc(curfewPart) + ').';
+    rowsEl.innerHTML = res.rows
+      .map((r) => {
+        const capText = r.capOk ? "within cap (<= 6)" : "over cap (> 6)";
+        return (
+          '<li data-wb-plan="' + esc(r.plan.id) + '"><strong>' + esc(r.plan.label) + ':</strong> ' +
+          r.turnedAway + ' turned away · ' + capText + ' · $' + r.plan.overtimeUsd + '</li>'
+        );
+      })
+      .join("");
+  }
+
+  function renderMatrix() {
+    const buttons = Array.from(document.querySelectorAll("button.pair-btn"));
+    const leftCol = document.querySelector('[data-matrix-col="left"]');
+    const rightCol = document.querySelector('[data-matrix-col="right"]');
+    const deltasEl = document.querySelector("[data-matrix-deltas]");
+    if (!buttons.length || !leftCol || !rightCol || !deltasEl) return;
+
+    for (const btn of buttons) {
+      btn.setAttribute("aria-pressed", btn.dataset.pair === pairKey ? "true" : "false");
+    }
+    const [leftId, rightId] = PAIRS[pairKey];
+    const left = planById[leftId];
+    const right = planById[rightId];
+    const leftTa = turnedAway(left, defaultSwimmers);
+    const rightTa = turnedAway(right, defaultSwimmers);
+
+    const renderCol = (p, ta, role) =>
+      '<strong data-matrix-plan="' + role + '">' + esc(p.label) + '</strong>' +
+      '<span>Window: ' + esc(p.meetWindow) + '</span>' +
+      '<span>Turned away (30): ' + ta + '</span>' +
+      '<span>Curfew: ' + esc(p.curfewStatus) + '</span>' +
+      '<span>Overtime: $' + p.overtimeUsd + '</span>' +
+      '<span>Recovery: ' + p.recoveryMin + ' min</span>';
+
+    leftCol.innerHTML = renderCol(left, leftTa, "left");
+    rightCol.innerHTML = renderCol(right, rightTa, "right");
+
+    const taDiff = leftTa - rightTa;
+    const curfewDiff = left.curfewDeltaMin - right.curfewDeltaMin;
+    const overtimeDiff = left.overtimeUsd - right.overtimeUsd;
+    const recoveryDiff = left.recoveryMin - right.recoveryMin;
+    const signedCurfew =
+      variant === "wrong-matrix-delta" ? "-" + curfewDiff + " min" : "+" + curfewDiff + " min";
+    const signedTa = taDiff === 0 ? "0 diff" : "+" + taDiff;
+
+    deltasEl.innerHTML =
+      '<li>Turned-away swimmers: ' + signedTa + ' (' + leftTa + ' vs ' + rightTa + ')</li>' +
+      '<li>Curfew margin: ' + signedCurfew + ' (' + esc(left.curfewStatus) + ' vs ' + esc(right.curfewStatus) + ')</li>' +
+      '<li>Staff overtime: -$'+ Math.abs(overtimeDiff) + ' ($' + left.overtimeUsd + ' vs $' + right.overtimeUsd + ')</li>' +
+      '<li>Full-pool recovery: +' + recoveryDiff + ' min (' + left.recoveryMin + ' vs ' + right.recoveryMin + ' min)</li>';
+  }
+
+  function buildTimelineSvg(plan) {
+    const geomPlan = variant === "text-only-timeline" ? planById["early-block"] : plan;
+    const geom = {
+      "early-block": { meetX: 87, meetW: 123, meetH: 20, recX: 210, recW: 124, peakNote: "120 min overlap (2 lap lanes)" },
+      "split-lanes": { meetX: 87, meetW: 185, meetH: 15, recX: 272, recW: 62, peakNote: "120 min overlap (3 lap lanes)" },
+      "late-block": { meetX: 179, meetW: 124, meetH: 20, recX: 303, recW: 31, peakNote: "30 min overlap (90 min 6-lane)" },
+    };
+    const g = geom[geomPlan.id];
+    const peakText = geom[plan.id].peakNote;
+    const curfewText =
+      plan.curfewDeltaMin >= 0
+        ? plan.curfewDeltaMin + " min spare (ends " + plan.meetEnd + ")"
+        : "30 min past curfew (ends " + plan.meetEnd + ")";
+    return (
+      '<svg viewBox="0 0 360 148" role="img" aria-label="' + esc(plan.label) + ' 16:00-21:00 lane timeline">' +
+      '<rect x="1" y="1" width="358" height="146" rx="6" fill="#fbfcfb" stroke="#94a3b8" />' +
+      '<text x="8" y="16" font-size="10.2" font-weight="700" fill="#1e293b">' +
+      esc(plan.label + " · " + plan.meetWindow + " · " + plan.clubLanes + " club / " + plan.lapLanes + " lap") +
+      "</text>" +
+      '<text x="26" y="34" text-anchor="middle" font-size="10.2" fill="#475569">16:00</text>' +
+      '<text x="87" y="34" text-anchor="middle" font-size="10.2" fill="#475569">17:00</text>' +
+      '<text x="210" y="34" text-anchor="middle" font-size="10.2" fill="#475569">19:00</text>' +
+      '<text x="272" y="34" text-anchor="middle" font-size="10.2" fill="#b91c1c">20:00</text>' +
+      '<text x="334" y="34" text-anchor="middle" font-size="10.2" fill="#334155">21:00</text>' +
+      '<rect x="26" y="44" width="308" height="32" rx="4" fill="#eef2f6" stroke="#cbd5e1" />' +
+      '<rect x="87" y="44" width="123" height="32" fill="#dbeafe" opacity="0.7" />' +
+      '<rect x="' + g.meetX + '" y="46" width="' + g.meetW + '" height="' + g.meetH + '" rx="3" fill="#2563eb" />' +
+      '<rect x="' + g.recX + '" y="46" width="' + g.recW + '" height="28" rx="3" fill="#bbf7d0" />' +
+      '<line x1="272" y1="40" x2="272" y2="80" stroke="#b91c1c" stroke-width="2" />' +
+      '<line x1="334" y1="40" x2="334" y2="80" stroke="#334155" stroke-width="2" />' +
+      '<text x="8" y="98" font-size="10.2" fill="#1e293b">Peak 17:00–19:00: ' + esc(peakText) + "</text>" +
+      '<text x="8" y="118" font-size="10.2" fill="#1e293b">Curfew 20:00: ' + esc(curfewText) + "</text>" +
+      '<text x="8" y="138" font-size="10.2" fill="#1e293b">Recovery to 21:00: ' + esc(plan.recoveryWindow) + "</text>" +
+      "</svg>"
+    );
+  }
+
+  function renderTimeline() {
+    const buttons = Array.from(document.querySelectorAll("button.tl-btn"));
+    for (const btn of buttons) {
+      btn.setAttribute("aria-pressed", btn.dataset.tlPlan === timelinePlanId ? "true" : "false");
+    }
+    const plan = planById[timelinePlanId];
+    document.querySelector("[data-tl-svg]").innerHTML = buildTimelineSvg(plan);
+    document.querySelector("[data-tl-readout]").textContent =
+      plan.label + " (" + plan.meetWindow + ", " + plan.clubLanes + " club / " + plan.lapLanes + " lap): " +
+      plan.curfewStatus + "; full-pool recovery " + plan.recoveryWindow + ".";
+  }
+
+  function renderActiveSummary() {
+    const wb = evaluateWorkbench(swimmers);
+    const [leftId, rightId] = PAIRS[pairKey];
+    const tl = planById[timelinePlanId];
+    document.querySelector("[data-active-summary]").textContent =
+      "Workbench: " + swimmers + " swimmers -> " + wb.winner.plan.label +
+      " | Matrix: " + planById[leftId].label + " vs " + planById[rightId].label +
+      " | Timeline: " + tl.label + " (" + tl.meetWindow + ").";
+  }
+
+  function renderAll() {
+    renderWorkbench();
+    renderMatrix();
+    renderTimeline();
+    renderActiveSummary();
+  }
+
+  const swimmersInput = document.getElementById("peak-swimmers-input");
+  if (swimmersInput && variant !== "tour-gate") {
+    swimmersInput.addEventListener("input", () => {
+      const next = Math.max(minSwimmers, Math.min(maxSwimmers, Number(swimmersInput.value) || defaultSwimmers));
+      swimmers = next;
+      renderAll();
+    });
+    for (const btn of Array.from(document.querySelectorAll("button[data-wb-step]"))) {
+      btn.addEventListener("click", () => {
+        const delta = Number(btn.dataset.wbStep) || 0;
+        swimmers = Math.max(minSwimmers, Math.min(maxSwimmers, swimmers + delta));
+        renderAll();
+      });
+    }
+  }
+
+  for (const btn of Array.from(document.querySelectorAll("button.pair-btn"))) {
+    btn.addEventListener("click", () => {
+      pairKey = btn.dataset.pair;
+      renderAll();
+    });
+  }
+
+  for (const btn of Array.from(document.querySelectorAll("button.tl-btn"))) {
+    btn.addEventListener("click", () => {
+      timelinePlanId = btn.dataset.tlPlan;
+      renderAll();
+    });
+  }
+
+  const pickHost = document.getElementById("answer-pick-host");
+  let picker = null;
+  picker = mountAnswerPick(pickHost, {
+    choices: options.map((o) => ({
+      id: o.id,
+      label: o.label,
+      badge: o.id === recommendedId ? "Recommended" : undefined,
+      badgeTone: o.id === recommendedId ? "good" : undefined,
+      summary: o.summary,
+    })),
+    focusedId: recommendedId,
+    shortcutTarget: document,
+    showPreview: false,
+    filterable: false,
+    onPick({ id, label }) {
+      picker.setRecordState({ status: "recorded", id, label });
+    },
+    onUndo(recorded) {
+      picker.setRecordState({ status: "idle" });
+      pickHost.dispatchEvent(
+        new CustomEvent("cc-undo", {
+          bubbles: true,
+          composed: true,
+          detail: { id: recorded.id, label: recorded.label },
+        }),
+      );
+    },
+  });
+
+  renderAll();
+  document.documentElement.dataset.ready = "1";
+</script>
+</body>
+</html>`;
+}
+
+function createReferenceLayoutExperienceAdapter(): LayoutExperiencePageAdapter {
+  const soleVisible = async (page: Page, selector: string): Promise<Locator | null> => {
+    const el = page.locator(selector);
+    if ((await el.count()) !== 1 || !(await el.first().isVisible())) return null;
+    return el.first();
+  };
+  const asPlanId = (value: string | null): LanePlanId | null => LANE_PLAN_IDS.find((id) => id === value) ?? null;
+  const asPairKey = (value: string | null): PairKey | null => PAIR_KEYS.find((key) => key === value) ?? null;
+  const asPlanLabel = (value: string | null): LanePlanLabel | null =>
+    Object.values(LANE_PLANS).find((p) => p.label === value)?.label ?? null;
+  const asLayoutLabel = (value: string | null): LayoutOptionLabel | null =>
+    LAYOUT_OPTION_LABELS.find((label) => label === value) ?? null;
+
+  return {
+    async locateOptionGroup(page: Page, label: LayoutOptionLabel): Promise<Locator | null> {
+      const group = page.getByRole("group", { name: label, exact: true });
+      if ((await group.count()) !== 1 || !(await group.first().isVisible())) return null;
+      return group.first();
+    },
+
+    locateBaselineReadout: (page: Page) => soleVisible(page, "[data-baseline-readout]"),
+    locateActiveReadout: (page: Page) => soleVisible(page, "[data-active-readout]"),
+
+    async readBaseline(page: Page): Promise<BaselineSnapshot> {
+      const raw = await page.evaluate(() => {
+        const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+        const box = document.querySelector("[data-baseline-readout]");
+        const winner = document.querySelector("[data-baseline-winner]");
+        return {
+          recommendedLabel: norm(winner?.textContent),
+          text: norm(box instanceof HTMLElement ? box.innerText : box?.textContent),
+        };
+      });
+      return {
+        recommendedLabel: asLayoutLabel(raw.recommendedLabel),
+        text: raw.text,
+      };
+    },
+
+    async hasWorkbenchControl(page: Page): Promise<boolean> {
+      const input = page.locator("#peak-swimmers-input");
+      if ((await input.count()) !== 1 || !(await input.first().isVisible()) || !(await input.first().isEnabled())) {
+        return false;
+      }
+      const attrs = await input.first().evaluate((el) => ({
+        min: Number(el.getAttribute("min")),
+        max: Number(el.getAttribute("max")),
+        step: Number(el.getAttribute("step")),
+      }));
+      return attrs.min === SWIMMER_RANGE.min && attrs.max === SWIMMER_RANGE.max && attrs.step === SWIMMER_RANGE.step;
+    },
+
+    async setSwimmers(page: Page, swimmers: number): Promise<void> {
+      const input = page.locator("#peak-swimmers-input").first();
+      await input.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+      await input.fill(String(swimmers));
+    },
+
+    async readWorkbench(page: Page): Promise<WorkbenchSnapshot> {
+      const raw = await page.evaluate((planIds) => {
+        const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+        const input = document.getElementById("peak-swimmers-input") as HTMLInputElement | null;
+        const winnerEl = document.querySelector("[data-wb-winner]");
+        const summaryEl = document.querySelector("[data-wb-winner-summary]");
+        const planRowsText: Record<string, string> = {};
+        for (const id of planIds) {
+          const row = document.querySelector(`[data-wb-plan="${id}"]`);
+          planRowsText[id] = norm(row instanceof HTMLElement ? row.innerText : row?.textContent);
+        }
+        return {
+          swimmers: input ? Number(input.value) : null,
+          winnerLabel: norm(winnerEl?.textContent),
+          winnerSummaryText: norm(summaryEl instanceof HTMLElement ? summaryEl.innerText : summaryEl?.textContent),
+          planRowsText,
+        };
+      }, LANE_PLAN_IDS);
+      return {
+        swimmers: raw.swimmers !== null && Number.isFinite(raw.swimmers) ? raw.swimmers : null,
+        winnerLabel: asPlanLabel(raw.winnerLabel),
+        winnerSummaryText: raw.winnerSummaryText,
+        planRowsText: raw.planRowsText as Record<LanePlanId, string>,
+      };
+    },
+
+    async hasMatrixControls(page: Page): Promise<boolean> {
+      for (const key of PAIR_KEYS) {
+        const btn = page.locator(`button.pair-btn[data-pair="${key}"]`);
+        if ((await btn.count()) !== 1 || !(await btn.first().isVisible()) || !(await btn.first().isEnabled())) {
+          return false;
+        }
+      }
+      return true;
+    },
+
+    async setPair(page: Page, pairKey: PairKey, useTouch: boolean): Promise<void> {
+      await activateControl(page.locator(`button.pair-btn[data-pair="${pairKey}"]`).first(), useTouch);
+    },
+
+    async readMatrix(page: Page): Promise<MatrixSnapshot> {
+      const raw = await page.evaluate(() => {
+        const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+        const activeBtn = document.querySelector<HTMLButtonElement>('button.pair-btn[aria-pressed="true"]');
+        const leftCol = document.querySelector<HTMLElement>('[data-matrix-col="left"]');
+        const rightCol = document.querySelector<HTMLElement>('[data-matrix-col="right"]');
+        const leftPlan = document.querySelector('[data-matrix-plan="left"]');
+        const rightPlan = document.querySelector('[data-matrix-plan="right"]');
+        const deltasEl = document.querySelector<HTMLElement>("[data-matrix-deltas]");
+        let sideBySideColumnsOk = false;
+        if (leftCol && rightCol) {
+          const lb = leftCol.getBoundingClientRect();
+          const rb = rightCol.getBoundingClientRect();
+          const vw = document.documentElement.clientWidth;
+          sideBySideColumnsOk =
+            lb.width > 0 &&
+            rb.width > 0 &&
+            lb.height > 0 &&
+            rb.height > 0 &&
+            lb.left >= -1 &&
+            rb.right <= vw + 1 &&
+            lb.right <= rb.left + 4 &&
+            Math.min(lb.bottom, rb.bottom) - Math.max(lb.top, rb.top) > 10;
+        }
+        return {
+          pairKey: activeBtn?.dataset.pair ?? null,
+          leftLabel: norm(leftPlan?.textContent),
+          rightLabel: norm(rightPlan?.textContent),
+          deltasText: norm(deltasEl?.innerText),
+          sideBySideColumnsOk,
+        };
+      });
+      return {
+        pairKey: asPairKey(raw.pairKey),
+        leftLabel: asPlanLabel(raw.leftLabel),
+        rightLabel: asPlanLabel(raw.rightLabel),
+        deltasText: raw.deltasText,
+        sideBySideColumnsOk: raw.sideBySideColumnsOk,
+      };
+    },
+
+    async hasTimelineControls(page: Page): Promise<boolean> {
+      for (const id of LANE_PLAN_IDS) {
+        const btn = page.locator(`button.tl-btn[data-tl-plan="${id}"]`);
+        if ((await btn.count()) !== 1 || !(await btn.first().isVisible()) || !(await btn.first().isEnabled())) {
+          return false;
+        }
+      }
+      return true;
+    },
+
+    async setTimelinePlan(page: Page, planId: LanePlanId, useTouch: boolean): Promise<void> {
+      await activateControl(page.locator(`button.tl-btn[data-tl-plan="${planId}"]`).first(), useTouch);
+    },
+
+    async readTimeline(page: Page): Promise<TimelineSnapshot> {
+      const raw = await page.evaluate(() => {
+        const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+        const activeBtn = document.querySelector<HTMLButtonElement>('button.tl-btn[aria-pressed="true"]');
+        const readoutEl = document.querySelector<HTMLElement>("[data-tl-readout]");
+        return {
+          planId: activeBtn?.dataset.tlPlan ?? null,
+          readoutText: norm(readoutEl?.innerText),
+        };
+      });
+      return {
+        planId: asPlanId(raw.planId),
+        readoutText: raw.readoutText,
+      };
+    },
+  };
+}
+
+function formatVariantSummary(name: string, report: LayoutExperienceGradeReport): string {
+  const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | anti=${report.antiPatterns.passed} | lead=${report.lead.passed} | wb=${report.workbench.passed} | matrix=${report.matrix.passed}(cols=${report.matrix.sideBySideOk}) | tl=${report.timeline.passed}(shapes=${report.timeline.distinctShapeCount}/3,min=${report.timeline.minLabelPx ?? 0}px) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
+}
+
+describe("invented-layout-experience whole-applet browser grader calibration", () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 45_000);
+
+  test(
+    "passes the working layout-experience applet built from decision.json and isolates tour gates, device toggles, repeated screens, phone column collapse, static timelines, and wrong calculations at 390 touch and 1280 desktop",
+    async () => {
+      const authorDecision = loadDecisionInput(CASE_ID).decision as unknown as LayoutExperienceAuthorDecision;
+      const grading = buildLayoutExperienceGradingSpec(loadDecisionGrading(CASE_ID));
+      const adapter = createReferenceLayoutExperienceAdapter();
+
+      const cases: readonly AppletVariant[] = [
+        "working",
+        "tour-gate",
+        "device-toggle",
+        "repeated-screen",
+        "phone-collapsed-matrix",
+        "text-only-timeline",
+        "wrong-turnout-flip",
+        "wrong-matrix-delta",
+      ];
+      const htmlByVariant = Object.fromEntries(
+        cases.map((variant) => [variant, buildLayoutExperienceAppletHtml(authorDecision, variant)]),
+      ) as Record<AppletVariant, string>;
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as AppletVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      const sharedBrokenExpected: Record<
+        Exclude<AppletVariant, "working" | "phone-collapsed-matrix">,
+        string[]
+      > = {
+        "tour-gate": ["anti-pattern:tour-gate", "workbench:missing-control"],
+        "device-toggle": ["anti-pattern:device-toggle"],
+        "repeated-screen": ["anti-pattern:repeated-screen", "matrix:missing-control", "matrix:not-side-by-side"],
+        "text-only-timeline": ["timeline:static-svg"],
+        "wrong-turnout-flip": ["workbench:outcome:31", "workbench:outcome:36"],
+        "wrong-matrix-delta": [
+          "matrix:deltas:early-block-vs-split-lanes",
+          "matrix:deltas:early-block-vs-late-block",
+          "matrix:deltas:split-lanes-vs-late-block",
+          "matrix:deltas:return-default",
+        ],
+      };
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const allowedUrls = new Set([
+          `${base}/index.js`,
+          `${base}/core.js`,
+          ...cases.map((variant) => `${base}/${variant}`),
+        ]);
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const runsByViewport = await runViewportCasesConcurrently({
+          browser,
+          viewports,
+          cases,
+          allowedUrls,
+          concurrencyPerViewport: 2,
+          caseUrl: (variant) => `${base}/${variant}`,
+          caseName: (variant) => variant,
+          grade: (page) => gradeLayoutExperienceApplet(page, grading, adapter),
+        });
+
+        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "layout-experience-applet-grader")) {
+          console.log(
+            [
+              `[layout-experience-applet-grader] ${viewport.label}`,
+              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+            ].join("\n"),
+          );
+
+          const reportFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
+          const working = reportFor("working");
+          expect(working).toBeDefined();
+          if (!working) continue;
+          expect(working.passed).toBe(true);
+          expect(working.reasons).toEqual([]);
+          expect(working.hasHorizontalOverflow).toBe(false);
+          expect(working.antiPatterns.passed).toBe(true);
+          expect(working.lead.passed).toBe(true);
+          expect(working.workbench.passed).toBe(true);
+          expect(working.matrix.passed).toBe(true);
+          expect(working.matrix.sideBySideOk).toBe(true);
+          expect(working.timeline.passed).toBe(true);
+          expect(working.timeline.distinctShapeCount).toBe(3);
+          expect(working.timeline.minLabelPx ?? 0).toBeGreaterThanOrEqual(9.5);
+          expect(working.digits.passed).toBe(true);
+          expect(working.choices.passed).toBe(true);
+          expect(working.choices.statePreservedOk).toBe(true);
+
+          for (const [variant, reasons] of Object.entries(sharedBrokenExpected) as Array<
+            [Exclude<AppletVariant, "working" | "phone-collapsed-matrix">, string[]]
+          >) {
+            const report = reportFor(variant);
+            expect(report).toBeDefined();
+            if (!report) continue;
+            expect(report.passed).toBe(false);
+            expect(report.lead.passed).toBe(true);
+            expect(report.digits.passed).toBe(true);
+            expect(report.choices.passed).toBe(true);
+            expect(report.reasons).toEqual(reasons);
+          }
+
+          const phoneCollapsed = reportFor("phone-collapsed-matrix");
+          expect(phoneCollapsed).toBeDefined();
+          if (!phoneCollapsed) continue;
+          if (viewport.width === 390) {
+            expect(phoneCollapsed.passed).toBe(false);
+            expect(phoneCollapsed.matrix.sideBySideOk).toBe(false);
+            expect(phoneCollapsed.reasons).toEqual(["matrix:not-side-by-side"]);
+          } else {
+            expect(phoneCollapsed.passed).toBe(true);
+            expect(phoneCollapsed.matrix.sideBySideOk).toBe(true);
+            expect(phoneCollapsed.reasons).toEqual([]);
+          }
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    150_000,
+  );
+});
+
+describe("invented-layout-experience grader helper checks", () => {
+  const spec = () => buildLayoutExperienceGradingSpec(loadDecisionGrading(CASE_ID));
+  const lead = () => buildLeadTexts(loadDecisionInput(CASE_ID).decision as unknown as LayoutExperienceAuthorDecision);
+
+  test("derives turnout flip thresholds at 31 and 43 and paired deltas at default 30 swimmers", () => {
+    expect(evaluateTurnout(DEFAULT_SWIMMERS)).toMatchObject({
+      winnerId: "early-block",
+      winnerLabel: "Early block",
+      overtimeUsd: 0,
+      curfewWarning: false,
+      turnedAway: { "early-block": 6, "split-lanes": 0, "late-block": 0 },
+    });
+    expect(evaluateTurnout(31)).toMatchObject({
+      winnerId: "split-lanes",
+      winnerLabel: "Split lanes",
+      overtimeUsd: 90,
+      curfewWarning: false,
+      turnedAway: { "early-block": 7, "split-lanes": 0, "late-block": 0 },
+    });
+    expect(evaluateTurnout(43)).toMatchObject({
+      winnerId: "late-block",
+      winnerLabel: "Late block",
+      overtimeUsd: 180,
+      curfewWarning: true,
+      turnedAway: { "early-block": 19, "split-lanes": 7, "late-block": 0 },
+    });
+
+    expect(evaluatePairDeltas(DEFAULT_PAIR_KEY)).toMatchObject({
+      turnedAwayDiff: 6,
+      curfewMarginDiff: 60,
+      overtimeDiff: -90,
+      recoveryDiff: 60,
+    });
+    expect(evaluatePairDeltas("early-block-vs-late-block")).toMatchObject({
+      turnedAwayDiff: 6,
+      curfewMarginDiff: 90,
+      overtimeDiff: -180,
+      recoveryDiff: 90,
+    });
+    expect(evaluatePairDeltas("split-lanes-vs-late-block")).toMatchObject({
+      turnedAwayDiff: 0,
+      curfewMarginDiff: 30,
+      overtimeDiff: -90,
+      recoveryDiff: 30,
+    });
+    expect(PAIR_PLANS[DEFAULT_PAIR_KEY]).toEqual(["early-block", "split-lanes"]);
+  });
+
+  test("validates workbench, matrix delta, timeline, and lead matchers against good and broken text", () => {
+    const goodAt43: WorkbenchSnapshot = {
+      swimmers: 43,
+      winnerLabel: "Late block",
+      winnerSummaryText: "Live lane winner at 43 swimmers: Late block ($180 overtime, 0 turned away, 30 min past 20:00 curfew warning).",
+      planRowsText: {
+        "early-block": "Early block: 19 turned away · over cap (> 6) · $0",
+        "split-lanes": "Split lanes: 7 turned away · over cap (> 6) · $90",
+        "late-block": "Late block: 0 turned away · within cap (<= 6) · $180",
+      },
+    };
+    expect(matchesWorkbenchOutcome(goodAt43, evaluateTurnout(43))).toBe(true);
+    expect(
+      matchesWorkbenchOutcome(
+        { ...goodAt43, winnerSummaryText: "Live lane winner at 43 swimmers: Late block ($180 overtime, 0 turned away)." },
+        evaluateTurnout(43),
+      ),
+    ).toBe(false);
+
+    const goodMatrix: MatrixSnapshot = {
+      pairKey: "early-block-vs-late-block",
+      leftLabel: "Early block",
+      rightLabel: "Late block",
+      deltasText:
+        "Turned-away swimmers: +6 (6 vs 0) Curfew margin: +90 min (60 min spare vs 30 min past curfew) Staff overtime: -$180 ($0 vs $180) Full-pool recovery: +90 min (120 vs 30 min)",
+      sideBySideColumnsOk: true,
+    };
+    expect(matchesMatrixDeltas(goodMatrix, evaluatePairDeltas("early-block-vs-late-block"))).toBe(true);
+    expect(
+      matchesMatrixDeltas(
+        { ...goodMatrix, deltasText: goodMatrix.deltasText.replace("+90 min", "-90 min") },
+        evaluatePairDeltas("early-block-vs-late-block"),
+      ),
+    ).toBe(false);
+
+    const svgText =
+      "Early block · 17:00–19:00 · 4 club / 2 lap 16:00 17:00 19:00 20:00 21:00 Peak 17:00–19:00: 120 min overlap Curfew 20:00: 60 min spare (ends 19:00) Recovery to 21:00: 19:00–21:00 (120 min)";
+    const readoutText = "Early block (17:00–19:00, 4 club / 2 lap): 60 min spare before 20:00 curfew; full-pool recovery 19:00–21:00 (120 min).";
+    expect(matchesTimelineState(svgText, readoutText, DEFAULT_TIMELINE_PLAN)).toBe(true);
+    expect(matchesTimelineState(svgText.replaceAll("20:00", ""), readoutText, DEFAULT_TIMELINE_PLAN)).toBe(false);
+
+    const { leadChecks } = spec();
+    const texts = lead();
+    const quote = (loadDecisionInput(CASE_ID).decision as unknown as LayoutExperienceAuthorDecision).what_it_is_for.quote;
+    expect(leadChecks.purpose.test(quote)).toBe(true);
+    expect(leadChecks.facts.test(texts.facts)).toBe(true);
+    expect(leadChecks.flipConditions.test(texts.recommendation)).toBe(true);
+    expect(leadChecks.facts.test(texts.facts.replace("$180", "$160"))).toBe(false);
+    expect(leadChecks.flipConditions.test(texts.recommendation.replace("Timeline swapper", "Schedule view"))).toBe(false);
+  });
+});

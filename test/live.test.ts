@@ -8005,4 +8005,120 @@ describe("live updates, events, and sandboxed custom block", () => {
       30_000,
     );
   }
+
+  test(
+    "story block steps via step nav, Next/Back buttons, and j/k/Arrow keys with boundary clamping",
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      const doc: PageDoc = {
+        title: "Story Stepper Test",
+        blocks: [
+          {
+            kind: "story",
+            id: "story-1",
+            title: "Cutover steps",
+            beats: [
+              { label: "Drain", text: "Drain in-flight writes before flipping." },
+              { label: "Flip", text: "Route new traffic to the new cluster." },
+              { label: "Verify", text: "Check zero checksum drift after cutover." },
+            ],
+          },
+        ],
+      };
+
+      const readStepper = () =>
+        page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const navBtns = Array.from(root.querySelectorAll<HTMLButtonElement>(".cc-step-nav .cc-step-btn"));
+          const footBtns = Array.from(root.querySelectorAll<HTMLButtonElement>(".cc-step-foot button[data-cc-step]"));
+          return {
+            activeIdx: navBtns.findIndex((b) => b.getAttribute("aria-current") === "step"),
+            seenIndices: navBtns
+              .map((b, i) => (b.classList.contains("seen") ? i : -1))
+              .filter((i) => i >= 0),
+            bodyText: (root.querySelector(".cc-step-body")?.textContent ?? "").trim(),
+            footLabels: footBtns.map((b) => (b.textContent ?? "").trim()),
+          };
+        });
+
+      try {
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.tabIndex = 0;
+          el.doc = d;
+        }, doc);
+
+        expect(await readStepper()).toEqual({
+          activeIdx: 0,
+          seenIndices: [],
+          bodyText: "Drain in-flight writes before flipping.",
+          footLabels: ["Next: Flip ›"],
+        });
+
+        // Click Next button, then jump directly via step nav button, then click Back
+        await page.evaluate(() => {
+          document
+            .querySelector("cc-page")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('.cc-step-foot button[data-index="1"]')!
+            .click();
+        });
+        expect(await readStepper()).toEqual({
+          activeIdx: 1,
+          seenIndices: [0],
+          bodyText: "Route new traffic to the new cluster.",
+          footLabels: ["‹ Back", "Next: Verify ›"],
+        });
+
+        await page.evaluate(() => {
+          document
+            .querySelector("cc-page")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('.cc-step-nav button[data-index="2"]')!
+            .click();
+        });
+        expect(await readStepper()).toEqual({
+          activeIdx: 2,
+          seenIndices: [0, 1],
+          bodyText: "Check zero checksum drift after cutover.",
+          footLabels: ["‹ Back"],
+        });
+
+        await page.evaluate(() => {
+          document
+            .querySelector("cc-page")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('.cc-step-foot button[data-index="1"]')!
+            .click();
+        });
+        expect((await readStepper()).activeIdx).toBe(1);
+
+        // Keyboard stepping via j / ArrowRight / k / ArrowLeft with boundary clamping
+        await page.evaluate(() => {
+          (document.querySelector("cc-page") as HTMLElement).focus();
+        });
+        await page.keyboard.press("j");
+        expect((await readStepper()).activeIdx).toBe(2);
+        await page.keyboard.press("ArrowRight");
+        expect((await readStepper()).activeIdx).toBe(2);
+        await page.keyboard.press("k");
+        expect((await readStepper()).activeIdx).toBe(1);
+        await page.keyboard.press("ArrowLeft");
+        expect((await readStepper()).activeIdx).toBe(0);
+        await page.keyboard.press("k");
+        expect((await readStepper()).activeIdx).toBe(0);
+
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });

@@ -77,6 +77,51 @@ describe("narrowing by deciding differences", () => {
     expect(state.order).toEqual(["lookup"]);
   });
 
+  test("handles clear-difference pruning, toggle-excluded, step wrapping, and reset preserving differencesOnly", () => {
+    let state = createState(MIGRATION);
+    state = reduceState(MIGRATION, state, { type: "select-difference", id: "lookup", value: "header" });
+    state = reduceState(MIGRATION, state, { type: "select-difference", id: "pause", value: "none" });
+    expect(state.selected).toEqual({ lookup: "header", pause: "none" });
+
+    // Clearing an unselected difference is a no-op
+    const unchanged = reduceState(MIGRATION, state, { type: "clear-difference", id: "copier" });
+    expect(unchanged.selected).toEqual({ lookup: "header", pause: "none" });
+
+    // Clearing parent lookup also prunes dependent child pause
+    state = reduceState(MIGRATION, state, { type: "clear-difference", id: "lookup" });
+    expect(state.selected).toEqual({});
+    expect(state.order).toEqual([]);
+
+    // Step advances forward and wraps backward across matched alternatives
+    let fleet = createState(FLEET);
+    expect(fleet.comparedId).toBe("pure-on-demand");
+    fleet = reduceState(FLEET, fleet, { type: "step", delta: 1 });
+    expect(fleet.comparedId).toBe("fixed-dedicated-rack");
+    fleet = reduceState(FLEET, fleet, { type: "step", delta: -1 });
+    expect(fleet.comparedId).toBe("pure-on-demand");
+    fleet = reduceState(FLEET, fleet, { type: "step", delta: -1 });
+    expect(fleet.comparedId).toBe("developer-laptop-remote");
+
+    // Toggle excluded and reset clearing filters/query/showExcluded while keeping differencesOnly
+    fleet = reduceState(FLEET, fleet, { type: "select-difference", id: "billing", value: "flat" });
+    fleet = reduceState(FLEET, fleet, { type: "set-query", query: "rack" });
+    fleet = reduceState(FLEET, fleet, { type: "toggle-differences-only" });
+    fleet = reduceState(FLEET, fleet, { type: "toggle-excluded" });
+    expect(fleet.showExcluded).toBe(true);
+    expect(fleet.differencesOnly).toBe(true);
+
+    const toggledBack = reduceState(FLEET, fleet, { type: "toggle-excluded" });
+    expect(toggledBack.showExcluded).toBe(false);
+
+    const afterReset = reduceState(FLEET, fleet, { type: "reset" });
+    expect(afterReset.selected).toEqual({});
+    expect(afterReset.order).toEqual([]);
+    expect(afterReset.query).toBe("");
+    expect(afterReset.showExcluded).toBe(false);
+    expect(afterReset.differencesOnly).toBe(true);
+    expect(afterReset.comparedId).toBe("pure-on-demand");
+  });
+
   test("computes cross-faceted counts across flat axes and reports zero-match exclusions without losing options", () => {
     let state = createState(FRESHNESS);
     state = reduceState(FRESHNESS, state, { type: "select-difference", id: "ageCheck", value: "probe" });
@@ -137,7 +182,7 @@ describe("pinned recommendation and side-by-side consequence comparison", () => 
   });
 });
 
-function startRepoServer() {
+function startRepoServer(inlineRoutes?: Record<string, string>) {
   const root = resolve(import.meta.dir, "..", "..", "..");
   const mime: Record<string, string> = {
     ".html": "text/html; charset=utf-8",
@@ -150,6 +195,10 @@ function startRepoServer() {
     port: 0,
     fetch(req) {
       const pathname = new URL(req.url).pathname;
+      const inlineHtml = inlineRoutes?.[pathname];
+      if (inlineHtml !== undefined) {
+        return new Response(inlineHtml, { headers: { "content-type": "text/html; charset=utf-8" } });
+      }
       const rel = pathname.endsWith("/") ? `${pathname.slice(1)}index.html` : pathname.replace(/^\/+/, "");
       const file = join(root, rel);
       if (!existsSync(file)) return new Response("Not Found", { status: 404 });
@@ -559,5 +608,292 @@ describe("gallery browser verification and eleven-option digit regression", () =
       }
     },
     45_000,
+  );
+
+  test(
+    "mounted compare supports prev/next, clear-difference, toggle-excluded, reset, setState, update, callbacks, renderVisual, and globalKeys",
+    async () => {
+      const harnessHtml = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," />
+</head><body>
+<button id="outside-btn" type="button">Outside control</button>
+<div id="host"></div>
+<script type="module">
+import { mount } from "/src/pieces/compare/compare.js";
+import { GALLERY_CASES } from "/src/pieces/compare/gallery-data.js";
+
+const specs = Object.fromEntries(GALLERY_CASES.map((c) => [c.id, c.spec]));
+const host = document.getElementById("host");
+let activeHandle = null;
+
+window.__cmpTest = {
+  specs,
+  mountSpec(specId, globalKeys) {
+    if (activeHandle) activeHandle.destroy();
+    const stateEvents = [];
+    const compareEvents = [];
+    const visualCalls = [];
+    activeHandle = mount(host, specs[specId], {
+      globalKeys: Boolean(globalKeys),
+      renderVisual(option, container, role) {
+        visualCalls.push({ role, id: option.id });
+        const tag = document.createElement("span");
+        tag.dataset.visualTag = role + ":" + option.id;
+        tag.textContent = role + ":" + option.label;
+        container.replaceChildren(tag);
+      },
+      onStateChange(state) {
+        stateEvents.push({
+          comparedId: state.comparedId,
+          selected: { ...state.selected },
+          query: state.query,
+          differencesOnly: state.differencesOnly,
+          showExcluded: state.showExcluded,
+        });
+      },
+      onCompare(result) {
+        compareEvents.push({
+          pinnedId: result.pinned.id,
+          comparedId: result.compared.id,
+          visibleRows: result.visibleRows.length,
+        });
+      },
+    });
+    window.__cmpTest.handle = activeHandle;
+    window.__cmpTest.stateEvents = stateEvents;
+    window.__cmpTest.compareEvents = compareEvents;
+    window.__cmpTest.visualCalls = visualCalls;
+  },
+};
+window.__cmpTest.mountSpec("fleet", false);
+document.documentElement.dataset.ready = "1";
+</script></body></html>`;
+
+      const server = startRepoServer({ "/__compare-behaviors.html": harnessHtml });
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      const readDom = () =>
+        page.evaluate(() => {
+          const shadow = document.getElementById("host")!.shadowRoot!;
+          const root = shadow.querySelector<HTMLElement>("[data-compare-root]");
+          const excludedToggle = shadow.querySelector<HTMLButtonElement>('[data-compare-action="toggle-excluded"]');
+          const api = (window as unknown as {
+            __cmpTest: {
+              handle: { problems: string[]; getState: () => Record<string, unknown>; getResult: () => { pinned: { id: string }; compared: { id: string } } | null };
+              stateEvents: Array<Record<string, unknown>>;
+              compareEvents: Array<Record<string, unknown>>;
+              visualCalls: Array<{ role: string; id: string }>;
+            };
+          }).__cmpTest;
+          return {
+            title: shadow.querySelector(".cmp-title")?.textContent ?? "",
+            pinnedId: root?.dataset.pinnedId ?? null,
+            comparedId: root?.dataset.comparedId ?? null,
+            pinnedVisual: shadow.querySelector('[data-visual-slot="pinned"] [data-visual-tag]')?.getAttribute("data-visual-tag") ?? null,
+            comparedVisual: shadow.querySelector('[data-visual-slot="compared"] [data-visual-tag]')?.getAttribute("data-visual-tag") ?? null,
+            matchedAlts: Array.from(
+              shadow.querySelectorAll<HTMLButtonElement>(".cmp-rail > .cmp-opt-list [data-compare-option]"),
+              (b) => b.dataset.compareOption ?? "",
+            ),
+            excludedExpanded: excludedToggle?.getAttribute("aria-expanded") ?? null,
+            excludedItems: Array.from(
+              shadow.querySelectorAll<HTMLButtonElement>(".cmp-excluded-box .cmp-opt-list [data-compare-option]"),
+              (b) => b.dataset.compareOption ?? "",
+            ),
+            crumbs: Array.from(shadow.querySelectorAll<HTMLButtonElement>("[data-clear-diff]"), (b) => b.dataset.clearDiff ?? ""),
+            hasReset: Boolean(shadow.querySelector('[data-compare-action="reset"]')),
+            problemsText: shadow.querySelector(".cmp-problems")?.textContent ?? null,
+            problems: api.handle.problems,
+            hasResult: api.handle.getResult() !== null,
+            stateCount: api.stateEvents.length,
+            compareCount: api.compareEvents.length,
+            lastStateEvent: api.stateEvents[api.stateEvents.length - 1] ?? null,
+            lastCompareEvent: api.compareEvents[api.compareEvents.length - 1] ?? null,
+            visualCallCount: api.visualCalls.length,
+          };
+        });
+
+      try {
+        await page.goto(`http://127.0.0.1:${server.port}/__compare-behaviors.html`, { waitUntil: "load" });
+        await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+
+        // Initial render calls renderVisual for both slots and does not fire change callbacks
+        const initial = await readDom();
+        expect(initial.pinnedId).toBe("reserved-plus-spot");
+        expect(initial.comparedId).toBe("pure-on-demand");
+        expect(initial.pinnedVisual).toBe("pinned:reserved-plus-spot");
+        expect(initial.comparedVisual).toBe("compared:pure-on-demand");
+        expect(initial.visualCallCount).toBe(2);
+        expect(initial.stateCount).toBe(0);
+        expect(initial.compareCount).toBe(0);
+
+        // Prev / Next buttons advance and wrap alternatives, updating renderVisual and callbacks
+        await page.evaluate(() => {
+          document.getElementById("host")!.shadowRoot!.querySelector<HTMLButtonElement>('[data-compare-action="step-next"]')!.click();
+        });
+        const afterNext = await readDom();
+        expect(afterNext.comparedId).toBe("fixed-dedicated-rack");
+        expect(afterNext.comparedVisual).toBe("compared:fixed-dedicated-rack");
+        expect(afterNext.stateCount).toBe(1);
+        expect(afterNext.compareCount).toBe(1);
+        expect(afterNext.lastCompareEvent).toMatchObject({
+          pinnedId: "reserved-plus-spot",
+          comparedId: "fixed-dedicated-rack",
+        });
+
+        await page.evaluate(() => {
+          const shadow = document.getElementById("host")!.shadowRoot!;
+          shadow.querySelector<HTMLButtonElement>('[data-compare-action="step-prev"]')!.click();
+          shadow.querySelector<HTMLButtonElement>('[data-compare-action="step-prev"]')!.click();
+        });
+        const afterWrapPrev = await readDom();
+        expect(afterWrapPrev.comparedId).toBe("developer-laptop-remote");
+        expect(afterWrapPrev.comparedVisual).toBe("compared:developer-laptop-remote");
+        expect(afterWrapPrev.stateCount).toBe(3);
+        expect(afterWrapPrev.compareCount).toBe(3);
+
+        // Narrow by billing=flat, expand/collapse excluded alternatives, then clear via crumb
+        await page.evaluate(() => {
+          document
+            .getElementById("host")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('[data-diff-id="billing"][data-diff-val="flat"]')!
+            .click();
+        });
+        const narrowed = await readDom();
+        expect(narrowed.matchedAlts).toEqual(["fixed-dedicated-rack", "hosted-tier-pro", "developer-laptop-remote"]);
+        expect(narrowed.crumbs).toEqual(["billing"]);
+        expect(narrowed.excludedExpanded).toBe("false");
+        expect(narrowed.excludedItems).toEqual([]);
+        expect(narrowed.hasReset).toBe(true);
+
+        await page.evaluate(() => {
+          document
+            .getElementById("host")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('[data-compare-action="toggle-excluded"]')!
+            .click();
+        });
+        const expandedExcluded = await readDom();
+        expect(expandedExcluded.excludedExpanded).toBe("true");
+        expect(expandedExcluded.excludedItems).toEqual(["pure-on-demand", "nightly-queue-cap"]);
+
+        await page.evaluate(() => {
+          document.getElementById("host")!.shadowRoot!.querySelector<HTMLButtonElement>('[data-clear-diff="billing"]')!.click();
+        });
+        const afterClear = await readDom();
+        expect(afterClear.crumbs).toEqual([]);
+        expect(afterClear.matchedAlts).toHaveLength(5);
+        expect(afterClear.excludedExpanded).toBeNull();
+
+        // Filter + setState + Reset button clears filter/query/excluded while preserving differencesOnly
+        await page.evaluate(() => {
+          const shadow = document.getElementById("host")!.shadowRoot!;
+          shadow.querySelector<HTMLButtonElement>('[data-diff-id="billing"][data-diff-val="flat"]')!.click();
+          const api = (window as unknown as {
+            __cmpTest: { handle: { setState: (patch: Record<string, unknown>) => void } };
+          }).__cmpTest;
+          api.handle.setState({ query: "rack", differencesOnly: true, showExcluded: true });
+        });
+        const beforeReset = await readDom();
+        expect(beforeReset.matchedAlts).toEqual(["fixed-dedicated-rack"]);
+        expect(beforeReset.excludedExpanded).toBe("true");
+        expect(beforeReset.lastStateEvent).toMatchObject({
+          query: "rack",
+          differencesOnly: true,
+          showExcluded: true,
+        });
+
+        await page.evaluate(() => {
+          document.getElementById("host")!.shadowRoot!.querySelector<HTMLButtonElement>('[data-compare-action="reset"]')!.click();
+        });
+        const afterReset = await readDom();
+        expect(afterReset.matchedAlts).toHaveLength(5);
+        expect(afterReset.crumbs).toEqual([]);
+        expect(afterReset.hasReset).toBe(false);
+        expect(afterReset.comparedId).toBe("pure-on-demand");
+        expect(afterReset.lastStateEvent).toMatchObject({
+          selected: {},
+          query: "",
+          showExcluded: false,
+          differencesOnly: true,
+        });
+
+        // update() switches to a valid new spec, reports problems on an invalid spec, and recovers cleanly
+        const countBeforeUpdate = afterReset.stateCount;
+        await page.evaluate(() => {
+          const api = (window as unknown as {
+            __cmpTest: { specs: Record<string, unknown>; handle: { update: (s: unknown) => void } };
+          }).__cmpTest;
+          api.handle.update(api.specs.freshness);
+        });
+        const afterValidUpdate = await readDom();
+        expect(afterValidUpdate.problems).toEqual([]);
+        expect(afterValidUpdate.hasResult).toBe(true);
+        expect(afterValidUpdate.pinnedId).toBe("probe-forward-stale");
+        expect(afterValidUpdate.title).toBe(FRESHNESS.title ?? "");
+        expect(afterValidUpdate.stateCount).toBe(countBeforeUpdate);
+
+        await page.evaluate(() => {
+          const api = (window as unknown as { __cmpTest: { handle: { update: (s: unknown) => void } } }).__cmpTest;
+          api.handle.update({ options: [] });
+        });
+        const afterBadUpdate = await readDom();
+        expect(afterBadUpdate.problems.length).toBeGreaterThan(0);
+        expect(afterBadUpdate.hasResult).toBe(false);
+        expect(afterBadUpdate.problemsText).toContain("Invalid comparison spec");
+
+        await page.evaluate(() => {
+          const api = (window as unknown as {
+            __cmpTest: { specs: Record<string, unknown>; handle: { update: (s: unknown) => void } };
+          }).__cmpTest;
+          api.handle.update(api.specs.fleet);
+        });
+        const afterRecoverUpdate = await readDom();
+        expect(afterRecoverUpdate.problems).toEqual([]);
+        expect(afterRecoverUpdate.pinnedId).toBe("reserved-plus-spot");
+        expect(afterRecoverUpdate.problemsText).toBeNull();
+
+        // globalKeys: false ignores keys outside host; globalKeys: true handles keys outside host until destroy()
+        await page.click("#outside-btn");
+        await page.keyboard.press("ArrowDown");
+        expect((await readDom()).comparedId).toBe("pure-on-demand");
+
+        await page.evaluate(() => {
+          document.getElementById("host")!.shadowRoot!.querySelector<HTMLButtonElement>('[data-compare-option="pure-on-demand"]')!.focus();
+        });
+        await page.keyboard.press("ArrowDown");
+        expect((await readDom()).comparedId).toBe("fixed-dedicated-rack");
+
+        await page.evaluate(() => {
+          (window as unknown as { __cmpTest: { mountSpec: (id: string, gk: boolean) => void } }).__cmpTest.mountSpec(
+            "fleet",
+            true,
+          );
+        });
+        await page.click("#outside-btn");
+        await page.keyboard.press("ArrowDown");
+        expect((await readDom()).comparedId).toBe("fixed-dedicated-rack");
+
+        await page.evaluate(() => {
+          (window as unknown as { __cmpTest: { handle: { destroy: () => void } } }).__cmpTest.handle.destroy();
+        });
+        await page.click("#outside-btn");
+        await page.keyboard.press("ArrowDown");
+        const destroyedEmpty = await page.evaluate(() => document.getElementById("host")!.shadowRoot!.innerHTML);
+        expect(destroyedEmpty).toBe("");
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+        server.stop(true);
+      }
+    },
+    30_000,
   );
 });

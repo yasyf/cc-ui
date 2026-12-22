@@ -20,9 +20,10 @@ import { buildGallery } from "../scripts/gallery.ts";
 import { auditRenderedPage, shotDocument, startAssetServer } from "../src/shot.ts";
 import { renderDiffBlock, renderRunBlock, stepNarration } from "../src/blocks/activity.ts";
 import { renderPageHtml, resolveRows, type LoadedRunSteps } from "../src/blocks/index.ts";
-import { renderCalloutBlock, renderRiskBlock } from "../src/blocks/narrative.ts";
+import { renderCalloutBlock, renderCompareBlock, renderRiskBlock, renderStoryBlock } from "../src/blocks/narrative.ts";
 import { renderTasksBlock } from "../src/blocks/tasks.ts";
 import { clock } from "../src/lib/dom.ts";
+import { renderChartSvg } from "../src/lib/visuals.ts";
 import type { ArchDoc, PageDoc, TaskRow } from "../src/types.ts";
 import { getBrowser } from "./browser.ts";
 import shop from "./fixtures/arch-shop.json";
@@ -1490,4 +1491,172 @@ test("inline progress, path, status, table, timeline, and callout render widened
 
   const calloutHtml = renderCalloutBlock({ kind: "callout", tone: "info", text: "Read-only shadow replay." });
   expect(calloutHtml).toContain('class="cc-callout tone-info"');
+});
+
+test("story block renders clamped stepper states, seen/active nav, Back/Next controls, and narrative rulings", () => {
+  const beats = [
+    { label: "Problem", text: "First beat detail." },
+    { label: "Tradeoff", text: "Second beat detail." },
+    { label: "Outcome", text: "Third beat detail." },
+  ];
+  const step0 = renderStoryBlock({ kind: "story", id: "walk", beats }, "walk", -2);
+  expect(step0).toContain('data-cc-story-key="walk" data-cc-story-len="3"');
+  expect(step0).toContain('class="cc-step-btn on" data-cc-step="walk" data-index="0" aria-current="step"');
+  expect(step0).toContain("First beat detail.");
+  expect(step0).not.toContain("‹ Back");
+  expect(step0).toContain('data-cc-step="walk" data-index="1">Next: Tradeoff ›</button>');
+
+  const step1 = renderStoryBlock({ kind: "story", id: "walk", beats }, "walk", 1);
+  expect(step1).toContain('class="cc-step-btn seen" data-cc-step="walk" data-index="0" aria-current="false"');
+  expect(step1).toContain('class="cc-step-btn on" data-cc-step="walk" data-index="1" aria-current="step"');
+  expect(step1).toContain("Second beat detail.");
+  expect(step1).toContain('data-cc-step="walk" data-index="0">‹ Back</button>');
+  expect(step1).toContain('data-cc-step="walk" data-index="2">Next: Outcome ›</button>');
+
+  const stepLast = renderStoryBlock({ kind: "story", id: "walk", beats }, "walk", 99);
+  expect(stepLast).toContain('class="cc-step-btn on" data-cc-step="walk" data-index="2" aria-current="step"');
+  expect(stepLast).toContain("Third beat detail.");
+  expect(stepLast).toContain('data-cc-step="walk" data-index="1">‹ Back</button>');
+  expect(stepLast).not.toContain("Next:");
+
+  const narrative = renderStoryBlock(
+    {
+      kind: "story",
+      happened: "Latency climbed on replica reads.",
+      matters: "Checkout waited on stale cache refreshes.",
+      rulings: ["Keep reads under 50 ms.", "Avoid manual failover."],
+    },
+    "narr",
+    0,
+  );
+  expect(narrative).toContain('<span class="cc-eyebrow">What happened</span><p>Latency climbed on replica reads.</p>');
+  expect(narrative).toContain('<span class="cc-eyebrow">Why it matters</span><p>Checkout waited on stale cache refreshes.</p>');
+  expect(narrative).toContain('data-key="rulings-narr"');
+  expect(narrative).toContain('<span class="cc-pill">2</span>');
+  expect(narrative).toContain('<blockquote class="cc-quote">Keep reads under 50 ms.</blockquote>');
+  expect(narrative).toContain('<blockquote class="cc-quote">Avoid manual failover.</blockquote>');
+});
+
+test("chart block renders empty state, bar/line/area SVG geometry, multi-series legend, Vega-Lite spec, and caption", () => {
+  expect(renderChartSvg({ kind: "chart", data: [] })).toBe('<div class="cc-empty">No chart data.</div>');
+
+  const barSvg = renderChartSvg({
+    kind: "chart",
+    chartType: "bar",
+    xLabel: "Stage",
+    yLabel: "Minutes",
+    data: [
+      { x: "Build", y: 4, series: "Before" },
+      { x: "Build", y: 2, series: "After" },
+      { x: "Test", y: 8, series: "Before" },
+      { x: "Test", y: 3, series: "After" },
+    ],
+  });
+  expect(barSvg).toContain('<svg class="cc-svg-chart" viewBox="0 0 560 240" role="img" aria-label="Chart">');
+  expect(barSvg).toContain("<title>Build: 4</title>");
+  expect(barSvg).toContain("<title>Test: 3</title>");
+  expect(barSvg).toContain(">Before</text>");
+  expect(barSvg).toContain(">After</text>");
+  expect(barSvg).toContain(">Stage</text>");
+  expect(barSvg).toContain(">Minutes</text>");
+
+  const lineSvg = renderChartSvg({
+    kind: "chart",
+    chartType: "line",
+    data: [
+      { x: "Mon", y: 12 },
+      { x: "Tue", y: 18 },
+    ],
+  });
+  expect(lineSvg).toContain('fill="none"');
+  expect(lineSvg).not.toContain('fill-opacity="0.14"');
+  expect(lineSvg).toContain("<title>Mon: 12</title>");
+  expect(lineSvg).toContain("<title>Tue: 18</title>");
+  expect(lineSvg).not.toContain(">value</text>");
+
+  const areaFromSpec = renderChartSvg({
+    kind: "chart",
+    spec: {
+      mark: { type: "area" },
+      data: {
+        values: [
+          { day: "D1", ms: 20, lane: "Fast" },
+          { day: "D2", ms: 10, lane: "Fast" },
+          { day: "D1", ms: 35, lane: "Slow" },
+          { day: "D2", ms: 25, lane: "Slow" },
+        ],
+      },
+      encoding: {
+        x: { field: "day", title: "Day" },
+        y: { field: "ms", title: "p99 ms" },
+        color: { field: "lane" },
+      },
+    },
+  });
+  expect(areaFromSpec).toContain('fill-opacity="0.14"');
+  expect(areaFromSpec).toContain("<title>D1: 20</title>");
+  expect(areaFromSpec).toContain(">Fast</text>");
+  expect(areaFromSpec).toContain(">Slow</text>");
+  expect(areaFromSpec).toContain(">Day</text>");
+  expect(areaFromSpec).toContain(">p99 ms</text>");
+
+  const pageHtml = renderPageHtml(
+    {
+      title: "Chart Page",
+      blocks: [
+        {
+          kind: "chart",
+          id: "lat",
+          caption: "Replay latency by stage.",
+          data: [{ x: "Canary", y: 38 }],
+        },
+      ],
+    },
+    {
+      rows: {},
+      now: 0,
+      storySteps: new Map(),
+      groupTabs: new Map(),
+      archMounts: [],
+      runSteps: new Map(),
+      hasStepsLoader: false,
+      hostedCards: null,
+      headless: false,
+    },
+  );
+  expect(pageHtml).toContain('data-cc-visual="chart" data-cc-visual-key="lat"');
+  expect(pageHtml).toContain("<figcaption>Replay latency by stage.</figcaption>");
+});
+
+test("compare block renders recommended badge, consequence copy, highlighted code, and signed points", () => {
+  const html = renderCompareBlock({
+    kind: "compare",
+    options: [
+      {
+        title: "Keep local cache",
+        recommended: true,
+        consequence: "Keeps p99 under `25 ms`.",
+        code: "const ttl = 60;",
+        language: "ts",
+        points: ["+ Zero network hops", "- Bounded staleness", "Neutral note"],
+      },
+      {
+        title: "Query origin directly",
+        consequence: "Always fresh.",
+        points: ["- Adds 45 ms per read"],
+      },
+    ],
+  });
+  expect(html).toContain('<div class="cc-compare-grid">');
+  expect(html).toContain(
+    '<article class="cc-compare-card recommended"><header><strong>Keep local cache</strong><span class="cc-rec">Recommended</span></header>',
+  );
+  expect(html).toContain('<p class="cc-compare-text">Keeps p99 under <code>25 ms</code>.</p>');
+  expect(html).toContain('<span class="cc-code-lang">ts</span>');
+  expect(html).toContain('<span class="tok-kw">const</span>');
+  expect(html).toContain('<li class="plus">Zero network hops</li>');
+  expect(html).toContain('<li class="minus">Bounded staleness</li>');
+  expect(html).toContain('<li class="">Neutral note</li>');
+  expect(html).toContain('<article class="cc-compare-card"><header><strong>Query origin directly</strong></header>');
+  expect(html).toContain('<li class="minus">Adds 45 ms per read</li>');
 });
