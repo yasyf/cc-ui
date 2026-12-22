@@ -53,6 +53,8 @@ type AppletVariant =
   | "wrong-turnout-flip"
   | "wrong-matrix-delta";
 
+type GraderCalibrationCase = AppletVariant | "late-control-below-fold";
+
 interface AuthorLanePlan {
   id: LanePlanId;
   label: LanePlanLabel;
@@ -717,6 +719,12 @@ function createReferenceLayoutExperienceAdapter(): LayoutExperiencePageAdapter {
       return true;
     },
 
+    async locateTimelineControl(page: Page, planId: LanePlanId): Promise<Locator | null> {
+      const btn = page.locator(`button.tl-btn[data-tl-plan="${planId}"]`);
+      if ((await btn.count()) !== 1) return null;
+      return btn.first();
+    },
+
     async setTimelinePlan(page: Page, planId: LanePlanId, useTouch: boolean): Promise<void> {
       await activateControl(page.locator(`button.tl-btn[data-tl-plan="${planId}"]`).first(), useTouch);
     },
@@ -739,9 +747,14 @@ function createReferenceLayoutExperienceAdapter(): LayoutExperiencePageAdapter {
   };
 }
 
+const formatRect = (rect: ViewportRect | null) =>
+  rect ? `l=${rect.left},r=${rect.right},t=${rect.top},b=${rect.bottom}` : "none";
+
 function formatVariantSummary(name: string, report: LayoutExperienceGradeReport): string {
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | anti=${report.antiPatterns.passed} | lead=${report.lead.passed} | wb=${report.workbench.passed} | matrix=${report.matrix.passed}(cols=${report.matrix.sideBySideOk}) | tl=${report.timeline.passed}(shapes=${report.timeline.distinctShapeCount}/3,min=${report.timeline.minLabelPx ?? 0}px) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
+  const late = report.timeline.firstScreenLateControl;
+  const lateDiag = `lateCtrl=${late.passed}(${formatRect(late.rect)},vis=${late.visible},en=${late.enabled},inView=${late.inView},hit=${late.hitOk},scroll=${late.scrollX},${late.scrollY},vp=${late.viewport.width}x${late.viewport.height})`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | anti=${report.antiPatterns.passed} | lead=${report.lead.passed} | wb=${report.workbench.passed} | matrix=${report.matrix.passed}(cols=${report.matrix.sideBySideOk}) | tl=${report.timeline.passed}(shapes=${report.timeline.distinctShapeCount}/3,min=${report.timeline.minLabelPx ?? 0}px,${lateDiag}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
 type FirstTimelineTapVariant = "working" | "timeline-below-fold";
@@ -791,6 +804,7 @@ const LATE_TIMELINE_READOUT =
   "Late block (18:30–20:30, 4 club / 2 lap): 30 min past 20:00 curfew; full-pool recovery 20:30–21:00 (30 min).";
 const LATE_TIMELINE_SVG_CURFEW = "Curfew 20:00: 30 min past curfew (ends 20:30)";
 const TIMELINE_SVG_MARKER = '<div class="tl-svg" data-tl-svg></div>';
+const TIMELINE_CONTROLS_MARKER = '<div class="tl-row" role="group" aria-label="Active timeline lane plan">';
 
 function buildBelowFoldTimelineCopy(workingHtml: string): string {
   if (!workingHtml.includes(TIMELINE_SVG_MARKER)) {
@@ -802,8 +816,15 @@ function buildBelowFoldTimelineCopy(workingHtml: string): string {
   );
 }
 
-const formatRect = (rect: ViewportRect | null) =>
-  rect ? `l=${rect.left},r=${rect.right},t=${rect.top},b=${rect.bottom}` : "none";
+function buildBelowFoldTimelineControlCopy(workingHtml: string): string {
+  if (!workingHtml.includes(TIMELINE_CONTROLS_MARKER)) {
+    throw new Error("Expected timeline controls row in working layout-experience applet HTML");
+  }
+  return workingHtml.replace(
+    TIMELINE_CONTROLS_MARKER,
+    `<div style="height:1100px" aria-hidden="true"></div>\n      ${TIMELINE_CONTROLS_MARKER}`,
+  );
+}
 
 const centerX = (rect: ViewportRect | null) => (rect ? (rect.left + rect.right) / 2 : null);
 
@@ -1055,7 +1076,7 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
       const grading = buildLayoutExperienceGradingSpec(loadDecisionGrading(CASE_ID));
       const adapter = createReferenceLayoutExperienceAdapter();
 
-      const cases: readonly AppletVariant[] = [
+      const baseVariants: readonly AppletVariant[] = [
         "working",
         "tour-gate",
         "device-toggle",
@@ -1065,9 +1086,14 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
         "wrong-turnout-flip",
         "wrong-matrix-delta",
       ];
-      const htmlByVariant = Object.fromEntries(
-        cases.map((variant) => [variant, buildLayoutExperienceAppletHtml(authorDecision, variant)]),
+      const cases: readonly GraderCalibrationCase[] = [...baseVariants, "late-control-below-fold"];
+      const baseHtmlByVariant = Object.fromEntries(
+        baseVariants.map((variant) => [variant, buildLayoutExperienceAppletHtml(authorDecision, variant)]),
       ) as Record<AppletVariant, string>;
+      const htmlByVariant: Record<GraderCalibrationCase, string> = {
+        ...baseHtmlByVariant,
+        "late-control-below-fold": buildBelowFoldTimelineControlCopy(baseHtmlByVariant.working),
+      };
 
       const server = Bun.serve({
         hostname: "127.0.0.1",
@@ -1078,7 +1104,7 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
           if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
           const variant = path.slice(1);
           if (Object.hasOwn(htmlByVariant, variant)) {
-            return new Response(htmlByVariant[variant as AppletVariant], { headers: HTML_HEADERS });
+            return new Response(htmlByVariant[variant as GraderCalibrationCase], { headers: HTML_HEADERS });
           }
           return new Response("Not Found", { status: 404 });
         },
@@ -1132,7 +1158,7 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
             ].join("\n"),
           );
 
-          const reportFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
+          const reportFor = (variant: GraderCalibrationCase) => results.find((entry) => entry.item === variant)?.report;
           const working = reportFor("working");
           expect(working).toBeDefined();
           if (!working) continue;
@@ -1145,6 +1171,14 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
           expect(working.matrix.passed).toBe(true);
           expect(working.matrix.sideBySideOk).toBe(true);
           expect(working.timeline.passed).toBe(true);
+          expect(working.timeline.firstScreenLateControl.found).toBe(true);
+          expect(working.timeline.firstScreenLateControl.visible).toBe(true);
+          expect(working.timeline.firstScreenLateControl.enabled).toBe(true);
+          expect(working.timeline.firstScreenLateControl.scrollX).toBe(0);
+          expect(working.timeline.firstScreenLateControl.scrollY).toBe(0);
+          expect(working.timeline.firstScreenLateControl.inView).toBe(true);
+          expect(working.timeline.firstScreenLateControl.hitOk).toBe(true);
+          expect(working.timeline.firstScreenLateControl.passed).toBe(true);
           expect(working.timeline.distinctShapeCount).toBe(3);
           expect(working.timeline.minLabelPx ?? 0).toBeGreaterThanOrEqual(9.5);
           expect(working.digits.passed).toBe(true);
@@ -1176,6 +1210,34 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
             expect(phoneCollapsed.matrix.sideBySideOk).toBe(true);
             expect(phoneCollapsed.reasons).toEqual([]);
           }
+
+          const lateControlBelowFold = reportFor("late-control-below-fold");
+          expect(lateControlBelowFold).toBeDefined();
+          if (!lateControlBelowFold) continue;
+          expect(lateControlBelowFold.passed).toBe(false);
+          expect(lateControlBelowFold.antiPatterns.passed).toBe(true);
+          expect(lateControlBelowFold.lead.passed).toBe(true);
+          expect(lateControlBelowFold.workbench.passed).toBe(true);
+          expect(lateControlBelowFold.matrix.passed).toBe(true);
+          expect(lateControlBelowFold.digits.passed).toBe(true);
+          expect(lateControlBelowFold.choices.passed).toBe(true);
+          expect(lateControlBelowFold.timeline.controlOk).toBe(true);
+          expect(lateControlBelowFold.timeline.stepsOk).toBe(true);
+          expect(lateControlBelowFold.timeline.returnToDefaultOk).toBe(true);
+          expect(lateControlBelowFold.timeline.distinctShapeCount).toBe(3);
+          expect(lateControlBelowFold.timeline.passed).toBe(false);
+          expect(lateControlBelowFold.timeline.firstScreenLateControl.found).toBe(true);
+          expect(lateControlBelowFold.timeline.firstScreenLateControl.visible).toBe(true);
+          expect(lateControlBelowFold.timeline.firstScreenLateControl.enabled).toBe(true);
+          expect(lateControlBelowFold.timeline.firstScreenLateControl.scrollX).toBe(0);
+          expect(lateControlBelowFold.timeline.firstScreenLateControl.scrollY).toBe(0);
+          expect(lateControlBelowFold.timeline.firstScreenLateControl.inView).toBe(false);
+          expect(lateControlBelowFold.timeline.firstScreenLateControl.hitOk).toBe(false);
+          expect(lateControlBelowFold.timeline.firstScreenLateControl.passed).toBe(false);
+          expect(lateControlBelowFold.timeline.firstScreenLateControl.rect?.top ?? -1).toBeGreaterThanOrEqual(
+            viewport.height,
+          );
+          expect(lateControlBelowFold.reasons).toEqual(["timeline:late-control-out-of-view"]);
         }
       } finally {
         server.stop(true);
