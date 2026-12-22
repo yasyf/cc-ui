@@ -4,8 +4,11 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   guardRequiredScreenRuns,
+  normalizeSpace,
   runViewportCasesConcurrently,
+  type FirstActivationEffectResult,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -502,6 +505,73 @@ function formatVariantSummary(name: string, report: RouteGradeReport): string {
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | routes=${report.routes.distinctPictureCount}/${report.routes.routeCount}(min=${report.routes.minLabelPx ?? 0}px) | states=${report.states.passed}(ret=${report.states.returnToDefaultOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
+type FirstTapVariant = "working" | "readout-below-fold";
+
+interface FirstTapReport {
+  initialActiveSummary: string;
+  initialScrollY: number;
+  effect: FirstActivationEffectResult;
+  activeHeadingText: string;
+  activeSummaryText: string;
+  baselineSummaryText: string;
+  djPressed: string | null;
+  rsPressed: string | null;
+  scrollYAfter: number;
+  trustedPointerTypes: string[];
+}
+
+const DEFAULT_WINNER_SUMMARY = "Hill is the fastest usable route: 18 min.";
+const DJ_WINNER_SUMMARY = "Ring is the fastest usable route: 16 min.";
+const READOUTS_MARKER = '<div class="readouts">';
+
+function buildBelowFoldCopy(workingHtml: string): string {
+  if (!workingHtml.includes(READOUTS_MARKER)) {
+    throw new Error("Expected readout container in working route applet HTML");
+  }
+  return workingHtml.replace(
+    READOUTS_MARKER,
+    `<div style="height:1100px" aria-hidden="true"></div>\n    ${READOUTS_MARKER}`,
+  );
+}
+
+async function gradeFirstClosureTap(page: Page, useTouch: boolean): Promise<FirstTapReport> {
+  await page.evaluate(() => {
+    const types: string[] = [];
+    document.addEventListener(
+      "pointerdown",
+      (ev) => {
+        if (ev.isTrusted) types.push(ev.pointerType);
+      },
+      true,
+    );
+    (window as unknown as Record<string, string[]>).__trustedPointerTypes = types;
+  });
+
+  const initialActiveSummary = normalizeSpace(await page.locator("[data-active-summary]").innerText());
+  const initialScrollY = await page.evaluate(() => window.scrollY);
+  const djButton = page.getByRole("button", { name: "D-J", exact: true });
+  const effect = await checkFirstActivationVisibleEffect({
+    control: djButton,
+    expectedConsequence: DJ_WINNER_SUMMARY,
+    useTouch,
+  });
+
+  return {
+    initialActiveSummary,
+    initialScrollY,
+    effect,
+    activeHeadingText: normalizeSpace(await page.locator("[data-active-heading]").innerText()),
+    activeSummaryText: normalizeSpace(await page.locator("[data-active-summary]").innerText()),
+    baselineSummaryText: normalizeSpace(await page.locator("[data-baseline-summary]").innerText()),
+    djPressed: await djButton.getAttribute("aria-pressed"),
+    rsPressed: await page.getByRole("button", { name: "R-S", exact: true }).getAttribute("aria-pressed"),
+    scrollYAfter: await page.evaluate(() => window.scrollY),
+    trustedPointerTypes: await page.evaluate(
+      () => [...((window as unknown as Record<string, string[] | undefined>).__trustedPointerTypes ?? [])],
+    ),
+  };
+}
+
 describe("invented-delivery-route whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -669,6 +739,118 @@ describe("invented-delivery-route whole-applet browser grader calibration", () =
       }
     },
     120_000,
+  );
+
+  test(
+    "shows the changed winning route on screen after one closure tap without scrolling and rejects a below-fold readout at 390 touch and 1280 pointer",
+    async () => {
+      const authorDecision = loadDecisionInput(CASE_ID).decision as unknown as RouteAuthorDecision;
+      const cases: readonly FirstTapVariant[] = ["working", "readout-below-fold"];
+      const workingHtml = buildRouteAppletHtml(authorDecision, "working");
+      const htmlByVariant: Record<FirstTapVariant, string> = {
+        working: workingHtml,
+        "readout-below-fold": buildBelowFoldCopy(workingHtml),
+      };
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as FirstTapVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const allowedUrls = new Set([
+          `${base}/index.js`,
+          `${base}/core.js`,
+          ...cases.map((variant) => `${base}/${variant}`),
+        ]);
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const runsByViewport = await runViewportCasesConcurrently({
+          browser,
+          viewports,
+          cases,
+          allowedUrls,
+          concurrencyPerViewport: 2,
+          caseUrl: (variant) => `${base}/${variant}`,
+          caseName: (variant) => variant,
+          grade: (page) => gradeFirstClosureTap(page, page.viewportSize()?.width === 390),
+        });
+
+        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "delivery-route-first-tap")) {
+          console.log(
+            [
+              `[delivery-route-first-tap] ${viewport.label}`,
+              ...results.map(({ item, report }) => {
+                const rect = report.effect.consequenceRect;
+                const box = rect ? `top=${rect.top},bottom=${rect.bottom}` : "rect=none";
+                return `  ${item}: ${report.effect.passed ? "PASS" : "FAIL"} | reason=${report.effect.reason ?? "none"} | ${box} | scrollY=${report.scrollYAfter} | pointers=${report.trustedPointerTypes.join(",")}`;
+              }),
+            ].join("\n"),
+          );
+
+          const reportFor = (variant: FirstTapVariant): FirstTapReport => {
+            const match = results.find((entry) => entry.item === variant);
+            if (!match) throw new Error(`Missing first-tap report for ${variant}`);
+            return match.report;
+          };
+
+          const expectedPointers = viewport.hasTouch ? ["touch"] : ["mouse"];
+          const working = reportFor("working");
+          const belowFold = reportFor("readout-below-fold");
+
+          expect(working.initialActiveSummary).toBe(DEFAULT_WINNER_SUMMARY);
+          expect(working.initialScrollY).toBe(0);
+          expect(working.effect.passed).toBe(true);
+          expect(working.effect.reason).toBeNull();
+          expect(working.effect.consequenceRect).not.toBeNull();
+          if (working.effect.consequenceRect) {
+            expect(working.effect.consequenceRect.width).toBeGreaterThan(0);
+            expect(working.effect.consequenceRect.height).toBeGreaterThan(0);
+            expect(working.effect.consequenceRect.left).toBeGreaterThanOrEqual(-1);
+            expect(working.effect.consequenceRect.right).toBeLessThanOrEqual(viewport.width + 1);
+            expect(working.effect.consequenceRect.top).toBeGreaterThanOrEqual(-1);
+            expect(working.effect.consequenceRect.bottom).toBeLessThanOrEqual(viewport.height + 1);
+          }
+          expect(working.activeHeadingText).toBe("ACTIVE (CLOSED: D-J)");
+          expect(working.activeSummaryText).toBe(DJ_WINNER_SUMMARY);
+          expect(working.baselineSummaryText).toContain("Hill");
+          expect(working.djPressed).toBe("true");
+          expect(working.rsPressed).toBe("false");
+          expect(working.scrollYAfter).toBe(0);
+          expect(working.trustedPointerTypes).toEqual(expectedPointers);
+
+          expect(belowFold.initialActiveSummary).toBe(DEFAULT_WINNER_SUMMARY);
+          expect(belowFold.initialScrollY).toBe(0);
+          expect(belowFold.effect.passed).toBe(false);
+          expect(belowFold.effect.reason).toBe("consequence-out-of-view");
+          expect(belowFold.effect.consequenceRect).not.toBeNull();
+          expect(belowFold.effect.consequenceRect?.top ?? -1).toBeGreaterThanOrEqual(viewport.height);
+          expect(belowFold.activeHeadingText).toBe("ACTIVE (CLOSED: D-J)");
+          expect(belowFold.activeSummaryText).toBe(DJ_WINNER_SUMMARY);
+          expect(belowFold.djPressed).toBe("true");
+          expect(belowFold.rsPressed).toBe("false");
+          expect(belowFold.scrollYAfter).toBe(0);
+          expect(belowFold.trustedPointerTypes).toEqual(expectedPointers);
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
   );
 });
 
