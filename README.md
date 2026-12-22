@@ -540,6 +540,10 @@ A `diagram` carries either Mermaid or Graphviz DOT `source` with its `format` (d
 
 ### `chart`
 
+Use `bar` (default), `line`, or `area` with categorical `x` and linear `y` from zero. Supply direct `data` rows (`{ x, y, series? }`) and `chartType`, or a `spec` with top-level `data.values`, `mark`, and `encoding`. Map `x.field` and `y.field` (default: `x` and `y`); `color.field` groups bars or separates lines and areas.
+
+The schema accepts any `spec` object, but this is not full Vega-Lite. `layer`, `rule` overlays, `xOffset`, and log scales are ignored. If field mappings are only inside `layer`, rows without `x` and `y` can leave empty axes.
+
 ```json
 {
   "title": "Proof Verification Latency",
@@ -556,6 +560,38 @@ A `diagram` carries either Mermaid or Graphviz DOT `source` with its `format` (d
         { "x": "btree_key", "y": 5.6 },
         { "x": "txn_log", "y": 3.1 }
       ]
+    }
+  ]
+}
+```
+
+Grouped bars using the top-level `spec` subset:
+
+```json
+{
+  "title": "Proof Verification Latency (Top-Level Spec)",
+  "blocks": [
+    {
+      "kind": "chart",
+      "title": "Verification time by module (seconds)",
+      "spec": {
+        "data": {
+          "values": [
+            { "module": "wal_core", "seconds": 4.2, "run": "Before" },
+            { "module": "wal_core", "seconds": 2.9, "run": "After" },
+            { "module": "mvcc_lock", "seconds": 2.8, "run": "Before" },
+            { "module": "mvcc_lock", "seconds": 2.1, "run": "After" },
+            { "module": "btree_key", "seconds": 5.6, "run": "Before" },
+            { "module": "btree_key", "seconds": 3.4, "run": "After" }
+          ]
+        },
+        "mark": "bar",
+        "encoding": {
+          "x": { "field": "module", "title": "Module" },
+          "y": { "field": "seconds", "title": "Seconds" },
+          "color": { "field": "run" }
+        }
+      }
     }
   ]
 }
