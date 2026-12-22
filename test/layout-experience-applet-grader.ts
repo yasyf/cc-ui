@@ -13,9 +13,10 @@ import {
   recommendationStatementPattern,
   removeEventListeners,
   type ChoiceStepGradeResult,
+  type ViewportRect,
 } from "./applet-browser-helpers.ts";
 
-export type { ChoiceStepGradeResult };
+export type { ChoiceStepGradeResult, ViewportRect };
 
 export type LayoutOptionLabel = "Assumption workbench" | "Side-by-side matrix" | "Timeline swapper";
 export type LanePlanId = "early-block" | "split-lanes" | "late-block";
@@ -156,6 +157,19 @@ export interface TimelineSnapshot {
   readoutText: string;
 }
 
+export interface TimelineFirstScreenControlCheck {
+  found: boolean;
+  visible: boolean;
+  enabled: boolean;
+  inView: boolean;
+  hitOk: boolean;
+  scrollX: number;
+  scrollY: number;
+  rect: ViewportRect | null;
+  viewport: { width: number; height: number };
+  passed: boolean;
+}
+
 export interface BaselineSnapshot {
   recommendedLabel: LayoutOptionLabel | null;
   text: string;
@@ -173,6 +187,7 @@ export interface LayoutExperiencePageAdapter {
   setPair(page: Page, pairKey: PairKey, useTouch: boolean): Promise<void>;
   readMatrix(page: Page): Promise<MatrixSnapshot>;
   hasTimelineControls(page: Page): Promise<boolean>;
+  locateTimelineControl(page: Page, planId: LanePlanId): Promise<Locator | null>;
   setTimelinePlan(page: Page, planId: LanePlanId, useTouch: boolean): Promise<void>;
   readTimeline(page: Page): Promise<TimelineSnapshot>;
 }
@@ -228,6 +243,7 @@ export interface LayoutExperienceGradeReport {
   };
   timeline: {
     controlOk: boolean;
+    firstScreenLateControl: TimelineFirstScreenControlCheck;
     distinctShapeCount: number;
     minLabelPx: number | null;
     stepsOk: boolean;
@@ -671,6 +687,120 @@ async function gradeSinglePickUndo(
   return step;
 }
 
+async function inspectFreshFirstScreenControl(
+  page: Page,
+  control: Locator | null,
+): Promise<TimelineFirstScreenControlCheck> {
+  const fresh = await page.evaluate(() => {
+    const round = (v: number) => Math.round(v * 10) / 10;
+    return {
+      viewport: {
+        width: document.documentElement.clientWidth,
+        height: document.documentElement.clientHeight,
+      },
+      scrollX: round(window.scrollX),
+      scrollY: round(window.scrollY),
+    };
+  });
+
+  if (!control || (await control.count()) !== 1) {
+    return {
+      found: false,
+      visible: false,
+      enabled: false,
+      inView: false,
+      hitOk: false,
+      scrollX: fresh.scrollX,
+      scrollY: fresh.scrollY,
+      rect: null,
+      viewport: fresh.viewport,
+      passed: false,
+    };
+  }
+
+  const target = control.first();
+  const [visible, enabled] = await Promise.all([target.isVisible(), target.isEnabled()]);
+  const geom = await target.evaluate((el) => {
+    const round = (v: number) => Math.round(v * 10) / 10;
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    const scrollX = round(window.scrollX);
+    const scrollY = round(window.scrollY);
+    const style = getComputedStyle(el);
+    let visibleByOpacity = true;
+    for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+      if (Number(getComputedStyle(cur).opacity) <= 0) {
+        visibleByOpacity = false;
+        break;
+      }
+    }
+    const styleVisible = style.display !== "none" && style.visibility !== "hidden" && visibleByOpacity;
+    const r = el.getBoundingClientRect();
+    const hasBox = r.width > 0 && r.height > 0;
+    const rect: ViewportRect | null = hasBox
+      ? {
+          left: round(r.left),
+          right: round(r.right),
+          top: round(r.top),
+          bottom: round(r.bottom),
+          width: round(r.width),
+          height: round(r.height),
+        }
+      : null;
+    const inView = Boolean(
+      styleVisible &&
+        hasBox &&
+        r.left >= -1 &&
+        r.right <= vw + 1 &&
+        r.top >= -1 &&
+        r.bottom <= vh + 1,
+    );
+    let hit: Element | null = null;
+    if (inView && style.pointerEvents !== "none") {
+      const cx = (r.left + r.right) / 2;
+      const cy = (r.top + r.bottom) / 2;
+      hit = document.elementFromPoint(cx, cy);
+      while (hit && hit !== el && !el.contains(hit) && hit.shadowRoot) {
+        const inner = hit.shadowRoot.elementFromPoint(cx, cy);
+        if (!inner || inner === hit) break;
+        hit = inner;
+      }
+    }
+    const hitOk = Boolean(hit && (hit === el || el.contains(hit)));
+    return {
+      viewport: { width: vw, height: vh },
+      scrollX,
+      scrollY,
+      styleVisible,
+      rect,
+      inView,
+      hitOk,
+    };
+  });
+
+  const isVisible = visible && geom.styleVisible;
+  const passed =
+    isVisible &&
+    enabled &&
+    geom.scrollX === 0 &&
+    geom.scrollY === 0 &&
+    geom.inView &&
+    geom.hitOk;
+
+  return {
+    found: true,
+    visible: isVisible,
+    enabled,
+    inView: geom.inView,
+    hitOk: geom.hitOk,
+    scrollX: geom.scrollX,
+    scrollY: geom.scrollY,
+    rect: geom.rect,
+    viewport: geom.viewport,
+    passed,
+  };
+}
+
 export async function gradeLayoutExperienceApplet(
   page: Page,
   grading: LayoutExperienceGradingSpec,
@@ -686,6 +816,11 @@ export async function gradeLayoutExperienceApplet(
 
   await installEventListeners(page);
   try {
+    const firstScreenLateControl = await inspectFreshFirstScreenControl(
+      page,
+      await adapter.locateTimelineControl(page, "late-block"),
+    );
+
     const hasHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
     );
@@ -872,6 +1007,17 @@ export async function gradeLayoutExperienceApplet(
     // Experience 3: Timeline swapper (interactive 16:00-21:00 SVG lane timeline)
     const timelineGroup = groupByLabel.get("Timeline swapper") ?? null;
     const timelineControlOk = Boolean(timelineGroup) && (await adapter.hasTimelineControls(page));
+    if (!firstScreenLateControl.passed) {
+      if (!firstScreenLateControl.found || !firstScreenLateControl.visible || !firstScreenLateControl.enabled) {
+        if (timelineControlOk) reasons.push("timeline:late-control-unusable");
+      } else if (firstScreenLateControl.scrollX !== 0 || firstScreenLateControl.scrollY !== 0) {
+        reasons.push("timeline:late-control-not-fresh-scroll");
+      } else if (!firstScreenLateControl.inView) {
+        reasons.push("timeline:late-control-out-of-view");
+      } else {
+        reasons.push("timeline:late-control-obscured");
+      }
+    }
     let timelineStepsOk = false;
     let timelineReturnOk = false;
     let timelineMinLabelPx = Infinity;
@@ -932,6 +1078,7 @@ export async function gradeLayoutExperienceApplet(
     const distinctShapeCount = new Set(timelineShapeSignatures.values()).size;
     const timelinePassed =
       timelineControlOk &&
+      firstScreenLateControl.passed &&
       timelineStepsOk &&
       timelineReturnOk &&
       distinctShapeCount === LANE_PLAN_IDS.length;
@@ -1106,6 +1253,7 @@ export async function gradeLayoutExperienceApplet(
       },
       timeline: {
         controlOk: timelineControlOk,
+        firstScreenLateControl,
         distinctShapeCount,
         minLabelPx: timelineMinLabelPx === Infinity ? null : timelineMinLabelPx,
         stepsOk: timelineStepsOk,
