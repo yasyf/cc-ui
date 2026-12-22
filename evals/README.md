@@ -56,12 +56,79 @@ bun evals/check-pages.ts check evals/results/tune.json
 
 ## Decision eval cases
 
-`evals/decisions/` holds reusable, public-safe invented decision scenarios independent of applet authoring format (`eval-rollout`, `eval-budget`, and `invented-quiet-hours`). Each case directory keeps author input separate from grading material:
+`evals/decisions/` holds 39 reusable, public-safe invented decision scenarios independent of applet authoring format. Each case directory keeps author input separate from grading material:
 
 - `decision.json` — author-facing input (`id`, `kind_of_decision`, `source`, `decision`) with no answer keys.
 - `grading.json` — grading truth (`truth`), required interactive capabilities (`must_let_him`), and comprehension tasks (`tasks`).
 
 `evals/decisions/load.ts` loads and validates the separation; `test/decision-evals.test.ts` runs under `bun test` and recomputes each case's deciding calculations against the reviewed answers.
+
+### Family index
+
+Each link below opens the case's author-facing `decision.json` (keeping `grading.json` separate), grouped across 8 families by the decision it helps an author illustrate:
+
+**Pricing, caps, and cash flow (6)**
+
+- [`eval-budget`](decisions/eval-budget/decision.json) — monthly spend ceiling and break-even plan switch under uncertain usage
+- [`invented-bakery-boxes`](decisions/invented-bakery-boxes/decision.json) — indivisible whole-box purchasing across box boundaries vs per-unit price
+- [`invented-rental-days`](decisions/invented-rental-days/decision.json) — all-days threshold discount vs marginal pricing for an exact number of whole days
+- [`invented-hall-refund`](decisions/invented-hall-refund/decision.json) — sunk deposit vs recoverable credit or cash refund to minimize net cash from now
+- [`invented-mug-returns`](decisions/invented-mug-returns/decision.json) — reusable stock with refundable deposits vs purchase vs disposables, minimizing net cost rather than peak outlay
+- [`invented-funding-date`](decisions/invented-funding-date/decision.json) — running-balance cash-timing feasibility before an unconditional grant arrives
+
+**Uncertainty, regret, and value of information (6)**
+
+- [`invented-capacity-plan`](decisions/invented-capacity-plan/decision.json) — worst missed savings vs expected cost and lowest worst bill across demand states
+- [`invented-market-stalls`](decisions/invented-market-stalls/decision.json) — worst missed profit vs guaranteed minimum profit before weather is known
+- [`invented-seedling-floor`](decisions/invented-seedling-floor/decision.json) — hard worst-case floor in every scenario before maximizing expected survivors
+- [`invented-tent-forecast`](decisions/invented-tent-forecast/decision.json) — option value of waiting for a free forecast before paying a rush rate
+- [`invented-orchard-report`](decisions/invented-orchard-report/decision.json) — paid forecast reports with conditional warning rates and upfront fees
+- [`invented-reading-reports`](decisions/invented-reading-reports/decision.json) — bounding incomplete outcome reports under a minimum confirmed threshold without counting unknowns as failures
+
+**Rollouts, cutovers, and reversibility (5)**
+
+- [`eval-rollout`](decisions/eval-rollout/decision.json) — reversible staged rollout vs immediate launch under a hard deadline, change freeze, and fix cycles
+- [`invented-print-cutover`](decisions/invented-print-cutover/decision.json) — irreversible cutover timing with a last safe rollback point across defect discovery windows
+- [`invented-mural-restore`](decisions/invented-mural-restore/decision.json) — temporary recovery vs edits shown at a projection deadline, separating expiry and late ineligible plans
+- [`invented-timetable-change`](decisions/invented-timetable-change/decision.json) — already-published vs proposed-only change determining keep/revert vs leave/apply and tie-breaking
+- [`invented-tool-repair`](decisions/invented-tool-repair/decision.json) — separate start vs cancel authority under a fixed roster and consequences that survive cancellation
+
+**Scheduling, queues, and travel time (6)**
+
+- [`invented-stage-setup`](decisions/invented-stage-setup/decision.json) — parallel scheduling with a critical-path join where saving more total work can still finish later
+- [`invented-assembly-throughput`](decisions/invented-assembly-throughput/decision.json) — two-station steady-state bottleneck throughput vs first-item latency sum
+- [`invented-rehearsal-overlap`](decisions/invented-rehearsal-overlap/decision.json) — simultaneous availability overlap across named people vs summed individual hours
+- [`invented-shuttle-deadline`](decisions/invented-shuttle-deadline/decision.json) — deadline arrival reliability vs shortest mean travel time
+- [`invented-checkin-waits`](decisions/invented-checkin-waits/decision.json) — pooled percentile wait times across uneven weekday and weekend splits vs mean or subgroup averages
+- [`invented-rail-time`](decisions/invented-rail-time/decision.json) — equal-distance round-trip leg times plus one pre-outbound wait vs arithmetic mean speed
+
+**Architecture, routing, and shared failures (3)**
+
+- [`eval-exhibit-links`](decisions/eval-exhibit-links/decision.json) — network topology fork where traffic level and link outages change which layout keeps exhibits reachable
+- [`invented-delivery-route`](decisions/invented-delivery-route/decision.json) — single road closure across listed routes with a shared final leg breaking an independent-backup assumption
+- [`invented-shared-outage`](decisions/invented-shared-outage/decision.json) — shared-circuit outage risk vs independent failure assumption across redundant units
+
+**Feasibility limits, scope, and resource allocation (6)**
+
+- [`invented-photo-archive`](decisions/invented-photo-archive/decision.json) — eleven storage tiers under hard region, restore-wait, and durability limits with minimum-stay charges
+- [`invented-garden-opening`](decisions/invented-garden-opening/decision.json) — product scope under a fixed volunteer-hour budget with dependencies and mutually exclusive resources
+- [`invented-crate-trips`](decisions/invented-crate-trips/decision.json) — demand-dependent trip-limit feasibility excluding cheaper over-limit options
+- [`invented-ferry-seats`](decisions/invented-ferry-seats/decision.json) — fixed non-transferable resource split maximizing the worse-served group's share when totals tie
+- [`invented-festival-crew`](decisions/invented-festival-crew/decision.json) — distinct-person simultaneous post matching vs roster skill counts alone
+- [`invented-pantry-expiry`](decisions/invented-pantry-expiry/decision.json) — perishable lot-expiry feasibility and earliest-expiry-first draws across dated events
+
+**Aggregation, confounding, and collective choice (4)**
+
+- [`invented-parcel-mix`](decisions/invented-parcel-mix/decision.json) — case-mix confounding across uneven pilot denominators evaluated on a common upcoming mix
+- [`invented-workshop-mix`](decisions/invented-workshop-mix/decision.json) — Simpson's reversal where pooled historical counts rank the worst subgroup performer first
+- [`invented-reader-overlap`](decisions/invented-reader-overlap/decision.json) — two-input audience overlap counting shared readers once vs raw channel totals
+- [`invented-mural-vote`](decisions/invented-mural-vote/decision.json) — instant-runoff elimination and second-choice ballot transfers vs first-round plurality
+
+**Workflow rules, choice narrowing, and interaction layouts (3)**
+
+- [`invented-quiet-hours`](decisions/invented-quiet-hours/decision.json) — personal notification rules (seven options) replayed over a week of night alerts
+- [`invented-signup-switch`](decisions/invented-signup-switch/decision.json) — narrowing eight stacked options with an unoffered zero-match path and an overlapping unspecified option
+- [`invented-layout-experience`](decisions/invented-layout-experience/decision.json) — comparing three distinct interactive decision layouts on the same concrete scenario at phone and desktop widths
 
 **Check the first tap before replay.** For each option that promises an immediate result, start fresh at 390 px (touch) and 1280 px (pointer). Activate it once. The option and what happens next should be visible without another press or a manual scroll. Practice must not submit an answer; only the host records a real pick.
 
