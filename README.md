@@ -540,6 +540,10 @@ A `diagram` carries either Mermaid or Graphviz DOT `source` with its `format` (d
 
 ### `chart`
 
+Draws an SVG `bar`, `line`, or `area` chart on a categorical `x` axis and a linear `y` axis starting at `0`. Supply either direct `data` (`{ x, y, series? }`) with `chartType` (default `"bar"`), `xLabel`, and `yLabel`, or an inline top-level `spec` subset (used when `data` is omitted): top-level `data.values`, top-level `mark` (`"bar"`, `"line"`, or `"area"`, or `{ "type": ... }`; any other mark falls back to `"bar"`), and top-level `encoding` with `x.field` / `y.field` (optional `title`) and optional `color.field` for multi-series lines, areas, or grouped bars.
+
+This renderer does not implement full Vega-Lite, even though `dist/page.schema.json` accepts any object for `spec`: `layer`, `xOffset`, log or custom `scale` settings, `rule` overlays, and other Vega-Lite keys are ignored (a layered spec without top-level `data.values` shows `No chart data.`, and one without matching top-level `encoding` draws empty axes).
+
 ```json
 {
   "title": "Proof Verification Latency",
@@ -556,6 +560,38 @@ A `diagram` carries either Mermaid or Graphviz DOT `source` with its `format` (d
         { "x": "btree_key", "y": 5.6 },
         { "x": "txn_log", "y": 3.1 }
       ]
+    }
+  ]
+}
+```
+
+Grouped bars using the top-level `spec` subset:
+
+```json
+{
+  "title": "Proof Verification Latency (Top-Level Spec)",
+  "blocks": [
+    {
+      "kind": "chart",
+      "title": "Verification time by module (seconds)",
+      "spec": {
+        "data": {
+          "values": [
+            { "module": "wal_core", "seconds": 4.2, "run": "Before" },
+            { "module": "wal_core", "seconds": 2.9, "run": "After" },
+            { "module": "mvcc_lock", "seconds": 2.8, "run": "Before" },
+            { "module": "mvcc_lock", "seconds": 2.1, "run": "After" },
+            { "module": "btree_key", "seconds": 5.6, "run": "Before" },
+            { "module": "btree_key", "seconds": 3.4, "run": "After" }
+          ]
+        },
+        "mark": "bar",
+        "encoding": {
+          "x": { "field": "module", "title": "Module" },
+          "y": { "field": "seconds", "title": "Seconds" },
+          "color": { "field": "run" }
+        }
+      }
     }
   ]
 }
