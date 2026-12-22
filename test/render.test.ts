@@ -21,10 +21,11 @@ import { auditRenderedPage, shotDocument, startAssetServer } from "../src/shot.t
 import { renderDiffBlock, renderRunBlock, stepNarration } from "../src/blocks/activity.ts";
 import { renderPageHtml, resolveRows, type LoadedRunSteps } from "../src/blocks/index.ts";
 import { renderCalloutBlock, renderCompareBlock, renderRiskBlock, renderStoryBlock } from "../src/blocks/narrative.ts";
+import { renderLiveBlock } from "../src/blocks/queue.ts";
 import { renderTasksBlock } from "../src/blocks/tasks.ts";
 import { clock } from "../src/lib/dom.ts";
 import { renderChartSvg } from "../src/lib/visuals.ts";
-import type { ArchDoc, PageDoc, TaskRow } from "../src/types.ts";
+import type { ArchDoc, PageDoc, SubjectRow, TaskRow } from "../src/types.ts";
 import { getBrowser } from "./browser.ts";
 import shop from "./fixtures/arch-shop.json";
 
@@ -1659,4 +1660,52 @@ test("compare block renders recommended badge, consequence copy, highlighted cod
   expect(html).toContain('<li class="">Neutral note</li>');
   expect(html).toContain('<article class="cc-compare-card"><header><strong>Query origin directly</strong></header>');
   expect(html).toContain('<li class="minus">Adds 45 ms per read</li>');
+});
+
+test("live block filters items to the selected subset and returns the empty message when none match", () => {
+  const items: SubjectRow[] = [
+    { id: "item-1", title: "Replay staging traffic", status: "working", progress: "42% replayed" },
+    { id: "item-2", title: "Cut over read replicas", status: "waiting", reason: "Waiting on checksum signoff" },
+  ];
+
+  const subsetHtml = renderLiveBlock({ kind: "live", items: ["item-2"] }, items);
+  expect(subsetHtml).toContain("Cut over read replicas");
+  expect(subsetHtml).toContain("Waiting on checksum signoff");
+  expect(subsetHtml).not.toContain("Replay staging traffic");
+  expect(subsetHtml).not.toContain("42% replayed");
+
+  const emptyHtml = renderLiveBlock({ kind: "live", items: ["item-missing"] }, items);
+  expect(emptyHtml).toBe('<p class="cc-empty">No live items in this scope.</p>');
+});
+
+test("code block renders its language, source, and caption together", () => {
+  const doc: PageDoc = {
+    title: "Code Sample",
+    blocks: [
+      {
+        kind: "code",
+        language: "ts",
+        source: "const retries = 3;",
+        caption: "Retry cap for replica reads.",
+      },
+    ],
+  };
+  const html = renderPageHtml(doc, {
+    rows: {},
+    now: 0,
+    storySteps: new Map(),
+    groupTabs: new Map(),
+    archMounts: [],
+    runSteps: new Map(),
+    hasStepsLoader: false,
+    hostedCards: null,
+    headless: false,
+  });
+
+  const figure = html.match(/<figure class="cc-visual" data-cc-visual="code">([\s\S]*?)<\/figure>/)?.[1] ?? "";
+  expect(figure).toContain('<span class="cc-code-lang">ts</span>');
+  expect(figure.match(/<pre class="cc-code"><code>([\s\S]*?)<\/code><\/pre>/)?.[1]?.replace(/<[^>]+>/g, "")).toBe(
+    "const retries = 3;",
+  );
+  expect(figure).toContain("<figcaption>Retry cap for replica reads.</figcaption>");
 });
