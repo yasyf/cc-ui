@@ -67,7 +67,7 @@ export interface StageSetupGradingSpec {
   baselineLightsMin: number;
   baselineFinishMin: number;
   pickTestLightsMin: number;
-  pickTargetLabel: string;
+  pickTargetLabels?: readonly string[];
   leadChecks: {
     heading: RegExp;
     purpose: RegExp;
@@ -672,6 +672,7 @@ export async function gradeStageSetupApplet(
       page,
       grading.presetLights,
     );
+    const baselineLinePattern = buildBaselineLinePattern(grading);
     const scenarioSteps: StageScenarioStepResult[] = [];
     let tieAt17Ok = true;
     let noWaitSplitAt20Ok = true;
@@ -688,7 +689,6 @@ export async function gradeStageSetupApplet(
       dynamicTimelinesOk = false;
     } else {
       const beforeScenarios = await readEventLog(page);
-      const baselineLinePattern = buildBaselineLinePattern(grading);
 
       for (const step of grading.scenarioSteps) {
         if (step.viaPreset) {
@@ -874,10 +874,12 @@ export async function gradeStageSetupApplet(
     if (!lightsPreservedOk) reasons.push("digits:lights-not-preserved");
     const digitsPassed = focusSequenceOk && enterNoRecordOk && lightsPreservedOk;
 
-    // 5. Labelled Pick Split help once and Undo retaining active L = 20
+    // 5. Labelled one-step Pick and Undo across all three crew plans by default at L = 20, retaining L = 20, baseline and Current computed winner lines, and chooser
     let lightsPreservedAfterUndoOk = true;
+    const pickTargetLabels =
+      grading.pickTargetLabels && grading.pickTargetLabels.length > 0 ? grading.pickTargetLabels : optionLabels;
 
-    const choiceSteps = await gradePickUndoChoices(page, [grading.pickTargetLabel], useTouch, reasons, async (label) => {
+    const choiceSteps = await gradePickUndoChoices(page, pickTargetLabels, useTouch, reasons, async (label) => {
       const restoredChoices = await Promise.all(optionLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
       const allVisible = restoredChoices.length === optionLabels.length && restoredChoices.every((el) => el !== null);
       const changeOrRecordedButtons = await page
@@ -888,12 +890,16 @@ export async function gradeStageSetupApplet(
       if (controlsReady) {
         const inputVal = await lightsInput.inputValue();
         const regionLines = await readRegionLines(stageRegion);
+        const baselineLineAfter = regionLines.find((line) => /^Baseline\s+recommendation/i.test(line)) ?? "";
         const setupLineAfter = regionLines.find((line) => /^Active\s+setup/i.test(line)) ?? "";
         const winnerLineAfter = regionLines.find((line) => /^Current\s+computed\s+winner/i.test(line)) ?? "";
         lightsKept =
           inputVal === String(grading.pickTestLightsMin) &&
+          baselineLinePattern.test(baselineLineAfter) &&
           new RegExp(`Scenery\\s+${grading.sceneryBaseMin}\\s*min`, "i").test(setupLineAfter) &&
           new RegExp(`Lights\\s+L\\s*=\\s*${grading.pickTestLightsMin}\\s*min`, "i").test(setupLineAfter) &&
+          new RegExp(`Rehearsal\\s+${grading.rehearsalMin}\\s*min`, "i").test(setupLineAfter) &&
+          winnerLineBeforePick.length > 0 &&
           winnerLineAfter === winnerLineBeforePick;
       }
 
@@ -906,7 +912,8 @@ export async function gradeStageSetupApplet(
       return chooserOk && lightsKept;
     });
 
-    const choicesPassed = choiceSteps.length === 1 && choiceSteps.every((s) => s.ok) && lightsPreservedAfterUndoOk;
+    const choicesPassed =
+      choiceSteps.length === pickTargetLabels.length && choiceSteps.every((s) => s.ok) && lightsPreservedAfterUndoOk;
 
     const passed =
       reasons.length === 0 && leadPassed && timelinesPassed && scenariosPassed && digitsPassed && choicesPassed;
