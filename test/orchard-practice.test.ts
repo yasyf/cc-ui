@@ -299,7 +299,7 @@ describe("orchard practice standalone demo interactions", () => {
         expect(initial.leadText).toContain("Separate task · T-14");
         expect(initial.coordMetrics).toBe("11 runs · $8.88");
         expect(initial.t15Metrics).toBe("6 runs · $3.60");
-        expect(initial.t14Metrics).toBe("5 runs · $5.28");
+        expect(initial.t14Metrics).toBe("5 runs · $5.28 · 56 min · 1 rework");
         expect(initial.activeStep).toBe("t15-tree-group");
 
         const step1Audit = await auditLayoutAndTouch(page, true);
