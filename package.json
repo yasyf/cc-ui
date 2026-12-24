@@ -18,6 +18,10 @@
       "types": "./dist/types/system-map.d.ts",
       "default": "./dist/system-map.js"
     },
+    "./disclosure-card": {
+      "types": "./dist/types/disclosure-card.d.ts",
+      "default": "./dist/disclosure-card.js"
+    },
     "./answer-pick": {
       "types": "./src/pieces/answer-pick/index.d.ts",
       "default": "./src/pieces/answer-pick/index.js"
@@ -43,7 +47,16 @@
     "playwright-core": "^1.52.0"
   },
   "devDependencies": {
+    "@tailwindcss/cli": "^4.2.0",
     "@types/bun": "^1.2.0",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.2.2",
+    "radix-ui": "^1.4.3",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3",
+    "tailwindcss": "^4.2.0",
     "typescript": "^5.8.0"
   }
 }

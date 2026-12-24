@@ -9,6 +9,12 @@ import {
   type CompareMountOptions,
   type CompareSpec,
 } from "cc-ui/compare";
+import {
+  mount as mountDisclosure,
+  mountDisclosureCard,
+  type DisclosureCardHandle,
+  type DisclosureCardSpec,
+} from "cc-ui/disclosure-card";
 import { BLOCK_EXAMPLES, COMPOSITE_EXAMPLE } from "../src/examples.ts";
 import { safeHref } from "../src/lib/dom.ts";
 import { PAGE_SCHEMA } from "../src/schema.ts";
@@ -347,6 +353,7 @@ describe("page.schema.json", () => {
     const ccPage = transpiler.scan(readFileSync(resolve(distDir, "cc-page.js"), "utf8"));
     const archMap = transpiler.scan(readFileSync(resolve(distDir, "arch-map.js"), "utf8"));
     const systemMap = transpiler.scan(readFileSync(resolve(distDir, "system-map.js"), "utf8"));
+    const disclosureCard = transpiler.scan(readFileSync(resolve(distDir, "disclosure-card.js"), "utf8"));
 
     expect(ccPage.imports).toEqual([]);
     expect(ccPage.exports.sort()).toEqual(["CcPage", "defineCcPage"]);
@@ -356,15 +363,23 @@ describe("page.schema.json", () => {
 
     expect(systemMap.imports).toEqual([]);
     expect(systemMap.exports.sort()).toEqual(["mount", "validate"]);
+
+    expect(disclosureCard.imports).toEqual([]);
+    expect(disclosureCard.exports.sort()).toEqual(["mount", "mountDisclosureCard"]);
   });
 
-  test("package exports resolve cc-ui/answer-pick and cc-ui/compare mount functions", () => {
+  test("package exports resolve cc-ui/answer-pick, cc-ui/compare, and cc-ui/disclosure-card mount functions", () => {
     const answerPickMount: (host: Element, options?: MountAnswerPickOptions) => AnswerPickHandle = mountAnswerPick;
     const compareMount: (host: HTMLElement, spec: CompareSpec, opts?: CompareMountOptions) => CompareHandle =
       mountCompare;
+    const disclosureMount: (host: HTMLElement, spec: DisclosureCardSpec) => DisclosureCardHandle = mountDisclosure;
+    const disclosureNamedMount: (host: HTMLElement, spec: DisclosureCardSpec) => DisclosureCardHandle =
+      mountDisclosureCard;
 
     expect(typeof answerPickMount).toBe("function");
     expect(typeof compareMount).toBe("function");
+    expect(typeof disclosureMount).toBe("function");
+    expect(disclosureMount).toBe(disclosureNamedMount);
   });
 
   test("inline forms for table tones, status items, path how-to, tasks, progress, timeline, and tab validate", () => {
