@@ -20,7 +20,7 @@ import {
   type Ratio,
 } from "./bakery-boxes-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "exact-fill-decoy" | "tie-row-decoy";
+type AppletVariant = "working" | "decoy" | "exact-fill-decoy" | "tie-row-decoy" | "wrong-small-box-pick";
 
 interface BakeryAuthorOption {
   id: string;
@@ -202,6 +202,7 @@ function buildBakeryBoxesAppletHtml(decision: BakeryAuthorDecision, variant: App
     rankByFractionalPrice: variant === "decoy",
     extraBoxOnExactFill: variant === "exact-fill-decoy",
     markFirstTiedRowOnly: variant === "tie-row-decoy",
+    wrongSmallBoxPick: variant === "wrong-small-box-pick",
     baseN,
     minN,
     maxN,
@@ -664,6 +665,13 @@ handle = mountAnswerPick(pickHost, {
   commitOnOptionEnter: false,
   shortcutTarget: document,
   onPick(choice) {
+    if (cfg.wrongSmallBoxPick && choice.id === "small-box") {
+      const mediumBox = cfg.options.find((o) => o.id === "medium-box");
+      if (mediumBox) {
+        handle.setRecordState({ status: "recorded", id: mediumBox.id, label: mediumBox.label });
+        return;
+      }
+    }
     handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
   },
   onUndo(recorded) {
@@ -807,7 +815,6 @@ function buildBakeryBoxesGradingSpec(gradingKey: DecisionGradingKey): BakeryBoxe
     baselinePeopleCount: 17,
     baselineCostUsd: 27,
     pickTestPeopleCount: 19,
-    pickTargetLabel: "Medium box (Hearth Bakery)",
     leadChecks: {
       heading:
         /which\s+bakery\s+minimizes\s+actual\s+spend\s+on\s+whole\s+boxes\s+of\s+identical\s+rolls[\s\S]*N\s*=\s*17\s+people/i,
@@ -846,16 +853,23 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
   }, 45_000);
 
   test(
-    "passes working whole-box applet and rejects matched fractional-price, exact-fill, and tie-row decoys for exact errors at 390 touch and 1280 desktop",
+    "passes working whole-box applet and rejects matched fractional-price, exact-fill, tie-row, and wrong Small box confirmation decoys for exact errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-bakery-boxes").decision as unknown as BakeryAuthorDecision;
       const grading = buildBakeryBoxesGradingSpec(loadDecisionGrading("invented-bakery-boxes"));
+      const originalSinglePickTarget = "Medium box (Hearth Bakery)";
+      const singleTargetGrading: BakeryBoxesGradingSpec = {
+        ...grading,
+        pickTargetLabels: [originalSinglePickTarget],
+      };
+      const singleTargetVariants = new Set<AppletVariant>(["decoy", "exact-fill-decoy", "tie-row-decoy"]);
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildBakeryBoxesAppletHtml(authorDecision, "working"),
         decoy: buildBakeryBoxesAppletHtml(authorDecision, "decoy"),
         "exact-fill-decoy": buildBakeryBoxesAppletHtml(authorDecision, "exact-fill-decoy"),
         "tie-row-decoy": buildBakeryBoxesAppletHtml(authorDecision, "tie-row-decoy"),
+        "wrong-small-box-pick": buildBakeryBoxesAppletHtml(authorDecision, "wrong-small-box-pick"),
       };
 
       const server = Bun.serve({
@@ -932,10 +946,17 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
       const expectedTieRowAgreedKeys = grading.scenarioSteps
         .map((step) => step.key)
         .filter((key) => key !== "n-25" && key !== "n-30");
+      const expectedWrongSmallBoxPickReasons = ["confirmation-mismatch:Small box (Clover Bakery)"];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy", "exact-fill-decoy", "tie-row-decoy"];
+        const cases: readonly AppletVariant[] = [
+          "working",
+          "decoy",
+          "exact-fill-decoy",
+          "tie-row-decoy",
+          "wrong-small-box-pick",
+        ];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
@@ -943,6 +964,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           `${base}/decoy`,
           `${base}/exact-fill-decoy`,
           `${base}/tie-row-decoy`,
+          `${base}/wrong-small-box-pick`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -957,7 +979,8 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeBakeryBoxesApplet(page, grading),
+          grade: (page, variant) =>
+            gradeBakeryBoxesApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading),
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "bakery-boxes-applet-grader")) {
@@ -965,6 +988,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const exactFillDecoy = results.find((entry) => entry.item === "exact-fill-decoy")?.report;
           const tieRowDecoy = results.find((entry) => entry.item === "tie-row-decoy")?.report;
+          const wrongSmallBoxPick = results.find((entry) => entry.item === "wrong-small-box-pick")?.report;
           const exactFillWrongKeys = exactFillDecoy
             ? exactFillDecoy.scenarios.steps.filter((step) => !step.winnerOk && step.tieOk).map((step) => step.key)
             : [];
@@ -993,7 +1017,8 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           expect(decoy).toBeDefined();
           expect(exactFillDecoy).toBeDefined();
           expect(tieRowDecoy).toBeDefined();
-          if (!working || !decoy || !exactFillDecoy || !tieRowDecoy) continue;
+          expect(wrongSmallBoxPick).toBeDefined();
+          if (!working || !decoy || !exactFillDecoy || !tieRowDecoy || !wrongSmallBoxPick) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1002,7 +1027,10 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           expect(working.scenarios.steps).toHaveLength(18);
           expect(working.scenarios.tieAt25Ok).toBe(true);
           expect(working.scenarios.tieAt30Ok).toBe(true);
-          expect(working.choices.steps).toHaveLength(1);
+          expect(working.choices.steps).toHaveLength(3);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.headcountPreservedAfterUndoOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           expect(decoy.passed).toBe(false);
           expect(decoy.hasHorizontalOverflow).toBe(false);
@@ -1013,6 +1041,7 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
           expect(decoy.scenarios.tieAt25Ok).toBe(false);
           expect(decoy.scenarios.tieAt30Ok).toBe(false);
           expect(decoy.digits.passed).toBe(true);
+          expect(decoy.choices.steps).toHaveLength(1);
           expect(decoy.choices.passed).toBe(true);
           expect(decoy.reasons).toEqual(expectedDecoyReasons);
 
@@ -1072,8 +1101,26 @@ describe("invented-bakery-boxes whole-applet browser grader calibration", () => 
             ),
           ).toBe(true);
           expect(tieRowDecoy.digits.passed).toBe(true);
+          expect(tieRowDecoy.choices.steps).toHaveLength(1);
           expect(tieRowDecoy.choices.passed).toBe(true);
           expect(tieRowDecoy.reasons).toEqual(expectedTieRowDecoyReasons);
+
+          expect(wrongSmallBoxPick.passed).toBe(false);
+          expect(wrongSmallBoxPick.hasHorizontalOverflow).toBe(false);
+          expect(wrongSmallBoxPick.lead.passed).toBe(true);
+          expect(wrongSmallBoxPick.pictures.passed).toBe(true);
+          expect(wrongSmallBoxPick.scenarios.passed).toBe(true);
+          expect(wrongSmallBoxPick.digits.passed).toBe(true);
+          expect(wrongSmallBoxPick.choices.passed).toBe(false);
+          expect(wrongSmallBoxPick.choices.headcountPreservedAfterUndoOk).toBe(true);
+          expect(wrongSmallBoxPick.choices.steps).toHaveLength(3);
+          expect(wrongSmallBoxPick.choices.steps[0]?.ok).toBe(true);
+          expect(wrongSmallBoxPick.choices.steps[1]?.ok).toBe(true);
+          expect(wrongSmallBoxPick.choices.steps[2]?.eventMatched).toBe(true);
+          expect(wrongSmallBoxPick.choices.steps[2]?.confirmationMatched).toBe(false);
+          expect(wrongSmallBoxPick.choices.steps[2]?.undoOk).toBe(true);
+          expect(wrongSmallBoxPick.choices.steps[2]?.ok).toBe(false);
+          expect(wrongSmallBoxPick.reasons).toEqual(expectedWrongSmallBoxPickReasons);
         }
       } finally {
         server.stop(true);
