@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { Page } from "playwright-core";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   buildPieceFixture,
   PIECE_VIEWPORTS,
@@ -9,7 +11,7 @@ import {
 } from "../../../test/agent-piece-fixture.ts";
 import { getAgentPiecesAssets } from "../../../test/agent-pieces-test-support.ts";
 import { activateControl } from "../../../test/applet-browser-helpers.ts";
-import type { AgentTreeNode } from "./index.tsx";
+import { AgentFleet, type AgentTreeNode } from "./index.tsx";
 
 const DRIVE_FLEET_FIXTURE: AgentTreeNode[] = [
   {
@@ -51,20 +53,27 @@ const DRIVE_FLEET_FIXTURE: AgentTreeNode[] = [
   },
 ];
 
-const DUPLICATE_ROOT_FIXTURE: AgentTreeNode[] = [
+const NEIGHBOR_REQUESTS_FIXTURE: AgentTreeNode[] = [
   {
-    id: "dup-request",
-    label: "Duplicate alpha",
+    id: "req-alpha",
+    label: "Request alpha",
     role: "Request",
     status: "running",
     children: [{ id: "alpha-1", label: "Alpha task", status: "done" }],
   },
   {
-    id: "dup-request",
-    label: "Duplicate beta",
+    id: "req-beta",
+    label: "Request beta",
     role: "Request",
     status: "waiting",
     children: [{ id: "beta-1", label: "Beta task", status: "waiting" }],
+  },
+  {
+    id: "req-gamma",
+    label: "Request gamma",
+    role: "Request",
+    status: "done",
+    children: [{ id: "gamma-1", label: "Gamma task", status: "done" }],
   },
 ];
 
@@ -95,6 +104,7 @@ interface FleetRenderOptions {
   mountKey?: string;
   requests: AgentTreeNode[];
   defaultOpenRequestId?: string | null;
+  selectedId?: string | null;
   trackCallbacks?: boolean;
 }
 
@@ -127,6 +137,21 @@ function readRootExpansion(page: Page) {
       ),
     };
   });
+}
+
+function readSelectedNodeIds(page: Page) {
+  return page.evaluate(() => ({
+    treeItemIds: Array.from(
+      document.querySelectorAll<HTMLElement>('#fleet-host [data-node-id][aria-selected="true"]'),
+      (el) => el.dataset.nodeId ?? "",
+    ),
+    buttonIds: Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '#fleet-host button[data-agent-tree-node][data-selected="true"]',
+      ),
+      (el) => el.getAttribute("data-agent-tree-node") ?? "",
+    ),
+  }));
 }
 
 function readFleetEvents(page: Page): Promise<FleetEventsSnapshot> {
@@ -249,6 +274,7 @@ function renderFleet(opts: {
   mountKey?: string;
   requests: AgentTreeNode[];
   defaultOpenRequestId?: string | null;
+  selectedId?: string | null;
   trackCallbacks?: boolean;
 }) {
   currentRequests = opts.requests;
@@ -259,6 +285,7 @@ function renderFleet(opts: {
         title="Drive requests"
         requests={opts.requests}
         defaultOpenRequestId={opts.defaultOpenRequestId}
+        selectedId={opts.selectedId}
         onSelect={
           opts.trackCallbacks
             ? (node) => {
@@ -519,77 +546,174 @@ document.documentElement.dataset.fixtureReady = "yes";
     25_000,
   );
 
+  test("rejects nonadjacent duplicate and empty node ids before rendering", () => {
+    const expectRejected = (requests: AgentTreeNode[], pattern: RegExp) => {
+      let caught: unknown;
+      try {
+        renderToStaticMarkup(React.createElement(AgentFleet, { requests }));
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(TypeError);
+      expect((caught as Error).message).toMatch(pattern);
+    };
+
+    expectRejected(
+      [
+        { id: "req-a", label: "Request alpha", children: [{ id: "a-1", label: "Alpha task" }] },
+        { id: "req-b", label: "Request beta", children: [{ id: "b-1", label: "Beta task" }] },
+        { id: "req-a", label: "Request gamma", children: [{ id: "c-1", label: "Gamma task" }] },
+      ],
+      /duplicate node id "req-a"/i,
+    );
+
+    expectRejected(
+      [
+        { id: "req-a", label: "Request alpha", children: [{ id: "shared-task", label: "Task 1" }] },
+        {
+          id: "req-b",
+          label: "Request beta",
+          children: [
+            {
+              id: "b-group",
+              label: "Group B",
+              children: [{ id: "shared-task", label: "Task 2" }],
+            },
+          ],
+        },
+      ],
+      /duplicate node id "shared-task"/i,
+    );
+
+    expectRejected(
+      [
+        { id: "req-a", label: "Request alpha" },
+        { id: "req-b", label: "Request beta", children: [{ id: "req-a", label: "Shadowed" }] },
+      ],
+      /duplicate node id "req-a"/i,
+    );
+
+    expectRejected(
+      [{ id: "", label: "Missing root id" }],
+      /non-empty id/i,
+    );
+
+    expectRejected(
+      [
+        {
+          id: "req-a",
+          label: "Request alpha",
+          children: [{ id: "   ", label: "Blank child id" }],
+        },
+      ],
+      /non-empty id/i,
+    );
+  });
+
   test(
-    `keeps at most one duplicate-id root open without dropping requests or changing public callback identities (${desktopViewport.name})`,
+    `preserves the opened request and controlled public selection when neighbors are removed or reordered (${desktopViewport.name})`,
     async () => {
       await withPiecePage(fixture, desktopViewport, async (page) => {
-        await page.evaluate((requests: AgentTreeNode[]) => {
-          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
-            .__agentFleetFixture;
-          fx.resetEvents();
-          fx.renderFleet({
-            mountKey: "duplicate-roots",
-            requests,
-            defaultOpenRequestId: "dup-request",
-            trackCallbacks: true,
-          });
-        }, DUPLICATE_ROOT_FIXTURE);
+        const renderNeighbors = (requests: AgentTreeNode[], selectedId: string) =>
+          page.evaluate(
+            (opts: { requests: AgentTreeNode[]; selectedId: string }) => {
+              const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+                .__agentFleetFixture;
+              fx.resetEvents();
+              fx.renderFleet({
+                mountKey: "neighbor-updates",
+                requests: opts.requests,
+                defaultOpenRequestId: "req-alpha",
+                selectedId: opts.selectedId,
+                trackCallbacks: true,
+              });
+            },
+            { requests, selectedId },
+          );
+
+        await renderNeighbors(NEIGHBOR_REQUESTS_FIXTURE, "req-alpha");
 
         const initial = await readRootExpansion(page);
         expect(initial.roots).toEqual([
-          { label: "Duplicate alpha", expanded: "true" },
-          { label: "Duplicate beta", expanded: "false" },
+          { label: "Request alpha", expanded: "true" },
+          { label: "Request beta", expanded: "false" },
+          { label: "Request gamma", expanded: "false" },
         ]);
         expect(initial.openRootCount).toBe(1);
-        expect(initial.visibleLabels).toEqual(["Duplicate alpha", "Alpha task", "Duplicate beta"]);
-
-        const initialEvents = await readFleetEvents(page);
-        expect(initialEvents.metaEvents.length).toBeGreaterThanOrEqual(4);
-        expect(initialEvents.metaEvents.every((entry) => entry.sameRef)).toBe(true);
-        expect(new Set(initialEvents.metaEvents.map((entry) => entry.id))).toEqual(
-          new Set(["dup-request", "alpha-1", "beta-1"]),
-        );
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["req-alpha"],
+          buttonIds: ["req-alpha"],
+        });
 
         await page.evaluate(() => {
           (window as unknown as { __agentFleetFixture: FleetHarnessApi }).__agentFleetFixture.resetEvents();
         });
 
-        const secondRootButton = page
-          .locator('#fleet-host [role="tree"] > li[role="treeitem"]')
-          .nth(1)
-          .locator("button[data-agent-tree-node]")
-          .first();
-        await activateControl(secondRootButton, false);
-        await page.waitForFunction(() => {
-          const roots = document.querySelectorAll('#fleet-host [role="tree"] > li[role="treeitem"]');
-          return (
-            roots[0]?.getAttribute("aria-expanded") === "false" &&
-            roots[1]?.getAttribute("aria-expanded") === "true"
-          );
+        await activateControl(page.locator('button[data-agent-tree-node="req-beta"]'), false);
+        await page.waitForFunction(
+          () =>
+            document.querySelector('[data-node-id="req-alpha"]')?.getAttribute("aria-expanded") ===
+              "false" &&
+            document.querySelector('[data-node-id="req-beta"]')?.getAttribute("aria-expanded") ===
+              "true",
+        );
+
+        const afterSelectEvents = await readFleetEvents(page);
+        expect(afterSelectEvents.expandedEvents).toEqual([
+          { expandedIds: ["req-beta"], changedId: "req-beta", expanded: true },
+        ]);
+        expect(afterSelectEvents.selectedEvents).toEqual([
+          { id: "req-beta", label: "Request beta", sameRef: true },
+        ]);
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["req-alpha"],
+          buttonIds: ["req-alpha"],
         });
 
-        const afterSecond = await readRootExpansion(page);
-        expect(afterSecond.roots).toEqual([
-          { label: "Duplicate alpha", expanded: "false" },
-          { label: "Duplicate beta", expanded: "true" },
-        ]);
-        expect(afterSecond.openRootCount).toBe(1);
-        expect(afterSecond.visibleLabels).toEqual(["Duplicate alpha", "Duplicate beta", "Beta task"]);
+        const selectedPublicId = afterSelectEvents.selectedEvents[0]!.id;
+        await renderNeighbors(
+          [NEIGHBOR_REQUESTS_FIXTURE[1]!, NEIGHBOR_REQUESTS_FIXTURE[2]!],
+          selectedPublicId,
+        );
 
-        const afterEvents = await readFleetEvents(page);
-        expect(afterEvents.expandedEvents).toEqual([
-          { expandedIds: ["dup-request"], changedId: "dup-request", expanded: true },
+        const removedState = await readRootExpansion(page);
+        expect(removedState.roots).toEqual([
+          { label: "Request beta", expanded: "true" },
+          { label: "Request gamma", expanded: "false" },
         ]);
-        expect(afterEvents.selectedEvents).toEqual([
-          { id: "dup-request", label: "Duplicate beta", sameRef: true },
+        expect(removedState.openRootCount).toBe(1);
+        expect(removedState.visibleLabels).toEqual(["Request beta", "Beta task", "Request gamma"]);
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["req-beta"],
+          buttonIds: ["req-beta"],
+        });
+
+        await renderNeighbors(
+          [NEIGHBOR_REQUESTS_FIXTURE[2]!, NEIGHBOR_REQUESTS_FIXTURE[1]!],
+          selectedPublicId,
+        );
+
+        const reorderedState = await readRootExpansion(page);
+        expect(reorderedState.roots).toEqual([
+          { label: "Request gamma", expanded: "false" },
+          { label: "Request beta", expanded: "true" },
         ]);
-        expect(afterEvents.metaEvents.every((entry) => entry.sameRef)).toBe(true);
-        expect(
-          afterEvents.metaEvents.every(
-            (entry) =>
-              entry.id === "dup-request" || entry.id === "alpha-1" || entry.id === "beta-1",
-          ),
-        ).toBe(true);
+        expect(reorderedState.openRootCount).toBe(1);
+        expect(reorderedState.visibleLabels).toEqual([
+          "Request gamma",
+          "Request beta",
+          "Beta task",
+        ]);
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["req-beta"],
+          buttonIds: ["req-beta"],
+        });
+
+        const reorderedEvents = await readFleetEvents(page);
+        expect(reorderedEvents.metaEvents.every((entry) => entry.sameRef)).toBe(true);
+        expect(new Set(reorderedEvents.metaEvents.map((entry) => entry.id))).toEqual(
+          new Set(["req-gamma", "gamma-1", "req-beta", "beta-1"]),
+        );
       });
     },
     25_000,

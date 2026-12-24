@@ -12,125 +12,65 @@ export type { AgentTreeNode, AgentTreeNodeRenderState, AgentTreeStatus };
 
 export interface AgentFleetProps
   extends Omit<AgentTreeProps, "nodes" | "defaultExpandedIds" | "expandedIds"> {
+  /** Request roots and descendants; every node must have a non-blank, globally unique public `id`. */
   requests: readonly AgentTreeNode[];
+  /** Optional public root `id` to open initially (`null` starts collapsed; `undefined` opens the first expandable root). */
   defaultOpenRequestId?: string | null;
 }
 
-interface MappedFleetTree {
-  nodes: readonly AgentTreeNode[];
-  rootKeys: ReadonlySet<string>;
-  expandableRootKeys: ReadonlySet<string>;
-  expandableChildKeys: ReadonlySet<string>;
-  nodeByKey: ReadonlyMap<string, AgentTreeNode>;
+interface FleetRequestIndex {
+  expandableRootIds: ReadonlySet<string>;
+  expandableChildIds: ReadonlySet<string>;
 }
 
 interface FleetExpansionState {
-  openRootKey: string | null;
-  childKeys: string[];
+  openRootId: string | null;
+  childIds: string[];
 }
 
-function hasChildren(node: AgentTreeNode): boolean {
-  return Boolean(node.children && node.children.length > 0);
-}
-
-function collectRawIds(nodes: readonly AgentTreeNode[], out: Set<string>): void {
-  for (const node of nodes) {
-    out.add(node.id);
-    if (node.children && node.children.length > 0) {
-      collectRawIds(node.children, out);
-    }
+function indexRequests(requests: readonly AgentTreeNode[]): FleetRequestIndex {
+  if (!Array.isArray(requests)) {
+    throw new TypeError("AgentFleet requires a requests array");
   }
-}
 
-function mapRequestsForTree(requests: readonly AgentTreeNode[]): MappedFleetTree {
-  const rawIds = new Set<string>();
-  collectRawIds(requests, rawIds);
+  const seenIds = new Set<string>();
+  const expandableRootIds = new Set<string>();
+  const expandableChildIds = new Set<string>();
 
-  const usedKeys = new Set<string>();
-  const nodeByKey = new Map<string, AgentTreeNode>();
-  const rootKeys = new Set<string>();
-  const expandableRootKeys = new Set<string>();
-  const expandableChildKeys = new Set<string>();
-
-  const claimKey = (rawId: string): string => {
-    if (!usedKeys.has(rawId)) {
-      usedKeys.add(rawId);
-      return rawId;
+  const visit = (node: AgentTreeNode, isRoot: boolean): void => {
+    if (!node || typeof node.id !== "string" || node.id.trim().length === 0) {
+      throw new TypeError("AgentFleet requires every node to have a non-empty id");
     }
-    let suffix = 2;
-    let candidate = `${rawId}#${suffix}`;
-    while (rawIds.has(candidate) || usedKeys.has(candidate)) {
-      suffix += 1;
-      candidate = `${rawId}#${suffix}`;
+    if (seenIds.has(node.id)) {
+      throw new TypeError(`AgentFleet received duplicate node id "${node.id}"`);
     }
-    usedKeys.add(candidate);
-    return candidate;
+    seenIds.add(node.id);
+    if (node.children && node.children.length > 0) {
+      (isRoot ? expandableRootIds : expandableChildIds).add(node.id);
+      for (const child of node.children) {
+        visit(child, false);
+      }
+    }
   };
 
-  // Claim root keys first so roots keep their public id ahead of colliding descendants.
-  const assignedRoots = requests.map((root) => ({
-    root,
-    key: claimKey(root.id),
-  }));
+  for (const root of requests) {
+    visit(root, true);
+  }
 
-  const mapNode = (node: AgentTreeNode, assignedKey: string | null): AgentTreeNode => {
-    const key = assignedKey ?? claimKey(node.id);
-    nodeByKey.set(key, node);
-    const children = node.children;
-    const branch = Boolean(children && children.length > 0);
-    if (assignedKey !== null) {
-      rootKeys.add(key);
-      if (branch) expandableRootKeys.add(key);
-    } else if (branch) {
-      expandableChildKeys.add(key);
-    }
-    if (!children || children.length === 0) {
-      return key === node.id ? node : { ...node, id: key };
-    }
-    let childrenChanged = false;
-    const mappedChildren = children.map((child) => {
-      const mappedChild = mapNode(child, null);
-      if (mappedChild !== child) childrenChanged = true;
-      return mappedChild;
-    });
-    if (key === node.id && !childrenChanged) return node;
-    return { ...node, id: key, children: mappedChildren };
-  };
-
-  const nodes = assignedRoots.map(({ root, key }) => mapNode(root, key));
-  return { nodes, rootKeys, expandableRootKeys, expandableChildKeys, nodeByKey };
+  return { expandableRootIds, expandableChildIds };
 }
 
-function initialOpenRootKey(
-  mapped: MappedFleetTree,
+function initialOpenRootId(
+  requests: readonly AgentTreeNode[],
+  expandableRootIds: ReadonlySet<string>,
   defaultOpenRequestId: string | null | undefined,
 ): string | null {
   if (defaultOpenRequestId === null) return null;
-  const openRoot =
-    defaultOpenRequestId !== undefined
-      ? mapped.nodes.find(
-          (root) =>
-            (mapped.nodeByKey.get(root.id)?.id ?? root.id) === defaultOpenRequestId &&
-            hasChildren(root),
-        )
-      : mapped.nodes.find(hasChildren);
-  return openRoot ? openRoot.id : null;
-}
-
-function toPublicExpandedIds(
-  keys: readonly string[],
-  nodeByKey: ReadonlyMap<string, AgentTreeNode>,
-): string[] {
-  const seen = new Set<string>();
-  const ids: string[] = [];
-  for (const key of keys) {
-    const id = nodeByKey.get(key)?.id ?? key;
-    if (!seen.has(id)) {
-      seen.add(id);
-      ids.push(id);
-    }
+  if (defaultOpenRequestId !== undefined) {
+    return expandableRootIds.has(defaultOpenRequestId) ? defaultOpenRequestId : null;
   }
-  return ids;
+  const openRoot = requests.find((root) => expandableRootIds.has(root.id));
+  return openRoot ? openRoot.id : null;
 }
 
 export function AgentFleet({
@@ -139,89 +79,77 @@ export function AgentFleet({
   ariaLabel,
   onExpandedChange,
   onSelect,
-  renderNodeMeta,
   className,
   ...treeProps
 }: AgentFleetProps) {
-  const mapped = React.useMemo(() => mapRequestsForTree(requests), [requests]);
+  const index = React.useMemo(() => indexRequests(requests), [requests]);
 
   const [expansion, setExpansion] = React.useState<FleetExpansionState>(() => ({
-    openRootKey: initialOpenRootKey(mapped, defaultOpenRequestId),
-    childKeys: [],
+    openRootId: initialOpenRootId(requests, index.expandableRootIds, defaultOpenRequestId),
+    childIds: [],
   }));
 
-  const effectiveOpenRootKey =
-    expansion.openRootKey && mapped.expandableRootKeys.has(expansion.openRootKey)
-      ? expansion.openRootKey
+  const effectiveOpenRootId =
+    expansion.openRootId && index.expandableRootIds.has(expansion.openRootId)
+      ? expansion.openRootId
       : null;
 
-  const effectiveChildKeys = React.useMemo(
-    () => expansion.childKeys.filter((key) => mapped.expandableChildKeys.has(key)),
-    [expansion.childKeys, mapped.expandableChildKeys],
+  const effectiveChildIds = React.useMemo(
+    () => expansion.childIds.filter((id) => index.expandableChildIds.has(id)),
+    [expansion.childIds, index.expandableChildIds],
   );
 
-  const effectiveExpandedKeys = React.useMemo(
-    () => (effectiveOpenRootKey ? [effectiveOpenRootKey, ...effectiveChildKeys] : effectiveChildKeys),
-    [effectiveChildKeys, effectiveOpenRootKey],
+  const effectiveExpandedIds = React.useMemo(
+    () => (effectiveOpenRootId ? [effectiveOpenRootId, ...effectiveChildIds] : effectiveChildIds),
+    [effectiveChildIds, effectiveOpenRootId],
   );
 
   const handleExpandedChange = React.useCallback(
-    (treeExpandedKeys: string[], changedKey: string, expanded: boolean) => {
-      const nextOpenRootKey = mapped.rootKeys.has(changedKey)
-        ? expanded && mapped.expandableRootKeys.has(changedKey)
-          ? changedKey
-          : effectiveOpenRootKey === changedKey
+    (treeExpandedIds: string[], changedId: string, expanded: boolean) => {
+      const nextOpenRootId = index.expandableRootIds.has(changedId)
+        ? expanded
+          ? changedId
+          : effectiveOpenRootId === changedId
             ? null
-            : effectiveOpenRootKey
-        : effectiveOpenRootKey;
-      const nextChildKeys = treeExpandedKeys.filter((key) =>
-        mapped.expandableChildKeys.has(key),
+            : effectiveOpenRootId
+        : effectiveOpenRootId;
+      const nextChildIds = treeExpandedIds.filter((id) =>
+        index.expandableChildIds.has(id),
       );
-      setExpansion({ openRootKey: nextOpenRootKey, childKeys: nextChildKeys });
-      const nextKeys = nextOpenRootKey
-        ? [nextOpenRootKey, ...nextChildKeys]
-        : nextChildKeys;
-      const changedPublicId = mapped.nodeByKey.get(changedKey)?.id ?? changedKey;
+      setExpansion({ openRootId: nextOpenRootId, childIds: nextChildIds });
       onExpandedChange?.(
-        toPublicExpandedIds(nextKeys, mapped.nodeByKey),
-        changedPublicId,
+        nextOpenRootId ? [nextOpenRootId, ...nextChildIds] : nextChildIds,
+        changedId,
         expanded,
       );
     },
-    [effectiveOpenRootKey, mapped, onExpandedChange],
+    [effectiveOpenRootId, index, onExpandedChange],
   );
 
   const handleSelect = React.useCallback(
-    (treeNode: AgentTreeNode) => {
-      if (
-        mapped.expandableRootKeys.has(treeNode.id) &&
-        effectiveOpenRootKey !== treeNode.id
-      ) {
-        handleExpandedChange([...effectiveExpandedKeys, treeNode.id], treeNode.id, true);
+    (node: AgentTreeNode) => {
+      if (index.expandableRootIds.has(node.id) && effectiveOpenRootId !== node.id) {
+        handleExpandedChange([...effectiveExpandedIds, node.id], node.id, true);
       }
-      onSelect?.(mapped.nodeByKey.get(treeNode.id) ?? treeNode);
+      onSelect?.(node);
     },
-    [effectiveExpandedKeys, effectiveOpenRootKey, handleExpandedChange, mapped, onSelect],
-  );
-
-  const handleRenderNodeMeta = React.useMemo(
-    () =>
-      renderNodeMeta
-        ? (treeNode: AgentTreeNode, state: AgentTreeNodeRenderState) =>
-            renderNodeMeta(mapped.nodeByKey.get(treeNode.id) ?? treeNode, state)
-        : undefined,
-    [mapped.nodeByKey, renderNodeMeta],
+    [
+      effectiveExpandedIds,
+      effectiveOpenRootId,
+      handleExpandedChange,
+      index.expandableRootIds,
+      onSelect,
+    ],
   );
 
   return (
     <AgentTree
       {...treeProps}
-      nodes={mapped.nodes}
+      nodes={requests}
       ariaLabel={ariaLabel ?? treeProps.title ?? "Agent fleet"}
-      expandedIds={effectiveExpandedKeys}
+      expandedIds={effectiveExpandedIds}
       onExpandedChange={handleExpandedChange}
       onSelect={handleSelect}
-      renderNodeMeta={handleRenderNodeMeta}
       className={cn(
         "[&_button]:min-h-11 [&_button]:min-w-11 [&_[data-slot=agent-tree-row]>span[aria-hidden=true]]:size-11",
         className,
