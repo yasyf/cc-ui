@@ -144,7 +144,7 @@ describe("disclosure card static browser entry", () => {
             const shadow = fx.host.shadowRoot!;
             const card = shadow.querySelector<HTMLElement>('[data-slot="card"]')!;
             const collapsible = shadow.querySelector<HTMLElement>('[data-slot="collapsible"]')!;
-            const trigger = shadow.querySelector<HTMLButtonElement>('button[data-slot="button"]')!;
+            const trigger = shadow.querySelector<HTMLButtonElement>('button[data-slot="collapsible-trigger"]')!;
             const content = shadow.querySelector<HTMLElement>('[data-slot="collapsible-content"]')!;
             const cardStyle = getComputedStyle(card);
             const triggerStyle = getComputedStyle(trigger);
@@ -152,8 +152,10 @@ describe("disclosure card static browser entry", () => {
               hasPropertyStyle: document.head.querySelector("style[data-cc-ui-shadcn-properties]") !== null,
               isOpen: fx.handle.isOpen(),
               collapsibleState: collapsible.getAttribute("data-state"),
+              triggerVariant: trigger.getAttribute("data-variant"),
               triggerExpanded: trigger.getAttribute("aria-expanded"),
               triggerControls: trigger.getAttribute("aria-controls"),
+              contentId: content.id,
               triggerText: trigger.textContent?.trim(),
               contentHidden: content.hidden,
               hasCardContent: shadow.querySelector('[data-slot="card-content"]') !== null,
@@ -173,8 +175,10 @@ describe("disclosure card static browser entry", () => {
           expect(initial.hasPropertyStyle).toBe(true);
           expect(initial.isOpen).toBe(false);
           expect(initial.collapsibleState).toBe("closed");
+          expect(initial.triggerVariant).toBe("outline");
           expect(initial.triggerExpanded).toBe("false");
-          expect(initial.triggerControls).toBeTruthy();
+          expect(initial.triggerControls).toBeNull();
+          expect(initial.contentId).toBeTruthy();
           expect(initial.triggerText).toBe("Show details");
           expect(initial.contentHidden).toBe(true);
           expect(initial.hasCardContent).toBe(false);
@@ -191,11 +195,17 @@ describe("disclosure card static browser entry", () => {
           // Keyboard focus reaches the trigger via Tab and shows the focus-visible ring
           await page.locator("#before-btn").focus();
           await page.keyboard.press("Tab");
+          await page.waitForFunction((unfocusedShadow: string) => {
+            const trigger = document
+              .getElementById("card-host")
+              ?.shadowRoot?.querySelector<HTMLButtonElement>('button[data-slot="collapsible-trigger"]');
+            return Boolean(trigger && getComputedStyle(trigger).boxShadow !== unfocusedShadow);
+          }, initial.unfocusedTriggerShadow);
 
           const focused = await page.evaluate(() => {
             const host = document.getElementById("card-host")!;
             const shadow = host.shadowRoot!;
-            const trigger = shadow.querySelector<HTMLButtonElement>('button[data-slot="button"]')!;
+            const trigger = shadow.querySelector<HTMLButtonElement>('button[data-slot="collapsible-trigger"]')!;
             return {
               docActiveId: document.activeElement?.id,
               shadowActiveIsTrigger: shadow.activeElement === trigger,
@@ -231,11 +241,13 @@ describe("disclosure card static browser entry", () => {
               };
             }).__disclosureFixture;
             const shadow = fx.host.shadowRoot!;
-            const trigger = shadow.querySelector<HTMLButtonElement>('button[data-slot="button"]')!;
+            const trigger = shadow.querySelector<HTMLButtonElement>('button[data-slot="collapsible-trigger"]')!;
             const content = shadow.querySelector<HTMLElement>('[data-slot="collapsible-content"]')!;
             return {
               isOpen: fx.handle.isOpen(),
               triggerExpanded: trigger.getAttribute("aria-expanded"),
+              triggerControls: trigger.getAttribute("aria-controls"),
+              contentId: content.id,
               triggerText: trigger.textContent?.trim(),
               contentHidden: content.hidden,
               bodyText: shadow.querySelector('[data-slot="disclosure-body"]')?.textContent?.trim(),
@@ -248,6 +260,7 @@ describe("disclosure card static browser entry", () => {
 
           expect(afterEnter.isOpen).toBe(true);
           expect(afterEnter.triggerExpanded).toBe("true");
+          expect(afterEnter.triggerControls).toBe(afterEnter.contentId);
           expect(afterEnter.triggerText).toBe("Hide details");
           expect(afterEnter.contentHidden).toBe(false);
           expect(afterEnter.bodyText).toContain("Compressor fan restarted");
@@ -268,9 +281,10 @@ describe("disclosure card static browser entry", () => {
           await page.keyboard.press("Space");
           await page.waitForFunction(() => {
             const fx = (window as unknown as {
-              __disclosureFixture: { handle: { isOpen(): boolean } };
+              __disclosureFixture: { host: HTMLElement; handle: { isOpen(): boolean } };
             }).__disclosureFixture;
-            return !fx.handle.isOpen();
+            const content = fx.host.shadowRoot?.querySelector<HTMLElement>('[data-slot="collapsible-content"]');
+            return !fx.handle.isOpen() && Boolean(content?.hidden);
           });
 
           const afterSpace = await page.evaluate(() => {
@@ -282,11 +296,12 @@ describe("disclosure card static browser entry", () => {
               };
             }).__disclosureFixture;
             const shadow = fx.host.shadowRoot!;
-            const trigger = shadow.querySelector<HTMLButtonElement>('button[data-slot="button"]')!;
+            const trigger = shadow.querySelector<HTMLButtonElement>('button[data-slot="collapsible-trigger"]')!;
             const content = shadow.querySelector<HTMLElement>('[data-slot="collapsible-content"]')!;
             return {
               isOpen: fx.handle.isOpen(),
               triggerExpanded: trigger.getAttribute("aria-expanded"),
+              triggerControls: trigger.getAttribute("aria-controls"),
               contentHidden: content.hidden,
               shadowActiveIsTrigger: shadow.activeElement === trigger,
               events: [...fx.events],
@@ -295,12 +310,13 @@ describe("disclosure card static browser entry", () => {
 
           expect(afterSpace.isOpen).toBe(false);
           expect(afterSpace.triggerExpanded).toBe("false");
+          expect(afterSpace.triggerControls).toBeNull();
           expect(afterSpace.contentHidden).toBe(true);
           expect(afterSpace.shadowActiveIsTrigger).toBe(true);
           expect(afterSpace.events).toEqual([true, false]);
 
           // Pointer click, update, setOpen, toggle, unmount, remount, and validation
-          await page.locator("#card-host").locator('button[data-slot="button"]').click();
+          await page.locator("#card-host").locator('button[data-slot="collapsible-trigger"]').click();
           await page.waitForFunction(() => {
             const fx = (window as unknown as {
               __disclosureFixture: { handle: { isOpen(): boolean } };
@@ -358,7 +374,7 @@ describe("disclosure card static browser entry", () => {
             });
             const defaultOpenState = second.isOpen();
             const defaultOpenExpanded = shadow
-              .querySelector('button[data-slot="button"]')
+              .querySelector('button[data-slot="collapsible-trigger"]')
               ?.getAttribute("aria-expanded");
 
             const third = fx.mount(fx.host, {
@@ -367,7 +383,9 @@ describe("disclosure card static browser entry", () => {
               disabled: true,
             });
             const cardCountAfterRemount = shadow.querySelectorAll('[data-slot="card"]').length;
-            const disabledTrigger = shadow.querySelector<HTMLButtonElement>('button[data-slot="button"]')!.disabled;
+            const disabledTrigger = shadow.querySelector<HTMLButtonElement>(
+              'button[data-slot="collapsible-trigger"]',
+            )!.disabled;
             third.unmount();
 
             let invalidTitleError = "";
