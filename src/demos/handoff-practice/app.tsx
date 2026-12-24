@@ -1,0 +1,412 @@
+import * as React from "react";
+import { AgentStatusBadge, Badge } from "../../pieces/agent-shared/index.tsx";
+import { HandoffSwimlanes } from "../../pieces/handoff-swimlanes/index.tsx";
+import { Button } from "../../shadcn/ui/button.tsx";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "../../shadcn/ui/card.tsx";
+import {
+  PRACTICE_BANNER_TEXT,
+  T14_DECISION,
+  T14_DECISION_LABEL,
+  T14_HANDOFFS,
+  T14_LANES,
+  T14_STEPS,
+  T14_SUMMARY_TEXT,
+  UNDO_WINDOW_SECONDS,
+} from "./data.ts";
+
+export interface HandoffPracticeState {
+  decisionOpen: boolean;
+  approved: boolean;
+  approvalCount: number;
+  undoRemainingSec: number;
+  announcement: string;
+}
+
+export interface HandoffPracticeAppProps {
+  resetSignal?: number;
+  onStateChange?: (state: HandoffPracticeState) => void;
+}
+
+const DEFAULT_ANNOUNCEMENT =
+  `Pending approval: ${T14_DECISION_LABEL} is ready at ${T14_DECISION.at} after V2 passed (V1 sent back: label still overlaps at 390 px).`;
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
+type FocusTarget = "decision-trigger" | "approve" | "undo";
+
+interface PendingFocus {
+  target: FocusTarget;
+  scrollReceipt: boolean;
+  preventScroll: boolean;
+  seq: number;
+}
+
+export function HandoffPracticeApp({
+  resetSignal = 0,
+  onStateChange,
+}: HandoffPracticeAppProps) {
+  const [decisionOpen, setDecisionOpen] = React.useState<boolean>(false);
+  const [approved, setApproved] = React.useState<boolean>(false);
+  const [approvalCount, setApprovalCount] = React.useState<number>(0);
+  const [undoDeadlineMs, setUndoDeadlineMs] = React.useState<number | null>(
+    null,
+  );
+  const [undoRemainingSec, setUndoRemainingSec] = React.useState<number>(0);
+  const [announcement, setAnnouncement] =
+    React.useState<string>(DEFAULT_ANNOUNCEMENT);
+  const [pendingFocus, setPendingFocus] = React.useState<PendingFocus | null>(
+    null,
+  );
+
+  const appRef = React.useRef<HTMLDivElement | null>(null);
+  const approvedRef = React.useRef<boolean>(false);
+  const focusSeqRef = React.useRef<number>(0);
+  const lastExternalResetRef = React.useRef<number>(resetSignal);
+
+  const requestFocus = React.useCallback(
+    (
+      target: FocusTarget,
+      options?: { scrollReceipt?: boolean; preventScroll?: boolean },
+    ) => {
+      focusSeqRef.current += 1;
+      setPendingFocus({
+        target,
+        scrollReceipt: options?.scrollReceipt ?? false,
+        preventScroll: options?.preventScroll ?? false,
+        seq: focusSeqRef.current,
+      });
+    },
+    [],
+  );
+
+  const resetAll = React.useCallback(
+    (message = `Practice reset: ${T14_DECISION_LABEL} is pending approval.`) => {
+      approvedRef.current = false;
+      setDecisionOpen(false);
+      setApproved(false);
+      setApprovalCount(0);
+      setUndoDeadlineMs(null);
+      setUndoRemainingSec(0);
+      setPendingFocus(null);
+      setAnnouncement(message);
+    },
+    [],
+  );
+
+  React.useEffect(() => {
+    if (resetSignal !== lastExternalResetRef.current) {
+      lastExternalResetRef.current = resetSignal;
+      resetAll();
+    }
+  }, [resetSignal, resetAll]);
+
+  React.useEffect(() => {
+    if (!approved || undoDeadlineMs === null) return;
+    const tick = () => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((undoDeadlineMs - Date.now()) / 1000),
+      );
+      setUndoRemainingSec(remaining);
+      if (remaining <= 0) {
+        setUndoDeadlineMs(null);
+        setAnnouncement(
+          `Undo window (${UNDO_WINDOW_SECONDS} s) ended for ${T14_DECISION_LABEL}. Use Reset practice to start over.`,
+        );
+      }
+    };
+    const intervalId = window.setInterval(tick, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [approved, undoDeadlineMs]);
+
+  React.useEffect(() => {
+    onStateChange?.({
+      decisionOpen,
+      approved,
+      approvalCount,
+      undoRemainingSec,
+      announcement,
+    });
+  }, [
+    announcement,
+    approvalCount,
+    approved,
+    decisionOpen,
+    onStateChange,
+    undoRemainingSec,
+  ]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!pendingFocus) return;
+    const root = appRef.current;
+    if (!root) return;
+
+    if (pendingFocus.scrollReceipt) {
+      const receipt = root.querySelector<HTMLElement>(
+        '[data-slot="approval-receipt"]',
+      );
+      receipt?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+
+    const selector =
+      pendingFocus.target === "undo"
+        ? "button[data-demo-undo]"
+        : pendingFocus.target === "approve"
+          ? "button[data-handoff-approve]"
+          : "button[data-handoff-decision]";
+    const targetEl = root.querySelector<HTMLButtonElement>(selector);
+    if (!targetEl) return;
+
+    if (!pendingFocus.preventScroll && typeof targetEl.scrollIntoView === "function") {
+      targetEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    targetEl.focus({ preventScroll: pendingFocus.preventScroll });
+  }, [pendingFocus]);
+
+  const handleDecisionOpenChange = React.useCallback((nextOpen: boolean) => {
+    setDecisionOpen(nextOpen);
+    setAnnouncement(
+      nextOpen
+        ? `Opened ${T14_DECISION_LABEL} approval detail. Review action and file before Approve.`
+        : `Closed ${T14_DECISION_LABEL} approval detail.`,
+    );
+  }, []);
+
+  const handleToggleApprovalFromLead = React.useCallback(() => {
+    if (decisionOpen) {
+      setDecisionOpen(false);
+      setAnnouncement(`Closed ${T14_DECISION_LABEL} approval detail.`);
+      return;
+    }
+    setDecisionOpen(true);
+    setAnnouncement(
+      `Opened ${T14_DECISION_LABEL} approval detail. Review action and file before Approve.`,
+    );
+    requestFocus("decision-trigger", { preventScroll: true });
+  }, [decisionOpen, requestFocus]);
+
+  const handleApprove = React.useCallback(() => {
+    if (approvedRef.current) return;
+    approvedRef.current = true;
+    const deadline = Date.now() + UNDO_WINDOW_SECONDS * 1000;
+    setApproved(true);
+    setApprovalCount((count) => count + 1);
+    setUndoDeadlineMs(deadline);
+    setUndoRemainingSec(UNDO_WINDOW_SECONDS);
+    setAnnouncement(
+      `Saved (practice): ${T14_DECISION_LABEL} approved locally. Nothing is sent. Undo available for ${UNDO_WINDOW_SECONDS} s.`,
+    );
+    requestFocus("undo", { scrollReceipt: true });
+  }, [requestFocus]);
+
+  const handleUndo = React.useCallback(() => {
+    if (!approvedRef.current) return;
+    approvedRef.current = false;
+    setApproved(false);
+    setUndoDeadlineMs(null);
+    setUndoRemainingSec(0);
+    setAnnouncement(
+      `Undid practice approval for ${T14_DECISION_LABEL}. Pending approval restored.`,
+    );
+    requestFocus(decisionOpen ? "approve" : "decision-trigger");
+  }, [decisionOpen, requestFocus]);
+
+  const handleAppKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Escape" && decisionOpen) {
+        event.preventDefault();
+        setDecisionOpen(false);
+        setAnnouncement(
+          `Closed ${T14_DECISION_LABEL} approval detail; focus returned to approval trigger.`,
+        );
+        requestFocus("decision-trigger");
+      }
+    },
+    [decisionOpen, requestFocus],
+  );
+
+  const currentDecision = React.useMemo(
+    () => ({
+      ...T14_DECISION,
+      approved,
+      summary: approved
+        ? undoRemainingSec > 0
+          ? `${T14_DECISION_LABEL} — Saved (practice). Nothing is sent; Undo stays available for ${undoRemainingSec} s.`
+          : `${T14_DECISION_LABEL} — Saved (practice). Nothing is sent; use Reset practice to start over.`
+        : T14_DECISION.summary,
+    }),
+    [approved, undoRemainingSec],
+  );
+
+  return (
+    <div
+      ref={appRef}
+      data-handoff-practice-app=""
+      onKeyDown={handleAppKeyDown}
+      className="flex min-w-0 flex-col gap-4 text-foreground"
+    >
+      <header
+        data-slot="practice-header"
+        className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card px-4 py-3 shadow-xs"
+      >
+        <div
+          data-slot="practice-banner-row"
+          className="flex min-w-0 flex-wrap items-center"
+        >
+          <Badge
+            variant="secondary"
+            data-slot="practice-banner"
+            className="whitespace-normal text-left"
+          >
+            {PRACTICE_BANNER_TEXT}
+          </Badge>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <h1 className="m-0 min-w-0 [overflow-wrap:anywhere] text-base font-semibold leading-snug text-foreground">
+            T-14 handoff practice
+          </h1>
+          <Button
+            type="button"
+            variant="outline"
+            data-demo-reset=""
+            onClick={() => resetAll()}
+            className="h-auto! min-h-11 min-w-11 shrink-0 cursor-pointer px-3.5! py-2!"
+          >
+            Reset practice
+          </Button>
+        </div>
+      </header>
+
+      <Card
+        data-slot="demo-lead-summary"
+        className="min-w-0 gap-0! overflow-hidden py-4!"
+      >
+        <CardHeader className="min-w-0 grid-cols-1 gap-1.5 px-4! pb-3 sm:px-6!">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <AgentStatusBadge
+                status={approved ? "done" : "waiting"}
+                label={approved ? "Saved (practice)" : "Pending approval"}
+                slot="lead-approval-badge"
+                size="default"
+              />
+              {T14_DECISION.at ? (
+                <span
+                  data-slot="lead-approval-time"
+                  className="font-mono text-xs tabular-nums text-muted-foreground"
+                >
+                  {T14_DECISION.at}
+                </span>
+              ) : null}
+            </div>
+            <Badge variant="outline" data-slot="lead-handoff-summary">
+              {T14_SUMMARY_TEXT}
+            </Badge>
+          </div>
+          <CardTitle
+            data-slot="lead-approval-title"
+            className="min-w-0 [overflow-wrap:anywhere] text-base leading-snug"
+          >
+            {T14_DECISION_LABEL}
+          </CardTitle>
+          <CardDescription
+            data-slot="lead-approval-description"
+            className="min-w-0 [overflow-wrap:anywhere]"
+          >
+            {approved
+              ? undoRemainingSec > 0
+                ? `Saved (practice) locally — nothing is sent. Undo stays available for ${undoRemainingSec} s below.`
+                : "Saved (practice) locally — nothing is sent. Undo window ended; use Reset practice to start over."
+              : "Waiting on approval after V2 passed at 6:58. Earlier V1 sent back B1 (“label still overlaps at 390 px”), and B2 fixed it."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex min-w-0 flex-col gap-2.5 px-4! sm:px-6!">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant={approved || decisionOpen ? "outline" : "default"}
+              data-demo-open-approval=""
+              aria-expanded={decisionOpen}
+              onClick={handleToggleApprovalFromLead}
+              className="h-auto! min-h-11 min-w-11 w-full cursor-pointer whitespace-normal! px-4! py-2.5! [overflow-wrap:anywhere] sm:w-auto"
+            >
+              {decisionOpen
+                ? "Hide approval detail"
+                : approved
+                  ? "Show approval detail"
+                  : "Review approval"}
+            </Button>
+          </div>
+          <p
+            role="status"
+            aria-live="polite"
+            data-slot="demo-announcement"
+            className="m-0 min-h-[2.75rem] min-w-0 [overflow-wrap:anywhere] rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground"
+          >
+            {announcement}
+          </p>
+        </CardContent>
+      </Card>
+
+      <HandoffSwimlanes
+        title="T-14 handoff swimlanes"
+        description="Follow R1 → B1 → V1 (sent back) → B2 → V2, then open the decision diamond to inspect and approve Merge T-14 · map.js."
+        lanes={T14_LANES}
+        steps={T14_STEPS}
+        handoffs={T14_HANDOFFS}
+        decision={currentDecision}
+        decisionOpen={decisionOpen}
+        onDecisionOpenChange={handleDecisionOpenChange}
+        onApprove={handleApprove}
+      />
+
+      {approved ? (
+        <section
+          aria-label="Practice approval receipt"
+          data-slot="approval-receipt"
+          className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-primary/40 bg-card px-4 py-3.5 shadow-xs sm:px-6"
+        >
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Badge variant="secondary" data-slot="approval-saved-badge">
+                Saved (practice)
+              </Badge>
+              <span
+                data-slot="approval-undo-window"
+                className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+              >
+                {undoRemainingSec > 0
+                  ? `Undo available for ${undoRemainingSec} s`
+                  : `Undo window ended (${UNDO_WINDOW_SECONDS} s)`}
+              </span>
+            </div>
+            <p
+              data-slot="approval-receipt-detail"
+              className="m-0 min-w-0 [overflow-wrap:anywhere] text-sm text-foreground"
+            >
+              {`${T14_DECISION_LABEL} approved locally. Nothing is sent.`}
+            </p>
+          </div>
+          {undoRemainingSec > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              data-demo-undo=""
+              onClick={handleUndo}
+              className="h-auto! min-h-11 min-w-11 w-full shrink-0 cursor-pointer whitespace-normal! px-4! py-2.5! [overflow-wrap:anywhere] sm:w-auto"
+            >
+              Undo
+            </Button>
+          ) : null}
+        </section>
+      ) : null}
+    </div>
+  );
+}
