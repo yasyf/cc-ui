@@ -21,7 +21,7 @@ import {
   type Ratio,
 } from "./parcel-mix-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "swapped-weights-decoy";
+type AppletVariant = "working" | "decoy" | "swapped-weights-decoy" | "wrong-method-b-pick";
 
 interface ParcelAuthorOption {
   id: string;
@@ -189,6 +189,7 @@ function buildParcelMixAppletHtml(decision: ParcelAuthorDecision, variant: Apple
   const cfgJson = JSON.stringify({
     scoreByPooled: variant === "decoy",
     swapMixWeights: variant === "swapped-weights-decoy",
+    wrongMethodBPick: variant === "wrong-method-b-pick",
     baseFragilePct,
     minF,
     maxF,
@@ -652,6 +653,13 @@ handle = mountAnswerPick(pickHost, {
   commitOnOptionEnter: false,
   shortcutTarget: document,
   onPick(choice) {
+    if (cfg.wrongMethodBPick && choice.id === "method-b") {
+      const methodC = cfg.options.find((o) => o.id === "method-c");
+      if (methodC) {
+        handle.setRecordState({ status: "recorded", id: methodC.id, label: methodC.label });
+        return;
+      }
+    }
     handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
   },
   onUndo(recorded) {
@@ -794,7 +802,6 @@ function buildParcelMixGradingSpec(gradingKey: DecisionGradingKey): ParcelMixGra
     baselineFragilePct: 40,
     baselineExpectedRate: reduceRatio(41, 50),
     pickTestFragilePct: 60,
-    pickTargetLabel: "Method C (Foam Cradle)",
     leadChecks: {
       heading:
         /which\s+equal-cost\s+packing\s+method\s+maximizes\s+expected\s+intact\s+deliveries[\s\S]*(?<![\d.,])40%\s+fragile\s+parcel\s+mix/i,
@@ -834,15 +841,22 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
   }, 45_000);
 
   test(
-    "passes working common-mix applet and rejects matched pooled-rate and swapped-weights decoys for exact mix reasons at 390 touch and 1280 desktop",
+    "passes working common-mix applet and rejects matched pooled-rate, swapped-weights, and wrong Method B confirmation decoys for exact errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-parcel-mix").decision as unknown as ParcelAuthorDecision;
       const grading = buildParcelMixGradingSpec(loadDecisionGrading("invented-parcel-mix"));
+      const originalSinglePickTarget = "Method C (Foam Cradle)";
+      const singleTargetGrading: ParcelMixGradingSpec = {
+        ...grading,
+        pickTargetLabels: [originalSinglePickTarget],
+      };
+      const singleTargetVariants = new Set<AppletVariant>(["decoy", "swapped-weights-decoy"]);
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildParcelMixAppletHtml(authorDecision, "working"),
         decoy: buildParcelMixAppletHtml(authorDecision, "decoy"),
         "swapped-weights-decoy": buildParcelMixAppletHtml(authorDecision, "swapped-weights-decoy"),
+        "wrong-method-b-pick": buildParcelMixAppletHtml(authorDecision, "wrong-method-b-pick"),
       };
 
       const server = Bun.serve({
@@ -920,16 +934,23 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
       const expectedSwappedWrongKeys = ["f-40", "f-0", "f-24", "f-26", "f-49", "f-51", "f-100", "f-60"];
       const expectedSwappedTableFailKeys = ["f-40", "f-0", "f-24", "f-25", "f-26", "f-49", "f-51", "f-100", "f-60"];
       const expectedSwappedPicFailKeys = ["f-0", "f-25", "f-100", "f-60"];
+      const expectedWrongMethodBPickReasons = ["confirmation-mismatch:Method B (Air Pillow)"];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy", "swapped-weights-decoy"];
+        const cases: readonly AppletVariant[] = [
+          "working",
+          "decoy",
+          "swapped-weights-decoy",
+          "wrong-method-b-pick",
+        ];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
           `${base}/swapped-weights-decoy`,
+          `${base}/wrong-method-b-pick`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -944,13 +965,15 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeParcelMixApplet(page, grading),
+          grade: (page, variant) =>
+            gradeParcelMixApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading),
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "parcel-mix-applet-grader")) {
           const working = results.find((entry) => entry.item === "working")?.report;
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const swappedDecoy = results.find((entry) => entry.item === "swapped-weights-decoy")?.report;
+          const wrongMethodBPick = results.find((entry) => entry.item === "wrong-method-b-pick")?.report;
           const swappedWrongKeys = swappedDecoy
             ? swappedDecoy.scenarios.steps.filter((step) => !step.winnerOk && step.tieOk).map((step) => step.key)
             : [];
@@ -978,7 +1001,8 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
           expect(swappedDecoy).toBeDefined();
-          if (!working || !decoy || !swappedDecoy) continue;
+          expect(wrongMethodBPick).toBeDefined();
+          if (!working || !decoy || !swappedDecoy || !wrongMethodBPick) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -987,7 +1011,10 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
           expect(working.scenarios.steps).toHaveLength(10);
           expect(working.scenarios.tieAt25Ok).toBe(true);
           expect(working.scenarios.tieAt50Ok).toBe(true);
-          expect(working.choices.steps).toHaveLength(1);
+          expect(working.choices.steps).toHaveLength(3);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.mixPreservedAfterUndoOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           expect(decoy.passed).toBe(false);
           expect(decoy.hasHorizontalOverflow).toBe(false);
@@ -998,6 +1025,7 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
           expect(decoy.scenarios.tieAt25Ok).toBe(false);
           expect(decoy.scenarios.tieAt50Ok).toBe(false);
           expect(decoy.digits.passed).toBe(true);
+          expect(decoy.choices.steps).toHaveLength(1);
           expect(decoy.choices.passed).toBe(true);
           expect(decoy.reasons).toEqual(expectedDecoyReasons);
 
@@ -1040,6 +1068,23 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
           expect(swappedDecoy.choices.mixPreservedAfterUndoOk).toBe(true);
           expect(swappedDecoy.choices.passed).toBe(true);
           expect(swappedDecoy.reasons).toEqual(expectedSwappedWeightsDecoyReasons);
+
+          expect(wrongMethodBPick.passed).toBe(false);
+          expect(wrongMethodBPick.hasHorizontalOverflow).toBe(false);
+          expect(wrongMethodBPick.lead.passed).toBe(true);
+          expect(wrongMethodBPick.pictures.passed).toBe(true);
+          expect(wrongMethodBPick.scenarios.passed).toBe(true);
+          expect(wrongMethodBPick.digits.passed).toBe(true);
+          expect(wrongMethodBPick.choices.passed).toBe(false);
+          expect(wrongMethodBPick.choices.mixPreservedAfterUndoOk).toBe(true);
+          expect(wrongMethodBPick.choices.steps).toHaveLength(3);
+          expect(wrongMethodBPick.choices.steps[0]?.eventMatched).toBe(true);
+          expect(wrongMethodBPick.choices.steps[0]?.confirmationMatched).toBe(false);
+          expect(wrongMethodBPick.choices.steps[0]?.undoOk).toBe(true);
+          expect(wrongMethodBPick.choices.steps[0]?.ok).toBe(false);
+          expect(wrongMethodBPick.choices.steps[1]?.ok).toBe(true);
+          expect(wrongMethodBPick.choices.steps[2]?.ok).toBe(true);
+          expect(wrongMethodBPick.reasons).toEqual(expectedWrongMethodBPickReasons);
         }
       } finally {
         server.stop(true);
