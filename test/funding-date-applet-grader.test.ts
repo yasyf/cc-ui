@@ -662,8 +662,11 @@ describe("invented-funding-date whole-applet browser grader calibration", () => 
           expect(working.states.returnToDefaultOk).toBe(true);
           expect(working.states.noRecordOk).toBe(true);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(FUNDING_PLAN_LABELS.length);
+          expect(working.choices.steps.every((step) => step.ok && step.confirmationMatched)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           for (const variant of cases.filter((v) => v !== "working")) {
             const run = runFor(variant);

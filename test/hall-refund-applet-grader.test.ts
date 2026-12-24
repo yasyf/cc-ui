@@ -717,7 +717,11 @@ describe("invented-hall-refund whole-applet browser grader calibration", () => {
         "pictures:cancel-static-across-refunds:1/4",
       ];
       const expectedHidingTiedWinnerReasons = ["state:winner:r-40"];
-      const expectedWrongPickReasons = [`confirmation-mismatch:${HALL_OPT_CANCEL}`];
+      const expectedWrongPickReasons = [
+        `confirmation-mismatch:${HALL_OPT_TRANSFER}`,
+        `confirmation-mismatch:${HALL_OPT_CANCEL}`,
+        `confirmation-mismatch:${HALL_OPT_STAY}`,
+      ];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
@@ -809,8 +813,11 @@ describe("invented-hall-refund whole-applet browser grader calibration", () => {
           expect(stepByKey.get("return-r-20")?.activeWinners).toEqual([HALL_OPT_TRANSFER]);
           expect(stepByKey.get("return-r-20")?.cancelNetCashUsd).toBe(50);
           expect(working.digits.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(HALL_OPTION_LABELS.length);
+          expect(working.choices.steps.every((step) => step.ok && step.confirmationMatched)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
+          expect(working.choices.statePreservedOk).toBe(true);
           expect(working.choices.passed).toBe(true);
-          expect(working.choices.step.ok).toBe(true);
 
           // 2. Isolated known-bad: treating full $80 deposit as recoverable when cancelling (-$10)
           expect(fullDeposit.passed).toBe(false);
@@ -847,8 +854,14 @@ describe("invented-hall-refund whole-applet browser grader calibration", () => {
           expect(wrongPick.states.passed).toBe(true);
           expect(wrongPick.digits.passed).toBe(true);
           expect(wrongPick.choices.passed).toBe(false);
-          expect(wrongPick.choices.step.confirmationMatched).toBe(false);
-          expect(wrongPick.choices.step.ok).toBe(false);
+          expect(wrongPick.choices.restoredChooserOk).toBe(true);
+          expect(wrongPick.choices.statePreservedOk).toBe(true);
+          expect(wrongPick.choices.steps).toHaveLength(HALL_OPTION_LABELS.length);
+          expect(
+            wrongPick.choices.steps.every(
+              (step) => step.eventMatched && !step.confirmationMatched && step.undoOk && !step.ok,
+            ),
+          ).toBe(true);
           expect(wrongPick.reasons).toEqual(expectedWrongPickReasons);
         }
       } finally {
