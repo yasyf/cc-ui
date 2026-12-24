@@ -108,7 +108,7 @@ import { mount as mountCompare } from "cc-ui/compare";
 
 ### Worker-view React TSX sources (`src/pieces/`)
 
-Eight composable worker-view React TSX pieces live under `src/pieces/` and build on the vendored `shadcn/ui` primitives in `src/shadcn/ui/` (`Card`, `Button`, `Collapsible`) together with shared status badge and card helpers in `src/pieces/agent-shared/` (`Badge` — a local `shadcn/ui` `Badge` adaptation documented in `src/shadcn/LICENSE.md` — plus `AgentStatusBadge`, `AgentPieceCard`, and `AgentChevron`). They are internal React TSX sources for local bundler consumption rather than unstyled public `package.json` TSX exports or standalone `dist/` bundles:
+Nine composable worker-view React TSX pieces live under `src/pieces/` and build on the vendored `shadcn/ui` primitives in `src/shadcn/ui/` (`Card`, `Button`, `Collapsible`) together with shared status badge and card helpers in `src/pieces/agent-shared/` (`Badge` — a local `shadcn/ui` `Badge` adaptation documented in `src/shadcn/LICENSE.md` — plus `AgentStatusBadge`, `AgentPieceCard`, and `AgentChevron`). They are internal React TSX sources for local bundler consumption rather than unstyled public `package.json` TSX exports or standalone `dist/` bundles:
 
 | Source | Primary exports |
 | --- | --- |
@@ -121,6 +121,7 @@ Eight composable worker-view React TSX pieces live under `src/pieces/` and build
 | `src/pieces/agent-crew/index.tsx` | `AgentCrew`, `formatMemberStatusLine` |
 | `src/pieces/multi-agent-run/index.tsx` | `MultiAgentRun`, `clampVisibleCount`, `formatRunProgress`, `resolveLeadStatus`, `resolveLeadStatuses` |
 | `src/pieces/agent-group/index.tsx` | `AgentGroup`, `formatGroupHeading`, `formatWorkerHeadline`, `summarizeGroupStatuses` |
+| `src/pieces/handoff-swimlanes/index.tsx` | `HandoffSwimlanes`, `formatDecisionLabel`, `resolveChronologicalHandoffs`, `summarizeHandoffs`, `formatHandoffsSummary`, `validateHandoffSwimlanesProps` |
 
 - **Tailwind CSS v4 style compilation paths:** Compile TSX with React (`react`, `react-dom`, `radix-ui`, `class-variance-authority`, `cn`) and compile Tailwind CSS v4 from a stylesheet that imports `src/shadcn/styles.css` and registers `@source` paths for `src/shadcn`, `src/pieces/agent-shared`, and every worker-view directory you render (as in `test/agent-pieces-harness.css`; adjust relative paths to your checkout):
 
@@ -136,6 +137,7 @@ Eight composable worker-view React TSX pieces live under `src/pieces/` and build
 @source "../src/pieces/agent-crew";
 @source "../src/pieces/multi-agent-run";
 @source "../src/pieces/agent-group";
+@source "../src/pieces/handoff-swimlanes";
 ```
 
   Without `src/pieces/agent-shared` and the rendered piece directories in `@source`, Tailwind CSS v4 omits shared `Badge` and piece utility classes. When mounting inside a Shadow DOM root, transform compiled CSS into shadow-local rules (unwrapping `@supports` inside `@layer properties` and stripping `@property` rules, as in `scripts/build.ts` and `test/parallel-piece-fixture.ts`) rather than injecting styles into `document.head`.
