@@ -39,7 +39,8 @@ type AppletVariant =
   | "missed-tie"
   | "stars-destinations-reversed"
   | "swapped-final-consequences"
-  | "missing-decoy-contrast";
+  | "missing-decoy-contrast"
+  | "wrong-forest-pick";
 
 interface MuralCandidateInput {
   id: MuralCandidateId;
@@ -437,6 +438,10 @@ function buildMuralVoteAppletHtml(decision: MuralAuthorDecision, variant: Applet
     showPreview: false,
     filterable: false,
     onPick({ id, label }) {
+      if (variant === "wrong-forest-pick" && id === "forest") {
+        picker.setRecordState({ status: "recorded", id: "river", label: byId.river.label });
+        return;
+      }
       picker.setRecordState({ status: "recorded", id, label });
     },
     onUndo(recorded) {
@@ -567,7 +572,7 @@ describe("invented-mural-vote whole-applet browser grader calibration", () => {
   }, 45_000);
 
   test(
-    "passes working mural-vote applet built from decision.json and rejects plurality-only, missed-tie, stars-destinations-reversed, swapped-final-consequences, and missing-decoy-contrast variants at 390 touch and 1280 desktop",
+    "passes working mural-vote applet built from decision.json and rejects plurality-only, missed-tie, stars-destinations-reversed, swapped-final-consequences, missing-decoy-contrast, and wrong-forest-pick variants at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-mural-vote").decision as unknown as MuralAuthorDecision;
       const grading = buildMuralVoteGradingSpec(loadDecisionGrading("invented-mural-vote"));
@@ -580,6 +585,7 @@ describe("invented-mural-vote whole-applet browser grader calibration", () => {
         "stars-destinations-reversed",
         "swapped-final-consequences",
         "missing-decoy-contrast",
+        "wrong-forest-pick",
       ];
       const htmlByVariant = new Map(cases.map((variant) => [variant, buildMuralVoteAppletHtml(authorDecision, variant)]));
 
@@ -615,6 +621,7 @@ describe("invented-mural-vote whole-applet browser grader calibration", () => {
           (key) => `state:consequences:${key}`,
         ),
         "missing-decoy-contrast": ["lead:missing-decoy-contrast"],
+        "wrong-forest-pick": [`confirmation-mismatch:${MURAL_FOREST}`],
       };
 
       try {
@@ -671,6 +678,10 @@ describe("invented-mural-vote whole-applet browser grader calibration", () => {
           expect(working.settings.reversibleOk).toBe(true);
           expect(working.settings.noRecordOk).toBe(true);
           expect(working.digits.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(MURAL_CANDIDATE_LABELS.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
+          expect(working.choices.settingPreservedOk).toBe(true);
           expect(working.choices.passed).toBe(true);
 
           const stepByKey = new Map(working.settings.steps.map((s) => [s.key, s]));
@@ -696,6 +707,17 @@ describe("invented-mural-vote whole-applet browser grader calibration", () => {
             expect(run?.report.hasHorizontalOverflow).toBe(false);
             expect(run?.report.reasons).toEqual(reasons);
           }
+
+          const wrongForest = reportFor("wrong-forest-pick")?.report;
+          expect(wrongForest?.lead.passed).toBe(true);
+          expect(wrongForest?.pictures.passed).toBe(true);
+          expect(wrongForest?.settings.passed).toBe(true);
+          expect(wrongForest?.digits.passed).toBe(true);
+          expect(wrongForest?.choices.passed).toBe(false);
+          expect(wrongForest?.choices.steps).toHaveLength(MURAL_CANDIDATE_LABELS.length);
+          expect(wrongForest?.choices.steps[0]?.confirmationMatched).toBe(false);
+          expect(wrongForest?.choices.steps[0]?.ok).toBe(false);
+          expect(wrongForest?.choices.steps.slice(1).every((step) => step.ok)).toBe(true);
         }
       } finally {
         server.stop(true);
