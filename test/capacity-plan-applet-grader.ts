@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   escapeRegExp,
   hasLeadingMatch,
   installEventListeners,
@@ -13,9 +14,10 @@ import {
   recommendationStatementPattern,
   removeEventListeners,
   type ChoiceStepGradeResult,
+  type FirstActivationEffectResult,
 } from "./applet-browser-helpers.ts";
 
-export type { ChoiceStepGradeResult };
+export type { ChoiceStepGradeResult, FirstActivationEffectResult };
 
 export type CapacityPlanStatus = "winner" | "tied" | "behind";
 export type CapacityBindingState = "low" | "high" | "low+high";
@@ -149,6 +151,45 @@ export interface CapacityPlanGradeReport {
     activeRecommendationAfterUndoOk: boolean;
     passed: boolean;
   };
+  reasons: string[];
+  passed: boolean;
+}
+
+export interface CapacityPlanFirstPresetOptions {
+  highCostC: number;
+  expectedConsequence: string;
+}
+
+export interface CapacityPlanFirstPresetReport {
+  highCostC: number;
+  initialScrollX: number;
+  initialScrollY: number;
+  scrollXAfter: number;
+  scrollYAfter: number;
+  initialInputValue: string;
+  inputValueAfter: string;
+  initialBaselineLine: string;
+  initialWinnerLine: string;
+  baselineLineAfter: string;
+  winnerLineAfter: string;
+  activeWinnersAfter: string[];
+  markedWinnerLabelsAfter: string[];
+  effect: FirstActivationEffectResult;
+  activeReadoutInView: boolean;
+  activeReadoutHasConsequence: boolean;
+  baselineActiveDistinctOk: boolean;
+  initialDefaultOk: boolean;
+  inputSyncedOk: boolean;
+  baselineOk: boolean;
+  tableRegretsOk: boolean;
+  displayedRegretsOk: boolean;
+  winnerIdentityOk: boolean;
+  winnerOk: boolean;
+  markedWinnerOk: boolean;
+  tieOk: boolean;
+  noRecordOk: boolean;
+  noScrollOk: boolean;
+  trustedPointerTypes: string[];
   reasons: string[];
   passed: boolean;
 }
@@ -966,6 +1007,50 @@ async function hasAnswerConfirmation(page: Page): Promise<boolean> {
   return (await countVisibleLocators(answerConfirmationLocator(page))) > 0;
 }
 
+async function areElementsDistinct(a: Locator, b: Locator): Promise<boolean> {
+  const handle = await b.elementHandle();
+  if (!handle) return false;
+  try {
+    return await a.evaluate((el, other) => el !== other && !el.contains(other) && !other.contains(el), handle);
+  } finally {
+    await handle.dispose();
+  }
+}
+
+async function isLocatorInView(locator: Locator): Promise<boolean> {
+  return locator.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const { clientWidth: vw, clientHeight: vh } = document.documentElement;
+    return (
+      style.display !== "none" &&
+      style.visibility !== "hidden" &&
+      Number(style.opacity) > 0 &&
+      r.width > 0 &&
+      r.height > 0 &&
+      r.left >= -1 &&
+      r.right <= vw + 1 &&
+      r.top >= -1 &&
+      r.bottom <= vh + 1
+    );
+  });
+}
+
+async function locateRegionLineElement(region: Locator, lineText: string): Promise<Locator | null> {
+  const normalized = normalizeSpace(lineText);
+  if (!normalized) return null;
+  const matches = region.getByText(normalized, { exact: true });
+  const count = await matches.count();
+  let found: Locator | null = null;
+  for (let i = 0; i < count; i += 1) {
+    const candidate = matches.nth(i);
+    if (!(await candidate.isVisible())) continue;
+    if (found !== null) return null;
+    found = candidate;
+  }
+  return found;
+}
+
 async function gradeCapacityPickUndo(
   page: Page,
   label: string,
@@ -1743,6 +1828,249 @@ export async function gradeCapacityPlanApplet(
       passed,
     };
   } finally {
+    await removeEventListeners(page);
+  }
+}
+
+export async function gradeCapacityPlanFirstPresetActivation(
+  page: Page,
+  grading: CapacityPlanGradingSpec,
+  options: CapacityPlanFirstPresetOptions,
+): Promise<CapacityPlanFirstPresetReport> {
+  const step = grading.scenarioSteps.find((s) => s.highCostC === options.highCostC);
+  if (
+    !step ||
+    options.highCostC === grading.baselineHighCostC ||
+    !grading.presetHighCosts.includes(options.highCostC)
+  ) {
+    throw new Error(`No non-default capacity-plan preset step configured for h = ${options.highCostC}`);
+  }
+  const defaultStep = grading.scenarioSteps.find((s) => s.highCostC === grading.baselineHighCostC);
+  if (!defaultStep) {
+    throw new Error(`No default capacity-plan scenario step configured for h = ${grading.baselineHighCostC}`);
+  }
+
+  const reasons: string[] = [];
+  const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  const optionLabels = grading.gradingKey.truth.options.map((opt) => opt.label);
+
+  await installEventListeners(page);
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.capacityPlan.firstPresetPointer");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const types: string[] = [];
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.isTrusted) types.push(ev.pointerType);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    doc[sym] = { types, onPointerDown };
+  });
+
+  try {
+    const initialScroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+    const { region, highCostInput, presetButtons, controlsReady } = await locateComparisonControls(
+      page,
+      grading.presetHighCosts,
+      grading.baselineHighCostC,
+    );
+    const presetBtn = presetButtons.get(options.highCostC);
+    if (!controlsReady || !presetBtn) {
+      throw new Error(`Missing visible capacity-plan preset control for h = ${options.highCostC}`);
+    }
+
+    const [initialInputValue, initialSnapshot, beforeLog] = await Promise.all([
+      highCostInput.inputValue(),
+      readRegionSnapshot(region, false),
+      readEventLog(page),
+    ]);
+
+    const initialBaselineLine = initialSnapshot.lines.find((line) => BASELINE_LINE_PREFIX.test(line)) ?? "";
+    const initialWinnerLine = initialSnapshot.lines.find((line) => ACTIVE_WINNER_LINE_PREFIX.test(line)) ?? "";
+
+    const initialDefaultOk =
+      initialInputValue === String(grading.baselineHighCostC) &&
+      baselineLineMatches(
+        initialBaselineLine,
+        grading.baselineHighCostC,
+        grading.gradingKey.truth.recommended,
+        grading.baselineWinnerWorstRegret,
+      ) &&
+      winnerLineMatches(
+        initialWinnerLine,
+        defaultStep.highCostC,
+        optionLabels,
+        defaultStep.expectedWinners,
+        defaultStep.expectedWinnerWorstRegret,
+      ) &&
+      verifyCapacityPlanTable(initialSnapshot.tableRows, defaultStep.expectedRows) &&
+      initialSnapshot.markedRows.readable &&
+      sameStringSet(initialSnapshot.markedRows.labels, defaultStep.expectedWinners);
+    if (!initialDefaultOk) reasons.push("first-activation:not-fresh-default");
+
+    const effect = await checkFirstActivationVisibleEffect({
+      control: presetBtn,
+      expectedConsequence: options.expectedConsequence,
+      useTouch,
+    });
+
+    const isTie = step.expectedWinners.length > 1;
+    const checkDistinct = isTie && step.expectedWinners.length < step.expectedRows.length;
+
+    const [scrollAfter, inputValueAfter, snapshotAfter, afterLog, trustedPointerTypes] = await Promise.all([
+      page.evaluate(() => ({ x: window.scrollX, y: window.scrollY })),
+      highCostInput.inputValue(),
+      readRegionSnapshot(region, checkDistinct),
+      readEventLog(page),
+      page.evaluate(() => {
+        const sym = Symbol.for("cc.ui.capacityPlan.firstPresetPointer");
+        const doc = document as unknown as Record<symbol, { types: string[] } | undefined>;
+        return [...(doc[sym]?.types ?? [])];
+      }),
+    ]);
+
+    const baselineLineAfter = snapshotAfter.lines.find((line) => BASELINE_LINE_PREFIX.test(line)) ?? "";
+    const winnerLineAfter = snapshotAfter.lines.find((line) => ACTIVE_WINNER_LINE_PREFIX.test(line)) ?? "";
+    const activeWinnersAfter = extractWinnerLineOptions(winnerLineAfter, optionLabels);
+    const markedWinnerLabelsAfter = [...snapshotAfter.markedRows.labels];
+    const [baselineEl, activeEl] = await Promise.all([
+      locateRegionLineElement(region, baselineLineAfter),
+      locateRegionLineElement(region, winnerLineAfter),
+    ]);
+
+    const noScrollOk =
+      initialScroll.x === 0 && initialScroll.y === 0 && scrollAfter.x === 0 && scrollAfter.y === 0;
+    if (!noScrollOk) reasons.push("first-activation:scrolled");
+
+    const inputSyncedOk = inputValueAfter === String(step.highCostC);
+    if (!inputSyncedOk) reasons.push(`first-activation:input-mismatch:${step.key}`);
+
+    const baselineOk = baselineLineMatches(
+      baselineLineAfter,
+      grading.baselineHighCostC,
+      grading.gradingKey.truth.recommended,
+      grading.baselineWinnerWorstRegret,
+    );
+    if (!baselineOk) reasons.push(`first-activation:baseline-missing:${step.key}`);
+
+    const displayedRegretsOk = verifyCapacityDisplayedRegrets(snapshotAfter.tableRows, step.expectedRows);
+    const tableRegretsOk = verifyCapacityPlanTable(snapshotAfter.tableRows, step.expectedRows);
+    if (!tableRegretsOk) reasons.push(`first-activation:table-regret-mismatch:${step.key}`);
+
+    const matchedWinnerIdentityLine = winnerLineIdentityMatches(winnerLineAfter, optionLabels, step.expectedWinners);
+    const matchedWinnerLine = winnerLineMatches(
+      winnerLineAfter,
+      step.highCostC,
+      optionLabels,
+      step.expectedWinners,
+      step.expectedWinnerWorstRegret,
+    );
+    const markedRowsOk =
+      step.expectedWinners.length > 0 &&
+      snapshotAfter.markedRows.readable &&
+      sameStringSet(snapshotAfter.markedRows.labels, step.expectedWinners);
+    const markedRowsDistinctOk =
+      markedRowsOk && checkDistinct ? snapshotAfter.markedRows.distinctFromOrdinary : markedRowsOk;
+    const markedWinnerOk = isTie ? markedRowsDistinctOk : markedRowsOk;
+    const winnerIdentityOk = matchedWinnerIdentityLine && markedRowsOk;
+
+    let winnerOk = false;
+    let tieOk = true;
+    if (isTie) {
+      tieOk = matchedWinnerLine && markedRowsOk && markedRowsDistinctOk;
+      winnerOk = tieOk;
+      if (!tieOk) {
+        if (!matchedWinnerLine || !markedRowsOk) reasons.push(`first-activation:tie-mismatch:${step.key}`);
+        if (markedRowsOk && !markedRowsDistinctOk) reasons.push(`first-activation:tie-row-not-distinct:${step.key}`);
+      }
+    } else {
+      winnerOk = matchedWinnerLine && markedRowsOk;
+      if (!winnerOk) reasons.push(`first-activation:winner-mismatch:${step.key}`);
+    }
+
+    const baselineActiveDistinctOk =
+      baselineEl !== null && activeEl !== null ? await areElementsDistinct(baselineEl, activeEl) : false;
+    if (!baselineActiveDistinctOk) reasons.push("first-activation:baseline-active-not-distinct");
+
+    const activeReadoutText = activeEl ? normalizeSpace(await activeEl.innerText()) : "";
+    const activeReadoutHasConsequence =
+      activeEl !== null && activeReadoutText.includes(normalizeSpace(options.expectedConsequence));
+    const activeReadoutInView = activeEl !== null ? await isLocatorInView(activeEl) : false;
+
+    if (!effect.passed && effect.reason) {
+      reasons.push(effect.reason);
+    } else if (!activeReadoutHasConsequence) {
+      reasons.push(`first-activation:active-readout-mismatch:${step.key}`);
+    } else if (!activeReadoutInView) {
+      reasons.push("consequence-out-of-view");
+    }
+
+    const noRecordOk =
+      afterLog.picks.length === beforeLog.picks.length && !(await hasAnswerConfirmation(page));
+    if (!noRecordOk) reasons.push("first-activation:recorded-during-explore");
+
+    const passed =
+      reasons.length === 0 &&
+      effect.passed &&
+      activeReadoutInView &&
+      activeReadoutHasConsequence &&
+      baselineActiveDistinctOk &&
+      initialDefaultOk &&
+      noScrollOk &&
+      inputSyncedOk &&
+      baselineOk &&
+      tableRegretsOk &&
+      displayedRegretsOk &&
+      winnerIdentityOk &&
+      winnerOk &&
+      markedWinnerOk &&
+      tieOk &&
+      noRecordOk;
+
+    return {
+      highCostC: options.highCostC,
+      initialScrollX: initialScroll.x,
+      initialScrollY: initialScroll.y,
+      scrollXAfter: scrollAfter.x,
+      scrollYAfter: scrollAfter.y,
+      initialInputValue,
+      inputValueAfter,
+      initialBaselineLine,
+      initialWinnerLine,
+      baselineLineAfter,
+      winnerLineAfter,
+      activeWinnersAfter,
+      markedWinnerLabelsAfter,
+      effect,
+      activeReadoutInView,
+      activeReadoutHasConsequence,
+      baselineActiveDistinctOk,
+      initialDefaultOk,
+      inputSyncedOk,
+      baselineOk,
+      tableRegretsOk,
+      displayedRegretsOk,
+      winnerIdentityOk,
+      winnerOk,
+      markedWinnerOk,
+      tieOk,
+      noRecordOk,
+      noScrollOk,
+      trustedPointerTypes,
+      reasons,
+      passed,
+    };
+  } finally {
+    await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.capacityPlan.firstPresetPointer");
+      const doc = document as unknown as Record<
+        symbol,
+        { onPointerDown: (ev: PointerEvent) => void } | undefined
+      >;
+      const entry = doc[sym];
+      if (!entry) return;
+      document.removeEventListener("pointerdown", entry.onPointerDown, true);
+      delete doc[sym];
+    });
     await removeEventListeners(page);
   }
 }

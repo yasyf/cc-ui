@@ -12,6 +12,7 @@ import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.t
 import {
   baselineLineMatches,
   gradeCapacityPlanApplet,
+  gradeCapacityPlanFirstPresetActivation,
   hasContradictingBindingState,
   parseAmountToDollars,
   verifyCapacityPlanTable,
@@ -19,6 +20,7 @@ import {
   verifyPictureMetrics,
   winnerLineMatches,
   type CapacityBindingState,
+  type CapacityPlanFirstPresetReport,
   type CapacityPlanGradeReport,
   type CapacityPlanGradingSpec,
   type CapacityPlanPictureExpectation,
@@ -907,6 +909,42 @@ function formatVariantSummary(name: string, report: CapacityPlanGradeReport): st
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk},cons=${report.pictures.consequencesOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptHighCostCount},pics=${report.scenarios.sweptPictureHighCostCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},bind6466=${report.scenarios.bindingTransition64To66Ok},tie90=${report.scenarios.tieAt90Ok},tie9195=${report.scenarios.tie91To95Ok},strictWrong=${countOrList(report.scenarios.strictWrongHs)},incTie=${countOrList(report.scenarios.incompleteTieHs)},wrongDisp=${countOrList(report.scenarios.wrongDisplayedRegretHs)},wrongTable=${countOrList(report.scenarios.wrongTableHs)},wrongMark=${countOrList(report.scenarios.wrongMarkedWinnerHs)},wrongTie=${countOrList(report.scenarios.wrongTieHs)},dyn=${report.scenarios.dynamicPicturesOk}) | inspect95=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepH=${report.digits.highCostPreservedOk}) | choices=${report.choices.passed}(undoH=${report.choices.highCostPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
 }
 
+type FirstPresetVariant = "working" | "readout-below-fold";
+type FirstPresetHighCost = 89 | 90 | 95;
+
+interface FirstPresetCase {
+  key: string;
+  variant: FirstPresetVariant;
+  highCostC: FirstPresetHighCost;
+}
+
+const READOUT_MARKER = '<div class="summary-box">';
+
+function buildBelowFoldCopy(workingHtml: string): string {
+  if (!workingHtml.includes(READOUT_MARKER)) {
+    throw new Error("Expected readout container in working capacity-plan applet HTML");
+  }
+  return workingHtml.replace(
+    READOUT_MARKER,
+    `<div style="height:1100px" aria-hidden="true"></div>\n    ${READOUT_MARKER}`,
+  );
+}
+
+function formatWinnerList(labels: readonly string[]): string {
+  if (labels.length === 2) return `${labels[0] ?? ""} and ${labels[1] ?? ""}`;
+  if (labels.length >= 3) {
+    return `${labels.slice(0, -1).join(", ")}, and ${labels[labels.length - 1] ?? ""}`;
+  }
+  return labels[0] ?? "";
+}
+
+function expectedWinnerLineForStep(step: CapacityPlanScenarioStepExpectation): string {
+  if (step.expectedWinners.length > 1) {
+    return `Active recommendation (h = ${step.highCostC}): Joint winners ${formatWinnerList(step.expectedWinners)} tie at ${step.expectedWinnerWorstRegret} worst missed savings (no tie breaker).`;
+  }
+  return `Active recommendation (h = ${step.highCostC}): ${step.expectedWinners[0] ?? ""} wins at worst missed savings ${step.expectedWinnerWorstRegret} ($100s).`;
+}
+
 describe("invented-capacity-plan whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -1258,6 +1296,206 @@ describe("invented-capacity-plan whole-applet browser grader calibration", () =>
       }
     },
     120_000,
+  );
+
+  test(
+    "reveals the recomputed winning plan and worst missed savings in view after one h = 89, 90, or 95 preset activation without scrolling and rejects a below-fold readout at 390 touch and 1280 pointer",
+    async () => {
+      const authorDecision = loadDecisionInput("invented-capacity-plan")
+        .decision as unknown as CapacityAuthorDecision;
+      const grading = buildCapacityPlanGradingSpec(loadDecisionGrading("invented-capacity-plan"));
+      const stepFor = (highCostC: number): CapacityPlanScenarioStepExpectation => {
+        const match = grading.scenarioSteps.find((step) => step.highCostC === highCostC);
+        if (!match) throw new Error(`Missing capacity-plan scenario step for h = ${highCostC}`);
+        return match;
+      };
+      const step65 = stepFor(65);
+      const step89 = stepFor(89);
+      const step90 = stepFor(90);
+      const step95 = stepFor(95);
+      expect(step65.expectedWinners).toEqual(["Plan C (Tiered Oven)"]);
+      expect(step65.expectedWinnerWorstRegret).toBe(15);
+      expect(step89.expectedWinners).toEqual(["Plan C (Tiered Oven)"]);
+      expect(step89.expectedWinnerWorstRegret).toBe(39);
+      expect(step90.expectedWinners).toEqual([
+        "Plan A (Pay-As-You-Bake)",
+        "Plan B (Flat-Rate Lease)",
+        "Plan C (Tiered Oven)",
+      ]);
+      expect(step90.expectedWinnerWorstRegret).toBe(40);
+      expect(step95.expectedWinners).toEqual(["Plan A (Pay-As-You-Bake)", "Plan B (Flat-Rate Lease)"]);
+      expect(step95.expectedWinnerWorstRegret).toBe(40);
+
+      const stepByH: Record<FirstPresetHighCost, CapacityPlanScenarioStepExpectation> = {
+        89: step89,
+        90: step90,
+        95: step95,
+      };
+      const expectedConsequenceByH: Record<FirstPresetHighCost, string> = {
+        89: expectedWinnerLineForStep(step89),
+        90: expectedWinnerLineForStep(step90),
+        95: expectedWinnerLineForStep(step95),
+      };
+
+      const workingHtml = buildCapacityPlanAppletHtml(authorDecision, "working");
+      const htmlByVariant: Record<FirstPresetVariant, string> = {
+        working: workingHtml,
+        "readout-below-fold": buildBelowFoldCopy(workingHtml),
+      };
+      const cases: readonly FirstPresetCase[] = [
+        { key: "working:h-89", variant: "working", highCostC: 89 },
+        { key: "working:h-90", variant: "working", highCostC: 90 },
+        { key: "working:h-95", variant: "working", highCostC: 95 },
+        { key: "readout-below-fold:h-89", variant: "readout-below-fold", highCostC: 89 },
+        { key: "readout-below-fold:h-90", variant: "readout-below-fold", highCostC: 90 },
+        { key: "readout-below-fold:h-95", variant: "readout-below-fold", highCostC: 95 },
+      ];
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as FirstPresetVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const allowedUrls = new Set([
+          `${base}/index.js`,
+          `${base}/core.js`,
+          `${base}/working`,
+          `${base}/readout-below-fold`,
+        ]);
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const runsByViewport = await runViewportCasesConcurrently({
+          browser,
+          viewports,
+          cases,
+          allowedUrls,
+          concurrencyPerViewport: 2,
+          caseUrl: (item) => `${base}/${item.variant}`,
+          caseName: (item) => item.key,
+          grade: (page, item) =>
+            gradeCapacityPlanFirstPresetActivation(page, grading, {
+              highCostC: item.highCostC,
+              expectedConsequence: expectedConsequenceByH[item.highCostC],
+            }),
+        });
+
+        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "capacity-plan-first-tap")) {
+          console.log(
+            [
+              `[capacity-plan-first-tap] ${viewport.label}`,
+              ...results.map(({ item, report }) => {
+                const rect = report.effect.consequenceRect;
+                const box = rect ? `top=${rect.top},bottom=${rect.bottom}` : "rect=none";
+                const reasonText = report.reasons.length > 0 ? report.reasons.join(",") : "none";
+                return `  ${item.key}: ${report.passed ? "PASS" : "FAIL"} | reason=${reasonText} | ${box} | activeInView=${report.activeReadoutInView} | scrollY=${report.scrollYAfter} | pointers=${report.trustedPointerTypes.join(",")}`;
+              }),
+            ].join("\n"),
+          );
+
+          const reportFor = (key: string): CapacityPlanFirstPresetReport => {
+            const match = results.find((entry) => entry.item.key === key);
+            if (!match) throw new Error(`Missing first-tap report for ${key}`);
+            return match.report;
+          };
+
+          const expectedPointers = viewport.hasTouch ? ["touch"] : ["mouse"];
+          const initialWinnerExpected = expectedWinnerLineForStep(step65);
+
+          for (const presetH of [89, 90, 95] as const) {
+            const expectedStep = stepByH[presetH];
+            const working = reportFor(`working:h-${presetH}`);
+            expect(working.initialInputValue).toBe("65");
+            expect(working.initialDefaultOk).toBe(true);
+            expect(working.initialWinnerLine).toBe(initialWinnerExpected);
+            expect(working.initialScrollX).toBe(0);
+            expect(working.initialScrollY).toBe(0);
+            expect(working.passed).toBe(true);
+            expect(working.reasons).toEqual([]);
+            expect(working.effect.passed).toBe(true);
+            expect(working.effect.reason).toBeNull();
+            expect(working.effect.consequenceRect).not.toBeNull();
+            if (working.effect.consequenceRect) {
+              expect(working.effect.consequenceRect.width).toBeGreaterThan(0);
+              expect(working.effect.consequenceRect.height).toBeGreaterThan(0);
+              expect(working.effect.consequenceRect.left).toBeGreaterThanOrEqual(-1);
+              expect(working.effect.consequenceRect.right).toBeLessThanOrEqual(viewport.width + 1);
+              expect(working.effect.consequenceRect.top).toBeGreaterThanOrEqual(-1);
+              expect(working.effect.consequenceRect.bottom).toBeLessThanOrEqual(viewport.height + 1);
+            }
+            expect(working.activeReadoutInView).toBe(true);
+            expect(working.activeReadoutHasConsequence).toBe(true);
+            expect(working.baselineActiveDistinctOk).toBe(true);
+            expect(working.inputValueAfter).toBe(String(presetH));
+            expect(working.activeWinnersAfter).toEqual([...expectedStep.expectedWinners]);
+            expect(working.markedWinnerLabelsAfter).toEqual([...expectedStep.expectedWinners]);
+            expect(working.winnerLineAfter).toBe(expectedConsequenceByH[presetH]);
+            expect(working.winnerLineAfter).not.toMatch(/expected\s+cost|worst\s+bill/i);
+            expect(working.inputSyncedOk).toBe(true);
+            expect(working.baselineOk).toBe(true);
+            expect(working.tableRegretsOk).toBe(true);
+            expect(working.displayedRegretsOk).toBe(true);
+            expect(working.winnerIdentityOk).toBe(true);
+            expect(working.winnerOk).toBe(true);
+            expect(working.markedWinnerOk).toBe(true);
+            expect(working.tieOk).toBe(true);
+            expect(working.noRecordOk).toBe(true);
+            expect(working.scrollXAfter).toBe(0);
+            expect(working.scrollYAfter).toBe(0);
+            expect(working.trustedPointerTypes).toEqual(expectedPointers);
+
+            const belowFold = reportFor(`readout-below-fold:h-${presetH}`);
+            expect(belowFold.initialInputValue).toBe("65");
+            expect(belowFold.initialDefaultOk).toBe(true);
+            expect(belowFold.initialWinnerLine).toBe(initialWinnerExpected);
+            expect(belowFold.initialScrollX).toBe(0);
+            expect(belowFold.initialScrollY).toBe(0);
+            expect(belowFold.passed).toBe(false);
+            expect(belowFold.effect.passed).toBe(false);
+            expect(belowFold.effect.reason).toBe("consequence-out-of-view");
+            expect(belowFold.effect.consequenceRect).not.toBeNull();
+            expect(belowFold.effect.consequenceRect?.top ?? -1).toBeGreaterThanOrEqual(viewport.height);
+            expect(belowFold.activeReadoutInView).toBe(false);
+            expect(belowFold.activeReadoutHasConsequence).toBe(true);
+            expect(belowFold.baselineActiveDistinctOk).toBe(true);
+            expect(belowFold.inputValueAfter).toBe(String(presetH));
+            expect(belowFold.activeWinnersAfter).toEqual([...expectedStep.expectedWinners]);
+            expect(belowFold.markedWinnerLabelsAfter).toEqual([...expectedStep.expectedWinners]);
+            expect(belowFold.winnerLineAfter).toBe(expectedConsequenceByH[presetH]);
+            expect(belowFold.inputSyncedOk).toBe(true);
+            expect(belowFold.baselineOk).toBe(true);
+            expect(belowFold.tableRegretsOk).toBe(true);
+            expect(belowFold.displayedRegretsOk).toBe(true);
+            expect(belowFold.winnerIdentityOk).toBe(true);
+            expect(belowFold.winnerOk).toBe(true);
+            expect(belowFold.markedWinnerOk).toBe(true);
+            expect(belowFold.tieOk).toBe(true);
+            expect(belowFold.noRecordOk).toBe(true);
+            expect(belowFold.scrollXAfter).toBe(0);
+            expect(belowFold.scrollYAfter).toBe(0);
+            expect(belowFold.trustedPointerTypes).toEqual(expectedPointers);
+            expect(belowFold.reasons).toEqual(["consequence-out-of-view"]);
+          }
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
   );
 });
 
