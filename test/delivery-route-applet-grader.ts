@@ -453,21 +453,6 @@ async function hasAnswerConfirmation(page: Page): Promise<boolean> {
   return false;
 }
 
-function pageWithConfirmationStatus(page: Page): Page {
-  const confirmationStatus = answerConfirmationLocator(page);
-  return new Proxy(page, {
-    get(target, prop) {
-      if (prop === "getByRole") {
-        const getByRole: Page["getByRole"] = (role, options) =>
-          role === "status" && options === undefined ? confirmationStatus : target.getByRole(role, options);
-        return getByRole;
-      }
-      const value = Reflect.get(target, prop, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-}
-
 async function allChoicesVisible(page: Page, labels: readonly string[]): Promise<boolean> {
   const locators = await Promise.all(labels.map((label) => locateDecoratedChoice(page, label)));
   return locators.length === labels.length && locators.every((el) => el !== null);
@@ -771,7 +756,7 @@ export async function gradeDeliveryRouteApplet(
     let restoredChooserOk = true;
     let statePreservedOk = stateBeforePickOk;
     const choiceSteps = await gradePickUndoChoices(
-      pageWithConfirmationStatus(page),
+      page,
       routeLabels,
       useTouch,
       reasons,
@@ -805,6 +790,7 @@ export async function gradeDeliveryRouteApplet(
 
         return chooserOk && stateBeforePickOk && stateAfterOk;
       },
+      answerConfirmationLocator(page),
     );
     const choicesPassed =
       choiceSteps.length === routeLabels.length &&
