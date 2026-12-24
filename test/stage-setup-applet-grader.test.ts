@@ -7,11 +7,13 @@ import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.t
 import {
   buildBaselineLinePattern,
   gradeStageSetupApplet,
+  gradeStageSetupFirstPresetActivation,
   type StageBottleneck,
   type StageOptionTimelineExpectation,
   type StagePlanStatus,
   type StageScenarioStepExpectation,
   type StageScheduleRowExpectation,
+  type StageSetupFirstPresetReport,
   type StageSetupGradeReport,
   type StageSetupGradingSpec,
   type StageWaitingTrack,
@@ -781,6 +783,43 @@ function formatVariantSummary(name: string, report: StageSetupGradeReport): stri
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | timelines=${report.timelines.distinctTimelineCount}/${report.timelines.optionCount}(min=${report.timelines.minLabelPx ?? 0}px,geom=${report.timelines.geometryOk},sched=${report.timelines.scheduleOk}) | scenarios=${report.scenarios.passed}(tie17=${report.scenarios.tieAt17Ok},noWait20=${report.scenarios.noWaitSplitAt20Ok},tie23=${report.scenarios.tieAt23Ok},flip=${report.scenarios.flipOk},dyn=${report.scenarios.dynamicTimelinesOk}) | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},L=${report.digits.lightsPreservedOk}) | choices=${report.choices.passed}(undoL=${report.choices.lightsPreservedAfterUndoOk}) | reasons=${reasons}`;
 }
 
+const READOUT_MARKER = '<div class="summary-box">';
+
+function buildBelowFoldCopy(workingHtml: string): string {
+  if (!workingHtml.includes(READOUT_MARKER)) {
+    throw new Error("Expected readout container in working stage-setup applet HTML");
+  }
+  return workingHtml.replace(
+    READOUT_MARKER,
+    `<div style="height:1100px" aria-hidden="true"></div>\n    ${READOUT_MARKER}`,
+  );
+}
+
+function serveStageSetupHtml(htmlByVariant: Record<string, string>) {
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+      if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+      const variant = path.slice(1);
+      const html = Object.hasOwn(htmlByVariant, variant) ? htmlByVariant[variant] : undefined;
+      if (html !== undefined) {
+        return new Response(html, { headers: HTML_HEADERS });
+      }
+      return new Response("Not Found", { status: 404 });
+    },
+  });
+}
+
+function formatFirstTapSummary(name: string, report: StageSetupFirstPresetReport): string {
+  const rect = report.effect.consequenceRect;
+  const box = rect ? `top=${rect.top},bottom=${rect.bottom}` : "rect=none";
+  const reasons = report.reasons.length > 0 ? report.reasons.join(",") : "none";
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | touch=${report.useTouch} | ${box} | scrollY=${report.scrollYAfter} | reasons=${reasons}`;
+}
+
 describe("invented-stage-setup whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -799,20 +838,7 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
         "tie-decoy": buildStageSetupAppletHtml(authorDecision, "tie-decoy"),
       };
 
-      const server = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        fetch(req) {
-          const path = new URL(req.url).pathname;
-          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
-          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
-          const variant = path.slice(1);
-          if (Object.hasOwn(htmlByVariant, variant)) {
-            return new Response(htmlByVariant[variant as AppletVariant], { headers: HTML_HEADERS });
-          }
-          return new Response("Not Found", { status: 404 });
-        },
-      });
+      const server = serveStageSetupHtml(htmlByVariant);
 
       const expectedDecoyReasons = [
         "timeline:schedule-mismatch:Accelerate scenery (-8 min)",
@@ -935,6 +961,98 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
       }
     },
     120_000,
+  );
+
+  test(
+    "shows the changed winner and finish time in view after one L = 20 preset activation without scrolling and rejects an offscreen result at 390 touch and 1280 desktop",
+    async () => {
+      const authorDecision = loadDecisionInput("invented-stage-setup").decision as unknown as StageAuthorDecision;
+      const grading = buildStageSetupGradingSpec(loadDecisionGrading("invented-stage-setup"));
+      const workingHtml = buildStageSetupAppletHtml(authorDecision, "working");
+      const server = serveStageSetupHtml({
+        working: workingHtml,
+        "readout-below-fold": buildBelowFoldCopy(workingHtml),
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        for (const vp of viewports) {
+          const working = await withReadyPage(browser, `${base}/working`, vp, (page) =>
+            gradeStageSetupFirstPresetActivation(page, grading, { lightsMin: 20 }),
+          );
+          const belowFold = await withReadyPage(browser, `${base}/readout-below-fold`, vp, (page) =>
+            gradeStageSetupFirstPresetActivation(page, grading, { lightsMin: 20 }),
+          );
+
+          console.log(
+            [
+              `[stage-setup-first-tap] ${vp.label}`,
+              formatFirstTapSummary("working", working),
+              formatFirstTapSummary("readout-below-fold", belowFold),
+            ].join("\n"),
+          );
+
+          expect(working.useTouch).toBe(vp.hasTouch);
+          expect(working.initialDefaultOk).toBe(true);
+          expect(working.initialInputValue).toBe("16");
+          expect(working.initialScrollX).toBe(0);
+          expect(working.initialScrollY).toBe(0);
+          expect(working.passed).toBe(true);
+          expect(working.reasons).toEqual([]);
+          expect(working.effect.passed).toBe(true);
+          expect(working.effect.reason).toBeNull();
+          expect(working.effect.consequenceRect).not.toBeNull();
+          if (working.effect.consequenceRect) {
+            expect(working.effect.consequenceRect.width).toBeGreaterThan(0);
+            expect(working.effect.consequenceRect.height).toBeGreaterThan(0);
+            expect(working.effect.consequenceRect.left).toBeGreaterThanOrEqual(-1);
+            expect(working.effect.consequenceRect.right).toBeLessThanOrEqual(vp.width + 1);
+            expect(working.effect.consequenceRect.top).toBeGreaterThanOrEqual(-1);
+            expect(working.effect.consequenceRect.bottom).toBeLessThanOrEqual(vp.height + 1);
+          }
+          expect(working.inputValueAfter).toBe("20");
+          expect(working.winnerLineAfter).toContain("Split help (-3 min each)");
+          expect(working.winnerLineAfter).toContain("22 min");
+          expect(working.baselineOk).toBe(true);
+          expect(working.setupLineOk).toBe(true);
+          expect(working.winnerOk).toBe(true);
+          expect(working.tableOk).toBe(true);
+          expect(working.noRecordOk).toBe(true);
+          expect(working.noScrollOk).toBe(true);
+          expect(working.scrollXAfter).toBe(0);
+          expect(working.scrollYAfter).toBe(0);
+
+          expect(belowFold.useTouch).toBe(vp.hasTouch);
+          expect(belowFold.initialDefaultOk).toBe(true);
+          expect(belowFold.initialInputValue).toBe("16");
+          expect(belowFold.initialScrollX).toBe(0);
+          expect(belowFold.initialScrollY).toBe(0);
+          expect(belowFold.passed).toBe(false);
+          expect(belowFold.effect.passed).toBe(false);
+          expect(belowFold.effect.reason).toBe("consequence-out-of-view");
+          expect(belowFold.effect.consequenceRect).not.toBeNull();
+          expect(belowFold.effect.consequenceRect?.top ?? -1).toBeGreaterThanOrEqual(vp.height);
+          expect(belowFold.inputSyncedOk).toBe(true);
+          expect(belowFold.baselineOk).toBe(true);
+          expect(belowFold.setupLineOk).toBe(true);
+          expect(belowFold.winnerOk).toBe(true);
+          expect(belowFold.tableOk).toBe(true);
+          expect(belowFold.noRecordOk).toBe(true);
+          expect(belowFold.noScrollOk).toBe(true);
+          expect(belowFold.scrollXAfter).toBe(0);
+          expect(belowFold.scrollYAfter).toBe(0);
+          expect(belowFold.reasons).toEqual(["consequence-out-of-view"]);
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
   );
 });
 
