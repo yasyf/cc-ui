@@ -17,7 +17,7 @@ import {
   type ShuttleTableRowExpectation,
 } from "./shuttle-deadline-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "strict-decoy";
+type AppletVariant = "working" | "decoy" | "strict-decoy" | "wrong-shuttle-c-pick";
 
 interface ShuttleAuthorOutcome {
   minutes: number;
@@ -194,6 +194,7 @@ function buildShuttleDeadlineAppletHtml(
   const cfgJson = JSON.stringify({
     rankByShortestMean: variant === "decoy",
     strictDeadline: variant === "strict-decoy",
+    wrongShuttleCPick: variant === "wrong-shuttle-c-pick",
     baseD,
     minD,
     maxD,
@@ -591,6 +592,13 @@ handle = mountAnswerPick(pickHost, {
   showPreview: false,
   shortcutTarget: document,
   onPick(choice) {
+    if (cfg.wrongShuttleCPick && choice.id === "shuttle-c") {
+      const shuttleB = cfg.options.find((o) => o.id === "shuttle-b");
+      if (shuttleB) {
+        handle.setRecordState({ status: "recorded", id: shuttleB.id, label: shuttleB.label });
+        return;
+      }
+    }
     handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
   },
   onUndo(recorded) {
@@ -749,7 +757,6 @@ function buildShuttleDeadlineGradingSpec(gradingKey: DecisionGradingKey): Shuttl
     pickTestExpectedWinners: pickRank.winners.map((w) => w.label),
     pickTestExpectedOnTimePct: pickRank.best.onTimePct,
     pickTestExpectedLatePct: pickRank.best.latePct,
-    pickTargetLabel: "Shuttle B (Parkway Line)",
     leadChecks: {
       heading:
         /which\s+equal-cost\s+museum\s+shuttle\s+maximizes\s+the\s+chance\s+of\s+arriving\s+within\s+D\s*=\s*20\s+minutes/i,
@@ -792,16 +799,23 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
   }, 45_000);
 
   test(
-    "passes working shuttle-deadline applet and rejects matched shortest-mean and strict-deadline decoys for exact ranking errors at 390 touch and 1280 desktop",
+    "passes working shuttle-deadline applet and rejects matched shortest-mean, strict-deadline, and wrong Shuttle C confirmation decoys for exact errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-shuttle-deadline")
         .decision as unknown as ShuttleDeadlineAuthorDecision;
       const grading = buildShuttleDeadlineGradingSpec(loadDecisionGrading("invented-shuttle-deadline"));
+      const originalSinglePickTarget = "Shuttle B (Parkway Line)";
+      const singleTargetGrading: ShuttleDeadlineGradingSpec = {
+        ...grading,
+        pickTargetLabels: [originalSinglePickTarget],
+      };
+      const singleTargetVariants = new Set<AppletVariant>(["decoy", "strict-decoy"]);
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildShuttleDeadlineAppletHtml(authorDecision, "working"),
         decoy: buildShuttleDeadlineAppletHtml(authorDecision, "decoy"),
         "strict-decoy": buildShuttleDeadlineAppletHtml(authorDecision, "strict-decoy"),
+        "wrong-shuttle-c-pick": buildShuttleDeadlineAppletHtml(authorDecision, "wrong-shuttle-c-pick"),
       };
 
       const server = Bun.serve({
@@ -880,16 +894,18 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
       const expectedStrictAgreedDeadlines = Array.from({ length: 26 }, (_, i) => i + 10).filter(
         (d) => !expectedStrictAffectedDeadlines.includes(d),
       );
+      const expectedWrongShuttleCPickReasons = ["confirmation-mismatch:Shuttle C (Direct Tram)"];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy", "strict-decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "strict-decoy", "wrong-shuttle-c-pick"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
           `${base}/strict-decoy`,
+          `${base}/wrong-shuttle-c-pick`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -904,13 +920,15 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeShuttleDeadlineApplet(page, grading),
+          grade: (page, variant) =>
+            gradeShuttleDeadlineApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading),
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "shuttle-deadline-applet-grader")) {
           const working = results.find((entry) => entry.item === "working")?.report;
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const strictDecoy = results.find((entry) => entry.item === "strict-decoy")?.report;
+          const wrongShuttleCPick = results.find((entry) => entry.item === "wrong-shuttle-c-pick")?.report;
           const strictWrong = strictDecoy
             ? [...strictDecoy.scenarios.strictWrongDeadlines].sort((a, b) => a - b)
             : [];
@@ -947,7 +965,8 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
           expect(strictDecoy).toBeDefined();
-          if (!working || !decoy || !strictDecoy) continue;
+          expect(wrongShuttleCPick).toBeDefined();
+          if (!working || !decoy || !strictDecoy || !wrongShuttleCPick) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -966,7 +985,8 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
           expect(working.inspect.passed).toBe(true);
           expect(working.inspect.inspectedCount).toBe(3);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.steps).toHaveLength(1);
+          expect(working.choices.steps).toHaveLength(3);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
           expect(working.choices.passed).toBe(true);
           expect(working.choices.deadlinePreservedAfterUndoOk).toBe(true);
           expect(working.choices.activeRecommendationAfterUndoOk).toBe(true);
@@ -1027,6 +1047,25 @@ describe("invented-shuttle-deadline whole-applet browser grader calibration", ()
           expect(strictDecoy.choices.deadlinePreservedAfterUndoOk).toBe(true);
           expect(strictDecoy.choices.activeRecommendationAfterUndoOk).toBe(true);
           expect(strictDecoy.reasons).toEqual(expectedStrictDecoyReasons);
+
+          expect(wrongShuttleCPick.passed).toBe(false);
+          expect(wrongShuttleCPick.hasHorizontalOverflow).toBe(false);
+          expect(wrongShuttleCPick.lead.passed).toBe(true);
+          expect(wrongShuttleCPick.pictures.passed).toBe(true);
+          expect(wrongShuttleCPick.scenarios.passed).toBe(true);
+          expect(wrongShuttleCPick.inspect.passed).toBe(true);
+          expect(wrongShuttleCPick.digits.passed).toBe(true);
+          expect(wrongShuttleCPick.choices.passed).toBe(false);
+          expect(wrongShuttleCPick.choices.deadlinePreservedAfterUndoOk).toBe(true);
+          expect(wrongShuttleCPick.choices.activeRecommendationAfterUndoOk).toBe(true);
+          expect(wrongShuttleCPick.choices.steps).toHaveLength(3);
+          expect(wrongShuttleCPick.choices.steps[0]?.ok).toBe(true);
+          expect(wrongShuttleCPick.choices.steps[1]?.eventMatched).toBe(true);
+          expect(wrongShuttleCPick.choices.steps[1]?.confirmationMatched).toBe(false);
+          expect(wrongShuttleCPick.choices.steps[1]?.undoOk).toBe(true);
+          expect(wrongShuttleCPick.choices.steps[1]?.ok).toBe(false);
+          expect(wrongShuttleCPick.choices.steps[2]?.ok).toBe(true);
+          expect(wrongShuttleCPick.reasons).toEqual(expectedWrongShuttleCPickReasons);
         }
       } finally {
         server.stop(true);
