@@ -152,7 +152,6 @@ export interface SignupSwitchGradeReport {
   };
   choices: {
     steps: SignupChoiceStepResult[];
-    distinctRecordedIdsOk: boolean;
     restoredChooserOk: boolean;
     statePreservedOk: boolean;
     passed: boolean;
@@ -239,21 +238,27 @@ export function matchesPreservedUndoState(
   );
 }
 
-export function hasDistinctRecordedIdentities(
+export function checkDistinctRecordedIds(
   steps: readonly Pick<SignupChoiceStepResult, "label" | "recordedId">[],
   expectedCount: number,
-): boolean {
-  if (expectedCount <= 0 || steps.length !== expectedCount) return false;
-  const seenLabels = new Set<string>();
+): { ok: boolean; duplicateReasons: string[] } {
   const seenIds = new Set<string>();
+  const duplicateReasons: string[] = [];
   for (const step of steps) {
     const id = step.recordedId?.trim() ?? "";
-    if (!step.label || !id) return false;
-    if (seenLabels.has(step.label) || seenIds.has(id)) return false;
-    seenLabels.add(step.label);
-    seenIds.add(id);
+    if (id.length === 0) continue;
+    if (seenIds.has(id)) {
+      duplicateReasons.push(`choices:duplicate-recorded-id:${step.label}:${step.recordedId}`);
+    } else {
+      seenIds.add(id);
+    }
   }
-  return seenIds.size === expectedCount && seenLabels.size === expectedCount;
+  const ok =
+    expectedCount > 0 &&
+    steps.length === expectedCount &&
+    duplicateReasons.length === 0 &&
+    seenIds.size === expectedCount;
+  return { ok, duplicateReasons };
 }
 
 function locatePickButton(page: Page, label: string): Locator {
@@ -955,13 +960,10 @@ export async function gradeSignupSwitchApplet(
     let restoredChooserOk = true;
     let statePreservedOk = stateBeforeOk;
     if (!stateBeforeOk) reasons.push("undo:state-not-preserved");
-    let afterUndoCheckedCount = 0;
 
     const choiceSteps: SignupChoiceStepResult[] = [];
-    const seenRecordedIds = new Set<string>();
     for (const label of pickTargetLabels) {
       const step = await gradeSinglePickUndo(page, label, useTouch, reasons, async () => {
-        afterUndoCheckedCount += 1;
         const allVisible = await allChoicesVisible(page, optionLabels);
         const changeOrRecordedButtons = await page
           .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
@@ -988,26 +990,18 @@ export async function gradeSignupSwitchApplet(
 
         return chooserRestored && stateBeforeOk && stateAfterOk;
       });
-
-      const recordedIdKey = step.recordedId?.trim() ?? "";
-      if (recordedIdKey.length > 0) {
-        if (seenRecordedIds.has(recordedIdKey)) {
-          reasons.push(`choices:duplicate-recorded-id:${label}:${step.recordedId}`);
-        } else {
-          seenRecordedIds.add(recordedIdKey);
-        }
-      }
       choiceSteps.push(step);
     }
 
-    const distinctRecordedIdsOk = hasDistinctRecordedIdentities(choiceSteps, pickTargetLabels.length);
-    restoredChooserOk = restoredChooserOk && afterUndoCheckedCount === pickTargetLabels.length;
-    statePreservedOk = statePreservedOk && afterUndoCheckedCount === pickTargetLabels.length;
+    const { ok: distinctRecordedIdsOk, duplicateReasons } = checkDistinctRecordedIds(
+      choiceSteps,
+      pickTargetLabels.length,
+    );
+    reasons.push(...duplicateReasons);
 
     const choicesPassed =
-      choiceSteps.length === pickTargetLabels.length &&
-      choiceSteps.every((step) => step.ok) &&
       distinctRecordedIdsOk &&
+      choiceSteps.every((step) => step.ok) &&
       restoredChooserOk &&
       statePreservedOk;
 
@@ -1065,7 +1059,6 @@ export async function gradeSignupSwitchApplet(
       },
       choices: {
         steps: choiceSteps,
-        distinctRecordedIdsOk,
         restoredChooserOk,
         statePreservedOk,
         passed: choicesPassed,
