@@ -9,7 +9,7 @@ export interface DisclosureCardSpec {
   meta?: string;
   body?: string;
   details?: readonly DisclosureCardRow[];
-  renderBody?: (container: HTMLElement, open: boolean) => void;
+  renderBody?: (container: HTMLElement, open: boolean) => void | (() => void);
   defaultOpen?: boolean;
   expandLabel?: string;
   collapseLabel?: string;

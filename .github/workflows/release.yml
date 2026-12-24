@@ -50,4 +50,6 @@ jobs:
             dist/page.schema.json \
             dist/arch-map.js \
             dist/system-map.js \
-            dist/arch-map.schema.json
+            dist/arch-map.schema.json \
+            dist/disclosure-card.js \
+            dist/disclosure-card.THIRD-PARTY-NOTICES.txt

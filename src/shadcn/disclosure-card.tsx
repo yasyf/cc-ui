@@ -18,23 +18,8 @@ import {
 } from "./ui/collapsible.tsx";
 
 declare const __CC_UI_DISCLOSURE_SHADOW_CSS__: string | undefined;
-declare const __CC_UI_DISCLOSURE_PROPERTY_CSS__: string | undefined;
 
-const PROPERTY_STYLE_ATTR = "data-cc-ui-shadcn-properties";
 const activeMounts = new WeakMap<HTMLElement, () => void>();
-
-function ensureDocumentProperties(doc: Document | null | undefined): void {
-  const css =
-    typeof __CC_UI_DISCLOSURE_PROPERTY_CSS__ === "string"
-      ? __CC_UI_DISCLOSURE_PROPERTY_CSS__
-      : "";
-  if (!css || !doc?.head) return;
-  if (doc.head.querySelector(`style[${PROPERTY_STYLE_ATTR}]`)) return;
-  const style = doc.createElement("style");
-  style.setAttribute(PROPERTY_STYLE_ATTR, "");
-  style.textContent = css;
-  doc.head.appendChild(style);
-}
 
 function validateSpec(spec: DisclosureCardSpec): void {
   if (!spec || typeof spec !== "object") {
@@ -45,6 +30,42 @@ function validateSpec(spec: DisclosureCardSpec): void {
   }
 }
 
+interface DisclosureCustomBodyProps {
+  renderBody: NonNullable<DisclosureCardSpec["renderBody"]>;
+  open: boolean;
+  className: string;
+}
+
+function DisclosureCustomBody({
+  renderBody,
+  open,
+  className,
+}: DisclosureCustomBodyProps) {
+  const ref = React.useRef<HTMLDivElement | null>(null);
+
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!open || !el) return;
+    el.replaceChildren();
+    const cleanup = renderBody(el, open);
+    return () => {
+      try {
+        if (typeof cleanup === "function") cleanup();
+      } finally {
+        el.replaceChildren();
+      }
+    };
+  }, [open, renderBody]);
+
+  return (
+    <div
+      ref={ref}
+      data-slot="disclosure-custom-body"
+      className={className}
+    />
+  );
+}
+
 interface DisclosureCardViewProps {
   spec: DisclosureCardSpec;
   open: boolean;
@@ -52,19 +73,12 @@ interface DisclosureCardViewProps {
 }
 
 function DisclosureCardView({ spec, open, onOpenChange }: DisclosureCardViewProps) {
-  const customBodyRef = React.useRef<HTMLDivElement | null>(null);
   const expandLabel = spec.expandLabel ?? "Show details";
   const collapseLabel = spec.collapseLabel ?? "Hide details";
   const disabled = Boolean(spec.disabled);
   const hasDetails = Boolean(spec.details && spec.details.length > 0);
-  const hasCustomBody = typeof spec.renderBody === "function";
-
-  React.useEffect(() => {
-    const el = customBodyRef.current;
-    if (!open || !el || !spec.renderBody) return;
-    el.replaceChildren();
-    spec.renderBody(el, open);
-  }, [open, spec]);
+  const renderBody =
+    typeof spec.renderBody === "function" ? spec.renderBody : undefined;
 
   return (
     <Collapsible open={open} onOpenChange={onOpenChange} disabled={disabled}>
@@ -150,10 +164,10 @@ function DisclosureCardView({ spec, open, onOpenChange }: DisclosureCardViewProp
                 ))}
               </dl>
             ) : null}
-            {hasCustomBody ? (
-              <div
-                ref={customBodyRef}
-                data-slot="disclosure-custom-body"
+            {renderBody ? (
+              <DisclosureCustomBody
+                renderBody={renderBody}
+                open={open}
                 className={
                   spec.body || hasDetails ? "mt-3 min-w-0" : "min-w-0"
                 }
@@ -178,7 +192,6 @@ export function mountDisclosureCard(
   activeMounts.get(host)?.();
 
   const doc = host.ownerDocument ?? document;
-  ensureDocumentProperties(doc);
 
   const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   const style = doc.createElement("style");
@@ -234,8 +247,11 @@ export function mountDisclosureCard(
     if (activeMounts.get(host) === unmount) {
       activeMounts.delete(host);
     }
-    root.unmount();
-    shadow.replaceChildren();
+    try {
+      root.unmount();
+    } finally {
+      shadow.replaceChildren();
+    }
   };
 
   activeMounts.set(host, unmount);
