@@ -592,8 +592,11 @@ describe("invented-tool-repair whole-applet browser grader calibration", () => {
           expect(working.states.returnToDefaultOk).toBe(true);
           expect(working.states.noRecordOk).toBe(true);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(OPTION_LABELS.length);
+          expect(working.choices.steps.every((step) => step.ok && step.confirmationMatched)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           for (const [variant, reasons] of Object.entries(expected) as Array<[AppletVariant, string[]]>) {
             const report = reportFor(variant);

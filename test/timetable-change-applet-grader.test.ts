@@ -768,7 +768,10 @@ describe("invented-timetable-change whole-applet browser grader calibration", ()
         `state:svg:${key}`,
       ]);
       const expectedWrongTieWinnerReasons = ["state:winner:published-broken"];
-      const expectedWrongPickReasons = [`confirmation-mismatch:${TIMETABLE_OPT_TUESDAY}`];
+      const expectedWrongPickReasons = [
+        `confirmation-mismatch:${TIMETABLE_OPT_THURSDAY}`,
+        `confirmation-mismatch:${TIMETABLE_OPT_TUESDAY}`,
+      ];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
@@ -853,8 +856,11 @@ describe("invented-timetable-change whole-applet browser grader calibration", ()
           expect(stepByKey.get("published-broken")?.activeChanges).toBe(1);
           expect(stepByKey.get("return-published-tied")?.activeWinner).toBe(TIMETABLE_OPT_THURSDAY);
           expect(working.digits.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(grading.optionLabels.length);
+          expect(working.choices.steps.every((step) => step.ok && step.confirmationMatched)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
+          expect(working.choices.statePreservedOk).toBe(true);
           expect(working.choices.passed).toBe(true);
-          expect(working.choices.step.ok).toBe(true);
 
           // 2. Isolated known-bad: treating proposed move as already published
           expect(proposalAsPublished.passed).toBe(false);
@@ -896,7 +902,7 @@ describe("invented-timetable-change whole-applet browser grader calibration", ()
           expect(wrongTie.choices.passed).toBe(true);
           expect(wrongTie.reasons).toEqual(expectedWrongTieWinnerReasons);
 
-          // 5. Isolated known-bad: recording the wrong option on Pick Tuesday
+          // 5. Isolated known-bad: recording the wrong option on deliberate Pick
           expect(wrongPick.passed).toBe(false);
           expect(wrongPick.hasHorizontalOverflow).toBe(false);
           expect(wrongPick.lead.passed).toBe(true);
@@ -904,8 +910,14 @@ describe("invented-timetable-change whole-applet browser grader calibration", ()
           expect(wrongPick.states.passed).toBe(true);
           expect(wrongPick.digits.passed).toBe(true);
           expect(wrongPick.choices.passed).toBe(false);
-          expect(wrongPick.choices.step.confirmationMatched).toBe(false);
-          expect(wrongPick.choices.step.ok).toBe(false);
+          expect(wrongPick.choices.restoredChooserOk).toBe(true);
+          expect(wrongPick.choices.statePreservedOk).toBe(true);
+          expect(wrongPick.choices.steps).toHaveLength(grading.optionLabels.length);
+          expect(
+            wrongPick.choices.steps.every(
+              (step) => step.eventMatched && !step.confirmationMatched && step.undoOk && !step.ok,
+            ),
+          ).toBe(true);
           expect(wrongPick.reasons).toEqual(expectedWrongPickReasons);
         }
       } finally {

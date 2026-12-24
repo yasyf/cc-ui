@@ -1,8 +1,8 @@
 import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
-  activateControl,
   escapeRegExp,
+  gradePickUndoChoices,
   hasLeadingMatch,
   installEventListeners,
   locateDecoratedChoice,
@@ -97,7 +97,6 @@ export interface FundingGradingSpec {
   gradingKey: DecisionGradingKey;
   planLabels: typeof FUNDING_PLAN_LABELS;
   pickTestGrantDay: GrantDay;
-  pickTargetLabel: FundingPlanLabel;
   minPictureLabelPx: number;
   leadChecks: {
     heading: RegExp;
@@ -157,7 +156,7 @@ export interface FundingGradeReport {
     passed: boolean;
   };
   choices: {
-    step: ChoiceStepGradeResult;
+    steps: ChoiceStepGradeResult[];
     restoredChooserOk: boolean;
     statePreservedOk: boolean;
     passed: boolean;
@@ -397,7 +396,6 @@ export function buildFundingGradingSpec(gradingKey: DecisionGradingKey): Funding
     gradingKey,
     planLabels: FUNDING_PLAN_LABELS,
     pickTestGrantDay: 13,
-    pickTargetLabel: FUNDING_PLAN_NORTH_LATER,
     minPictureLabelPx: 9.5,
     leadChecks: {
       heading: new RegExp(`^${escapeRegExp(normalizeSpace(gradingKey.truth.question))}$`),
@@ -436,124 +434,22 @@ function locatePickButton(page: Page, label: string): Locator {
   return page.getByRole("button", { name: new RegExp(`^Pick\\s+"?${escapeRegExp(label)}"?$`) });
 }
 
-function answerConfirmationLocator(page: Page, label?: string): Locator {
-  const pattern =
-    label !== undefined ? new RegExp(`\\bRecorded:\\s*"${escapeRegExp(label)}"`) : ANY_ANSWER_CONFIRMATION_PATTERN;
-  return page.getByRole("status").filter({ hasText: pattern });
-}
-
-async function countVisibleLocators(locator: Locator): Promise<number> {
-  const count = await locator.count();
-  let visible = 0;
-  for (let i = 0; i < count; i += 1) {
-    if (await locator.nth(i).isVisible()) visible += 1;
-  }
-  return visible;
+function answerConfirmationLocator(page: Page): Locator {
+  return page.getByRole("status").filter({ hasText: ANY_ANSWER_CONFIRMATION_PATTERN });
 }
 
 async function hasAnswerConfirmation(page: Page): Promise<boolean> {
-  return (await countVisibleLocators(answerConfirmationLocator(page))) > 0;
+  const locator = answerConfirmationLocator(page);
+  const count = await locator.count();
+  for (let i = 0; i < count; i += 1) {
+    if (await locator.nth(i).isVisible()) return true;
+  }
+  return false;
 }
 
 async function allChoicesVisible(page: Page, labels: readonly string[]): Promise<boolean> {
   const locators = await Promise.all(labels.map((label) => locateDecoratedChoice(page, label)));
-  return locators.every((el) => el !== null);
-}
-
-async function gradeSinglePickUndo(
-  page: Page,
-  label: FundingPlanLabel,
-  useTouch: boolean,
-  reasons: string[],
-  afterUndoCleared: () => Promise<boolean>,
-): Promise<ChoiceStepGradeResult> {
-  const step: ChoiceStepGradeResult = {
-    eventMatched: false,
-    confirmationMatched: false,
-    undoOk: false,
-    ok: false,
-  };
-  const choiceEl = await locateDecoratedChoice(page, label);
-  if (!choiceEl) {
-    reasons.push(`missing-choice:${label}`);
-    return step;
-  }
-
-  const beforeSelect = await readEventLog(page);
-  await activateControl(choiceEl, useTouch);
-  const afterSelect = await readEventLog(page);
-  const selectedAttr = (await choiceEl.getAttribute("aria-selected")) ?? (await choiceEl.getAttribute("aria-checked"));
-  const selectRecordedNothing =
-    selectedAttr === "true" &&
-    afterSelect.picks.length === beforeSelect.picks.length &&
-    !(await hasAnswerConfirmation(page));
-  if (!selectRecordedNothing) reasons.push(`recorded-on-select:${label}`);
-
-  const pickBtn = locatePickButton(page, label);
-  if ((await pickBtn.count()) !== 1 || !(await pickBtn.isVisible()) || !(await pickBtn.isEnabled())) {
-    reasons.push(`missing-pick-button:${label}`);
-    return step;
-  }
-
-  await activateControl(pickBtn.first(), useTouch);
-  const afterPick = await readEventLog(page);
-  const newPicks = afterPick.picks.slice(beforeSelect.picks.length);
-  const firstPick = newPicks[0];
-  step.eventMatched =
-    newPicks.length === 1 &&
-    firstPick !== undefined &&
-    firstPick.label === label &&
-    typeof firstPick.id === "string" &&
-    firstPick.id.length > 0;
-  if (newPicks.length !== 1) reasons.push(`pick-event-count:${label}:${newPicks.length}`);
-  else if (!step.eventMatched) reasons.push(`pick-event-mismatch:${label}`);
-
-  const visibleConfirmations = await countVisibleLocators(answerConfirmationLocator(page));
-  const matchingConfirmation = answerConfirmationLocator(page, label);
-  const visibleMatching = await countVisibleLocators(matchingConfirmation);
-  step.confirmationMatched = visibleConfirmations === 1 && visibleMatching === 1;
-  if (!step.confirmationMatched) reasons.push(`confirmation-mismatch:${label}`);
-
-  let confirmEl: Locator | null = null;
-  if (visibleMatching === 1) {
-    const matchCount = await matchingConfirmation.count();
-    for (let i = 0; i < matchCount; i += 1) {
-      const candidate = matchingConfirmation.nth(i);
-      if (await candidate.isVisible()) {
-        confirmEl = candidate;
-        break;
-      }
-    }
-  }
-
-  if (confirmEl !== null) {
-    const undoBtn = confirmEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
-    if ((await undoBtn.count()) === 1 && (await undoBtn.isVisible())) {
-      await activateControl(undoBtn.first(), useTouch);
-      const afterUndo = await readEventLog(page);
-      const newUndos = afterUndo.undos.slice(beforeSelect.undos.length);
-      const firstUndo = newUndos[0];
-      const undoIdentityOk =
-        newUndos.length === 1 &&
-        firstUndo !== undefined &&
-        firstUndo.label === label &&
-        firstPick !== undefined &&
-        typeof firstPick.id === "string" &&
-        firstUndo.id === firstPick.id;
-      if (newUndos.length !== 1) reasons.push(`undo-event-count:${label}:${newUndos.length}`);
-      else if (!undoIdentityOk) reasons.push(`undo-event-mismatch:${label}`);
-
-      const undoCleared = !(await hasAnswerConfirmation(page));
-      if (!undoCleared) reasons.push(`undo-did-not-clear:${label}`);
-      const afterUndoOk = undoCleared ? await afterUndoCleared() : false;
-      step.undoOk = undoIdentityOk && undoCleared && afterUndoOk;
-    } else {
-      reasons.push(`missing-undo-button:${label}`);
-    }
-  }
-
-  step.ok = selectRecordedNothing && step.eventMatched && step.confirmationMatched && step.undoOk;
-  return step;
+  return locators.length === labels.length && locators.every((el) => el !== null);
 }
 
 export async function gradeFundingDateApplet(
@@ -853,30 +749,49 @@ export async function gradeFundingDateApplet(
 
     let restoredChooserOk = true;
     let statePreservedOk = stateBeforePickOk;
-    const choiceStep = await gradeSinglePickUndo(page, grading.pickTargetLabel, useTouch, reasons, async () => {
-      const changeOrRecordedButtons = await page
-        .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
-        .count();
-      restoredChooserOk = (await allChoicesVisible(page, planLabels)) && changeOrRecordedButtons === 0;
-      if (!restoredChooserOk) reasons.push("undo:chooser-not-restored");
+    const choiceSteps = await gradePickUndoChoices(
+      page,
+      planLabels,
+      useTouch,
+      reasons,
+      async (label) => {
+        const changeOrRecordedButtons = await page
+          .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
+          .count();
+        const chooserOk = (await allChoicesVisible(page, planLabels)) && changeOrRecordedButtons === 0;
+        if (!chooserOk) {
+          restoredChooserOk = false;
+          reasons.push(`undo-chooser-not-restored:${label}`);
+        }
 
-      const grantDayAfterUndo = await adapter.readGrantDay(page);
-      const afterUndoOutcome = await adapter.readOutcome(page);
-      const stateAfterOk =
-        defaultOutcome !== null &&
-        matchesPreservedUndoState(
-          grantDayAfterUndo,
-          beforePickOutcome,
-          afterUndoOutcome,
-          defaultOutcome,
-          grading.pickTestGrantDay,
-          grading.defaultState,
-        );
-      statePreservedOk = stateBeforePickOk && stateAfterOk;
-      if (!stateAfterOk && stateBeforePickOk) reasons.push("undo:state-not-preserved");
-      return restoredChooserOk && statePreservedOk;
-    });
-    const choicesPassed = choiceStep.ok && restoredChooserOk && statePreservedOk;
+        const [grantDayAfterUndo, afterUndoOutcome] = await Promise.all([
+          adapter.readGrantDay(page),
+          adapter.readOutcome(page),
+        ]);
+        const stateAfterOk =
+          defaultOutcome !== null &&
+          matchesPreservedUndoState(
+            grantDayAfterUndo,
+            beforePickOutcome,
+            afterUndoOutcome,
+            defaultOutcome,
+            grading.pickTestGrantDay,
+            grading.defaultState,
+          );
+        if (!stateAfterOk) {
+          statePreservedOk = false;
+          if (stateBeforePickOk) reasons.push(`undo-state-not-preserved:${label}`);
+        }
+
+        return chooserOk && stateBeforePickOk && stateAfterOk;
+      },
+      answerConfirmationLocator(page),
+    );
+    const choicesPassed =
+      choiceSteps.length === planLabels.length &&
+      choiceSteps.every((step) => step.ok) &&
+      restoredChooserOk &&
+      statePreservedOk;
 
     const passed =
       reasons.length === 0 &&
@@ -908,7 +823,7 @@ export async function gradeFundingDateApplet(
       },
       states: { steps: stateResults, returnToDefaultOk, noRecordOk, passed: statesPassed },
       digits: { noNumberPrefixesOk, focusSequenceOk, enterNoRecordOk, grantDayPreservedOk, passed: digitsPassed },
-      choices: { step: choiceStep, restoredChooserOk, statePreservedOk, passed: choicesPassed },
+      choices: { steps: choiceSteps, restoredChooserOk, statePreservedOk, passed: choicesPassed },
       reasons,
       passed,
     };
