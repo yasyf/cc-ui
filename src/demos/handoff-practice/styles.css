@@ -12,3 +12,10 @@
     min-width: 44px;
   }
 }
+
+[data-handoff-practice-root] button:focus-visible {
+  outline: 3px solid #71717a;
+  outline-offset: 1px;
+  box-shadow: none;
+  transition: none;
+}
