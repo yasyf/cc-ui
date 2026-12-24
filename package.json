@@ -29,6 +29,14 @@
     "./compare": {
       "types": "./src/pieces/compare/compare.d.ts",
       "default": "./src/pieces/compare/compare.js"
+    },
+    "./agent-lanes": {
+      "types": "./src/pieces/agent-lanes/index.tsx",
+      "default": "./src/pieces/agent-lanes/index.tsx"
+    },
+    "./agent-task-card": {
+      "types": "./src/pieces/agent-task-card/index.tsx",
+      "default": "./src/pieces/agent-task-card/index.tsx"
     }
   },
   "bin": {

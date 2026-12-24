@@ -1,0 +1,4 @@
+@import "../src/shadcn/styles.css";
+@source "../src/shadcn";
+@source "../src/pieces/agent-lanes";
+@source "../src/pieces/agent-task-card";
