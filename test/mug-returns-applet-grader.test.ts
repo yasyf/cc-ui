@@ -671,6 +671,40 @@ function formatVariantSummary(name: string, report: MugGradeReport): string {
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,upd=${report.pictures.updatedAcrossSettingsOk}) | states=${report.states.passed}(rent0=${report.states.rentWinsAt0Ok},buy3=${report.states.buyWinsAt3Ok},cups10=${report.states.disposableWinsAt10Ok},ret=${report.states.returnToDefaultOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
+}
+
 const DEFAULT_KEYS = ["L-3", "return-L-3"] as const;
 
 type FirstLossVariant = "working" | "readout-below-fold";
@@ -711,6 +745,9 @@ describe("invented-mug-returns whole-applet browser grader calibration", () => {
       const authorDecision = loadDecisionInput("invented-mug-returns").decision as unknown as MugAuthorDecision;
       const grading = buildMugGradingSpec(loadDecisionGrading("invented-mug-returns"));
       const adapter = createReferenceMugAdapter();
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels =
+        authoredLabels.length > 1 ? [...authoredLabels.slice(1), authoredLabels[0]!] : authoredLabels;
 
       const cases: readonly AppletVariant[] = [
         "working",
@@ -780,12 +817,15 @@ describe("invented-mug-returns whole-applet browser grader calibration", () => {
           concurrencyPerViewport: 3,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeMugReturnsApplet(page, grading, adapter);
+          grade: async (page, variant) => {
+            const { report, pickedLabels } =
+              variant === "working"
+                ? await recordPickedLabels(page, () => gradeMugReturnsApplet(page, grading, adapter))
+                : { report: await gradeMugReturnsApplet(page, grading, adapter), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
           },
         });
 
@@ -828,8 +868,12 @@ describe("invented-mug-returns whole-applet browser grader calibration", () => {
           expect(stepByKey.get("L-10")?.activeWinners).toEqual([MUG_OPT_DISPOSABLE]);
           expect(stepByKey.get("L-10")?.activeGapUsd).toBe(10);
           expect(working.digits.passed).toBe(true);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
+          expect(working.choices.statePreservedOk).toBe(true);
           expect(working.choices.passed).toBe(true);
-          expect(working.choices.step.ok).toBe(true);
 
           for (const variant of cases) {
             if (variant === "working") continue;

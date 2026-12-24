@@ -1,8 +1,8 @@
 import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
-  activateControl,
   escapeRegExp,
+  gradePickUndoChoices,
   hasLeadingMatch,
   installEventListeners,
   locateDecoratedChoice,
@@ -195,7 +195,6 @@ export interface LayoutExperiencePageAdapter {
 export interface LayoutExperienceGradingSpec {
   gradingKey: DecisionGradingKey;
   optionLabels: typeof LAYOUT_OPTION_LABELS;
-  pickTargetLabel: LayoutOptionLabel;
   pickTestSwimmers: number;
   pickTestPair: PairKey;
   pickTestTimeline: LanePlanId;
@@ -258,7 +257,7 @@ export interface LayoutExperienceGradeReport {
     passed: boolean;
   };
   choices: {
-    step: ChoiceStepGradeResult;
+    steps: ChoiceStepGradeResult[];
     restoredChooserOk: boolean;
     statePreservedOk: boolean;
     passed: boolean;
@@ -420,6 +419,51 @@ export function baselineMatchesFixed(snap: BaselineSnapshot): boolean {
   );
 }
 
+interface ExplorationOutcomeSnapshot {
+  workbench: WorkbenchSnapshot | null;
+  matrix: MatrixSnapshot | null;
+  timeline: TimelineSnapshot | null;
+  baseline: BaselineSnapshot;
+  activeText: string | null;
+}
+
+function sameWorkbenchSnapshot(a: WorkbenchSnapshot | null, b: WorkbenchSnapshot | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.swimmers === b.swimmers &&
+    a.winnerLabel === b.winnerLabel &&
+    normalizeSpace(a.winnerSummaryText) === normalizeSpace(b.winnerSummaryText) &&
+    LANE_PLAN_IDS.every((id) => normalizeSpace(a.planRowsText[id]) === normalizeSpace(b.planRowsText[id]))
+  );
+}
+
+function sameMatrixSnapshot(a: MatrixSnapshot | null, b: MatrixSnapshot | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.pairKey === b.pairKey &&
+    a.leftLabel === b.leftLabel &&
+    a.rightLabel === b.rightLabel &&
+    normalizeSpace(a.deltasText) === normalizeSpace(b.deltasText) &&
+    a.sideBySideColumnsOk === b.sideBySideColumnsOk
+  );
+}
+
+function sameTimelineSnapshot(a: TimelineSnapshot | null, b: TimelineSnapshot | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.planId === b.planId && normalizeSpace(a.readoutText) === normalizeSpace(b.readoutText);
+}
+
+function sameExplorationOutcome(a: ExplorationOutcomeSnapshot, b: ExplorationOutcomeSnapshot): boolean {
+  return (
+    sameWorkbenchSnapshot(a.workbench, b.workbench) &&
+    sameMatrixSnapshot(a.matrix, b.matrix) &&
+    sameTimelineSnapshot(a.timeline, b.timeline) &&
+    a.baseline.recommendedLabel === b.baseline.recommendedLabel &&
+    normalizeSpace(a.baseline.text) === normalizeSpace(b.baseline.text) &&
+    a.activeText === b.activeText
+  );
+}
+
 export function buildLayoutExperienceGradingSpec(
   gradingKey: DecisionGradingKey,
 ): LayoutExperienceGradingSpec {
@@ -435,7 +479,6 @@ export function buildLayoutExperienceGradingSpec(
   return {
     gradingKey,
     optionLabels: LAYOUT_OPTION_LABELS,
-    pickTargetLabel: "Side-by-side matrix",
     pickTestSwimmers: 36,
     pickTestPair: "early-block-vs-late-block",
     pickTestTimeline: "late-block",
@@ -481,28 +524,22 @@ function locatePickButton(page: Page, label: string): Locator {
   return page.getByRole("button", { name: new RegExp(`^Pick\\s+"?${escapeRegExp(label)}"?$`) });
 }
 
-function answerConfirmationLocator(page: Page, label?: string): Locator {
-  const pattern =
-    label !== undefined ? new RegExp(`\\bRecorded:\\s*"${escapeRegExp(label)}"`) : ANY_ANSWER_CONFIRMATION_PATTERN;
-  return page.getByRole("status").filter({ hasText: pattern });
-}
-
-async function countVisibleLocators(locator: Locator): Promise<number> {
-  const count = await locator.count();
-  let visible = 0;
-  for (let i = 0; i < count; i += 1) {
-    if (await locator.nth(i).isVisible()) visible += 1;
-  }
-  return visible;
+function answerConfirmationLocator(page: Page): Locator {
+  return page.getByRole("status").filter({ hasText: ANY_ANSWER_CONFIRMATION_PATTERN });
 }
 
 async function hasAnswerConfirmation(page: Page): Promise<boolean> {
-  return (await countVisibleLocators(answerConfirmationLocator(page))) > 0;
+  const locator = answerConfirmationLocator(page);
+  const count = await locator.count();
+  for (let i = 0; i < count; i += 1) {
+    if (await locator.nth(i).isVisible()) return true;
+  }
+  return false;
 }
 
 async function allChoicesVisible(page: Page, labels: readonly string[]): Promise<boolean> {
   const locators = await Promise.all(labels.map((label) => locateDecoratedChoice(page, label)));
-  return locators.every((el) => el !== null);
+  return locators.length === labels.length && locators.every((el) => el !== null);
 }
 
 async function detectTourGate(page: Page): Promise<boolean> {
@@ -589,102 +626,6 @@ async function readGroupControlSignature(group: Locator): Promise<string> {
     }
     return tokens.join("|");
   });
-}
-
-async function gradeSinglePickUndo(
-  page: Page,
-  label: LayoutOptionLabel,
-  useTouch: boolean,
-  reasons: string[],
-  afterUndoCleared: () => Promise<boolean>,
-): Promise<ChoiceStepGradeResult> {
-  const step: ChoiceStepGradeResult = {
-    eventMatched: false,
-    confirmationMatched: false,
-    undoOk: false,
-    ok: false,
-  };
-  const choiceEl = await locateDecoratedChoice(page, label);
-  if (!choiceEl) {
-    reasons.push(`missing-choice:${label}`);
-    return step;
-  }
-
-  const beforeSelect = await readEventLog(page);
-  await activateControl(choiceEl, useTouch);
-  const afterSelect = await readEventLog(page);
-  const selectedAttr = (await choiceEl.getAttribute("aria-selected")) ?? (await choiceEl.getAttribute("aria-checked"));
-  const selectRecordedNothing =
-    selectedAttr === "true" &&
-    afterSelect.picks.length === beforeSelect.picks.length &&
-    !(await hasAnswerConfirmation(page));
-  if (!selectRecordedNothing) reasons.push(`recorded-on-select:${label}`);
-
-  const pickBtn = locatePickButton(page, label);
-  if ((await pickBtn.count()) !== 1 || !(await pickBtn.isVisible()) || !(await pickBtn.isEnabled())) {
-    reasons.push(`missing-pick-button:${label}`);
-    return step;
-  }
-
-  await activateControl(pickBtn.first(), useTouch);
-  const afterPick = await readEventLog(page);
-  const newPicks = afterPick.picks.slice(beforeSelect.picks.length);
-  const firstPick = newPicks[0];
-  step.eventMatched =
-    newPicks.length === 1 &&
-    firstPick !== undefined &&
-    firstPick.label === label &&
-    typeof firstPick.id === "string" &&
-    firstPick.id.length > 0;
-  if (newPicks.length !== 1) reasons.push(`pick-event-count:${label}:${newPicks.length}`);
-  else if (!step.eventMatched) reasons.push(`pick-event-mismatch:${label}`);
-
-  const visibleConfirmations = await countVisibleLocators(answerConfirmationLocator(page));
-  const matchingConfirmation = answerConfirmationLocator(page, label);
-  const visibleMatching = await countVisibleLocators(matchingConfirmation);
-  step.confirmationMatched = visibleConfirmations === 1 && visibleMatching === 1;
-  if (!step.confirmationMatched) reasons.push(`confirmation-mismatch:${label}`);
-
-  let confirmEl: Locator | null = null;
-  if (visibleMatching === 1) {
-    const matchCount = await matchingConfirmation.count();
-    for (let i = 0; i < matchCount; i += 1) {
-      const candidate = matchingConfirmation.nth(i);
-      if (await candidate.isVisible()) {
-        confirmEl = candidate;
-        break;
-      }
-    }
-  }
-
-  if (confirmEl !== null) {
-    const undoBtn = confirmEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
-    if ((await undoBtn.count()) === 1 && (await undoBtn.isVisible())) {
-      await activateControl(undoBtn.first(), useTouch);
-      const afterUndo = await readEventLog(page);
-      const newUndos = afterUndo.undos.slice(beforeSelect.undos.length);
-      const firstUndo = newUndos[0];
-      const undoIdentityOk =
-        newUndos.length === 1 &&
-        firstUndo !== undefined &&
-        firstUndo.label === label &&
-        firstPick !== undefined &&
-        typeof firstPick.id === "string" &&
-        firstUndo.id === firstPick.id;
-      if (newUndos.length !== 1) reasons.push(`undo-event-count:${label}:${newUndos.length}`);
-      else if (!undoIdentityOk) reasons.push(`undo-event-mismatch:${label}`);
-
-      const undoCleared = !(await hasAnswerConfirmation(page));
-      if (!undoCleared) reasons.push(`undo-did-not-clear:${label}`);
-      const afterUndoOk = undoCleared ? await afterUndoCleared() : false;
-      step.undoOk = undoIdentityOk && undoCleared && afterUndoOk;
-    } else {
-      reasons.push(`missing-undo-button:${label}`);
-    }
-  }
-
-  step.ok = selectRecordedNothing && step.eventMatched && step.confirmationMatched && step.undoOk;
-  return step;
 }
 
 async function inspectFreshFirstScreenControl(
@@ -1091,21 +1032,23 @@ export async function gradeLayoutExperienceApplet(
     if (matrixControlOk) await adapter.setPair(page, grading.pickTestPair, useTouch);
     if (timelineControlOk) await adapter.setTimelinePlan(page, grading.pickTestTimeline, useTouch);
 
-    const readActiveExplorationState = async () => ({
-      swimmers: workbenchControlOk ? (await adapter.readWorkbench(page)).swimmers : null,
-      pairKey: matrixControlOk ? (await adapter.readMatrix(page)).pairKey : null,
-      timelinePlan: timelineControlOk ? (await adapter.readTimeline(page)).planId : null,
-    });
-    const matchesExplorationTarget = (s: {
-      swimmers: number | null;
-      pairKey: PairKey | null;
-      timelinePlan: LanePlanId | null;
-    }) =>
-      (!workbenchControlOk || s.swimmers === grading.pickTestSwimmers) &&
-      (!matrixControlOk || s.pairKey === grading.pickTestPair) &&
-      (!timelineControlOk || s.timelinePlan === grading.pickTestTimeline);
+    const readActiveExplorationOutcome = async (): Promise<ExplorationOutcomeSnapshot> => {
+      const [workbench, matrix, timeline, baseline, activeReadout] = await Promise.all([
+        workbenchControlOk ? adapter.readWorkbench(page) : Promise.resolve(null),
+        matrixControlOk ? adapter.readMatrix(page) : Promise.resolve(null),
+        timelineControlOk ? adapter.readTimeline(page) : Promise.resolve(null),
+        adapter.readBaseline(page),
+        adapter.locateActiveReadout(page),
+      ]);
+      const activeText = activeReadout ? normalizeSpace(await activeReadout.innerText()) : null;
+      return { workbench, matrix, timeline, baseline, activeText };
+    };
+    const matchesExplorationTarget = (o: Pick<ExplorationOutcomeSnapshot, "workbench" | "matrix" | "timeline">) =>
+      (!workbenchControlOk || o.workbench?.swimmers === grading.pickTestSwimmers) &&
+      (!matrixControlOk || o.matrix?.pairKey === grading.pickTestPair) &&
+      (!timelineControlOk || o.timeline?.planId === grading.pickTestTimeline);
 
-    const stateBeforeDigits = await readActiveExplorationState();
+    const stateBeforeDigits = await readActiveExplorationOutcome();
 
     // Non-recording body-level digits 1, 2, 3 and non-committing option Enter
     let noNumberPrefixesOk = true;
@@ -1173,7 +1116,7 @@ export async function gradeLayoutExperienceApplet(
         enterNoRecordOk = afterEnter.picks.length === beforeDigits.picks.length && !(await hasAnswerConfirmation(page));
       }
 
-      const stateAfterDigits = await readActiveExplorationState();
+      const stateAfterDigits = await readActiveExplorationOutcome();
       digitsStatePreservedOk =
         matchesExplorationTarget(stateBeforeDigits) && matchesExplorationTarget(stateAfterDigits);
     } else {
@@ -1186,27 +1129,49 @@ export async function gradeLayoutExperienceApplet(
     if (!digitsStatePreservedOk) reasons.push("digits:state-not-preserved");
     const digitsPassed = noNumberPrefixesOk && focusSequenceOk && enterNoRecordOk && digitsStatePreservedOk;
 
-    // Deliberate Pick & Undo preserving exploration state
-    const stateBeforePickOk = matchesExplorationTarget(await readActiveExplorationState());
+    // Deliberate Pick & Undo across all authored choices preserving exploration settings and outcomes
+    const outcomeBeforePick = await readActiveExplorationOutcome();
+    const stateBeforePickOk =
+      matchesExplorationTarget(outcomeBeforePick) && baselineMatchesFixed(outcomeBeforePick.baseline);
     if (!stateBeforePickOk) reasons.push("undo:state-not-preserved");
 
     let restoredChooserOk = true;
     let pickStatePreservedOk = stateBeforePickOk;
-    const choiceStep = await gradeSinglePickUndo(page, grading.pickTargetLabel, useTouch, reasons, async () => {
-      const changeOrRecordedButtons = await page
-        .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
-        .count();
-      restoredChooserOk = (await allChoicesVisible(page, labels)) && changeOrRecordedButtons === 0;
-      if (!restoredChooserOk) reasons.push("undo:chooser-not-restored");
+    const choiceSteps = await gradePickUndoChoices(
+      page,
+      labels,
+      useTouch,
+      reasons,
+      async (label) => {
+        const allVisible = await allChoicesVisible(page, labels);
+        const changeOrRecordedButtons = await page
+          .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
+          .count();
+        const chooserOk = allVisible && changeOrRecordedButtons === 0;
+        if (!chooserOk) {
+          restoredChooserOk = false;
+          reasons.push(`undo-chooser-not-restored:${label}`);
+        }
 
-      const afterUndoState = await readActiveExplorationState();
-      const baselineAfterUndo = await adapter.readBaseline(page);
-      const stateAfterOk = matchesExplorationTarget(afterUndoState) && baselineMatchesFixed(baselineAfterUndo);
-      pickStatePreservedOk = stateBeforePickOk && stateAfterOk;
-      if (!stateAfterOk && stateBeforePickOk) reasons.push("undo:state-not-preserved");
-      return restoredChooserOk && pickStatePreservedOk;
-    });
-    const choicesPassed = choiceStep.ok && restoredChooserOk && pickStatePreservedOk;
+        const outcomeAfterUndo = await readActiveExplorationOutcome();
+        const stateAfterOk =
+          matchesExplorationTarget(outcomeAfterUndo) &&
+          baselineMatchesFixed(outcomeAfterUndo.baseline) &&
+          sameExplorationOutcome(outcomeBeforePick, outcomeAfterUndo);
+        if (!stateAfterOk) {
+          pickStatePreservedOk = false;
+          if (stateBeforePickOk) reasons.push(`undo-state-not-preserved:${label}`);
+        }
+
+        return chooserOk && stateBeforePickOk && stateAfterOk;
+      },
+      answerConfirmationLocator(page),
+    );
+    const choicesPassed =
+      choiceSteps.length === labels.length &&
+      choiceSteps.every((step) => step.ok) &&
+      restoredChooserOk &&
+      pickStatePreservedOk;
 
     const passed =
       reasons.length === 0 &&
@@ -1268,7 +1233,7 @@ export async function gradeLayoutExperienceApplet(
         passed: digitsPassed,
       },
       choices: {
-        step: choiceStep,
+        steps: choiceSteps,
         restoredChooserOk,
         statePreservedOk: pickStatePreservedOk,
         passed: choicesPassed,

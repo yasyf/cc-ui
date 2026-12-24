@@ -757,6 +757,40 @@ function formatVariantSummary(name: string, report: LayoutExperienceGradeReport)
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | anti=${report.antiPatterns.passed} | lead=${report.lead.passed} | wb=${report.workbench.passed} | matrix=${report.matrix.passed}(cols=${report.matrix.sideBySideOk}) | tl=${report.timeline.passed}(shapes=${report.timeline.distinctShapeCount}/3,min=${report.timeline.minLabelPx ?? 0}px,${lateDiag}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
+}
+
 type FirstTimelineTapVariant = "working" | "timeline-below-fold";
 
 interface TimelineSurfaceSnapshot {
@@ -1075,6 +1109,9 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
       const authorDecision = loadDecisionInput(CASE_ID).decision as unknown as LayoutExperienceAuthorDecision;
       const grading = buildLayoutExperienceGradingSpec(loadDecisionGrading(CASE_ID));
       const adapter = createReferenceLayoutExperienceAdapter();
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels =
+        authoredLabels.length > 1 ? [...authoredLabels.slice(1), authoredLabels[0]!] : authoredLabels;
 
       const baseVariants: readonly AppletVariant[] = [
         "working",
@@ -1147,21 +1184,26 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeLayoutExperienceApplet(page, grading, adapter),
+          grade: async (page, variant) =>
+            variant === "working"
+              ? recordPickedLabels(page, () => gradeLayoutExperienceApplet(page, grading, adapter))
+              : { report: await gradeLayoutExperienceApplet(page, grading, adapter), pickedLabels: [] as string[] },
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "layout-experience-applet-grader")) {
           console.log(
             [
               `[layout-experience-applet-grader] ${viewport.label}`,
-              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
             ].join("\n"),
           );
 
-          const reportFor = (variant: GraderCalibrationCase) => results.find((entry) => entry.item === variant)?.report;
-          const working = reportFor("working");
-          expect(working).toBeDefined();
-          if (!working) continue;
+          const runFor = (variant: GraderCalibrationCase) => results.find((entry) => entry.item === variant)?.report;
+          const reportFor = (variant: GraderCalibrationCase) => runFor(variant)?.report;
+          const workingRun = runFor("working");
+          expect(workingRun).toBeDefined();
+          if (!workingRun) continue;
+          const working = workingRun.report;
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
           expect(working.hasHorizontalOverflow).toBe(false);
@@ -1182,8 +1224,12 @@ describe("invented-layout-experience whole-applet browser grader calibration", (
           expect(working.timeline.distinctShapeCount).toBe(3);
           expect(working.timeline.minLabelPx ?? 0).toBeGreaterThanOrEqual(9.5);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           for (const [variant, reasons] of Object.entries(sharedBrokenExpected) as Array<
             [Exclude<AppletVariant, "working" | "phone-collapsed-matrix">, string[]]
