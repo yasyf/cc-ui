@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   escapeRegExp,
   gradePickUndoChoices,
   hasLeadingMatch,
@@ -15,6 +16,7 @@ import {
   recommendationStatementPattern,
   removeEventListeners,
   type ChoiceStepGradeResult,
+  type FirstActivationEffectResult,
 } from "./applet-browser-helpers.ts";
 
 export type { ChoiceStepGradeResult };
@@ -75,10 +77,17 @@ export interface WorkshopScenarioStepExpectation {
   checkDynamicPictures?: readonly WorkshopPictureExpectation[];
 }
 
+export interface WorkshopFirstPresetVisibleCheck {
+  fromBeginnerSharePct: number;
+  presetBeginnerSharePct: number;
+  expectedConsequence: string;
+}
+
 export interface WorkshopMixGradingSpec {
   gradingKey: DecisionGradingKey;
   baselineBeginnerSharePct: number;
   baselineExpectedRate: Ratio;
+  firstPresetVisibleCheck: WorkshopFirstPresetVisibleCheck;
   pickTestBeginnerSharePct: number;
   pickTestExpectedWholeRoundedPcts: readonly [number, number, number];
   pickTestExpectedWinners: readonly string[];
@@ -137,6 +146,7 @@ export interface WorkshopMixGradeReport {
     sweptMixCount: number;
     fixedBaselinePreservedOk: boolean;
     baselineActiveWalkOk: boolean;
+    firstPresetVisibleOk: boolean;
     endpointsOk: boolean;
     falseRoundedTie49Ok: boolean;
     trueTie50Ok: boolean;
@@ -601,7 +611,7 @@ async function locateComparisonControls(page: Page, presetBeginnerShares: readon
   const presetButtons = new Map<number, Locator>();
   for (const val of presetBeginnerShares) {
     const btn = region.getByRole("button", { name: `X = ${val}%`, exact: true });
-    if ((await btn.count()) !== 1 || !(await btn.isVisible())) {
+    if ((await btn.count()) !== 1 || !(await btn.isVisible()) || !(await btn.isEnabled())) {
       presetsReady = false;
     } else {
       presetButtons.set(val, btn);
@@ -851,6 +861,7 @@ export async function gradeWorkshopMixApplet(
     const strictlyLastRecommendedMixes: number[] = [];
     let fixedBaselinePreservedOk = true;
     let baselineActiveWalkOk = true;
+    let firstPresetVisibleOk = false;
     let endpointsOk = true;
     let falseRoundedTie49Ok = true;
     let trueTie50Ok = true;
@@ -862,6 +873,7 @@ export async function gradeWorkshopMixApplet(
       reasons.push("missing:mixControls");
       fixedBaselinePreservedOk = false;
       baselineActiveWalkOk = false;
+      firstPresetVisibleOk = false;
       endpointsOk = false;
       falseRoundedTie49Ok = false;
       trueTie50Ok = false;
@@ -875,7 +887,26 @@ export async function gradeWorkshopMixApplet(
         const step = grading.scenarioSteps[idx];
         if (!step) continue;
 
-        if (step.viaPreset) {
+        const isFirstPresetCheck =
+          idx === 1 &&
+          step.viaPreset === true &&
+          step.beginnerSharePct === grading.firstPresetVisibleCheck.presetBeginnerSharePct;
+        let firstPresetFromBaselineOk = false;
+        let firstPresetEffect: FirstActivationEffectResult | null = null;
+
+        if (isFirstPresetCheck) {
+          const btn = presetButtons.get(step.beginnerSharePct);
+          firstPresetFromBaselineOk =
+            (await mixInput.inputValue()) === String(grading.firstPresetVisibleCheck.fromBeginnerSharePct);
+          if (btn) {
+            await btn.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+            firstPresetEffect = await checkFirstActivationVisibleEffect({
+              control: btn,
+              expectedConsequence: grading.firstPresetVisibleCheck.expectedConsequence,
+              useTouch,
+            });
+          }
+        } else if (step.viaPreset) {
           const btn = presetButtons.get(step.beginnerSharePct);
           if (btn) await activateControl(btn, useTouch);
         } else {
@@ -938,6 +969,16 @@ export async function gradeWorkshopMixApplet(
             strictWrongMixes.push(step.beginnerSharePct);
             bandSwitchesOk = false;
             reasons.push(`scenario-winner-mismatch:${step.key}`);
+          }
+        }
+
+        if (isFirstPresetCheck) {
+          firstPresetVisibleOk = firstPresetFromBaselineOk && Boolean(firstPresetEffect?.passed);
+          if (stepWinnerOk && !firstPresetVisibleOk) {
+            const detail = !firstPresetFromBaselineOk
+              ? "not-from-baseline"
+              : firstPresetEffect?.reason ?? "winner-not-visible";
+            reasons.push(`scenarios:${detail}`);
           }
         }
 
@@ -1050,6 +1091,7 @@ export async function gradeWorkshopMixApplet(
       scenarioSteps.every((s) => s.ok) &&
       fixedBaselinePreservedOk &&
       baselineActiveWalkOk &&
+      firstPresetVisibleOk &&
       endpointsOk &&
       falseRoundedTie49Ok &&
       trueTie50Ok &&
@@ -1293,6 +1335,7 @@ export async function gradeWorkshopMixApplet(
         sweptMixCount,
         fixedBaselinePreservedOk,
         baselineActiveWalkOk,
+        firstPresetVisibleOk,
         endpointsOk,
         falseRoundedTie49Ok,
         trueTie50Ok,
