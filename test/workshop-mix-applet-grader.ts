@@ -92,7 +92,7 @@ export interface WorkshopMixGradingSpec {
   pickTestExpectedWholeRoundedPcts: readonly [number, number, number];
   pickTestExpectedWinners: readonly string[];
   pickTestExpectedWinnerRate: Ratio;
-  pickTargetLabel: string;
+  pickTargetLabels?: readonly string[];
   leadChecks: {
     heading: RegExp;
     purpose: RegExp;
@@ -1229,13 +1229,15 @@ export async function gradeWorkshopMixApplet(
     if (!mixPreservedOk) reasons.push("digits:mix-not-preserved");
     const digitsPassed = focusSequenceOk && enterNoRecordOk && mixPreservedOk;
 
-    // 5. Labelled one-step Pick C once at X = 25%, confirmation, and Undo preserving X = 25% + active recommendation
+    // 5. Labelled one-step Pick and Undo across all three formats by default at X = 25%, preserving X = 25% + active recommendation
     let mixPreservedAfterUndoOk = true;
     let activeRecommendationAfterUndoOk = true;
+    const pickTargetLabels =
+      grading.pickTargetLabels && grading.pickTargetLabels.length > 0 ? grading.pickTargetLabels : optionLabels;
 
     const choiceSteps = await gradePickUndoChoices(
       page,
-      [grading.pickTargetLabel],
+      pickTargetLabels,
       useTouch,
       reasons,
       async (label) => {
@@ -1296,7 +1298,7 @@ export async function gradeWorkshopMixApplet(
     );
 
     const choicesPassed =
-      choiceSteps.length === 1 &&
+      choiceSteps.length === pickTargetLabels.length &&
       choiceSteps.every((s) => s.ok) &&
       mixPreservedAfterUndoOk &&
       activeRecommendationAfterUndoOk;
