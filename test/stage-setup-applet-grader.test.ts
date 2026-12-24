@@ -206,23 +206,23 @@ function buildStageSetupAppletHtml(decision: StageAuthorDecision, variant: Apple
 <title>${escapeHtml(decision.card.title)}</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; line-height: 1.28; color: #0f172a; background: #f8fafc; }
-  main { max-width: 980px; margin: 0 auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
-  header.lead { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 7px 9px; display: flex; flex-direction: column; gap: 4px; }
-  header.lead h1 { margin: 0; font-size: 14.5px; line-height: 1.2; }
-  header.lead blockquote { margin: 0; padding: 3px 7px; border-left: 3px solid #1d4ed8; background: #eff6ff; font-size: 11px; line-height: 1.25; }
-  header.lead p { margin: 0; font-size: 11px; line-height: 1.25; }
-  section.panel { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 7px 9px; display: flex; flex-direction: column; gap: 5px; }
-  section.panel h2 { margin: 0; font-size: 13px; line-height: 1.2; }
-  .controls-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; }
-  .field { display: flex; flex-direction: column; gap: 2px; font-size: 11px; flex: 1 1 140px; min-width: 0; }
-  .field label { font-weight: 600; color: #334155; line-height: 1.2; }
-  .field input { width: 100%; min-height: 36px; padding: 4px 7px; font-size: 12.5px; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; }
-  .preset-group { display: flex; flex-wrap: wrap; gap: 4px; }
-  .preset-btn { min-height: 36px; min-width: 44px; padding: 4px 8px; font-size: 12px; font-weight: 600; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; color: #0f172a; cursor: pointer; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.34; color: #0f172a; background: #f8fafc; }
+  main { max-width: 980px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+  header.lead { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+  header.lead h1 { margin: 0; font-size: 16px; line-height: 1.22; }
+  header.lead blockquote { margin: 0; padding: 5px 9px; border-left: 3px solid #1d4ed8; background: #eff6ff; font-size: 12px; }
+  header.lead p { margin: 0; font-size: 12px; }
+  section.panel { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  section.panel h2 { margin: 0; font-size: 14.5px; }
+  .controls-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+  .field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; flex: 1 1 170px; min-width: 0; }
+  .field label { font-weight: 600; color: #334155; }
+  .field input { width: 100%; min-height: 36px; padding: 6px 8px; font-size: 13px; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; }
+  .preset-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .preset-btn { min-height: 36px; min-width: 44px; padding: 6px 10px; font-size: 12.5px; font-weight: 600; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; color: #0f172a; cursor: pointer; }
   .preset-btn.is-active { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
-  .summary-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; }
-  .summary-box p { margin: 0; font-size: 11px; line-height: 1.25; }
+  .summary-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+  .summary-box p { margin: 0; font-size: 12px; }
   table.schedule-table { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
   table.schedule-table th, table.schedule-table td { border-bottom: 1px solid #e2e8f0; padding: 5px 3px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
   table.schedule-table th:nth-child(1), table.schedule-table td:nth-child(1) { width: 26%; }
