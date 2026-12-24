@@ -323,12 +323,12 @@ describe("choice-group computed dark light-DOM and reduced-motion styles", () =>
         expect(normalMotion.darkClass.unpressedColor).toBe(
           normalMotion.darkClass.fgProbe,
         );
-        expect(normalMotion.darkClass.pressedColor).toBe(
-          normalMotion.darkClass.primaryFgProbe,
-        );
-        expect(normalMotion.darkClass.pressedBg).toBe(
-          normalMotion.darkClass.primaryBgProbe,
-        );
+        const { primaryFgProbe, primaryBgProbe } = normalMotion.darkClass;
+        if (primaryFgProbe === null || primaryBgProbe === null) {
+          throw new Error("Missing expected primary probes inside #dark-class");
+        }
+        expect(normalMotion.darkClass.pressedColor).toBe(primaryFgProbe);
+        expect(normalMotion.darkClass.pressedBg).toBe(primaryBgProbe);
         expect(normalMotion.darkClass.pressedColor).not.toBe(
           normalMotion.darkClass.unpressedColor,
         );
