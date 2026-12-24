@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   guardRequiredScreenRuns,
@@ -776,7 +776,6 @@ function buildCapacityPlanGradingSpec(gradingKey: DecisionGradingKey): CapacityP
     pickTestHighCostC,
     pickTestExpectedWinners: pickTruth.winnerLabels,
     pickTestExpectedWinnerWorstRegret: pickTruth.bestWorstRegret,
-    pickTargetLabel: "Plan B (Flat-Rate Lease)",
     leadChecks: {
       heading:
         /which\s+monthly\s+oven\s+plan\s+minimizes\s+worst\s+missed\s+savings\s+when\s+plan\s+c\s+costs\s+h\s*=\s*(?<![\d.,])65(?!\d|[.,]\d)\s*\(hundreds\s+of\s+dollars\)\s+in\s+high\s+demand\?/i,
@@ -885,7 +884,11 @@ function deriveDecoyExpectations(
   for (const pic of grading.pickTestPictures) {
     reasons.push(`inspect:picture-unreadable:${pic.label}`);
   }
-  reasons.push(`undo-active-winner-mismatch:${grading.pickTargetLabel}`);
+  const optionLabels = grading.gradingKey.truth.options.map((opt) => opt.label);
+  const orderedPickLabels = [...optionLabels.slice(1), ...optionLabels.slice(0, 1)];
+  for (const label of orderedPickLabels) {
+    reasons.push(`undo-active-winner-mismatch:${label}`);
+  }
 
   const sortAsc = (arr: number[]) => arr.sort((a, b) => a - b);
   return {
@@ -907,6 +910,40 @@ function formatVariantSummary(name: string, report: CapacityPlanGradeReport): st
   const countOrList = (arr: readonly number[]) =>
     arr.length <= 6 ? `[${[...arr].sort((a, b) => a - b).join(",")}]` : `${arr.length}`;
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk},cons=${report.pictures.consequencesOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptHighCostCount},pics=${report.scenarios.sweptPictureHighCostCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},bind6466=${report.scenarios.bindingTransition64To66Ok},tie90=${report.scenarios.tieAt90Ok},tie9195=${report.scenarios.tie91To95Ok},strictWrong=${countOrList(report.scenarios.strictWrongHs)},incTie=${countOrList(report.scenarios.incompleteTieHs)},wrongDisp=${countOrList(report.scenarios.wrongDisplayedRegretHs)},wrongTable=${countOrList(report.scenarios.wrongTableHs)},wrongMark=${countOrList(report.scenarios.wrongMarkedWinnerHs)},wrongTie=${countOrList(report.scenarios.wrongTieHs)},dyn=${report.scenarios.dynamicPicturesOk}) | inspect95=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepH=${report.digits.highCostPreservedOk}) | choices=${report.choices.passed}(undoH=${report.choices.highCostPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
+}
+
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
 }
 
 type FirstPresetVariant = "working" | "readout-below-fold";
@@ -957,6 +994,8 @@ describe("invented-capacity-plan whole-applet browser grader calibration", () =>
       const authorDecision = loadDecisionInput("invented-capacity-plan")
         .decision as unknown as CapacityAuthorDecision;
       const grading = buildCapacityPlanGradingSpec(loadDecisionGrading("invented-capacity-plan"));
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildCapacityPlanAppletHtml(authorDecision, "working"),
@@ -1031,12 +1070,15 @@ describe("invented-capacity-plan whole-applet browser grader calibration", () =>
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeCapacityPlanApplet(page, grading);
+          grade: async (page, variant) => {
+            const { report, pickedLabels } =
+              variant === "working"
+                ? await recordPickedLabels(page, () => gradeCapacityPlanApplet(page, grading))
+                : { report: await gradeCapacityPlanApplet(page, grading), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
           },
         });
 
@@ -1123,7 +1165,9 @@ describe("invented-capacity-plan whole-applet browser grader calibration", () =>
           expect(working.inspect.passed).toBe(true);
           expect(working.inspect.inspectedCount).toBe(3);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.steps).toHaveLength(1);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
           expect(working.choices.passed).toBe(true);
           expect(working.choices.highCostPreservedAfterUndoOk).toBe(true);
           expect(working.choices.activeRecommendationAfterUndoOk).toBe(true);
@@ -1164,9 +1208,13 @@ describe("invented-capacity-plan whole-applet browser grader calibration", () =>
             expect(decoy.inspect.highCostPreservedOk).toBe(true);
             expect(decoy.inspect.picturesReadableOk).toBe(false);
             expect(decoy.digits.passed).toBe(true);
-            expect(decoy.choices.steps).toHaveLength(1);
-            expect(decoy.choices.steps[0]?.eventMatched).toBe(true);
-            expect(decoy.choices.steps[0]?.confirmationMatched).toBe(true);
+            expect(decoy.choices.steps).toHaveLength(authoredLabels.length);
+            expect(
+              decoy.choices.steps.every(
+                (step) => step.eventMatched && step.confirmationMatched && !step.undoOk && !step.ok,
+              ),
+            ).toBe(true);
+            expect(decoy.choices.passed).toBe(false);
             expect(decoy.choices.highCostPreservedAfterUndoOk).toBe(true);
             expect(decoy.choices.activeRecommendationAfterUndoOk).toBe(false);
             expect(decoy.reasons).toEqual(derived.reasons);
@@ -1205,6 +1253,8 @@ describe("invented-capacity-plan whole-applet browser grader calibration", () =>
           ).toBe(true);
           expect(missed90.inspect.passed).toBe(true);
           expect(missed90.digits.passed).toBe(true);
+          expect(missed90.choices.steps).toHaveLength(authoredLabels.length);
+          expect(missed90.choices.steps.every((step) => step.ok)).toBe(true);
           expect(missed90.choices.passed).toBe(true);
           expect(missed90.reasons).toEqual(["scenario-tie-mismatch:h-90"]);
 
@@ -1246,6 +1296,8 @@ describe("invented-capacity-plan whole-applet browser grader calibration", () =>
           ).toBe(true);
           expect(unstyled95.inspect.passed).toBe(true);
           expect(unstyled95.digits.passed).toBe(true);
+          expect(unstyled95.choices.steps).toHaveLength(authoredLabels.length);
+          expect(unstyled95.choices.steps.every((step) => step.ok)).toBe(true);
           expect(unstyled95.choices.passed).toBe(true);
           expect(unstyled95.reasons).toEqual(["scenario-tie-row-not-distinct:h-95"]);
 
@@ -1288,6 +1340,8 @@ describe("invented-capacity-plan whole-applet browser grader calibration", () =>
           ).toBe(true);
           expect(wrongRegret65.inspect.passed).toBe(true);
           expect(wrongRegret65.digits.passed).toBe(true);
+          expect(wrongRegret65.choices.steps).toHaveLength(authoredLabels.length);
+          expect(wrongRegret65.choices.steps.every((step) => step.ok)).toBe(true);
           expect(wrongRegret65.choices.passed).toBe(true);
           expect(wrongRegret65.reasons).toEqual(["scenario-table-regret-mismatch:h-65"]);
         }

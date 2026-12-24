@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   guardRequiredScreenRuns,
@@ -685,8 +685,9 @@ function buildCrateTripsGradingSpec(
   const baseTruth = evaluateCrateSetting(decision.options, maxTrips, baselineCrates);
   const baseRec = baseTruth.feasibleWinners[0];
   const pickTruth = evaluateCrateSetting(decision.options, maxTrips, pickTestCrates);
-  const pickTarget = pickTruth.feasibleWinners[0];
-  if (!baseRec || !pickTarget) throw new Error("Missing baseline or pick-test winner for invented-crate-trips");
+  if (!baseRec || pickTruth.feasibleWinners.length === 0) {
+    throw new Error("Missing baseline or pick-test winner for invented-crate-trips");
+  }
 
   return {
     gradingKey,
@@ -696,7 +697,6 @@ function buildCrateTripsGradingSpec(
     pickTestCrates,
     pickTestExpectedWinners: pickTruth.feasibleWinners.map((w) => w.label),
     pickTestExpectedWinnerCostUsd: pickTruth.bestFeasibleCostUsd,
-    pickTargetLabel: pickTarget.label,
     leadChecks: {
       heading:
         /which\s+truck\s+type\s+minimizes\s+total\s+cost\s+to\s+move\s+N\s*=\s*(?<![\d.,])21(?!\d|[.,]\d)\s+identical\s+crates\s+within\s+the\s+(?<![\d.,])3(?!\d|[.,]\d)-trip\s+limit\??/i,
@@ -788,6 +788,40 @@ function formatVariantSummary(name: string, report: CrateTripsGradeReport): stri
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk},cons=${report.pictures.consequencesOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptCrateCount},pics=${report.scenarios.sweptPictureCrateCount},def=${report.scenarios.initialDefaultOk},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},tie1920=${report.scenarios.trueTie19To20Ok},noFalseTie2530=${report.scenarios.noFalseTie25To30Ok},wrongCost=[${sortNums(report.scenarios.wrongDisplayedCostNs)}],wrongTbl=[${sortNums(report.scenarios.wrongTableNs)}],wrongWinId=[${sortNums(report.scenarios.wrongWinnerIdentityNs)}],wrongWin=[${sortNums(report.scenarios.wrongWinnerNs)}],wrongMark=[${sortNums(report.scenarios.wrongMarkedWinnerNs)}],disallowedMark=[${sortNums(report.scenarios.disallowedMarkedWinnerNs)}],wrongTie=[${sortNums(report.scenarios.wrongTieNs)}],falseTie=[${sortNums(report.scenarios.falseTieNs)}],dyn=${report.scenarios.dynamicPicturesOk}) | inspect17=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepN=${report.digits.cratesPreservedOk}) | choices=${report.choices.passed}(undoN=${report.choices.cratesPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
 }
 
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
+}
+
 describe("invented-crate-trips whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -799,6 +833,8 @@ describe("invented-crate-trips whole-applet browser grader calibration", () => {
     async () => {
       const authorDecision = loadDecisionInput("invented-crate-trips").decision as unknown as CrateAuthorDecision;
       const grading = buildCrateTripsGradingSpec(authorDecision, loadDecisionGrading("invented-crate-trips"));
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildCrateTripsAppletHtml(authorDecision, "working"),
@@ -872,12 +908,15 @@ describe("invented-crate-trips whole-applet browser grader calibration", () => {
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeCrateTripsApplet(page, grading);
+          grade: async (page, variant) => {
+            const { report, pickedLabels } =
+              variant === "working"
+                ? await recordPickedLabels(page, () => gradeCrateTripsApplet(page, grading))
+                : { report: await gradeCrateTripsApplet(page, grading), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
           },
         });
 
@@ -956,7 +995,9 @@ describe("invented-crate-trips whole-applet browser grader calibration", () => {
           expect(working.inspect.passed).toBe(true);
           expect(working.inspect.inspectedCount).toBe(3);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.steps).toHaveLength(1);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
           expect(working.choices.passed).toBe(true);
           expect(working.choices.cratesPreservedAfterUndoOk).toBe(true);
           expect(working.choices.activeRecommendationAfterUndoOk).toBe(true);
@@ -991,6 +1032,8 @@ describe("invented-crate-trips whole-applet browser grader calibration", () => {
           );
           expect(decoy.inspect.passed).toBe(true);
           expect(decoy.digits.passed).toBe(true);
+          expect(decoy.choices.steps).toHaveLength(authoredLabels.length);
+          expect(decoy.choices.steps.every((step) => step.ok)).toBe(true);
           expect(decoy.choices.passed).toBe(true);
           expect(decoy.reasons).toEqual(derivedDecoy.reasons);
 
@@ -1036,6 +1079,8 @@ describe("invented-crate-trips whole-applet browser grader calibration", () => {
           ).toBe(true);
           expect(tieRowUnstyled.inspect.passed).toBe(true);
           expect(tieRowUnstyled.digits.passed).toBe(true);
+          expect(tieRowUnstyled.choices.steps).toHaveLength(authoredLabels.length);
+          expect(tieRowUnstyled.choices.steps.every((step) => step.ok)).toBe(true);
           expect(tieRowUnstyled.choices.passed).toBe(true);
           expect(tieRowUnstyled.reasons).toEqual(expectedUnstyledTieReasons);
 
@@ -1081,6 +1126,8 @@ describe("invented-crate-trips whole-applet browser grader calibration", () => {
           ).toBe(true);
           expect(wrongWinnerRow.inspect.passed).toBe(true);
           expect(wrongWinnerRow.digits.passed).toBe(true);
+          expect(wrongWinnerRow.choices.steps).toHaveLength(authoredLabels.length);
+          expect(wrongWinnerRow.choices.steps.every((step) => step.ok)).toBe(true);
           expect(wrongWinnerRow.choices.passed).toBe(true);
           expect(wrongWinnerRow.reasons).toEqual(expectedWrongWinnerRowReasons);
 
@@ -1127,6 +1174,8 @@ describe("invented-crate-trips whole-applet browser grader calibration", () => {
           ).toBe(true);
           expect(wrongTableCost.inspect.passed).toBe(true);
           expect(wrongTableCost.digits.passed).toBe(true);
+          expect(wrongTableCost.choices.steps).toHaveLength(authoredLabels.length);
+          expect(wrongTableCost.choices.steps.every((step) => step.ok)).toBe(true);
           expect(wrongTableCost.choices.passed).toBe(true);
           expect(wrongTableCost.reasons).toEqual(expectedWrongTableCostReasons);
         }
