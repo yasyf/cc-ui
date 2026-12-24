@@ -70,7 +70,7 @@ export interface BakeryBoxesGradingSpec {
   baselinePeopleCount: number;
   baselineCostUsd: number;
   pickTestPeopleCount: number;
-  pickTargetLabel: string;
+  pickTargetLabels?: readonly string[];
   leadChecks: {
     heading: RegExp;
     purpose: RegExp;
@@ -898,10 +898,12 @@ export async function gradeBakeryBoxesApplet(
     if (!headcountPreservedOk) reasons.push("digits:headcount-not-preserved");
     const digitsPassed = focusSequenceOk && enterNoRecordOk && headcountPreservedOk;
 
-    // 5. Labelled one-step Pick Medium at N = 19 then Undo retaining N = 19
+    // 5. Labelled one-step Pick and Undo across all three bakeries by default at N = 19, retaining N = 19
     let headcountPreservedAfterUndoOk = true;
+    const pickTargetLabels =
+      grading.pickTargetLabels && grading.pickTargetLabels.length > 0 ? grading.pickTargetLabels : optionLabels;
 
-    const choiceSteps = await gradePickUndoChoices(page, [grading.pickTargetLabel], useTouch, reasons, async (label) => {
+    const choiceSteps = await gradePickUndoChoices(page, pickTargetLabels, useTouch, reasons, async (label) => {
       const restoredChoices = await Promise.all(optionLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
       const allVisible = restoredChoices.length === optionLabels.length && restoredChoices.every((el) => el !== null);
       const changeOrRecordedButtons = await page
@@ -912,11 +914,19 @@ export async function gradeBakeryBoxesApplet(
       if (controlsReady) {
         const inputVal = await peopleInput.inputValue();
         const regionLines = await readRegionLines(region);
+        const baselineLineAfter = regionLines.find((line) => /^Baseline\s+recommendation\b/i.test(line)) ?? "";
         const headcountLineAfter = regionLines.find((line) => /^Active\s+headcount\b/i.test(line)) ?? "";
         const winnerLineAfter = regionLines.find((line) => /^Active\s+recommendation\b/i.test(line)) ?? "";
         headcountKept =
           inputVal === String(grading.pickTestPeopleCount) &&
+          baselineLineMatches(
+            baselineLineAfter,
+            grading.baselinePeopleCount,
+            grading.gradingKey.truth.recommended,
+            grading.baselineCostUsd,
+          ) &&
           headcountLineMatches(headcountLineAfter, grading.pickTestPeopleCount) &&
+          winnerLineBeforePick.length > 0 &&
           winnerLineAfter === winnerLineBeforePick;
       }
 
@@ -930,7 +940,7 @@ export async function gradeBakeryBoxesApplet(
     });
 
     const choicesPassed =
-      choiceSteps.length === 1 && choiceSteps.every((s) => s.ok) && headcountPreservedAfterUndoOk;
+      choiceSteps.length === pickTargetLabels.length && choiceSteps.every((s) => s.ok) && headcountPreservedAfterUndoOk;
 
     const passed =
       reasons.length === 0 && leadPassed && picturesPassed && scenariosPassed && digitsPassed && choicesPassed;
