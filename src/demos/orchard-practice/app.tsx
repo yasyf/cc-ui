@@ -119,8 +119,8 @@ const useIsomorphicLayoutEffect =
 const REVEAL_PADDING_PX = 12;
 
 type RevealRequest =
-  | { kind: "fan-out-detail" }
-  | { kind: "branch-detail" }
+  | { kind: "fan-out-detail"; workerId: string }
+  | { kind: "branch-detail"; workerId: string }
   | { kind: "crew-member"; memberId: string }
   | { kind: "t14-replay" }
   | { kind: "stage-top" };
@@ -138,11 +138,41 @@ function revealRangeInView(
   if (topRect.height <= 0 && bottomRect.height <= 0) return;
   const vh = win.innerHeight;
   if (topRect.top >= 0 && bottomRect.bottom <= vh) return;
+  const span = bottomRect.bottom - topRect.top;
+  const pad =
+    span <= vh
+      ? Math.min(REVEAL_PADDING_PX, Math.max(0, Math.floor((vh - span) / 2)))
+      : REVEAL_PADDING_PX;
   const targetTop = Math.max(
     0,
-    Math.round(win.scrollY + topRect.top - REVEAL_PADDING_PX),
+    Math.floor(win.scrollY + topRect.top - pad),
   );
   win.scrollTo({ top: targetTop, left: win.scrollX, behavior: "instant" });
+}
+
+function revealDetailInView(
+  detail: HTMLElement,
+  tile: HTMLElement | null,
+): void {
+  const win = detail.ownerDocument.defaultView;
+  if (!win) return;
+  const detailRect = detail.getBoundingClientRect();
+  const tileRect = tile?.getBoundingClientRect() ?? null;
+  if (
+    tile &&
+    tileRect &&
+    tileRect.height > 0 &&
+    tileRect.top <= detailRect.top &&
+    detailRect.bottom - tileRect.top <= win.innerHeight - 2
+  ) {
+    revealRangeInView(tile, detail);
+  } else {
+    revealRangeInView(detail);
+  }
+  const hideBtn = detail.querySelector<HTMLButtonElement>(
+    "button[data-hide-detail]",
+  );
+  (hideBtn ?? tile)?.focus({ preventScroll: true });
 }
 
 function revealReplayInView(container: HTMLElement): void {
@@ -175,6 +205,9 @@ function revealReplayInView(container: HTMLElement): void {
     }
   }
   revealRangeInView(anchor, bottomEl);
+  card
+    ?.querySelector<HTMLButtonElement>("button[data-multi-agent-run-next]")
+    ?.focus({ preventScroll: true });
 }
 
 function scrollLogEventIntoView(container: HTMLElement, eventId: string): void {
@@ -328,7 +361,7 @@ export function OrchardPracticeApp({
     setAnnouncement(
       "Opened T-15 parallel grid with S6 selected: Bay C export failed at 3:40 AM.",
     );
-    requestReveal({ kind: "fan-out-detail" });
+    requestReveal({ kind: "fan-out-detail", workerId: "S6" });
   }, [requestReveal]);
 
   const jumpToRunningS5 = React.useCallback(() => {
@@ -339,7 +372,7 @@ export function OrchardPracticeApp({
     setAnnouncement(
       "Opened T-15 branches with S5 selected: attempt 2 running run_tests since 6:30 AM; join waits on S5.",
     );
-    requestReveal({ kind: "branch-detail" });
+    requestReveal({ kind: "branch-detail", workerId: "S5" });
   }, [requestReveal]);
 
   const jumpToCrewWorker = React.useCallback(
@@ -382,12 +415,28 @@ export function OrchardPracticeApp({
       const detail = stage.querySelector<HTMLElement>(
         '[data-piece="fan-out-grid"] [data-slot="fan-out-detail"]',
       );
-      if (detail) revealRangeInView(detail);
+      const tile =
+        Array.from(
+          stage.querySelectorAll<HTMLElement>(
+            '[data-piece="fan-out-grid"] button[data-fan-out-id]',
+          ),
+        ).find(
+          (el) => el.getAttribute("data-fan-out-id") === pendingReveal.workerId,
+        ) ?? null;
+      if (detail) revealDetailInView(detail, tile);
     } else if (pendingReveal.kind === "branch-detail") {
       const detail = stage.querySelector<HTMLElement>(
         '[data-piece="agent-branches"] [data-slot="branch-detail"]',
       );
-      if (detail) revealRangeInView(detail);
+      const tile =
+        Array.from(
+          stage.querySelectorAll<HTMLElement>(
+            '[data-piece="agent-branches"] button[data-branch-id]',
+          ),
+        ).find(
+          (el) => el.getAttribute("data-branch-id") === pendingReveal.workerId,
+        ) ?? null;
+      if (detail) revealDetailInView(detail, tile);
     } else if (pendingReveal.kind === "crew-member") {
       const member = Array.from(
         stage.querySelectorAll<HTMLElement>(

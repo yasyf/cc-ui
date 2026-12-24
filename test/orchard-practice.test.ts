@@ -1163,4 +1163,141 @@ describe("orchard practice standalone demo interactions", () => {
     },
     45_000,
   );
+
+  test(
+    "keyboard jumps focus visible results and keep fitting tile with detail",
+    async () => {
+      const server = startDemoServer();
+      const origin = `http://127.0.0.1:${server.port}`;
+
+      const pressJump = async (page: Page, jumpSel: string, readySel: string) => {
+        await page.evaluate((sel: string) => {
+          const btn = document
+            .getElementById("orchard-practice-host")!
+            .shadowRoot!.querySelector<HTMLButtonElement>(sel)!;
+          btn.scrollIntoView({ block: "center", inline: "nearest" });
+          btn.focus();
+        }, jumpSel);
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          (sel: string) =>
+            Boolean(
+              document
+                .getElementById("orchard-practice-host")
+                ?.shadowRoot?.querySelector(sel),
+            ),
+          readySel,
+        );
+      };
+
+      const readJump = (
+        page: Page,
+        focusSel: string,
+        resSel: string,
+        tileSel: string | null,
+      ) =>
+        page.evaluate(
+          (args: { focusSel: string; resSel: string; tileSel: string | null }) => {
+            const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+            const inView = (el: HTMLElement | null) => {
+              if (!el) return false;
+              const r = el.getBoundingClientRect();
+              return r.height > 0 && r.top >= -1 && r.bottom <= window.innerHeight + 1;
+            };
+            const active = shadow.activeElement as HTMLElement | null;
+            const res = shadow.querySelector<HTMLElement>(args.resSel);
+            const tile = args.tileSel ? shadow.querySelector<HTMLElement>(args.tileSel) : null;
+            const fits =
+              tile !== null &&
+              res !== null &&
+              res.getBoundingClientRect().bottom - tile.getBoundingClientRect().top <=
+                window.innerHeight - 2;
+            return {
+              focusMatches: Boolean(active?.matches(args.focusSel)),
+              focusInView: inView(active),
+              resultInView: inView(res),
+              tileInView: tile ? inView(tile) : null,
+              fits,
+            };
+          },
+          { focusSel, resSel, tileSel },
+        );
+
+      try {
+        for (const viewport of [
+          { width: 320, height: 568 },
+          { width: 390, height: 844 },
+          { width: 1280, height: 800 },
+        ]) {
+          const context = await browser.newContext({ viewport, hasTouch: false });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+
+          try {
+            await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+            await page.waitForFunction(
+              () => document.documentElement.dataset.orchardPracticeReady === "yes",
+            );
+
+            await pressJump(page, 'button[data-demo-jump="t15-s6"]', '[data-slot="fan-out-detail"]');
+            const s6 = await readJump(
+              page,
+              '[data-piece="fan-out-grid"] button[data-hide-detail]',
+              '[data-slot="fan-out-detail"]',
+              '[data-piece="fan-out-grid"] button[data-fan-out-id="S6"]',
+            );
+            expect(s6).toEqual({
+              focusMatches: true,
+              focusInView: true,
+              resultInView: true,
+              tileInView: true,
+              fits: true,
+            });
+
+            await pressJump(page, 'button[data-demo-jump="t15-s5"]', '[data-slot="branch-detail"]');
+            const s5 = await readJump(
+              page,
+              '[data-piece="agent-branches"] button[data-hide-detail]',
+              '[data-slot="branch-detail"]',
+              '[data-piece="agent-branches"] button[data-branch-id="S5"]',
+            );
+            expect(s5.focusMatches).toBe(true);
+            expect(s5.focusInView).toBe(true);
+            expect(s5.resultInView).toBe(true);
+            if (viewport.height >= 800) expect(s5.fits).toBe(true);
+            if (s5.fits) expect(s5.tileInView).toBe(true);
+
+            await pressJump(
+              page,
+              'button[data-demo-jump="t14-replay"]',
+              '[data-slot="demo-stage"][data-active-step="t14-replay"]',
+            );
+            const replay = await readJump(
+              page,
+              "button[data-multi-agent-run-next]",
+              '[data-slot="multi-agent-run-log"]',
+              null,
+            );
+            expect(replay).toEqual({
+              focusMatches: true,
+              focusInView: true,
+              resultInView: true,
+              tileInView: null,
+              fits: false,
+            });
+            expect(errors).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
 });
