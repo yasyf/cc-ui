@@ -65,7 +65,7 @@ export interface ShuttleDeadlineGradingSpec {
   pickTestExpectedWinners: readonly string[];
   pickTestExpectedOnTimePct: number;
   pickTestExpectedLatePct: number;
-  pickTargetLabel: string;
+  pickTargetLabels?: readonly string[];
   leadChecks: {
     heading: RegExp;
     purpose: RegExp;
@@ -1055,13 +1055,15 @@ export async function gradeShuttleDeadlineApplet(
     if (!deadlinePreservedOk) reasons.push("digits:deadline-not-preserved");
     const digitsPassed = focusSequenceOk && enterNoRecordOk && deadlinePreservedOk;
 
-    // 5. Labelled one-step Pick B once at D = 17, confirmation, and Undo preserving D = 17 + correct active recommendation
+    // 5. Labelled one-step Pick and Undo across all three shuttles by default at D = 17, preserving D = 17 + active recommendation
     let deadlinePreservedAfterUndoOk = true;
     let activeRecommendationAfterUndoOk = true;
+    const pickTargetLabels =
+      grading.pickTargetLabels && grading.pickTargetLabels.length > 0 ? grading.pickTargetLabels : optionLabels;
 
     const choiceSteps = await gradePickUndoChoices(
       page,
-      [grading.pickTargetLabel],
+      pickTargetLabels,
       useTouch,
       reasons,
       async (label) => {
@@ -1119,7 +1121,7 @@ export async function gradeShuttleDeadlineApplet(
     );
 
     const choicesPassed =
-      choiceSteps.length === 1 &&
+      choiceSteps.length === pickTargetLabels.length &&
       choiceSteps.every((s) => s.ok) &&
       deadlinePreservedAfterUndoOk &&
       activeRecommendationAfterUndoOk;
