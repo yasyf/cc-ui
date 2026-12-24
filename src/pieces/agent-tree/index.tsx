@@ -49,6 +49,7 @@ export interface AgentTreeProps {
   defaultSelectedId?: string | null;
   selectedId?: string | null;
   onSelect?: (node: AgentTreeNode) => void;
+  selectRootOnExpand?: boolean;
   renderNodeMeta?: (
     node: AgentTreeNode,
     state: AgentTreeNodeRenderState,
@@ -126,6 +127,7 @@ export function AgentTree({
   defaultSelectedId = null,
   selectedId: controlledSelectedId,
   onSelect,
+  selectRootOnExpand = false,
   renderNodeMeta,
   className,
 }: AgentTreeProps) {
@@ -171,23 +173,6 @@ export function AgentTree({
     nodeRefs.current.get(id)?.focus();
   }, []);
 
-  const setNodeExpanded = React.useCallback(
-    (id: string, nextOpen: boolean) => {
-      const next = new Set(activeExpandedIds);
-      if (nextOpen) {
-        next.add(id);
-      } else {
-        next.delete(id);
-      }
-      const nextList = Array.from(next);
-      if (controlledExpandedIds === undefined) {
-        setUncontrolledExpanded(nextList);
-      }
-      onExpandedChange?.(nextList, id, nextOpen);
-    },
-    [activeExpandedIds, controlledExpandedIds, onExpandedChange],
-  );
-
   const selectNode = React.useCallback(
     (node: AgentTreeNode) => {
       setFocusedId(node.id);
@@ -197,6 +182,32 @@ export function AgentTree({
       onSelect?.(node);
     },
     [controlledSelectedId, onSelect],
+  );
+
+  const setNodeExpanded = React.useCallback(
+    (node: AgentTreeNode, nextOpen: boolean, isRoot: boolean) => {
+      const next = new Set(activeExpandedIds);
+      if (nextOpen) {
+        next.add(node.id);
+      } else {
+        next.delete(node.id);
+      }
+      const nextList = Array.from(next);
+      if (controlledExpandedIds === undefined) {
+        setUncontrolledExpanded(nextList);
+      }
+      onExpandedChange?.(nextList, node.id, nextOpen);
+      if (nextOpen && isRoot && selectRootOnExpand) {
+        selectNode(node);
+      }
+    },
+    [
+      activeExpandedIds,
+      controlledExpandedIds,
+      onExpandedChange,
+      selectNode,
+      selectRootOnExpand,
+    ],
   );
 
   const handleNodeKeyDown = React.useCallback(
@@ -213,7 +224,7 @@ export function AgentTree({
         case "ArrowLeft": {
           event.preventDefault();
           if (hasChildren && isExpanded) {
-            setNodeExpanded(node.id, false);
+            setNodeExpanded(node, false, parentId === null);
             focusNode(node.id);
           } else if (parentId) {
             focusNode(parentId);
@@ -223,7 +234,7 @@ export function AgentTree({
         case "ArrowRight": {
           event.preventDefault();
           if (hasChildren && !isExpanded) {
-            setNodeExpanded(node.id, true);
+            setNodeExpanded(node, true, parentId === null);
             focusNode(node.id);
           } else if (hasChildren && isExpanded) {
             const firstChild = node.children?.[0];
@@ -373,7 +384,7 @@ export function AgentTree({
         data-state={isExpanded ? "open" : "closed"}
         className="min-w-0"
       >
-        <Collapsible open={isExpanded} onOpenChange={(next) => setNodeExpanded(node.id, next)}>
+        <Collapsible open={isExpanded} onOpenChange={(next) => setNodeExpanded(node, next, depth === 0)}>
           <div data-slot="agent-tree-row" className="flex min-w-0 items-start gap-1">
             <CollapsibleTrigger asChild>
               <Button

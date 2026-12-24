@@ -11,7 +11,10 @@ import {
 export type { AgentTreeNode, AgentTreeNodeRenderState, AgentTreeStatus };
 
 export interface AgentFleetProps
-  extends Omit<AgentTreeProps, "nodes" | "defaultExpandedIds" | "expandedIds"> {
+  extends Omit<
+    AgentTreeProps,
+    "nodes" | "defaultExpandedIds" | "expandedIds" | "selectRootOnExpand"
+  > {
   /** Request roots and descendants; every node must have a non-blank, globally unique public `id`. */
   requests: readonly AgentTreeNode[];
   /** Optional public root `id` to open initially (`null` starts collapsed; `undefined` opens the first expandable root). */
@@ -73,6 +76,9 @@ function initialOpenRootId(
   return openRoot ? openRoot.id : null;
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
 export function AgentFleet({
   requests,
   defaultOpenRequestId,
@@ -104,6 +110,11 @@ export function AgentFleet({
     [effectiveChildIds, effectiveOpenRootId],
   );
 
+  const openRootIdRef = React.useRef<string | null>(effectiveOpenRootId);
+  useIsomorphicLayoutEffect(() => {
+    openRootIdRef.current = effectiveOpenRootId;
+  }, [effectiveOpenRootId]);
+
   const handleExpandedChange = React.useCallback(
     (treeExpandedIds: string[], changedId: string, expanded: boolean) => {
       const nextOpenRootId = index.expandableRootIds.has(changedId)
@@ -116,6 +127,7 @@ export function AgentFleet({
       const nextChildIds = treeExpandedIds.filter((id) =>
         index.expandableChildIds.has(id),
       );
+      openRootIdRef.current = nextOpenRootId;
       setExpansion({ openRootId: nextOpenRootId, childIds: nextChildIds });
       onExpandedChange?.(
         nextOpenRootId ? [nextOpenRootId, ...nextChildIds] : nextChildIds,
@@ -128,14 +140,13 @@ export function AgentFleet({
 
   const handleSelect = React.useCallback(
     (node: AgentTreeNode) => {
-      if (index.expandableRootIds.has(node.id) && effectiveOpenRootId !== node.id) {
+      if (index.expandableRootIds.has(node.id) && openRootIdRef.current !== node.id) {
         handleExpandedChange([...effectiveExpandedIds, node.id], node.id, true);
       }
       onSelect?.(node);
     },
     [
       effectiveExpandedIds,
-      effectiveOpenRootId,
       handleExpandedChange,
       index.expandableRootIds,
       onSelect,
@@ -150,6 +161,7 @@ export function AgentFleet({
       expandedIds={effectiveExpandedIds}
       onExpandedChange={handleExpandedChange}
       onSelect={handleSelect}
+      selectRootOnExpand
       className={cn(
         "[&_button]:min-h-11 [&_button]:min-w-11 [&_[data-slot=agent-tree-row]>span[aria-hidden=true]]:size-11",
         className,

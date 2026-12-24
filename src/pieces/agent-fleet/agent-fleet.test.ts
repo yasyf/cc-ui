@@ -793,4 +793,161 @@ document.documentElement.dataset.fixtureReady = "yes";
     },
     25_000,
   );
+
+  test(
+    `moves aria-current and roving tab stop on chevron and ArrowRight request switches (${desktopViewport.name})`,
+    async () => {
+      await withPiecePage(fixture, desktopViewport, async (page) => {
+        const readSwitchState = () =>
+          page.evaluate(() => ({
+            visibleNodeIds: Array.from(
+              document.querySelectorAll<HTMLElement>("#fleet-host [data-node-id]"),
+              (el) => el.dataset.nodeId ?? "",
+            ),
+            currentIds: Array.from(
+              document.querySelectorAll<HTMLElement>(
+                '#fleet-host button[data-agent-tree-node][aria-current="true"]',
+              ),
+              (el) => el.getAttribute("data-agent-tree-node") ?? "",
+            ),
+            tabStopIds: Array.from(
+              document.querySelectorAll<HTMLElement>(
+                '#fleet-host button[data-agent-tree-node][tabindex="0"]',
+              ),
+              (el) => el.getAttribute("data-agent-tree-node") ?? "",
+            ),
+            activeNode:
+              document.activeElement?.getAttribute("data-agent-tree-node") ?? null,
+          }));
+
+        const waitForOpen = (openId: "faster-map" | "dark-mode") => {
+          const closedId = openId === "faster-map" ? "dark-mode" : "faster-map";
+          return page.waitForFunction(
+            ({ open, closed }: { open: string; closed: string }) =>
+              document
+                .querySelector(`[data-node-id="${open}"]`)
+                ?.getAttribute("aria-expanded") === "true" &&
+              document
+                .querySelector(`[data-node-id="${closed}"]`)
+                ?.getAttribute("aria-expanded") === "false",
+            { open: openId, closed: closedId },
+          );
+        };
+
+        const resetEvents = () =>
+          page.evaluate(() => {
+            (
+              window as unknown as { __agentFleetFixture: FleetHarnessApi }
+            ).__agentFleetFixture.resetEvents();
+          });
+
+        const expectTabLandsOn = async (nodeId: string) => {
+          await page.locator("#before-fleet").focus();
+          await page.keyboard.press("Tab");
+          expect(
+            await page.evaluate(
+              () => document.activeElement?.getAttribute("data-agent-tree-node") ?? null,
+            ),
+          ).toBe(nodeId);
+        };
+
+        await page.evaluate((requests: AgentTreeNode[]) => {
+          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+            .__agentFleetFixture;
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "switch-selection",
+            requests,
+            defaultOpenRequestId: "faster-map",
+            trackCallbacks: true,
+          });
+        }, DRIVE_FLEET_FIXTURE);
+
+        await activateControl(page.locator('button[data-agent-tree-node="faster-map"]'), false);
+        await resetEvents();
+        await activateControl(page.locator('button[data-agent-tree-fold="dark-mode"]'), false);
+        await waitForOpen("dark-mode");
+
+        expect(await readSwitchState()).toMatchObject({
+          visibleNodeIds: ["faster-map", "dark-mode", "t-13"],
+          currentIds: ["dark-mode"],
+          tabStopIds: ["dark-mode"],
+        });
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["dark-mode"],
+          buttonIds: ["dark-mode"],
+        });
+        const chevronToDarkEvents = await readFleetEvents(page);
+        expect(chevronToDarkEvents.expandedEvents).toEqual([
+          { expandedIds: ["dark-mode"], changedId: "dark-mode", expanded: true },
+        ]);
+        expect(chevronToDarkEvents.selectedEvents).toEqual([
+          { id: "dark-mode", label: "Dark mode", sameRef: true },
+        ]);
+        await expectTabLandsOn("dark-mode");
+
+        await activateControl(page.locator('button[data-agent-tree-node="t-13"]'), false);
+        await resetEvents();
+        await activateControl(page.locator('button[data-agent-tree-fold="faster-map"]'), false);
+        await waitForOpen("faster-map");
+
+        expect(await readSwitchState()).toMatchObject({
+          visibleNodeIds: ["faster-map", "t-11", "t-12", "t-14", "dark-mode"],
+          currentIds: ["faster-map"],
+          tabStopIds: ["faster-map"],
+        });
+        const chevronToFasterEvents = await readFleetEvents(page);
+        expect(chevronToFasterEvents.expandedEvents).toEqual([
+          { expandedIds: ["faster-map"], changedId: "faster-map", expanded: true },
+        ]);
+        expect(chevronToFasterEvents.selectedEvents).toEqual([
+          { id: "faster-map", label: "Faster map", sameRef: true },
+        ]);
+        await expectTabLandsOn("faster-map");
+
+        await activateControl(page.locator('button[data-agent-tree-node="t-11"]'), false);
+        await resetEvents();
+        await page.locator('button[data-agent-tree-node="t-11"]').focus();
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("ArrowRight");
+        await waitForOpen("dark-mode");
+
+        expect(await readSwitchState()).toEqual({
+          visibleNodeIds: ["faster-map", "dark-mode", "t-13"],
+          currentIds: ["dark-mode"],
+          tabStopIds: ["dark-mode"],
+          activeNode: "dark-mode",
+        });
+        const arrowToDarkEvents = await readFleetEvents(page);
+        expect(arrowToDarkEvents.expandedEvents).toEqual([
+          { expandedIds: ["dark-mode"], changedId: "dark-mode", expanded: true },
+        ]);
+        expect(arrowToDarkEvents.selectedEvents).toEqual([
+          { id: "dark-mode", label: "Dark mode", sameRef: true },
+        ]);
+
+        await resetEvents();
+        await page.keyboard.press("ArrowUp");
+        await page.keyboard.press("ArrowRight");
+        await waitForOpen("faster-map");
+
+        expect(await readSwitchState()).toEqual({
+          visibleNodeIds: ["faster-map", "t-11", "t-12", "t-14", "dark-mode"],
+          currentIds: ["faster-map"],
+          tabStopIds: ["faster-map"],
+          activeNode: "faster-map",
+        });
+        const arrowToFasterEvents = await readFleetEvents(page);
+        expect(arrowToFasterEvents.expandedEvents).toEqual([
+          { expandedIds: ["faster-map"], changedId: "faster-map", expanded: true },
+        ]);
+        expect(arrowToFasterEvents.selectedEvents).toEqual([
+          { id: "faster-map", label: "Faster map", sameRef: true },
+        ]);
+      });
+    },
+    25_000,
+  );
 });

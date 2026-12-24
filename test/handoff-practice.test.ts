@@ -111,6 +111,22 @@ async function readFleetDemoSnapshot(page: Page) {
             (el) => el.dataset.nodeId ?? "",
           )
         : [],
+      currentNodeIds: section
+        ? Array.from(
+            section.querySelectorAll<HTMLElement>(
+              'button[data-agent-tree-node][aria-current="true"]',
+            ),
+            (el) => el.getAttribute("data-agent-tree-node") ?? "",
+          )
+        : [],
+      tabStopNodeIds: section
+        ? Array.from(
+            section.querySelectorAll<HTMLElement>(
+              'button[data-agent-tree-node][tabindex="0"]',
+            ),
+            (el) => el.getAttribute("data-agent-tree-node") ?? "",
+          )
+        : [],
       fleetText: section?.textContent?.trim() ?? "",
       decisionPanelPresent:
         shadow.querySelector('[data-slot="handoff-decision-panel"]') !== null,
@@ -387,11 +403,88 @@ describe("handoff practice undo deadline and expiry focus", () => {
             ]);
             expect(afterKeyboardSwitch.activeTreeNode).toBe("faster-map");
             expect(afterKeyboardSwitch.focusVisible).toBe(true);
+            expect(afterKeyboardSwitch.currentNodeIds).toEqual(["faster-map"]);
+            expect(afterKeyboardSwitch.tabStopNodeIds).toEqual(["faster-map"]);
             expect(afterKeyboardSwitch.handoffState?.approved).toBe(false);
             expect(afterKeyboardSwitch.handoffState?.decisionOpen).toBe(false);
             expect(afterKeyboardSwitch.handoffState?.approvalCount).toBe(0);
             expect(afterKeyboardSwitch.undersizedButtons).toEqual([]);
             expect(afterKeyboardSwitch.overflow).toBe(false);
+
+            await activateControl(
+              fleet.locator('button[data-agent-tree-node="t-11"]'),
+              vp.hasTouch,
+            );
+            await activateControl(
+              fleet.locator('button[data-agent-tree-fold="dark-mode"]'),
+              vp.hasTouch,
+            );
+            await waitForOpenRoot(page, "dark-mode");
+
+            const afterWorkerChevron = await readFleetDemoSnapshot(page);
+            expect(afterWorkerChevron.visibleNodeIds).toEqual([
+              "faster-map",
+              "dark-mode",
+              "t-13",
+            ]);
+            expect(afterWorkerChevron.currentNodeIds).toEqual(["dark-mode"]);
+            expect(afterWorkerChevron.tabStopNodeIds).toEqual(["dark-mode"]);
+
+            await activateControl(
+              fleet.locator('button[data-agent-tree-fold="faster-map"]'),
+              vp.hasTouch,
+            );
+            await waitForOpenRoot(page, "faster-map");
+
+            const afterRequestChevron = await readFleetDemoSnapshot(page);
+            expect(afterRequestChevron.visibleNodeIds).toEqual([
+              "faster-map",
+              "t-11",
+              "t-12",
+              "dark-mode",
+            ]);
+            expect(afterRequestChevron.currentNodeIds).toEqual(["faster-map"]);
+            expect(afterRequestChevron.tabStopNodeIds).toEqual(["faster-map"]);
+
+            await fleet.locator('button[data-agent-tree-node="faster-map"]').focus();
+            await page.keyboard.press("ArrowDown");
+            await page.keyboard.press("ArrowDown");
+            await page.keyboard.press("ArrowDown");
+            await page.keyboard.press("ArrowRight");
+            await waitForOpenRoot(page, "dark-mode");
+
+            const afterRequestArrowRight = await readFleetDemoSnapshot(page);
+            expect(afterRequestArrowRight.visibleNodeIds).toEqual([
+              "faster-map",
+              "dark-mode",
+              "t-13",
+            ]);
+            expect(afterRequestArrowRight.currentNodeIds).toEqual(["dark-mode"]);
+            expect(afterRequestArrowRight.tabStopNodeIds).toEqual(["dark-mode"]);
+            expect(afterRequestArrowRight.activeTreeNode).toBe("dark-mode");
+            expect(afterRequestArrowRight.focusVisible).toBe(true);
+
+            await activateControl(
+              fleet.locator('button[data-agent-tree-node="t-13"]'),
+              vp.hasTouch,
+            );
+            await fleet.locator('button[data-agent-tree-node="t-13"]').focus();
+            await page.keyboard.press("ArrowUp");
+            await page.keyboard.press("ArrowUp");
+            await page.keyboard.press("ArrowRight");
+            await waitForOpenRoot(page, "faster-map");
+
+            const afterWorkerArrowRight = await readFleetDemoSnapshot(page);
+            expect(afterWorkerArrowRight.visibleNodeIds).toEqual([
+              "faster-map",
+              "t-11",
+              "t-12",
+              "dark-mode",
+            ]);
+            expect(afterWorkerArrowRight.currentNodeIds).toEqual(["faster-map"]);
+            expect(afterWorkerArrowRight.tabStopNodeIds).toEqual(["faster-map"]);
+            expect(afterWorkerArrowRight.activeTreeNode).toBe("faster-map");
+            expect(afterWorkerArrowRight.focusVisible).toBe(true);
 
             expect(errors).toEqual([]);
           } finally {
