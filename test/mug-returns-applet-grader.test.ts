@@ -20,6 +20,7 @@ import {
   defaultMistakeNets,
   gapMatchesState,
   gradeMugReturnsApplet,
+  gradeMugReturnsFirstLossActivation,
   matchesOptionCashFlow,
   matchesOptionConsequence,
   matchesOptionStock,
@@ -29,6 +30,7 @@ import {
   usdPattern,
   winnerMatchesState,
   type LossSetting,
+  type MugFirstLossActivationReport,
   type MugGradeReport,
   type MugOptionLabel,
   type MugOptionOutcomeSnapshot,
@@ -553,6 +555,12 @@ function createReferenceMugAdapter(): MugPageAdapter {
       await activateControl(btn.first(), useTouch);
     },
 
+    async locateLossControl(page: Page, loss: LossSetting): Promise<Locator | null> {
+      const btn = page.getByRole("button", { name: new RegExp(`^L\\s*=\\s*${loss}$`) });
+      if ((await btn.count()) !== 1 || !(await btn.first().isVisible())) return null;
+      return btn.first();
+    },
+
     async readLoss(page: Page): Promise<LossSetting | null> {
       const active = page.locator('button.loss-btn[aria-pressed="true"]');
       if ((await active.count()) !== 1 || !(await active.first().isVisible())) return null;
@@ -664,6 +672,32 @@ function formatVariantSummary(name: string, report: MugGradeReport): string {
 }
 
 const DEFAULT_KEYS = ["L-3", "return-L-3"] as const;
+
+type FirstLossVariant = "working" | "readout-below-fold";
+
+interface FirstLossCase {
+  key: string;
+  variant: FirstLossVariant;
+  loss: 0 | 10;
+}
+
+const ACTIVE_READOUT_MARKER = '<div class="readout-box is-active" data-active-readout';
+
+function buildBelowFoldCopy(workingHtml: string): string {
+  if (!workingHtml.includes(ACTIVE_READOUT_MARKER)) {
+    throw new Error("Expected active readout container in working mug returns applet HTML");
+  }
+  return workingHtml.replace(
+    ACTIVE_READOUT_MARKER,
+    `<div style="height:1100px;grid-column:1/-1" aria-hidden="true"></div>\n      ${ACTIVE_READOUT_MARKER}`,
+  );
+}
+
+function expectedActiveSummaryForState(state: MugStateExpectation): string {
+  const winner = state.options[state.winner];
+  const runnerUp = state.options[state.runnerUp];
+  return `Live result (L = ${state.loss}): ${state.winner} has the lowest net USD ${winner.netUsd} — paid USD ${winner.paidUsd}, returned USD ${winner.returnedUsd} — USD ${state.runnerUpGapUsd} below runner-up ${state.runnerUp} (net USD ${runnerUp.netUsd}).`;
+}
 
 describe("invented-mug-returns whole-applet browser grader calibration", () => {
   let browser: Browser;
@@ -836,6 +870,192 @@ describe("invented-mug-returns whole-applet browser grader calibration", () => {
       }
     },
     150_000,
+  );
+
+  test(
+    "reveals the recomputed winner in the active readout after one L = 0 or L = 10 activation without scrolling and rejects a below-fold active readout at 390 touch and 1280 pointer",
+    async () => {
+      const authorDecision = loadDecisionInput("invented-mug-returns").decision as unknown as MugAuthorDecision;
+      const grading = buildMugGradingSpec(loadDecisionGrading("invented-mug-returns"));
+      const adapter = createReferenceMugAdapter();
+      const stateFor = (loss: LossSetting): MugStateExpectation => {
+        const match = grading.states.find((state) => state.loss === loss && state.key !== "return-L-3");
+        if (!match) throw new Error(`Missing mug-returns scenario state for L = ${loss}`);
+        return match;
+      };
+      const state3 = stateFor(3);
+      const state0 = stateFor(0);
+      const state10 = stateFor(10);
+      expect(state0.winner).toBe(MUG_OPT_RENT);
+      expect(state0.winnerNetUsd).toBe(30);
+      expect(state10.winner).toBe(MUG_OPT_DISPOSABLE);
+      expect(state10.winnerNetUsd).toBe(90);
+
+      const stateByLoss: Record<0 | 10, MugStateExpectation> = { 0: state0, 10: state10 };
+      const expectedConsequenceByLoss: Record<0 | 10, string> = {
+        0: expectedActiveSummaryForState(state0),
+        10: expectedActiveSummaryForState(state10),
+      };
+
+      const workingHtml = buildMugReturnsAppletHtml(authorDecision, "working");
+      const htmlByVariant: Record<FirstLossVariant, string> = {
+        working: workingHtml,
+        "readout-below-fold": buildBelowFoldCopy(workingHtml),
+      };
+      const cases: readonly FirstLossCase[] = [
+        { key: "working:L-0", variant: "working", loss: 0 },
+        { key: "working:L-10", variant: "working", loss: 10 },
+        { key: "readout-below-fold:L-0", variant: "readout-below-fold", loss: 0 },
+        { key: "readout-below-fold:L-10", variant: "readout-below-fold", loss: 10 },
+      ];
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as FirstLossVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const allowedUrls = new Set([
+          `${base}/index.js`,
+          `${base}/core.js`,
+          `${base}/working`,
+          `${base}/readout-below-fold`,
+        ]);
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const runsByViewport = await runViewportCasesConcurrently({
+          browser,
+          viewports,
+          cases,
+          allowedUrls,
+          concurrencyPerViewport: 2,
+          caseUrl: (item) => `${base}/${item.variant}`,
+          caseName: (item) => item.key,
+          grade: (page, item) =>
+            gradeMugReturnsFirstLossActivation(page, grading, adapter, {
+              loss: item.loss,
+              expectedConsequence: expectedConsequenceByLoss[item.loss],
+            }),
+        });
+
+        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "mug-returns-first-tap")) {
+          console.log(
+            [
+              `[mug-returns-first-tap] ${viewport.label}`,
+              ...results.map(({ item, report }) => {
+                const rect = report.effect.consequenceRect;
+                const box = rect ? `top=${rect.top},bottom=${rect.bottom}` : "rect=none";
+                const reasonText = report.reasons.length > 0 ? report.reasons.join(",") : "none";
+                return `  ${item.key}: ${report.passed ? "PASS" : "FAIL"} | reason=${reasonText} | ${box} | activeInView=${report.activeReadoutInView} | scrollY=${report.scrollYAfter} | pointers=${report.trustedPointerTypes.join(",")}`;
+              }),
+            ].join("\n"),
+          );
+
+          const reportFor = (key: string): MugFirstLossActivationReport => {
+            const match = results.find((entry) => entry.item.key === key);
+            if (!match) throw new Error(`Missing first-tap report for ${key}`);
+            return match.report;
+          };
+
+          const expectedPointers = viewport.hasTouch ? ["touch"] : ["mouse"];
+          const initialSummaryExpected = expectedActiveSummaryForState(state3);
+
+          for (const loss of [0, 10] as const) {
+            const expectedState = stateByLoss[loss];
+            const working = reportFor(`working:L-${loss}`);
+            expect(working.initialLoss).toBe(3);
+            expect(working.initialDefaultOk).toBe(true);
+            expect(working.initialActiveWinners).toEqual([MUG_OPT_BUY]);
+            expect(working.initialActiveNetUsd).toBe(72);
+            expect(working.initialActiveText).toContain(initialSummaryExpected);
+            expect(working.initialScrollX).toBe(0);
+            expect(working.initialScrollY).toBe(0);
+            expect(working.passed).toBe(true);
+            expect(working.reasons).toEqual([]);
+            expect(working.effect.passed).toBe(true);
+            expect(working.effect.reason).toBeNull();
+            expect(working.effect.consequenceRect).not.toBeNull();
+            if (working.effect.consequenceRect) {
+              expect(working.effect.consequenceRect.width).toBeGreaterThan(0);
+              expect(working.effect.consequenceRect.height).toBeGreaterThan(0);
+              expect(working.effect.consequenceRect.left).toBeGreaterThanOrEqual(-1);
+              expect(working.effect.consequenceRect.right).toBeLessThanOrEqual(viewport.width + 1);
+              expect(working.effect.consequenceRect.top).toBeGreaterThanOrEqual(-1);
+              expect(working.effect.consequenceRect.bottom).toBeLessThanOrEqual(viewport.height + 1);
+            }
+            expect(working.activeReadoutInView).toBe(true);
+            expect(working.activeReadoutHasConsequence).toBe(true);
+            expect(working.baselineActiveDistinctOk).toBe(true);
+            expect(working.lossAfter).toBe(loss);
+            expect(working.activeWinnersAfter).toEqual([expectedState.winner]);
+            expect(working.activeNetUsdAfter).toBe(expectedState.winnerNetUsd);
+            expect(working.activeGapUsdAfter).toBe(expectedState.runnerUpGapUsd);
+            expect(working.activeTextAfter).toContain(expectedConsequenceByLoss[loss]);
+            expect(working.controlOk).toBe(true);
+            expect(working.stockOk).toBe(true);
+            expect(working.cashFlowsOk).toBe(true);
+            expect(working.winnerOk).toBe(true);
+            expect(working.gapOk).toBe(true);
+            expect(working.baselineOk).toBe(true);
+            expect(working.consequencesOk).toBe(true);
+            expect(working.noRecordOk).toBe(true);
+            expect(working.scrollXAfter).toBe(0);
+            expect(working.scrollYAfter).toBe(0);
+            expect(working.trustedPointerTypes).toEqual(expectedPointers);
+
+            const belowFold = reportFor(`readout-below-fold:L-${loss}`);
+            expect(belowFold.initialLoss).toBe(3);
+            expect(belowFold.initialDefaultOk).toBe(true);
+            expect(belowFold.initialActiveWinners).toEqual([MUG_OPT_BUY]);
+            expect(belowFold.initialActiveNetUsd).toBe(72);
+            expect(belowFold.initialActiveText).toContain(initialSummaryExpected);
+            expect(belowFold.initialScrollX).toBe(0);
+            expect(belowFold.initialScrollY).toBe(0);
+            expect(belowFold.passed).toBe(false);
+            expect(belowFold.effect.passed).toBe(false);
+            expect(belowFold.effect.reason).toBe("consequence-out-of-view");
+            expect(belowFold.effect.consequenceRect).not.toBeNull();
+            expect(belowFold.effect.consequenceRect?.top ?? -1).toBeGreaterThanOrEqual(viewport.height);
+            expect(belowFold.activeReadoutInView).toBe(false);
+            expect(belowFold.activeReadoutHasConsequence).toBe(true);
+            expect(belowFold.baselineActiveDistinctOk).toBe(true);
+            expect(belowFold.lossAfter).toBe(loss);
+            expect(belowFold.activeWinnersAfter).toEqual([expectedState.winner]);
+            expect(belowFold.activeNetUsdAfter).toBe(expectedState.winnerNetUsd);
+            expect(belowFold.activeGapUsdAfter).toBe(expectedState.runnerUpGapUsd);
+            expect(belowFold.controlOk).toBe(true);
+            expect(belowFold.stockOk).toBe(true);
+            expect(belowFold.cashFlowsOk).toBe(true);
+            expect(belowFold.winnerOk).toBe(true);
+            expect(belowFold.gapOk).toBe(true);
+            expect(belowFold.baselineOk).toBe(true);
+            expect(belowFold.consequencesOk).toBe(true);
+            expect(belowFold.noRecordOk).toBe(true);
+            expect(belowFold.scrollXAfter).toBe(0);
+            expect(belowFold.scrollYAfter).toBe(0);
+            expect(belowFold.trustedPointerTypes).toEqual(expectedPointers);
+            expect(belowFold.reasons).toEqual(["consequence-out-of-view"]);
+          }
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
   );
 });
 
