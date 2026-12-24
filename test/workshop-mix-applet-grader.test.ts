@@ -23,7 +23,7 @@ import {
   type WorkshopTableRowExpectation,
 } from "./workshop-mix-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "rounded-decoy";
+type AppletVariant = "working" | "decoy" | "rounded-decoy" | "offscreen-winner";
 
 interface WorkshopAuthorOption {
   id: string;
@@ -294,7 +294,7 @@ function buildWorkshopMixAppletHtml(decision: WorkshopAuthorDecision, variant: A
     <div class="summary-box">
       <p id="baseline-line"></p>
       <p id="active-mix-line"></p>
-      <p id="active-winner-line"></p>
+      <p id="active-winner-line"${variant === "offscreen-winner" ? ' style="margin-top:960px"' : ""}></p>
     </div>
     <table class="workshop-table" aria-label="Per-format pilot group rates, historical pooled rate, target contributions, and projected completion">
       <thead>
@@ -885,12 +885,22 @@ function buildWorkshopMixGradingSpec(gradingKey: DecisionGradingKey): WorkshopMi
     }),
   );
 
+  const step0 = scenarioSteps.find((step) => step.beginnerSharePct === 0);
+  const step0Winner = step0?.expectedWinners[0];
+  if (!step0 || step0.expectedWinners.length !== 1 || !step0Winner) {
+    throw new Error("invented-workshop-mix grading spec requires a single winner at X = 0%");
+  }
   const pickTruth = evalTruth(pickTestBeginnerSharePct);
 
   return {
     gradingKey,
     baselineBeginnerSharePct,
     baselineExpectedRate: reduceRatio(33, 40),
+    firstPresetVisibleCheck: {
+      fromBeginnerSharePct: baselineBeginnerSharePct,
+      presetBeginnerSharePct: step0.beginnerSharePct,
+      expectedConsequence: `Active recommendation (X = ${step0.beginnerSharePct}%): ${step0Winner} wins at ${formatExactPct2(step0.expectedWinnerRate)} projected completion`,
+    },
     pickTestBeginnerSharePct,
     pickTestExpectedWholeRoundedPcts: pickTruth.wholeRounded,
     pickTestExpectedWinners: pickTruth.winners.map((w) => w.label),
@@ -993,7 +1003,7 @@ function formatReasonSummary(reasons: readonly string[]): string {
 
 function formatVariantSummary(name: string, report: WorkshopMixGradeReport): string {
   const reasons = formatReasonSummary(report.reasons);
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptMixCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},r49=${report.scenarios.falseRoundedTie49Ok},t50=${report.scenarios.trueTie50Ok},r51=${report.scenarios.falseRoundedTie51Ok},wrong=${report.scenarios.strictWrongMixes.length},ties=${report.scenarios.wrongTieMixes.length},lastB=${report.scenarios.strictlyLastRecommendedMixes.length},dyn=${report.scenarios.dynamicPicturesOk}) | inspect25=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepX=${report.digits.mixPreservedOk}) | choices=${report.choices.passed}(undoX=${report.choices.mixPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptMixCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},firstVis=${report.scenarios.firstPresetVisibleOk},end=${report.scenarios.endpointsOk},r49=${report.scenarios.falseRoundedTie49Ok},t50=${report.scenarios.trueTie50Ok},r51=${report.scenarios.falseRoundedTie51Ok},wrong=${report.scenarios.strictWrongMixes.length},ties=${report.scenarios.wrongTieMixes.length},lastB=${report.scenarios.strictlyLastRecommendedMixes.length},dyn=${report.scenarios.dynamicPicturesOk}) | inspect25=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepX=${report.digits.mixPreservedOk}) | choices=${report.choices.passed}(undoX=${report.choices.mixPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
 }
 
 describe("invented-workshop-mix whole-applet browser grader calibration", () => {
@@ -1003,7 +1013,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
   }, 45_000);
 
   test(
-    "passes working workshop-mix applet and rejects matched pooled-rate and rounded-ranking decoys for exact ranking errors at 390 touch and 1280 desktop",
+    "passes working workshop-mix applet and rejects pooled-rate, rounded-ranking, and offscreen-winner variants for exact errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-workshop-mix")
         .decision as unknown as WorkshopAuthorDecision;
@@ -1013,6 +1023,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
         working: buildWorkshopMixAppletHtml(authorDecision, "working"),
         decoy: buildWorkshopMixAppletHtml(authorDecision, "decoy"),
         "rounded-decoy": buildWorkshopMixAppletHtml(authorDecision, "rounded-decoy"),
+        "offscreen-winner": buildWorkshopMixAppletHtml(authorDecision, "offscreen-winner"),
       };
 
       const server = Bun.serve({
@@ -1041,13 +1052,14 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy", "rounded-decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "rounded-decoy", "offscreen-winner"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
           `${base}/rounded-decoy`,
+          `${base}/offscreen-winner`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -1069,6 +1081,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           const working = results.find((entry) => entry.item === "working")?.report;
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const roundedDecoy = results.find((entry) => entry.item === "rounded-decoy")?.report;
+          const offscreenWinner = results.find((entry) => entry.item === "offscreen-winner")?.report;
           const roundedFalseTieMixes = roundedDecoy
             ? [...roundedDecoy.scenarios.strictWrongMixes].sort((a, b) => a - b)
             : [];
@@ -1084,7 +1097,8 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
           expect(roundedDecoy).toBeDefined();
-          if (!working || !decoy || !roundedDecoy) continue;
+          expect(offscreenWinner).toBeDefined();
+          if (!working || !decoy || !roundedDecoy || !offscreenWinner) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1095,6 +1109,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           expect(working.scenarios.sweptMixCount).toBe(101);
           expect(working.scenarios.fixedBaselinePreservedOk).toBe(true);
           expect(working.scenarios.baselineActiveWalkOk).toBe(true);
+          expect(working.scenarios.firstPresetVisibleOk).toBe(true);
           expect(working.scenarios.endpointsOk).toBe(true);
           expect(working.scenarios.falseRoundedTie49Ok).toBe(true);
           expect(working.scenarios.trueTie50Ok).toBe(true);
@@ -1120,6 +1135,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           expect(decoy.scenarios.sweptMixCount).toBe(101);
           expect(decoy.scenarios.fixedBaselinePreservedOk).toBe(true);
           expect(decoy.scenarios.baselineActiveWalkOk).toBe(false);
+          expect(decoy.scenarios.firstPresetVisibleOk).toBe(false);
           expect(decoy.scenarios.endpointsOk).toBe(false);
           expect(decoy.scenarios.falseRoundedTie49Ok).toBe(false);
           expect(decoy.scenarios.trueTie50Ok).toBe(false);
@@ -1151,6 +1167,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           expect(roundedDecoy.scenarios.sweptMixCount).toBe(101);
           expect(roundedDecoy.scenarios.fixedBaselinePreservedOk).toBe(true);
           expect(roundedDecoy.scenarios.baselineActiveWalkOk).toBe(false);
+          expect(roundedDecoy.scenarios.firstPresetVisibleOk).toBe(true);
           expect(roundedDecoy.scenarios.endpointsOk).toBe(true);
           expect(roundedDecoy.scenarios.falseRoundedTie49Ok).toBe(false);
           expect(roundedDecoy.scenarios.trueTie50Ok).toBe(true);
@@ -1176,6 +1193,30 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           expect(roundedDecoy.choices.mixPreservedAfterUndoOk).toBe(true);
           expect(roundedDecoy.choices.activeRecommendationAfterUndoOk).toBe(true);
           expect(roundedDecoy.reasons).toEqual(expectedRoundedDecoyReasons);
+
+          expect(offscreenWinner.passed).toBe(false);
+          expect(offscreenWinner.reasons).toEqual(["scenarios:consequence-out-of-view"]);
+          expect(offscreenWinner.hasHorizontalOverflow).toBe(false);
+          expect(offscreenWinner.lead.passed).toBe(true);
+          expect(offscreenWinner.pictures.passed).toBe(true);
+          expect(offscreenWinner.scenarios.passed).toBe(false);
+          expect(offscreenWinner.scenarios.firstPresetVisibleOk).toBe(false);
+          expect(offscreenWinner.scenarios.sweptMixCount).toBe(101);
+          expect(offscreenWinner.scenarios.steps.every((step) => step.ok)).toBe(true);
+          expect(offscreenWinner.scenarios.fixedBaselinePreservedOk).toBe(true);
+          expect(offscreenWinner.scenarios.baselineActiveWalkOk).toBe(true);
+          expect(offscreenWinner.scenarios.endpointsOk).toBe(true);
+          expect(offscreenWinner.scenarios.falseRoundedTie49Ok).toBe(true);
+          expect(offscreenWinner.scenarios.trueTie50Ok).toBe(true);
+          expect(offscreenWinner.scenarios.falseRoundedTie51Ok).toBe(true);
+          expect(offscreenWinner.scenarios.bandSwitchesOk).toBe(true);
+          expect(offscreenWinner.scenarios.dynamicPicturesOk).toBe(true);
+          expect(offscreenWinner.scenarios.strictWrongMixes).toEqual([]);
+          expect(offscreenWinner.scenarios.wrongTieMixes).toEqual([]);
+          expect(offscreenWinner.scenarios.strictlyLastRecommendedMixes).toEqual([]);
+          expect(offscreenWinner.inspect.passed).toBe(true);
+          expect(offscreenWinner.digits.passed).toBe(true);
+          expect(offscreenWinner.choices.passed).toBe(true);
         }
       } finally {
         server.stop(true);
