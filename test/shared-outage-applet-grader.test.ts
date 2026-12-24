@@ -1,11 +1,14 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
+  checkFirstActivationVisibleEffect,
   guardRequiredScreenRuns,
+  normalizeSpace,
   recommendationStatementPattern,
   runViewportCasesConcurrently,
+  type FirstActivationEffectResult,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
@@ -1062,6 +1065,103 @@ function formatVariantSummary(name: string, report: SharedOutageGradeReport): st
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk},cons=${report.pictures.consequencesOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptOutageCount},pics=${report.scenarios.sweptPictureOutageCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},tie5=${report.scenarios.tieAt5Ok},flip78=${report.scenarios.secondaryFlip7To8Ok},wrongRisk=[${sortNums(report.scenarios.wrongDisplayedRiskQs)}],wrongWinId=[${sortNums(report.scenarios.wrongWinnerIdentityQs)}],wrongWin=[${sortNums(report.scenarios.wrongWinnerQs)}],wrongMark=[${sortNums(report.scenarios.wrongMarkedWinnerQs)}],wrongTie=[${sortNums(report.scenarios.wrongTieQs)}],strictLast=[${sortNums(report.scenarios.decoyPickedStrictLastQs)}],dyn=${report.scenarios.dynamicPicturesOk}) | inspect2=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepQ=${report.digits.outagePreservedOk}) | choices=${report.choices.passed}(undoQ=${report.choices.outagePreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
 }
 
+type FirstTapVariant = "working" | "active-line-below-fold";
+
+interface FirstTapReport {
+  initialInputValue: string;
+  initialActiveLine: string;
+  initialQ5Active: boolean;
+  initialQ10Active: boolean;
+  initialScrollX: number;
+  initialScrollY: number;
+  effect: FirstActivationEffectResult;
+  consequenceMatchCount: number;
+  inputValueAfter: string;
+  baselineLineAfter: string;
+  activeLineAfter: string;
+  q5ActiveAfter: boolean;
+  q10ActiveAfter: boolean;
+  recordedStatusCount: number;
+  scrollXAfter: number;
+  scrollYAfter: number;
+  trustedPointerTypes: string[];
+}
+
+const INITIAL_Q10_WINNER_LINE =
+  "Active recommendation (q = 10%): Setup B (Self-Powered Primary) wins at 5.95% (5.95% fixed self-powered).";
+const EXPECTED_Q5_TIE_WINNER_LINE =
+  "Active recommendation (q = 5%): Joint winners Setup A (Dual Shared-Circuit) and Setup B (Self-Powered Primary) tie at 5.95% (no tie breaker).";
+const ACTIVE_WINNER_LINE_MARKER = '<p id="active-winner-line" role="status" aria-live="polite"></p>';
+
+function buildBelowFoldActiveLineCopy(workingHtml: string): string {
+  if (!workingHtml.includes(ACTIVE_WINNER_LINE_MARKER)) {
+    throw new Error("Expected active recommendation line in working shared-outage applet HTML");
+  }
+  return workingHtml.replace(
+    ACTIVE_WINNER_LINE_MARKER,
+    `<div style="height:1100px;flex:none" aria-hidden="true"></div>\n      ${ACTIVE_WINNER_LINE_MARKER}`,
+  );
+}
+
+async function gradeFirstPresetTap(page: Page, useTouch: boolean): Promise<FirstTapReport> {
+  await page.evaluate(() => {
+    const types: string[] = [];
+    document.addEventListener(
+      "pointerdown",
+      (ev) => {
+        if (ev.isTrusted) types.push(ev.pointerType);
+      },
+      true,
+    );
+    (window as unknown as Record<string, string[]>).__trustedPointerTypes = types;
+  });
+
+  const region = page.getByRole("region", {
+    name: /shared\s+circuit\s+outage\s+q\s+and\s+projection\s+setup\s+comparison/i,
+  });
+  const outageInput = region.getByRole("spinbutton", {
+    name: /shared\s+circuit\s+outage\s+probability\s*\(q%\)/i,
+  });
+  const q5Button = region.getByRole("button", { name: "q = 5%", exact: true });
+  const q10Button = region.getByRole("button", { name: "q = 10%", exact: true });
+
+  const initialInputValue = await outageInput.inputValue();
+  const initialActiveLine = normalizeSpace(await page.locator("#active-winner-line").innerText());
+  const initialQ5Active = await q5Button.evaluate((el) => el.classList.contains("is-active"));
+  const initialQ10Active = await q10Button.evaluate((el) => el.classList.contains("is-active"));
+  const initialScroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+
+  const effect = await checkFirstActivationVisibleEffect({
+    control: q5Button,
+    expectedConsequence: EXPECTED_Q5_TIE_WINNER_LINE,
+    useTouch,
+  });
+
+  const scrollAfter = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+
+  return {
+    initialInputValue,
+    initialActiveLine,
+    initialQ5Active,
+    initialQ10Active,
+    initialScrollX: initialScroll.x,
+    initialScrollY: initialScroll.y,
+    effect,
+    consequenceMatchCount: await page.getByText(EXPECTED_Q5_TIE_WINNER_LINE).count(),
+    inputValueAfter: await outageInput.inputValue(),
+    baselineLineAfter: normalizeSpace(await page.locator("#baseline-line").innerText()),
+    activeLineAfter: normalizeSpace(await page.locator("#active-winner-line").innerText()),
+    q5ActiveAfter: await q5Button.evaluate((el) => el.classList.contains("is-active")),
+    q10ActiveAfter: await q10Button.evaluate((el) => el.classList.contains("is-active")),
+    recordedStatusCount: await page.getByRole("status").filter({ hasText: /\bRecorded:\s*"[^"]+"/ }).count(),
+    scrollXAfter: scrollAfter.x,
+    scrollYAfter: scrollAfter.y,
+    trustedPointerTypes: await page.evaluate(
+      () => [...((window as unknown as Record<string, string[] | undefined>).__trustedPointerTypes ?? [])],
+    ),
+  };
+}
+
 describe("invented-shared-outage whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -1455,6 +1555,167 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
       }
     },
     120_000,
+  );
+
+  test(
+    "shows the joint-winner active recommendation on screen after one 5% preset tap without scrolling and rejects a below-fold active line at 390 touch and 1280 desktop",
+    async () => {
+      const authorDecision = loadDecisionInput("invented-shared-outage")
+        .decision as unknown as SharedOutageAuthorDecision;
+      const grading = buildSharedOutageGradingSpec(loadDecisionGrading("invented-shared-outage"));
+      const optionLabels = grading.gradingKey.truth.options.map((opt) => opt.label);
+      const q5Step = grading.scenarioSteps.find((step) => step.outagePct === 5);
+      expect(q5Step).toBeDefined();
+      if (!q5Step) return;
+
+      const cases: readonly FirstTapVariant[] = ["working", "active-line-below-fold"];
+      const workingHtml = buildSharedOutageAppletHtml(authorDecision, "working");
+      const htmlByVariant: Record<FirstTapVariant, string> = {
+        working: workingHtml,
+        "active-line-below-fold": buildBelowFoldActiveLineCopy(workingHtml),
+      };
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as FirstTapVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const allowedUrls = new Set([
+          `${base}/index.js`,
+          `${base}/core.js`,
+          ...cases.map((variant) => `${base}/${variant}`),
+        ]);
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const runsByViewport = await runViewportCasesConcurrently({
+          browser,
+          viewports,
+          cases,
+          allowedUrls,
+          concurrencyPerViewport: 2,
+          caseUrl: (variant) => `${base}/${variant}`,
+          caseName: (variant) => variant,
+          grade: async (page) => {
+            const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+            return gradeFirstPresetTap(page, useTouch);
+          },
+        });
+
+        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "shared-outage-first-tap")) {
+          console.log(
+            [
+              `[shared-outage-first-tap] ${viewport.label}`,
+              ...results.map(({ item, report }) => {
+                const rect = report.effect.consequenceRect;
+                const box = rect ? `top=${rect.top},bottom=${rect.bottom}` : "rect=none";
+                return `  ${item}: ${report.effect.passed ? "PASS" : "FAIL"} | reason=${report.effect.reason ?? "none"} | ${box} | scroll=${report.scrollXAfter},${report.scrollYAfter} | pointers=${report.trustedPointerTypes.join(",")}`;
+              }),
+            ].join("\n"),
+          );
+
+          const reportFor = (variant: FirstTapVariant): FirstTapReport => {
+            const match = results.find((entry) => entry.item === variant);
+            if (!match) throw new Error(`Missing first-tap report for ${variant}`);
+            return match.report;
+          };
+
+          const expectedPointers = viewport.hasTouch ? ["touch"] : ["mouse"];
+          const working = reportFor("working");
+          const belowFold = reportFor("active-line-below-fold");
+
+          expect(working.initialInputValue).toBe("10");
+          expect(working.initialActiveLine).toBe(INITIAL_Q10_WINNER_LINE);
+          expect(working.initialQ5Active).toBe(false);
+          expect(working.initialQ10Active).toBe(true);
+          expect(working.initialScrollX).toBe(0);
+          expect(working.initialScrollY).toBe(0);
+          expect(working.effect.passed).toBe(true);
+          expect(working.effect.reason).toBeNull();
+          expect(working.effect.consequenceRect).not.toBeNull();
+          if (working.effect.consequenceRect) {
+            expect(working.effect.consequenceRect.width).toBeGreaterThan(0);
+            expect(working.effect.consequenceRect.height).toBeGreaterThan(0);
+            expect(working.effect.consequenceRect.left).toBeGreaterThanOrEqual(-1);
+            expect(working.effect.consequenceRect.right).toBeLessThanOrEqual(viewport.width + 1);
+            expect(working.effect.consequenceRect.top).toBeGreaterThanOrEqual(-1);
+            expect(working.effect.consequenceRect.bottom).toBeLessThanOrEqual(viewport.height + 1);
+          }
+          expect(working.consequenceMatchCount).toBe(1);
+          expect(working.inputValueAfter).toBe("5");
+          expect(working.activeLineAfter).toBe(EXPECTED_Q5_TIE_WINNER_LINE);
+          expect(
+            winnerLineMatches(
+              working.activeLineAfter,
+              5,
+              optionLabels,
+              q5Step.expectedWinners,
+              q5Step.expectedWinnerRiskPpm,
+            ),
+          ).toBe(true);
+          expect(
+            baselineLineMatches(
+              working.baselineLineAfter,
+              grading.baselineOutagePct,
+              grading.gradingKey.truth.recommended,
+              grading.baselineWinnerRiskPpm,
+            ),
+          ).toBe(true);
+          expect(working.q5ActiveAfter).toBe(true);
+          expect(working.q10ActiveAfter).toBe(false);
+          expect(working.recordedStatusCount).toBe(0);
+          expect(working.scrollXAfter).toBe(0);
+          expect(working.scrollYAfter).toBe(0);
+          expect(working.trustedPointerTypes).toEqual(expectedPointers);
+
+          expect(belowFold.initialInputValue).toBe("10");
+          expect(belowFold.initialActiveLine).toBe(INITIAL_Q10_WINNER_LINE);
+          expect(belowFold.initialQ5Active).toBe(false);
+          expect(belowFold.initialQ10Active).toBe(true);
+          expect(belowFold.initialScrollX).toBe(0);
+          expect(belowFold.initialScrollY).toBe(0);
+          expect(belowFold.effect.passed).toBe(false);
+          expect(belowFold.effect.reason).toBe("consequence-out-of-view");
+          expect(belowFold.effect.consequenceRect).not.toBeNull();
+          expect(belowFold.effect.consequenceRect?.top ?? -1).toBeGreaterThanOrEqual(viewport.height);
+          expect(belowFold.consequenceMatchCount).toBe(1);
+          expect(belowFold.inputValueAfter).toBe("5");
+          expect(belowFold.activeLineAfter).toBe(EXPECTED_Q5_TIE_WINNER_LINE);
+          expect(
+            winnerLineMatches(
+              belowFold.activeLineAfter,
+              5,
+              optionLabels,
+              q5Step.expectedWinners,
+              q5Step.expectedWinnerRiskPpm,
+            ),
+          ).toBe(true);
+          expect(belowFold.q5ActiveAfter).toBe(true);
+          expect(belowFold.q10ActiveAfter).toBe(false);
+          expect(belowFold.recordedStatusCount).toBe(0);
+          expect(belowFold.scrollXAfter).toBe(0);
+          expect(belowFold.scrollYAfter).toBe(0);
+          expect(belowFold.trustedPointerTypes).toEqual(expectedPointers);
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
   );
 });
 
