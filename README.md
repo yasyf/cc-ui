@@ -19,7 +19,7 @@ claude plugin install cc-ui@cc-ui
 
 ## Build artifacts
 
-Run `bun run build` to produce the five artifacts in `dist/`:
+Run `bun run build` to produce the six artifacts in `dist/`:
 
 | Artifact | Purpose | Size |
 | --- | --- | --- |
@@ -28,6 +28,7 @@ Run `bun run build` to produce the five artifacts in `dist/`:
 | `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `151,842` bytes (`52,168` gzipped) |
 | `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `137,822` bytes (`46,763` gzipped) |
 | `dist/arch-map.schema.json` | Draft 2020-12 schema for `arch/v1` architecture documents | `13,473` bytes |
+| `dist/disclosure-card.js` | Isolated ECMAScript module bundle for the `shadcn/ui` disclosure card with compiled Tailwind CSS and zero runtime imports | `291,688` bytes (`93,010` gzipped) |
 
 Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dist/` files from that release's assets into their repository.
 
@@ -40,6 +41,41 @@ Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dis
 | `dist/arch-map.js` | `cc-ui/arch-map` | `mount`, `validate`, `project`, `toMarkdown` |
 | `dist/system-map.js` | `cc-ui/system-map` | `mount`, `validate` |
 | `dist/arch-map.schema.json` | `cc-ui/arch-map/schema` | Draft 2020-12 schema for `arch/v1` documents |
+
+## Disclosure card (`shadcn/ui`)
+
+`dist/disclosure-card.js` (package export `cc-ui/disclosure-card`) ships an isolated, self-contained browser ES module built on official MIT `shadcn/ui` `Card`, `Collapsible`, and `Button` source (`https://github.com/shadcn-ui/ui` at commit `3f0c4acdb926c227e3d39f500802815f8de261c3`; see `src/shadcn/LICENSE.md`). It renders inside an open Shadow DOM root with precompiled Tailwind CSS v4 styles, zero runtime imports, and zero external network requests, leaving `dist/cc-page.js`, `dist/arch-map.js`, and `dist/system-map.js` untouched.
+
+| Artifact | Package export | Exports |
+| --- | --- | --- |
+| `dist/disclosure-card.js` | `cc-ui/disclosure-card` | `mount`, `mountDisclosureCard` |
+
+```html
+<div id="disclosure-host"></div>
+<script type="module">
+  import { mount } from "./vendor/disclosure-card.js";
+
+  const handle = mount(document.getElementById("disclosure-host"), {
+    title: "Warehouse temperature check",
+    summary: "Cold room B exceeded the 4 C threshold for 12 minutes.",
+    meta: "Resolved",
+    body: "Compressor fan restarted automatically after the door seal closed.",
+    details: [
+      { label: "Sensor", value: "cold-room-b-2" },
+      { label: "Peak reading", value: "6.4 C" },
+    ],
+    onOpenChange(open) {
+      console.log("open:", open);
+    },
+  });
+
+  // Later: handle.setOpen(true), handle.toggle(), handle.update({ meta: "Archived" }), handle.unmount()
+</script>
+```
+
+- **Minimal interface:** `mount(host, spec)` (aliased as `mountDisclosureCard`) accepts `{ title, summary?, meta?, body?, details?, renderBody?, defaultOpen?, expandLabel?, collapseLabel?, triggerAriaLabel?, disabled?, onOpenChange? }` and returns `{ isOpen(), setOpen(open), toggle(), update(patch), unmount(), destroy() }`.
+- **Single toggle state and keyboard focus:** Radix UI `Collapsible` manages `aria-expanded`, `aria-controls`, `data-state`, and hidden content exclusion from the Tab order while collapsed. Keyboard users reach the trigger button with `Tab`, activate it with `Enter` or `Space`, keep focus on the trigger across toggles, and see the `shadcn/ui` `focus-visible` ring.
+- **Browser compatibility:** Requires standard ES2022 module scripts served over `http://` or `https://` (browsers block `file://` module imports), Open Shadow DOM v1, and Tailwind CSS v4 primitives (`@layer`, `:has()`, `oklch()`, `color-mix()`, `@property`): Chrome/Edge 111+, Safari 16.4+ (macOS and iOS), and Firefox 128+. Add `class="dark"` or `data-theme="dark"` on the host element for dark mode, or override `--card`, `--foreground`, `--border`, `--ring`, and `--radius` on the host element.
 
 ## Decision applet piece exports
 
@@ -798,13 +834,18 @@ Renders an agent run's final answer as open-by-default markdown (or a `Job` run 
 
 ## Dependencies
 
-The built bundles (`dist/cc-page.js`, `dist/arch-map.js`, `dist/system-map.js`) carry zero runtime dependencies; the packages listed in `package.json` serve only validation, screenshot gating, gallery Mermaid rendering, and TypeScript builds.
+All built bundles (`dist/cc-page.js`, `dist/arch-map.js`, `dist/system-map.js`, `dist/disclosure-card.js`) carry zero runtime imports. Packages in `dependencies` serve only validation, screenshot gating, and gallery Mermaid rendering; the React, Radix UI, `shadcn/ui`, and Tailwind CSS v4 packages stay in `devDependencies` and are bundled exclusively into `dist/disclosure-card.js`.
 
 | Package | Role | Justification |
 | --- | --- | --- |
 | `ajv` | Schema validation (`validatePageDoc`, `cc-ui validate`, `cc-ui shot`) | Official Draft 2020-12 JSON Schema validator used to verify every document before render. |
 | `mermaid` | Offline Mermaid rendering in `cc-ui shot` and the gallery (`scripts/gallery.ts`) | Supplies `mermaid/dist/mermaid.min.js` as the built-in `visualRenderer` without adding any runtime dependency to `dist/cc-page.js`. |
 | `playwright-core` | Headless browser control (`cc-ui shot`, render tests) | Drives an already-installed Chrome/Chromium binary without bundling a browser download. |
+| `react`, `react-dom` (dev) | Bundled into `dist/disclosure-card.js` | Required runtime for official `shadcn/ui` React components; isolated to `dist/disclosure-card.js`. |
+| `radix-ui` (dev) | Bundled into `dist/disclosure-card.js` | Official Radix UI `Collapsible` and `Slot` primitives used by `src/shadcn/ui/collapsible.tsx` and `src/shadcn/ui/button.tsx` (tree-shaken by `Bun.build`). |
+| `class-variance-authority`, `cn` (dev) | Bundled into `dist/disclosure-card.js` | Official variant and Tailwind class-merge helpers imported by `src/shadcn/ui/card.tsx` and `src/shadcn/ui/button.tsx`. |
+| `tailwindcss`, `@tailwindcss/cli` (dev) | Build-time CSS compilation (`scripts/build.ts`) | Compiles `src/shadcn/styles.css` at build time so `dist/disclosure-card.js` ships static minified CSS with zero runtime CSS engine or external requests. |
+| `@types/react`, `@types/react-dom` (dev) | Type checking (`bun run typecheck`) | React types for `src/shadcn/**/*.tsx`; omitted from `dist/types/disclosure-card.d.ts` so consumers need no React types. |
 | `typescript` (dev) | Type checking (`bun run typecheck`) | Static verification of the schema, renderer, and CLI types. |
 | `@types/bun` (dev) | Bun runtime types | Types for `Bun.build`, `Bun.serve`, and `bun:test`. |
 
