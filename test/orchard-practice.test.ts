@@ -1687,4 +1687,108 @@ describe("orchard practice standalone demo interactions", () => {
     },
     45_000,
   );
+
+  test(
+    "320x568 branches keyboard navigation follows rendered CSS order without changing selection",
+    async () => {
+      const server = startDemoServer();
+      const origin = `http://127.0.0.1:${server.port}`;
+      const context = await browser.newContext({
+        viewport: { width: 320, height: 568 },
+        hasTouch: false,
+      });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      const readBranchNav = () =>
+        page.evaluate(() => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const active = shadow.activeElement as HTMLElement | null;
+          const selected = shadow.querySelector<HTMLButtonElement>(
+            '[data-piece="agent-branches"] button[data-branch-id][data-selected="true"]',
+          );
+          return {
+            activeBranchId: active?.getAttribute("data-branch-id") ?? null,
+            selectedBranchId: selected?.getAttribute("data-branch-id") ?? null,
+            detailOpen: shadow.querySelector('[data-slot="branch-detail"]') !== null,
+          };
+        });
+
+      try {
+        await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+        await page.waitForFunction(
+          () => document.documentElement.dataset.orchardPracticeReady === "yes",
+        );
+
+        await page.evaluate(() => {
+          const btn = document
+            .getElementById("orchard-practice-host")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('button[data-demo-jump="t15-s5"]')!;
+          btn.scrollIntoView({ block: "center", inline: "nearest" });
+          btn.focus();
+        });
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => {
+          const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+          return Boolean(
+            shadow?.querySelector('[data-slot="branch-detail"]') &&
+              shadow.activeElement?.matches(
+                '[data-piece="agent-branches"] button[data-hide-detail]',
+              ),
+          );
+        });
+
+        await page.keyboard.press("Shift+Tab");
+
+        const placement = await page.evaluate(() => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const s5 = shadow.querySelector<HTMLButtonElement>(
+            '[data-piece="agent-branches"] button[data-branch-id="S5"]',
+          )!;
+          const s6 = shadow.querySelector<HTMLButtonElement>(
+            '[data-piece="agent-branches"] button[data-branch-id="S6"]',
+          )!;
+          return {
+            s5Order: getComputedStyle(s5).order,
+            s6Order: getComputedStyle(s6).order,
+            s5Top: s5.getBoundingClientRect().top,
+            s6Bottom: s6.getBoundingClientRect().bottom,
+          };
+        });
+        expect(placement.s5Order).toBe("1");
+        expect(placement.s6Order).toBe("0");
+        expect(placement.s5Top).toBeGreaterThanOrEqual(placement.s6Bottom);
+        expect(await readBranchNav()).toEqual({
+          activeBranchId: "S5",
+          selectedBranchId: "S5",
+          detailOpen: true,
+        });
+
+        for (const [key, expectedBranchId] of [
+          ["ArrowUp", "S6"],
+          ["ArrowUp", "S4"],
+          ["Home", "S1"],
+          ["End", "S5"],
+          ["ArrowDown", "S5"],
+        ] as const) {
+          await page.keyboard.press(key);
+          expect(await readBranchNav()).toEqual({
+            activeBranchId: expectedBranchId,
+            selectedBranchId: "S5",
+            detailOpen: true,
+          });
+        }
+
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
 });

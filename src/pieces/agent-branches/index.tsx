@@ -235,6 +235,21 @@ export function validateAgentBranchesProps(props: AgentBranchesProps): void {
   }
 }
 
+function getRenderedLaneOrder(
+  count: number,
+  laneEls: readonly (HTMLButtonElement | null)[],
+  win: Window | null,
+): number[] {
+  const entries = Array.from({ length: count }, (_, index) => {
+    const el = laneEls[index] ?? null;
+    const parsed =
+      el && win ? Number.parseInt(win.getComputedStyle(el).order, 10) : 0;
+    return { index, order: Number.isFinite(parsed) ? parsed : 0 };
+  });
+  entries.sort((a, b) => a.order - b.order || a.index - b.index);
+  return entries.map((entry) => entry.index);
+}
+
 export function AgentBranches({
   title,
   description,
@@ -308,26 +323,44 @@ export function AgentBranches({
     index: number,
   ) => {
     if (branches.length === 0) return;
-    let nextIndex: number | null = null;
-    if (event.key === "ArrowDown") {
-      nextIndex = Math.min(index + 1, branches.length - 1);
-    } else if (event.key === "ArrowUp") {
-      nextIndex = Math.max(index - 1, 0);
-    } else if (event.key === "Home") {
-      nextIndex = 0;
-    } else if (event.key === "End") {
-      nextIndex = branches.length - 1;
-    } else if (event.key === "Escape" && selectedBranch !== null) {
+    if (event.key === "Escape" && selectedBranch !== null) {
       event.preventDefault();
       commitSelection(null, true);
       return;
     }
-
-    if (nextIndex !== null) {
-      event.preventDefault();
-      setFocusedIndex(nextIndex);
-      laneRefs.current[nextIndex]?.focus();
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
     }
+
+    const ordered = getRenderedLaneOrder(
+      branches.length,
+      laneRefs.current,
+      event.currentTarget.ownerDocument?.defaultView ?? null,
+    );
+    const pos = ordered.indexOf(index);
+    if (pos === -1) return;
+
+    let nextPos = pos;
+    if (event.key === "ArrowDown") {
+      nextPos = Math.min(pos + 1, ordered.length - 1);
+    } else if (event.key === "ArrowUp") {
+      nextPos = Math.max(pos - 1, 0);
+    } else if (event.key === "Home") {
+      nextPos = 0;
+    } else if (event.key === "End") {
+      nextPos = ordered.length - 1;
+    }
+
+    const nextIndex = ordered[nextPos];
+    if (nextIndex === undefined) return;
+    event.preventDefault();
+    setFocusedIndex(nextIndex);
+    laneRefs.current[nextIndex]?.focus();
   };
 
   const allBranchesDone =
