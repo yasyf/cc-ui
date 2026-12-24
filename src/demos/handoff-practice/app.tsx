@@ -1,4 +1,5 @@
 import * as React from "react";
+import { AgentFleet } from "../../pieces/agent-fleet/index.tsx";
 import { AgentStatusBadge, Badge } from "../../pieces/agent-shared/index.tsx";
 import { HandoffSwimlanes } from "../../pieces/handoff-swimlanes/index.tsx";
 import { Button } from "../../shadcn/ui/button.tsx";
@@ -10,6 +11,7 @@ import {
   CardTitle,
 } from "../../shadcn/ui/card.tsx";
 import {
+  DRIVE_FLEET_FIXTURE,
   PRACTICE_BANNER_TEXT,
   T14_DECISION,
   T14_DECISION_LABEL,
@@ -443,6 +445,20 @@ export function HandoffPracticeApp({
           ) : null}
         </section>
       ) : null}
+
+      <section
+        aria-label="Request switching practice"
+        data-slot="fleet-practice-section"
+        className="min-w-0"
+      >
+        <AgentFleet
+          title="Request switching practice"
+          description="Independent invented fixture — not linked to the T-14 handoff above; nothing is sent. Open Faster map or Dark mode to switch requests; opening one folds the other."
+          ariaLabel="Request switching practice"
+          requests={DRIVE_FLEET_FIXTURE}
+          defaultOpenRequestId="faster-map"
+        />
+      </section>
     </div>
   );
 }

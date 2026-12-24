@@ -91,3 +91,5 @@ export const T14_SUMMARY_TEXT = formatHandoffsSummary(
 );
 
 export const T14_DECISION_LABEL = formatDecisionLabel(T14_DECISION);
+
+export { DRIVE_FLEET_FIXTURE } from "../../pieces/agent-fleet/demo-data.ts";

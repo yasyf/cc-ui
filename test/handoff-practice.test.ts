@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { UNDO_WINDOW_SECONDS } from "../src/demos/handoff-practice/data.ts";
+import { activateControl } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 
 const DEMO_OUT_DIR = resolve(import.meta.dir, "../demos/handoff-practice");
@@ -65,6 +66,56 @@ async function readDemoSnapshot(page: Page) {
         rect.height > 0 &&
         rect.top >= -1 &&
         rect.bottom <= window.innerHeight + 1,
+    };
+  });
+}
+
+async function readFleetDemoSnapshot(page: Page) {
+  return page.evaluate(() => {
+    const win = window as DemoWindow;
+    const shadow = document.getElementById("handoff-practice-host")!.shadowRoot!;
+    const swimlanes = shadow.querySelector<HTMLElement>('[data-piece="handoff-swimlanes"]');
+    const section = shadow.querySelector<HTMLElement>('[data-slot="fleet-practice-section"]');
+    const active = shadow.activeElement as HTMLElement | null;
+    const visibleButtons = section
+      ? Array.from(section.querySelectorAll<HTMLButtonElement>("button")).filter((btn) => {
+          if (btn.closest("[hidden]")) return false;
+          const rect = btn.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        })
+      : [];
+    const undersizedButtons = visibleButtons
+      .map((btn) => {
+        const rect = btn.getBoundingClientRect();
+        return {
+          label: (btn.getAttribute("aria-label") ?? btn.textContent ?? "").trim(),
+          width: Math.round(rect.width * 100) / 100,
+          height: Math.round(rect.height * 100) / 100,
+        };
+      })
+      .filter((entry) => entry.width < 44 || entry.height < 44);
+    return {
+      fleetBelowHandoff:
+        swimlanes !== null &&
+        section !== null &&
+        swimlanes.getBoundingClientRect().bottom <= section.getBoundingClientRect().top + 1,
+      fasterMapExpanded:
+        section?.querySelector('[data-node-id="faster-map"]')?.getAttribute("aria-expanded") ??
+        null,
+      darkModeExpanded:
+        section?.querySelector('[data-node-id="dark-mode"]')?.getAttribute("aria-expanded") ??
+        null,
+      visibleNodeIds: section
+        ? Array.from(
+            section.querySelectorAll<HTMLElement>("[data-node-id]"),
+            (el) => el.dataset.nodeId ?? "",
+          )
+        : [],
+      activeTreeNode: active?.getAttribute("data-agent-tree-node") ?? null,
+      focusVisible: Boolean(active?.matches(":focus-visible")),
+      undersizedButtons,
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      handoffState: win.__handoffPractice?.getState() ?? null,
     };
   });
 }
@@ -220,6 +271,131 @@ describe("handoff practice undo deadline and expiry focus", () => {
         expect(errors).toEqual([]);
       } finally {
         await context.close();
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
+
+  test(
+    "switches between Faster map and Dark mode with keyboard and touch at phone and desktop",
+    async () => {
+      const server = startDemoServer();
+      const origin = `http://127.0.0.1:${server.port}`;
+      const viewports = [
+        { width: 390, height: 844, hasTouch: true },
+        { width: 1280, height: 900, hasTouch: false },
+      ] as const;
+
+      const waitForOpenRoot = (page: Page, openId: "faster-map" | "dark-mode") => {
+        const closedId = openId === "faster-map" ? "dark-mode" : "faster-map";
+        return page.waitForFunction(
+          ({ open, closed }: { open: string; closed: string }) => {
+            const section = document
+              .getElementById("handoff-practice-host")
+              ?.shadowRoot?.querySelector('[data-slot="fleet-practice-section"]');
+            return Boolean(
+              section?.querySelector(`[data-node-id="${open}"]`)?.getAttribute("aria-expanded") ===
+                "true" &&
+                section
+                  ?.querySelector(`[data-node-id="${closed}"]`)
+                  ?.getAttribute("aria-expanded") === "false",
+            );
+          },
+          { open: openId, closed: closedId },
+        );
+      };
+
+      try {
+        for (const vp of viewports) {
+          const context = await browser.newContext({
+            viewport: { width: vp.width, height: vp.height },
+            hasTouch: vp.hasTouch,
+          });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+
+          try {
+            await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+            await page.waitForFunction(
+              () => document.documentElement.dataset.handoffPracticeReady === "yes",
+            );
+
+            const fleet = page
+              .locator("#handoff-practice-host")
+              .locator('[data-slot="fleet-practice-section"]');
+
+            const initial = await readFleetDemoSnapshot(page);
+            expect(initial.fleetBelowHandoff).toBe(true);
+            expect(initial.fasterMapExpanded).toBe("true");
+            expect(initial.darkModeExpanded).toBe("false");
+            expect(initial.visibleNodeIds).toEqual([
+              "faster-map",
+              "t-11",
+              "t-12",
+              "t-14",
+              "dark-mode",
+            ]);
+            expect(initial.undersizedButtons).toEqual([]);
+            expect(initial.overflow).toBe(false);
+
+            await activateControl(
+              fleet.locator('button[data-agent-tree-node="dark-mode"]'),
+              vp.hasTouch,
+            );
+            await waitForOpenRoot(page, "dark-mode");
+
+            const afterPointerSwitch = await readFleetDemoSnapshot(page);
+            expect(afterPointerSwitch.fasterMapExpanded).toBe("false");
+            expect(afterPointerSwitch.darkModeExpanded).toBe("true");
+            expect(afterPointerSwitch.visibleNodeIds).toEqual([
+              "faster-map",
+              "dark-mode",
+              "t-13",
+            ]);
+            expect(afterPointerSwitch.undersizedButtons).toEqual([]);
+            expect(afterPointerSwitch.overflow).toBe(false);
+
+            await fleet.locator('button[data-agent-tree-node="dark-mode"]').focus();
+            await page.keyboard.press("ArrowUp");
+            await page.waitForFunction(
+              () =>
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.activeElement?.getAttribute("data-agent-tree-node") ===
+                "faster-map",
+            );
+            await page.keyboard.press("Enter");
+            await waitForOpenRoot(page, "faster-map");
+
+            const afterKeyboardSwitch = await readFleetDemoSnapshot(page);
+            expect(afterKeyboardSwitch.fasterMapExpanded).toBe("true");
+            expect(afterKeyboardSwitch.darkModeExpanded).toBe("false");
+            expect(afterKeyboardSwitch.visibleNodeIds).toEqual([
+              "faster-map",
+              "t-11",
+              "t-12",
+              "t-14",
+              "dark-mode",
+            ]);
+            expect(afterKeyboardSwitch.activeTreeNode).toBe("faster-map");
+            expect(afterKeyboardSwitch.focusVisible).toBe(true);
+            expect(afterKeyboardSwitch.handoffState?.approved).toBe(false);
+            expect(afterKeyboardSwitch.handoffState?.decisionOpen).toBe(false);
+            expect(afterKeyboardSwitch.handoffState?.approvalCount).toBe(0);
+            expect(afterKeyboardSwitch.undersizedButtons).toEqual([]);
+            expect(afterKeyboardSwitch.overflow).toBe(false);
+
+            expect(errors).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        }
+      } finally {
         server.stop(true);
       }
     },

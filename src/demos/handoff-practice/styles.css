@@ -1,6 +1,8 @@
 @import "../../shadcn/styles.css";
 @source "../../shadcn";
 @source "../../pieces/agent-shared";
+@source "../../pieces/agent-tree";
+@source "../../pieces/agent-fleet";
 @source "../../pieces/handoff-swimlanes";
 @source "./";
 
