@@ -14,6 +14,7 @@ import {
   TENT_OPTION_IDS,
   TENT_OPTION_LABELS,
   TENT_OPT_BOOK_NOW,
+  TENT_OPT_NEVER,
   TENT_OPT_WAIT,
   buildTentForecastGradingSpec,
   explicitBranchExpectedCostValues,
@@ -42,7 +43,8 @@ type AppletVariant =
   | "missed-tie"
   | "missing-decoy-contrast"
   | "wrong-recorded-pick"
-  | "swapped-branch-total-cost";
+  | "swapped-branch-total-cost"
+  | "wait-undo-resets-rate";
 
 interface ForecastBranchInput {
   id: ForecastBranchId;
@@ -636,6 +638,10 @@ function buildTentForecastAppletHtml(decision: TentAuthorDecision, variant: Appl
       picker.setRecordState({ status: "recorded", id, label });
     },
     onUndo(recorded) {
+      if (variant === "wait-undo-resets-rate" && recorded.id === "wait-forecast") {
+        activeRushRate = facts.default_rush_rate_r;
+        renderAll();
+      }
       picker.setRecordState({ status: "idle" });
       pickHost.dispatchEvent(
         new CustomEvent("cc-undo", {
@@ -818,7 +824,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
   }, 45_000);
 
   test(
-    "passes working tent-forecast applet built from decision.json and rejects certain-rush-payment, missed-tie, missing-decoy-contrast, wrong-recorded-pick, and swapped-branch-total-cost variants at 390 touch and 1280 desktop",
+    "passes working tent-forecast applet built from decision.json and rejects certain-rush-payment, missed-tie, missing-decoy-contrast, wrong-recorded-pick, swapped-branch-total-cost, and wait-undo-resets-rate variants at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-tent-forecast")
         .decision as unknown as TentAuthorDecision;
@@ -832,6 +838,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
         "missing-decoy-contrast": buildTentForecastAppletHtml(authorDecision, "missing-decoy-contrast"),
         "wrong-recorded-pick": buildTentForecastAppletHtml(authorDecision, "wrong-recorded-pick"),
         "swapped-branch-total-cost": buildTentForecastAppletHtml(authorDecision, "swapped-branch-total-cost"),
+        "wait-undo-resets-rate": buildTentForecastAppletHtml(authorDecision, "wait-undo-resets-rate"),
       };
 
       const server = Bun.serve({
@@ -871,11 +878,20 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
       ]);
       const expectedMissedTieReasons = ["state:winner:r-600"];
       const expectedMissingContrastReasons = ["lead:missing-decoy-contrast"];
-      const expectedWrongPickReasons = [`confirmation-mismatch:${TENT_OPT_BOOK_NOW}`];
+      const expectedWrongPickReasons = [
+        `confirmation-mismatch:${TENT_OPT_WAIT}`,
+        `confirmation-mismatch:${TENT_OPT_NEVER}`,
+        `confirmation-mismatch:${TENT_OPT_BOOK_NOW}`,
+      ];
       const expectedSwappedBranchTotalReasons = [
         "state:actions-costs:r-800",
         "state:svg:r-800",
         "state:consequences:r-800",
+      ];
+      const expectedWaitUndoResetsRateReasons = [
+        `undo-rush-rate-not-preserved:${TENT_OPT_WAIT}`,
+        `undo-rush-rate-not-preserved:${TENT_OPT_NEVER}`,
+        `undo-rush-rate-not-preserved:${TENT_OPT_BOOK_NOW}`,
       ];
 
       try {
@@ -887,6 +903,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           "missing-decoy-contrast",
           "wrong-recorded-pick",
           "swapped-branch-total-cost",
+          "wait-undo-resets-rate",
         ];
         const allowedUrls = new Set([
           `${base}/index.js`,
@@ -934,6 +951,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           const missingContrast = results.find((entry) => entry.item === "missing-decoy-contrast")?.report.report;
           const wrongPick = results.find((entry) => entry.item === "wrong-recorded-pick")?.report.report;
           const swappedBranchTotal = results.find((entry) => entry.item === "swapped-branch-total-cost")?.report.report;
+          const waitUndoResetsRate = results.find((entry) => entry.item === "wait-undo-resets-rate")?.report.report;
 
           expect(workingRun).toBeDefined();
           expect(working).toBeDefined();
@@ -942,6 +960,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(missingContrast).toBeDefined();
           expect(wrongPick).toBeDefined();
           expect(swappedBranchTotal).toBeDefined();
+          expect(waitUndoResetsRate).toBeDefined();
           if (
             !workingRun ||
             !working ||
@@ -949,7 +968,8 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
             !missedTie ||
             !missingContrast ||
             !wrongPick ||
-            !swappedBranchTotal
+            !swappedBranchTotal ||
+            !waitUndoResetsRate
           ) {
             continue;
           }
@@ -1011,8 +1031,11 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(stepByKey.get("r-450-return")?.waitExpectedCostUsd).toBe(240);
 
           expect(working.digits.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(TENT_OPTION_LABELS.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
+          expect(working.choices.rushRatePreservedOk).toBe(true);
           expect(working.choices.passed).toBe(true);
-          expect(working.choices.step.ok).toBe(true);
 
           // 2. Isolated known-bad: treating rush rate r as a certain payment
           expect(certainRush.passed).toBe(false);
@@ -1056,7 +1079,7 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(missingContrast.choices.passed).toBe(true);
           expect(missingContrast.reasons).toEqual(expectedMissingContrastReasons);
 
-          // 5. Isolated known-bad: recording the wrong option on Pick Book tent now
+          // 5. Isolated known-bad: recording the wrong option on Pick across all choices
           expect(wrongPick.passed).toBe(false);
           expect(wrongPick.hasHorizontalOverflow).toBe(false);
           expect(wrongPick.lead.passed).toBe(true);
@@ -1064,8 +1087,14 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(wrongPick.rates.passed).toBe(true);
           expect(wrongPick.digits.passed).toBe(true);
           expect(wrongPick.choices.passed).toBe(false);
-          expect(wrongPick.choices.step.confirmationMatched).toBe(false);
-          expect(wrongPick.choices.step.ok).toBe(false);
+          expect(wrongPick.choices.restoredChooserOk).toBe(true);
+          expect(wrongPick.choices.rushRatePreservedOk).toBe(true);
+          expect(wrongPick.choices.steps).toHaveLength(TENT_OPTION_LABELS.length);
+          expect(
+            wrongPick.choices.steps.every(
+              (step) => step.eventMatched && !step.confirmationMatched && step.undoOk && !step.ok,
+            ),
+          ).toBe(true);
           expect(wrongPick.reasons).toEqual(expectedWrongPickReasons);
 
           // 6. Isolated known-bad: swapping rain branch expected cost (750) and total expected cost (360) at r = 800
@@ -1086,6 +1115,24 @@ describe("invented-tent-forecast whole-applet browser grader calibration", () =>
           expect(swappedBranchTotal.digits.passed).toBe(true);
           expect(swappedBranchTotal.choices.passed).toBe(true);
           expect(swappedBranchTotal.reasons).toEqual(expectedSwappedBranchTotalReasons);
+
+          // 7. Isolated known-bad: only Undo of Wait for forecast restores r = 450 by mistake
+          expect(waitUndoResetsRate.passed).toBe(false);
+          expect(waitUndoResetsRate.hasHorizontalOverflow).toBe(false);
+          expect(waitUndoResetsRate.lead.passed).toBe(true);
+          expect(waitUndoResetsRate.pictures.passed).toBe(true);
+          expect(waitUndoResetsRate.rates.passed).toBe(true);
+          expect(waitUndoResetsRate.digits.passed).toBe(true);
+          expect(waitUndoResetsRate.choices.passed).toBe(false);
+          expect(waitUndoResetsRate.choices.restoredChooserOk).toBe(true);
+          expect(waitUndoResetsRate.choices.rushRatePreservedOk).toBe(false);
+          expect(waitUndoResetsRate.choices.steps).toHaveLength(TENT_OPTION_LABELS.length);
+          expect(
+            waitUndoResetsRate.choices.steps.every(
+              (step) => step.eventMatched && step.confirmationMatched && !step.undoOk && !step.ok,
+            ),
+          ).toBe(true);
+          expect(waitUndoResetsRate.reasons).toEqual(expectedWaitUndoResetsRateReasons);
         }
       } finally {
         server.stop(true);
@@ -1378,6 +1425,24 @@ describe("invented-tent-forecast grader helper checks", () => {
     expect(matchesPreservedUndoRushRate(800, 800, snap800, snap800, snap450)).toBe(true);
     expect(matchesPreservedUndoRushRate(450, 800, snap800, snap450, snap450)).toBe(false);
     expect(matchesPreservedUndoRushRate(800, 800, snap800, snap450, snap450)).toBe(false);
+    expect(
+      matchesPreservedUndoRushRate(
+        800,
+        800,
+        { ...snap800, activeWinners: [TENT_OPT_WAIT], activeMinCostUsd: 240 },
+        { ...snap800, activeWinners: [TENT_OPT_WAIT], activeMinCostUsd: 240 },
+        snap450,
+      ),
+    ).toBe(false);
+    expect(
+      matchesPreservedUndoRushRate(
+        800,
+        800,
+        { ...snap800, baselineWinners: [TENT_OPT_BOOK_NOW], baselineMinCostUsd: 300 },
+        { ...snap800, baselineWinners: [TENT_OPT_BOOK_NOW], baselineMinCostUsd: 300 },
+        snap450,
+      ),
+    ).toBe(false);
 
     const phoneRun = { viewport: { label: "390x844 touch", width: 390, height: 844, hasTouch: true } };
     const desktopRun = { viewport: { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false } };
