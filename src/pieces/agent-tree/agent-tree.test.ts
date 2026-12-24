@@ -8,7 +8,7 @@ import {
   flattenVisibleNodes,
   formatNodeMetrics,
   type AgentTreeNode,
-} from "cc-ui/agent-tree";
+} from "./index.tsx";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
@@ -200,8 +200,8 @@ document.documentElement.dataset.fixtureReady = "yes";
   });
 
   for (const viewport of [
-    { name: "phone-390", width: 390, height: 844 },
-    { name: "desktop-1280", width: 1280, height: 900 },
+    { name: "phone-390", width: 390, height: 844, hasTouch: true },
+    { name: "desktop-1280", width: 1280, height: 900, hasTouch: false },
   ]) {
     test(
       `collapses via tap fold and Left key while keeping count and cost visible (${viewport.name})`,
@@ -209,8 +209,11 @@ document.documentElement.dataset.fixtureReady = "yes";
         const server = startFixtureServer(PAGE_HTML, harnessJs, compiledCss);
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
+          hasTouch: viewport.hasTouch,
         });
         const page = await context.newPage();
+        const press = (selector: string) =>
+          viewport.hasTouch ? page.locator(selector).tap() : page.locator(selector).click();
         const errors: string[] = [];
         const requests: string[] = [];
         page.on("pageerror", (err) => errors.push(err.message));
@@ -265,7 +268,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(initial.overflow).toBe(false);
 
           // Tap fold on T-14 collapses its children while count and cost stay visible
-          await page.locator('button[data-agent-tree-fold="t-14"]').click();
+          await press('button[data-agent-tree-fold="t-14"]');
           await page.waitForFunction(
             () => document.querySelector('[data-node-id="t-14"]')?.getAttribute("aria-expanded") === "false",
           );
@@ -292,7 +295,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(afterTapFold.overflow).toBe(false);
 
           // Re-expand T-14 via fold tap
-          await page.locator('button[data-agent-tree-fold="t-14"]').click();
+          await press('button[data-agent-tree-fold="t-14"]');
           await page.waitForFunction(() => document.querySelector('[data-node-id="t-14-r4"]') !== null);
 
           // Keyboard: Tab into Coordinator, ArrowDown to T-14, ArrowLeft to collapse

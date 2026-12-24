@@ -7,7 +7,7 @@ import {
   formatMemberStatusLine,
   type AgentCrewLead,
   type AgentCrewMember,
-} from "cc-ui/agent-crew";
+} from "./index.tsx";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
@@ -199,8 +199,8 @@ document.documentElement.dataset.fixtureReady = "yes";
   });
 
   for (const viewport of [
-    { name: "phone-390", width: 390, height: 844 },
-    { name: "desktop-1280", width: 1280, height: 900 },
+    { name: "phone-390", width: 390, height: 844, hasTouch: true },
+    { name: "desktop-1280", width: 1280, height: 900, hasTouch: false },
   ]) {
     test(
       `inspects S5 via Tab+Enter and tap with attempt 2 status and no elapsed or charge (${viewport.name})`,
@@ -208,8 +208,11 @@ document.documentElement.dataset.fixtureReady = "yes";
         const server = startFixtureServer(PAGE_HTML, harnessJs, compiledCss);
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
+          hasTouch: viewport.hasTouch,
         });
         const page = await context.newPage();
+        const press = (selector: string) =>
+          viewport.hasTouch ? page.locator(selector).tap() : page.locator(selector).click();
         const errors: string[] = [];
         const requests: string[] = [];
         page.on("pageerror", (err) => errors.push(err.message));
@@ -327,7 +330,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           ).toBe("s5");
 
           // Pointer tap on S5 opens same attempt 2 details
-          await page.locator('button[data-agent-crew-member="s5"]').click();
+          await press('button[data-agent-crew-member="s5"]');
           await page.waitForFunction(
             () => document.querySelector('button[data-agent-crew-member="s5"]')?.getAttribute("aria-expanded") === "true",
           );
@@ -344,7 +347,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(s5AfterTap.detailText).not.toContain("$");
 
           // Pointer tap on S6 switches open detail to failed worker S6
-          await page.locator('button[data-agent-crew-member="s6"]').click();
+          await press('button[data-agent-crew-member="s6"]');
           await page.waitForFunction(
             () =>
               document.querySelector('button[data-agent-crew-member="s6"]')?.getAttribute("aria-expanded") === "true" &&
@@ -368,7 +371,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             fx.renderCrew(alt.lead, alt.members, "Other crew");
           }, ALT_CREW_FIXTURE);
 
-          await page.locator('button[data-agent-crew-member="a1"]').click();
+          await press('button[data-agent-crew-member="a1"]');
           await page.waitForFunction(
             () => document.querySelector('button[data-agent-crew-member="a1"]')?.getAttribute("aria-expanded") === "true",
           );
