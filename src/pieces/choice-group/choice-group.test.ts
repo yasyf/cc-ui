@@ -181,7 +181,7 @@ describe("choice-group static render and shared theme styles", () => {
       /\.whitespace-normal\\!\{white-space:normal\s*!important\}/,
     );
     expect(shadowCss).toMatch(
-      /\.\[overflow-wrap\\:anywhere\]\{overflow-wrap:anywhere\}/,
+      /\.\\\[overflow-wrap\\:anywhere\\\]\{overflow-wrap:anywhere\}/,
     );
     expect(shadowCss).toMatch(
       /\.aria-pressed\\:border-primary\\!\[aria-pressed=["']?true["']?\]\{border-color:var\(--primary\)\s*!important\}/,
