@@ -119,8 +119,13 @@ describe("agent-lanes standalone and composed browser interactions", () => {
 
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
+          hasTouch: viewport.hasTouch,
         });
         const page = await context.newPage();
+        const press = (selector: string) =>
+          viewport.hasTouch
+            ? page.locator(selector).tap()
+            : page.locator(selector).click();
         const errors: string[] = [];
         const requests: string[] = [];
         page.on("pageerror", (err) => errors.push(err.message));
@@ -396,16 +401,16 @@ describe("agent-lanes standalone and composed browser interactions", () => {
               __lanesTest: { remountFresh(): void };
             }).__lanesTest.remountFresh();
           });
-          await page
-            .locator('[data-lane-id="builder"] [data-slot="agent-lane-role"]')
-            .click();
+          await press(
+            '[data-lane-id="builder"] [data-slot="agent-lane-role"]',
+          );
           await page.waitForFunction(
             () =>
               document.querySelector(
                 '[data-piece="agent-task-card"][data-task-id="T-14"]',
               ) !== null,
           );
-          await page.locator('[data-task-history-trigger="T-14"]').click();
+          await press('[data-task-history-trigger="T-14"]');
           await page.waitForFunction(
             () =>
               document.querySelectorAll('[data-slot="task-run"]').length === 5,
@@ -421,7 +426,7 @@ describe("agent-lanes standalone and composed browser interactions", () => {
             }).__lanesTest;
             state.standaloneSelected = state.mountStandalone();
           });
-          await page.locator('[data-lane-trigger="builder"]').click();
+          await press('[data-lane-trigger="builder"]');
 
           const standaloneResult = await page.evaluate(() => {
             const state = (window as unknown as {

@@ -5,8 +5,8 @@ import type { AgentTask } from "cc-ui/agent-task-card";
 export const REPO_ROOT = resolve(import.meta.dir, "..");
 
 export const VIEWPORTS = [
-  { name: "desktop-1280", width: 1280, height: 900 },
-  { name: "phone-390", width: 390, height: 844 },
+  { name: "desktop-1280", width: 1280, height: 900, hasTouch: false },
+  { name: "phone-390", width: 390, height: 844, hasTouch: true },
 ] as const;
 
 export const INVENTED_REPLAY_AS_OF = "6:45 AM";

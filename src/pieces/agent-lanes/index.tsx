@@ -9,7 +9,7 @@ import {
   CardTitle,
 } from "../../shadcn/ui/card.tsx";
 
-export type AgentLaneStatus = "working" | "idle" | "blocked";
+export type AgentLaneStatus = "working" | "idle";
 
 export interface AgentLane {
   id: string;
@@ -43,9 +43,7 @@ export function formatReworkCount(count: number): string {
 }
 
 function laneStatusText(lane: AgentLane): string {
-  if (lane.status === "idle") return "Idle";
-  if (lane.status === "blocked") return "Blocked";
-  return "Working";
+  return lane.status === "idle" ? "Idle" : "Working";
 }
 
 function laneTriggerLabel(taskId: string, selected: boolean): string {
