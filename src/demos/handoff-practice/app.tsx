@@ -39,7 +39,19 @@ const DEFAULT_ANNOUNCEMENT =
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
 
-type FocusTarget = "decision-trigger" | "approve" | "undo";
+type FocusTarget = "decision-trigger" | "approve" | "undo" | "reset";
+
+function undoButtonHasFocus(root: HTMLElement | null): boolean {
+  if (!root) return false;
+  const undoBtn = root.querySelector<HTMLButtonElement>("button[data-demo-undo]");
+  if (!undoBtn) return false;
+  const rootNode = root.getRootNode();
+  const activeEl =
+    "activeElement" in rootNode
+      ? (rootNode as Document | ShadowRoot).activeElement
+      : null;
+  return activeEl === undoBtn || (activeEl !== null && undoBtn.contains(activeEl));
+}
 
 interface PendingFocus {
   target: FocusTarget;
@@ -67,6 +79,7 @@ export function HandoffPracticeApp({
 
   const appRef = React.useRef<HTMLDivElement | null>(null);
   const approvedRef = React.useRef<boolean>(false);
+  const undoDeadlineRef = React.useRef<number | null>(null);
   const focusSeqRef = React.useRef<number>(0);
   const lastExternalResetRef = React.useRef<number>(resetSignal);
 
@@ -86,9 +99,24 @@ export function HandoffPracticeApp({
     [],
   );
 
+  const expireUndoWindow = React.useCallback(() => {
+    if (!approvedRef.current || undoDeadlineRef.current === null) return;
+    const restoreFocus = undoButtonHasFocus(appRef.current);
+    undoDeadlineRef.current = null;
+    setUndoDeadlineMs(null);
+    setUndoRemainingSec(0);
+    setAnnouncement(
+      `Undo window (${UNDO_WINDOW_SECONDS} s) ended for ${T14_DECISION_LABEL}. Use Reset practice to start over.`,
+    );
+    if (restoreFocus) {
+      requestFocus("reset");
+    }
+  }, [requestFocus]);
+
   const resetAll = React.useCallback(
     (message = `Practice reset: ${T14_DECISION_LABEL} is pending approval.`) => {
       approvedRef.current = false;
+      undoDeadlineRef.current = null;
       setDecisionOpen(false);
       setApproved(false);
       setApprovalCount(0);
@@ -110,21 +138,20 @@ export function HandoffPracticeApp({
   React.useEffect(() => {
     if (!approved || undoDeadlineMs === null) return;
     const tick = () => {
+      if (!approvedRef.current || undoDeadlineRef.current !== undoDeadlineMs) return;
       const remaining = Math.max(
         0,
         Math.ceil((undoDeadlineMs - Date.now()) / 1000),
       );
-      setUndoRemainingSec(remaining);
       if (remaining <= 0) {
-        setUndoDeadlineMs(null);
-        setAnnouncement(
-          `Undo window (${UNDO_WINDOW_SECONDS} s) ended for ${T14_DECISION_LABEL}. Use Reset practice to start over.`,
-        );
+        expireUndoWindow();
+        return;
       }
+      setUndoRemainingSec(remaining);
     };
     const intervalId = window.setInterval(tick, 1000);
     return () => window.clearInterval(intervalId);
-  }, [approved, undoDeadlineMs]);
+  }, [approved, expireUndoWindow, undoDeadlineMs]);
 
   React.useEffect(() => {
     onStateChange?.({
@@ -160,7 +187,9 @@ export function HandoffPracticeApp({
         ? "button[data-demo-undo]"
         : pendingFocus.target === "approve"
           ? "button[data-handoff-approve]"
-          : "button[data-handoff-decision]";
+          : pendingFocus.target === "reset"
+            ? "button[data-demo-reset]"
+            : "button[data-handoff-decision]";
     const targetEl = root.querySelector<HTMLButtonElement>(selector);
     if (!targetEl) return;
 
@@ -196,6 +225,7 @@ export function HandoffPracticeApp({
     if (approvedRef.current) return;
     approvedRef.current = true;
     const deadline = Date.now() + UNDO_WINDOW_SECONDS * 1000;
+    undoDeadlineRef.current = deadline;
     setApproved(true);
     setApprovalCount((count) => count + 1);
     setUndoDeadlineMs(deadline);
@@ -208,7 +238,13 @@ export function HandoffPracticeApp({
 
   const handleUndo = React.useCallback(() => {
     if (!approvedRef.current) return;
+    const deadline = undoDeadlineRef.current;
+    if (deadline === null || Date.now() >= deadline) {
+      expireUndoWindow();
+      return;
+    }
     approvedRef.current = false;
+    undoDeadlineRef.current = null;
     setApproved(false);
     setUndoDeadlineMs(null);
     setUndoRemainingSec(0);
@@ -216,7 +252,7 @@ export function HandoffPracticeApp({
       `Undid practice approval for ${T14_DECISION_LABEL}. Pending approval restored.`,
     );
     requestFocus(decisionOpen ? "approve" : "decision-trigger");
-  }, [decisionOpen, requestFocus]);
+  }, [decisionOpen, expireUndoWindow, requestFocus]);
 
   const handleAppKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
