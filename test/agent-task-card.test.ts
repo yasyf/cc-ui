@@ -57,7 +57,6 @@ describe("agent-task-card browser interactions", () => {
           `
             const host = document.getElementById("piece-host");
             const openEvents = [];
-            let closeCount = 0;
             const task = ${serializedTask};
             const replayAsOf = ${serializedReplay};
             let handle = window.__agentPiecesHarness.mountAgentTaskCardOnly(host, {
@@ -72,8 +71,7 @@ describe("agent-task-card browser interactions", () => {
               task,
               replayAsOf,
               openEvents,
-              getCloseCount: () => closeCount,
-              mountControlledWithClose() {
+              mountControlledOpen() {
                 handle.unmount();
                 handle = window.__agentPiecesHarness.mountAgentTaskCardOnly(host, {
                   task,
@@ -81,9 +79,6 @@ describe("agent-task-card browser interactions", () => {
                   open: true,
                   onOpenChange(open) {
                     openEvents.push(open);
-                  },
-                  onClose() {
-                    closeCount += 1;
                   },
                 });
               },
@@ -363,25 +358,22 @@ describe("agent-task-card browser interactions", () => {
               document.querySelectorAll('[data-slot="task-run"]').length === 0,
           );
 
-          // Controlled open + onClose callback on a fresh controlled mount
+          // Controlled open on a fresh controlled mount
           await page.evaluate(() => {
             (window as unknown as {
-              __taskCardTest: { mountControlledWithClose(): void };
-            }).__taskCardTest.mountControlledWithClose();
+              __taskCardTest: { mountControlledOpen(): void };
+            }).__taskCardTest.mountControlledOpen();
           });
-          await page.locator('[data-task-card-close="T-14"]').click();
 
           const finalState = await page.evaluate(() => {
             const state = (window as unknown as {
               __taskCardTest: {
                 openEvents: boolean[];
-                getCloseCount(): number;
                 unmount(): void;
               };
             }).__taskCardTest;
             const res = {
               openEvents: [...state.openEvents],
-              closeCount: state.getCloseCount(),
               runCountControlled: document.querySelectorAll(
                 '[data-slot="task-run"]',
               ).length,
@@ -391,7 +383,6 @@ describe("agent-task-card browser interactions", () => {
           });
 
           expect(finalState.openEvents).toEqual([true, false, true, false]);
-          expect(finalState.closeCount).toBe(1);
           expect(finalState.runCountControlled).toBe(5);
           expect(errors).toEqual([]);
         } finally {

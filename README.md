@@ -79,19 +79,33 @@ Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dis
 
 ## Decision applet piece exports
 
-Decision applet pieces ship as typed ECMAScript source modules under `src/pieces/` (not standalone `dist/` release bundles) for authors bundling applets locally:
+Decision applet and agent pieces ship as source modules under `src/pieces/` (not standalone `dist/` browser bundles) for authors bundling locally:
 
 | Source | Package export | Exports |
 | --- | --- | --- |
 | `src/pieces/answer-pick/index.js` | `cc-ui/answer-pick` | `mountAnswerPick`, state and validation helpers |
 | `src/pieces/compare/compare.js` | `cc-ui/compare` | `mount`, `STYLES`, state and validation helpers |
+| `src/pieces/agent-lanes/index.tsx` | `cc-ui/agent-lanes` | `AgentLanes`, `formatReworkCount` (TSX source; not a standalone browser entry) |
+| `src/pieces/agent-task-card/index.tsx` | `cc-ui/agent-task-card` | `AgentTaskCard`, `formatTaskTotals` (TSX source; not a standalone browser entry) |
 
-```ts
+```tsx
 import { mountAnswerPick } from "cc-ui/answer-pick";
 import { mount as mountCompare } from "cc-ui/compare";
+import { AgentLanes } from "cc-ui/agent-lanes";
+import { AgentTaskCard } from "cc-ui/agent-task-card";
 ```
 
 - **Bundle locally:** Import `cc-ui/answer-pick` and `cc-ui/compare` in your local applet build. Package specifier imports are not directly available at runtime inside an opaque sandboxed `<cc-page>` `custom` iframe (`<iframe sandbox="allow-scripts">`).
+- **Agent TSX sources and Tailwind CSS v4 styling:** `cc-ui/agent-lanes` and `cc-ui/agent-task-card` are React TSX sources built on `src/shadcn/ui/` (`Card`, `Button`, `Collapsible`), not standalone `dist/` browser entries with precompiled CSS. Consumers must compile TSX with React (`react`, `react-dom`, `radix-ui`, `class-variance-authority`, `cn`) and compile Tailwind CSS v4 from a stylesheet that imports `src/shadcn/styles.css` (which runs `@import "tailwindcss" source("./");` and defines the `shadcn/ui` tokens and `dark` variant) and registers `@source` paths for `src/shadcn`, `src/pieces/agent-lanes`, and `src/pieces/agent-task-card` (as in `test/agent-pieces-harness.css`; adjust relative paths to your checkout or `node_modules/cc-ui/`):
+
+```css
+@import "../src/shadcn/styles.css";
+@source "../src/shadcn";
+@source "../src/pieces/agent-lanes";
+@source "../src/pieces/agent-task-card";
+```
+
+  Without those `@import` and `@source` directives, Tailwind v4 omits the utility classes and theme tokens used by both pieces and consumers lose styling.
 - **Per-option visuals and consequences:** Pass `renderVisual(option, container, role)` to `mount(host, spec, { renderVisual })` from `cc-ui/compare` to draw each option's visual alongside its side-by-side consequences (`"pinned"` and `"compared"`).
 - **Host-owned recording:** `mountAnswerPick` manages exploration, filtering, focus, and confirmation callbacks (`onPick` / `cc-pick`, `onUndo`, `onChange`, `setRecordState`); the host application alone records real answers.
 

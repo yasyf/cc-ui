@@ -3,7 +3,6 @@ import { cn } from "cn";
 import { Button } from "../../shadcn/ui/button.tsx";
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -28,7 +27,6 @@ export interface AgentTaskRun {
   window: string;
   cost: string;
   outcome?: AgentRunOutcome;
-  outcomeLabel?: string;
   note?: string;
 }
 
@@ -37,7 +35,6 @@ export interface AgentTask {
   title: string;
   status?: string;
   historyAsOf: string;
-  historyLabel?: string;
   totalDuration: string;
   totalCost: string;
   reworkCount?: number;
@@ -48,13 +45,7 @@ export interface AgentTaskCardProps {
   task: AgentTask;
   replayAsOf?: string;
   open?: boolean;
-  defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
-  expandLabel?: string;
-  collapseLabel?: string;
-  onClose?: () => void;
-  closeLabel?: string;
-  className?: string;
 }
 
 export function formatTaskTotals(
@@ -83,17 +74,9 @@ export function AgentTaskCard({
   task,
   replayAsOf,
   open,
-  defaultOpen = false,
   onOpenChange,
-  expandLabel,
-  collapseLabel = "Hide history",
-  onClose,
-  closeLabel = "Close",
-  className,
 }: AgentTaskCardProps) {
-  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(
-    Boolean(defaultOpen),
-  );
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
   const isControlled = open !== undefined;
   const isOpen = isControlled ? open : uncontrolledOpen;
 
@@ -104,10 +87,8 @@ export function AgentTaskCard({
 
   const totals = formatTaskTotals(task.totalDuration, task.totalCost);
   const runCountLabel = `${task.runs.length} ${task.runs.length === 1 ? "run" : "runs"}`;
-  const resolvedExpandLabel =
-    expandLabel ?? `Show completed history (${runCountLabel})`;
-  const resolvedHistoryLabel =
-    task.historyLabel ?? `Completed history · as of ${task.historyAsOf}`;
+  const expandLabel = `Show completed history (${runCountLabel})`;
+  const historyLabel = `Completed history · as of ${task.historyAsOf}`;
   const hasRework =
     typeof task.reworkCount === "number" && task.reworkCount > 0;
   const showReplayDistinction =
@@ -119,7 +100,7 @@ export function AgentTaskCard({
         data-piece="agent-task-card"
         data-task-id={task.id}
         data-history-as-of={task.historyAsOf}
-        className={cn("min-w-0 overflow-hidden", className)}
+        className="min-w-0 overflow-hidden"
       >
         <CardHeader>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -166,7 +147,7 @@ export function AgentTaskCard({
                 data-slot="task-card-history-scope"
                 className="inline-flex items-center rounded-md border bg-muted px-2 py-0.5 text-xs font-medium text-foreground"
               >
-                {resolvedHistoryLabel}
+                {historyLabel}
               </span>
               {showReplayDistinction ? (
                 <span
@@ -178,22 +159,6 @@ export function AgentTaskCard({
               ) : null}
             </div>
           </CardDescription>
-
-          {onClose ? (
-            <CardAction>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-task-card-close={task.id}
-                aria-label={`${closeLabel} ${task.id}`}
-                className="cursor-pointer"
-                onClick={onClose}
-              >
-                {closeLabel}
-              </Button>
-            </CardAction>
-          ) : null}
         </CardHeader>
 
         <CardContent className="grid min-w-0 gap-4">
@@ -206,7 +171,7 @@ export function AgentTaskCard({
                 data-task-history-trigger={task.id}
                 className="w-full cursor-pointer sm:w-auto"
               >
-                <span>{isOpen ? collapseLabel : resolvedExpandLabel}</span>
+                <span>{isOpen ? "Hide history" : expandLabel}</span>
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 16 16"
@@ -237,7 +202,7 @@ export function AgentTaskCard({
                 className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
               >
                 <span className="font-semibold text-foreground">
-                  {resolvedHistoryLabel}
+                  {historyLabel}
                 </span>
                 <span data-slot="task-card-history-totals">{totals}</span>
               </div>
@@ -249,8 +214,7 @@ export function AgentTaskCard({
                 {task.runs.map((run) => {
                   const isSentBack = run.outcome === "sent-back";
                   const isPassed = run.outcome === "passed";
-                  const outcomeText =
-                    run.outcomeLabel ?? defaultOutcomeLabel(run.outcome);
+                  const outcomeText = defaultOutcomeLabel(run.outcome);
 
                   return (
                     <li

@@ -5,7 +5,6 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "../../shadcn/ui/card.tsx";
@@ -21,7 +20,6 @@ export interface AgentLane {
   taskTitle?: string;
   detail?: string;
   reworkCount?: number;
-  idleLabel?: string;
 }
 
 export interface AgentQueuedTask {
@@ -32,18 +30,12 @@ export interface AgentQueuedTask {
 
 export interface AgentLanesProps {
   title?: string;
-  description?: string;
   replayAsOf?: string;
-  replayLabel?: string;
   lanes: readonly AgentLane[];
   queued?: readonly AgentQueuedTask[];
-  queuedHeading?: string;
   selectedTaskId?: string | null;
-  selectedLaneId?: string | null;
   onSelectTask?: (taskId: string, lane: AgentLane) => void;
-  onSelectLane?: (lane: AgentLane) => void;
   children?: React.ReactNode;
-  className?: string;
 }
 
 export function formatReworkCount(count: number): string {
@@ -51,20 +43,21 @@ export function formatReworkCount(count: number): string {
 }
 
 function laneStatusText(lane: AgentLane): string {
-  if (lane.status === "idle") return lane.idleLabel ?? "Idle";
+  if (lane.status === "idle") return "Idle";
   if (lane.status === "blocked") return "Blocked";
   return "Working";
 }
 
-function laneTriggerLabel(lane: AgentLane, selected: boolean): string {
-  if (lane.taskId) {
-    return `${selected ? "Viewing" : "Open"} ${lane.taskId}`;
-  }
-  return selected ? "Selected" : `Inspect ${lane.role}`;
+function laneTriggerLabel(taskId: string, selected: boolean): string {
+  return `${selected ? "Viewing" : "Open"} ${taskId}`;
 }
 
-function laneTriggerAriaLabel(lane: AgentLane, selected: boolean): string {
-  const action = laneTriggerLabel(lane, selected);
+function laneTriggerAriaLabel(
+  lane: AgentLane,
+  taskId: string,
+  selected: boolean,
+): string {
+  const action = laneTriggerLabel(taskId, selected);
   const runPart = lane.runId ? ` on ${lane.runId}` : "";
   const titlePart = lane.taskTitle ? ` (${lane.taskTitle})` : "";
   return `${lane.role}${runPart}: ${action}${titlePart}`;
@@ -72,51 +65,32 @@ function laneTriggerAriaLabel(lane: AgentLane, selected: boolean): string {
 
 export function AgentLanes({
   title = "Agent lanes",
-  description,
   replayAsOf,
-  replayLabel,
   lanes,
   queued,
-  queuedHeading = "Queued",
   selectedTaskId,
-  selectedLaneId,
   onSelectTask,
-  onSelectLane,
   children,
-  className,
 }: AgentLanesProps) {
-  const resolvedReplayLabel =
-    replayLabel ?? (replayAsOf ? `Replay · ${replayAsOf}` : undefined);
-
-  const handleSelect = (lane: AgentLane) => {
-    onSelectLane?.(lane);
-    if (lane.taskId) {
-      onSelectTask?.(lane.taskId, lane);
-    }
-  };
+  const replayBadge = replayAsOf ? `Replay · ${replayAsOf}` : undefined;
 
   return (
     <Card
       data-piece="agent-lanes"
       data-replay-as-of={replayAsOf ?? undefined}
-      className={cn("min-w-0 overflow-hidden", className)}
+      className="min-w-0 overflow-hidden"
     >
       <CardHeader>
         <CardTitle className="min-w-0 break-words text-base leading-snug">
           {title}
         </CardTitle>
-        {description ? (
-          <CardDescription className="min-w-0 break-words">
-            {description}
-          </CardDescription>
-        ) : null}
-        {resolvedReplayLabel ? (
+        {replayBadge ? (
           <CardAction>
             <span
               data-slot="agent-lanes-replay-badge"
               className="inline-flex shrink-0 items-center rounded-md border bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground"
             >
-              {resolvedReplayLabel}
+              {replayBadge}
             </span>
           </CardAction>
         ) : null}
@@ -129,14 +103,12 @@ export function AgentLanes({
           className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-3"
         >
           {lanes.map((lane) => {
+            const taskId = lane.taskId;
             const isIdle = lane.status === "idle";
             const isSelected = Boolean(
-              (selectedTaskId != null && lane.taskId === selectedTaskId) ||
-                (selectedLaneId != null && lane.id === selectedLaneId),
+              selectedTaskId != null && taskId === selectedTaskId,
             );
-            const isInteractive = Boolean(
-              (lane.taskId && onSelectTask) || onSelectLane,
-            );
+            const isInteractive = Boolean(taskId && onSelectTask);
             const hasRework =
               typeof lane.reworkCount === "number" && lane.reworkCount > 0;
 
@@ -151,7 +123,11 @@ export function AgentLanes({
               >
                 <div
                   data-slot="agent-lane-surface"
-                  onClick={isInteractive ? () => handleSelect(lane) : undefined}
+                  onClick={
+                    taskId && onSelectTask
+                      ? () => onSelectTask(taskId, lane)
+                      : undefined
+                  }
                   className={cn(
                     "flex h-full min-w-0 flex-col justify-between gap-3 rounded-lg border p-3.5 transition-colors",
                     isIdle
@@ -186,17 +162,17 @@ export function AgentLanes({
                       )}
                     </div>
 
-                    {lane.taskId || lane.taskTitle ? (
+                    {taskId || lane.taskTitle ? (
                       <div
                         data-slot="agent-lane-task"
                         className="min-w-0 break-words text-sm text-foreground"
                       >
-                        {lane.taskId ? (
+                        {taskId ? (
                           <span className="font-mono text-xs font-medium text-muted-foreground">
-                            {lane.taskId}
+                            {taskId}
                           </span>
                         ) : null}
-                        {lane.taskId && lane.taskTitle ? (
+                        {taskId && lane.taskTitle ? (
                           <span aria-hidden="true"> · </span>
                         ) : null}
                         {lane.taskTitle ? <span>{lane.taskTitle}</span> : null}
@@ -222,21 +198,21 @@ export function AgentLanes({
                     ) : null}
                   </div>
 
-                  {isInteractive ? (
+                  {taskId && onSelectTask ? (
                     <Button
                       type="button"
                       variant={isSelected ? "default" : "outline"}
                       size="sm"
                       data-lane-trigger={lane.id}
                       aria-pressed={isSelected}
-                      aria-label={laneTriggerAriaLabel(lane, isSelected)}
+                      aria-label={laneTriggerAriaLabel(lane, taskId, isSelected)}
                       className="w-full cursor-pointer"
                       onClick={(event) => {
                         event.stopPropagation();
-                        handleSelect(lane);
+                        onSelectTask(taskId, lane);
                       }}
                     >
-                      {laneTriggerLabel(lane, isSelected)}
+                      {laneTriggerLabel(taskId, isSelected)}
                     </Button>
                   ) : null}
                 </div>
@@ -247,12 +223,12 @@ export function AgentLanes({
 
         {queued && queued.length > 0 ? (
           <section
-            aria-label={queuedHeading}
+            aria-label="Queued"
             data-slot="agent-lanes-queued"
             className="min-w-0 rounded-lg border bg-muted/30 p-3.5"
           >
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {queuedHeading}
+              Queued
             </div>
             <ul role="list" className="grid min-w-0 gap-2">
               {queued.map((item) => (

@@ -25,7 +25,6 @@ export interface ComposedConfig {
   queued?: readonly AgentQueuedTask[];
   tasksById: Readonly<Record<string, AgentTask>>;
   initialSelectedTaskId?: string | null;
-  allowClose?: boolean;
   onSelectTask?: (taskId: string, lane: AgentLane) => void;
   onTaskOpenChange?: (taskId: string, open: boolean) => void;
 }
@@ -58,9 +57,6 @@ function ComposedView({ config }: { config: ComposedConfig }) {
           onOpenChange: (open: boolean) => {
             config.onTaskOpenChange?.(selectedTask.id, open);
           },
-          ...(config.allowClose
-            ? { onClose: () => setSelectedTaskId(null) }
-            : {}),
         })
       : null,
   );
