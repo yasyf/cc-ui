@@ -3,15 +3,20 @@ import { resolve } from "node:path";
 import type { Browser } from "playwright-core";
 import { getBrowser } from "../../../test/browser.ts";
 import {
+  compilePieceStyles,
+  getPieceFixtureBundle,
+  startPieceFixtureServer,
+  type CompiledPieceStyles,
+} from "../../../test/parallel-piece-fixture.ts";
+import {
   formatBranchStatusLine,
   formatBranchesSummary,
+  getFailedBranches,
   getJoinWaiters,
   summarizeBranches,
   validateAgentBranchesProps,
   type AgentBranchesProps,
 } from "./index.tsx";
-
-const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 
 const INVENTED_SPEC: AgentBranchesProps = {
   title: "T-15 parallel branches",
@@ -46,102 +51,8 @@ const INVENTED_SPEC: AgentBranchesProps = {
   timeLeftNote: "Time left unavailable: ccu does not estimate time left.",
 };
 
-function compilePieceBundle(): Promise<string> {
-  const twCli = resolve(REPO_ROOT, "node_modules/.bin/tailwindcss");
-  const tw = Bun.spawnSync(
-    [twCli, "-i", resolve(import.meta.dir, "styles.css"), "--minify"],
-    { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
-  );
-  if (tw.exitCode !== 0) {
-    throw new Error(
-      `tailwindcss failed (${tw.exitCode}): ${new TextDecoder().decode(tw.stderr)}`,
-    );
-  }
-  const compiledCss = new TextDecoder().decode(tw.stdout).trim();
-  const propertyCss = (
-    compiledCss.match(/@property\s+--[a-zA-Z0-9_-]+\s*\{[^{}]*\}/g) ?? []
-  ).join("");
-
-  return Bun.build({
-    entrypoints: [resolve(import.meta.dir, "index.tsx")],
-    target: "browser",
-    format: "esm",
-    minify: false,
-    define: {
-      __CC_UI_AGENT_BRANCHES_SHADOW_CSS__: JSON.stringify(compiledCss),
-      __CC_UI_AGENT_BRANCHES_PROPERTY_CSS__: JSON.stringify(propertyCss),
-      "process.env.NODE_ENV": JSON.stringify("production"),
-    },
-  }).then((built) => {
-    if (!built.success) {
-      throw new Error(built.logs.map((l) => l.message).join("\n"));
-    }
-    const artifact = built.outputs[0];
-    if (!artifact) throw new Error("Missing built bundle artifact");
-    return artifact.text();
-  });
-}
-
-function startFixtureServer(bundleJs: string) {
-  const specJson = JSON.stringify(INVENTED_SPEC);
-  const html = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" href="data:," />
-    <title>Agent branches fixture</title>
-    <style>
-      body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; }
-      main { display: grid; gap: 12px; max-width: 720px; margin: 0 auto; }
-    </style>
-  </head>
-  <body>
-    <main>
-      <button id="before-btn" type="button">Before branches</button>
-      <div id="branches-host"></div>
-      <button id="after-btn" type="button">After branches</button>
-    </main>
-    <script type="module">
-      import { mount, mountAgentBranches } from "/bundle.js";
-
-      const host = document.getElementById("branches-host");
-      const selections = [];
-      const spec = {
-        ...${specJson},
-        onSelect(branch) {
-          selections.push(branch ? branch.id : null);
-        },
-      };
-      const handle = mount(host, spec);
-      window.__branchesFixture = { mount, mountAgentBranches, host, handle, selections };
-      document.documentElement.dataset.fixtureReady = "yes";
-    </script>
-  </body>
-</html>`;
-
-  return Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(req) {
-      const pathname = new URL(req.url).pathname;
-      if (pathname === "/" || pathname === "/index.html") {
-        return new Response(html, {
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
-      }
-      if (pathname === "/bundle.js") {
-        return new Response(bundleJs, {
-          headers: { "content-type": "text/javascript; charset=utf-8" },
-        });
-      }
-      return new Response("Not Found", { status: 404 });
-    },
-  });
-}
-
 describe("agent-branches pure helpers", () => {
-  test("summarizes S1-S6, derives join waiters, and formats S5 status line", () => {
+  test("summarizes S1-S6, derives join waiters and failed branches, and formats S5 status line", () => {
     expect(summarizeBranches(INVENTED_SPEC.branches)).toEqual({
       total: 6,
       done: 4,
@@ -155,6 +66,7 @@ describe("agent-branches pure helpers", () => {
     );
     const waiters = getJoinWaiters(INVENTED_SPEC.branches, INVENTED_SPEC.join);
     expect(waiters).toEqual(["S5"]);
+    expect(getFailedBranches(INVENTED_SPEC.branches)).toEqual(["S6"]);
     const s5 = INVENTED_SPEC.branches[4]!;
     const s6 = INVENTED_SPEC.branches[5]!;
     expect(formatBranchStatusLine(s5, waiters)).toBe(
@@ -168,9 +80,14 @@ describe("agent-branches pure helpers", () => {
 describe("agent-branches mounted browser checks", () => {
   let browser: Browser;
   let bundleJs: string;
+  let styles: CompiledPieceStyles;
 
   beforeAll(async () => {
-    [browser, bundleJs] = await Promise.all([getBrowser(), compilePieceBundle()]);
+    [browser, bundleJs] = await Promise.all([
+      getBrowser(),
+      getPieceFixtureBundle(),
+    ]);
+    styles = compilePieceStyles(resolve(import.meta.dir, "styles.css"));
   }, 45_000);
 
   for (const viewport of [
@@ -180,7 +97,18 @@ describe("agent-branches mounted browser checks", () => {
     test(
       `renders T-15 split S1-S6, inspects S5 via tap and Up/Down + Enter, and makes zero writes (${viewport.name})`,
       async () => {
-        const server = startFixtureServer(bundleJs);
+        const server = startPieceFixtureServer({
+          title: "Agent branches fixture",
+          beforeLabel: "Before branches",
+          afterLabel: "After branches",
+          hostId: "branches-host",
+          fixtureGlobal: "__branchesFixture",
+          componentExport: "AgentBranches",
+          validatorExport: "validateAgentBranchesProps",
+          spec: INVENTED_SPEC,
+          styles,
+          bundleJs,
+        });
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           hasTouch: viewport.hasTouch,
@@ -216,6 +144,9 @@ describe("agent-branches mounted browser checks", () => {
             const s5 = shadow.querySelector<HTMLButtonElement>(
               'button[data-branch-id="S5"]',
             )!;
+            const s6 = shadow.querySelector<HTMLButtonElement>(
+              'button[data-branch-id="S6"]',
+            )!;
             return {
               hasPropertyStyle:
                 document.head.querySelector("style[data-cc-ui-shadcn-properties]") !==
@@ -230,12 +161,22 @@ describe("agent-branches mounted browser checks", () => {
               joinText: shadow
                 .querySelector('[data-slot="branch-join"]')
                 ?.textContent?.trim(),
+              joinWaitersText: shadow
+                .querySelector('[data-slot="branch-join-waiters"]')
+                ?.textContent?.trim(),
+              joinFailedText: shadow
+                .querySelector('[data-slot="branch-join-failed"]')
+                ?.textContent?.trim(),
               timeLeftText: shadow
                 .querySelector('[data-slot="time-left-note"]')
                 ?.textContent?.trim(),
               s5AttemptText: s5
                 .querySelector('[data-slot="branch-attempt"]')
                 ?.textContent?.trim(),
+              s5HoldsJoin:
+                s5.querySelector('[data-slot="branch-holds-join"]') !== null,
+              s6HoldsJoin:
+                s6.querySelector('[data-slot="branch-holds-join"]') !== null,
               s5MinHeight: s5.getBoundingClientRect().height,
               hasDetailOpen:
                 shadow.querySelector('[data-slot="branch-detail"]') !== null,
@@ -256,6 +197,11 @@ describe("agent-branches mounted browser checks", () => {
           expect(initial.splitText).toContain("T-15");
           expect(initial.splitText).toContain("3:00 AM");
           expect(initial.joinText).toContain("join waits for S5");
+          expect(initial.joinText).toContain("Failed: S6");
+          expect(initial.joinWaitersText).toBe("join waits for S5");
+          expect(initial.joinFailedText).toBe("Failed: S6");
+          expect(initial.s5HoldsJoin).toBe(true);
+          expect(initial.s6HoldsJoin).toBe(false);
           expect(initial.timeLeftText).toBe(
             "Time left unavailable: ccu does not estimate time left.",
           );
@@ -374,13 +320,7 @@ describe("agent-branches mounted browser checks", () => {
             const fx = (window as unknown as {
               __branchesFixture: {
                 host: HTMLElement;
-                handle: {
-                  getSelectedId(): string | null;
-                  select(id: string | null): void;
-                  update(patch: Record<string, unknown>): void;
-                  unmount(): void;
-                };
-                mount: (host: HTMLElement, spec: Record<string, unknown>) => unknown;
+                handle: { getSelectedId(): string | null };
                 selections: Array<string | null>;
               };
             }).__branchesFixture;

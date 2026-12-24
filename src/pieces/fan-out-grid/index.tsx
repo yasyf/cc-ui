@@ -1,6 +1,4 @@
 import * as React from "react";
-import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { cn } from "cn";
 import { Button } from "../../shadcn/ui/button.tsx";
 import {
@@ -16,9 +14,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../shadcn/ui/collapsible.tsx";
-
-declare const __CC_UI_FAN_OUT_GRID_SHADOW_CSS__: string | undefined;
-declare const __CC_UI_FAN_OUT_GRID_PROPERTY_CSS__: string | undefined;
 
 export type FanOutStatus = "done" | "running" | "failed" | "queued" | "blocked";
 
@@ -61,21 +56,6 @@ export interface FanOutGridProps {
   className?: string;
 }
 
-export type FanOutGridSpec = FanOutGridProps;
-
-export interface FanOutGridMountOptions {
-  shadowCss?: string;
-  propertyCss?: string;
-}
-
-export interface FanOutGridHandle {
-  getSelectedId(): string | null;
-  select(id: string | null): void;
-  update(patch: Partial<FanOutGridProps>): void;
-  unmount(): void;
-  destroy(): void;
-}
-
 const VALID_STATUSES = new Set<FanOutStatus>([
   "done",
   "running",
@@ -107,9 +87,6 @@ const TILE_ACCENT_CLASS: Record<FanOutStatus, string> = {
   queued: "border-t-[3px] border-t-border",
   blocked: "border-t-[3px] border-t-muted-foreground/50",
 };
-
-const PROPERTY_STYLE_ATTR = "data-cc-ui-shadcn-properties";
-const activeMounts = new WeakMap<HTMLElement, () => void>();
 
 export function summarizeFanOut(items: readonly FanOutItem[]): FanOutSummary {
   const counts: FanOutSummary = {
@@ -217,23 +194,6 @@ function detectGridColumns(buttons: readonly (HTMLButtonElement | null)[]): numb
     }
   }
   return cols;
-}
-
-function ensureDocumentProperties(
-  doc: Document | null | undefined,
-  explicitPropertyCss?: string,
-): void {
-  const css =
-    explicitPropertyCss ??
-    (typeof __CC_UI_FAN_OUT_GRID_PROPERTY_CSS__ === "string"
-      ? __CC_UI_FAN_OUT_GRID_PROPERTY_CSS__
-      : "");
-  if (!css || !doc?.head) return;
-  if (doc.head.querySelector(`style[${PROPERTY_STYLE_ATTR}]`)) return;
-  const style = doc.createElement("style");
-  style.setAttribute(PROPERTY_STYLE_ATTR, "");
-  style.textContent = css;
-  doc.head.appendChild(style);
 }
 
 export function FanOutGrid({
@@ -506,114 +466,3 @@ export function FanOutGrid({
     </Card>
   );
 }
-
-export function mountFanOutGrid(
-  host: HTMLElement,
-  spec: FanOutGridProps,
-  options?: FanOutGridMountOptions,
-): FanOutGridHandle {
-  if (!host || !(host instanceof Element)) {
-    throw new TypeError("mountFanOutGrid requires an HTMLElement host");
-  }
-  validateFanOutGridProps(spec);
-
-  activeMounts.get(host)?.();
-
-  const doc = host.ownerDocument ?? document;
-  ensureDocumentProperties(doc, options?.propertyCss);
-
-  const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-  const style = doc.createElement("style");
-  style.setAttribute("data-cc-ui-fan-out-grid-styles", "");
-  style.textContent =
-    options?.shadowCss ??
-    (typeof __CC_UI_FAN_OUT_GRID_SHADOW_CSS__ === "string"
-      ? __CC_UI_FAN_OUT_GRID_SHADOW_CSS__
-      : "");
-
-  const container = doc.createElement("div");
-  container.setAttribute("data-cc-ui-fan-out-grid-root", "");
-  shadow.replaceChildren(style, container);
-
-  const root = createRoot(container);
-  let currentSpec: FanOutGridProps = { ...spec };
-  let currentSelectedId: string | null =
-    spec.selectedId !== undefined
-      ? spec.selectedId
-      : (spec.defaultSelectedId ?? null);
-  let destroyed = false;
-  let rendering = false;
-
-  const renderTree = (sync: boolean) => {
-    if (destroyed) return;
-    const node = (
-      <FanOutGrid
-        {...currentSpec}
-        selectedId={currentSelectedId}
-        onSelect={(item) => {
-          if (destroyed) return;
-          const nextId = item?.id ?? null;
-          const changed = nextId !== currentSelectedId;
-          currentSelectedId = nextId;
-          renderTree(false);
-          if (changed) currentSpec.onSelect?.(item);
-        }}
-      />
-    );
-    if (sync && !rendering) {
-      rendering = true;
-      try {
-        flushSync(() => {
-          root.render(node);
-        });
-      } finally {
-        rendering = false;
-      }
-    } else {
-      root.render(node);
-    }
-  };
-
-  const unmount = () => {
-    if (destroyed) return;
-    destroyed = true;
-    if (activeMounts.get(host) === unmount) {
-      activeMounts.delete(host);
-    }
-    root.unmount();
-    shadow.replaceChildren();
-  };
-
-  activeMounts.set(host, unmount);
-  renderTree(true);
-
-  return {
-    getSelectedId: () => currentSelectedId,
-    select(id: string | null) {
-      if (destroyed) return;
-      const target =
-        id === null
-          ? null
-          : (currentSpec.items.find((item) => item.id === id) ?? null);
-      const nextId = target?.id ?? null;
-      const changed = nextId !== currentSelectedId;
-      currentSelectedId = nextId;
-      renderTree(true);
-      if (changed) currentSpec.onSelect?.(target);
-    },
-    update(patch: Partial<FanOutGridProps>) {
-      if (destroyed) return;
-      const nextSpec: FanOutGridProps = { ...currentSpec, ...patch };
-      validateFanOutGridProps(nextSpec);
-      currentSpec = nextSpec;
-      if (patch.selectedId !== undefined) {
-        currentSelectedId = patch.selectedId;
-      }
-      renderTree(true);
-    },
-    unmount,
-    destroy: unmount,
-  };
-}
-
-export { mountFanOutGrid as mount };

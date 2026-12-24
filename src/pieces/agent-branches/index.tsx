@@ -1,6 +1,4 @@
 import * as React from "react";
-import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { cn } from "cn";
 import { Button } from "../../shadcn/ui/button.tsx";
 import {
@@ -16,9 +14,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../shadcn/ui/collapsible.tsx";
-
-declare const __CC_UI_AGENT_BRANCHES_SHADOW_CSS__: string | undefined;
-declare const __CC_UI_AGENT_BRANCHES_PROPERTY_CSS__: string | undefined;
 
 export type BranchStatus = "done" | "running" | "failed" | "queued" | "blocked";
 
@@ -75,21 +70,6 @@ export interface AgentBranchesProps {
   className?: string;
 }
 
-export type AgentBranchesSpec = AgentBranchesProps;
-
-export interface AgentBranchesMountOptions {
-  shadowCss?: string;
-  propertyCss?: string;
-}
-
-export interface AgentBranchesHandle {
-  getSelectedId(): string | null;
-  select(id: string | null): void;
-  update(patch: Partial<AgentBranchesProps>): void;
-  unmount(): void;
-  destroy(): void;
-}
-
 const VALID_STATUSES = new Set<BranchStatus>([
   "done",
   "running",
@@ -121,9 +101,6 @@ const LANE_ACCENT_CLASS: Record<BranchStatus, string> = {
   queued: "border-l-[3px] border-l-border",
   blocked: "border-l-[3px] border-l-muted-foreground/50",
 };
-
-const PROPERTY_STYLE_ATTR = "data-cc-ui-shadcn-properties";
-const activeMounts = new WeakMap<HTMLElement, () => void>();
 
 export function summarizeBranches(
   branches: readonly AgentBranchLane[],
@@ -166,6 +143,12 @@ export function getJoinWaiters(
   return branches
     .filter((b) => b.status === "running" || b.status === "queued")
     .map((b) => b.id);
+}
+
+export function getFailedBranches(
+  branches: readonly AgentBranchLane[],
+): string[] {
+  return branches.filter((b) => b.status === "failed").map((b) => b.id);
 }
 
 export function formatBranchStatusLine(
@@ -225,23 +208,6 @@ export function validateAgentBranchesProps(props: AgentBranchesProps): void {
   }
 }
 
-function ensureDocumentProperties(
-  doc: Document | null | undefined,
-  explicitPropertyCss?: string,
-): void {
-  const css =
-    explicitPropertyCss ??
-    (typeof __CC_UI_AGENT_BRANCHES_PROPERTY_CSS__ === "string"
-      ? __CC_UI_AGENT_BRANCHES_PROPERTY_CSS__
-      : "");
-  if (!css || !doc?.head) return;
-  if (doc.head.querySelector(`style[${PROPERTY_STYLE_ATTR}]`)) return;
-  const style = doc.createElement("style");
-  style.setAttribute(PROPERTY_STYLE_ATTR, "");
-  style.textContent = css;
-  doc.head.appendChild(style);
-}
-
 export function AgentBranches({
   title,
   description,
@@ -274,6 +240,10 @@ export function AgentBranches({
   const waitingOnIds = React.useMemo(
     () => getJoinWaiters(branches, join),
     [branches, join],
+  );
+  const failedIds = React.useMemo(
+    () => getFailedBranches(branches),
+    [branches],
   );
   const summaryText = React.useMemo(
     () => formatBranchesSummary(branches),
@@ -332,7 +302,9 @@ export function AgentBranches({
     join?.note ??
     (waitingOnIds.length > 0
       ? `join waits for ${waitingOnIds.join(", ")}`
-      : "All branches joined");
+      : failedIds.length > 0
+        ? "No active waiters"
+        : "All branches joined");
 
   const splitLine =
     description ??
@@ -460,8 +432,24 @@ export function AgentBranches({
           className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs"
         >
           <span className="font-semibold text-foreground">{joinLabel}</span>
-          <span className="min-w-0 break-words text-muted-foreground">
-            {joinStatusText}
+          <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+            <span
+              data-slot="branch-join-waiters"
+              className="min-w-0 break-words text-muted-foreground"
+            >
+              {joinStatusText}
+            </span>
+            {failedIds.length > 0 ? (
+              <span
+                data-slot="branch-join-failed"
+                className={cn(
+                  "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium",
+                  STATUS_BADGE_CLASS.failed,
+                )}
+              >
+                {`Failed: ${failedIds.join(", ")}`}
+              </span>
+            ) : null}
           </span>
         </div>
 
@@ -559,114 +547,3 @@ export function AgentBranches({
     </Card>
   );
 }
-
-export function mountAgentBranches(
-  host: HTMLElement,
-  spec: AgentBranchesProps,
-  options?: AgentBranchesMountOptions,
-): AgentBranchesHandle {
-  if (!host || !(host instanceof Element)) {
-    throw new TypeError("mountAgentBranches requires an HTMLElement host");
-  }
-  validateAgentBranchesProps(spec);
-
-  activeMounts.get(host)?.();
-
-  const doc = host.ownerDocument ?? document;
-  ensureDocumentProperties(doc, options?.propertyCss);
-
-  const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-  const style = doc.createElement("style");
-  style.setAttribute("data-cc-ui-agent-branches-styles", "");
-  style.textContent =
-    options?.shadowCss ??
-    (typeof __CC_UI_AGENT_BRANCHES_SHADOW_CSS__ === "string"
-      ? __CC_UI_AGENT_BRANCHES_SHADOW_CSS__
-      : "");
-
-  const container = doc.createElement("div");
-  container.setAttribute("data-cc-ui-agent-branches-root", "");
-  shadow.replaceChildren(style, container);
-
-  const root = createRoot(container);
-  let currentSpec: AgentBranchesProps = { ...spec };
-  let currentSelectedId: string | null =
-    spec.selectedId !== undefined
-      ? spec.selectedId
-      : (spec.defaultSelectedId ?? null);
-  let destroyed = false;
-  let rendering = false;
-
-  const renderTree = (sync: boolean) => {
-    if (destroyed) return;
-    const node = (
-      <AgentBranches
-        {...currentSpec}
-        selectedId={currentSelectedId}
-        onSelect={(branch) => {
-          if (destroyed) return;
-          const nextId = branch?.id ?? null;
-          const changed = nextId !== currentSelectedId;
-          currentSelectedId = nextId;
-          renderTree(false);
-          if (changed) currentSpec.onSelect?.(branch);
-        }}
-      />
-    );
-    if (sync && !rendering) {
-      rendering = true;
-      try {
-        flushSync(() => {
-          root.render(node);
-        });
-      } finally {
-        rendering = false;
-      }
-    } else {
-      root.render(node);
-    }
-  };
-
-  const unmount = () => {
-    if (destroyed) return;
-    destroyed = true;
-    if (activeMounts.get(host) === unmount) {
-      activeMounts.delete(host);
-    }
-    root.unmount();
-    shadow.replaceChildren();
-  };
-
-  activeMounts.set(host, unmount);
-  renderTree(true);
-
-  return {
-    getSelectedId: () => currentSelectedId,
-    select(id: string | null) {
-      if (destroyed) return;
-      const target =
-        id === null
-          ? null
-          : (currentSpec.branches.find((b) => b.id === id) ?? null);
-      const nextId = target?.id ?? null;
-      const changed = nextId !== currentSelectedId;
-      currentSelectedId = nextId;
-      renderTree(true);
-      if (changed) currentSpec.onSelect?.(target);
-    },
-    update(patch: Partial<AgentBranchesProps>) {
-      if (destroyed) return;
-      const nextSpec: AgentBranchesProps = { ...currentSpec, ...patch };
-      validateAgentBranchesProps(nextSpec);
-      currentSpec = nextSpec;
-      if (patch.selectedId !== undefined) {
-        currentSelectedId = patch.selectedId;
-      }
-      renderTree(true);
-    },
-    unmount,
-    destroy: unmount,
-  };
-}
-
-export { mountAgentBranches as mount };
