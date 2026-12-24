@@ -553,7 +553,28 @@ document.documentElement.dataset.fixtureReady = "yes";
           );
 
           // Second activation after controlled approved=true is a no-op
-          await activateControl(page.locator('button[data-handoff-approve]'), viewport.hasTouch);
+          const approveCenter = await page.evaluate(() => {
+            const btn = document.querySelector<HTMLButtonElement>('button[data-handoff-approve]');
+            if (!btn) return null;
+            btn.scrollIntoView({ block: "center", inline: "nearest" });
+            const rect = btn.getBoundingClientRect();
+            const { clientWidth: vw, clientHeight: vh } = document.documentElement;
+            const visible =
+              rect.width > 0 &&
+              rect.height > 0 &&
+              Number(getComputedStyle(btn).opacity) > 0 &&
+              rect.left >= -1 &&
+              rect.right <= vw + 1 &&
+              rect.top >= -1 &&
+              rect.bottom <= vh + 1;
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, visible };
+          });
+          expect(approveCenter?.visible).toBe(true);
+          if (viewport.hasTouch) {
+            await page.touchscreen.tap(approveCenter!.x, approveCenter!.y);
+          } else {
+            await page.mouse.click(approveCenter!.x, approveCenter!.y);
+          }
 
           const afterApprove = await page.evaluate(() => {
             const fx = (window as unknown as {
