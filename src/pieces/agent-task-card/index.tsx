@@ -107,8 +107,13 @@ export function AgentTaskCard({
 
   const totals = formatTaskTotals(task.totalDuration, task.totalCost);
   const runCountLabel = `${task.runs.length} ${task.runs.length === 1 ? "run" : "runs"}`;
-  const expandLabel = `Show completed history (${runCountLabel})`;
-  const historyLabel = `Completed history · as of ${task.historyAsOf}`;
+  const hasRunningRun = task.runs.some((run) => run.outcome === "running");
+  const expandLabel = hasRunningRun
+    ? `Show run history (${runCountLabel})`
+    : `Show completed history (${runCountLabel})`;
+  const historyLabel = hasRunningRun
+    ? `Run history · as of ${task.historyAsOf}`
+    : `Completed history · as of ${task.historyAsOf}`;
   const hasRework =
     typeof task.reworkCount === "number" && task.reworkCount > 0;
   const showReplayDistinction =

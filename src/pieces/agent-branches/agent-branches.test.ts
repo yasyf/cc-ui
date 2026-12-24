@@ -116,7 +116,7 @@ describe("agent-branches pure helpers", () => {
     expect(blockedWithDoneHtml).not.toContain("All branches joined");
     expect(blockedWithDoneHtml).toContain("Blocked · join waits for B2");
 
-    // Explicit join.waitingOn overrides default blocked waiter (including empty list)
+    // Explicit join.waitingOn overrides default blocked waiter without claiming completion
     expect(getJoinWaiters(blockedWithDone, { waitingOn: [] })).toEqual([]);
     const emptyOverrideHtml = renderToStaticMarkup(
       React.createElement(AgentBranches, {
@@ -126,7 +126,62 @@ describe("agent-branches pure helpers", () => {
         join: { waitingOn: [] },
       }),
     );
-    expect(emptyOverrideHtml).toContain("All branches joined");
+    expect(emptyOverrideHtml).toContain("No active waiters");
+    expect(emptyOverrideHtml).not.toContain("All branches joined");
+    expect(emptyOverrideHtml).not.toContain('data-slot="branch-holds-join"');
+
+    const unfinishedOverride: AgentBranchLane[] = [
+      { id: "D1", label: "Schema check", status: "done" },
+      { id: "R1", label: "Phone layout", status: "running" },
+      { id: "Q1", label: "Bundle check", status: "queued" },
+    ];
+    expect(getJoinWaiters(unfinishedOverride, { waitingOn: [] })).toEqual([]);
+    const unfinishedOverrideHtml = renderToStaticMarkup(
+      React.createElement(AgentBranches, {
+        title: "Unfinished with empty wait list",
+        split: { sourceId: "T-22b" },
+        branches: unfinishedOverride,
+        join: { waitingOn: [] },
+      }),
+    );
+    expect(unfinishedOverrideHtml).toContain("No active waiters");
+    expect(unfinishedOverrideHtml).not.toContain("All branches joined");
+    expect(unfinishedOverrideHtml).not.toContain('data-slot="branch-holds-join"');
+
+    const emptyBranchesHtml = renderToStaticMarkup(
+      React.createElement(AgentBranches, {
+        title: "Empty branches",
+        split: { sourceId: "T-22c" },
+        branches: [],
+      }),
+    );
+    expect(emptyBranchesHtml).toContain("No active waiters");
+    expect(emptyBranchesHtml).not.toContain("All branches joined");
+
+    const allDone: AgentBranchLane[] = [
+      { id: "D1", label: "Schema check", status: "done", at: "3:11 AM" },
+      { id: "D2", label: "Type check", status: "done", at: "3:14 AM" },
+    ];
+    expect(getJoinWaiters(allDone)).toEqual([]);
+    const allDoneHtml = renderToStaticMarkup(
+      React.createElement(AgentBranches, {
+        title: "All done branches",
+        split: { sourceId: "T-22d" },
+        branches: allDone,
+      }),
+    );
+    expect(allDoneHtml).toContain("All branches joined");
+    expect(allDoneHtml).not.toContain("No active waiters");
+
+    const allDoneExplicitEmptyHtml = renderToStaticMarkup(
+      React.createElement(AgentBranches, {
+        title: "All done with explicit empty wait list",
+        split: { sourceId: "T-22e" },
+        branches: allDone,
+        join: { waitingOn: [] },
+      }),
+    );
+    expect(allDoneExplicitEmptyHtml).toContain("All branches joined");
 
     expect(getJoinWaiters(blockedWithDone, { waitingOn: ["D1"] })).toEqual([
       "D1",

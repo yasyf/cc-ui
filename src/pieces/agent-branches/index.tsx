@@ -108,10 +108,7 @@ export function summarizeBranches(
   return counts;
 }
 
-export function formatBranchesSummary(
-  branches: readonly AgentBranchLane[],
-): string {
-  const counts = summarizeBranches(branches);
+function formatSummaryCounts(counts: AgentBranchesSummary): string {
   const parts = [
     `${counts.done} done`,
     `${counts.running} running`,
@@ -120,6 +117,12 @@ export function formatBranchesSummary(
   if (counts.queued > 0) parts.push(`${counts.queued} queued`);
   if (counts.blocked > 0) parts.push(`${counts.blocked} blocked`);
   return parts.join(" · ");
+}
+
+export function formatBranchesSummary(
+  branches: readonly AgentBranchLane[],
+): string {
+  return formatSummaryCounts(summarizeBranches(branches));
 }
 
 export interface JoinWaiterIndex {
@@ -271,9 +274,13 @@ export function AgentBranches({
     () => getFailedBranches(branches),
     [branches],
   );
-  const summaryText = React.useMemo(
-    () => formatBranchesSummary(branches),
+  const summary = React.useMemo(
+    () => summarizeBranches(branches),
     [branches],
+  );
+  const summaryText = React.useMemo(
+    () => formatSummaryCounts(summary),
+    [summary],
   );
   const selectedBranch = React.useMemo(
     () => branches.find((b) => b.id === activeSelectedId) ?? null,
@@ -323,14 +330,16 @@ export function AgentBranches({
     }
   };
 
+  const allBranchesDone =
+    summary.total > 0 && summary.done === summary.total;
   const joinLabel = join?.label ?? "Join";
   const joinStatusText =
     join?.note ??
     (waitingOnIds.length > 0
       ? `join waits for ${waitingOnIds.join(", ")}`
-      : failedIds.length > 0
-        ? "No active waiters"
-        : "All branches joined");
+      : allBranchesDone
+        ? "All branches joined"
+        : "No active waiters");
 
   const splitLine =
     description ??

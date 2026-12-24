@@ -1,8 +1,14 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { Browser } from "playwright-core";
-import { AgentTaskCard, formatTaskTotals } from "../src/pieces/agent-task-card/index.tsx";
+import {
+  AgentTaskCard,
+  formatTaskTotals,
+  type AgentTask,
+} from "../src/pieces/agent-task-card/index.tsx";
 import { getBrowser } from "./browser.ts";
 import {
   getAgentPiecesAssets,
@@ -27,6 +33,57 @@ describe("agent-task-card source and exports", () => {
     expect(source).toContain('../../shadcn/ui/collapsible.tsx"');
     expect(source).not.toMatch(/affectui|T-14|map labels|label still overlaps/i);
     expect(source).not.toMatch(/https?:\/\//);
+  });
+
+  test("uses active run-history labels on control and headings when a run is still running", () => {
+    const activeTask: AgentTask = {
+      id: "T-20",
+      title: "layout audit",
+      status: "In progress",
+      historyAsOf: "8 AM",
+      totalDuration: "22 min",
+      totalCost: "$1.60",
+      runs: [
+        {
+          id: "R1",
+          kind: "research",
+          window: "7:30–7:40",
+          cost: "$0.60",
+          outcome: "completed",
+        },
+        {
+          id: "B1",
+          kind: "build",
+          window: "7:41–now",
+          cost: "$1.00",
+          outcome: "running",
+        },
+      ],
+    };
+
+    const collapsedHtml = renderToStaticMarkup(
+      React.createElement(AgentTaskCard, { task: activeTask, open: false }),
+    );
+    const triggerMatch = collapsedHtml.match(
+      /<button\b[^>]*data-task-history-trigger="T-20"[^>]*><span[^>]*>([^<]+)<\/span>/,
+    );
+    expect(triggerMatch?.[1]).toBe("Show run history (2 runs)");
+    const scopeMatch = collapsedHtml.match(
+      /<span\b[^>]*data-slot="task-card-history-scope"[^>]*>([^<]+)<\/span>/,
+    );
+    expect(scopeMatch?.[1]).toBe("Run history · as of 8 AM");
+    expect(collapsedHtml).not.toMatch(/completed history/i);
+
+    const expandedHtml = renderToStaticMarkup(
+      React.createElement(AgentTaskCard, { task: activeTask, open: true }),
+    );
+    const headingMatch = expandedHtml.match(
+      /data-slot="task-card-history-header"[^>]*><span[^>]*>([^<]+)<\/span>/,
+    );
+    expect(headingMatch?.[1]).toBe("Run history · as of 8 AM");
+    expect(expandedHtml).toContain("Hide history");
+    expect(expandedHtml).toContain('data-run-outcome="running"');
+    expect(expandedHtml).not.toMatch(/completed history/i);
   });
 });
 
