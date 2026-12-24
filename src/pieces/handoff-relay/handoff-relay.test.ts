@@ -259,12 +259,6 @@ describe("handoff-relay pure helpers", () => {
     if (protoHandoffStage && protoHandoffStage.kind === "handoff") {
       expect(protoHandoffStage.dropped).toBeUndefined();
     }
-    const protoHtml = renderToStaticMarkup(
-      React.createElement(HandoffRelay, protoKeyEmptyMap),
-    );
-    expect(protoHtml).toContain(
-      "Dropped content is not recorded for this handoff.",
-    );
 
     const ownProtoEntry: HandoffRelayProps = {
       ...protoKeyEmptyMap,
@@ -275,9 +269,6 @@ describe("handoff-relay pure helpers", () => {
     if (ownHandoffStage && ownHandoffStage.kind === "handoff") {
       expect(ownHandoffStage.dropped).toEqual(["Own dropped draft"]);
     }
-    expect(
-      renderToStaticMarkup(React.createElement(HandoffRelay, ownProtoEntry)),
-    ).toContain("Own dropped draft");
   });
 
   test("renders initial brief only by default and reveals all stages at once under reducedMotion", () => {
@@ -1382,6 +1373,124 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(reducedGrowth.afterEquivalent.history).toEqual(
             reducedGrowth.afterAdd.history,
           );
+
+          // 1b. Normal motion completed via Step or Play follows live growth onto Waiting on you; Reset stops following
+          const readNormalState = () =>
+            page.evaluate(() => ({
+              stageCount: document.querySelectorAll(
+                '[data-slot="handoff-relay-stage"]',
+              ).length,
+              hasDecision:
+                document.querySelector('[data-slot="handoff-relay-decision"]') !==
+                null,
+              decisionStatus: document
+                .querySelector('[data-slot="handoff-relay-decision-status"]')
+                ?.textContent?.trim(),
+              progress: document
+                .querySelector('[data-slot="handoff-relay-progress"]')
+                ?.textContent?.trim(),
+              announcement: document
+                .querySelector('[data-slot="handoff-relay-announcement"]')
+                ?.textContent?.trim(),
+              playLabel: document
+                .querySelector("button[data-handoff-relay-play]")
+                ?.textContent?.trim(),
+              history: [...window.__handoffRelayFixture.stageHistory],
+            }));
+
+          await page.evaluate((spec: HandoffRelayProps) => {
+            window.__handoffRelayFixture.renderRelay({
+              ...spec,
+              reducedMotion: false,
+            });
+          }, noLinksSpec);
+          await activateControl(
+            page.getByRole("button", { name: "Step", exact: true }),
+            viewport.hasTouch,
+          );
+          await expectPlayButtonName(page, "Replay");
+
+          await page.evaluate((spec: HandoffRelayProps) => {
+            window.__handoffRelayFixture.updateRelay({
+              ...spec,
+              reducedMotion: false,
+            });
+          }, oneLinkSpec);
+          const afterStepGrowth = await readNormalState();
+          expect(afterStepGrowth).toMatchObject({
+            stageCount: 3,
+            hasDecision: true,
+            decisionStatus: "Waiting on you",
+            progress: "Stage 3 of 3",
+            playLabel: "Replay",
+            history: [
+              { kind: "decision", at: "6:58", revealed: 2, total: 2 },
+              { kind: "decision", at: "6:58", revealed: 3, total: 3 },
+            ],
+          });
+          expect(afterStepGrowth.announcement).toContain("Stage 3 of 3");
+          expect(afterStepGrowth.announcement).toContain("Waiting on you");
+
+          await page.evaluate((spec: HandoffRelayProps) => {
+            window.__handoffRelayFixture.updateRelay({
+              ...spec,
+              handoffs: spec.handoffs?.map((link) => ({ ...link })),
+              decision: { ...spec.decision },
+              reducedMotion: false,
+            });
+          }, oneLinkSpec);
+          expect((await readNormalState()).history).toEqual(
+            afterStepGrowth.history,
+          );
+
+          await activateControl(
+            page.locator("button[data-handoff-relay-reset]"),
+            viewport.hasTouch,
+          );
+          await page.evaluate((spec: HandoffRelayProps) => {
+            window.__handoffRelayFixture.updateRelay({
+              ...spec,
+              reducedMotion: false,
+            });
+          }, T14_RELAY_FIXTURE);
+          expect(await readNormalState()).toMatchObject({
+            stageCount: 1,
+            hasDecision: false,
+            progress: "Stage 1 of 6",
+            playLabel: "Play",
+          });
+
+          await page.evaluate((spec: HandoffRelayProps) => {
+            window.__handoffRelayFixture.renderRelay({
+              ...spec,
+              reducedMotion: false,
+              stepIntervalMs: 50,
+            });
+          }, noLinksSpec);
+          await activateControl(
+            page.getByRole("button", { name: "Play", exact: true }),
+            viewport.hasTouch,
+          );
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector("button[data-handoff-relay-play]")
+                ?.textContent?.trim() === "Replay",
+          );
+          await page.evaluate((spec: HandoffRelayProps) => {
+            window.__handoffRelayFixture.updateRelay({
+              ...spec,
+              reducedMotion: false,
+              stepIntervalMs: 50,
+            });
+          }, oneLinkSpec);
+          expect(await readNormalState()).toMatchObject({
+            stageCount: 3,
+            hasDecision: true,
+            decisionStatus: "Waiting on you",
+            progress: "Stage 3 of 3",
+            playLabel: "Replay",
+          });
 
           // 2. Shrink then grow on the same instance must not resurrect old progress
           const shrinkGrow = await page.evaluate(

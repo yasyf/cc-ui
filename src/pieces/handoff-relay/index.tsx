@@ -119,7 +119,6 @@ export function parseStepWindowBounds(windowText: string): {
   if (trimmed.length === 0) return {};
   const dashParts = trimmed
     .split(/\s*[–—]\s*|\s+-\s+/)
-    .map((part) => part.trim())
     .filter((part) => part.length > 0);
   if (dashParts.length >= 2) {
     return {
@@ -129,7 +128,6 @@ export function parseStepWindowBounds(windowText: string): {
   }
   const hyphenParts = trimmed
     .split(/\s*-\s*/)
-    .map((part) => part.trim())
     .filter((part) => part.length > 0);
   if (hyphenParts.length === 2) {
     return { start: hyphenParts[0], end: hyphenParts[1] };
@@ -176,13 +174,12 @@ export function validateHandoffRelayProps(props: HandoffRelayProps): void {
   );
   const seenHandoffIds = new Set<string>();
   for (const link of resolvedHandoffs) {
-    const normalizedId = link.id.trim();
-    if (seenHandoffIds.has(normalizedId)) {
+    if (seenHandoffIds.has(link.id)) {
       throw new TypeError(
-        `HandoffRelay received duplicate handoff id "${normalizedId}"`,
+        `HandoffRelay received duplicate handoff id "${link.id}"`,
       );
     }
-    seenHandoffIds.add(normalizedId);
+    seenHandoffIds.add(link.id);
   }
   if (
     props.stepIntervalMs !== undefined &&
@@ -423,10 +420,13 @@ export function HandoffRelay(props: HandoffRelayProps) {
   );
   const effectiveReducedMotion = reducedMotion ?? systemReducedMotion;
 
-  const [revealedCount, setRevealedCount] = React.useState<number>(() =>
-    effectiveReducedMotion
-      ? totalStages
-      : clampRevealedCount(defaultRevealedCount ?? 1, totalStages),
+  const initialRevealedCount = effectiveReducedMotion
+    ? totalStages
+    : clampRevealedCount(defaultRevealedCount ?? 1, totalStages);
+  const [revealedCount, setRevealedCount] =
+    React.useState<number>(initialRevealedCount);
+  const [completed, setCompleted] = React.useState<boolean>(
+    initialRevealedCount >= totalStages,
   );
   const [isPlaying, setIsPlaying] = React.useState<boolean>(false);
   const [announcementMode, setAnnouncementMode] =
@@ -438,6 +438,7 @@ export function HandoffRelay(props: HandoffRelayProps) {
   );
 
   let nextRevealedCount = revealedCount;
+  let nextCompleted = completed;
   let nextIsPlaying = isPlaying;
   let nextAnnouncementMode = announcementMode;
 
@@ -445,6 +446,7 @@ export function HandoffRelay(props: HandoffRelayProps) {
     setPrevReducedMotion(effectiveReducedMotion);
     if (effectiveReducedMotion) {
       nextRevealedCount = totalStages;
+      nextCompleted = true;
       nextIsPlaying = false;
       nextAnnouncementMode = "reduced-motion";
     } else if (nextAnnouncementMode === "reduced-motion") {
@@ -452,7 +454,7 @@ export function HandoffRelay(props: HandoffRelayProps) {
     }
   }
 
-  if (effectiveReducedMotion && nextAnnouncementMode === "reduced-motion") {
+  if (nextCompleted) {
     nextRevealedCount = totalStages;
     nextIsPlaying = false;
   } else {
@@ -467,6 +469,9 @@ export function HandoffRelay(props: HandoffRelayProps) {
 
   if (nextRevealedCount !== revealedCount) {
     setRevealedCount(nextRevealedCount);
+  }
+  if (nextCompleted !== completed) {
+    setCompleted(nextCompleted);
   }
   if (nextIsPlaying !== isPlaying) {
     setIsPlaying(nextIsPlaying);
@@ -505,19 +510,8 @@ export function HandoffRelay(props: HandoffRelayProps) {
   const onStageChangeRef = React.useRef(onStageChange);
   onStageChangeRef.current = onStageChange;
 
-  const stagesRef = React.useRef(stages);
-  stagesRef.current = stages;
-
-  const isPlayingRef = React.useRef(activeIsPlaying);
-  isPlayingRef.current = activeIsPlaying;
-
-  const playTimerRef = React.useRef<number | null>(null);
-  const clearPlayTimer = React.useCallback(() => {
-    if (playTimerRef.current !== null) {
-      window.clearTimeout(playTimerRef.current);
-      playTimerRef.current = null;
-    }
-  }, []);
+  const totalStagesRef = React.useRef(totalStages);
+  totalStagesRef.current = totalStages;
 
   const lastReportedRef = React.useRef<{
     stageId: string;
@@ -542,16 +536,12 @@ export function HandoffRelay(props: HandoffRelayProps) {
     onStageChangeRef.current?.(currentStage, activeRevealedCount, totalStages);
   }, [activeRevealedCount, currentStage, totalStages]);
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!activeIsPlaying || effectiveReducedMotion || !hasNext) {
-      clearPlayTimer();
       return;
     }
-    clearPlayTimer();
-    playTimerRef.current = window.setTimeout(() => {
-      playTimerRef.current = null;
-      if (!isPlayingRef.current) return;
-      const latestTotal = stagesRef.current.length;
+    const timerId = window.setTimeout(() => {
+      const latestTotal = totalStagesRef.current;
       const nextCount = clampRevealedCount(
         activeRevealedCount + 1,
         latestTotal,
@@ -560,13 +550,13 @@ export function HandoffRelay(props: HandoffRelayProps) {
       setAnnouncementMode("step");
       if (nextCount >= latestTotal) {
         setIsPlaying(false);
+        setCompleted(true);
       }
     }, stepIntervalMs);
-    return clearPlayTimer;
+    return () => window.clearTimeout(timerId);
   }, [
     activeIsPlaying,
     activeRevealedCount,
-    clearPlayTimer,
     effectiveReducedMotion,
     hasNext,
     stepIntervalMs,
@@ -575,21 +565,20 @@ export function HandoffRelay(props: HandoffRelayProps) {
   const handlePlayToggle = () => {
     if (effectiveReducedMotion) {
       if (!hasNext) return;
-      clearPlayTimer();
       setIsPlaying(false);
       setRevealedCount(totalStages);
+      setCompleted(true);
       setAnnouncementMode("reduced-motion");
       return;
     }
     if (activeIsPlaying) {
-      clearPlayTimer();
       setIsPlaying(false);
       setAnnouncementMode("pause");
       return;
     }
     if (isComplete) {
-      clearPlayTimer();
       setRevealedCount(1);
+      setCompleted(false);
       setAnnouncementMode("step");
       setIsPlaying(true);
       return;
@@ -600,19 +589,19 @@ export function HandoffRelay(props: HandoffRelayProps) {
 
   // Soft-disabled via aria-disabled so activating the final stage or reset keeps focus on the control.
   const handleStep = () => {
-    clearPlayTimer();
     if (activeIsPlaying) setIsPlaying(false);
     if (!hasNext) return;
     const nextCount = clampRevealedCount(activeRevealedCount + 1, totalStages);
     setRevealedCount(nextCount);
+    setCompleted(nextCount >= totalStages);
     setAnnouncementMode("step");
   };
 
   const handleReset = () => {
     if (!canReset) return;
-    clearPlayTimer();
     setIsPlaying(false);
     setRevealedCount(1);
+    setCompleted(false);
     setAnnouncementMode("reset");
   };
 
