@@ -339,6 +339,11 @@ function DecisionDiamondGlyph() {
   );
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" && typeof window.document !== "undefined"
+    ? React.useLayoutEffect
+    : React.useEffect;
+
 export function HandoffSwimlanes({
   title = "Handoff swimlanes",
   description,
@@ -360,9 +365,28 @@ export function HandoffSwimlanes({
   const isPanelOpen = isControlledOpen ? decisionOpen : uncontrolledOpen;
 
   const decisionTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const decisionPanelRef = React.useRef<HTMLDivElement | null>(null);
+  const wasPanelOpenRef = React.useRef<boolean>(isPanelOpen);
   const instanceId = React.useId();
   const panelId = `${instanceId}-decision-panel`;
   const panelHeadingId = `${instanceId}-decision-heading`;
+
+  useIsomorphicLayoutEffect(() => {
+    const justOpened = !wasPanelOpenRef.current && isPanelOpen;
+    wasPanelOpenRef.current = isPanelOpen;
+    if (!justOpened) return;
+    const panel = decisionPanelRef.current;
+    if (!panel || typeof panel.scrollIntoView !== "function") return;
+    const viewportHeight =
+      window.innerHeight || document.documentElement.clientHeight;
+    panel.scrollIntoView({
+      block:
+        panel.getBoundingClientRect().height > viewportHeight
+          ? "start"
+          : "nearest",
+      inline: "nearest",
+    });
+  }, [isPanelOpen]);
 
   const laneIndexById = React.useMemo(() => {
     const map = new Map<string, number>();
@@ -764,11 +788,12 @@ export function HandoffSwimlanes({
 
           {isPanelOpen ? (
             <div
+              ref={decisionPanelRef}
               id={panelId}
               role="region"
               aria-labelledby={panelHeadingId}
               data-slot="handoff-decision-panel"
-              className="mt-1 min-w-0 rounded-lg border bg-muted/30 p-3.5 sm:p-4"
+              className="mt-1 min-w-0 scroll-my-3 rounded-lg border bg-muted/30 p-3.5 sm:p-4"
             >
               <div
                 id={panelHeadingId}

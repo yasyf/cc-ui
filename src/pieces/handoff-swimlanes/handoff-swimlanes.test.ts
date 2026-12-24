@@ -446,7 +446,16 @@ document.documentElement.dataset.fixtureReady = "yes";
               panel.querySelectorAll<HTMLButtonElement>('button[data-handoff-approve]'),
             );
             const approveBtn = approveButtons[0]!;
+            const actionRect = actionEl.getBoundingClientRect();
+            const fileRect = fileEl.getBoundingClientRect();
             const approveRect = approveBtn.getBoundingClientRect();
+            const inViewport = (rect: DOMRect) =>
+              rect.width > 0 &&
+              rect.height > 0 &&
+              rect.top >= 0 &&
+              rect.left >= 0 &&
+              rect.bottom <= window.innerHeight &&
+              rect.right <= window.innerWidth;
             const actionBeforeApprove = Boolean(
               actionEl.compareDocumentPosition(approveBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
             );
@@ -473,8 +482,11 @@ document.documentElement.dataset.fixtureReady = "yes";
               approveWidth: approveRect.width,
               actionBeforeApprove,
               fileBeforeApprove,
-              actionAboveApprove: actionEl.getBoundingClientRect().bottom <= approveRect.top + 1,
-              fileAboveApprove: fileEl.getBoundingClientRect().bottom <= approveRect.top + 1,
+              actionAboveApprove: actionRect.bottom <= approveRect.top + 1,
+              fileAboveApprove: fileRect.bottom <= approveRect.top + 1,
+              actionInViewport: inViewport(actionRect),
+              fileInViewport: inViewport(fileRect),
+              approveInViewport: inViewport(approveRect),
               approvalsSoFar: fx.approvals.length,
               overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
             };
@@ -495,6 +507,9 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(panelState.fileBeforeApprove).toBe(true);
           expect(panelState.actionAboveApprove).toBe(true);
           expect(panelState.fileAboveApprove).toBe(true);
+          expect(panelState.actionInViewport).toBe(true);
+          expect(panelState.fileInViewport).toBe(true);
+          expect(panelState.approveInViewport).toBe(true);
           expect(panelState.approvalsSoFar).toBe(0);
           expect(panelState.overflow).toBe(false);
 
@@ -543,6 +558,46 @@ document.documentElement.dataset.fixtureReady = "yes";
           await page.waitForFunction(
             () => document.querySelector('[data-slot="handoff-decision-panel"]') !== null,
           );
+
+          const tapPanelViewport = await page.evaluate(() => {
+            const panel = document.querySelector<HTMLElement>(
+              '[data-slot="handoff-decision-panel"]',
+            )!;
+            const actionEl = panel.querySelector<HTMLElement>(
+              '[data-slot="handoff-decision-action"]',
+            )!;
+            const fileEl = panel.querySelector<HTMLElement>(
+              '[data-slot="handoff-decision-file"]',
+            )!;
+            const approveBtn = panel.querySelector<HTMLButtonElement>(
+              'button[data-handoff-approve]',
+            )!;
+            const actionRect = actionEl.getBoundingClientRect();
+            const fileRect = fileEl.getBoundingClientRect();
+            const approveRect = approveBtn.getBoundingClientRect();
+            const inViewport = (rect: DOMRect) =>
+              rect.width > 0 &&
+              rect.height > 0 &&
+              rect.top >= 0 &&
+              rect.left >= 0 &&
+              rect.bottom <= window.innerHeight &&
+              rect.right <= window.innerWidth;
+            return {
+              actionInViewport: inViewport(actionRect),
+              fileInViewport: inViewport(fileRect),
+              approveInViewport: inViewport(approveRect),
+              actionAboveApprove: actionRect.bottom <= approveRect.top + 1,
+              fileAboveApprove: fileRect.bottom <= approveRect.top + 1,
+              overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            };
+          });
+
+          expect(tapPanelViewport.actionInViewport).toBe(true);
+          expect(tapPanelViewport.fileInViewport).toBe(true);
+          expect(tapPanelViewport.approveInViewport).toBe(true);
+          expect(tapPanelViewport.actionAboveApprove).toBe(true);
+          expect(tapPanelViewport.fileAboveApprove).toBe(true);
+          expect(tapPanelViewport.overflow).toBe(false);
 
           await activateControl(page.locator('button[data-handoff-approve]'), viewport.hasTouch);
           await page.waitForFunction(
