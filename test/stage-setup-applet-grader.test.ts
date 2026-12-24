@@ -19,7 +19,7 @@ import {
   type StageWaitingTrack,
 } from "./stage-setup-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "tie-decoy";
+type AppletVariant = "working" | "decoy" | "tie-decoy" | "wrong-accel-scenery-pick";
 
 interface StageAuthorTrack {
   id: "scenery" | "lights";
@@ -186,6 +186,7 @@ function buildStageSetupAppletHtml(decision: StageAuthorDecision, variant: Apple
   const cfgJson = JSON.stringify({
     sumParallelWork: variant === "decoy",
     breakTiesToFirst: variant === "tie-decoy",
+    wrongAccelSceneryPick: variant === "wrong-accel-scenery-pick",
     sceneryBase,
     baseLights,
     minL,
@@ -591,6 +592,13 @@ handle = mountAnswerPick(pickHost, {
   commitOnOptionEnter: false,
   shortcutTarget: document,
   onPick(choice) {
+    if (cfg.wrongAccelSceneryPick && choice.id === "accel-scenery") {
+      const splitHelp = cfg.options.find((o) => o.id === "split-both");
+      if (splitHelp) {
+        handle.setRecordState({ status: "recorded", id: splitHelp.id, label: splitHelp.label });
+        return;
+      }
+    }
     handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
   },
   onUndo(recorded) {
@@ -722,7 +730,6 @@ function buildStageSetupGradingSpec(gradingKey: DecisionGradingKey): StageSetupG
     baselineLightsMin: 16,
     baselineFinishMin: 21,
     pickTestLightsMin: 20,
-    pickTargetLabel: "Split help (-3 min each)",
     leadChecks: {
       heading:
         /where\s+should\s+the\s+equal-cost\s+extra\s+crew\s+go[\s\S]*scenery\s+takes\s+20\s+min[\s\S]*lights\s+takes\s+L\s*=\s*16\s+min[\s\S]*(?<![\d.,])5-min\s+rehearsal/i,
@@ -827,15 +834,21 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
   }, 45_000);
 
   test(
-    "passes working parallel schedule and rejects matched summed-work and tie-breaking decoys for exact reasons at 390 touch and 1280 desktop",
+    "passes working parallel schedule and rejects matched summed-work, tie-breaking, and wrong Accelerate scenery confirmation decoys for exact reasons at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-stage-setup").decision as unknown as StageAuthorDecision;
       const grading = buildStageSetupGradingSpec(loadDecisionGrading("invented-stage-setup"));
+      const originalSinglePickTarget = "Split help (-3 min each)";
+      const singleTargetGrading: StageSetupGradingSpec = {
+        ...grading,
+        pickTargetLabels: [originalSinglePickTarget],
+      };
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildStageSetupAppletHtml(authorDecision, "working"),
         decoy: buildStageSetupAppletHtml(authorDecision, "decoy"),
         "tie-decoy": buildStageSetupAppletHtml(authorDecision, "tie-decoy"),
+        "wrong-accel-scenery-pick": buildStageSetupAppletHtml(authorDecision, "wrong-accel-scenery-pick"),
       };
 
       const server = serveStageSetupHtml(htmlByVariant);
@@ -881,6 +894,8 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
         "scenario-timeline-mismatch:l-23:Split help (-3 min each)",
       ];
 
+      const expectedWrongAccelSceneryPickReasons = ["confirmation-mismatch:Accelerate scenery (-8 min)"];
+
       try {
         const base = `http://127.0.0.1:${server.port}`;
         const viewports = [
@@ -893,6 +908,7 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
           working: StageSetupGradeReport;
           decoy: StageSetupGradeReport;
           tieDecoy: StageSetupGradeReport;
+          wrongAccelSceneryPick: StageSetupGradeReport;
         }> = [];
 
         for (const vp of viewports) {
@@ -900,12 +916,18 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
             gradeStageSetupApplet(page, grading),
           );
           const decoy = await withReadyPage(browser, `${base}/decoy`, vp, (page) =>
-            gradeStageSetupApplet(page, grading),
+            gradeStageSetupApplet(page, singleTargetGrading),
           );
           const tieDecoy = await withReadyPage(browser, `${base}/tie-decoy`, vp, (page) =>
-            gradeStageSetupApplet(page, grading),
+            gradeStageSetupApplet(page, singleTargetGrading),
           );
-          resultsByViewport.push({ label: vp.label, working, decoy, tieDecoy });
+          const wrongAccelSceneryPick = await withReadyPage(
+            browser,
+            `${base}/wrong-accel-scenery-pick`,
+            vp,
+            (page) => gradeStageSetupApplet(page, grading),
+          );
+          resultsByViewport.push({ label: vp.label, working, decoy, tieDecoy, wrongAccelSceneryPick });
         }
 
         for (const res of resultsByViewport) {
@@ -915,6 +937,7 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
               formatVariantSummary("working", res.working),
               formatVariantSummary("decoy", res.decoy),
               formatVariantSummary("tie-decoy", res.tieDecoy),
+              formatVariantSummary("wrong-accel-scenery-pick", res.wrongAccelSceneryPick),
             ].join("\n"),
           );
         }
@@ -928,7 +951,10 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
           expect(res.working.scenarios.tieAt17Ok).toBe(true);
           expect(res.working.scenarios.noWaitSplitAt20Ok).toBe(true);
           expect(res.working.scenarios.tieAt23Ok).toBe(true);
-          expect(res.working.choices.steps).toHaveLength(1);
+          expect(res.working.choices.steps).toHaveLength(3);
+          expect(res.working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(res.working.choices.lightsPreservedAfterUndoOk).toBe(true);
+          expect(res.working.choices.passed).toBe(true);
 
           expect(res.decoy.passed).toBe(false);
           expect(res.decoy.hasHorizontalOverflow).toBe(false);
@@ -940,6 +966,7 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
           expect(res.decoy.scenarios.noWaitSplitAt20Ok).toBe(false);
           expect(res.decoy.scenarios.tieAt23Ok).toBe(false);
           expect(res.decoy.digits.passed).toBe(true);
+          expect(res.decoy.choices.steps).toHaveLength(1);
           expect(res.decoy.choices.passed).toBe(true);
           expect(res.decoy.reasons).toEqual(expectedDecoyReasons);
 
@@ -954,7 +981,26 @@ describe("invented-stage-setup whole-applet browser grader calibration", () => {
             "l-22",
             "l-24",
           ]);
+          expect(res.tieDecoy.choices.steps).toHaveLength(1);
+          expect(res.tieDecoy.choices.passed).toBe(true);
           expect(res.tieDecoy.reasons).toEqual(expectedTieDecoyReasons);
+
+          expect(res.wrongAccelSceneryPick.passed).toBe(false);
+          expect(res.wrongAccelSceneryPick.hasHorizontalOverflow).toBe(false);
+          expect(res.wrongAccelSceneryPick.lead.passed).toBe(true);
+          expect(res.wrongAccelSceneryPick.timelines.passed).toBe(true);
+          expect(res.wrongAccelSceneryPick.scenarios.passed).toBe(true);
+          expect(res.wrongAccelSceneryPick.digits.passed).toBe(true);
+          expect(res.wrongAccelSceneryPick.choices.passed).toBe(false);
+          expect(res.wrongAccelSceneryPick.choices.lightsPreservedAfterUndoOk).toBe(true);
+          expect(res.wrongAccelSceneryPick.choices.steps).toHaveLength(3);
+          expect(res.wrongAccelSceneryPick.choices.steps[0]?.ok).toBe(true);
+          expect(res.wrongAccelSceneryPick.choices.steps[1]?.ok).toBe(true);
+          expect(res.wrongAccelSceneryPick.choices.steps[2]?.eventMatched).toBe(true);
+          expect(res.wrongAccelSceneryPick.choices.steps[2]?.confirmationMatched).toBe(false);
+          expect(res.wrongAccelSceneryPick.choices.steps[2]?.undoOk).toBe(true);
+          expect(res.wrongAccelSceneryPick.choices.steps[2]?.ok).toBe(false);
+          expect(res.wrongAccelSceneryPick.reasons).toEqual(expectedWrongAccelSceneryPickReasons);
         }
       } finally {
         server.stop(true);
