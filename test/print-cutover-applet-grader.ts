@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   escapeRegExp,
   gradePickUndoChoices,
   hasLeadingMatch,
@@ -15,9 +16,10 @@ import {
   recommendationStatementPattern,
   removeEventListeners,
   type ChoiceStepGradeResult,
+  type FirstActivationEffectResult,
 } from "./applet-browser-helpers.ts";
 
-export type { ChoiceStepGradeResult };
+export type { ChoiceStepGradeResult, FirstActivationEffectResult };
 
 export interface PrintCutoverTimelineExpectation {
   label: string;
@@ -132,6 +134,38 @@ export interface PrintCutoverGradeReport {
   passed: boolean;
 }
 
+export interface PrintCutoverFirstPresetOptions {
+  presetPct: number;
+  expectedConsequence: string;
+}
+
+export interface PrintCutoverFirstPresetReport {
+  presetPct: number;
+  initialScrollX: number;
+  initialScrollY: number;
+  scrollXAfter: number;
+  scrollYAfter: number;
+  initialInputValue: string;
+  inputValueAfter: string;
+  initialWinnerLine: string;
+  winnerLineAfter: string;
+  baselineLineAfter: string;
+  probLineAfter: string;
+  effect: FirstActivationEffectResult;
+  comparisonRowsInView: boolean;
+  inputSyncedOk: boolean;
+  baselineOk: boolean;
+  probabilitiesOk: boolean;
+  winnerOk: boolean;
+  tieRuleOk: boolean;
+  tableOk: boolean;
+  noRecordOk: boolean;
+  noScrollOk: boolean;
+  trustedPointerTypes: string[];
+  reasons: string[];
+  passed: boolean;
+}
+
 const RISK_REGION_NAME = /hidden\s+defect\s+risk\s+and\s+expected\s+changeover\s+cost/i;
 const RISK_INPUT_NAME = /hidden\s+defect\s+probability/i;
 const NUMBER_PREFIX_PATTERN = /^\s*\d+[\s.):-]/;
@@ -209,6 +243,82 @@ async function readRegionLines(region: Locator): Promise<string[]> {
     .split(/\r?\n/)
     .map(normalizeSpace)
     .filter(Boolean);
+}
+
+async function evaluateWinnerRowAndLine(
+  riskRegion: Locator,
+  winnerLine: string,
+  optionLabels: readonly string[],
+  step: Pick<PrintCutoverScenarioStepExpectation, "expectedWinner" | "expectedWinnerUsd" | "expectedTiedLabels">,
+  requireWinnerRowForSingle: boolean,
+): Promise<{ winnerOk: boolean; tieRuleOk: boolean }> {
+  const foundOptions = optionLabels.filter((label) => winnerLine.includes(label));
+  const observedUsd = parseUsdAmount(winnerLine);
+  const hasTieWord = /\btie[sd]?\b/i.test(winnerLine);
+
+  const checkSelectedWinnerRow = async (): Promise<boolean> => {
+    const winnerRows = riskRegion.locator("table tbody tr.is-winner");
+    const winnerRowCount = await winnerRows.count();
+    const visibleWinnerRows: Locator[] = [];
+    for (let i = 0; i < winnerRowCount; i++) {
+      const row = winnerRows.nth(i);
+      if (await row.isVisible()) visibleWinnerRows.push(row);
+    }
+    const visibleWinnerRow = visibleWinnerRows[0];
+    if (visibleWinnerRows.length !== 1 || !visibleWinnerRow) return false;
+    const firstCell = visibleWinnerRow.locator("td, th").first();
+    return (
+      (await firstCell.count()) === 1 &&
+      (await firstCell.isVisible()) &&
+      normalizeSpace(await firstCell.innerText()) === step.expectedWinner
+    );
+  };
+
+  if (step.expectedTiedLabels.length > 1) {
+    const laterRuleMentioned = /\blater\s+recycling\b/i.test(winnerLine);
+    const selectedWinnerOk = await checkSelectedWinnerRow();
+    const tieRuleOk =
+      sameStringSet(foundOptions, step.expectedTiedLabels) &&
+      observedUsd === step.expectedWinnerUsd &&
+      hasTieWord &&
+      laterRuleMentioned &&
+      selectedWinnerOk;
+    return { winnerOk: tieRuleOk, tieRuleOk };
+  }
+
+  const selectedWinnerOk = requireWinnerRowForSingle ? await checkSelectedWinnerRow() : true;
+  const winnerOk =
+    sameStringSet(foundOptions, [step.expectedWinner]) &&
+    observedUsd === step.expectedWinnerUsd &&
+    !hasTieWord &&
+    selectedWinnerOk;
+  return { winnerOk, tieRuleOk: true };
+}
+
+async function areComparisonRowsInView(riskRegion: Locator, labels: readonly string[]): Promise<boolean> {
+  return riskRegion.evaluate((region, requiredLabels) => {
+    const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const { clientWidth: vw, clientHeight: vh } = document.documentElement;
+    const rows = Array.from(region.querySelectorAll("tbody tr"));
+    for (const label of requiredLabels) {
+      const row = rows.find((tr) => norm(tr.querySelector("td, th")?.textContent) === label);
+      if (!row) return false;
+      const style = getComputedStyle(row);
+      const r = row.getBoundingClientRect();
+      const inView =
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0 &&
+        r.width > 0 &&
+        r.height > 0 &&
+        r.left >= -1 &&
+        r.right <= vw + 1 &&
+        r.top >= -1 &&
+        r.bottom <= vh + 1;
+      if (!inView) return false;
+    }
+    return true;
+  }, [...labels]);
 }
 
 export function buildBaselineLinePattern(
@@ -422,50 +532,21 @@ export async function gradePrintCutoverApplet(
           new RegExp(`no\\s+defect\\s+${step.noDefectPct}%`, "i").test(probLine);
         if (!stepNoDefectOk) reasons.push(`scenario-probability-mismatch:${step.key}`);
 
-        const foundOptions = optionLabels.filter((label) => winnerLine.includes(label));
-        const observedUsd = parseUsdAmount(winnerLine);
-        const hasTieWord = /\btie[sd]?\b/i.test(winnerLine);
-
-        let stepWinnerOk = false;
-        let stepTieRuleOk = true;
+        const { winnerOk: stepWinnerOk, tieRuleOk: stepTieRuleOk } = await evaluateWinnerRowAndLine(
+          riskRegion,
+          winnerLine,
+          optionLabels,
+          step,
+          false,
+        );
         if (step.expectedTiedLabels.length > 1) {
-          const laterRuleMentioned = /\blater\s+recycling\b/i.test(winnerLine);
-          const winnerRows = riskRegion.locator("table tbody tr.is-winner");
-          const winnerRowCount = await winnerRows.count();
-          const visibleWinnerRows: Locator[] = [];
-          for (let i = 0; i < winnerRowCount; i++) {
-            const row = winnerRows.nth(i);
-            if (await row.isVisible()) visibleWinnerRows.push(row);
-          }
-          const visibleWinnerRow = visibleWinnerRows[0];
-          let selectedWinnerOk = false;
-          if (visibleWinnerRows.length === 1 && visibleWinnerRow) {
-            const firstCell = visibleWinnerRow.locator("td, th").first();
-            selectedWinnerOk =
-              (await firstCell.count()) === 1 &&
-              (await firstCell.isVisible()) &&
-              normalizeSpace(await firstCell.innerText()) === step.expectedWinner;
-          }
-          stepTieRuleOk =
-            sameStringSet(foundOptions, step.expectedTiedLabels) &&
-            observedUsd === step.expectedWinnerUsd &&
-            hasTieWord &&
-            laterRuleMentioned &&
-            selectedWinnerOk;
-          stepWinnerOk = stepTieRuleOk;
           if (!stepTieRuleOk) {
             tieBreakOk = false;
             reasons.push(`scenario-tie-break-mismatch:${step.key}`);
           }
-        } else {
-          stepWinnerOk =
-            sameStringSet(foundOptions, [step.expectedWinner]) &&
-            observedUsd === step.expectedWinnerUsd &&
-            !hasTieWord;
-          if (!stepWinnerOk) {
-            if (step.hiddenPct > 20) flipOk = false;
-            reasons.push(`scenario-winner-mismatch:${step.key}`);
-          }
+        } else if (!stepWinnerOk) {
+          if (step.hiddenPct > 20) flipOk = false;
+          reasons.push(`scenario-winner-mismatch:${step.key}`);
         }
 
         const tableRows = await readTableRows(riskRegion);
@@ -697,6 +778,166 @@ export async function gradePrintCutoverApplet(
       passed,
     };
   } finally {
+    await removeEventListeners(page);
+  }
+}
+
+export async function gradePrintCutoverFirstPresetActivation(
+  page: Page,
+  grading: PrintCutoverGradingSpec,
+  options: PrintCutoverFirstPresetOptions,
+): Promise<PrintCutoverFirstPresetReport> {
+  const step = grading.scenarioSteps.find((s) => s.hiddenPct === options.presetPct);
+  if (!step) {
+    throw new Error(`No print-cutover scenario step configured for preset ${options.presetPct}%`);
+  }
+
+  const reasons: string[] = [];
+  const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  const optionLabels = grading.gradingKey.truth.options.map((opt) => opt.label);
+  const baselineLinePattern = buildBaselineLinePattern(grading);
+
+  await installEventListeners(page);
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.printCutover.firstPresetPointer");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const types: string[] = [];
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.isTrusted) types.push(ev.pointerType);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    doc[sym] = { types, onPointerDown };
+  });
+
+  try {
+    const initialScroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+    const { riskRegion, riskInput, presetButtons, controlsReady } = await locateRiskControls(page, grading.presetPcts);
+    const presetBtn = presetButtons.get(options.presetPct);
+    if (!controlsReady || !presetBtn) {
+      throw new Error(`Missing visible print-cutover preset control for ${options.presetPct}%`);
+    }
+
+    const initialInputValue = await riskInput.inputValue();
+    const initialLines = await readRegionLines(riskRegion);
+    const initialWinnerLine = initialLines.find((line) => /^Current\s+computed\s+winner/i.test(line)) ?? "";
+    const beforeLog = await readEventLog(page);
+
+    const effect = await checkFirstActivationVisibleEffect({
+      control: presetBtn,
+      expectedConsequence: options.expectedConsequence,
+      useTouch,
+    });
+
+    const scrollAfter = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+    const inputValueAfter = await riskInput.inputValue();
+    const regionLines = await readRegionLines(riskRegion);
+    const baselineLineAfter = regionLines.find((line) => /^Baseline\s+recommendation/i.test(line)) ?? "";
+    const probLineAfter = regionLines.find((line) => /^Active\s+probabilities/i.test(line)) ?? "";
+    const winnerLineAfter = regionLines.find((line) => /^Current\s+computed\s+winner/i.test(line)) ?? "";
+
+    const noScrollOk =
+      initialScroll.x === 0 && initialScroll.y === 0 && scrollAfter.x === 0 && scrollAfter.y === 0;
+    if (!noScrollOk) reasons.push("first-activation:scrolled");
+
+    const inputSyncedOk = inputValueAfter === String(step.hiddenPct);
+    if (!inputSyncedOk) reasons.push(`first-activation:input-mismatch:${step.key}`);
+
+    const baselineOk = baselineLinePattern.test(baselineLineAfter);
+    if (!baselineOk) reasons.push(`first-activation:baseline-missing:${step.key}`);
+
+    const probabilitiesOk =
+      new RegExp(`obvious\\s+defect\\s+20%`, "i").test(probLineAfter) &&
+      new RegExp(`hidden\\s+defect\\s+${step.hiddenPct}%`, "i").test(probLineAfter) &&
+      new RegExp(`no\\s+defect\\s+${step.noDefectPct}%`, "i").test(probLineAfter);
+    if (!probabilitiesOk) reasons.push(`first-activation:probability-mismatch:${step.key}`);
+
+    const { winnerOk, tieRuleOk } = await evaluateWinnerRowAndLine(
+      riskRegion,
+      winnerLineAfter,
+      optionLabels,
+      step,
+      true,
+    );
+    if (!tieRuleOk) reasons.push(`first-activation:tie-break-mismatch:${step.key}`);
+    else if (!winnerOk) reasons.push(`first-activation:winner-mismatch:${step.key}`);
+
+    const tableRows = await readTableRows(riskRegion);
+    const tableOk = verifyCostTableRows(tableRows, step.expectedRows);
+    if (!tableOk) reasons.push(`first-activation:table-mismatch:${step.key}`);
+
+    const comparisonLabels = Array.from(
+      new Set([grading.gradingKey.truth.recommended, step.expectedWinner, ...step.expectedTiedLabels]),
+    );
+    const comparisonRowsInView = await areComparisonRowsInView(riskRegion, comparisonLabels);
+
+    if (!effect.passed && effect.reason) {
+      reasons.push(effect.reason);
+    } else if (!comparisonRowsInView) {
+      reasons.push("consequence-out-of-view");
+    }
+
+    const afterLog = await readEventLog(page);
+    const noRecordOk =
+      afterLog.picks.length === beforeLog.picks.length && (await page.getByRole("status").count()) === 0;
+    if (!noRecordOk) reasons.push("first-activation:recorded-during-explore");
+
+    const trustedPointerTypes = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.printCutover.firstPresetPointer");
+      const doc = document as unknown as Record<symbol, { types: string[] } | undefined>;
+      return [...(doc[sym]?.types ?? [])];
+    });
+
+    const passed =
+      reasons.length === 0 &&
+      effect.passed &&
+      comparisonRowsInView &&
+      noScrollOk &&
+      inputSyncedOk &&
+      baselineOk &&
+      probabilitiesOk &&
+      winnerOk &&
+      tieRuleOk &&
+      tableOk &&
+      noRecordOk;
+
+    return {
+      presetPct: options.presetPct,
+      initialScrollX: initialScroll.x,
+      initialScrollY: initialScroll.y,
+      scrollXAfter: scrollAfter.x,
+      scrollYAfter: scrollAfter.y,
+      initialInputValue,
+      inputValueAfter,
+      initialWinnerLine,
+      winnerLineAfter,
+      baselineLineAfter,
+      probLineAfter,
+      effect,
+      comparisonRowsInView,
+      inputSyncedOk,
+      baselineOk,
+      probabilitiesOk,
+      winnerOk,
+      tieRuleOk,
+      tableOk,
+      noRecordOk,
+      noScrollOk,
+      trustedPointerTypes,
+      reasons,
+      passed,
+    };
+  } finally {
+    await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.printCutover.firstPresetPointer");
+      const doc = document as unknown as Record<
+        symbol,
+        { onPointerDown: (ev: PointerEvent) => void } | undefined
+      >;
+      const entry = doc[sym];
+      if (!entry) return;
+      document.removeEventListener("pointerdown", entry.onPointerDown, true);
+      delete doc[sym];
+    });
     await removeEventListeners(page);
   }
 }

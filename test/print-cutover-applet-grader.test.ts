@@ -2,12 +2,15 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
+import { guardRequiredScreenRuns, runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
   buildBaselineLinePattern,
   gradePrintCutoverApplet,
+  gradePrintCutoverFirstPresetActivation,
   type PrintCutoverDynamicTimelineExpectation,
+  type PrintCutoverFirstPresetReport,
   type PrintCutoverGradeReport,
   type PrintCutoverGradingSpec,
   type PrintCutoverRowExpectation,
@@ -178,26 +181,26 @@ function buildPrintCutoverAppletHtml(decision: CutoverAuthorDecision, variant: A
 <title>${escapeHtml(decision.card.title)}</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.36; color: #0f172a; background: #f8fafc; }
-  main { max-width: 980px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
-  header.lead { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
-  header.lead h1 { margin: 0; font-size: 16.5px; line-height: 1.24; }
-  header.lead blockquote { margin: 0; padding: 5px 9px; border-left: 3px solid #1d4ed8; background: #eff6ff; font-size: 12px; }
-  header.lead p { margin: 0; font-size: 12px; }
-  section.panel { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-  section.panel h2 { margin: 0; font-size: 14.5px; }
-  .note-text { margin: 0; font-size: 12px; color: #334155; }
-  .controls-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
-  .field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; flex: 1 1 170px; min-width: 0; }
-  .field label { font-weight: 600; color: #334155; }
-  .field input { width: 100%; min-height: 36px; padding: 6px 8px; font-size: 13px; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; }
-  .preset-group { display: flex; flex-wrap: wrap; gap: 6px; }
-  .preset-btn { min-height: 36px; min-width: 48px; padding: 6px 10px; font-size: 12.5px; font-weight: 600; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; color: #0f172a; cursor: pointer; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; line-height: 1.28; color: #0f172a; background: #f8fafc; }
+  main { max-width: 980px; margin: 0 auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+  header.lead { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 7px 9px; display: flex; flex-direction: column; gap: 4px; }
+  header.lead h1 { margin: 0; font-size: 14.5px; line-height: 1.2; }
+  header.lead blockquote { margin: 0; padding: 3px 7px; border-left: 3px solid #1d4ed8; background: #eff6ff; font-size: 11px; line-height: 1.25; }
+  header.lead p { margin: 0; font-size: 11px; line-height: 1.25; }
+  section.panel { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 7px 9px; display: flex; flex-direction: column; gap: 5px; }
+  section.panel h2 { margin: 0; font-size: 13px; line-height: 1.2; }
+  .note-text { margin: 0; font-size: 11px; line-height: 1.25; color: #334155; }
+  .controls-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; }
+  .field { display: flex; flex-direction: column; gap: 2px; font-size: 11px; flex: 1 1 140px; min-width: 0; }
+  .field label { font-weight: 600; color: #334155; line-height: 1.2; }
+  .field input { width: 100%; min-height: 36px; padding: 4px 7px; font-size: 12.5px; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; }
+  .preset-group { display: flex; flex-wrap: nowrap; gap: 4px; }
+  .preset-btn { min-height: 36px; min-width: 44px; padding: 4px 8px; font-size: 12px; font-weight: 600; border: 1px solid #94a3b8; border-radius: 6px; background: #ffffff; color: #0f172a; cursor: pointer; }
   .preset-btn.is-active { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
-  .summary-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
-  .summary-box p { margin: 0; font-size: 12px; }
-  table.cost-table { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
-  table.cost-table th, table.cost-table td { border-bottom: 1px solid #e2e8f0; padding: 5px 3px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .summary-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; }
+  .summary-box p { margin: 0; font-size: 11px; line-height: 1.25; }
+  table.cost-table { width: 100%; border-collapse: collapse; font-size: 10.5px; line-height: 1.2; table-layout: fixed; }
+  table.cost-table th, table.cost-table td { border-bottom: 1px solid #e2e8f0; padding: 3px 2px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
   table.cost-table th:nth-child(2), table.cost-table td:nth-child(2) { width: 40px; white-space: nowrap; }
   table.cost-table th:nth-child(3), table.cost-table td:nth-child(3) { width: 44px; white-space: nowrap; }
   table.cost-table th:nth-child(4), table.cost-table td:nth-child(4) { width: 44px; white-space: nowrap; }
@@ -224,7 +227,6 @@ function buildPrintCutoverAppletHtml(decision: CutoverAuthorDecision, variant: A
 
   <section class="panel" aria-label="Hidden defect risk and expected changeover cost">
     <h2>Hidden defect risk and expected changeover cost</h2>
-    <p class="note-text">Waiting ${proofOpt.recycle_at_min} min ($${recBase.waitingUsd}) avoids $${immBase.obviousExpectedUsd} of expected minute-${obviousDefect.discovered_at_min} obvious-defect remakes, so ${escapeHtml(immOpt.label)} is strictly dominated by ${escapeHtml(proofOpt.label)} by $${dominanceGapUsd} at every p.</p>
     <div class="controls-row">
       <div class="field">
         <label for="hidden-risk-input">${escapeHtml(riskInput.label)}</label>
@@ -245,6 +247,7 @@ function buildPrintCutoverAppletHtml(decision: CutoverAuthorDecision, variant: A
       </thead>
       <tbody id="cost-tbody"></tbody>
     </table>
+    <p class="note-text">Waiting ${proofOpt.recycle_at_min} min ($${recBase.waitingUsd}) avoids $${immBase.obviousExpectedUsd} of expected minute-${obviousDefect.discovered_at_min} obvious-defect remakes, so ${escapeHtml(immOpt.label)} is strictly dominated by ${escapeHtml(proofOpt.label)} by $${dominanceGapUsd} at every p.</p>
   </section>
 
   <section class="panel" aria-label="Per-option rollback timelines and consequences">
@@ -771,6 +774,33 @@ function formatVariantSummary(name: string, report: PrintCutoverGradeReport): st
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | timelines=${report.timelines.distinctTimelineCount}/${report.timelines.optionCount}(min=${report.timelines.minLabelPx ?? 0}px,geom=${report.timelines.geometryOk},costs=${report.timelines.costsOk}) | scenarios=${report.scenarios.passed}(tie=${report.scenarios.tieBreakOk},flip=${report.scenarios.flipOk},dyn=${report.scenarios.dynamicTimelinesOk}) | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},risk=${report.digits.riskPreservedOk}) | choices=${report.choices.passed}(undoRisk=${report.choices.riskPreservedAfterUndoOk}) | reasons=${reasons}`;
 }
 
+type FirstPresetVariant = "working" | "readout-below-fold";
+
+interface FirstPresetCase {
+  key: string;
+  variant: FirstPresetVariant;
+  presetPct: 25 | 20;
+}
+
+const READOUT_MARKER = '<div class="summary-box">';
+
+function buildBelowFoldCopy(workingHtml: string): string {
+  if (!workingHtml.includes(READOUT_MARKER)) {
+    throw new Error("Expected readout container in working print cutover applet HTML");
+  }
+  return workingHtml.replace(
+    READOUT_MARKER,
+    `<div style="height:1100px" aria-hidden="true"></div>\n    ${READOUT_MARKER}`,
+  );
+}
+
+function expectedWinnerLineForStep(step: PrintCutoverScenarioStepExpectation): string {
+  if (step.expectedTiedLabels.length > 1) {
+    return `Current computed winner (p = ${step.hiddenPct}%): Tie at $${step.expectedWinnerUsd} between ${step.expectedTiedLabels.join(" and ")} — later recycling tie rule selects ${step.expectedWinner} ($${step.expectedWinnerUsd}).`;
+  }
+  return `Current computed winner (p = ${step.hiddenPct}%): ${step.expectedWinner} wins at $${step.expectedWinnerUsd} expected total.`;
+}
+
 describe("invented-print-cutover whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -904,6 +934,164 @@ describe("invented-print-cutover whole-applet browser grader calibration", () =>
       }
     },
     120_000,
+  );
+
+  test(
+    "shows the changed winner on screen after one 25% or 20% preset activation without scrolling and rejects a below-fold readout at 390 touch and 1280 pointer",
+    async () => {
+      const authorDecision = loadDecisionInput("invented-print-cutover").decision as unknown as CutoverAuthorDecision;
+      const grading = buildPrintCutoverGradingSpec(loadDecisionGrading("invented-print-cutover"));
+      const stepFor = (pct: number): PrintCutoverScenarioStepExpectation => {
+        const match = grading.scenarioSteps.find((step) => step.hiddenPct === pct);
+        if (!match) throw new Error(`Missing print-cutover scenario step for ${pct}%`);
+        return match;
+      };
+      const step5 = stepFor(5);
+      const step20 = stepFor(20);
+      const step25 = stepFor(25);
+      const expectedConsequenceByPct: Record<25 | 20, string> = {
+        25: expectedWinnerLineForStep(step25),
+        20: expectedWinnerLineForStep(step20),
+      };
+
+      const workingHtml = buildPrintCutoverAppletHtml(authorDecision, "working");
+      const htmlByVariant: Record<FirstPresetVariant, string> = {
+        working: workingHtml,
+        "readout-below-fold": buildBelowFoldCopy(workingHtml),
+      };
+      const cases: readonly FirstPresetCase[] = [
+        { key: "working:25%", variant: "working", presetPct: 25 },
+        { key: "working:20%", variant: "working", presetPct: 20 },
+        { key: "readout-below-fold:25%", variant: "readout-below-fold", presetPct: 25 },
+        { key: "readout-below-fold:20%", variant: "readout-below-fold", presetPct: 20 },
+      ];
+
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const path = new URL(req.url).pathname;
+          if (path === "/index.js") return new Response(Bun.file(join(PIECE_DIR, "index.js")), { headers: JS_HEADERS });
+          if (path === "/core.js") return new Response(Bun.file(join(PIECE_DIR, "core.js")), { headers: JS_HEADERS });
+          const variant = path.slice(1);
+          if (Object.hasOwn(htmlByVariant, variant)) {
+            return new Response(htmlByVariant[variant as FirstPresetVariant], { headers: HTML_HEADERS });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+
+      try {
+        const base = `http://127.0.0.1:${server.port}`;
+        const allowedUrls = new Set([
+          `${base}/index.js`,
+          `${base}/core.js`,
+          `${base}/working`,
+          `${base}/readout-below-fold`,
+        ]);
+        const viewports = [
+          { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
+          { label: "1280x900 desktop", width: 1280, height: 900, hasTouch: false },
+        ] as const;
+
+        const runsByViewport = await runViewportCasesConcurrently({
+          browser,
+          viewports,
+          cases,
+          allowedUrls,
+          concurrencyPerViewport: 2,
+          caseUrl: (item) => `${base}/${item.variant}`,
+          caseName: (item) => item.key,
+          grade: (page, item) =>
+            gradePrintCutoverFirstPresetActivation(page, grading, {
+              presetPct: item.presetPct,
+              expectedConsequence: expectedConsequenceByPct[item.presetPct],
+            }),
+        });
+
+        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "print-cutover-first-tap")) {
+          console.log(
+            [
+              `[print-cutover-first-tap] ${viewport.label}`,
+              ...results.map(({ item, report }) => {
+                const rect = report.effect.consequenceRect;
+                const box = rect ? `top=${rect.top},bottom=${rect.bottom}` : "rect=none";
+                const reasonText = report.reasons.length > 0 ? report.reasons.join(",") : "none";
+                return `  ${item.key}: ${report.passed ? "PASS" : "FAIL"} | reason=${reasonText} | ${box} | rowsInView=${report.comparisonRowsInView} | scrollY=${report.scrollYAfter} | pointers=${report.trustedPointerTypes.join(",")}`;
+              }),
+            ].join("\n"),
+          );
+
+          const reportFor = (key: string): PrintCutoverFirstPresetReport => {
+            const match = results.find((entry) => entry.item.key === key);
+            if (!match) throw new Error(`Missing first-tap report for ${key}`);
+            return match.report;
+          };
+
+          const expectedPointers = viewport.hasTouch ? ["touch"] : ["mouse"];
+          const initialWinnerExpected = expectedWinnerLineForStep(step5);
+
+          for (const presetPct of [25, 20] as const) {
+            const working = reportFor(`working:${presetPct}%`);
+            expect(working.initialInputValue).toBe("5");
+            expect(working.initialWinnerLine).toBe(initialWinnerExpected);
+            expect(working.initialScrollX).toBe(0);
+            expect(working.initialScrollY).toBe(0);
+            expect(working.passed).toBe(true);
+            expect(working.reasons).toEqual([]);
+            expect(working.effect.passed).toBe(true);
+            expect(working.effect.reason).toBeNull();
+            expect(working.effect.consequenceRect).not.toBeNull();
+            if (working.effect.consequenceRect) {
+              expect(working.effect.consequenceRect.width).toBeGreaterThan(0);
+              expect(working.effect.consequenceRect.height).toBeGreaterThan(0);
+              expect(working.effect.consequenceRect.left).toBeGreaterThanOrEqual(-1);
+              expect(working.effect.consequenceRect.right).toBeLessThanOrEqual(viewport.width + 1);
+              expect(working.effect.consequenceRect.top).toBeGreaterThanOrEqual(-1);
+              expect(working.effect.consequenceRect.bottom).toBeLessThanOrEqual(viewport.height + 1);
+            }
+            expect(working.comparisonRowsInView).toBe(true);
+            expect(working.inputValueAfter).toBe(String(presetPct));
+            expect(working.winnerLineAfter).toBe(expectedConsequenceByPct[presetPct]);
+            expect(working.baselineOk).toBe(true);
+            expect(working.probabilitiesOk).toBe(true);
+            expect(working.winnerOk).toBe(true);
+            expect(working.tieRuleOk).toBe(true);
+            expect(working.tableOk).toBe(true);
+            expect(working.noRecordOk).toBe(true);
+            expect(working.scrollXAfter).toBe(0);
+            expect(working.scrollYAfter).toBe(0);
+            expect(working.trustedPointerTypes).toEqual(expectedPointers);
+
+            const belowFold = reportFor(`readout-below-fold:${presetPct}%`);
+            expect(belowFold.initialInputValue).toBe("5");
+            expect(belowFold.initialWinnerLine).toBe(initialWinnerExpected);
+            expect(belowFold.initialScrollX).toBe(0);
+            expect(belowFold.initialScrollY).toBe(0);
+            expect(belowFold.passed).toBe(false);
+            expect(belowFold.effect.passed).toBe(false);
+            expect(belowFold.effect.reason).toBe("consequence-out-of-view");
+            expect(belowFold.effect.consequenceRect).not.toBeNull();
+            expect(belowFold.effect.consequenceRect?.top ?? -1).toBeGreaterThanOrEqual(viewport.height);
+            expect(belowFold.comparisonRowsInView).toBe(false);
+            expect(belowFold.inputSyncedOk).toBe(true);
+            expect(belowFold.baselineOk).toBe(true);
+            expect(belowFold.probabilitiesOk).toBe(true);
+            expect(belowFold.winnerOk).toBe(true);
+            expect(belowFold.tieRuleOk).toBe(true);
+            expect(belowFold.tableOk).toBe(true);
+            expect(belowFold.noRecordOk).toBe(true);
+            expect(belowFold.scrollXAfter).toBe(0);
+            expect(belowFold.scrollYAfter).toBe(0);
+            expect(belowFold.trustedPointerTypes).toEqual(expectedPointers);
+            expect(belowFold.reasons).toEqual(["consequence-out-of-view"]);
+          }
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    60_000,
   );
 });
 
