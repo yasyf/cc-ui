@@ -60,10 +60,8 @@ export interface HandoffDecision {
   file: string;
   at?: string;
   status?: AgentStatus;
-  statusLabel?: string;
   summary?: string;
   approved?: boolean;
-  approveLabel?: string;
 }
 
 export interface HandoffSwimlanesSummary {
@@ -119,35 +117,213 @@ export function formatDecisionLabel(
   return `${decision.action.trim()} · ${decision.file.trim()}`;
 }
 
+interface ResolvedDecisionState {
+  status: AgentStatus;
+  label: string;
+  buttonLabel: string;
+  canApprove: boolean;
+}
+
+function normalizeOptionalText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function resolveDecisionState(decision: HandoffDecision): ResolvedDecisionState {
+  if (
+    decision.status !== undefined &&
+    !VALID_AGENT_STATUSES.has(decision.status)
+  ) {
+    throw new TypeError(
+      `Decision "${decision.id}" has invalid status "${String(decision.status)}"`,
+    );
+  }
+  if (
+    decision.approved !== undefined &&
+    typeof decision.approved !== "boolean"
+  ) {
+    throw new TypeError(
+      `Decision "${decision.id}" approved flag must be a boolean`,
+    );
+  }
+  if (decision.approved === true) {
+    if (
+      decision.status !== undefined &&
+      decision.status !== "waiting" &&
+      decision.status !== "done"
+    ) {
+      throw new TypeError(
+        `Decision "${decision.id}" cannot be approved with status "${decision.status}"`,
+      );
+    }
+    return {
+      status: "done",
+      label: "Approved",
+      buttonLabel: "Approved",
+      canApprove: false,
+    };
+  }
+
+  const status: AgentStatus = decision.status ?? "waiting";
+  if (status === "waiting") {
+    return {
+      status: "waiting",
+      label: "Pending approval",
+      buttonLabel: "Approve",
+      canApprove: true,
+    };
+  }
+  if (status === "done") {
+    if (decision.approved === false) {
+      throw new TypeError(
+        `Decision "${decision.id}" cannot have approved=false with status "done"`,
+      );
+    }
+    return {
+      status: "done",
+      label: "Approved",
+      buttonLabel: "Approved",
+      canApprove: false,
+    };
+  }
+
+  const label = AGENT_STATUS[status].label;
+  return {
+    status,
+    label,
+    buttonLabel: label,
+    canApprove: false,
+  };
+}
+
 export function resolveChronologicalHandoffs(
   steps: readonly HandoffStep[],
   handoffs?: readonly HandoffLink[],
 ): ResolvedHandoffLink[] {
-  const byPair = new Map<string, HandoffLink>();
-  if (handoffs) {
-    for (const link of handoffs) {
-      byPair.set(`${link.fromStepId}->${link.toStepId}`, link);
+  const stepIndexById = new Map<string, number>();
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    if (!step || typeof step.id !== "string" || step.id.trim().length === 0) {
+      throw new TypeError("Each handoff step requires a non-empty id");
     }
+    if (stepIndexById.has(step.id)) {
+      throw new TypeError(`Duplicate handoff step id "${step.id}"`);
+    }
+    stepIndexById.set(step.id, i);
+  }
+
+  if (handoffs === undefined) {
+    const inferred: ResolvedHandoffLink[] = [];
+    for (let i = 1; i < steps.length; i += 1) {
+      const prev = steps[i - 1];
+      const curr = steps[i];
+      if (!prev || !curr) continue;
+      const kind: HandoffKind =
+        prev.status === "failed" ? "send-back" : "handoff";
+      const reason = kind === "send-back" ? prev.note : undefined;
+      inferred.push({
+        id: JSON.stringify([prev.id, curr.id]),
+        fromStepId: prev.id,
+        toStepId: curr.id,
+        kind,
+        label: undefined,
+        reason,
+      });
+    }
+    return inferred;
+  }
+
+  if (!Array.isArray(handoffs)) {
+    throw new TypeError("HandoffSwimlanes handoffs must be an array when provided");
+  }
+
+  const byToIndex = new Map<number, ResolvedHandoffLink>();
+  for (const link of handoffs) {
+    if (!link || typeof link !== "object") {
+      throw new TypeError("Each handoff link must be an object");
+    }
+    if (typeof link.fromStepId !== "string") {
+      throw new TypeError(
+        `Handoff link references invalid fromStepId "${String(link.fromStepId)}"`,
+      );
+    }
+    if (typeof link.toStepId !== "string") {
+      throw new TypeError(
+        `Handoff link references invalid toStepId "${String(link.toStepId)}"`,
+      );
+    }
+    const fromIndex = stepIndexById.get(link.fromStepId);
+    if (fromIndex === undefined) {
+      throw new TypeError(
+        `Handoff link references unknown fromStepId "${link.fromStepId}"`,
+      );
+    }
+    const toIndex = stepIndexById.get(link.toStepId);
+    if (toIndex === undefined) {
+      throw new TypeError(
+        `Handoff link references unknown toStepId "${link.toStepId}"`,
+      );
+    }
+    if (toIndex !== fromIndex + 1) {
+      throw new TypeError(
+        `Handoff link "${link.fromStepId}" -> "${link.toStepId}" must connect consecutive steps`,
+      );
+    }
+    if (byToIndex.has(toIndex)) {
+      throw new TypeError(
+        `Duplicate handoff link from "${link.fromStepId}" to "${link.toStepId}"`,
+      );
+    }
+    if (
+      link.kind !== undefined &&
+      link.kind !== "handoff" &&
+      link.kind !== "send-back"
+    ) {
+      throw new TypeError(
+        `Handoff link "${link.fromStepId}" -> "${link.toStepId}" has invalid kind "${String(link.kind)}"`,
+      );
+    }
+    if (
+      link.id !== undefined &&
+      (typeof link.id !== "string" || link.id.trim().length === 0)
+    ) {
+      throw new TypeError(
+        `Handoff link "${link.fromStepId}" -> "${link.toStepId}" requires a non-empty id when provided`,
+      );
+    }
+    if (link.label !== undefined && typeof link.label !== "string") {
+      throw new TypeError(
+        `Handoff link "${link.fromStepId}" -> "${link.toStepId}" label must be a string`,
+      );
+    }
+    if (link.reason !== undefined && typeof link.reason !== "string") {
+      throw new TypeError(
+        `Handoff link "${link.fromStepId}" -> "${link.toStepId}" reason must be a string`,
+      );
+    }
+
+    const prev = steps[fromIndex];
+    const curr = steps[toIndex];
+    if (!prev || !curr) continue;
+    const kind: HandoffKind =
+      link.kind ?? (prev.status === "failed" ? "send-back" : "handoff");
+    const reason =
+      link.reason ?? (kind === "send-back" ? prev.note : undefined);
+    byToIndex.set(toIndex, {
+      id: link.id?.trim() ?? JSON.stringify([prev.id, curr.id]),
+      fromStepId: prev.id,
+      toStepId: curr.id,
+      kind,
+      label: normalizeOptionalText(link.label),
+      reason,
+    });
   }
 
   const resolved: ResolvedHandoffLink[] = [];
   for (let i = 1; i < steps.length; i += 1) {
-    const prev = steps[i - 1];
-    const curr = steps[i];
-    if (!prev || !curr) continue;
-    const explicit = byPair.get(`${prev.id}->${curr.id}`);
-    const kind: HandoffKind =
-      explicit?.kind ?? (prev.status === "failed" ? "send-back" : "handoff");
-    const reason =
-      explicit?.reason ?? (kind === "send-back" ? prev.note : undefined);
-    resolved.push({
-      id: explicit?.id ?? `${prev.id}-${curr.id}`,
-      fromStepId: prev.id,
-      toStepId: curr.id,
-      kind,
-      label: explicit?.label,
-      reason,
-    });
+    const link = byToIndex.get(i);
+    if (link) resolved.push(link);
   }
   return resolved;
 }
@@ -237,6 +413,8 @@ export function validateHandoffSwimlanesProps(
     }
   }
 
+  resolveChronologicalHandoffs(props.steps, props.handoffs);
+
   if (
     !props.decision ||
     typeof props.decision !== "object" ||
@@ -257,14 +435,7 @@ export function validateHandoffSwimlanesProps(
   ) {
     throw new TypeError("HandoffSwimlanes requires a non-empty decision.file");
   }
-  if (
-    props.decision.status !== undefined &&
-    !VALID_AGENT_STATUSES.has(props.decision.status)
-  ) {
-    throw new TypeError(
-      `Decision "${props.decision.id}" has invalid status "${String(props.decision.status)}"`,
-    );
-  }
+  resolveDecisionState(props.decision);
 }
 
 function SwimlaneConnectorSvg({
@@ -344,20 +515,31 @@ const useIsomorphicLayoutEffect =
     ? React.useLayoutEffect
     : React.useEffect;
 
-export function HandoffSwimlanes({
-  title = "Handoff swimlanes",
-  description,
-  ariaLabel,
-  lanes,
-  steps,
-  handoffs,
-  decision,
-  decisionOpen,
-  defaultDecisionOpen = false,
-  onDecisionOpenChange,
-  onApprove,
-  className,
-}: HandoffSwimlanesProps) {
+function getActiveElement(node: HTMLElement | null): Element | null {
+  if (!node) return null;
+  const root = node.getRootNode();
+  if ("activeElement" in root) {
+    return (root as Document | ShadowRoot).activeElement;
+  }
+  return typeof document !== "undefined" ? document.activeElement : null;
+}
+
+export function HandoffSwimlanes(props: HandoffSwimlanesProps) {
+  const {
+    title = "Handoff swimlanes",
+    description,
+    ariaLabel,
+    lanes,
+    steps,
+    handoffs,
+    decision,
+    decisionOpen,
+    defaultDecisionOpen = false,
+    onDecisionOpenChange,
+    onApprove,
+    className,
+  } = props;
+
   const isControlledOpen = decisionOpen !== undefined;
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState<boolean>(
     defaultDecisionOpen,
@@ -367,104 +549,108 @@ export function HandoffSwimlanes({
   const decisionTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const decisionPanelRef = React.useRef<HTMLDivElement | null>(null);
   const wasPanelOpenRef = React.useRef<boolean>(isPanelOpen);
+  const restoreFocusOnCloseRef = React.useRef<boolean>(false);
   const instanceId = React.useId();
   const panelId = `${instanceId}-decision-panel`;
   const panelHeadingId = `${instanceId}-decision-heading`;
 
+  if (wasPanelOpenRef.current && !isPanelOpen) {
+    const active = getActiveElement(
+      decisionPanelRef.current ?? decisionTriggerRef.current,
+    );
+    restoreFocusOnCloseRef.current = Boolean(
+      active &&
+        (decisionPanelRef.current?.contains(active) ||
+          decisionTriggerRef.current === active),
+    );
+  }
+
   useIsomorphicLayoutEffect(() => {
     const justOpened = !wasPanelOpenRef.current && isPanelOpen;
+    const justClosed = wasPanelOpenRef.current && !isPanelOpen;
     wasPanelOpenRef.current = isPanelOpen;
-    if (!justOpened) return;
-    const panel = decisionPanelRef.current;
-    if (!panel || typeof panel.scrollIntoView !== "function") return;
-    const viewportHeight =
-      window.innerHeight || document.documentElement.clientHeight;
-    panel.scrollIntoView({
-      block:
-        panel.getBoundingClientRect().height > viewportHeight
-          ? "start"
-          : "nearest",
-      inline: "nearest",
-    });
+    if (justOpened) {
+      restoreFocusOnCloseRef.current = false;
+      const panel = decisionPanelRef.current;
+      if (!panel || typeof panel.scrollIntoView !== "function") return;
+      const viewportHeight =
+        window.innerHeight || document.documentElement.clientHeight;
+      panel.scrollIntoView({
+        block:
+          panel.getBoundingClientRect().height > viewportHeight
+            ? "start"
+            : "nearest",
+        inline: "nearest",
+      });
+      return;
+    }
+    if (justClosed && restoreFocusOnCloseRef.current) {
+      restoreFocusOnCloseRef.current = false;
+      const trigger = decisionTriggerRef.current;
+      if (!trigger) return;
+      if (getActiveElement(trigger) !== trigger) {
+        trigger.focus();
+      }
+      if (typeof trigger.scrollIntoView === "function") {
+        trigger.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
   }, [isPanelOpen]);
 
-  const laneIndexById = React.useMemo(() => {
-    const map = new Map<string, number>();
-    lanes.forEach((lane, idx) => {
-      map.set(lane.id, idx);
-    });
-    return map;
-  }, [lanes]);
+  validateHandoffSwimlanesProps(props);
 
-  const laneById = React.useMemo(() => {
-    const map = new Map<string, HandoffWorkerLane>();
-    for (const lane of lanes) {
-      map.set(lane.id, lane);
-    }
-    return map;
-  }, [lanes]);
+  const laneIndexById = new Map<string, number>();
+  const laneById = new Map<string, HandoffWorkerLane>();
+  lanes.forEach((lane, idx) => {
+    laneIndexById.set(lane.id, idx);
+    laneById.set(lane.id, lane);
+  });
 
-  const resolvedHandoffs = React.useMemo(
-    () => resolveChronologicalHandoffs(steps, handoffs),
-    [steps, handoffs],
-  );
+  const resolvedHandoffs = resolveChronologicalHandoffs(steps, handoffs);
+  const incomingLinkByToStepId = new Map<string, ResolvedHandoffLink>();
+  for (const link of resolvedHandoffs) {
+    incomingLinkByToStepId.set(link.toStepId, link);
+  }
 
-  const summaryText = React.useMemo(
-    () => formatHandoffsSummary(steps, resolvedHandoffs),
-    [steps, resolvedHandoffs],
-  );
-
-  const setPanelOpen = React.useCallback(
-    (nextOpen: boolean, restoreFocus = false) => {
-      if (!isControlledOpen) {
-        setUncontrolledOpen(nextOpen);
-      }
-      if (nextOpen !== isPanelOpen) {
-        onDecisionOpenChange?.(nextOpen);
-      }
-      if (restoreFocus) {
-        decisionTriggerRef.current?.focus();
-      }
-    },
-    [isControlledOpen, isPanelOpen, onDecisionOpenChange],
-  );
-
-  const handleDecisionKeyDown = React.useCallback(
-    (event: React.KeyboardEvent<HTMLElement>) => {
-      if (event.key === "Escape" && isPanelOpen) {
-        event.preventDefault();
-        event.stopPropagation();
-        setPanelOpen(false, true);
-      }
-    },
-    [isPanelOpen, setPanelOpen],
-  );
-
-  const isApproved = Boolean(decision.approved);
-  const decisionStatus: AgentStatus =
-    decision.status ?? (isApproved ? "done" : "waiting");
-  const decisionStatusLabel =
-    decision.statusLabel ?? (isApproved ? "Approved" : "Pending approval");
+  const summaryText = formatHandoffsSummary(steps, resolvedHandoffs);
+  const decisionState = resolveDecisionState(decision);
   const decisionLabel = formatDecisionLabel(decision);
-  const approveButtonLabel = isApproved
-    ? "Approved"
-    : (decision.approveLabel ?? "Approve");
 
-  const handleApprove = React.useCallback(() => {
-    if (isApproved) return;
+  const setPanelOpen = (nextOpen: boolean) => {
+    if (!isControlledOpen) {
+      setUncontrolledOpen(nextOpen);
+    }
+    if (nextOpen !== isPanelOpen) {
+      onDecisionOpenChange?.(nextOpen);
+    }
+  };
+
+  const handleDecisionKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape" && isPanelOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      setPanelOpen(false);
+    }
+  };
+
+  const handleApprove = () => {
+    if (!decisionState.canApprove) return;
     onApprove?.(decision);
-  }, [decision, isApproved, onApprove]);
+  };
 
   const laneCount = lanes.length;
   const desktopGridClass =
     DESKTOP_LANE_GRID_CLASS[laneCount] ?? "md:grid-cols-1";
   const useMultiColumnDesktop = laneCount > 1 && laneCount <= 6;
 
-  const lastStep = steps[steps.length - 1];
-  const lastStepCol = lastStep
-    ? (laneIndexById.get(lastStep.laneId) ?? 0)
-    : 0;
-  const lastStepLane = lastStep ? laneById.get(lastStep.laneId) : undefined;
+  const lastStep = steps[steps.length - 1]!;
+  const lastStepCol = laneIndexById.get(lastStep.laneId);
+  const lastStepLane = laneById.get(lastStep.laneId);
+  if (lastStepCol === undefined || !lastStepLane) {
+    throw new TypeError(
+      `Handoff step "${lastStep.id}" references unknown laneId "${lastStep.laneId}"`,
+    );
+  }
   const normalizedAriaLabel = (ariaLabel ?? title)?.trim() || undefined;
 
   return (
@@ -523,15 +709,16 @@ export function HandoffSwimlanes({
         >
           {steps.map((step, index) => {
             const lane = laneById.get(step.laneId);
-            const laneLabel = lane?.label ?? step.laneId;
             const stepCol = laneIndexById.get(step.laneId);
-            const incomingLink =
-              index > 0 ? resolvedHandoffs[index - 1] : undefined;
+            if (!lane || stepCol === undefined) {
+              throw new TypeError(
+                `Handoff step "${step.id}" references unknown laneId "${step.laneId}"`,
+              );
+            }
+            const incomingLink = incomingLinkByToStepId.get(step.id);
             const prevStep = index > 0 ? steps[index - 1] : undefined;
             const prevLane = prevStep ? laneById.get(prevStep.laneId) : undefined;
-            const prevCol = prevStep
-              ? (laneIndexById.get(prevStep.laneId) ?? 0)
-              : 0;
+            const prevCol = prevStep ? laneIndexById.get(prevStep.laneId) : undefined;
             const isSendBack = incomingLink?.kind === "send-back";
             const showLinkReason = Boolean(
               incomingLink?.reason &&
@@ -563,7 +750,7 @@ export function HandoffSwimlanes({
                       size="compact"
                       data-slot="handoff-step-lane"
                     >
-                      {laneLabel}
+                      {lane.label}
                     </Badge>
                   </span>
                   <AgentStatusBadge
@@ -612,7 +799,7 @@ export function HandoffSwimlanes({
                 data-step-id={step.id}
                 className="flex min-w-0 flex-col gap-1.5"
               >
-                {incomingLink && prevStep ? (
+                {incomingLink && prevStep && prevLane && prevCol !== undefined ? (
                   <div
                     data-slot="handoff-link"
                     data-handoff-kind={incomingLink.kind}
@@ -620,7 +807,7 @@ export function HandoffSwimlanes({
                     data-to-step={incomingLink.toStepId}
                     className="flex min-w-0 flex-col gap-1"
                   >
-                    {useMultiColumnDesktop && stepCol !== undefined ? (
+                    {useMultiColumnDesktop ? (
                       <SwimlaneConnectorSvg
                         laneCount={laneCount}
                         fromCol={prevCol}
@@ -653,6 +840,14 @@ export function HandoffSwimlanes({
                           slot="handoff-link-badge"
                           size="compact"
                         />
+                      ) : incomingLink.label ? (
+                        <Badge
+                          variant="secondary"
+                          size="compact"
+                          data-slot="handoff-link-badge"
+                        >
+                          {incomingLink.label}
+                        </Badge>
                       ) : null}
                       <span
                         data-slot="handoff-link-label"
@@ -660,13 +855,18 @@ export function HandoffSwimlanes({
                       >
                         {`${prevStep.id} ${isSendBack ? "↩" : "→"} ${step.id}`}
                         <span className="font-normal text-muted-foreground">
-                          {` · ${prevLane?.label ?? prevStep.laneId} to ${laneLabel}`}
+                          {` · ${prevLane.label} to ${lane.label}`}
                         </span>
                       </span>
                       {showLinkReason ? (
                         <span
                           data-slot="handoff-link-reason"
-                          className="min-w-0 max-w-full [overflow-wrap:anywhere] text-destructive"
+                          className={cn(
+                            "min-w-0 max-w-full [overflow-wrap:anywhere]",
+                            isSendBack
+                              ? "text-destructive"
+                              : "text-muted-foreground",
+                          )}
                         >
                           {incomingLink.reason}
                         </span>
@@ -675,7 +875,7 @@ export function HandoffSwimlanes({
                   </div>
                 ) : null}
 
-                {useMultiColumnDesktop && stepCol !== undefined ? (
+                {useMultiColumnDesktop ? (
                   <div
                     className={cn(
                       "grid min-w-0 grid-cols-1 gap-3",
@@ -712,31 +912,29 @@ export function HandoffSwimlanes({
           onKeyDown={handleDecisionKeyDown}
           className="flex min-w-0 flex-col gap-1.5"
         >
-          {lastStep ? (
-            <div
-              data-slot="handoff-decision-link"
-              data-from-step={lastStep.id}
-              className="flex min-w-0 flex-col gap-1"
-            >
-              {useMultiColumnDesktop ? (
-                <SwimlaneConnectorSvg
-                  laneCount={laneCount}
-                  fromCol={lastStepCol}
-                  toCol={(laneCount - 1) / 2}
-                  isSendBack={false}
-                />
-              ) : null}
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-muted/30 px-2.5 py-1 text-xs text-muted-foreground">
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-3.5 border-l-2 border-muted-foreground/50 md:hidden"
-                />
-                <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">
-                  {`${lastStep.id} → Decision · ${lastStepLane?.label ?? lastStep.laneId} to ${decisionStatusLabel}`}
-                </span>
-              </div>
+          <div
+            data-slot="handoff-decision-link"
+            data-from-step={lastStep.id}
+            className="flex min-w-0 flex-col gap-1"
+          >
+            {useMultiColumnDesktop ? (
+              <SwimlaneConnectorSvg
+                laneCount={laneCount}
+                fromCol={lastStepCol}
+                toCol={(laneCount - 1) / 2}
+                isSendBack={false}
+              />
+            ) : null}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-muted/30 px-2.5 py-1 text-xs text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className="inline-block h-3.5 border-l-2 border-muted-foreground/50 md:hidden"
+              />
+              <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+                {`${lastStep.id} → Decision · ${lastStepLane.label} to ${decisionState.label}`}
+              </span>
             </div>
-          ) : null}
+          </div>
 
           <Button
             ref={decisionTriggerRef}
@@ -748,10 +946,12 @@ export function HandoffSwimlanes({
             aria-controls={panelId}
             onClick={() => setPanelOpen(!isPanelOpen)}
             className={cn(
-              "h-auto! min-h-11 w-full min-w-0 max-w-full shrink flex-wrap items-center justify-between! gap-3 rounded-lg border-2 px-3.5! py-3! text-left whitespace-normal! [overflow-wrap:anywhere] cursor-pointer",
-              isApproved
-                ? "border-border bg-secondary/40!"
-                : "border-primary/40 bg-muted/40! hover:border-primary/70",
+              "h-auto! min-h-11 w-full min-w-0 max-w-full shrink scroll-my-3 flex-wrap items-center justify-between! gap-3 rounded-lg border-2 px-3.5! py-3! text-left whitespace-normal! [overflow-wrap:anywhere] cursor-pointer",
+              decisionState.status === "failed"
+                ? "border-destructive/50 bg-destructive/5!"
+                : decisionState.canApprove
+                  ? "border-primary/40 bg-muted/40! hover:border-primary/70"
+                  : "border-border bg-secondary/40!",
               isPanelOpen && "border-primary bg-accent/50!",
             )}
           >
@@ -777,8 +977,8 @@ export function HandoffSwimlanes({
 
             <span className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
               <AgentStatusBadge
-                status={decisionStatus}
-                label={decisionStatusLabel}
+                status={decisionState.status}
+                label={decisionState.label}
                 slot="handoff-decision-status"
                 size="default"
               />
@@ -800,7 +1000,7 @@ export function HandoffSwimlanes({
                 data-slot="handoff-decision-panel-heading"
                 className="min-w-0 [overflow-wrap:anywhere] text-xs font-semibold uppercase tracking-wide text-muted-foreground"
               >
-                {decisionStatusLabel}
+                {decisionState.label}
               </div>
 
               <dl
@@ -857,15 +1057,15 @@ export function HandoffSwimlanes({
                   type="button"
                   variant="default"
                   data-handoff-approve=""
-                  aria-disabled={isApproved ? "true" : undefined}
+                  aria-disabled={!decisionState.canApprove ? "true" : undefined}
                   onClick={handleApprove}
                   className={cn(
                     "h-auto! min-h-11 w-full min-w-0 max-w-full shrink whitespace-normal! px-4! py-2.5! [overflow-wrap:anywhere] cursor-pointer sm:w-auto sm:min-w-32",
-                    isApproved &&
+                    !decisionState.canApprove &&
                       "cursor-not-allowed opacity-50 hover:bg-primary",
                   )}
                 >
-                  {approveButtonLabel}
+                  {decisionState.buttonLabel}
                 </Button>
                 <span
                   data-slot="handoff-decision-hint"

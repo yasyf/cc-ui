@@ -88,7 +88,6 @@ const T14_DECISION: HandoffDecision = {
   file: "map.js",
   at: "6:58",
   status: "waiting",
-  statusLabel: "Pending approval",
 };
 
 const T14_FIXTURE: HandoffSwimlanesProps = {
@@ -180,6 +179,192 @@ describe("handoff-swimlanes pure helpers", () => {
     expect(html).toContain("Merge T-14 · map.js");
     expect(html).toContain("label still overlaps at 390 px");
   });
+
+  test("handles empty and sparse handoffs, supplied link labels, and non-colliding pair identities", () => {
+    expect(resolveChronologicalHandoffs(T14_STEPS, [])).toEqual([]);
+    expect(formatHandoffsSummary(T14_STEPS, [])).toBe("5 steps · 0 handoffs");
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(HandoffSwimlanes, { ...T14_FIXTURE, handoffs: [] }),
+    );
+    expect(emptyHtml).toContain("5 steps · 0 handoffs");
+    expect(emptyHtml).not.toContain('data-slot="handoff-link"');
+
+    const sparseHandoffs: readonly HandoffLink[] = [
+      { fromStepId: "R1", toStepId: "B1", label: "Spec ready" },
+      {
+        fromStepId: "V1",
+        toStepId: "B2",
+        kind: "send-back",
+        label: "Fix overlap",
+        reason: "label still overlaps at 390 px",
+      },
+    ];
+    const sparseResolved = resolveChronologicalHandoffs(T14_STEPS, sparseHandoffs);
+    expect(sparseResolved.map((l) => `${l.fromStepId}->${l.toStepId}:${l.label}`)).toEqual([
+      "R1->B1:Spec ready",
+      "V1->B2:Fix overlap",
+    ]);
+    const sparseHtml = renderToStaticMarkup(
+      React.createElement(HandoffSwimlanes, {
+        ...T14_FIXTURE,
+        handoffs: sparseHandoffs,
+      }),
+    );
+    expect(sparseHtml).toContain("5 steps · 2 handoffs · 1 send-back");
+    expect(sparseHtml.match(/data-slot="handoff-link"/g)?.length).toBe(2);
+    expect(sparseHtml).toContain('data-from-step="R1" data-to-step="B1"');
+    expect(sparseHtml).toContain('data-from-step="V1" data-to-step="B2"');
+    expect(sparseHtml).not.toContain('data-from-step="B1"');
+    expect(sparseHtml).not.toContain('data-from-step="B2"');
+    expect(sparseHtml).toContain("Spec ready");
+    expect(sparseHtml).toContain("Fix overlap");
+
+    const delimiterSteps: readonly HandoffStep[] = [
+      { id: "a", laneId: "researcher", label: "one", window: "1:00", status: "done" },
+      { id: "b->c", laneId: "builder", label: "two", window: "1:01", status: "done" },
+      { id: "a->b", laneId: "reviewer", label: "three", window: "1:02", status: "done" },
+      { id: "c", laneId: "builder", label: "four", window: "1:03", status: "done" },
+    ];
+    const singlePair = resolveChronologicalHandoffs(delimiterSteps, [
+      { fromStepId: "a", toStepId: "b->c", label: "First pair" },
+    ]);
+    expect(singlePair).toHaveLength(1);
+    expect(singlePair[0]?.fromStepId).toBe("a");
+    expect(singlePair[0]?.toStepId).toBe("b->c");
+
+    const bothPairs = resolveChronologicalHandoffs(delimiterSteps, [
+      { fromStepId: "a", toStepId: "b->c", label: "First pair" },
+      { fromStepId: "a->b", toStepId: "c", label: "Second pair" },
+    ]);
+    expect(bothPairs).toHaveLength(2);
+    expect(bothPairs[0]?.id).not.toBe(bothPairs[1]?.id);
+    const pairHtml = renderToStaticMarkup(
+      React.createElement(HandoffSwimlanes, {
+        ...T14_FIXTURE,
+        steps: delimiterSteps,
+        handoffs: [
+          { fromStepId: "a", toStepId: "b->c", label: "First pair" },
+          { fromStepId: "a->b", toStepId: "c", label: "Second pair" },
+        ],
+      }),
+    );
+    expect(pairHtml).toContain("4 steps · 2 handoffs");
+    expect(pairHtml).toContain("First pair");
+    expect(pairHtml).toContain("Second pair");
+  });
+
+  test("validates lanes, steps, link endpoints, and single decision state at render", () => {
+    const render = (props: HandoffSwimlanesProps) =>
+      renderToStaticMarkup(React.createElement(HandoffSwimlanes, props));
+
+    // Reject unsupported nonconsecutive, reversed, self, duplicate, and unknown-endpoint links
+    expect(() =>
+      resolveChronologicalHandoffs(T14_STEPS, [{ fromStepId: "R1", toStepId: "V1" }]),
+    ).toThrow(TypeError);
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        handoffs: [{ fromStepId: "R1", toStepId: "V1" }],
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        handoffs: [{ fromStepId: "B1", toStepId: "R1" }],
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        handoffs: [{ fromStepId: "R1", toStepId: "R1" }],
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        handoffs: [
+          { fromStepId: "R1", toStepId: "B1" },
+          { fromStepId: "R1", toStepId: "B1" },
+        ],
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        handoffs: [{ fromStepId: "R1", toStepId: "missing" }],
+      }),
+    ).toThrow(TypeError);
+
+    // Reject duplicate/unknown lane and step IDs at render without falling back to the first lane
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        lanes: [
+          { id: "researcher", label: "Researcher" },
+          { id: "researcher", label: "Duplicate" },
+        ],
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        steps: [T14_STEPS[0]!, { ...T14_STEPS[1]!, id: "R1" }],
+        handoffs: [],
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        steps: [{ ...T14_STEPS[0]!, laneId: "unknown-lane" }],
+        handoffs: [],
+      }),
+    ).toThrow(TypeError);
+
+    // Changing only approved updates badge, heading, link, and button together
+    const approvedHtml = render({
+      ...T14_FIXTURE,
+      defaultDecisionOpen: true,
+      decision: { ...T14_DECISION, approved: true },
+    });
+    const approvedBadge = approvedHtml.match(
+      /<span[^>]*data-slot="handoff-decision-status"[^>]*>[^<]*<\/span>/,
+    )?.[0];
+    expect(approvedHtml).not.toContain("Pending approval");
+    expect(approvedHtml).toContain("to Approved");
+    expect(approvedBadge).toContain('data-variant="secondary"');
+    expect(approvedBadge).toContain(">Approved<");
+    expect(approvedHtml).toContain('aria-disabled="true"');
+
+    // Failed decision status alone cannot show pending or allow approval
+    const failedHtml = render({
+      ...T14_FIXTURE,
+      defaultDecisionOpen: true,
+      decision: { id: "merge-failed", action: "Merge T-14", file: "map.js", status: "failed" },
+    });
+    const failedBadge = failedHtml.match(
+      /<span[^>]*data-slot="handoff-decision-status"[^>]*>[^<]*<\/span>/,
+    )?.[0];
+    expect(failedHtml).not.toContain("Pending approval");
+    expect(failedHtml).not.toContain(">Approve<");
+    expect(failedHtml).toContain("to Failed");
+    expect(failedBadge).toContain('data-variant="destructive"');
+    expect(failedBadge).toContain(">Failed<");
+    expect(failedHtml).toContain('aria-disabled="true"');
+
+    // Contradictory decision states throw at render
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        decision: { ...T14_DECISION, status: "failed", approved: true },
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      render({
+        ...T14_FIXTURE,
+        decision: { ...T14_DECISION, status: "done", approved: false },
+      }),
+    ).toThrow(TypeError);
+  });
 });
 
 describe("handoff-swimlanes browser interactions", () => {
@@ -208,15 +393,43 @@ const DEFAULT_SPEC: HandoffSwimlanesProps = ${JSON.stringify(T14_FIXTURE)};
 const host = document.getElementById("swimlanes-host")!;
 const root = createRoot(host);
 const approvals: HandoffDecision[] = [];
-let updateHarnessSpec: ((next: HandoffSwimlanesProps) => void) | null = null;
+
+interface HarnessOptions {
+  controlled?: boolean;
+  closeOnApprove?: boolean;
+}
+
+interface HarnessState {
+  version: number;
+  spec: HandoffSwimlanesProps;
+  options: HarnessOptions;
+  open: boolean;
+}
+
+let updateHarnessSpec:
+  | ((next: HandoffSwimlanesProps, options?: HarnessOptions) => void)
+  | null = null;
 
 function HarnessApp() {
-  const [spec, setSpec] = React.useState<HandoffSwimlanesProps>(DEFAULT_SPEC);
+  const [state, setState] = React.useState<HarnessState>({
+    version: 0,
+    spec: DEFAULT_SPEC,
+    options: {},
+    open: false,
+  });
 
   React.useLayoutEffect(() => {
-    updateHarnessSpec = (next: HandoffSwimlanesProps) => {
+    updateHarnessSpec = (
+      next: HandoffSwimlanesProps,
+      options: HarnessOptions = {},
+    ) => {
       flushSync(() => {
-        setSpec(next);
+        setState((prev) => ({
+          version: prev.version + 1,
+          spec: next,
+          options,
+          open: Boolean(next.decisionOpen ?? next.defaultDecisionOpen),
+        }));
       });
     };
     return () => {
@@ -224,19 +437,31 @@ function HarnessApp() {
     };
   }, []);
 
+  const controlledProps = state.options.controlled
+    ? {
+        decisionOpen: state.open,
+        onDecisionOpenChange: (nextOpen: boolean) => {
+          setState((prev) => ({ ...prev, open: nextOpen }));
+        },
+      }
+    : {};
+
   return (
     <HandoffSwimlanes
-      key={spec.title ?? "swimlanes"}
-      {...spec}
+      key={state.version}
+      {...state.spec}
+      {...controlledProps}
       onApprove={(decision) => {
         approvals.push(decision);
-        setSpec((prev) => ({
+        setState((prev) => ({
           ...prev,
-          decision: {
-            ...prev.decision,
-            approved: true,
-            status: "done",
-            statusLabel: "Approved",
+          open: prev.options.closeOnApprove ? false : prev.open,
+          spec: {
+            ...prev.spec,
+            decision: {
+              ...prev.spec.decision,
+              approved: true,
+            },
           },
         }));
       }}
@@ -248,8 +473,11 @@ flushSync(() => {
   root.render(<HarnessApp />);
 });
 
-function renderSwimlanes(spec: HandoffSwimlanesProps) {
-  updateHarnessSpec?.(spec);
+function renderSwimlanes(
+  spec: HandoffSwimlanesProps,
+  options?: HarnessOptions,
+) {
+  updateHarnessSpec?.(spec, options);
 }
 
 (window as unknown as {
@@ -645,6 +873,12 @@ document.documentElement.dataset.fixtureReady = "yes";
               status: document
                 .querySelector('[data-slot="handoff-decision-status"]')
                 ?.textContent?.trim(),
+              statusVariant: document
+                .querySelector('[data-slot="handoff-decision-status"]')
+                ?.getAttribute("data-variant"),
+              panelHeading: document
+                .querySelector('[data-slot="handoff-decision-panel-heading"]')
+                ?.textContent?.trim(),
               approveText: document
                 .querySelector('button[data-handoff-approve]')
                 ?.textContent?.trim(),
@@ -657,6 +891,8 @@ document.documentElement.dataset.fixtureReady = "yes";
             { id: "merge-t14", action: "Merge T-14", file: "map.js", at: "6:58" },
           ]);
           expect(afterApprove.status).toBe("Approved");
+          expect(afterApprove.statusVariant).toBe("secondary");
+          expect(afterApprove.panelHeading).toBe("Approved");
           expect(afterApprove.approveText).toBe("Approved");
           expect(afterApprove.storageCount).toBe(0);
           expect(afterApprove.overflow).toBe(false);
@@ -679,6 +915,215 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(swappedText).not.toContain("T-14");
           expect(swappedText).not.toContain("map.js");
           expect(swappedText).not.toContain("label still overlaps at 390 px");
+        });
+      },
+      25_000,
+    );
+
+    test(
+      `restores visible trigger focus on controlled Escape and approval close, and blocks failed approval (${viewport.name})`,
+      async () => {
+        await withPiecePage(fixture, viewport, async (page) => {
+          const unfocusedShadow = await page.evaluate((spec: HandoffSwimlanesProps) => {
+            const fx = (window as unknown as {
+              __handoffSwimlanesFixture: {
+                renderSwimlanes: (
+                  next: HandoffSwimlanesProps,
+                  options?: { controlled?: boolean; closeOnApprove?: boolean },
+                ) => void;
+              };
+            }).__handoffSwimlanesFixture;
+            fx.renderSwimlanes(spec, { controlled: true, closeOnApprove: true });
+            const trigger = document.querySelector<HTMLButtonElement>(
+              'button[data-handoff-decision]',
+            )!;
+            return getComputedStyle(trigger).boxShadow;
+          }, T14_FIXTURE);
+
+          await page.locator("#before-swimlanes").focus();
+          await page.keyboard.press("Tab");
+          await page.keyboard.press("Enter");
+          await page.waitForFunction(
+            () => document.querySelector('[data-slot="handoff-decision-panel"]') !== null,
+          );
+          await page.keyboard.press("Tab");
+          expect(
+            await page.evaluate(
+              () => document.activeElement?.hasAttribute("data-handoff-approve") ?? false,
+            ),
+          ).toBe(true);
+
+          // Controlled Escape restores visible trigger focus inside viewport
+          await page.keyboard.press("Escape");
+          await page.waitForFunction((shadow: string) => {
+            const panel = document.querySelector('[data-slot="handoff-decision-panel"]');
+            const trigger = document.querySelector<HTMLButtonElement>(
+              'button[data-handoff-decision]',
+            );
+            return Boolean(
+              panel === null &&
+                trigger &&
+                document.activeElement === trigger &&
+                trigger.matches(":focus-visible") &&
+                getComputedStyle(trigger).boxShadow !== shadow,
+            );
+          }, unfocusedShadow);
+
+          const afterControlledEscape = await page.evaluate((shadow: string) => {
+            const trigger = document.querySelector<HTMLButtonElement>(
+              'button[data-handoff-decision]',
+            )!;
+            const rect = trigger.getBoundingClientRect();
+            const fx = (window as unknown as {
+              __handoffSwimlanesFixture: { approvals: HandoffDecision[] };
+            }).__handoffSwimlanesFixture;
+            return {
+              expanded: trigger.getAttribute("aria-expanded"),
+              focused: document.activeElement === trigger,
+              focusVisible: trigger.matches(":focus-visible"),
+              focusShadowChanged: getComputedStyle(trigger).boxShadow !== shadow,
+              inViewport:
+                rect.width > 0 &&
+                rect.height > 0 &&
+                rect.top >= 0 &&
+                rect.left >= 0 &&
+                rect.bottom <= window.innerHeight &&
+                rect.right <= window.innerWidth,
+              approvalsCount: fx.approvals.length,
+            };
+          }, unfocusedShadow);
+
+          expect(afterControlledEscape).toEqual({
+            expanded: "false",
+            focused: true,
+            focusVisible: true,
+            focusShadowChanged: true,
+            inViewport: true,
+            approvalsCount: 0,
+          });
+
+          // Controlled parent closes on approval with focus inside -> restores visible trigger focus
+          await page.keyboard.press("Enter");
+          await page.waitForFunction(
+            () => document.querySelector('[data-slot="handoff-decision-panel"]') !== null,
+          );
+          await page.keyboard.press("Tab");
+          expect(
+            await page.evaluate(
+              () => document.activeElement?.hasAttribute("data-handoff-approve") ?? false,
+            ),
+          ).toBe(true);
+
+          await page.keyboard.press("Enter");
+          await page.waitForFunction((shadow: string) => {
+            const panel = document.querySelector('[data-slot="handoff-decision-panel"]');
+            const trigger = document.querySelector<HTMLButtonElement>(
+              'button[data-handoff-decision]',
+            );
+            return Boolean(
+              panel === null &&
+                trigger &&
+                document.activeElement === trigger &&
+                trigger.matches(":focus-visible") &&
+                getComputedStyle(trigger).boxShadow !== shadow,
+            );
+          }, unfocusedShadow);
+
+          const afterControlledApprove = await page.evaluate((shadow: string) => {
+            const trigger = document.querySelector<HTMLButtonElement>(
+              'button[data-handoff-decision]',
+            )!;
+            const rect = trigger.getBoundingClientRect();
+            const badge = trigger.querySelector('[data-slot="handoff-decision-status"]');
+            const fx = (window as unknown as {
+              __handoffSwimlanesFixture: { approvals: HandoffDecision[] };
+            }).__handoffSwimlanesFixture;
+            return {
+              expanded: trigger.getAttribute("aria-expanded"),
+              focused: document.activeElement === trigger,
+              focusVisible: trigger.matches(":focus-visible"),
+              focusShadowChanged: getComputedStyle(trigger).boxShadow !== shadow,
+              inViewport:
+                rect.width > 0 &&
+                rect.height > 0 &&
+                rect.top >= 0 &&
+                rect.left >= 0 &&
+                rect.bottom <= window.innerHeight &&
+                rect.right <= window.innerWidth,
+              status: badge?.textContent?.trim(),
+              statusVariant: badge?.getAttribute("data-variant"),
+              approvalsCount: fx.approvals.length,
+            };
+          }, unfocusedShadow);
+
+          expect(afterControlledApprove).toEqual({
+            expanded: "false",
+            focused: true,
+            focusVisible: true,
+            focusShadowChanged: true,
+            inViewport: true,
+            status: "Approved",
+            statusVariant: "secondary",
+            approvalsCount: 1,
+          });
+
+          // Failed status alone cannot show pending or fire onApprove
+          const failedSpec: HandoffSwimlanesProps = {
+            ...T14_FIXTURE,
+            defaultDecisionOpen: true,
+            decision: {
+              id: "merge-failed",
+              action: "Merge T-14",
+              file: "map.js",
+              at: "6:58",
+              status: "failed",
+            },
+          };
+          const failedInitial = await page.evaluate((spec: HandoffSwimlanesProps) => {
+            const fx = (window as unknown as {
+              __handoffSwimlanesFixture: {
+                renderSwimlanes: (next: HandoffSwimlanesProps) => void;
+              };
+            }).__handoffSwimlanesFixture;
+            fx.renderSwimlanes(spec);
+            const btn = document.querySelector<HTMLButtonElement>('button[data-handoff-approve]')!;
+            btn.scrollIntoView({ block: "center", inline: "nearest" });
+            const rect = btn.getBoundingClientRect();
+            const badge = document.querySelector('[data-slot="handoff-decision-status"]');
+            return {
+              hostText: document.getElementById("swimlanes-host")?.textContent ?? "",
+              status: badge?.textContent?.trim(),
+              statusVariant: badge?.getAttribute("data-variant"),
+              heading: document
+                .querySelector('[data-slot="handoff-decision-panel-heading"]')
+                ?.textContent?.trim(),
+              buttonText: btn.textContent?.trim(),
+              ariaDisabled: btn.getAttribute("aria-disabled"),
+              x: rect.left + rect.width / 2,
+              y: rect.top + rect.height / 2,
+            };
+          }, failedSpec);
+
+          expect(failedInitial.status).toBe("Failed");
+          expect(failedInitial.statusVariant).toBe("destructive");
+          expect(failedInitial.heading).toBe("Failed");
+          expect(failedInitial.buttonText).toBe("Failed");
+          expect(failedInitial.ariaDisabled).toBe("true");
+          expect(failedInitial.hostText).not.toContain("Pending");
+
+          if (viewport.hasTouch) {
+            await page.touchscreen.tap(failedInitial.x, failedInitial.y);
+          } else {
+            await page.mouse.click(failedInitial.x, failedInitial.y);
+          }
+
+          const approvalsAfterFailed = await page.evaluate(() => {
+            const fx = (window as unknown as {
+              __handoffSwimlanesFixture: { approvals: HandoffDecision[] };
+            }).__handoffSwimlanesFixture;
+            return fx.approvals.length;
+          });
+          expect(approvalsAfterFailed).toBe(1);
         });
       },
       25_000,
