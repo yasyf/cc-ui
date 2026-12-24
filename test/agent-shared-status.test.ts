@@ -262,22 +262,22 @@ describe("shared worker-view status badges and style scan paths", () => {
     expect(lanesHtml).toContain(`${runIdTag}B2</span>`);
 
     const namedCardHtml = renderToStaticMarkup(
-      React.createElement(
-        AgentPieceCard,
-        { piece: "sample-piece", ariaLabel: "Worker summary" },
-        React.createElement("p", null, "Body"),
-      ),
+      React.createElement(AgentPieceCard, {
+        piece: "sample-piece",
+        ariaLabel: "Worker summary",
+        children: React.createElement("p", null, "Body"),
+      }),
     );
     const namedCardTag = namedCardHtml.match(/<div\b[^>]*data-slot="card"[^>]*>/)?.[0] ?? "";
     expect(namedCardTag).toContain('role="group"');
     expect(namedCardTag).toContain('aria-label="Worker summary"');
 
     const unnamedCardHtml = renderToStaticMarkup(
-      React.createElement(
-        AgentPieceCard,
-        { piece: "sample-piece", ariaLabel: "   " },
-        React.createElement("p", null, "Body"),
-      ),
+      React.createElement(AgentPieceCard, {
+        piece: "sample-piece",
+        ariaLabel: "   ",
+        children: React.createElement("p", null, "Body"),
+      }),
     );
     const unnamedCardTag = unnamedCardHtml.match(/<div\b[^>]*data-slot="card"[^>]*>/)?.[0] ?? "";
     expect(unnamedCardTag).not.toContain('role="group"');
