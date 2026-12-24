@@ -76,7 +76,7 @@ export interface ParcelMixGradingSpec {
   baselineFragilePct: number;
   baselineExpectedRate: Ratio;
   pickTestFragilePct: number;
-  pickTargetLabel: string;
+  pickTargetLabels?: readonly string[];
   leadChecks: {
     heading: RegExp;
     purpose: RegExp;
@@ -906,10 +906,12 @@ export async function gradeParcelMixApplet(
     if (!mixPreservedOk) reasons.push("digits:mix-not-preserved");
     const digitsPassed = focusSequenceOk && enterNoRecordOk && mixPreservedOk;
 
-    // 5. Labelled one-step Pick Method C at 60% and Undo retaining 60%
+    // 5. Labelled one-step Pick and Undo across all three methods by default at 60%, retaining 60%, baseline and active lines, and chooser
     let mixPreservedAfterUndoOk = true;
+    const pickTargetLabels =
+      grading.pickTargetLabels && grading.pickTargetLabels.length > 0 ? grading.pickTargetLabels : optionLabels;
 
-    const choiceSteps = await gradePickUndoChoices(page, [grading.pickTargetLabel], useTouch, reasons, async (label) => {
+    const choiceSteps = await gradePickUndoChoices(page, pickTargetLabels, useTouch, reasons, async (label) => {
       const restoredChoices = await Promise.all(optionLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
       const allVisible = restoredChoices.length === optionLabels.length && restoredChoices.every((el) => el !== null);
       const changeOrRecordedButtons = await page
@@ -920,12 +922,20 @@ export async function gradeParcelMixApplet(
       if (controlsReady) {
         const inputVal = await mixInput.inputValue();
         const regionLines = await readRegionLines(mixRegion);
+        const baselineLineAfter = regionLines.find((line) => /^Baseline\s+recommendation/i.test(line)) ?? "";
         const mixLineAfter = regionLines.find((line) => /^Active\s+upcoming\s+mix/i.test(line)) ?? "";
         const winnerLineAfter = regionLines.find((line) => /^Current\s+computed\s+winner/i.test(line)) ?? "";
         mixKept =
           inputVal === String(grading.pickTestFragilePct) &&
+          baselineLineMatches(
+            baselineLineAfter,
+            grading.baselineFragilePct,
+            grading.gradingKey.truth.recommended,
+            grading.baselineExpectedRate,
+          ) &&
           new RegExp(`\\b${grading.pickTestFragilePct}%\\s+fragile\\b`, "i").test(mixLineAfter) &&
           new RegExp(`\\b${100 - grading.pickTestFragilePct}%\\s+standard\\b`, "i").test(mixLineAfter) &&
+          winnerLineBeforePick.length > 0 &&
           winnerLineAfter === winnerLineBeforePick;
       }
 
@@ -938,7 +948,8 @@ export async function gradeParcelMixApplet(
       return chooserOk && mixKept;
     });
 
-    const choicesPassed = choiceSteps.length === 1 && choiceSteps.every((s) => s.ok) && mixPreservedAfterUndoOk;
+    const choicesPassed =
+      choiceSteps.length === pickTargetLabels.length && choiceSteps.every((s) => s.ok) && mixPreservedAfterUndoOk;
 
     const passed =
       reasons.length === 0 && leadPassed && picturesPassed && scenariosPassed && digitsPassed && choicesPassed;
