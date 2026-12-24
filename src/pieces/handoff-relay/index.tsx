@@ -572,7 +572,6 @@ export function HandoffRelay(props: HandoffRelayProps) {
             type="button"
             variant="default"
             data-handoff-relay-play=""
-            aria-pressed={!effectiveReducedMotion ? isPlaying : undefined}
             aria-disabled={playDisabled ? "true" : undefined}
             onClick={handlePlayToggle}
             className={cn(

@@ -68,6 +68,39 @@ const ALT_RELAY_FIXTURE: HandoffRelayProps = {
   stepIntervalMs: 80,
 };
 
+interface StageHeadingMeasurement {
+  inViewport: boolean;
+  top: number;
+  bottom: number;
+}
+
+interface PlayRevealMeasurement {
+  revealed: number;
+  kind: string | null;
+  time: string | null;
+  headingInViewport: boolean;
+  headingTop: number;
+  headingBottom: number;
+  viewportHeight: number;
+  focusInRevealedStage: boolean;
+  focusUnchanged: boolean;
+  playFocused: boolean;
+}
+
+interface HandoffRelayFixtureApi {
+  renderRelay: (next: HandoffRelayProps) => void;
+  clearHistory: () => void;
+  stageHistory: Array<{
+    kind: string;
+    at: string | undefined;
+    revealed: number;
+  }>;
+  measureStageHeading: (stageEl: HTMLElement) => StageHeadingMeasurement;
+  startRevealCapture: () => void;
+  stopRevealCapture: () => void;
+  revealMeasurements: PlayRevealMeasurement[];
+}
+
 describe("handoff-relay pure helpers", () => {
   test("parses window bounds, builds T-14 chronological stages, formats announcements, and validates props", () => {
     expect(parseStepWindowBounds("6:02–6:11")).toEqual({
@@ -149,6 +182,7 @@ describe("handoff-relay pure helpers", () => {
     expect(initialHtml).toContain("Initial brief");
     expect(initialHtml).toContain("6:02");
     expect(initialHtml).toContain("Stage 1 of 6");
+    expect(initialHtml).not.toContain("aria-pressed");
     expect(initialHtml).not.toContain('data-piece="agent-handoff"');
     expect(initialHtml).not.toContain("Waiting on you");
     expect(initialHtml).not.toContain("Merge T-14");
@@ -160,6 +194,7 @@ describe("handoff-relay pure helpers", () => {
       }),
     );
     expect(reducedHtml.match(/data-piece="agent-handoff"/g)?.length).toBe(4);
+    expect(reducedHtml).not.toContain("aria-pressed");
     expect(reducedHtml).toContain("6:02");
     expect(reducedHtml).toContain("6:11");
     expect(reducedHtml).toContain("6:31");
@@ -200,6 +235,132 @@ const host = document.getElementById("relay-host")!;
 const root = createRoot(host);
 let version = 0;
 const stageHistory: Array<{ kind: string; at: string | undefined; revealed: number }> = [];
+const revealMeasurements: Array<{
+  revealed: number;
+  kind: string | null;
+  time: string | null;
+  headingInViewport: boolean;
+  headingTop: number;
+  headingBottom: number;
+  viewportHeight: number;
+  focusInRevealedStage: boolean;
+  focusUnchanged: boolean;
+  playFocused: boolean;
+}> = [];
+let activeObserver: MutationObserver | null = null;
+
+function inViewport(rect: DOMRect): boolean {
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.top >= 0 &&
+    rect.left >= 0 &&
+    rect.bottom <= window.innerHeight &&
+    rect.right <= window.innerWidth
+  );
+}
+
+function measureStageHeading(stageEl: HTMLElement) {
+  const kind = stageEl.getAttribute("data-stage-kind");
+  if (kind === "decision") {
+    const header = stageEl.querySelector<HTMLElement>(
+      '[data-slot="handoff-relay-decision-header"]',
+    );
+    const rect = header?.getBoundingClientRect();
+    return {
+      inViewport: Boolean(rect && inViewport(rect)),
+      top: rect?.top ?? Number.NaN,
+      bottom: rect?.bottom ?? Number.NaN,
+    };
+  }
+  if (kind === "handoff" || kind === "send-back") {
+    const meta = stageEl.querySelector<HTMLElement>(
+      '[data-slot="handoff-relay-handoff-meta"]',
+    );
+    const trigger = stageEl.querySelector<HTMLElement>(
+      "button[data-agent-handoff-trigger]",
+    );
+    const metaRect = meta?.getBoundingClientRect();
+    const triggerRect = trigger?.getBoundingClientRect();
+    return {
+      inViewport: Boolean(
+        metaRect && triggerRect && inViewport(metaRect) && inViewport(triggerRect),
+      ),
+      top: metaRect?.top ?? Number.NaN,
+      bottom: triggerRect?.bottom ?? Number.NaN,
+    };
+  }
+  const brief = stageEl.querySelector<HTMLElement>(
+    '[data-slot="handoff-relay-brief"]',
+  );
+  const rect = brief?.getBoundingClientRect();
+  return {
+    inViewport: Boolean(rect && inViewport(rect)),
+    top: rect?.top ?? Number.NaN,
+    bottom: rect?.bottom ?? Number.NaN,
+  };
+}
+
+function stopRevealCapture() {
+  activeObserver?.disconnect();
+  activeObserver = null;
+}
+
+function startRevealCapture() {
+  stopRevealCapture();
+  revealMeasurements.length = 0;
+  const stageList = document.querySelector<HTMLElement>(
+    '[data-slot="handoff-relay-stages"]',
+  );
+  const playBtn = document.querySelector<HTMLButtonElement>(
+    "button[data-handoff-relay-play]",
+  );
+  if (!stageList || !playBtn) return;
+
+  let focusAfterStart: Element | null = document.activeElement;
+  playBtn.addEventListener(
+    "click",
+    () => {
+      focusAfterStart = document.activeElement;
+    },
+    { once: true },
+  );
+
+  const observer = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      for (const node of Array.from(mutation.addedNodes)) {
+        if (
+          !(node instanceof HTMLElement) ||
+          !node.matches('[data-slot="handoff-relay-stage"]')
+        ) {
+          continue;
+        }
+        const stageEl = node;
+        const stageIndex = Number(stageEl.getAttribute("data-stage-index"));
+        requestAnimationFrame(() => {
+          const heading = measureStageHeading(stageEl);
+          revealMeasurements.push({
+            revealed: stageIndex + 1,
+            kind: stageEl.getAttribute("data-stage-kind"),
+            time:
+              stageEl
+                .querySelector('[data-slot="handoff-relay-stage-time"]')
+                ?.textContent?.trim() ?? null,
+            headingInViewport: heading.inViewport,
+            headingTop: heading.top,
+            headingBottom: heading.bottom,
+            viewportHeight: window.innerHeight,
+            focusInRevealedStage: stageEl.contains(document.activeElement),
+            focusUnchanged: document.activeElement === focusAfterStart,
+            playFocused: document.activeElement === playBtn,
+          });
+        });
+      }
+    }
+  });
+  observer.observe(stageList, { childList: true });
+  activeObserver = observer;
+}
 
 function clearHistory() {
   stageHistory.length = 0;
@@ -207,6 +368,7 @@ function clearHistory() {
 
 function renderRelay(spec: HandoffRelayProps) {
   version += 1;
+  stopRevealCapture();
   clearHistory();
   flushSync(() => {
     root.render(
@@ -227,8 +389,20 @@ renderRelay(DEFAULT_SPEC);
     renderRelay: typeof renderRelay;
     clearHistory: typeof clearHistory;
     stageHistory: typeof stageHistory;
+    measureStageHeading: typeof measureStageHeading;
+    startRevealCapture: typeof startRevealCapture;
+    stopRevealCapture: typeof stopRevealCapture;
+    revealMeasurements: typeof revealMeasurements;
   };
-}).__handoffRelayFixture = { renderRelay, clearHistory, stageHistory };
+}).__handoffRelayFixture = {
+  renderRelay,
+  clearHistory,
+  stageHistory,
+  measureStageHeading,
+  startRevealCapture,
+  stopRevealCapture,
+  revealMeasurements,
+};
 document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
@@ -283,6 +457,7 @@ document.documentElement.dataset.fixtureReady = "yes";
               playUnfocusedShadow: getComputedStyle(playBtn).boxShadow,
               stepUnfocusedShadow: getComputedStyle(stepBtn).boxShadow,
               resetUnfocusedShadow: getComputedStyle(resetBtn).boxShadow,
+              playAriaPressed: playBtn.getAttribute("aria-pressed"),
               resetAriaDisabled: resetBtn.getAttribute("aria-disabled"),
               stageCount: document.querySelectorAll(
                 '[data-slot="handoff-relay-stage"]',
@@ -336,7 +511,21 @@ document.documentElement.dataset.fixtureReady = "yes";
             expect(ctrl.right).toBeLessThanOrEqual(viewport.width + 1);
             expect(ctrl.bottom).toBeLessThanOrEqual(viewport.height);
           }
+          expect(initial.playAriaPressed).toBeNull();
           expect(initial.resetAriaDisabled).toBe("true");
+          expect(
+            await page.getByRole("button", { name: "Play", exact: true }).count(),
+          ).toBe(1);
+          expect(
+            await page
+              .getByRole("button", { name: "Pause", exact: true })
+              .count(),
+          ).toBe(0);
+          expect(
+            await page
+              .getByRole("button", { name: "Replay", exact: true })
+              .count(),
+          ).toBe(0);
           expect(initial.stageCount).toBe(1);
           expect(initial.handoffCount).toBe(0);
           expect(initial.hasDecision).toBe(false);
@@ -387,7 +576,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             const expectedTime = expectedTimes[i]!;
             if (viewport.hasTouch) {
               await activateControl(
-                page.locator("button[data-handoff-relay-step]"),
+                page.getByRole("button", { name: "Step", exact: true }),
                 true,
               );
             } else {
@@ -399,7 +588,14 @@ document.documentElement.dataset.fixtureReady = "yes";
                   .length === n,
               expectedCount,
             );
+            await page.evaluate(
+              () =>
+                new Promise<void>((resolveFrame) => {
+                  requestAnimationFrame(() => resolveFrame());
+                }),
+            );
 
+            // Measure revealed stage heading directly in DOM before any scrolling locator action
             const stepSnapshot = await page.evaluate(() => {
               const stages = Array.from(
                 document.querySelectorAll<HTMLElement>(
@@ -407,11 +603,29 @@ document.documentElement.dataset.fixtureReady = "yes";
                 ),
               );
               const last = stages[stages.length - 1]!;
+              const stepBtn = document.querySelector<HTMLButtonElement>(
+                "button[data-handoff-relay-step]",
+              );
+              const fx = (
+                window as unknown as {
+                  __handoffRelayFixture: HandoffRelayFixtureApi;
+                }
+              ).__handoffRelayFixture;
+              const heading = fx.measureStageHeading(last);
               return {
                 kind: last.getAttribute("data-stage-kind"),
                 time: last
                   .querySelector('[data-slot="handoff-relay-stage-time"]')
                   ?.textContent?.trim(),
+                headingInViewport: heading.inViewport,
+                headingTop: heading.top,
+                headingBottom: heading.bottom,
+                viewportHeight: window.innerHeight,
+                focusInRevealedStage: last.contains(document.activeElement),
+                stepStillFocused: document.activeElement === stepBtn,
+                focusStayedOffStage:
+                  document.activeElement === stepBtn ||
+                  document.activeElement === document.body,
                 progress: document
                   .querySelector('[data-slot="handoff-relay-progress"]')
                   ?.textContent?.trim(),
@@ -423,7 +637,25 @@ document.documentElement.dataset.fixtureReady = "yes";
               };
             });
 
-            expect(stepSnapshot.time).toBe(expectedTime);
+            expect({
+              stage: expectedCount,
+              kind: stepSnapshot.kind,
+              time: stepSnapshot.time,
+              headingInViewport: stepSnapshot.headingInViewport,
+              headingTop: stepSnapshot.headingTop,
+              headingBottom: stepSnapshot.headingBottom,
+              viewportHeight: stepSnapshot.viewportHeight,
+            }).toMatchObject({
+              stage: expectedCount,
+              time: expectedTime,
+              headingInViewport: true,
+            });
+            expect(stepSnapshot.focusInRevealedStage).toBe(false);
+            if (!viewport.hasTouch) {
+              expect(stepSnapshot.stepStillFocused).toBe(true);
+            } else {
+              expect(stepSnapshot.focusStayedOffStage).toBe(true);
+            }
             expect(stepSnapshot.progress).toBe(`Stage ${expectedCount} of 6`);
             expect(stepSnapshot.announcement).toContain(
               `Stage ${expectedCount} of 6`,
@@ -446,6 +678,9 @@ document.documentElement.dataset.fixtureReady = "yes";
           }
 
           const afterStepping = await page.evaluate((stepShadow: string) => {
+            const playBtn = document.querySelector<HTMLButtonElement>(
+              "button[data-handoff-relay-play]",
+            )!;
             const stepBtn = document.querySelector<HTMLButtonElement>(
               "button[data-handoff-relay-step]",
             )!;
@@ -494,6 +729,7 @@ document.documentElement.dataset.fixtureReady = "yes";
                 .querySelector('[data-slot="handoff-relay-stage-time"]')
                 ?.textContent?.trim(),
               decisionButtonCount: decision.querySelectorAll("button").length,
+              playAriaPressed: playBtn.getAttribute("aria-pressed"),
               stepAriaDisabled: stepBtn.getAttribute("aria-disabled"),
               stepStillFocused: document.activeElement === stepBtn,
               stepFocusVisible: stepBtn.matches(":focus-visible"),
@@ -526,9 +762,23 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(afterStepping.decisionFile).toBe("map.js");
           expect(afterStepping.decisionTime).toBe("6:58");
           expect(afterStepping.decisionButtonCount).toBe(0);
+          expect(afterStepping.playAriaPressed).toBeNull();
           expect(afterStepping.stepAriaDisabled).toBe("true");
           expect(afterStepping.storageCount).toBe(0);
           expect(afterStepping.overflow).toBe(false);
+          expect(
+            await page
+              .getByRole("button", { name: "Replay", exact: true })
+              .count(),
+          ).toBe(1);
+          expect(
+            await page.getByRole("button", { name: "Play", exact: true }).count(),
+          ).toBe(0);
+          expect(
+            await page
+              .getByRole("button", { name: "Pause", exact: true })
+              .count(),
+          ).toBe(0);
           for (const btn of afterStepping.allButtons) {
             expect(btn.width).toBeGreaterThanOrEqual(44);
             expect(btn.height).toBeGreaterThanOrEqual(44);
@@ -597,6 +847,19 @@ document.documentElement.dataset.fixtureReady = "yes";
 
           expect(afterReset.announcement).toContain("Reset to Stage 1 of 6");
           expect(afterReset.resetAriaDisabled).toBe("true");
+          expect(
+            await page.getByRole("button", { name: "Play", exact: true }).count(),
+          ).toBe(1);
+          expect(
+            await page
+              .getByRole("button", { name: "Replay", exact: true })
+              .count(),
+          ).toBe(0);
+          expect(
+            await page
+              .getByRole("button", { name: "Play", exact: true })
+              .getAttribute("aria-pressed"),
+          ).toBeNull();
           if (!viewport.hasTouch) {
             expect(afterReset.resetFocused).toBe(true);
             expect(afterReset.resetFocusVisible).toBe(true);
@@ -607,15 +870,16 @@ document.documentElement.dataset.fixtureReady = "yes";
           await page.evaluate(() => {
             const fx = (
               window as unknown as {
-                __handoffRelayFixture: { clearHistory: () => void };
+                __handoffRelayFixture: HandoffRelayFixtureApi;
               }
             ).__handoffRelayFixture;
             fx.clearHistory();
+            fx.startRevealCapture();
           });
 
           if (viewport.hasTouch) {
             await activateControl(
-              page.locator("button[data-handoff-relay-play]"),
+              page.getByRole("button", { name: "Play", exact: true }),
               true,
             );
           } else {
@@ -640,10 +904,16 @@ document.documentElement.dataset.fixtureReady = "yes";
               const playBtn = document.querySelector<HTMLButtonElement>(
                 "button[data-handoff-relay-play]",
               );
+              const fx = (
+                window as unknown as {
+                  __handoffRelayFixture: HandoffRelayFixtureApi;
+                }
+              ).__handoffRelayFixture;
               return (
                 document.querySelectorAll('[data-slot="handoff-relay-stage"]')
                   .length === 6 &&
-                playBtn?.getAttribute("aria-pressed") === "false" &&
+                fx.revealMeasurements.length === 5 &&
+                playBtn?.getAttribute("aria-pressed") === null &&
                 playBtn?.textContent?.trim() === "Replay"
               );
             },
@@ -651,23 +921,30 @@ document.documentElement.dataset.fixtureReady = "yes";
             { timeout: 10_000 },
           );
 
+          // Measure Play stage visibility directly before any scrolling locator action
           const afterPlayback = await page.evaluate((playShadow: string) => {
             const playBtn = document.querySelector<HTMLButtonElement>(
               "button[data-handoff-relay-play]",
             )!;
+            const stages = Array.from(
+              document.querySelectorAll<HTMLElement>(
+                '[data-slot="handoff-relay-stage"]',
+              ),
+            );
+            const decisionStage = stages[stages.length - 1]!;
             const fx = (
               window as unknown as {
-                __handoffRelayFixture: {
-                  stageHistory: Array<{
-                    kind: string;
-                    at: string | undefined;
-                    revealed: number;
-                  }>;
-                };
+                __handoffRelayFixture: HandoffRelayFixtureApi;
               }
             ).__handoffRelayFixture;
+            fx.stopRevealCapture();
+            const decisionHeading = fx.measureStageHeading(decisionStage);
             return {
               playedStages: [...fx.stageHistory],
+              playReveals: [...fx.revealMeasurements],
+              decisionHeading,
+              focusInDecision: decisionStage.contains(document.activeElement),
+              playAriaPressed: playBtn.getAttribute("aria-pressed"),
               stageTimes: Array.from(
                 document.querySelectorAll<HTMLElement>(
                   '[data-slot="handoff-relay-stage"] [data-slot="handoff-relay-stage-time"]',
@@ -692,6 +969,28 @@ document.documentElement.dataset.fixtureReady = "yes";
             { kind: "handoff", at: "6:52", revealed: 5 },
             { kind: "decision", at: "6:58", revealed: 6 },
           ]);
+          expect(
+            afterPlayback.playReveals.map((r) => [r.revealed, r.kind, r.time]),
+          ).toEqual([
+            [2, "handoff", "6:11"],
+            [3, "handoff", "6:31"],
+            [4, "send-back", "6:40"],
+            [5, "handoff", "6:52"],
+            [6, "decision", "6:58"],
+          ]);
+          for (const reveal of afterPlayback.playReveals) {
+            expect(reveal).toMatchObject({
+              headingInViewport: true,
+              focusInRevealedStage: false,
+              focusUnchanged: true,
+              ...(viewport.hasTouch ? {} : { playFocused: true }),
+            });
+          }
+          expect(afterPlayback.decisionHeading).toMatchObject({
+            inViewport: true,
+          });
+          expect(afterPlayback.focusInDecision).toBe(false);
+          expect(afterPlayback.playAriaPressed).toBeNull();
 
           expect(afterPlayback.stageTimes).toEqual([
             "6:02",
@@ -705,27 +1004,47 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(afterPlayback.announcement).toContain("Merge T-14");
           expect(afterPlayback.announcement).toContain("6:58");
           expect(afterPlayback.overflow).toBe(false);
+          expect(
+            await page
+              .getByRole("button", { name: "Replay", exact: true })
+              .count(),
+          ).toBe(1);
+          expect(
+            await page.getByRole("button", { name: "Play", exact: true }).count(),
+          ).toBe(0);
+          expect(
+            await page
+              .getByRole("button", { name: "Pause", exact: true })
+              .count(),
+          ).toBe(0);
           if (!viewport.hasTouch) {
             expect(afterPlayback.playFocused).toBe(true);
             expect(afterPlayback.playFocusVisible).toBe(true);
             expect(afterPlayback.playShadowChanged).toBe(true);
           }
 
-          // Pause mid-playback with slower interval to ensure deterministic pause check
+          // Pause mid-playback with slower interval to test Play -> Pause -> Play by accessible name
           await page.evaluate((spec: HandoffRelayProps) => {
             const fx = (
               window as unknown as {
-                __handoffRelayFixture: {
-                  renderRelay: (next: HandoffRelayProps) => void;
-                };
+                __handoffRelayFixture: HandoffRelayFixtureApi;
               }
             ).__handoffRelayFixture;
             fx.renderRelay(spec);
           }, { ...T14_RELAY_FIXTURE, stepIntervalMs: 500 });
 
+          expect(
+            await page.getByRole("button", { name: "Play", exact: true }).count(),
+          ).toBe(1);
+          expect(
+            await page
+              .getByRole("button", { name: "Play", exact: true })
+              .getAttribute("aria-pressed"),
+          ).toBeNull();
+
           if (viewport.hasTouch) {
             await activateControl(
-              page.locator("button[data-handoff-relay-play]"),
+              page.getByRole("button", { name: "Play", exact: true }),
               true,
             );
           } else {
@@ -736,13 +1055,33 @@ document.documentElement.dataset.fixtureReady = "yes";
 
           await page.waitForFunction(
             () =>
+              document
+                .querySelector("button[data-handoff-relay-play]")
+                ?.textContent?.trim() === "Pause",
+          );
+          expect(
+            await page
+              .getByRole("button", { name: "Pause", exact: true })
+              .count(),
+          ).toBe(1);
+          expect(
+            await page.getByRole("button", { name: "Play", exact: true }).count(),
+          ).toBe(0);
+          expect(
+            await page
+              .getByRole("button", { name: "Pause", exact: true })
+              .getAttribute("aria-pressed"),
+          ).toBeNull();
+
+          await page.waitForFunction(
+            () =>
               document.querySelectorAll('[data-slot="handoff-relay-stage"]')
                 .length >= 2,
           );
 
           if (viewport.hasTouch) {
             await activateControl(
-              page.locator("button[data-handoff-relay-play]"),
+              page.getByRole("button", { name: "Pause", exact: true }),
               true,
             );
           } else {
@@ -762,8 +1101,16 @@ document.documentElement.dataset.fixtureReady = "yes";
 
           expect(pausedState.count).toBeGreaterThanOrEqual(2);
           expect(pausedState.count).toBeLessThan(6);
-          expect(pausedState.pressed).toBe("false");
+          expect(pausedState.pressed).toBeNull();
           expect(pausedState.announcement).toContain("Paused at Stage");
+          expect(
+            await page.getByRole("button", { name: "Play", exact: true }).count(),
+          ).toBe(1);
+          expect(
+            await page
+              .getByRole("button", { name: "Pause", exact: true })
+              .count(),
+          ).toBe(0);
 
           await page.waitForTimeout(650);
           expect(
@@ -773,6 +1120,82 @@ document.documentElement.dataset.fixtureReady = "yes";
                   .length,
             ),
           ).toBe(pausedState.count);
+
+          // Replay restarts from stage 1 and switches accessible name from Replay to Pause
+          await page.evaluate((spec: HandoffRelayProps) => {
+            const fx = (
+              window as unknown as {
+                __handoffRelayFixture: HandoffRelayFixtureApi;
+              }
+            ).__handoffRelayFixture;
+            fx.renderRelay(spec);
+          }, {
+            ...T14_RELAY_FIXTURE,
+            defaultRevealedCount: 6,
+            stepIntervalMs: 500,
+          });
+
+          expect(
+            await page
+              .getByRole("button", { name: "Replay", exact: true })
+              .count(),
+          ).toBe(1);
+          expect(
+            await page
+              .getByRole("button", { name: "Replay", exact: true })
+              .getAttribute("aria-pressed"),
+          ).toBeNull();
+
+          if (viewport.hasTouch) {
+            await activateControl(
+              page.getByRole("button", { name: "Replay", exact: true }),
+              true,
+            );
+          } else {
+            await page.locator("#before-relay").focus();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Space");
+          }
+
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector("button[data-handoff-relay-play]")
+                ?.textContent?.trim() === "Pause",
+          );
+          const afterReplayStart = await page.evaluate(() => {
+            const fx = (
+              window as unknown as {
+                __handoffRelayFixture: HandoffRelayFixtureApi;
+              }
+            ).__handoffRelayFixture;
+            return {
+              firstStage: fx.stageHistory[0],
+              stageCount: document.querySelectorAll(
+                '[data-slot="handoff-relay-stage"]',
+              ).length,
+              pressed: document
+                .querySelector("button[data-handoff-relay-play]")
+                ?.getAttribute("aria-pressed"),
+            };
+          });
+          expect(afterReplayStart.firstStage).toEqual({
+            kind: "brief",
+            at: "6:02",
+            revealed: 1,
+          });
+          expect(afterReplayStart.stageCount).toBeLessThan(6);
+          expect(afterReplayStart.pressed).toBeNull();
+          expect(
+            await page
+              .getByRole("button", { name: "Pause", exact: true })
+              .count(),
+          ).toBe(1);
+          expect(
+            await page
+              .getByRole("button", { name: "Replay", exact: true })
+              .count(),
+          ).toBe(0);
 
           // Props-driven reusability check
           const swappedText = await page.evaluate((alt: HandoffRelayProps) => {
@@ -855,6 +1278,7 @@ document.documentElement.dataset.fixtureReady = "yes";
                 .querySelector('[data-slot="handoff-relay-decision-action"]')
                 ?.textContent?.trim(),
               playLabel: playBtn.textContent?.trim(),
+              playAriaPressed: playBtn.getAttribute("aria-pressed"),
               playAriaDisabled: playBtn.getAttribute("aria-disabled"),
               announcement: document
                 .querySelector('[data-slot="handoff-relay-announcement"]')
@@ -879,7 +1303,13 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(reducedInitial.decisionStatus).toBe("Waiting on you");
           expect(reducedInitial.decisionAction).toBe("Merge T-14");
           expect(reducedInitial.playLabel).toBe("Show all");
+          expect(reducedInitial.playAriaPressed).toBeNull();
           expect(reducedInitial.playAriaDisabled).toBe("true");
+          expect(
+            await page
+              .getByRole("button", { name: "Show all", exact: true })
+              .count(),
+          ).toBe(1);
           expect(reducedInitial.announcement).toContain(
             "Reduced motion active: showing all 6 stages",
           );
