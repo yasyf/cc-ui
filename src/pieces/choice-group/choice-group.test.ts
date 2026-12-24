@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { compilePieceStyles } from "../../../test/parallel-piece-fixture.ts";
 import { ChoiceGroup, type ChoiceGroupOption } from "./index.tsx";
 
 const DELIVERY_OPTIONS: readonly ChoiceGroupOption[] = [
@@ -41,7 +42,7 @@ function readAttr(tag: string, name: string): string | null {
   return match?.[1] ?? null;
 }
 
-describe("choice-group static render and scoped styles", () => {
+describe("choice-group static render and shared theme styles", () => {
   test("imports shared shadcn Button and renders labelled native buttons with one selected value", () => {
     const source = readFileSync(resolve(import.meta.dir, "index.tsx"), "utf8");
     expect(source).toContain('../../shadcn/ui/button.tsx"');
@@ -131,24 +132,67 @@ describe("choice-group static render and scoped styles", () => {
     ]);
   });
 
-  test("provides minimal scoped styling without global resets", () => {
-    const css = readFileSync(resolve(import.meta.dir, "styles.css"), "utf8");
-    expect(css).not.toContain("@import");
-    expect(css).not.toMatch(/\*/);
-    expect(css).not.toMatch(/:root|\bhtml\b|\bbody\b/);
-    expect(css).toContain("min-height: 44px;");
-    expect(css).toContain("flex-wrap: wrap;");
-    expect(css).toContain("white-space: normal;");
-    expect(css).toContain("overflow-wrap: anywhere;");
-    expect(css).toContain('[aria-pressed="true"]');
+  test("rejects duplicate option values before rendering", () => {
+    expect(() =>
+      renderToStaticMarkup(
+        React.createElement(ChoiceGroup, {
+          condition: "delivery",
+          label: "Delivery pace",
+          value: "express",
+          options: [
+            { value: "standard", label: "Standard ground" },
+            { value: "express", label: "Express courier" },
+            { value: "express", label: "Express air" },
+          ],
+        }),
+      ),
+    ).toThrow(/duplicate option value "express"/i);
+  });
 
-    const selectorLines = css
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line.endsWith("{") && !line.startsWith("@"));
-    expect(selectorLines.length).toBeGreaterThan(0);
-    for (const line of selectorLines) {
-      expect(line).toContain('[data-piece="choice-group"]');
-    }
+  test("compiles shared shadcn light and dark shadow-host theme styles without duplicate button overrides", () => {
+    const { shadowCss } = compilePieceStyles(
+      resolve(import.meta.dir, "styles.css"),
+    );
+
+    expect(shadowCss).toContain("@layer properties{*,");
+    expect(shadowCss).not.toMatch(/@property\b/);
+    expect(shadowCss).toMatch(/:host,\s*:root\{[^}]*--primary:/);
+    expect(shadowCss).toMatch(
+      /:host\(\.dark\),:host\(\[data-theme=["']?dark["']?\]\),\.dark,\[data-theme=["']?dark["']?\]\{[^}]*--primary:/,
+    );
+
+    expect(shadowCss).toContain(
+      ".bg-background{background-color:var(--background)}",
+    );
+    expect(shadowCss).toContain(
+      ".focus-visible\\:border-ring:focus-visible{border-color:var(--ring)}",
+    );
+    expect(shadowCss).toMatch(
+      /\.dark\\:border-input:where\([^)]*:host\(\.dark\)\s*\*[^)]*:host\(\[data-theme=["']?dark["']?\]\)\s*\*[^)]*\)\{border-color:var\(--input\)\}/,
+    );
+    expect(shadowCss).toMatch(
+      /\.dark\\:bg-input\\\/30:where\([^)]*:host\(\.dark\)\s*\*[^)]*:host\(\[data-theme=["']?dark["']?\]\)\s*\*[^)]*\)\{background-color:var\(--input\)\}/,
+    );
+
+    expect(shadowCss).toMatch(
+      /\.min-h-11\{min-height:calc\(var\(--spacing\)\s*\*\s*11\)\}/,
+    );
+    expect(shadowCss).toMatch(
+      /\.whitespace-normal\\!\{white-space:normal\s*!important\}/,
+    );
+    expect(shadowCss).toMatch(
+      /\.\[overflow-wrap\\:anywhere\]\{overflow-wrap:anywhere\}/,
+    );
+    expect(shadowCss).toMatch(
+      /\.aria-pressed\\:border-primary\\!\[aria-pressed=["']?true["']?\]\{border-color:var\(--primary\)\s*!important\}/,
+    );
+    expect(shadowCss).toMatch(
+      /\.aria-pressed\\:bg-primary\\!\[aria-pressed=["']?true["']?\]\{background-color:var\(--primary\)\s*!important\}/,
+    );
+    expect(shadowCss).toMatch(
+      /\.aria-pressed\\:text-primary-foreground\\!\[aria-pressed=["']?true["']?\]\{color:var\(--primary-foreground\)\s*!important\}/,
+    );
+    expect(shadowCss).not.toMatch(/data-piece=["']?choice-group["']?/);
+    expect(shadowCss).not.toContain("--cc-choice-");
   });
 });

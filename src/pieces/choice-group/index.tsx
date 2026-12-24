@@ -33,6 +33,16 @@ export function ChoiceGroup({
   buttonClassName,
   id,
 }: ChoiceGroupProps): React.ReactElement {
+  const seenValues = new Set<string>();
+  for (const option of options) {
+    if (seenValues.has(option.value)) {
+      throw new TypeError(
+        `ChoiceGroup "${condition}" has duplicate option value ${JSON.stringify(option.value)}`,
+      );
+    }
+    seenValues.add(option.value);
+  }
+
   const ariaLabelledBy = labelledBy?.trim() || undefined;
   const ariaLabel = ariaLabelledBy ? undefined : label?.trim() || undefined;
 
