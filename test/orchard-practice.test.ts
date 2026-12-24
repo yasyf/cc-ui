@@ -1084,6 +1084,14 @@ describe("orchard practice standalone demo interactions", () => {
               (await readViewportFit(page, '[data-piece="fan-out-grid"] button[data-hide-detail]'))
                 .inView,
             ).toBe(true);
+            expect(
+              (
+                await readViewportFit(
+                  page,
+                  'button[data-demo-drilldown-action="open-crew-s6"]',
+                )
+              ).inView,
+            ).toBe(true);
 
             await reachAndTap('button[data-demo-jump="t15-s5"]');
             await page.waitForFunction(() => {
@@ -1096,6 +1104,14 @@ describe("orchard practice standalone demo interactions", () => {
                 await readViewportFit(
                   page,
                   '[data-piece="agent-branches"] button[data-hide-detail]',
+                )
+              ).inView,
+            ).toBe(true);
+            expect(
+              (
+                await readViewportFit(
+                  page,
+                  'button[data-demo-drilldown-action="open-crew-s5"]',
                 )
               ).inView,
             ).toBe(true);
@@ -1195,9 +1211,15 @@ describe("orchard practice standalone demo interactions", () => {
         focusSel: string,
         resSel: string,
         tileSel: string | null,
+        actionSel: string | null = null,
       ) =>
         page.evaluate(
-          (args: { focusSel: string; resSel: string; tileSel: string | null }) => {
+          (args: {
+            focusSel: string;
+            resSel: string;
+            tileSel: string | null;
+            actionSel: string | null;
+          }) => {
             const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
             const inView = (el: HTMLElement | null) => {
               if (!el) return false;
@@ -1207,6 +1229,9 @@ describe("orchard practice standalone demo interactions", () => {
             const active = shadow.activeElement as HTMLElement | null;
             const res = shadow.querySelector<HTMLElement>(args.resSel);
             const tile = args.tileSel ? shadow.querySelector<HTMLElement>(args.tileSel) : null;
+            const action = args.actionSel
+              ? shadow.querySelector<HTMLElement>(args.actionSel)
+              : null;
             const fits =
               tile !== null &&
               res !== null &&
@@ -1217,10 +1242,11 @@ describe("orchard practice standalone demo interactions", () => {
               focusInView: inView(active),
               resultInView: inView(res),
               tileInView: tile ? inView(tile) : null,
+              actionInView: args.actionSel ? inView(action) : null,
               fits,
             };
           },
-          { focusSel, resSel, tileSel },
+          { focusSel, resSel, tileSel, actionSel },
         );
 
       try {
@@ -1249,12 +1275,14 @@ describe("orchard practice standalone demo interactions", () => {
               '[data-piece="fan-out-grid"] button[data-hide-detail]',
               '[data-slot="fan-out-detail"]',
               '[data-piece="fan-out-grid"] button[data-fan-out-id="S6"]',
+              'button[data-demo-drilldown-action="open-crew-s6"]',
             );
             expect(s6).toEqual({
               focusMatches: true,
               focusInView: true,
               resultInView: true,
               tileInView: true,
+              actionInView: true,
               fits: true,
             });
 
@@ -1264,10 +1292,12 @@ describe("orchard practice standalone demo interactions", () => {
               '[data-piece="agent-branches"] button[data-hide-detail]',
               '[data-slot="branch-detail"]',
               '[data-piece="agent-branches"] button[data-branch-id="S5"]',
+              'button[data-demo-drilldown-action="open-crew-s5"]',
             );
             expect(s5.focusMatches).toBe(true);
             expect(s5.focusInView).toBe(true);
             expect(s5.resultInView).toBe(true);
+            expect(s5.actionInView).toBe(true);
             if (viewport.height >= 800) expect(s5.fits).toBe(true);
             if (s5.fits) expect(s5.tileInView).toBe(true);
 
@@ -1287,6 +1317,7 @@ describe("orchard practice standalone demo interactions", () => {
               focusInView: true,
               resultInView: true,
               tileInView: null,
+              actionInView: null,
               fits: false,
             });
             expect(errors).toEqual([]);
@@ -1307,14 +1338,22 @@ describe("orchard practice standalone demo interactions", () => {
       const server = startDemoServer();
       const origin = `http://127.0.0.1:${server.port}`;
 
-      const focusAndEnter = async (page: Page, selector: string, readySel: string) => {
-        await page.evaluate((sel: string) => {
-          const btn = document
-            .getElementById("orchard-practice-host")!
-            .shadowRoot!.querySelector<HTMLButtonElement>(sel)!;
-          btn.scrollIntoView({ block: "center", inline: "nearest" });
-          btn.focus();
-        }, selector);
+      const focusAndEnter = async (
+        page: Page,
+        selector: string,
+        readySel: string,
+        block: ScrollLogicalPosition = "center",
+      ) => {
+        await page.evaluate(
+          (args: { sel: string; block: ScrollLogicalPosition }) => {
+            const btn = document
+              .getElementById("orchard-practice-host")!
+              .shadowRoot!.querySelector<HTMLButtonElement>(args.sel)!;
+            btn.scrollIntoView({ block: args.block, inline: "nearest" });
+            btn.focus();
+          },
+          { sel: selector, block },
+        );
         await page.keyboard.press("Enter");
         await page.waitForFunction(
           (sel: string) =>
@@ -1350,11 +1389,24 @@ describe("orchard practice standalone demo interactions", () => {
       const readStep2State = (page: Page) =>
         page.evaluate(() => {
           const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const inView = (el: HTMLElement | null) => {
+            if (!el) return false;
+            const r = el.getBoundingClientRect();
+            return r.height > 0 && r.top >= -1 && r.bottom <= window.innerHeight + 1;
+          };
           const active = shadow.activeElement as HTMLElement | null;
-          const activeRect = active?.getBoundingClientRect() ?? null;
           const actionBtn = shadow.querySelector<HTMLButtonElement>(
             '[data-slot="demo-selection-result"] button[data-demo-drilldown-action]',
           );
+          const detail = shadow.querySelector<HTMLElement>(
+            '[data-slot="fan-out-detail"], [data-slot="branch-detail"]',
+          );
+          const detailStatus = shadow.querySelector<HTMLElement>(
+            '[data-slot="fan-out-detail-status"], [data-slot="branch-detail-status"]',
+          );
+          const hideBtn = detail?.querySelector<HTMLButtonElement>(
+            "button[data-hide-detail]",
+          ) ?? null;
           return {
             fanOutDetail: shadow.querySelector('[data-slot="fan-out-detail"]') !== null,
             branchDetail: shadow.querySelector('[data-slot="branch-detail"]') !== null,
@@ -1371,12 +1423,13 @@ describe("orchard practice standalone demo interactions", () => {
               "",
             crewAction: actionBtn?.getAttribute("data-demo-drilldown-action") ?? null,
             crewLabel: actionBtn?.textContent?.trim() ?? null,
+            activeFanOutId: active?.getAttribute("data-fan-out-id") ?? null,
             activeBranchId: active?.getAttribute("data-branch-id") ?? null,
-            activeInView:
-              activeRect !== null &&
-              activeRect.height > 0 &&
-              activeRect.top >= -1 &&
-              activeRect.bottom <= window.innerHeight + 1,
+            activeInView: inView(active),
+            detailInView: inView(detail),
+            detailStatusInView: inView(detailStatus),
+            hideInView: inView(hideBtn),
+            crewActionInView: inView(actionBtn),
           };
         });
 
@@ -1509,6 +1562,11 @@ describe("orchard practice standalone demo interactions", () => {
             expect(afterS6.resultText).toContain("S6 · Bay C export");
             expect(afterS6.crewAction).toBe("open-crew-s6");
             expect(afterS6.crewLabel).toBe("Inspect S6 in crew");
+            expect(afterS6.activeFanOutId).toBe("S6");
+            expect(afterS6.activeInView).toBe(true);
+            expect(afterS6.detailInView).toBe(true);
+            expect(afterS6.hideInView).toBe(true);
+            expect(afterS6.crewActionInView).toBe(true);
 
             await focusAndEnter(page, 'button[data-branch-id="S5"]', '[data-slot="branch-detail"]');
             const afterS5 = await readStep2State(page);
@@ -1522,9 +1580,18 @@ describe("orchard practice standalone demo interactions", () => {
             expect(afterS5.crewLabel).toBe("Inspect S5 in crew");
             expect(afterS5.activeBranchId).toBe("S5");
             expect(afterS5.activeInView).toBe(true);
+            expect(afterS5.detailStatusInView).toBe(true);
+            if (viewport.height >= 800) expect(afterS5.detailInView).toBe(true);
+            expect(afterS5.hideInView).toBe(true);
+            expect(afterS5.crewActionInView).toBe(true);
 
             // Re-picking grid S6 without hiding S5 switches view back cleanly
-            await focusAndEnter(page, 'button[data-fan-out-id="S6"]', '[data-slot="fan-out-detail"]');
+            await focusAndEnter(
+              page,
+              'button[data-fan-out-id="S6"]',
+              '[data-slot="fan-out-detail"]',
+              "end",
+            );
             const afterS6Again = await readStep2State(page);
             expect(afterS6Again.fanOutDetail).toBe(true);
             expect(afterS6Again.branchDetail).toBe(false);
@@ -1532,6 +1599,11 @@ describe("orchard practice standalone demo interactions", () => {
             expect(afterS6Again.s6Selected).toBe("true");
             expect(afterS6Again.crewAction).toBe("open-crew-s6");
             expect(afterS6Again.crewLabel).toBe("Inspect S6 in crew");
+            expect(afterS6Again.activeFanOutId).toBe("S6");
+            expect(afterS6Again.activeInView).toBe(true);
+            expect(afterS6Again.detailInView).toBe(true);
+            expect(afterS6Again.hideInView).toBe(true);
+            expect(afterS6Again.crewActionInView).toBe(true);
 
             expect(errors).toEqual([]);
           } finally {

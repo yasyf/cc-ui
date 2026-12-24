@@ -119,8 +119,8 @@ const useIsomorphicLayoutEffect =
 const REVEAL_PADDING_PX = 12;
 
 type RevealRequest =
-  | { kind: "fan-out-detail"; workerId: string }
-  | { kind: "branch-detail"; workerId: string }
+  | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
+  | { kind: "branch-detail"; workerId: string; focusHide: boolean }
   | { kind: "crew-member"; memberId: string }
   | { kind: "t14-replay" }
   | { kind: "stage-top" };
@@ -130,13 +130,14 @@ type PendingReveal = RevealRequest & { seq: number };
 function revealRangeInView(
   topEl: HTMLElement,
   bottomEl: HTMLElement = topEl,
+  viewportHeight?: number,
 ): void {
   const win = topEl.ownerDocument.defaultView;
   if (!win) return;
   const topRect = topEl.getBoundingClientRect();
   const bottomRect = bottomEl.getBoundingClientRect();
   if (topRect.height <= 0 && bottomRect.height <= 0) return;
-  const vh = win.innerHeight;
+  const vh = viewportHeight ?? win.innerHeight;
   if (topRect.top >= 0 && bottomRect.bottom <= vh) return;
   const span = bottomRect.bottom - topRect.top;
   const pad =
@@ -153,26 +154,68 @@ function revealRangeInView(
 function revealDetailInView(
   detail: HTMLElement,
   tile: HTMLElement | null,
+  actionBar: HTMLElement | null,
+  focusHide: boolean,
 ): void {
   const win = detail.ownerDocument.defaultView;
   if (!win) return;
+  const vh = win.innerHeight;
   const detailRect = detail.getBoundingClientRect();
-  const tileRect = tile?.getBoundingClientRect() ?? null;
-  if (
-    tile &&
-    tileRect &&
-    tileRect.height > 0 &&
-    tileRect.top <= detailRect.top &&
-    detailRect.bottom - tileRect.top <= win.innerHeight - 2
-  ) {
-    revealRangeInView(tile, detail);
-  } else {
-    revealRangeInView(detail);
-  }
+  const rawTileRect = tile?.getBoundingClientRect() ?? null;
+  const validTile =
+    tile && rawTileRect && rawTileRect.height > 0 && rawTileRect.top <= detailRect.top
+      ? { el: tile, rect: rawTileRect }
+      : null;
+  const rawActionRect = actionBar?.getBoundingClientRect() ?? null;
+  const validAction =
+    actionBar && rawActionRect && rawActionRect.height > 0
+      ? { el: actionBar, rect: rawActionRect }
+      : null;
+  const isStickyAction =
+    validAction !== null &&
+    win.getComputedStyle(validAction.el).position === "sticky";
   const hideBtn = detail.querySelector<HTMLButtonElement>(
     "button[data-hide-detail]",
   );
-  (hideBtn ?? tile)?.focus({ preventScroll: true });
+  const detailHeader =
+    (detail.firstElementChild as HTMLElement | null) ?? hideBtn ?? detail;
+
+  if (isStickyAction && validAction) {
+    const usableVh = Math.max(200, vh - Math.ceil(validAction.rect.height) - 16);
+    if (validTile && detailRect.bottom - validTile.rect.top <= usableVh - 2) {
+      revealRangeInView(validTile.el, detail, usableVh);
+    } else if (focusHide) {
+      revealRangeInView(detail, detail, usableVh);
+    } else if (validTile) {
+      revealRangeInView(validTile.el, detailHeader, usableVh);
+    } else {
+      revealRangeInView(detail, detail, usableVh);
+    }
+  } else if (
+    validTile &&
+    validAction &&
+    validAction.rect.bottom - validTile.rect.top <= vh - 2
+  ) {
+    revealRangeInView(validTile.el, validAction.el);
+  } else if (focusHide) {
+    if (validAction && validAction.rect.bottom - detailRect.top <= vh - 2) {
+      revealRangeInView(detail, validAction.el);
+    } else if (validTile && detailRect.bottom - validTile.rect.top <= vh - 2) {
+      revealRangeInView(validTile.el, detail);
+    } else {
+      revealRangeInView(detail);
+    }
+  } else if (validTile && detailRect.bottom - validTile.rect.top <= vh - 2) {
+    revealRangeInView(validTile.el, detail);
+  } else if (validTile) {
+    revealRangeInView(validTile.el, detailHeader);
+  } else {
+    revealRangeInView(detail);
+  }
+
+  if (focusHide) {
+    (hideBtn ?? tile)?.focus({ preventScroll: true });
+  }
 }
 
 function revealReplayInView(container: HTMLElement): void {
@@ -263,7 +306,6 @@ export function OrchardPracticeApp({
   const lanesWrapRef = React.useRef<HTMLDivElement | null>(null);
   const revealSeqRef = React.useRef<number>(0);
   const replayEventSeqRef = React.useRef<number>(0);
-  const branchAnchorRef = React.useRef<{ id: string; top: number } | null>(null);
   const lastExternalResetRef = React.useRef<number>(resetSignal);
   const lastExternalStepSeqRef = React.useRef<number>(externalStep?.seq ?? 0);
 
@@ -274,7 +316,6 @@ export function OrchardPracticeApp({
 
   const resetAll = React.useCallback(
     (message = "Practice reset to the 8 AM overview.") => {
-      branchAnchorRef.current = null;
       setStep(initialStep);
       setTreeExpandedIds([...INITIAL_TREE_EXPANDED]);
       setTreeSelectedId(null);
@@ -363,7 +404,7 @@ export function OrchardPracticeApp({
     setAnnouncement(
       "Opened T-15 parallel grid with S6 selected: Bay C export failed at 3:40 AM.",
     );
-    requestReveal({ kind: "fan-out-detail", workerId: "S6" });
+    requestReveal({ kind: "fan-out-detail", workerId: "S6", focusHide: true });
   }, [requestReveal]);
 
   const jumpToRunningS5 = React.useCallback(() => {
@@ -374,7 +415,7 @@ export function OrchardPracticeApp({
     setAnnouncement(
       "Opened T-15 branches with S5 selected: attempt 2 running run_tests since 6:30 AM; join waits on S5.",
     );
-    requestReveal({ kind: "branch-detail", workerId: "S5" });
+    requestReveal({ kind: "branch-detail", workerId: "S5", focusHide: true });
   }, [requestReveal]);
 
   const jumpToCrewWorker = React.useCallback(
@@ -413,6 +454,9 @@ export function OrchardPracticeApp({
     if (!pendingReveal) return;
     const stage = stageRef.current;
     if (!stage) return;
+    const actionBar = stage.querySelector<HTMLElement>(
+      '[data-slot="demo-selection-result"]',
+    );
     if (pendingReveal.kind === "fan-out-detail") {
       const detail = stage.querySelector<HTMLElement>(
         '[data-piece="fan-out-grid"] [data-slot="fan-out-detail"]',
@@ -425,7 +469,9 @@ export function OrchardPracticeApp({
         ).find(
           (el) => el.getAttribute("data-fan-out-id") === pendingReveal.workerId,
         ) ?? null;
-      if (detail) revealDetailInView(detail, tile);
+      if (detail) {
+        revealDetailInView(detail, tile, actionBar, pendingReveal.focusHide);
+      }
     } else if (pendingReveal.kind === "branch-detail") {
       const detail = stage.querySelector<HTMLElement>(
         '[data-piece="agent-branches"] [data-slot="branch-detail"]',
@@ -438,7 +484,9 @@ export function OrchardPracticeApp({
         ).find(
           (el) => el.getAttribute("data-branch-id") === pendingReveal.workerId,
         ) ?? null;
-      if (detail) revealDetailInView(detail, tile);
+      if (detail) {
+        revealDetailInView(detail, tile, actionBar, pendingReveal.focusHide);
+      }
     } else if (pendingReveal.kind === "crew-member") {
       const member = Array.from(
         stage.querySelectorAll<HTMLElement>(
@@ -471,27 +519,6 @@ export function OrchardPracticeApp({
       }
     }
   }, [pendingReveal]);
-
-  useIsomorphicLayoutEffect(() => {
-    const anchor = branchAnchorRef.current;
-    if (!anchor) return;
-    branchAnchorRef.current = null;
-    const lane = Array.from(
-      stageRef.current?.querySelectorAll<HTMLElement>(
-        '[data-piece="agent-branches"] button[data-branch-id]',
-      ) ?? [],
-    ).find((el) => el.getAttribute("data-branch-id") === anchor.id);
-    const win = lane?.ownerDocument.defaultView;
-    if (!lane || !win) return;
-    const delta = anchor.top - lane.getBoundingClientRect().top;
-    if (Math.abs(delta) > 1) {
-      win.scrollTo({
-        top: Math.max(0, Math.round(win.scrollY - delta)),
-        left: win.scrollX,
-        behavior: "instant",
-      });
-    }
-  }, [branchSelectedId, gridSelectedId]);
 
   useIsomorphicLayoutEffect(() => {
     if (!pendingReplayEvent) return;
@@ -742,6 +769,47 @@ export function OrchardPracticeApp({
   const activeCrewWorker = crewSelectedId
     ? T15_WORKER_ROWS.find((w) => w.key === crewSelectedId) ?? null
     : null;
+
+  const parallelSelectionResult = (
+    <div
+      data-slot="demo-selection-result"
+      data-parallel-action={activeParallelWorker ? "active" : "idle"}
+      className={cn(
+        "flex min-w-0 flex-wrap items-center justify-between rounded-lg border bg-muted/30 text-sm",
+        activeParallelWorker
+          ? "gap-x-3 gap-y-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5"
+          : "gap-3 px-3.5 py-3",
+      )}
+    >
+      {activeParallelWorker ? (
+        <>
+          <div className="min-w-0 space-y-0.5">
+            <p className="m-0 font-semibold text-foreground">
+              {`${activeParallelWorker.id} · ${activeParallelWorker.label}`}
+            </p>
+            <p className="m-0 hidden text-xs text-muted-foreground sm:block">
+              {activeParallelWorker.detail}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-demo-drilldown-action={`open-crew-${activeParallelWorker.key}`}
+            onClick={() => jumpToCrewWorker(activeParallelWorker.id)}
+            className="shrink-0 cursor-pointer"
+          >
+            {`Inspect ${activeParallelWorker.id} in crew`}
+          </Button>
+        </>
+      ) : (
+        <p className="m-0 min-w-0 break-words text-muted-foreground">
+          Select any worker tile or branch lane above to inspect its status, or press{" "}
+          <span className="font-medium text-foreground">Next</span> for the T-15 crew view.
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -1027,98 +1095,68 @@ export function OrchardPracticeApp({
 
         {step === "t15-grid-branches" ? (
           <>
-            <FanOutGrid
-              key={`grid-${resetEpoch}-${gridJumpEpoch}`}
-              title="T-15 Compare chart libraries · fan-out grid"
-              sourceId="T-15"
-              splitAt={T15_SPLIT_AT}
-              items={T15_FAN_OUT_ITEMS}
-              selectedId={gridSelectedId}
-              onSelect={(item) => {
-                setGridSelectedId(item?.id ?? null);
-                if (item) {
-                  setBranchSelectedId(null);
-                  setAnnouncement(
-                    `Opened ${item.id} (${item.label}) in fan-out grid: ${item.status}${item.at ? ` · ${item.at}` : ""}.`,
-                  );
-                } else {
-                  setAnnouncement(
-                    "Closed fan-out grid details; focus returned to worker tile.",
-                  );
-                }
-              }}
-              timeLeftNote={`Six initial attempts at ${T15_SUMMARY.initialAttemptCost} (${T15_SUMMARY.totalCost}); S5 retry cost unknown. Time left is not estimated.`}
-            />
-
-            <AgentBranches
-              key={`branches-${resetEpoch}-${branchJumpEpoch}`}
-              title="T-15 Compare chart libraries · split and join"
-              split={{ sourceId: "T-15", label: "Split", at: T15_SPLIT_AT }}
-              branches={T15_BRANCH_LANES}
-              join={{ label: "Join", waitingOn: ["S5"] }}
-              selectedId={branchSelectedId}
-              onSelect={(branch) => {
-                if (branch && gridSelectedId !== null) {
-                  const lane = Array.from(
-                    stageRef.current?.querySelectorAll<HTMLElement>(
-                      '[data-piece="agent-branches"] button[data-branch-id]',
-                    ) ?? [],
-                  ).find((el) => el.getAttribute("data-branch-id") === branch.id);
-                  if (lane) {
-                    branchAnchorRef.current = {
-                      id: branch.id,
-                      top: lane.getBoundingClientRect().top,
-                    };
+            <div className="flex min-w-0 flex-col gap-3">
+              <FanOutGrid
+                key={`grid-${resetEpoch}-${gridJumpEpoch}`}
+                title="T-15 Compare chart libraries · fan-out grid"
+                sourceId="T-15"
+                splitAt={T15_SPLIT_AT}
+                items={T15_FAN_OUT_ITEMS}
+                selectedId={gridSelectedId}
+                onSelect={(item) => {
+                  setGridSelectedId(item?.id ?? null);
+                  if (item) {
+                    setBranchSelectedId(null);
+                    setAnnouncement(
+                      `Opened ${item.id} (${item.label}) in fan-out grid: ${item.status}${item.at ? ` · ${item.at}` : ""}.`,
+                    );
+                    requestReveal({
+                      kind: "fan-out-detail",
+                      workerId: item.id,
+                      focusHide: false,
+                    });
+                  } else {
+                    setAnnouncement(
+                      "Closed fan-out grid details; focus returned to worker tile.",
+                    );
                   }
-                }
-                setBranchSelectedId(branch?.id ?? null);
-                if (branch) {
-                  setGridSelectedId(null);
-                  setAnnouncement(
-                    branch.id === "S5"
-                      ? "Opened S5 branch details: Running (attempt 2) · join waits for S5 · since 6:30 AM."
-                      : `Opened ${branch.id} branch details: ${branch.status}${branch.at ? ` · ${branch.at}` : ""}.`,
-                  );
-                } else {
-                  setAnnouncement(
-                    "Closed branch details; focus returned to branch lane.",
-                  );
-                }
-              }}
-              timeLeftNote="Join waits on S5 (attempt 2 running run_tests since 6:30 AM). S6 failed at 3:40 AM."
-            />
+                }}
+                timeLeftNote={`Six initial attempts at ${T15_SUMMARY.initialAttemptCost} (${T15_SUMMARY.totalCost}); S5 retry cost unknown. Time left is not estimated.`}
+              />
+              {gridSelectedId !== null ? parallelSelectionResult : null}
+            </div>
 
-            <div
-              data-slot="demo-selection-result"
-              className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3.5 py-3 text-sm"
-            >
-              {activeParallelWorker ? (
-                <>
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="m-0 font-semibold text-foreground">
-                      {`${activeParallelWorker.id} · ${activeParallelWorker.label}`}
-                    </p>
-                    <p className="m-0 text-xs text-muted-foreground">
-                      {activeParallelWorker.detail}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    data-demo-drilldown-action={`open-crew-${activeParallelWorker.key}`}
-                    onClick={() => jumpToCrewWorker(activeParallelWorker.id)}
-                    className="shrink-0 cursor-pointer"
-                  >
-                    {`Inspect ${activeParallelWorker.id} in crew`}
-                  </Button>
-                </>
-              ) : (
-                <p className="m-0 min-w-0 break-words text-muted-foreground">
-                  Select any worker tile or branch lane above to inspect its status, or press{" "}
-                  <span className="font-medium text-foreground">Next</span> for the T-15 crew view.
-                </p>
-              )}
+            <div className="flex min-w-0 flex-col gap-3">
+              <AgentBranches
+                key={`branches-${resetEpoch}-${branchJumpEpoch}`}
+                title="T-15 Compare chart libraries · split and join"
+                split={{ sourceId: "T-15", label: "Split", at: T15_SPLIT_AT }}
+                branches={T15_BRANCH_LANES}
+                join={{ label: "Join", waitingOn: ["S5"] }}
+                selectedId={branchSelectedId}
+                onSelect={(branch) => {
+                  setBranchSelectedId(branch?.id ?? null);
+                  if (branch) {
+                    setGridSelectedId(null);
+                    setAnnouncement(
+                      branch.id === "S5"
+                        ? "Opened S5 branch details: Running (attempt 2) · join waits for S5 · since 6:30 AM."
+                        : `Opened ${branch.id} branch details: ${branch.status}${branch.at ? ` · ${branch.at}` : ""}.`,
+                    );
+                    requestReveal({
+                      kind: "branch-detail",
+                      workerId: branch.id,
+                      focusHide: false,
+                    });
+                  } else {
+                    setAnnouncement(
+                      "Closed branch details; focus returned to branch lane.",
+                    );
+                  }
+                }}
+                timeLeftNote="Join waits on S5 (attempt 2 running run_tests since 6:30 AM). S6 failed at 3:40 AM."
+              />
+              {gridSelectedId === null ? parallelSelectionResult : null}
             </div>
           </>
         ) : null}
