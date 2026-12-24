@@ -29,7 +29,9 @@
     "./compare": {
       "types": "./src/pieces/compare/compare.d.ts",
       "default": "./src/pieces/compare/compare.js"
-    }
+    },
+    "./agent-tree": "./src/pieces/agent-tree/index.tsx",
+    "./agent-crew": "./src/pieces/agent-crew/index.tsx"
   },
   "bin": {
     "cc-ui": "./bin/cc-ui.ts"
