@@ -31,6 +31,7 @@ export interface AgentHandoffProps {
 }
 
 export const UNRECORDED_REASON_TEXT = "No handoff reason recorded.";
+export const NOTHING_DROPPED_TEXT = "Nothing dropped.";
 export const UNRECORDED_DROPPED_TEXT =
   "Dropped content is not recorded for this handoff.";
 
@@ -167,7 +168,12 @@ export function AgentHandoff(props: AgentHandoffProps) {
   const participants = formatParticipants(fromLabel, toLabel);
   const carriedReason = resolveCarriedReason(handoff);
   const droppedItems = resolveDroppedItems(dropped);
+  const hasExplicitEmptyDropped =
+    Array.isArray(dropped) && dropped.length === 0;
+  const normalizedTitle = normalizeOptionalText(title);
   const defaultAriaLabel = `${routeLabel} ${kindLabel.toLowerCase()}`;
+  const cardAriaLabel =
+    normalizeOptionalText(ariaLabel) ?? normalizedTitle ?? defaultAriaLabel;
 
   const handleOpenChange = (nextOpen: boolean) => {
     setIsOpen(nextOpen);
@@ -192,9 +198,9 @@ export function AgentHandoff(props: AgentHandoffProps) {
   return (
     <AgentPieceCard
       piece="agent-handoff"
-      title={title}
+      title={normalizedTitle}
       description={description}
-      ariaLabel={ariaLabel ?? title ?? defaultAriaLabel}
+      ariaLabel={cardAriaLabel}
       className={className}
       contentClassName="px-4 sm:px-6"
     >
@@ -305,7 +311,14 @@ export function AgentHandoff(props: AgentHandoffProps) {
                 </p>
               )}
 
-              {droppedItems.length === 0 ? (
+              {hasExplicitEmptyDropped ? (
+                <p
+                  data-slot="agent-handoff-dropped-none"
+                  className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
+                >
+                  {NOTHING_DROPPED_TEXT}
+                </p>
+              ) : droppedItems.length === 0 ? (
                 <p
                   data-slot="agent-handoff-dropped-missing"
                   className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"

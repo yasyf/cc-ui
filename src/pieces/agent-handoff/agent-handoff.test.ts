@@ -12,6 +12,7 @@ import { activateControl } from "../../../test/applet-browser-helpers.ts";
 import type { ResolvedHandoffLink } from "../handoff-swimlanes/index.tsx";
 import {
   AgentHandoff,
+  NOTHING_DROPPED_TEXT,
   UNRECORDED_DROPPED_TEXT,
   UNRECORDED_REASON_TEXT,
   formatHandoffKindLabel,
@@ -112,6 +113,7 @@ describe("agent-handoff pure helpers", () => {
     expect(openHtml).toContain("Carried:");
     expect(openHtml).toContain("‘label still overlaps at 390 px’");
     expect(openHtml).toContain(UNRECORDED_DROPPED_TEXT);
+    expect(openHtml).not.toContain(NOTHING_DROPPED_TEXT);
 
     const missingReasonHtml = renderToStaticMarkup(
       React.createElement(AgentHandoff, {
@@ -138,6 +140,54 @@ describe("agent-handoff pure helpers", () => {
     expect(withDroppedHtml).toContain("Draft debug log");
     expect(withDroppedHtml).toContain("Earlier layout scratchpad");
     expect(withDroppedHtml).not.toContain(UNRECORDED_DROPPED_TEXT);
+  });
+
+  test("renders Nothing dropped. for explicit empty dropped and preserves card accessible name on blank labels", () => {
+    const noneDroppedHtml = renderToStaticMarkup(
+      React.createElement(AgentHandoff, {
+        ...DEFAULT_FIXTURE,
+        dropped: [],
+        defaultOpen: true,
+      }),
+    );
+    expect(noneDroppedHtml).toContain('data-slot="agent-handoff-dropped-none"');
+    expect(noneDroppedHtml).toContain("Nothing dropped.");
+    expect(noneDroppedHtml).not.toContain(UNRECORDED_DROPPED_TEXT);
+    expect(noneDroppedHtml).not.toContain(
+      'data-slot="agent-handoff-dropped-missing"',
+    );
+
+    const blankAriaWithTitleHtml = renderToStaticMarkup(
+      React.createElement(AgentHandoff, {
+        ...DEFAULT_FIXTURE,
+        ariaLabel: "   ",
+        title: "  Reviewer return  ",
+      }),
+    );
+    expect(blankAriaWithTitleHtml).toContain('role="group"');
+    expect(blankAriaWithTitleHtml).toContain('aria-label="Reviewer return"');
+    expect(blankAriaWithTitleHtml).toContain('data-slot="card-title"');
+
+    const blankBothHtml = renderToStaticMarkup(
+      React.createElement(AgentHandoff, {
+        ...DEFAULT_FIXTURE,
+        ariaLabel: "",
+        title: "   ",
+      }),
+    );
+    expect(blankBothHtml).toContain('role="group"');
+    expect(blankBothHtml).toContain('aria-label="V1 → B2 send-back"');
+    expect(blankBothHtml).not.toContain('data-slot="card-title"');
+
+    const blankTitleOnlyHtml = renderToStaticMarkup(
+      React.createElement(AgentHandoff, {
+        ...DEFAULT_FIXTURE,
+        title: "",
+      }),
+    );
+    expect(blankTitleOnlyHtml).toContain('role="group"');
+    expect(blankTitleOnlyHtml).toContain('aria-label="V1 → B2 send-back"');
+    expect(blankTitleOnlyHtml).not.toContain('data-slot="card-title"');
   });
 });
 
