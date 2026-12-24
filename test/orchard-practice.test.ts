@@ -1791,4 +1791,89 @@ describe("orchard practice standalone demo interactions", () => {
     },
     45_000,
   );
+
+  test(
+    "prefers-reduced-motion disables control transitions while default lane still transitions",
+    async () => {
+      const server = startDemoServer();
+      const origin = `http://127.0.0.1:${server.port}`;
+      const context = await browser.newContext({
+        viewport: { width: 320, height: 568 },
+        hasTouch: false,
+      });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      const readTransition = (selector: string) =>
+        page.evaluate((sel: string) => {
+          const el = document
+            .getElementById("orchard-practice-host")!
+            .shadowRoot!.querySelector<HTMLElement>(sel);
+          if (!el) throw new Error(`Missing control: ${sel}`);
+          const style = getComputedStyle(el);
+          return {
+            property: style.transitionProperty,
+            duration: style.transitionDuration,
+            durationSec: Number.parseFloat(style.transitionDuration),
+          };
+        }, selector);
+
+      try {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+        await page.waitForFunction(
+          () => document.documentElement.dataset.orchardPracticeReady === "yes",
+        );
+
+        const collapsibleTrigger = await readTransition(
+          'button[data-agent-group-trigger][data-slot="collapsible-trigger"]',
+        );
+
+        await page.evaluate(() => {
+          const btn = document
+            .getElementById("orchard-practice-host")!
+            .shadowRoot!.querySelector<HTMLButtonElement>('button[data-demo-jump="t15-s5"]')!;
+          btn.scrollIntoView({ block: "center", inline: "nearest" });
+          btn.focus();
+        });
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => {
+          const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+          return Boolean(shadow?.querySelector('[data-slot="branch-detail"]'));
+        });
+
+        const laneButton = await readTransition(
+          '[data-piece="agent-branches"] button[data-branch-id="S5"]',
+        );
+        const hideButton = await readTransition(
+          '[data-piece="agent-branches"] button[data-hide-detail]',
+        );
+        const fanOutTile = await readTransition(
+          '[data-piece="fan-out-grid"] button[data-fan-out-id="S6"]',
+        );
+
+        for (const control of [collapsibleTrigger, laneButton, hideButton, fanOutTile]) {
+          expect(control.property).toBe("none");
+          expect(control.duration).toBe("0s");
+          expect(control.durationSec).toBe(0);
+        }
+
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        const defaultLane = await readTransition(
+          '[data-piece="agent-branches"] button[data-branch-id="S5"]',
+        );
+        expect(defaultLane.property).not.toBe("none");
+        expect(defaultLane.durationSec).toBeGreaterThan(0);
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
 });

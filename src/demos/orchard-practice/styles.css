@@ -198,3 +198,14 @@
     column-gap: 0.5rem;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-orchard-practice-root],
+  [data-orchard-practice-root] *,
+  [data-orchard-practice-root] *::before,
+  [data-orchard-practice-root] *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
