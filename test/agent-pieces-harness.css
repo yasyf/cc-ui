@@ -6,6 +6,7 @@
 @source "../src/pieces/agent-branches";
 @source "../src/pieces/fan-out-grid";
 @source "../src/pieces/agent-tree";
+@source "../src/pieces/agent-fleet";
 @source "../src/pieces/agent-crew";
 @source "../src/pieces/multi-agent-run";
 @source "../src/pieces/agent-group";

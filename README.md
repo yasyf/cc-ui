@@ -108,7 +108,7 @@ import { mount as mountCompare } from "cc-ui/compare";
 
 ### Worker-view React TSX sources (`src/pieces/`)
 
-Nine composable worker-view React TSX pieces live under `src/pieces/` and build on the vendored `shadcn/ui` primitives in `src/shadcn/ui/` (`Card`, `Button`, `Collapsible`) together with shared status badge and card helpers in `src/pieces/agent-shared/` (`Badge` — a local `shadcn/ui` `Badge` adaptation documented in `src/shadcn/LICENSE.md` — plus `AgentStatusBadge`, `AgentPieceCard`, and `AgentChevron`). They are internal React TSX sources for local bundler consumption rather than unstyled public `package.json` TSX exports or standalone `dist/` bundles:
+Composable worker-view React TSX pieces live under `src/pieces/` and build on the vendored `shadcn/ui` primitives in `src/shadcn/ui/` (`Card`, `Button`, `Collapsible`) together with shared status badge and card helpers in `src/pieces/agent-shared/` (`Badge` — a local `shadcn/ui` `Badge` adaptation documented in `src/shadcn/LICENSE.md` — plus `AgentStatusBadge`, `AgentPieceCard`, and `AgentChevron`). They are internal React TSX sources for local bundler consumption rather than unstyled public `package.json` TSX exports or standalone `dist/` bundles:
 
 | Source | Primary exports |
 | --- | --- |
@@ -118,6 +118,7 @@ Nine composable worker-view React TSX pieces live under `src/pieces/` and build 
 | `src/pieces/agent-branches/index.tsx` | `AgentBranches`, `summarizeBranches`, `formatBranchesSummary`, `getJoinWaiters`, `createJoinWaiterIndex`, `getFailedBranches`, `formatBranchStatusLine`, `validateAgentBranchesProps` |
 | `src/pieces/fan-out-grid/index.tsx` | `FanOutGrid`, `summarizeFanOut`, `formatFanOutSummary`, `formatFanOutStatusLine`, `moveGridIndex`, `validateFanOutGridProps` |
 | `src/pieces/agent-tree/index.tsx` | `AgentTree`, `collectBranchIds`, `flattenVisibleNodes`, `formatNodeMetrics` |
+| `src/pieces/agent-fleet/index.tsx` | `AgentFleet` |
 | `src/pieces/agent-crew/index.tsx` | `AgentCrew`, `formatMemberStatusLine` |
 | `src/pieces/multi-agent-run/index.tsx` | `MultiAgentRun`, `clampVisibleCount`, `formatRunProgress`, `resolveLeadStatus`, `resolveLeadStatuses` |
 | `src/pieces/agent-group/index.tsx` | `AgentGroup`, `formatGroupHeading`, `formatWorkerHeadline`, `summarizeGroupStatuses` |
@@ -134,6 +135,7 @@ Nine composable worker-view React TSX pieces live under `src/pieces/` and build 
 @source "../src/pieces/agent-branches";
 @source "../src/pieces/fan-out-grid";
 @source "../src/pieces/agent-tree";
+@source "../src/pieces/agent-fleet";
 @source "../src/pieces/agent-crew";
 @source "../src/pieces/multi-agent-run";
 @source "../src/pieces/agent-group";

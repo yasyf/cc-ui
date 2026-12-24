@@ -4,146 +4,45 @@ import {
   AgentTree,
   type AgentTreeNode,
   type AgentTreeNodeRenderState,
+  type AgentTreeProps,
   type AgentTreeStatus,
 } from "../agent-tree/index.tsx";
 
 export type { AgentTreeNode, AgentTreeNodeRenderState, AgentTreeStatus };
 
-export interface AgentFleetProps {
+export interface AgentFleetProps
+  extends Omit<AgentTreeProps, "nodes" | "defaultExpandedIds" | "expandedIds"> {
   requests: readonly AgentTreeNode[];
-  title?: string;
-  description?: string;
-  ariaLabel?: string;
   defaultOpenRequestId?: string | null;
-  defaultExpandedIds?: readonly string[];
-  expandedIds?: readonly string[];
-  onExpandedChange?: (
-    expandedIds: string[],
-    changedId: string,
-    expanded: boolean,
-  ) => void;
-  defaultSelectedId?: string | null;
-  selectedId?: string | null;
-  onSelect?: (node: AgentTreeNode) => void;
-  renderNodeMeta?: (
-    node: AgentTreeNode,
-    state: AgentTreeNodeRenderState,
-  ) => React.ReactNode;
-  className?: string;
 }
 
 function hasChildren(node: AgentTreeNode): boolean {
   return Boolean(node.children && node.children.length > 0);
 }
 
-function buildBranchOwnerMap(
-  requests: readonly AgentTreeNode[],
-): Map<string, string> {
-  const owners = new Map<string, string>();
-  const walk = (list: readonly AgentTreeNode[], rootId: string) => {
-    for (const node of list) {
-      if (hasChildren(node)) {
-        owners.set(node.id, rootId);
-        walk(node.children!, rootId);
-      }
-    }
-  };
-  for (const root of requests) {
-    if (hasChildren(root)) {
-      owners.set(root.id, root.id);
-      walk(root.children!, root.id);
-    }
-  }
-  return owners;
-}
-
-export function normalizeFleetExpandedIds(
-  requests: readonly AgentTreeNode[],
-  expandedIds: readonly string[],
-): string[] {
-  const rootIds = new Set(requests.map((root) => root.id));
-  const branchOwners = buildBranchOwnerMap(requests);
-  const result: string[] = [];
-  const seen = new Set<string>();
-  let openRootId: string | null = null;
-
-  for (const id of expandedIds) {
-    if (seen.has(id) || !branchOwners.has(id)) continue;
-    if (rootIds.has(id)) {
-      if (openRootId !== null) continue;
-      openRootId = id;
-    }
-    seen.add(id);
-    result.push(id);
-  }
-  return result;
-}
-
-export function reconcileFleetExpandedIds(
-  requests: readonly AgentTreeNode[],
-  currentExpandedIds: readonly string[],
-  changedId: string,
-  expanded: boolean,
-): string[] {
-  const rootIds = new Set(requests.map((root) => root.id));
-  const branchOwners = buildBranchOwnerMap(requests);
-  const ownerRootId = branchOwners.get(changedId);
-  if (!ownerRootId) {
-    return normalizeFleetExpandedIds(requests, currentExpandedIds);
-  }
-
-  if (!expanded) {
-    return normalizeFleetExpandedIds(
-      requests,
-      currentExpandedIds.filter((id) => id !== changedId),
-    );
-  }
-
-  const next = new Set<string>();
-  for (const id of currentExpandedIds) {
-    if (!branchOwners.has(id)) continue;
-    if (rootIds.has(id) && id !== ownerRootId) continue;
-    next.add(id);
-  }
-  next.add(ownerRootId);
-  next.add(changedId);
-  return Array.from(next);
-}
-
-function resolveInitialExpandedIds(
+function initialExpandedIds(
   requests: readonly AgentTreeNode[],
   defaultOpenRequestId: string | null | undefined,
-  defaultExpandedIds: readonly string[] | undefined,
 ): string[] {
-  if (defaultExpandedIds !== undefined) {
-    return normalizeFleetExpandedIds(requests, defaultExpandedIds);
-  }
-  if (defaultOpenRequestId !== undefined) {
-    return defaultOpenRequestId === null
-      ? []
-      : normalizeFleetExpandedIds(requests, [defaultOpenRequestId]);
-  }
-  const firstExpandable = requests.find(hasChildren);
-  return firstExpandable ? [firstExpandable.id] : [];
+  if (defaultOpenRequestId === null) return [];
+  const openRoot =
+    defaultOpenRequestId !== undefined
+      ? requests.find((root) => root.id === defaultOpenRequestId && hasChildren(root))
+      : requests.find(hasChildren);
+  return openRoot ? [openRoot.id] : [];
 }
 
 export function AgentFleet({
   requests,
-  title,
-  description,
-  ariaLabel,
   defaultOpenRequestId,
-  defaultExpandedIds,
-  expandedIds: controlledExpandedIds,
+  ariaLabel,
   onExpandedChange,
-  defaultSelectedId = null,
-  selectedId,
   onSelect,
-  renderNodeMeta,
   className,
+  ...treeProps
 }: AgentFleetProps) {
-  const [uncontrolledExpanded, setUncontrolledExpanded] = React.useState<string[]>(
-    () => resolveInitialExpandedIds(requests, defaultOpenRequestId, defaultExpandedIds),
+  const [expandedIds, setExpandedIds] = React.useState<string[]>(() =>
+    initialExpandedIds(requests, defaultOpenRequestId),
   );
 
   const rootIds = React.useMemo(
@@ -151,66 +50,40 @@ export function AgentFleet({
     [requests],
   );
 
-  const activeExpandedIds = React.useMemo(
-    () =>
-      normalizeFleetExpandedIds(
-        requests,
-        controlledExpandedIds ?? uncontrolledExpanded,
-      ),
-    [controlledExpandedIds, requests, uncontrolledExpanded],
-  );
-
-  const expandedSet = React.useMemo(
-    () => new Set(activeExpandedIds),
-    [activeExpandedIds],
-  );
-
-  const applyExpandedChange = React.useCallback(
-    (changedId: string, expanded: boolean) => {
-      const next = reconcileFleetExpandedIds(
-        requests,
-        activeExpandedIds,
-        changedId,
-        expanded,
-      );
-      if (controlledExpandedIds === undefined) {
-        setUncontrolledExpanded(next);
-      }
+  const handleExpandedChange = React.useCallback(
+    (treeExpandedIds: string[], changedId: string, expanded: boolean) => {
+      const next =
+        expanded && rootIds.has(changedId)
+          ? treeExpandedIds.filter((id) => id === changedId || !rootIds.has(id))
+          : treeExpandedIds;
+      setExpandedIds(next);
       onExpandedChange?.(next, changedId, expanded);
     },
-    [activeExpandedIds, controlledExpandedIds, onExpandedChange, requests],
-  );
-
-  const handleExpandedChange = React.useCallback(
-    (_treeExpandedIds: string[], changedId: string, expanded: boolean) => {
-      applyExpandedChange(changedId, expanded);
-    },
-    [applyExpandedChange],
+    [onExpandedChange, rootIds],
   );
 
   const handleSelect = React.useCallback(
     (node: AgentTreeNode) => {
-      if (rootIds.has(node.id) && hasChildren(node) && !expandedSet.has(node.id)) {
-        applyExpandedChange(node.id, true);
+      if (rootIds.has(node.id) && hasChildren(node) && !expandedIds.includes(node.id)) {
+        handleExpandedChange([...expandedIds, node.id], node.id, true);
       }
       onSelect?.(node);
     },
-    [applyExpandedChange, expandedSet, onSelect, rootIds],
+    [expandedIds, handleExpandedChange, onSelect, rootIds],
   );
 
   return (
     <AgentTree
+      {...treeProps}
       nodes={requests}
-      title={title}
-      description={description}
-      ariaLabel={ariaLabel ?? title ?? "Agent fleet"}
-      expandedIds={activeExpandedIds}
+      ariaLabel={ariaLabel ?? treeProps.title ?? "Agent fleet"}
+      expandedIds={expandedIds}
       onExpandedChange={handleExpandedChange}
-      defaultSelectedId={defaultSelectedId}
-      selectedId={selectedId}
       onSelect={handleSelect}
-      renderNodeMeta={renderNodeMeta}
-      className={cn("[&_button]:min-h-11 [&_button]:min-w-11", className)}
+      className={cn(
+        "[&_button]:min-h-11 [&_button]:min-w-11 [&_[data-slot=agent-tree-row]>span[aria-hidden=true]]:size-11",
+        className,
+      )}
     />
   );
 }
