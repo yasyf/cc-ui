@@ -294,6 +294,7 @@ export async function gradePickUndoChoices(
   useTouch: boolean,
   reasons: string[],
   afterUndoCleared?: (label: string) => Promise<boolean>,
+  confirmationStatus: Locator = page.getByRole("status"),
 ): Promise<ChoiceStepGradeResult[]> {
   const orderedLabels = optionLabels.length > 1 ? [...optionLabels.slice(1), optionLabels[0]!] : optionLabels;
   const choiceSteps: ChoiceStepGradeResult[] = [];
@@ -319,7 +320,7 @@ export async function gradePickUndoChoices(
     const selectRecordedNothing =
       selectedAttr === "true" &&
       afterSelect.picks.length === beforeSelect.picks.length &&
-      (await page.getByRole("status").count()) === 0;
+      (await confirmationStatus.count()) === 0;
     if (!selectRecordedNothing) reasons.push(`recorded-on-select:${label}`);
 
     const pickBtn = page.getByRole("button", { name: `Pick "${label}"`, exact: true });
@@ -342,17 +343,16 @@ export async function gradePickUndoChoices(
     if (newPicks.length !== 1) reasons.push(`pick-event-count:${label}:${newPicks.length}`);
     else if (!step.eventMatched) reasons.push(`pick-event-mismatch:${label}`);
 
-    const statusEl = page.getByRole("status");
     step.confirmationMatched = Boolean(
-      (await statusEl.count()) === 1 &&
-        (await statusEl.isVisible()) &&
-        (await statusEl.getByText(`Recorded: "${label}"`, { exact: true }).count()) === 1 &&
-        (await statusEl.getByText(`Recorded: "${label}"`, { exact: true }).isVisible()),
+      (await confirmationStatus.count()) === 1 &&
+        (await confirmationStatus.isVisible()) &&
+        (await confirmationStatus.getByText(`Recorded: "${label}"`, { exact: true }).count()) === 1 &&
+        (await confirmationStatus.getByText(`Recorded: "${label}"`, { exact: true }).isVisible()),
     );
     if (!step.confirmationMatched) reasons.push(`confirmation-mismatch:${label}`);
 
-    if ((await statusEl.count()) === 1 && (await statusEl.isVisible())) {
-      const undoBtn = statusEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
+    if ((await confirmationStatus.count()) === 1 && (await confirmationStatus.isVisible())) {
+      const undoBtn = confirmationStatus.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
       if ((await undoBtn.count()) === 1 && (await undoBtn.isVisible())) {
         await activateControl(undoBtn.first(), useTouch);
         const afterUndo = await readEventLog(page);
@@ -377,7 +377,7 @@ export async function gradePickUndoChoices(
         if (undoEventCount !== 1) reasons.push(`undo-event-count:${label}:${undoEventCount}`);
         else if (!undoIdentityOk) reasons.push(`undo-event-mismatch:${label}`);
 
-        const undoCleared = (await page.getByRole("status").count()) === 0;
+        const undoCleared = (await confirmationStatus.count()) === 0;
         if (!undoCleared) reasons.push(`undo-did-not-clear:${label}`);
         const afterUndoOk = undoCleared && afterUndoCleared ? await afterUndoCleared(label) : true;
         step.undoOk = undoEventCount === 1 && undoIdentityOk && undoCleared && afterUndoOk;
