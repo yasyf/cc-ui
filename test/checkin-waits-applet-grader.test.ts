@@ -556,6 +556,40 @@ function formatVariantSummary(name: string, report: CheckinGradeReport): string 
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,upd=${report.pictures.updatedAcrossSettingsOk}) | states=${report.states.passed}(desk50=${report.states.deskWinsAt50Ok},kiosk90=${report.states.kioskWinsAt90Ok},phone95=${report.states.phoneWinsAt95Ok},ret=${report.states.returnToDefaultOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
+}
+
 const STATE_KEYS: readonly CheckinStateKey[] = ["P-90", "P-50", "P-95", "return-P-90"];
 const PERCENTILE_OF: Record<CheckinStateKey, Percentile> = { "P-90": 90, "P-50": 50, "P-95": 95, "return-P-90": 90 };
 
@@ -624,6 +658,9 @@ describe("invented-checkin-waits whole-applet browser grader calibration", () =>
       const authorDecision = loadDecisionInput("invented-checkin-waits").decision as unknown as CheckinAuthorDecision;
       const grading = buildCheckinGradingSpec(loadDecisionGrading("invented-checkin-waits"));
       const adapter = createReferenceCheckinAdapter();
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels =
+        authoredLabels.length > 1 ? [...authoredLabels.slice(1), authoredLabels[0]!] : authoredLabels;
 
       const cases: readonly AppletVariant[] = [
         "working",
@@ -671,12 +708,15 @@ describe("invented-checkin-waits whole-applet browser grader calibration", () =>
           concurrencyPerViewport: 3,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeCheckinWaitsApplet(page, grading, adapter);
+          grade: async (page, variant) => {
+            const { report, pickedLabels } =
+              variant === "working"
+                ? await recordPickedLabels(page, () => gradeCheckinWaitsApplet(page, grading, adapter))
+                : { report: await gradeCheckinWaitsApplet(page, grading, adapter), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
           },
         });
 
@@ -725,8 +765,12 @@ describe("invented-checkin-waits whole-applet browser grader calibration", () =>
           expect(stepByKey.get("P-95")?.waitMinutes).toEqual(perPlan([30, 25, 15]));
           expect(stepByKey.get("P-95")?.markedPositions).toEqual(perPlan([19, 19, 19]));
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           for (const variant of cases) {
             if (variant === "working") continue;

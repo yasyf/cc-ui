@@ -477,6 +477,40 @@ function formatVariantSummary(name: string, report: ReadingGradeReport): string 
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,upd=${report.pictures.updatedAcrossWeeksOk}) | states=${report.states.passed}(ret=${report.states.returnToDefaultOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
+}
+
 const perPilot = <T>([story, buddies, summer]: readonly [T, T, T]): Record<ReadingPilotLabel, T> => ({
   [READING_OPT_STORY]: story,
   [READING_OPT_BUDDIES]: buddies,
@@ -540,6 +574,9 @@ describe("invented-reading-reports whole-applet browser grader calibration", () 
       const authorDecision = loadDecisionInput(CASE_ID).decision as unknown as ReadingAuthorDecision;
       const grading = buildReadingReportsGradingSpec(loadDecisionGrading(CASE_ID));
       const adapter = createReferenceReadingAdapter();
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels =
+        authoredLabels.length > 1 ? [...authoredLabels.slice(1), authoredLabels[0]!] : authoredLabels;
 
       const cases: readonly AppletVariant[] = [
         "working",
@@ -583,12 +620,15 @@ describe("invented-reading-reports whole-applet browser grader calibration", () 
           concurrencyPerViewport: 3,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeReadingReportsApplet(page, grading, adapter);
+          grade: async (page, variant) => {
+            const { report, pickedLabels } =
+              variant === "working"
+                ? await recordPickedLabels(page, () => gradeReadingReportsApplet(page, grading, adapter))
+                : { report: await gradeReadingReportsApplet(page, grading, adapter), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
           },
         });
 
@@ -643,6 +683,11 @@ describe("invented-reading-reports whole-applet browser grader calibration", () 
             upper: perPilot([31, 28, 26]),
           });
           expect(working.digits.passed).toBe(true);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
+          expect(working.choices.statePreservedOk).toBe(true);
           expect(working.choices.passed).toBe(true);
 
           for (const variant of cases) {

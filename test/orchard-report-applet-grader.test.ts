@@ -655,6 +655,40 @@ function formatVariantSummary(name: string, report: OrchardGradeReport): string 
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,upd=${report.pictures.updatedAcrossPricesOk}) | states=${report.states.passed}(lab10=${report.states.labWinsAt10Ok},field20=${report.states.fieldWinsAt20Ok},none30=${report.states.noReportWinsAt30Ok},ret=${report.states.returnToDefaultOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
+}
+
 const DEFAULT_KEYS = ["P-20", "return-P-20"] as const;
 
 const totalsOf = ([none, field, lab]: readonly [number, number, number]) => ({
@@ -675,6 +709,9 @@ describe("invented-orchard-report whole-applet browser grader calibration", () =
       const authorDecision = loadDecisionInput(CASE_ID).decision as unknown as OrchardAuthorDecision;
       const grading = buildOrchardGradingSpec(loadDecisionGrading(CASE_ID));
       const adapter = createReferenceOrchardAdapter();
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels =
+        authoredLabels.length > 1 ? [...authoredLabels.slice(1), authoredLabels[0]!] : authoredLabels;
 
       const cases: readonly AppletVariant[] = [
         "working",
@@ -743,12 +780,15 @@ describe("invented-orchard-report whole-applet browser grader calibration", () =
           concurrencyPerViewport: 3,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeOrchardReportApplet(page, grading, adapter);
+          grade: async (page, variant) => {
+            const { report, pickedLabels } =
+              variant === "working"
+                ? await recordPickedLabels(page, () => gradeOrchardReportApplet(page, grading, adapter))
+                : { report: await gradeOrchardReportApplet(page, grading, adapter), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
           },
         });
 
@@ -794,8 +834,12 @@ describe("invented-orchard-report whole-applet browser grader calibration", () =
           expect(stepByKey.get("P-30")?.activeGapUsd).toBe(4);
           expect(stepByKey.get("P-30")?.totalUsd).toEqual(totalsOf([200, 204, 259]));
           expect(working.digits.passed).toBe(true);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
+          expect(working.choices.statePreservedOk).toBe(true);
           expect(working.choices.passed).toBe(true);
-          expect(working.choices.step.ok).toBe(true);
 
           for (const variant of cases) {
             if (variant === "working") continue;
