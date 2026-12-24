@@ -263,11 +263,11 @@ export function FanOutGrid({
   return (
     <Card
       data-piece="fan-out-grid"
-      className={cn("min-w-0 gap-0! overflow-hidden py-4!", className)}
+      className={cn("min-w-0 gap-0! py-4!", className)}
     >
-      <CardHeader className="gap-x-3 gap-y-1.5 px-4! sm:px-6!">
+      <CardHeader className="min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 px-4! sm:px-6!">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <CardTitle className="min-w-0 break-words text-base leading-snug">
+          <CardTitle className="min-w-0 [overflow-wrap:anywhere] text-base leading-snug">
             {title}
           </CardTitle>
           <Badge variant="secondary" data-slot="fan-out-summary">
@@ -275,18 +275,18 @@ export function FanOutGrid({
           </Badge>
         </div>
         {subtitle ? (
-          <CardDescription className="min-w-0 break-words">
+          <CardDescription className="min-w-0 [overflow-wrap:anywhere]">
             {subtitle}
           </CardDescription>
         ) : null}
       </CardHeader>
 
-      <CardContent className="mt-3 space-y-3 px-4! sm:px-6!">
+      <CardContent className="mt-3 min-w-0 space-y-3 px-4! sm:px-6!">
         <div
           role="group"
           aria-label="Parallel fan-out grid"
           data-slot="fan-out-cells"
-          className="grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+          className="grid min-w-0 grid-cols-2 gap-2.5 sm:grid-cols-3"
         >
           {items.map((item, index) => {
             const isSelected = selectedItem?.id === item.id;
@@ -312,13 +312,13 @@ export function FanOutGrid({
                   commitSelection(item);
                 }}
                 className={cn(
-                  "h-auto! min-h-[5.5rem] w-full min-w-0 cursor-pointer flex-col items-start! justify-between! gap-2 px-3! py-3! text-left whitespace-normal!",
+                  "h-auto! min-h-[5.5rem] w-full min-w-0 max-w-full shrink cursor-pointer flex-col items-start! justify-between! gap-2 px-3! py-3! text-left whitespace-normal! [overflow-wrap:anywhere]",
                   TILE_ACCENT_CLASS[item.status],
                   isSelected && "bg-accent/60!",
                 )}
               >
-                <span className="flex w-full min-w-0 items-center justify-between gap-1.5">
-                  <span className="shrink-0 font-mono text-xs font-semibold text-foreground">
+                <span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5">
+                  <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground">
                     {item.id}
                   </span>
                   <AgentStatusBadge
@@ -328,7 +328,7 @@ export function FanOutGrid({
                   />
                 </span>
 
-                <span className="w-full min-w-0 break-words text-sm font-medium leading-snug text-foreground">
+                <span className="w-full min-w-0 [overflow-wrap:anywhere] text-sm font-medium leading-snug text-foreground">
                   {item.label}
                 </span>
 
@@ -343,11 +343,16 @@ export function FanOutGrid({
                     </Badge>
                   ) : null}
                   {item.at ? (
-                    <span data-slot="fan-out-at" className="tabular-nums">
+                    <span
+                      data-slot="fan-out-at"
+                      className="min-w-0 max-w-full [overflow-wrap:anywhere] tabular-nums"
+                    >
                       {item.at}
                     </span>
                   ) : item.summary ? (
-                    <span className="min-w-0 break-words">{item.summary}</span>
+                    <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+                      {item.summary}
+                    </span>
                   ) : null}
                 </span>
               </Button>
@@ -371,21 +376,21 @@ export function FanOutGrid({
                     commitSelection(null, true);
                   }
                 }}
-                className="rounded-lg border bg-muted/40 p-3 sm:p-4"
+                className="min-w-0 rounded-lg border bg-muted/40 p-3 sm:p-4"
               >
-                <div className="flex min-w-0 items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
+                <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 max-w-full space-y-1">
                     <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-                      <span className="font-mono text-xs font-semibold text-foreground">
+                      <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground">
                         {selectedItem.id}
                       </span>
-                      <span className="min-w-0 break-words text-sm font-semibold text-foreground">
+                      <span className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-semibold text-foreground">
                         {selectedItem.label}
                       </span>
                     </div>
                     <p
                       data-slot="fan-out-detail-status"
-                      className="min-w-0 break-words text-sm font-medium text-foreground"
+                      className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground"
                     >
                       {formatFanOutStatusLine(selectedItem)}
                     </p>
@@ -397,7 +402,7 @@ export function FanOutGrid({
                       size="xs"
                       data-hide-detail=""
                       aria-label={`Hide ${selectedItem.id} details`}
-                      className="shrink-0 cursor-pointer"
+                      className="h-auto min-h-6 min-w-0 max-w-full shrink cursor-pointer whitespace-normal py-0.5 [overflow-wrap:anywhere]"
                     >
                       {hideDetailLabel}
                     </Button>
@@ -407,7 +412,7 @@ export function FanOutGrid({
                 {selectedItem.detail ? (
                   <p
                     data-slot="fan-out-detail-body"
-                    className="mt-2 min-w-0 break-words text-sm text-muted-foreground"
+                    className="mt-2 min-w-0 [overflow-wrap:anywhere] text-sm text-muted-foreground"
                   >
                     {selectedItem.detail}
                   </p>
@@ -416,14 +421,14 @@ export function FanOutGrid({
                 {selectedItem.details && selectedItem.details.length > 0 ? (
                   <dl
                     data-slot="fan-out-detail-rows"
-                    className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1.5 border-t pt-2.5 sm:grid-cols-[minmax(7rem,auto)_1fr]"
+                    className="mt-3 grid min-w-0 grid-cols-1 gap-x-4 gap-y-1.5 border-t pt-2.5 sm:grid-cols-[minmax(7rem,auto)_1fr]"
                   >
                     {selectedItem.details.map((row, idx) => (
                       <React.Fragment key={`${row.label}-${idx}`}>
-                        <dt className="text-xs font-medium text-muted-foreground">
+                        <dt className="min-w-0 [overflow-wrap:anywhere] text-xs font-medium text-muted-foreground">
                           {row.label}
                         </dt>
-                        <dd className="min-w-0 break-words text-sm text-foreground">
+                        <dd className="min-w-0 [overflow-wrap:anywhere] text-sm text-foreground">
                           {row.value}
                         </dd>
                       </React.Fragment>
@@ -437,10 +442,10 @@ export function FanOutGrid({
       </CardContent>
 
       {timeLeftNote ? (
-        <CardFooter className="mt-3 border-t px-4! pt-3 sm:px-6!">
+        <CardFooter className="mt-3 min-w-0 border-t px-4! pt-3 sm:px-6!">
           <p
             data-slot="time-left-note"
-            className="min-w-0 break-words text-xs text-muted-foreground"
+            className="min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
           >
             {timeLeftNote}
           </p>

@@ -73,14 +73,14 @@ export function AgentLanes({
     <Card
       data-piece="agent-lanes"
       data-replay-as-of={replayAsOf ?? undefined}
-      className="min-w-0 overflow-hidden"
+      className="min-w-0"
     >
-      <CardHeader>
-        <CardTitle className="min-w-0 break-words text-base leading-snug">
+      <CardHeader className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-4 sm:px-6">
+        <CardTitle className="min-w-0 [overflow-wrap:anywhere] text-base leading-snug">
           {title}
         </CardTitle>
         {replayBadge ? (
-          <CardAction>
+          <CardAction className="min-w-0 max-w-full">
             <Badge
               variant="secondary"
               data-slot="agent-lanes-replay-badge"
@@ -92,7 +92,7 @@ export function AgentLanes({
         ) : null}
       </CardHeader>
 
-      <CardContent className="grid min-w-0 gap-4">
+      <CardContent className="grid min-w-0 grid-cols-1 gap-4 px-4 sm:px-6">
         <ul
           role="list"
           data-slot="agent-lanes-list"
@@ -133,38 +133,39 @@ export function AgentLanes({
                     isSelected && "border-primary bg-accent/40 ring-1 ring-primary/25",
                   )}
                 >
-                  <div className="grid min-w-0 gap-2">
+                  <div className="grid min-w-0 grid-cols-1 gap-2">
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                       <span
                         data-slot="agent-lane-role"
-                        className="min-w-0 break-words text-sm font-semibold text-foreground"
+                        className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-semibold text-foreground"
                       >
                         {lane.role}
                       </span>
-                      {lane.runId && !isIdle ? (
-                        <Badge
-                          variant="secondary"
-                          data-slot="agent-lane-run"
-                          className="font-mono"
-                        >
-                          {lane.runId}
-                        </Badge>
-                      ) : (
+                      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
                         <AgentStatusBadge
                           status={lane.status}
                           slot="agent-lane-status"
                           size="default"
                         />
-                      )}
+                        {lane.runId && !isIdle ? (
+                          <Badge
+                            variant="secondary"
+                            data-slot="agent-lane-run"
+                            className="font-mono"
+                          >
+                            {lane.runId}
+                          </Badge>
+                        ) : null}
+                      </span>
                     </div>
 
                     {taskId || lane.taskTitle ? (
                       <div
                         data-slot="agent-lane-task"
-                        className="min-w-0 break-words text-sm text-foreground"
+                        className="min-w-0 [overflow-wrap:anywhere] text-sm text-foreground"
                       >
                         {taskId ? (
-                          <span className="font-mono text-xs font-medium text-muted-foreground">
+                          <span className="font-mono text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
                             {taskId}
                           </span>
                         ) : null}
@@ -178,7 +179,7 @@ export function AgentLanes({
                     {lane.detail ? (
                       <p
                         data-slot="agent-lane-detail"
-                        className="min-w-0 break-words text-xs text-muted-foreground"
+                        className="min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
                       >
                         {lane.detail}
                       </p>
@@ -202,7 +203,7 @@ export function AgentLanes({
                       data-lane-trigger={lane.id}
                       aria-pressed={isSelected}
                       aria-label={laneTriggerAriaLabel(lane, taskId, isSelected)}
-                      className="w-full cursor-pointer"
+                      className="h-auto min-h-8 w-full min-w-0 max-w-full shrink cursor-pointer whitespace-normal py-1.5 text-center [overflow-wrap:anywhere]"
                       onClick={(event) => {
                         event.stopPropagation();
                         onSelectTask(taskId, lane);
@@ -226,7 +227,7 @@ export function AgentLanes({
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Queued
             </div>
-            <ul role="list" className="grid min-w-0 gap-2">
+            <ul role="list" className="grid min-w-0 grid-cols-1 gap-2">
               {queued.map((item) => (
                 <li
                   key={item.id}
@@ -234,7 +235,7 @@ export function AgentLanes({
                   data-task-id={item.id}
                   className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm"
                 >
-                  <span className="font-mono text-xs font-semibold text-foreground">
+                  <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground">
                     {item.id}
                     {item.title ? (
                       <span className="font-sans font-normal text-muted-foreground">
@@ -244,7 +245,7 @@ export function AgentLanes({
                   </span>
                   <span
                     data-slot="agent-queued-wait"
-                    className="min-w-0 break-words text-sm text-muted-foreground"
+                    className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm text-muted-foreground"
                   >
                     {item.waitReason}
                   </span>

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { cn } from "cn";
 import { Button } from "../../shadcn/ui/button.tsx";
 import {
   Collapsible,
@@ -124,17 +125,17 @@ export function AgentCrew({
           data-lead-id={lead.id}
           className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/50 px-3 py-2.5"
         >
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <span
               data-slot="agent-crew-lead-label"
-              className="min-w-0 break-words text-sm font-semibold text-foreground"
+              className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-semibold text-foreground"
             >
               {lead.label}
             </span>
             {lead.role ? (
               <span
                 data-slot="agent-crew-lead-role"
-                className="text-xs font-medium text-muted-foreground"
+                className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-medium text-muted-foreground"
               >
                 {lead.role}
               </span>
@@ -148,7 +149,7 @@ export function AgentCrew({
           {leadMetrics ? (
             <span
               data-slot="agent-crew-lead-metrics"
-              className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground"
+              className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-medium tabular-nums text-muted-foreground"
             >
               {leadMetrics}
             </span>
@@ -156,7 +157,7 @@ export function AgentCrew({
           {lead.summary ? (
             <p
               data-slot="agent-crew-lead-summary"
-              className="m-0 w-full min-w-0 break-words text-xs text-muted-foreground"
+              className="m-0 w-full min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
             >
               {lead.summary}
             </p>
@@ -193,32 +194,35 @@ export function AgentCrew({
               className="min-w-0"
             >
               <Collapsible open={isOpen} onOpenChange={(next) => setSelectedMember(member, next)}>
-                <div className="min-w-0 overflow-hidden rounded-lg border bg-card">
+                <div className="min-w-0 rounded-lg border bg-card">
                   <CollapsibleTrigger asChild>
                     <Button
                       type="button"
                       variant={isOpen ? "secondary" : "ghost"}
                       size="sm"
                       data-agent-crew-member={member.id}
-                      className="h-auto! min-h-10 w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-none px-3 py-2 text-left whitespace-normal! cursor-pointer"
+                      className={cn(
+                        "h-auto! min-h-10 w-full min-w-0 max-w-full shrink flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-left whitespace-normal! [overflow-wrap:anywhere] cursor-pointer",
+                        isOpen ? "rounded-t-lg rounded-b-none" : "rounded-lg",
+                      )}
                     >
-                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
                         <span
                           data-slot="agent-crew-member-label"
-                          className="min-w-0 break-words text-sm font-medium text-foreground"
+                          className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-medium text-foreground"
                         >
                           {member.label}
                         </span>
                         {member.role ? (
                           <span
                             data-slot="agent-crew-member-role"
-                            className="min-w-0 break-words text-xs font-normal text-muted-foreground"
+                            className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-muted-foreground"
                           >
                             {member.role}
                           </span>
                         ) : null}
                       </span>
-                      <span className="flex shrink-0 items-center gap-2">
+                      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                         <AgentStatusBadge
                           status={member.status}
                           label={member.statusLabel}
@@ -237,14 +241,14 @@ export function AgentCrew({
                     >
                       <p
                         data-slot="agent-crew-status-line"
-                        className="m-0 min-w-0 break-words font-medium text-foreground"
+                        className="m-0 min-w-0 [overflow-wrap:anywhere] font-medium text-foreground"
                       >
                         {statusLine}
                       </p>
                       {member.summary ? (
                         <p
                           data-slot="agent-crew-summary"
-                          className="m-0 min-w-0 break-words text-xs text-muted-foreground"
+                          className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
                         >
                           {member.summary}
                         </p>
@@ -252,14 +256,14 @@ export function AgentCrew({
                       {hasOutput ? (
                         <pre
                           data-slot="agent-crew-output"
-                          className="m-0 min-w-0 overflow-x-auto rounded-md border bg-muted/50 px-2.5 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground"
+                          className="m-0 min-w-0 max-w-full rounded-md border bg-muted/50 px-2.5 py-2 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground"
                         >
                           {member.output}
                         </pre>
                       ) : hasOutputNote ? (
                         <p
                           data-slot="agent-crew-output"
-                          className="m-0 min-w-0 break-words text-xs text-muted-foreground"
+                          className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
                         >
                           {member.outputNote}
                         </p>
@@ -267,14 +271,14 @@ export function AgentCrew({
                       {extraRows.length > 0 ? (
                         <dl
                           data-slot="agent-crew-details"
-                          className="m-0 grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-[minmax(6rem,auto)_1fr]"
+                          className="m-0 grid min-w-0 grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-[minmax(6rem,auto)_1fr]"
                         >
                           {extraRows.map((row, idx) => (
                             <React.Fragment key={`${row.label}-${idx}`}>
-                              <dt className="text-xs font-medium text-muted-foreground">
+                              <dt className="min-w-0 [overflow-wrap:anywhere] text-xs font-medium text-muted-foreground">
                                 {row.label}
                               </dt>
-                              <dd className="m-0 min-w-0 break-words text-xs tabular-nums text-foreground">
+                              <dd className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs tabular-nums text-foreground">
                                 {row.value}
                               </dd>
                             </React.Fragment>

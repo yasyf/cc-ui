@@ -296,19 +296,19 @@ export function AgentTree({
         onFocus={() => setFocusedId(node.id)}
         onClick={() => selectNode(node)}
         onKeyDown={(event) => handleNodeKeyDown(event, node, parentId)}
-        className="h-auto! min-h-9 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1.5 text-left whitespace-normal! cursor-pointer"
+        className="h-auto! min-h-9 min-w-0 max-w-full flex-1 shrink flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1.5 text-left whitespace-normal! [overflow-wrap:anywhere] cursor-pointer"
       >
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
           <span
             data-slot="agent-tree-label"
-            className="min-w-0 break-words text-sm font-medium text-foreground"
+            className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-medium text-foreground"
           >
             {node.label}
           </span>
           {node.role && node.role !== node.label ? (
             <span
               data-slot="agent-tree-role"
-              className="text-xs font-normal text-muted-foreground"
+              className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-muted-foreground"
             >
               {node.role}
             </span>
@@ -322,7 +322,7 @@ export function AgentTree({
         {metrics ? (
           <span
             data-slot="agent-tree-metrics"
-            className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground"
+            className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-medium tabular-nums text-muted-foreground"
           >
             {metrics}
           </span>
@@ -330,7 +330,7 @@ export function AgentTree({
         {node.summary ? (
           <span
             data-slot="agent-tree-summary"
-            className="w-full min-w-0 break-words text-xs font-normal text-muted-foreground"
+            className="w-full min-w-0 [overflow-wrap:anywhere] text-xs font-normal text-muted-foreground"
           >
             {node.summary}
           </span>

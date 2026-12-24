@@ -135,28 +135,33 @@ export function AgentPieceCard({
   contentClassName,
   children,
 }: AgentPieceCardProps) {
+  const normalizedAriaLabel = ariaLabel?.trim() || undefined;
+
   return (
     <Card
+      role={normalizedAriaLabel ? "group" : undefined}
       data-piece={piece}
       data-group-id={groupId}
-      aria-label={ariaLabel}
-      className={cn("min-w-0 gap-0 overflow-hidden py-4", className)}
+      aria-label={normalizedAriaLabel}
+      className={cn("min-w-0 gap-0 py-4", className)}
     >
       {title || description ? (
-        <CardHeader className="gap-1 px-4 pb-3 sm:px-6">
+        <CardHeader className="min-w-0 grid-cols-1 gap-1 px-4 pb-3 sm:px-6">
           {title ? (
-            <CardTitle className="min-w-0 break-words text-base leading-snug">
+            <CardTitle className="min-w-0 [overflow-wrap:anywhere] text-base leading-snug">
               {title}
             </CardTitle>
           ) : null}
           {description ? (
-            <CardDescription className="min-w-0 break-words">
+            <CardDescription className="min-w-0 [overflow-wrap:anywhere]">
               {description}
             </CardDescription>
           ) : null}
         </CardHeader>
       ) : null}
-      <CardContent className={contentClassName}>{children}</CardContent>
+      <CardContent className={cn("min-w-0", contentClassName)}>
+        {children}
+      </CardContent>
     </Card>
   );
 }

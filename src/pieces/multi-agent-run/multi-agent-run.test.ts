@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   buildPieceFixture,
   PIECE_VIEWPORTS,
@@ -8,9 +10,11 @@ import {
 } from "../../../test/agent-piece-fixture.ts";
 import { activateControl } from "../../../test/applet-browser-helpers.ts";
 import {
+  MultiAgentRun,
   clampVisibleCount,
   formatRunProgress,
   resolveLeadStatus,
+  resolveLeadStatuses,
   type MultiAgentRunEvent,
   type MultiAgentRunLead,
 } from "./index.tsx";
@@ -100,6 +104,114 @@ describe("multi-agent-run pure helpers", () => {
     expect(formatRunProgress(1, 1)).toBe("1 of 1 event");
     expect(resolveLeadStatus(GREENHOUSE_LEADS[0]!, GREENHOUSE_EVENTS.slice(0, 5))).toBe("running");
     expect(resolveLeadStatus(GREENHOUSE_LEADS[0]!, GREENHOUSE_EVENTS)).toBe("done");
+  });
+
+  test("derives latest per-lead status in a single pass through displayed events", () => {
+    const partial = resolveLeadStatuses(
+      GREENHOUSE_LEADS,
+      GREENHOUSE_EVENTS.slice(0, 5),
+    );
+    expect(partial.get("t-14")).toBe("running");
+    expect(partial.get("t-15")).toBe("running");
+
+    const full = resolveLeadStatuses(GREENHOUSE_LEADS, GREENHOUSE_EVENTS);
+    expect(full.get("t-14")).toBe("done");
+    expect(full.get("t-15")).toBe("running");
+    expect(resolveLeadStatuses([], GREENHOUSE_EVENTS).size).toBe(0);
+    expect(resolveLeadStatuses(undefined, GREENHOUSE_EVENTS).size).toBe(0);
+
+    const measureSinglePass = (leadCount: number, eventCount: number) => {
+      const leads: MultiAgentRunLead[] = Array.from(
+        { length: leadCount },
+        (_, i) => ({
+          id: `lead-${i}`,
+          label: `Lead ${i}`,
+          status: "queued",
+        }),
+      );
+      let eventArrayReads = 0;
+      let leadIdReads = 0;
+      let leadStatusReads = 0;
+
+      const rawEvents: MultiAgentRunEvent[] = Array.from(
+        { length: eventCount },
+        (_, i) => {
+          const targetLeadId = `lead-${i % leadCount}`;
+          const targetLeadStatus: MultiAgentRunEvent["leadStatus"] =
+            i >= eventCount - leadCount ? "done" : "running";
+          return {
+            id: `ev-${i}`,
+            title: `Step ${i}`,
+            status: "done",
+            get leadId() {
+              leadIdReads += 1;
+              return targetLeadId;
+            },
+            get leadStatus() {
+              leadStatusReads += 1;
+              return targetLeadStatus;
+            },
+          };
+        },
+      );
+
+      const proxiedEvents = new Proxy(rawEvents, {
+        get(target, prop, receiver) {
+          if (typeof prop === "string" && /^\d+$/.test(prop)) {
+            eventArrayReads += 1;
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+
+      const resolved = resolveLeadStatuses(leads, proxiedEvents);
+      const helperArrayReads = eventArrayReads;
+      const helperLeadIdReads = leadIdReads;
+      const helperLeadStatusReads = leadStatusReads;
+
+      leadIdReads = 0;
+      leadStatusReads = 0;
+      const html = renderToStaticMarkup(
+        React.createElement(MultiAgentRun, {
+          title: `Run ${leadCount}x${eventCount}`,
+          leads,
+          events: rawEvents,
+        }),
+      );
+
+      return {
+        resolved,
+        html,
+        helperArrayReads,
+        helperLeadIdReads,
+        helperLeadStatusReads,
+        renderLeadIdReads: leadIdReads,
+        renderLeadStatusReads: leadStatusReads,
+      };
+    };
+
+    const eventCount = 200;
+    const oneLead = measureSinglePass(1, eventCount);
+    const manyLeads = measureSinglePass(100, eventCount);
+
+    expect(oneLead.resolved.get("lead-0")).toBe("done");
+    expect(manyLeads.resolved.get("lead-0")).toBe("done");
+    expect(manyLeads.resolved.get("lead-99")).toBe("done");
+    expect(manyLeads.html).toContain('data-lead-id="lead-99" data-status="done"');
+
+    // One pass over displayed events regardless of lead count (O(L + E), not O(L * E))
+    expect(oneLead.helperArrayReads).toBe(eventCount);
+    expect(manyLeads.helperArrayReads).toBe(eventCount);
+    expect(oneLead.helperLeadIdReads).toBe(eventCount);
+    expect(manyLeads.helperLeadIdReads).toBe(eventCount);
+    expect(oneLead.helperLeadStatusReads).toBe(eventCount);
+    expect(manyLeads.helperLeadStatusReads).toBe(eventCount);
+
+    // Component render reads event.leadStatus once per event and event.leadId twice (status map + li attribute)
+    expect(oneLead.renderLeadStatusReads).toBe(eventCount);
+    expect(manyLeads.renderLeadStatusReads).toBe(eventCount);
+    expect(oneLead.renderLeadIdReads).toBe(eventCount * 2);
+    expect(manyLeads.renderLeadIdReads).toBe(eventCount * 2);
   });
 });
 

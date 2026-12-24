@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { Browser } from "playwright-core";
 import { getBrowser } from "../../../test/browser.ts";
 import {
@@ -9,12 +11,15 @@ import {
   type CompiledPieceStyles,
 } from "../../../test/parallel-piece-fixture.ts";
 import {
+  AgentBranches,
+  createJoinWaiterIndex,
   formatBranchStatusLine,
   formatBranchesSummary,
   getFailedBranches,
   getJoinWaiters,
   summarizeBranches,
   validateAgentBranchesProps,
+  type AgentBranchLane,
   type AgentBranchesProps,
 } from "./index.tsx";
 
@@ -74,6 +79,219 @@ describe("agent-branches pure helpers", () => {
     );
     expect(formatBranchStatusLine(s6, waiters)).toBe("Failed · 3:40 AM");
     expect(() => validateAgentBranchesProps(INVENTED_SPEC)).not.toThrow();
+  });
+
+  test("includes blocked branches in pending join defaults while respecting explicit overrides and failure semantics", () => {
+    const blockedAlone: AgentBranchLane[] = [
+      { id: "B1", label: "Approval gate", status: "blocked" },
+    ];
+    expect(getJoinWaiters(blockedAlone)).toEqual(["B1"]);
+    const blockedAloneHtml = renderToStaticMarkup(
+      React.createElement(AgentBranches, {
+        title: "Blocked alone",
+        split: { sourceId: "T-20" },
+        branches: blockedAlone,
+        defaultSelectedId: "B1",
+      }),
+    );
+    expect(blockedAloneHtml).toContain("join waits for B1");
+    expect(blockedAloneHtml).not.toContain("All branches joined");
+    expect(blockedAloneHtml).toContain('data-slot="branch-holds-join"');
+    expect(blockedAloneHtml).toContain("Blocked · join waits for B1");
+
+    const blockedWithDone: AgentBranchLane[] = [
+      { id: "D1", label: "Schema check", status: "done", at: "3:11 AM" },
+      { id: "B2", label: "License gate", status: "blocked" },
+    ];
+    expect(getJoinWaiters(blockedWithDone)).toEqual(["B2"]);
+    const blockedWithDoneHtml = renderToStaticMarkup(
+      React.createElement(AgentBranches, {
+        title: "Blocked alongside done",
+        split: { sourceId: "T-21" },
+        branches: blockedWithDone,
+        defaultSelectedId: "B2",
+      }),
+    );
+    expect(blockedWithDoneHtml).toContain("join waits for B2");
+    expect(blockedWithDoneHtml).not.toContain("All branches joined");
+    expect(blockedWithDoneHtml).toContain("Blocked · join waits for B2");
+
+    // Explicit join.waitingOn overrides default blocked waiter (including empty list)
+    expect(getJoinWaiters(blockedWithDone, { waitingOn: [] })).toEqual([]);
+    const emptyOverrideHtml = renderToStaticMarkup(
+      React.createElement(AgentBranches, {
+        title: "Explicit empty wait list",
+        split: { sourceId: "T-22" },
+        branches: blockedWithDone,
+        join: { waitingOn: [] },
+      }),
+    );
+    expect(emptyOverrideHtml).toContain("All branches joined");
+
+    expect(getJoinWaiters(blockedWithDone, { waitingOn: ["D1"] })).toEqual([
+      "D1",
+    ]);
+
+    // Explicit blocksJoin overrides default pending statuses
+    const explicitBlocksJoin: AgentBranchLane[] = [
+      { id: "D1", label: "Manual hold", status: "done", blocksJoin: true },
+      { id: "B2", label: "Upstream gate", status: "blocked" },
+    ];
+    expect(getJoinWaiters(explicitBlocksJoin)).toEqual(["D1"]);
+
+    // Existing failure semantics stay intact both with and without blocked branches
+    const failedOnly: AgentBranchLane[] = [
+      { id: "D1", label: "Lint", status: "done" },
+      { id: "F1", label: "Contrast", status: "failed", at: "3:40 AM" },
+    ];
+    expect(getJoinWaiters(failedOnly)).toEqual([]);
+    const failedOnlyHtml = renderToStaticMarkup(
+      React.createElement(AgentBranches, {
+        title: "Failed only",
+        split: { sourceId: "T-23" },
+        branches: failedOnly,
+      }),
+    );
+    expect(failedOnlyHtml).toContain("No active waiters");
+    expect(failedOnlyHtml).toContain("Failed: F1");
+
+    const blockedAndFailed: AgentBranchLane[] = [
+      { id: "B1", label: "Gate", status: "blocked" },
+      { id: "F1", label: "Contrast", status: "failed", at: "3:40 AM" },
+    ];
+    expect(getJoinWaiters(blockedAndFailed)).toEqual(["B1"]);
+    const blockedAndFailedHtml = renderToStaticMarkup(
+      React.createElement(AgentBranches, {
+        title: "Blocked and failed",
+        split: { sourceId: "T-24" },
+        branches: blockedAndFailed,
+      }),
+    );
+    expect(blockedAndFailedHtml).toContain("join waits for B1");
+    expect(blockedAndFailedHtml).toContain("Failed: F1");
+  });
+
+  test("uses a single waiter membership index for linear work at N=1 and large N with deterministic operation counts", () => {
+    const sampleIndex = createJoinWaiterIndex([
+      { id: "S1", label: "One", status: "running" },
+      { id: "S2", label: "Two", status: "blocked" },
+    ]);
+    expect(sampleIndex.orderedIds).toEqual(["S1", "S2"]);
+    expect(sampleIndex.membership.has("S1")).toBe(true);
+    expect(sampleIndex.membership.has("S2")).toBe(true);
+    expect(
+      formatBranchStatusLine(
+        { id: "S2", label: "Two", status: "blocked" },
+        sampleIndex.membership,
+      ),
+    ).toBe("Blocked · join waits for S2");
+
+    const measureRender = (count: number) => {
+      const statuses: readonly AgentBranchLane["status"][] = [
+        "running",
+        "queued",
+        "blocked",
+      ];
+      const branches: AgentBranchLane[] = Array.from(
+        { length: count },
+        (_, i) => ({
+          id: `branch-${i}`,
+          label: `Worker ${i}`,
+          status: statuses[i % statuses.length]!,
+        }),
+      );
+      const lastId = `branch-${count - 1}`;
+      let branchReads = 0;
+      let setHasLookups = 0;
+      let arrayIncludesCalls = 0;
+      let arrayIncludesComparisons = 0;
+
+      const proxiedBranches = new Proxy(branches, {
+        get(target, prop, receiver) {
+          if (typeof prop === "string" && /^\d+$/.test(prop)) {
+            branchReads += 1;
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+
+      const origSetHas = Set.prototype.has;
+      const origArrayIncludes = Array.prototype.includes;
+      Set.prototype.has = function (
+        this: Set<unknown>,
+        value: unknown,
+      ): boolean {
+        if (typeof value === "string" && value.startsWith("branch-")) {
+          setHasLookups += 1;
+        }
+        return origSetHas.call(this, value);
+      };
+      Array.prototype.includes = function (
+        this: unknown[],
+        searchElement: unknown,
+        fromIndex?: number,
+      ): boolean {
+        if (
+          typeof searchElement === "string" &&
+          searchElement.startsWith("branch-")
+        ) {
+          arrayIncludesCalls += 1;
+          const start = fromIndex ? Math.max(0, fromIndex) : 0;
+          let steps = 0;
+          for (let i = start; i < this.length; i += 1) {
+            steps += 1;
+            if (this[i] === searchElement) break;
+          }
+          arrayIncludesComparisons += steps;
+        }
+        return origArrayIncludes.call(this, searchElement, fromIndex);
+      };
+
+      let html = "";
+      try {
+        html = renderToStaticMarkup(
+          React.createElement(AgentBranches, {
+            title: `Scale ${count}`,
+            split: { sourceId: "T-scale" },
+            branches: proxiedBranches,
+            defaultSelectedId: lastId,
+          }),
+        );
+      } finally {
+        Set.prototype.has = origSetHas;
+        Array.prototype.includes = origArrayIncludes;
+      }
+
+      return {
+        html,
+        lastId,
+        branchReads,
+        setHasLookups,
+        arrayIncludesCalls,
+        arrayIncludesComparisons,
+      };
+    };
+
+    const small = measureRender(1);
+    const largeN = 500;
+    const large = measureRender(largeN);
+
+    expect(small.html).toContain('data-slot="branch-holds-join"');
+    expect(small.html).toContain(`join waits for ${small.lastId}`);
+    expect(large.html).toContain(`join waits for ${large.lastId}`);
+
+    expect(small.arrayIncludesCalls).toBe(0);
+    expect(small.arrayIncludesComparisons).toBe(0);
+    expect(large.arrayIncludesCalls).toBe(0);
+    expect(large.arrayIncludesComparisons).toBe(0);
+
+    // N row lookups + 1 detail lookup = N + 1 constant-time Set.has calls
+    expect(small.setHasLookups).toBe(2);
+    expect(large.setHasLookups).toBe(largeN + 1);
+
+    // Array element reads scale strictly linearly with N
+    expect(small.branchReads).toBeGreaterThan(0);
+    expect(large.branchReads).toBe(small.branchReads * largeN);
   });
 });
 

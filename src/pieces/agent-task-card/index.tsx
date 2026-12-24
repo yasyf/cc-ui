@@ -120,9 +120,9 @@ export function AgentTaskCard({
         data-piece="agent-task-card"
         data-task-id={task.id}
         data-history-as-of={task.historyAsOf}
-        className="min-w-0 overflow-hidden"
+        className="min-w-0"
       >
-        <CardHeader>
+        <CardHeader className="min-w-0 grid-cols-1 px-4 sm:px-6">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Badge
               variant="secondary"
@@ -131,7 +131,7 @@ export function AgentTaskCard({
             >
               {task.id}
             </Badge>
-            <CardTitle className="min-w-0 break-words text-base leading-snug">
+            <CardTitle className="min-w-0 [overflow-wrap:anywhere] text-base leading-snug">
               {task.title}
             </CardTitle>
             {hasRework ? (
@@ -146,20 +146,30 @@ export function AgentTaskCard({
             ) : null}
           </div>
 
-          <CardDescription className="grid min-w-0 gap-1.5">
+          <CardDescription className="grid min-w-0 grid-cols-1 gap-1.5">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span
                 data-slot="task-card-totals"
-                className="font-medium text-foreground"
+                className="min-w-0 max-w-full [overflow-wrap:anywhere] font-medium text-foreground"
               >
                 {totals}
               </span>
               <span aria-hidden="true">·</span>
-              <span data-slot="task-card-run-count">{runCountLabel}</span>
+              <span
+                data-slot="task-card-run-count"
+                className="min-w-0 max-w-full [overflow-wrap:anywhere]"
+              >
+                {runCountLabel}
+              </span>
               {task.status ? (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span data-slot="task-card-status">{task.status}</span>
+                  <span
+                    data-slot="task-card-status"
+                    className="min-w-0 max-w-full [overflow-wrap:anywhere]"
+                  >
+                    {task.status}
+                  </span>
                 </>
               ) : null}
             </div>
@@ -167,14 +177,14 @@ export function AgentTaskCard({
               <Badge
                 variant="muted"
                 data-slot="task-card-history-scope"
-                className="whitespace-normal text-foreground"
+                className="text-foreground"
               >
                 {historyLabel}
               </Badge>
               {showReplayDistinction ? (
                 <span
                   data-slot="task-card-timeframe-note"
-                  className="min-w-0 break-words text-xs text-muted-foreground"
+                  className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs text-muted-foreground"
                 >
                   {`Distinct from ${replayAsOf} replay`}
                 </span>
@@ -183,7 +193,7 @@ export function AgentTaskCard({
           </CardDescription>
         </CardHeader>
 
-        <CardContent className="grid min-w-0 gap-4">
+        <CardContent className="grid min-w-0 grid-cols-1 gap-4 px-4 sm:px-6">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <CollapsibleTrigger asChild>
               <Button
@@ -191,9 +201,11 @@ export function AgentTaskCard({
                 variant="outline"
                 size="sm"
                 data-task-history-trigger={task.id}
-                className="w-full cursor-pointer sm:w-auto"
+                className="h-auto min-h-8 w-full min-w-0 max-w-full shrink cursor-pointer whitespace-normal py-1.5 text-left [overflow-wrap:anywhere] sm:w-auto"
               >
-                <span>{isOpen ? "Hide history" : expandLabel}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {isOpen ? "Hide history" : expandLabel}
+                </span>
                 <AgentChevron open={isOpen} />
               </Button>
             </CollapsibleTrigger>
@@ -202,21 +214,26 @@ export function AgentTaskCard({
           <CollapsibleContent>
             <div
               data-slot="task-card-history"
-              className="grid min-w-0 gap-3 border-t pt-4"
+              className="grid min-w-0 grid-cols-1 gap-3 border-t pt-4"
             >
               <div
                 data-slot="task-card-history-header"
                 className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
               >
-                <span className="font-semibold text-foreground">
+                <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-semibold text-foreground">
                   {historyLabel}
                 </span>
-                <span data-slot="task-card-history-totals">{totals}</span>
+                <span
+                  data-slot="task-card-history-totals"
+                  className="min-w-0 max-w-full [overflow-wrap:anywhere]"
+                >
+                  {totals}
+                </span>
               </div>
 
               <ol
                 data-slot="task-card-runs"
-                className="grid min-w-0 gap-2.5"
+                className="grid min-w-0 grid-cols-1 gap-2.5"
               >
                 {task.runs.map((run) => {
                   const isDestructive =
@@ -231,7 +248,7 @@ export function AgentTaskCard({
                       data-run-id={run.id}
                       data-run-outcome={run.outcome ?? "completed"}
                       className={cn(
-                        "grid min-w-0 gap-1.5 rounded-lg border p-3 text-sm",
+                        "grid min-w-0 grid-cols-1 gap-1.5 rounded-lg border p-3 text-sm",
                         isDestructive
                           ? "border-destructive/40 bg-destructive/5"
                           : isPassed
@@ -240,16 +257,16 @@ export function AgentTaskCard({
                       )}
                     >
                       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                           <span
                             data-slot="task-run-id"
-                            className="font-mono text-xs font-semibold text-foreground"
+                            className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground"
                           >
                             {run.id}
                           </span>
                           <span
                             data-slot="task-run-kind"
-                            className="text-sm font-medium text-foreground"
+                            className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-medium text-foreground"
                           >
                             {run.kind}
                           </span>
@@ -263,12 +280,17 @@ export function AgentTaskCard({
                           ) : null}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2 font-mono text-xs text-muted-foreground">
-                          <span data-slot="task-run-window">{run.window}</span>
+                        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground">
+                          <span
+                            data-slot="task-run-window"
+                            className="min-w-0 max-w-full [overflow-wrap:anywhere]"
+                          >
+                            {run.window}
+                          </span>
                           <span aria-hidden="true">·</span>
                           <span
                             data-slot="task-run-cost"
-                            className="font-medium text-foreground"
+                            className="min-w-0 max-w-full [overflow-wrap:anywhere] font-medium text-foreground"
                           >
                             {run.cost}
                           </span>
@@ -278,7 +300,7 @@ export function AgentTaskCard({
                       {run.note ? (
                         <p
                           data-slot="task-run-note"
-                          className="min-w-0 break-words text-xs text-muted-foreground"
+                          className="min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
                         >
                           {run.note}
                         </p>

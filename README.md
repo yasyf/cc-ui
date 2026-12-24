@@ -23,13 +23,21 @@ Run `bun run build` to produce the seven artifacts in `dist/`:
 
 | Artifact | Purpose | Size |
 | --- | --- | --- |
-| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `334,259` bytes (`103,405` gzipped) |
+| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `334,259` bytes (`103,394` gzipped) |
 | `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `73,288` bytes |
-| `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `187,345` bytes (`64,822` gzipped) |
-| `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `173,322` bytes (`59,423` gzipped) |
+| `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `187,345` bytes (`64,810` gzipped) |
+| `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `173,322` bytes (`59,409` gzipped) |
 | `dist/arch-map.schema.json` | Draft 2020-12 schema for `arch/v1` architecture documents | `13,473` bytes |
 | `dist/disclosure-card.js` | Standalone ECMAScript module bundle for the `shadcn/ui` disclosure card with shadow-local compiled Tailwind CSS and zero runtime imports | `289,118` bytes (`92,768` gzipped) |
 | `dist/disclosure-card.THIRD-PARTY-NOTICES.txt` | Third-party copyright and license notices for software bundled or compiled into `dist/disclosure-card.js` | `24,761` bytes |
+
+Gzipped sizes above are measured with GNU `gzip` at level 6 with filename and mtime headers omitted (`-n`):
+
+```sh
+for f in dist/cc-page.js dist/arch-map.js dist/system-map.js dist/disclosure-card.js; do
+  printf '%s: %s bytes (%s gzipped)\n' "$f" "$(wc -c < "$f" | tr -d ' ')" "$(gzip -6 -n -c "$f" | wc -c | tr -d ' ')"
+done
+```
 
 Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dist/` files from that release's assets into their repository. When copying `dist/disclosure-card.js`, copy `dist/disclosure-card.THIRD-PARTY-NOTICES.txt` alongside it.
 
@@ -100,18 +108,18 @@ import { mount as mountCompare } from "cc-ui/compare";
 
 ### Worker-view React TSX sources (`src/pieces/`)
 
-Eight composable worker-view React TSX pieces live under `src/pieces/` and build on the vendored `shadcn/ui` primitives in `src/shadcn/ui/` (`Card`, `Button`, `Collapsible`) together with shared status badge and card helpers in `src/pieces/agent-shared/` (`Badge`, `AgentStatusBadge`, `AgentPieceCard`, `AgentChevron`). They are internal React TSX sources for local bundler consumption rather than unstyled public `package.json` TSX exports or standalone `dist/` bundles:
+Eight composable worker-view React TSX pieces live under `src/pieces/` and build on the vendored `shadcn/ui` primitives in `src/shadcn/ui/` (`Card`, `Button`, `Collapsible`) together with shared status badge and card helpers in `src/pieces/agent-shared/` (`Badge` — a local `shadcn/ui` `Badge` adaptation documented in `src/shadcn/LICENSE.md` — plus `AgentStatusBadge`, `AgentPieceCard`, and `AgentChevron`). They are internal React TSX sources for local bundler consumption rather than unstyled public `package.json` TSX exports or standalone `dist/` bundles:
 
 | Source | Primary exports |
 | --- | --- |
 | `src/pieces/agent-shared/index.tsx` | `Badge`, `badgeVariants`, `AgentStatusBadge`, `AgentPieceCard`, `AgentChevron`, `AGENT_STATUS`, `getAgentStatusLabel`, `formatRunMetrics` |
 | `src/pieces/agent-lanes/index.tsx` | `AgentLanes`, `formatReworkCount` |
 | `src/pieces/agent-task-card/index.tsx` | `AgentTaskCard`, `formatTaskTotals` |
-| `src/pieces/agent-branches/index.tsx` | `AgentBranches`, `summarizeBranches`, `formatBranchesSummary`, `getJoinWaiters`, `getFailedBranches`, `formatBranchStatusLine`, `validateAgentBranchesProps` |
+| `src/pieces/agent-branches/index.tsx` | `AgentBranches`, `summarizeBranches`, `formatBranchesSummary`, `getJoinWaiters`, `createJoinWaiterIndex`, `getFailedBranches`, `formatBranchStatusLine`, `validateAgentBranchesProps` |
 | `src/pieces/fan-out-grid/index.tsx` | `FanOutGrid`, `summarizeFanOut`, `formatFanOutSummary`, `formatFanOutStatusLine`, `moveGridIndex`, `validateFanOutGridProps` |
 | `src/pieces/agent-tree/index.tsx` | `AgentTree`, `collectBranchIds`, `flattenVisibleNodes`, `formatNodeMetrics` |
 | `src/pieces/agent-crew/index.tsx` | `AgentCrew`, `formatMemberStatusLine` |
-| `src/pieces/multi-agent-run/index.tsx` | `MultiAgentRun`, `clampVisibleCount`, `formatRunProgress`, `resolveLeadStatus` |
+| `src/pieces/multi-agent-run/index.tsx` | `MultiAgentRun`, `clampVisibleCount`, `formatRunProgress`, `resolveLeadStatus`, `resolveLeadStatuses` |
 | `src/pieces/agent-group/index.tsx` | `AgentGroup`, `formatGroupHeading`, `formatWorkerHeadline`, `summarizeGroupStatuses` |
 
 - **Tailwind CSS v4 style compilation paths:** Compile TSX with React (`react`, `react-dom`, `radix-ui`, `class-variance-authority`, `cn`) and compile Tailwind CSS v4 from a stylesheet that imports `src/shadcn/styles.css` and registers `@source` paths for `src/shadcn`, `src/pieces/agent-shared`, and every worker-view directory you render (as in `test/agent-pieces-harness.css`; adjust relative paths to your checkout):

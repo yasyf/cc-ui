@@ -173,6 +173,9 @@ describe("agent-lanes standalone and composed browser interactions", () => {
               builderRole: builder
                 .querySelector('[data-slot="agent-lane-role"]')
                 ?.textContent?.trim(),
+              builderStatus: builder
+                .querySelector('[data-slot="agent-lane-status"]')
+                ?.textContent?.trim(),
               builderRun: builder
                 .querySelector('[data-slot="agent-lane-run"]')
                 ?.textContent?.trim(),
@@ -181,6 +184,9 @@ describe("agent-lanes standalone and composed browser interactions", () => {
                 ?.textContent?.trim(),
               researcherRole: researcher
                 .querySelector('[data-slot="agent-lane-role"]')
+                ?.textContent?.trim(),
+              researcherStatus: researcher
+                .querySelector('[data-slot="agent-lane-status"]')
                 ?.textContent?.trim(),
               researcherRun: researcher
                 .querySelector('[data-slot="agent-lane-run"]')
@@ -207,9 +213,11 @@ describe("agent-lanes standalone and composed browser interactions", () => {
 
           expect(initial.replayBadge).toBe("Replay · 6:45 AM");
           expect(initial.builderRole).toBe("Builder");
+          expect(initial.builderStatus).toBe("Working");
           expect(initial.builderRun).toBe("B2");
           expect(initial.builderRework).toBe("1 rework");
           expect(initial.researcherRole).toBe("Researcher");
+          expect(initial.researcherStatus).toBe("Working");
           expect(initial.researcherRun).toBe("S5");
           expect(initial.reviewerRole).toBe("Reviewer");
           expect(initial.reviewerStatus).toBe("Idle");

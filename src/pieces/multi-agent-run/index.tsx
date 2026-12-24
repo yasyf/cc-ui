@@ -67,6 +67,24 @@ export function resolveLeadStatus(
   return status;
 }
 
+export function resolveLeadStatuses(
+  leads: readonly MultiAgentRunLead[] | undefined,
+  visibleEvents: readonly MultiAgentRunEvent[],
+): Map<string, MultiAgentRunStatus | undefined> {
+  const resolved = new Map<string, MultiAgentRunStatus | undefined>();
+  if (!leads || leads.length === 0) return resolved;
+  for (const lead of leads) {
+    resolved.set(lead.id, lead.status);
+  }
+  for (const event of visibleEvents) {
+    const { leadId, leadStatus } = event;
+    if (leadId && leadStatus && resolved.has(leadId)) {
+      resolved.set(leadId, leadStatus);
+    }
+  }
+  return resolved;
+}
+
 export function MultiAgentRun({
   leads,
   events,
@@ -87,6 +105,10 @@ export function MultiAgentRun({
   const visibleEvents = React.useMemo(
     () => events.slice(0, activeCount),
     [events, activeCount],
+  );
+  const leadStatuses = React.useMemo(
+    () => resolveLeadStatuses(leads, visibleEvents),
+    [leads, visibleEvents],
   );
 
   const hasNext = activeCount < events.length;
@@ -130,7 +152,7 @@ export function MultiAgentRun({
           className="m-0 grid min-w-0 list-none grid-cols-1 gap-2 p-0 sm:grid-cols-2"
         >
           {leads.map((lead) => {
-            const resolvedStatus = resolveLeadStatus(lead, visibleEvents);
+            const resolvedStatus = leadStatuses.get(lead.id);
             return (
               <li
                 key={lead.id}
@@ -139,17 +161,17 @@ export function MultiAgentRun({
                 data-status={resolvedStatus}
                 className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2"
               >
-                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span
                     data-slot="multi-agent-run-lead-label"
-                    className="shrink-0 text-sm font-semibold text-foreground"
+                    className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-semibold text-foreground"
                   >
                     {lead.label}
                   </span>
                   {lead.summary ? (
                     <span
                       data-slot="multi-agent-run-lead-summary"
-                      className="min-w-0 break-words text-xs text-muted-foreground"
+                      className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs text-muted-foreground"
                     >
                       {lead.summary}
                     </span>
@@ -202,7 +224,7 @@ export function MultiAgentRun({
         <span
           data-slot="multi-agent-run-progress"
           aria-live="polite"
-          className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-muted-foreground"
+          className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-medium tabular-nums text-muted-foreground"
         >
           {progressText}
         </span>
@@ -240,18 +262,18 @@ export function MultiAgentRun({
                   className="flex min-w-0 flex-col gap-1 px-3 py-2.5"
                 >
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
                       {showLeadTag ? (
                         <span
                           data-slot="multi-agent-run-event-lead"
-                          className="shrink-0 font-mono text-xs font-semibold text-muted-foreground"
+                          className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-muted-foreground"
                         >
                           {event.leadLabel}
                         </span>
                       ) : null}
                       <span
                         data-slot="multi-agent-run-event-title"
-                        className="min-w-0 break-words text-sm font-medium text-foreground"
+                        className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-medium text-foreground"
                       >
                         {event.title}
                       </span>
@@ -263,7 +285,7 @@ export function MultiAgentRun({
                     {event.timestamp ? (
                       <span
                         data-slot="multi-agent-run-event-time"
-                        className="shrink-0 text-xs tabular-nums text-muted-foreground"
+                        className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs tabular-nums text-muted-foreground"
                       >
                         {event.timestamp}
                       </span>
@@ -272,7 +294,7 @@ export function MultiAgentRun({
                   {event.summary ? (
                     <p
                       data-slot="multi-agent-run-event-summary"
-                      className="m-0 min-w-0 break-words text-xs text-muted-foreground"
+                      className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
                     >
                       {event.summary}
                     </p>

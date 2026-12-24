@@ -1,4 +1,5 @@
 import * as React from "react";
+import { cn } from "cn";
 import { Button } from "../../shadcn/ui/button.tsx";
 import {
   Collapsible,
@@ -114,36 +115,39 @@ export function AgentGroup({
       contentClassName="px-4 sm:px-6"
     >
       <Collapsible open={isOpen} onOpenChange={handleOpenChange}>
-        <div className="min-w-0 overflow-hidden rounded-lg border bg-card">
+        <div className="min-w-0 rounded-lg border bg-card">
           <CollapsibleTrigger asChild>
             <Button
               type="button"
               variant={isOpen ? "secondary" : "ghost"}
               size="sm"
               data-agent-group-trigger=""
-              className="h-auto! min-h-10 w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-none px-3 py-2.5 text-left whitespace-normal! cursor-pointer"
+              className={cn(
+                "h-auto! min-h-10 w-full min-w-0 max-w-full shrink flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 text-left whitespace-normal! [overflow-wrap:anywhere] cursor-pointer",
+                isOpen ? "rounded-t-lg rounded-b-none" : "rounded-lg",
+              )}
             >
-              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span
                   data-slot="agent-group-heading"
-                  className="min-w-0 break-words text-sm font-semibold text-foreground"
+                  className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-semibold text-foreground"
                 >
                   {heading}
                 </span>
                 {summary ? (
                   <span
                     data-slot="agent-group-summary"
-                    className="min-w-0 break-words text-xs font-normal text-muted-foreground"
+                    className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-muted-foreground"
                   >
                     {summary}
                   </span>
                 ) : null}
               </span>
-              <span className="flex shrink-0 items-center gap-2">
+              <span className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 {rollup ? (
                   <span
                     data-slot="agent-group-rollup"
-                    className="text-xs font-medium tabular-nums text-muted-foreground"
+                    className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-medium tabular-nums text-muted-foreground"
                   >
                     {rollup}
                   </span>
@@ -168,27 +172,27 @@ export function AgentGroup({
                     data-status={worker.status}
                     className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2"
                   >
-                    <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <span
                         data-slot="agent-group-worker-label"
-                        className="shrink-0 font-mono text-xs font-semibold text-foreground"
+                        className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground"
                       >
                         {worker.label}
                       </span>
                       {headline ? (
                         <span
                           data-slot="agent-group-worker-headline"
-                          className="min-w-0 break-words text-sm text-foreground"
+                          className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm text-foreground"
                         >
                           {headline}
                         </span>
                       ) : null}
                     </span>
-                    <span className="flex shrink-0 items-center gap-2">
+                    <span className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                       {worker.timestamp ? (
                         <span
                           data-slot="agent-group-worker-time"
-                          className="shrink-0 text-xs tabular-nums text-muted-foreground"
+                          className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs tabular-nums text-muted-foreground"
                         >
                           {worker.timestamp}
                         </span>

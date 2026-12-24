@@ -122,16 +122,42 @@ export function formatBranchesSummary(
   return parts.join(" · ");
 }
 
+export interface JoinWaiterIndex {
+  readonly orderedIds: readonly string[];
+  readonly membership: ReadonlySet<string>;
+}
+
 export function getJoinWaiters(
   branches: readonly AgentBranchLane[],
   join?: AgentBranchesJoin,
 ): string[] {
   if (join?.waitingOn) return [...join.waitingOn];
-  const explicit = branches.filter((b) => b.blocksJoin).map((b) => b.id);
-  if (explicit.length > 0) return explicit;
-  return branches
-    .filter((b) => b.status === "running" || b.status === "queued")
-    .map((b) => b.id);
+  const explicit: string[] = [];
+  const pending: string[] = [];
+  for (const branch of branches) {
+    if (branch.blocksJoin) {
+      explicit.push(branch.id);
+    } else if (
+      explicit.length === 0 &&
+      (branch.status === "running" ||
+        branch.status === "queued" ||
+        branch.status === "blocked")
+    ) {
+      pending.push(branch.id);
+    }
+  }
+  return explicit.length > 0 ? explicit : pending;
+}
+
+export function createJoinWaiterIndex(
+  branches: readonly AgentBranchLane[],
+  join?: AgentBranchesJoin,
+): JoinWaiterIndex {
+  const orderedIds = getJoinWaiters(branches, join);
+  return {
+    orderedIds,
+    membership: new Set(orderedIds),
+  };
 }
 
 export function getFailedBranches(
@@ -140,9 +166,18 @@ export function getFailedBranches(
   return branches.filter((b) => b.status === "failed").map((b) => b.id);
 }
 
+function isJoinWaiter(
+  waitingOn: ReadonlySet<string> | readonly string[],
+  branchId: string,
+): boolean {
+  return "has" in waitingOn
+    ? waitingOn.has(branchId)
+    : waitingOn.includes(branchId);
+}
+
 export function formatBranchStatusLine(
   branch: AgentBranchLane,
-  waitingOnIds: readonly string[],
+  waitingOn: ReadonlySet<string> | readonly string[],
 ): string {
   const base = getAgentStatusLabel(branch.status);
   const head =
@@ -152,7 +187,7 @@ export function formatBranchStatusLine(
   const parts = [head];
   if (branch.joinNote) {
     parts.push(branch.joinNote);
-  } else if (waitingOnIds.includes(branch.id)) {
+  } else if (isJoinWaiter(waitingOn, branch.id)) {
     parts.push(`join waits for ${branch.id}`);
   }
   if (branch.at) {
@@ -226,10 +261,12 @@ export function AgentBranches({
   const clampedFocusIndex =
     branches.length > 0 ? Math.min(focusedIndex, branches.length - 1) : 0;
 
-  const waitingOnIds = React.useMemo(
-    () => getJoinWaiters(branches, join),
+  const waiterIndex = React.useMemo(
+    () => createJoinWaiterIndex(branches, join),
     [branches, join],
   );
+  const waitingOnIds = waiterIndex.orderedIds;
+  const waitingOnSet = waiterIndex.membership;
   const failedIds = React.useMemo(
     () => getFailedBranches(branches),
     [branches],
@@ -302,31 +339,31 @@ export function AgentBranches({
   return (
     <Card
       data-piece="agent-branches"
-      className={cn("min-w-0 gap-0! overflow-hidden py-4!", className)}
+      className={cn("min-w-0 gap-0! py-4!", className)}
     >
-      <CardHeader className="gap-x-3 gap-y-1.5 px-4! sm:px-6!">
+      <CardHeader className="min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 px-4! sm:px-6!">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <CardTitle className="min-w-0 break-words text-base leading-snug">
+          <CardTitle className="min-w-0 [overflow-wrap:anywhere] text-base leading-snug">
             {title}
           </CardTitle>
           <Badge variant="secondary" data-slot="branches-summary">
             {summaryText}
           </Badge>
         </div>
-        <CardDescription className="min-w-0 break-words">
+        <CardDescription className="min-w-0 [overflow-wrap:anywhere]">
           {splitLine}
         </CardDescription>
       </CardHeader>
 
-      <CardContent className="mt-3 space-y-2.5 px-4! sm:px-6!">
+      <CardContent className="mt-3 min-w-0 space-y-2.5 px-4! sm:px-6!">
         <div
           data-slot="branch-split"
           className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs"
         >
-          <span className="font-mono font-semibold text-foreground">
+          <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono font-semibold text-foreground">
             {split.sourceId}
           </span>
-          <span className="text-muted-foreground">
+          <span className="min-w-0 max-w-full [overflow-wrap:anywhere] text-muted-foreground">
             {split.label ?? "Split"}
             {split.at ? ` · ${split.at}` : ""}
           </span>
@@ -336,12 +373,12 @@ export function AgentBranches({
           role="group"
           aria-label="Parallel branch lanes"
           data-slot="branch-lanes"
-          className="ml-2 space-y-2 border-l-2 border-border pl-3"
+          className="ml-2 min-w-0 space-y-2 border-l-2 border-border pl-3"
         >
           {branches.map((branch, index) => {
             const isSelected = selectedBranch?.id === branch.id;
             const isFocused = index === clampedFocusIndex;
-            const holdsJoin = waitingOnIds.includes(branch.id);
+            const holdsJoin = waitingOnSet.has(branch.id);
 
             return (
               <Button
@@ -363,20 +400,20 @@ export function AgentBranches({
                   commitSelection(branch);
                 }}
                 className={cn(
-                  "h-auto! min-h-11 w-full min-w-0 cursor-pointer justify-between! gap-2 px-3! py-2! text-left whitespace-normal!",
+                  "h-auto! min-h-11 w-full min-w-0 max-w-full shrink flex-wrap cursor-pointer justify-between! gap-2 px-3! py-2! text-left whitespace-normal! [overflow-wrap:anywhere]",
                   LANE_ACCENT_CLASS[branch.status],
                   isSelected && "bg-accent/60!",
                 )}
               >
-                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="shrink-0 font-mono text-xs font-semibold text-foreground">
+                <span className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground">
                     {branch.id}
                   </span>
-                  <span className="min-w-0 break-words text-sm font-medium text-foreground">
+                  <span className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-medium text-foreground">
                     {branch.label}
                   </span>
                 </span>
-                <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                <span className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
                   {branch.attempt !== undefined && branch.attempt > 1 ? (
                     <Badge
                       variant="outline"
@@ -402,7 +439,7 @@ export function AgentBranches({
                     size="default"
                   />
                   {branch.at ? (
-                    <span className="text-xs text-muted-foreground tabular-nums">
+                    <span className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs text-muted-foreground tabular-nums">
                       {branch.at}
                     </span>
                   ) : null}
@@ -416,11 +453,13 @@ export function AgentBranches({
           data-slot="branch-join"
           className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs"
         >
-          <span className="font-semibold text-foreground">{joinLabel}</span>
-          <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+          <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-semibold text-foreground">
+            {joinLabel}
+          </span>
+          <span className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
             <span
               data-slot="branch-join-waiters"
-              className="min-w-0 break-words text-muted-foreground"
+              className="min-w-0 max-w-full [overflow-wrap:anywhere] text-muted-foreground"
             >
               {joinStatusText}
             </span>
@@ -451,23 +490,23 @@ export function AgentBranches({
                     commitSelection(null, true);
                   }
                 }}
-                className="mt-2 rounded-lg border bg-muted/40 p-3 sm:p-4"
+                className="mt-2 min-w-0 rounded-lg border bg-muted/40 p-3 sm:p-4"
               >
-                <div className="flex min-w-0 items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
+                <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 max-w-full space-y-1">
                     <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-                      <span className="font-mono text-xs font-semibold text-foreground">
+                      <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground">
                         {selectedBranch.id}
                       </span>
-                      <span className="min-w-0 break-words text-sm font-semibold text-foreground">
+                      <span className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-semibold text-foreground">
                         {selectedBranch.label}
                       </span>
                     </div>
                     <p
                       data-slot="branch-detail-status"
-                      className="min-w-0 break-words text-sm font-medium text-foreground"
+                      className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium text-foreground"
                     >
-                      {formatBranchStatusLine(selectedBranch, waitingOnIds)}
+                      {formatBranchStatusLine(selectedBranch, waitingOnSet)}
                     </p>
                   </div>
                   <CollapsibleTrigger asChild>
@@ -477,7 +516,7 @@ export function AgentBranches({
                       size="xs"
                       data-hide-detail=""
                       aria-label={`Hide ${selectedBranch.id} details`}
-                      className="shrink-0 cursor-pointer"
+                      className="h-auto min-h-6 min-w-0 max-w-full shrink cursor-pointer whitespace-normal py-0.5 [overflow-wrap:anywhere]"
                     >
                       {hideDetailLabel}
                     </Button>
@@ -487,7 +526,7 @@ export function AgentBranches({
                 {selectedBranch.detail ? (
                   <p
                     data-slot="branch-detail-body"
-                    className="mt-2 min-w-0 break-words text-sm text-muted-foreground"
+                    className="mt-2 min-w-0 [overflow-wrap:anywhere] text-sm text-muted-foreground"
                   >
                     {selectedBranch.detail}
                   </p>
@@ -496,14 +535,14 @@ export function AgentBranches({
                 {selectedBranch.details && selectedBranch.details.length > 0 ? (
                   <dl
                     data-slot="branch-detail-rows"
-                    className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1.5 border-t pt-2.5 sm:grid-cols-[minmax(7rem,auto)_1fr]"
+                    className="mt-3 grid min-w-0 grid-cols-1 gap-x-4 gap-y-1.5 border-t pt-2.5 sm:grid-cols-[minmax(7rem,auto)_1fr]"
                   >
                     {selectedBranch.details.map((row, idx) => (
                       <React.Fragment key={`${row.label}-${idx}`}>
-                        <dt className="text-xs font-medium text-muted-foreground">
+                        <dt className="min-w-0 [overflow-wrap:anywhere] text-xs font-medium text-muted-foreground">
                           {row.label}
                         </dt>
-                        <dd className="min-w-0 break-words text-sm text-foreground">
+                        <dd className="min-w-0 [overflow-wrap:anywhere] text-sm text-foreground">
                           {row.value}
                         </dd>
                       </React.Fragment>
@@ -517,10 +556,10 @@ export function AgentBranches({
       </CardContent>
 
       {timeLeftNote ? (
-        <CardFooter className="mt-3 border-t px-4! pt-3 sm:px-6!">
+        <CardFooter className="mt-3 min-w-0 border-t px-4! pt-3 sm:px-6!">
           <p
             data-slot="time-left-note"
-            className="min-w-0 break-words text-xs text-muted-foreground"
+            className="min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
           >
             {timeLeftNote}
           </p>

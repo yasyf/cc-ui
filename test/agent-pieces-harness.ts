@@ -2,6 +2,18 @@ import * as React from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import {
+  AgentBranches,
+  type AgentBranchesProps,
+} from "../src/pieces/agent-branches/index.tsx";
+import {
+  AgentCrew,
+  type AgentCrewProps,
+} from "../src/pieces/agent-crew/index.tsx";
+import {
+  AgentGroup,
+  type AgentGroupProps,
+} from "../src/pieces/agent-group/index.tsx";
+import {
   AgentLanes,
   type AgentLane,
   type AgentLanesProps,
@@ -12,6 +24,18 @@ import {
   type AgentTask,
   type AgentTaskCardProps,
 } from "../src/pieces/agent-task-card/index.tsx";
+import {
+  AgentTree,
+  type AgentTreeProps,
+} from "../src/pieces/agent-tree/index.tsx";
+import {
+  FanOutGrid,
+  type FanOutGridProps,
+} from "../src/pieces/fan-out-grid/index.tsx";
+import {
+  MultiAgentRun,
+  type MultiAgentRunProps,
+} from "../src/pieces/multi-agent-run/index.tsx";
 
 export interface MountedPieceHandle<P> {
   update(nextProps: P): void;
@@ -127,12 +151,90 @@ export function mountComposedDemo(
   );
 }
 
+export type ShadowWorkerViewPiece =
+  | "agent-lanes"
+  | "agent-task-card"
+  | "agent-branches"
+  | "fan-out-grid"
+  | "agent-tree"
+  | "agent-crew"
+  | "multi-agent-run"
+  | "agent-group";
+
+export interface ShadowWorkerViewSpec {
+  piece: ShadowWorkerViewPiece;
+  props: unknown;
+}
+
+export function mountShadowWorkerView(
+  host: HTMLElement,
+  shadowCss: string,
+  spec: ShadowWorkerViewSpec,
+): { unmount(): void } {
+  const doc = host.ownerDocument ?? document;
+  const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+  const style = doc.createElement("style");
+  style.setAttribute("data-cc-ui-piece-fixture-styles", "");
+  style.textContent = shadowCss;
+
+  const container = doc.createElement("div");
+  container.setAttribute("data-cc-ui-piece-fixture-root", "");
+  shadow.replaceChildren(style, container);
+
+  const root = createRoot(container);
+  let destroyed = false;
+
+  const renderElement = (): React.ReactElement => {
+    switch (spec.piece) {
+      case "agent-lanes":
+        return React.createElement(AgentLanes, spec.props as AgentLanesProps);
+      case "agent-task-card":
+        return React.createElement(
+          AgentTaskCard,
+          spec.props as AgentTaskCardProps,
+        );
+      case "agent-branches":
+        return React.createElement(
+          AgentBranches,
+          spec.props as AgentBranchesProps,
+        );
+      case "fan-out-grid":
+        return React.createElement(FanOutGrid, spec.props as FanOutGridProps);
+      case "agent-tree":
+        return React.createElement(AgentTree, spec.props as AgentTreeProps);
+      case "agent-crew":
+        return React.createElement(AgentCrew, spec.props as AgentCrewProps);
+      case "multi-agent-run":
+        return React.createElement(
+          MultiAgentRun,
+          spec.props as MultiAgentRunProps,
+        );
+      case "agent-group":
+        return React.createElement(AgentGroup, spec.props as AgentGroupProps);
+    }
+  };
+
+  flushSync(() => {
+    root.render(renderElement());
+  });
+
+  return {
+    unmount() {
+      if (destroyed) return;
+      destroyed = true;
+      root.unmount();
+      shadow.replaceChildren();
+    },
+  };
+}
+
 declare global {
   interface Window {
     __agentPiecesHarness?: {
       mountAgentLanesOnly: typeof mountAgentLanesOnly;
       mountAgentTaskCardOnly: typeof mountAgentTaskCardOnly;
       mountComposedDemo: typeof mountComposedDemo;
+      mountShadowWorkerView: typeof mountShadowWorkerView;
     };
   }
 }
@@ -141,4 +243,5 @@ window.__agentPiecesHarness = {
   mountAgentLanesOnly,
   mountAgentTaskCardOnly,
   mountComposedDemo,
+  mountShadowWorkerView,
 };
