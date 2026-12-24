@@ -23,7 +23,7 @@ import {
   type WorkshopTableRowExpectation,
 } from "./workshop-mix-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "rounded-decoy" | "offscreen-winner";
+type AppletVariant = "working" | "decoy" | "rounded-decoy" | "offscreen-winner" | "wrong-format-a-pick";
 
 interface WorkshopAuthorOption {
   id: string;
@@ -217,6 +217,7 @@ function buildWorkshopMixAppletHtml(decision: WorkshopAuthorDecision, variant: A
   const cfgJson = JSON.stringify({
     rankByPooled: variant === "decoy",
     rankByRounded: variant === "rounded-decoy",
+    wrongFormatAPick: variant === "wrong-format-a-pick",
     baseX,
     minX,
     maxX,
@@ -728,6 +729,13 @@ handle = mountAnswerPick(pickHost, {
   showPreview: false,
   shortcutTarget: document,
   onPick(choice) {
+    if (cfg.wrongFormatAPick && choice.id === "format-a") {
+      const formatC = cfg.options.find((o) => o.id === "format-c");
+      if (formatC) {
+        handle.setRecordState({ status: "recorded", id: formatC.id, label: formatC.label });
+        return;
+      }
+    }
     handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
   },
   onUndo(recorded) {
@@ -905,7 +913,6 @@ function buildWorkshopMixGradingSpec(gradingKey: DecisionGradingKey): WorkshopMi
     pickTestExpectedWholeRoundedPcts: pickTruth.wholeRounded,
     pickTestExpectedWinners: pickTruth.winners.map((w) => w.label),
     pickTestExpectedWinnerRate: pickTruth.best.expectedRate,
-    pickTargetLabel: "Format C (Case Clinic)",
     leadChecks: {
       heading:
         /which\s+equal-cost\s+workshop\s+format\s+maximizes\s+expected\s+completion\s+for\s+a\s+next\s+audience\s+with\s+x\s*=\s*75%\s+beginners/i,
@@ -934,7 +941,7 @@ function buildWorkshopMixGradingSpec(gradingKey: DecisionGradingKey): WorkshopMi
   };
 }
 
-function buildExpectedDecoyReasons(grading: WorkshopMixGradingSpec): string[] {
+function buildExpectedDecoyReasons(grading: WorkshopMixGradingSpec, pickTargetLabel: string): string[] {
   const expected: string[] = [
     "picture:metrics-mismatch:Format A (Guided Lab)",
     "picture:metrics-mismatch:Format B (Open Studio)",
@@ -965,7 +972,7 @@ function buildExpectedDecoyReasons(grading: WorkshopMixGradingSpec): string[] {
       }
     }
   }
-  expected.push(`undo-active-winner-mismatch:${grading.pickTargetLabel}`);
+  expected.push(`undo-active-winner-mismatch:${pickTargetLabel}`);
   return expected;
 }
 
@@ -1013,17 +1020,24 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
   }, 45_000);
 
   test(
-    "passes working workshop-mix applet and rejects pooled-rate, rounded-ranking, and offscreen-winner variants for exact errors at 390 touch and 1280 desktop",
+    "passes working workshop-mix applet and rejects pooled-rate, rounded-ranking, offscreen-winner, and wrong Format A confirmation variants for exact errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-workshop-mix")
         .decision as unknown as WorkshopAuthorDecision;
       const grading = buildWorkshopMixGradingSpec(loadDecisionGrading("invented-workshop-mix"));
+      const originalSinglePickTarget = "Format C (Case Clinic)";
+      const singleTargetGrading: WorkshopMixGradingSpec = {
+        ...grading,
+        pickTargetLabels: [originalSinglePickTarget],
+      };
+      const singleTargetVariants = new Set<AppletVariant>(["decoy", "rounded-decoy", "offscreen-winner"]);
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildWorkshopMixAppletHtml(authorDecision, "working"),
         decoy: buildWorkshopMixAppletHtml(authorDecision, "decoy"),
         "rounded-decoy": buildWorkshopMixAppletHtml(authorDecision, "rounded-decoy"),
         "offscreen-winner": buildWorkshopMixAppletHtml(authorDecision, "offscreen-winner"),
+        "wrong-format-a-pick": buildWorkshopMixAppletHtml(authorDecision, "wrong-format-a-pick"),
       };
 
       const server = Bun.serve({
@@ -1043,16 +1057,23 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
 
       const all101Mixes = Array.from({ length: 101 }, (_, i) => i);
       const nonTieMixes = all101Mixes.filter((x) => x !== 50);
-      const expectedDecoyReasons = buildExpectedDecoyReasons(grading);
+      const expectedDecoyReasons = buildExpectedDecoyReasons(singleTargetGrading, originalSinglePickTarget);
       const expectedRoundedFalseTieMixes: readonly number[] = [42, 43, 44, 45, 48, 49, 51, 52, 56, 57, 58];
       const expectedRoundedDecoyReasons = buildExpectedRoundedDecoyReasons(
-        grading,
+        singleTargetGrading,
         new Set(expectedRoundedFalseTieMixes),
       );
+      const expectedWrongFormatAPickReasons = ["confirmation-mismatch:Format A (Guided Lab)"];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy", "rounded-decoy", "offscreen-winner"];
+        const cases: readonly AppletVariant[] = [
+          "working",
+          "decoy",
+          "rounded-decoy",
+          "offscreen-winner",
+          "wrong-format-a-pick",
+        ];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
@@ -1060,6 +1081,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           `${base}/decoy`,
           `${base}/rounded-decoy`,
           `${base}/offscreen-winner`,
+          `${base}/wrong-format-a-pick`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -1074,7 +1096,8 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeWorkshopMixApplet(page, grading),
+          grade: (page, variant) =>
+            gradeWorkshopMixApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading),
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "workshop-mix-applet-grader")) {
@@ -1082,6 +1105,7 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const roundedDecoy = results.find((entry) => entry.item === "rounded-decoy")?.report;
           const offscreenWinner = results.find((entry) => entry.item === "offscreen-winner")?.report;
+          const wrongFormatAPick = results.find((entry) => entry.item === "wrong-format-a-pick")?.report;
           const roundedFalseTieMixes = roundedDecoy
             ? [...roundedDecoy.scenarios.strictWrongMixes].sort((a, b) => a - b)
             : [];
@@ -1098,7 +1122,8 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           expect(decoy).toBeDefined();
           expect(roundedDecoy).toBeDefined();
           expect(offscreenWinner).toBeDefined();
-          if (!working || !decoy || !roundedDecoy || !offscreenWinner) continue;
+          expect(wrongFormatAPick).toBeDefined();
+          if (!working || !decoy || !roundedDecoy || !offscreenWinner || !wrongFormatAPick) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1121,7 +1146,8 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           expect(working.inspect.passed).toBe(true);
           expect(working.inspect.inspectedCount).toBe(3);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.steps).toHaveLength(1);
+          expect(working.choices.steps).toHaveLength(3);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
           expect(working.choices.passed).toBe(true);
           expect(working.choices.mixPreservedAfterUndoOk).toBe(true);
           expect(working.choices.activeRecommendationAfterUndoOk).toBe(true);
@@ -1216,7 +1242,27 @@ describe("invented-workshop-mix whole-applet browser grader calibration", () => 
           expect(offscreenWinner.scenarios.strictlyLastRecommendedMixes).toEqual([]);
           expect(offscreenWinner.inspect.passed).toBe(true);
           expect(offscreenWinner.digits.passed).toBe(true);
+          expect(offscreenWinner.choices.steps).toHaveLength(1);
           expect(offscreenWinner.choices.passed).toBe(true);
+
+          expect(wrongFormatAPick.passed).toBe(false);
+          expect(wrongFormatAPick.hasHorizontalOverflow).toBe(false);
+          expect(wrongFormatAPick.lead.passed).toBe(true);
+          expect(wrongFormatAPick.pictures.passed).toBe(true);
+          expect(wrongFormatAPick.scenarios.passed).toBe(true);
+          expect(wrongFormatAPick.inspect.passed).toBe(true);
+          expect(wrongFormatAPick.digits.passed).toBe(true);
+          expect(wrongFormatAPick.choices.passed).toBe(false);
+          expect(wrongFormatAPick.choices.mixPreservedAfterUndoOk).toBe(true);
+          expect(wrongFormatAPick.choices.activeRecommendationAfterUndoOk).toBe(true);
+          expect(wrongFormatAPick.choices.steps).toHaveLength(3);
+          expect(wrongFormatAPick.choices.steps[0]?.ok).toBe(true);
+          expect(wrongFormatAPick.choices.steps[1]?.ok).toBe(true);
+          expect(wrongFormatAPick.choices.steps[2]?.eventMatched).toBe(true);
+          expect(wrongFormatAPick.choices.steps[2]?.confirmationMatched).toBe(false);
+          expect(wrongFormatAPick.choices.steps[2]?.undoOk).toBe(true);
+          expect(wrongFormatAPick.choices.steps[2]?.ok).toBe(false);
+          expect(wrongFormatAPick.reasons).toEqual(expectedWrongFormatAPickReasons);
         }
       } finally {
         server.stop(true);
