@@ -117,6 +117,7 @@ const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
 
 const REVEAL_PADDING_PX = 12;
+const SHORT_VIEWPORT_HEIGHT_PX = 800;
 
 type RevealRequest =
   | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
@@ -155,6 +156,7 @@ function revealDetailInView(
   tile: HTMLElement | null,
   actionBar: HTMLElement | null,
   focusHide: boolean,
+  focusHideOnShort = false,
 ): void {
   const win = detail.ownerDocument.defaultView;
   if (!win) return;
@@ -197,7 +199,11 @@ function revealDetailInView(
     tileRectAfter.top >= -1 &&
     tileRectAfter.bottom <= vh + 1;
 
-  if (focusHide || (validTile !== null && !tileVisibleAfter)) {
+  if (
+    focusHide ||
+    (focusHideOnShort && vh < SHORT_VIEWPORT_HEIGHT_PX) ||
+    (validTile !== null && !tileVisibleAfter)
+  ) {
     (hideBtn ?? tile)?.focus({ preventScroll: true });
   }
 }
@@ -469,7 +475,7 @@ export function OrchardPracticeApp({
           (el) => el.getAttribute("data-branch-id") === pendingReveal.workerId,
         ) ?? null;
       if (detail) {
-        revealDetailInView(detail, tile, actionBar, pendingReveal.focusHide);
+        revealDetailInView(detail, tile, actionBar, pendingReveal.focusHide, true);
       }
     } else if (pendingReveal.kind === "crew-member") {
       const member = Array.from(
@@ -1078,7 +1084,11 @@ export function OrchardPracticeApp({
 
         {step === "t15-grid-branches" ? (
           <>
-            <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
+            <div
+              data-parallel-panel="fan-out"
+              data-selection-active={gridSelectedId !== null ? "true" : "false"}
+              className="flex min-w-0 flex-col gap-1.5 sm:gap-3"
+            >
               <FanOutGrid
                 key={`grid-${resetEpoch}-${gridJumpEpoch}`}
                 title="T-15 Compare chart libraries · fan-out grid"
@@ -1109,7 +1119,11 @@ export function OrchardPracticeApp({
               {gridSelectedId !== null ? parallelSelectionResult : null}
             </div>
 
-            <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
+            <div
+              data-parallel-panel="branches"
+              data-selection-active={branchSelectedId !== null ? "true" : "false"}
+              className="flex min-w-0 flex-col gap-1.5 sm:gap-3"
+            >
               <AgentBranches
                 key={`branches-${resetEpoch}-${branchJumpEpoch}`}
                 title="T-15 Compare chart libraries · split and join"
