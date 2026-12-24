@@ -17,12 +17,14 @@ import {
   SIGNUP_OPT_8,
   buildSignupSwitchGradingSpec,
   gradeSignupSwitchApplet,
+  hasDistinctRecordedIdentities,
   matchesExpectedAmbiguous,
   matchesOption3OnConsequence,
   matchesPreservedUndoState,
   type NarrowingFilter,
   type NarrowingOutcomeSnapshot,
   type SignupSwitchGradeReport,
+  type SignupSwitchGradingSpec,
   type SignupSwitchPageAdapter,
 } from "./signup-switch-applet-grader.ts";
 
@@ -759,7 +761,8 @@ function createReferenceSignupSwitchAdapter(): SignupSwitchPageAdapter {
 
 function formatVariantSummary(name: string, report: SignupSwitchGradeReport): string {
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
-  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px) | narrow=${report.narrowing.passed}(reach=${report.narrowing.reachableLeafCount}/8,kept8=${report.narrowing.allEightChoicesKeptOk}) | typist=${report.typist.passed}(on=${report.typist.onGuaranteedOk},off=${report.typist.offGuaranteedOk},opt3=${report.typist.option3LiveConsequenceOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
+  const pickOkCount = report.choices.steps.filter((step) => step.ok).length;
+  return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px) | narrow=${report.narrowing.passed}(reach=${report.narrowing.reachableLeafCount}/8,kept8=${report.narrowing.allEightChoicesKeptOk}) | typist=${report.typist.passed}(on=${report.typist.onGuaranteedOk},off=${report.typist.offGuaranteedOk},opt3=${report.typist.option3LiveConsequenceOk}) | digits=${report.digits.passed} | pick=${report.choices.passed}(${pickOkCount}/${report.choices.steps.length}) | reasons=${reasons}`;
 }
 
 describe("invented-signup-switch whole-applet browser grader calibration", () => {
@@ -774,6 +777,16 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
       const authorDecision = loadDecisionInput("invented-signup-switch")
         .decision as unknown as SignupAuthorDecision;
       const grading = buildSignupSwitchGradingSpec(loadDecisionGrading("invented-signup-switch"));
+      const singleTargetGrading: SignupSwitchGradingSpec = {
+        ...grading,
+        pickTargetLabels: [SIGNUP_OPT_7],
+      };
+      const singleTargetVariants = new Set<AppletVariant>([
+        "losing-option-8",
+        "invented-paper-form-match",
+        "stale-guarantees-after-toggle",
+        "wrong-pick-option",
+      ]);
       const adapter = createReferenceSignupSwitchAdapter();
 
       const htmlByVariant: Record<AppletVariant, string> = {
@@ -840,7 +853,8 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeSignupSwitchApplet(page, grading, adapter),
+          grade: (page, variant) =>
+            gradeSignupSwitchApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading, adapter),
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "signup-switch-applet-grader")) {
@@ -889,7 +903,15 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           expect(working.typist.passed).toBe(true);
           expect(working.digits.passed).toBe(true);
           expect(working.choices.passed).toBe(true);
-          expect(working.choices.step.ok).toBe(true);
+          expect(working.choices.steps).toHaveLength(8);
+          expect(working.choices.steps.map((step) => step.label)).toEqual([...grading.optionLabels]);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.steps.map((step) => step.recordedId)).toEqual(
+            authorDecision.options.map((opt) => opt.id),
+          );
+          expect(working.choices.distinctRecordedIdsOk).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
+          expect(working.choices.statePreservedOk).toBe(true);
 
           // 2. Isolated known-bad: losing Option 8 under duplicate-handling filters
           expect(losing8.passed).toBe(false);
@@ -901,6 +923,7 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           expect(losing8.narrowing.allReachableOk).toBe(false);
           expect(losing8.typist.passed).toBe(true);
           expect(losing8.digits.passed).toBe(true);
+          expect(losing8.choices.steps).toHaveLength(1);
           expect(losing8.choices.passed).toBe(true);
           expect(losing8.reasons).toEqual(expectedLosing8Reasons);
 
@@ -914,6 +937,7 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           expect(inventedMatch.narrowing.steps.filter((s) => !s.ok).map((s) => s.key)).toEqual(["parallel-paper-form"]);
           expect(inventedMatch.typist.passed).toBe(true);
           expect(inventedMatch.digits.passed).toBe(true);
+          expect(inventedMatch.choices.steps).toHaveLength(1);
           expect(inventedMatch.choices.passed).toBe(true);
           expect(inventedMatch.reasons).toEqual(expectedInventedPaperFormReasons);
 
@@ -929,6 +953,7 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           expect(staleToggle.typist.option3LiveConsequenceOk).toBe(false);
           expect(staleToggle.typist.offGuaranteedOk).toBe(true);
           expect(staleToggle.digits.passed).toBe(true);
+          expect(staleToggle.choices.steps).toHaveLength(1);
           expect(staleToggle.choices.passed).toBe(true);
           expect(staleToggle.reasons).toEqual(expectedStaleGuaranteesReasons);
 
@@ -940,9 +965,11 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           expect(wrongPick.narrowing.passed).toBe(true);
           expect(wrongPick.typist.passed).toBe(true);
           expect(wrongPick.digits.passed).toBe(true);
+          expect(wrongPick.choices.steps).toHaveLength(1);
           expect(wrongPick.choices.passed).toBe(false);
-          expect(wrongPick.choices.step.confirmationMatched).toBe(false);
-          expect(wrongPick.choices.step.ok).toBe(false);
+          expect(wrongPick.choices.steps[0]?.label).toBe(SIGNUP_OPT_7);
+          expect(wrongPick.choices.steps[0]?.confirmationMatched).toBe(false);
+          expect(wrongPick.choices.steps[0]?.ok).toBe(false);
           expect(wrongPick.reasons).toEqual(expectedWrongPickReasons);
         }
       } finally {
@@ -1078,6 +1105,35 @@ describe("invented-signup-switch grader helper checks", () => {
     ).toBe(false);
     expect(
       matchesPreservedUndoState(true, baseOutcome, parallelMerged, grading.optionLabels, grading),
+    ).toBe(false);
+  });
+
+  test("requires distinct non-empty recorded identities across all expected choices", () => {
+    const grading = buildSignupSwitchGradingSpec(loadDecisionGrading("invented-signup-switch"));
+    const allEight = grading.optionLabels.map((label, idx) => ({
+      label,
+      recordedId: `opt-${idx + 1}`,
+    }));
+
+    expect(hasDistinctRecordedIdentities(allEight, 8)).toBe(true);
+    expect(hasDistinctRecordedIdentities(allEight.slice(0, 7), 8)).toBe(false);
+    expect(
+      hasDistinctRecordedIdentities(
+        allEight.map((step, idx) => (idx === 7 ? { ...step, recordedId: "opt-7" } : step)),
+        8,
+      ),
+    ).toBe(false);
+    expect(
+      hasDistinctRecordedIdentities(
+        allEight.map((step, idx) => (idx === 7 ? { ...step, recordedId: "   " } : step)),
+        8,
+      ),
+    ).toBe(false);
+    expect(
+      hasDistinctRecordedIdentities(
+        allEight.map((step, idx) => (idx === 7 ? { ...step, label: SIGNUP_OPT_7 } : step)),
+        8,
+      ),
     ).toBe(false);
   });
 });

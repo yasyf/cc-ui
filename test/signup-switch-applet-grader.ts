@@ -17,6 +17,11 @@ import {
 
 export type { ChoiceStepGradeResult };
 
+export interface SignupChoiceStepResult extends ChoiceStepGradeResult {
+  label: string;
+  recordedId: string | null;
+}
+
 export type TransitionModeValue = "single-day" | "parallel";
 export type OfflineRouteValue = "phone-line" | "hall-kiosk" | "paper-monday-transcription";
 export type DoorListValue = "paper-only" | "online-only" | "merged";
@@ -70,7 +75,7 @@ export interface SignupNarrowingStepExpectation {
 export interface SignupSwitchGradingSpec {
   gradingKey: DecisionGradingKey;
   optionLabels: readonly string[];
-  pickTargetLabel: string;
+  pickTargetLabels?: readonly string[];
   minPictureLabelPx: number;
   leadChecks: {
     heading: RegExp;
@@ -146,7 +151,8 @@ export interface SignupSwitchGradeReport {
     passed: boolean;
   };
   choices: {
-    step: ChoiceStepGradeResult;
+    steps: SignupChoiceStepResult[];
+    distinctRecordedIdsOk: boolean;
     restoredChooserOk: boolean;
     statePreservedOk: boolean;
     passed: boolean;
@@ -233,6 +239,23 @@ export function matchesPreservedUndoState(
   );
 }
 
+export function hasDistinctRecordedIdentities(
+  steps: readonly Pick<SignupChoiceStepResult, "label" | "recordedId">[],
+  expectedCount: number,
+): boolean {
+  if (expectedCount <= 0 || steps.length !== expectedCount) return false;
+  const seenLabels = new Set<string>();
+  const seenIds = new Set<string>();
+  for (const step of steps) {
+    const id = step.recordedId?.trim() ?? "";
+    if (!step.label || !id) return false;
+    if (seenLabels.has(step.label) || seenIds.has(id)) return false;
+    seenLabels.add(step.label);
+    seenIds.add(id);
+  }
+  return seenIds.size === expectedCount && seenLabels.size === expectedCount;
+}
+
 function locatePickButton(page: Page, label: string): Locator {
   return page.getByRole("button", { name: new RegExp(`^Pick\\s+"?${escapeRegExp(label)}"?$`) });
 }
@@ -301,7 +324,6 @@ export function buildSignupSwitchGradingSpec(gradingKey: DecisionGradingKey): Si
   return {
     gradingKey,
     optionLabels: allEight,
-    pickTargetLabel: SIGNUP_OPT_7,
     minPictureLabelPx: 9.5,
     leadChecks: {
       heading: new RegExp(`^${escapeRegExp(normalizeSpace(gradingKey.truth.question))}$`),
@@ -474,8 +496,10 @@ async function gradeSinglePickUndo(
   useTouch: boolean,
   reasons: string[],
   afterUndoCleared: () => Promise<boolean>,
-): Promise<ChoiceStepGradeResult> {
-  const step: ChoiceStepGradeResult = {
+): Promise<SignupChoiceStepResult> {
+  const step: SignupChoiceStepResult = {
+    label,
+    recordedId: null,
     eventMatched: false,
     confirmationMatched: false,
     undoOk: false,
@@ -507,12 +531,15 @@ async function gradeSinglePickUndo(
   const afterPick = await readEventLog(page);
   const newPicks = afterPick.picks.slice(beforeSelect.picks.length);
   const firstPick = newPicks[0];
-  step.eventMatched =
+  const rawPickId =
     newPicks.length === 1 &&
     firstPick !== undefined &&
-    firstPick.label === label &&
     typeof firstPick.id === "string" &&
-    firstPick.id.length > 0;
+    firstPick.id.trim().length > 0
+      ? firstPick.id
+      : null;
+  step.eventMatched = rawPickId !== null && firstPick?.label === label;
+  step.recordedId = step.eventMatched ? rawPickId : null;
   if (newPicks.length !== 1) reasons.push(`pick-event-count:${label}:${newPicks.length}`);
   else if (!step.eventMatched) reasons.push(`pick-event-mismatch:${label}`);
 
@@ -542,20 +569,13 @@ async function gradeSinglePickUndo(
       const afterUndo = await readEventLog(page);
       const newUndos = afterUndo.undos.slice(beforeSelect.undos.length);
       const firstUndo = newUndos[0];
-      const expectedPickId =
-        newPicks.length === 1 &&
-        firstPick !== undefined &&
-        typeof firstPick.id === "string" &&
-        firstPick.id.length > 0
-          ? firstPick.id
-          : null;
       const undoIdentityOk =
         newUndos.length === 1 &&
         firstUndo !== undefined &&
         firstUndo.label === label &&
-        (expectedPickId !== null
-          ? firstUndo.id === expectedPickId
-          : typeof firstUndo.id === "string" && firstUndo.id.length > 0);
+        (rawPickId !== null
+          ? firstUndo.id === rawPickId
+          : typeof firstUndo.id === "string" && firstUndo.id.trim().length > 0);
       if (newUndos.length !== 1) reasons.push(`undo-event-count:${label}:${newUndos.length}`);
       else if (!undoIdentityOk) reasons.push(`undo-event-mismatch:${label}`);
 
@@ -911,7 +931,7 @@ export async function gradeSignupSwitchApplet(
     if (!enterNoRecordOk) reasons.push("digits:enter-recorded");
     const digitsPassed = noNumberPrefixesOk && focusSequenceOk && enterNoRecordOk;
 
-    // 6. Apply parallel+merged narrowing, then one deliberate Pick 7 and Undo preserving it alongside all eight choices
+    // 6. Apply parallel+merged narrowing, then Pick and Undo each target option preserving it alongside all eight choices
     const undoNarrowStep = grading.narrowingSteps.find((step) => step.key === "parallel-merged");
     if (!undoNarrowStep) {
       throw new Error("signup-switch grading spec is missing the parallel-merged narrowing step");
@@ -930,34 +950,66 @@ export async function gradeSignupSwitchApplet(
       allChoicesBeforePick &&
       matchesPreservedUndoState(typistBefore, snapBefore, undoNarrowStep, optionLabels, grading);
 
+    const pickTargetLabels =
+      grading.pickTargetLabels && grading.pickTargetLabels.length > 0 ? grading.pickTargetLabels : optionLabels;
     let restoredChooserOk = true;
     let statePreservedOk = stateBeforeOk;
     if (!stateBeforeOk) reasons.push("undo:state-not-preserved");
+    let afterUndoCheckedCount = 0;
 
-    const choiceStep = await gradeSinglePickUndo(page, grading.pickTargetLabel, useTouch, reasons, async () => {
-      const allVisible = await allChoicesVisible(page, optionLabels);
-      const changeOrRecordedButtons = await page
-        .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
-        .count();
-      restoredChooserOk = allVisible && changeOrRecordedButtons === 0;
-      if (!restoredChooserOk) reasons.push("undo:chooser-not-restored");
+    const choiceSteps: SignupChoiceStepResult[] = [];
+    const seenRecordedIds = new Set<string>();
+    for (const label of pickTargetLabels) {
+      const step = await gradeSinglePickUndo(page, label, useTouch, reasons, async () => {
+        afterUndoCheckedCount += 1;
+        const allVisible = await allChoicesVisible(page, optionLabels);
+        const changeOrRecordedButtons = await page
+          .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
+          .count();
+        const chooserRestored = allVisible && changeOrRecordedButtons === 0;
+        if (!chooserRestored) {
+          restoredChooserOk = false;
+          reasons.push(`undo:chooser-not-restored:${label}`);
+        }
 
-      const typistAfter = await adapter.readMondayTypist(page);
-      const snapAfter = await adapter.readOutcome(page);
-      const stateAfterOk = matchesPreservedUndoState(
-        typistAfter,
-        snapAfter,
-        undoNarrowStep,
-        optionLabels,
-        grading,
-      );
-      statePreservedOk = stateBeforeOk && stateAfterOk;
-      if (!statePreservedOk && stateBeforeOk) reasons.push("undo:state-not-preserved");
+        const typistAfter = await adapter.readMondayTypist(page);
+        const snapAfter = await adapter.readOutcome(page);
+        const stateAfterOk = matchesPreservedUndoState(
+          typistAfter,
+          snapAfter,
+          undoNarrowStep,
+          optionLabels,
+          grading,
+        );
+        if (!stateAfterOk) {
+          statePreservedOk = false;
+          if (stateBeforeOk) reasons.push(`undo:state-not-preserved:${label}`);
+        }
 
-      return restoredChooserOk && statePreservedOk;
-    });
+        return chooserRestored && stateBeforeOk && stateAfterOk;
+      });
 
-    const choicesPassed = choiceStep.ok && restoredChooserOk && statePreservedOk;
+      const recordedIdKey = step.recordedId?.trim() ?? "";
+      if (recordedIdKey.length > 0) {
+        if (seenRecordedIds.has(recordedIdKey)) {
+          reasons.push(`choices:duplicate-recorded-id:${label}:${step.recordedId}`);
+        } else {
+          seenRecordedIds.add(recordedIdKey);
+        }
+      }
+      choiceSteps.push(step);
+    }
+
+    const distinctRecordedIdsOk = hasDistinctRecordedIdentities(choiceSteps, pickTargetLabels.length);
+    restoredChooserOk = restoredChooserOk && afterUndoCheckedCount === pickTargetLabels.length;
+    statePreservedOk = statePreservedOk && afterUndoCheckedCount === pickTargetLabels.length;
+
+    const choicesPassed =
+      choiceSteps.length === pickTargetLabels.length &&
+      choiceSteps.every((step) => step.ok) &&
+      distinctRecordedIdsOk &&
+      restoredChooserOk &&
+      statePreservedOk;
 
     const passed =
       reasons.length === 0 &&
@@ -1012,7 +1064,8 @@ export async function gradeSignupSwitchApplet(
         passed: digitsPassed,
       },
       choices: {
-        step: choiceStep,
+        steps: choiceSteps,
+        distinctRecordedIdsOk,
         restoredChooserOk,
         statePreservedOk,
         passed: choicesPassed,
