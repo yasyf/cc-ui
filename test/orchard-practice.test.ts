@@ -1021,6 +1021,24 @@ describe("orchard practice standalone demo interactions", () => {
           };
         }, selector);
 
+      const readDetailActionOverlap = async (page: Page, detailSel: string) =>
+        page.evaluate((sel: string) => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const detail = shadow.querySelector<HTMLElement>(sel);
+          const action = shadow.querySelector<HTMLElement>(
+            '[data-slot="demo-selection-result"]',
+          );
+          if (!detail || !action) return true;
+          const d = detail.getBoundingClientRect();
+          const a = action.getBoundingClientRect();
+          return (
+            d.left < a.right &&
+            d.right > a.left &&
+            d.top < a.bottom &&
+            d.bottom > a.top
+          );
+        }, detailSel);
+
       const readReplayV2State = async (page: Page) =>
         page.evaluate(() => {
           const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
@@ -1092,6 +1110,9 @@ describe("orchard practice standalone demo interactions", () => {
                 )
               ).inView,
             ).toBe(true);
+            expect(await readDetailActionOverlap(page, '[data-slot="fan-out-detail"]')).toBe(
+              false,
+            );
 
             await reachAndTap('button[data-demo-jump="t15-s5"]');
             await page.waitForFunction(() => {
@@ -1115,6 +1136,37 @@ describe("orchard practice standalone demo interactions", () => {
                 )
               ).inView,
             ).toBe(true);
+            expect(await readDetailActionOverlap(page, '[data-slot="branch-detail"]')).toBe(false);
+
+            // Reopen grid S6 then pick branch S5 without hiding: full detail + crew action in view, no overlap
+            await reachAndTap('button[data-fan-out-id="S6"]');
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return Boolean(shadow?.querySelector('[data-slot="fan-out-detail"]'));
+            });
+            await reachAndTap('button[data-branch-id="S5"]');
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return Boolean(shadow?.querySelector('[data-slot="branch-detail"]'));
+            });
+            expect((await readViewportFit(page, '[data-slot="branch-detail"]')).inView).toBe(true);
+            expect(
+              (
+                await readViewportFit(
+                  page,
+                  '[data-piece="agent-branches"] button[data-hide-detail]',
+                )
+              ).inView,
+            ).toBe(true);
+            expect(
+              (
+                await readViewportFit(
+                  page,
+                  'button[data-demo-drilldown-action="open-crew-s5"]',
+                )
+              ).inView,
+            ).toBe(true);
+            expect(await readDetailActionOverlap(page, '[data-slot="branch-detail"]')).toBe(false);
 
             await reachAndTap('button[data-demo-jump="t14-replay"]');
             await page.waitForFunction(() => {
@@ -1395,9 +1447,12 @@ describe("orchard practice standalone demo interactions", () => {
             return r.height > 0 && r.top >= -1 && r.bottom <= window.innerHeight + 1;
           };
           const active = shadow.activeElement as HTMLElement | null;
-          const actionBtn = shadow.querySelector<HTMLButtonElement>(
-            '[data-slot="demo-selection-result"] button[data-demo-drilldown-action]',
+          const actionCard = shadow.querySelector<HTMLElement>(
+            '[data-slot="demo-selection-result"]',
           );
+          const actionBtn =
+            actionCard?.querySelector<HTMLButtonElement>("button[data-demo-drilldown-action]") ??
+            null;
           const detail = shadow.querySelector<HTMLElement>(
             '[data-slot="fan-out-detail"], [data-slot="branch-detail"]',
           );
@@ -1407,6 +1462,15 @@ describe("orchard practice standalone demo interactions", () => {
           const hideBtn = detail?.querySelector<HTMLButtonElement>(
             "button[data-hide-detail]",
           ) ?? null;
+          const detailRect = detail?.getBoundingClientRect() ?? null;
+          const actionRect = actionCard?.getBoundingClientRect() ?? null;
+          const detailActionOverlap =
+            detailRect !== null &&
+            actionRect !== null &&
+            detailRect.left < actionRect.right &&
+            detailRect.right > actionRect.left &&
+            detailRect.top < actionRect.bottom &&
+            detailRect.bottom > actionRect.top;
           return {
             fanOutDetail: shadow.querySelector('[data-slot="fan-out-detail"]') !== null,
             branchDetail: shadow.querySelector('[data-slot="branch-detail"]') !== null,
@@ -1418,18 +1482,18 @@ describe("orchard practice standalone demo interactions", () => {
               ?.getAttribute("data-selected"),
             announcement:
               shadow.querySelector('[data-slot="demo-announcement"]')?.textContent?.trim() ?? "",
-            resultText:
-              shadow.querySelector('[data-slot="demo-selection-result"]')?.textContent?.trim() ??
-              "",
+            resultText: actionCard?.textContent?.trim() ?? "",
             crewAction: actionBtn?.getAttribute("data-demo-drilldown-action") ?? null,
             crewLabel: actionBtn?.textContent?.trim() ?? null,
             activeFanOutId: active?.getAttribute("data-fan-out-id") ?? null,
             activeBranchId: active?.getAttribute("data-branch-id") ?? null,
+            activeHideDetail: Boolean(active?.matches("button[data-hide-detail]")),
             activeInView: inView(active),
             detailInView: inView(detail),
             detailStatusInView: inView(detailStatus),
             hideInView: inView(hideBtn),
             crewActionInView: inView(actionBtn),
+            detailActionOverlap,
           };
         });
 
@@ -1567,6 +1631,7 @@ describe("orchard practice standalone demo interactions", () => {
             expect(afterS6.detailInView).toBe(true);
             expect(afterS6.hideInView).toBe(true);
             expect(afterS6.crewActionInView).toBe(true);
+            expect(afterS6.detailActionOverlap).toBe(false);
 
             await focusAndEnter(page, 'button[data-branch-id="S5"]', '[data-slot="branch-detail"]');
             const afterS5 = await readStep2State(page);
@@ -1578,12 +1643,17 @@ describe("orchard practice standalone demo interactions", () => {
             expect(afterS5.resultText).toContain("S5 · Phone chart layout");
             expect(afterS5.crewAction).toBe("open-crew-s5");
             expect(afterS5.crewLabel).toBe("Inspect S5 in crew");
-            expect(afterS5.activeBranchId).toBe("S5");
+            if (viewport.height >= 800) {
+              expect(afterS5.activeBranchId).toBe("S5");
+            } else {
+              expect(afterS5.activeHideDetail).toBe(true);
+            }
             expect(afterS5.activeInView).toBe(true);
             expect(afterS5.detailStatusInView).toBe(true);
-            if (viewport.height >= 800) expect(afterS5.detailInView).toBe(true);
+            expect(afterS5.detailInView).toBe(true);
             expect(afterS5.hideInView).toBe(true);
             expect(afterS5.crewActionInView).toBe(true);
+            expect(afterS5.detailActionOverlap).toBe(false);
 
             // Re-picking grid S6 without hiding S5 switches view back cleanly
             await focusAndEnter(
@@ -1604,6 +1674,7 @@ describe("orchard practice standalone demo interactions", () => {
             expect(afterS6Again.detailInView).toBe(true);
             expect(afterS6Again.hideInView).toBe(true);
             expect(afterS6Again.crewActionInView).toBe(true);
+            expect(afterS6Again.detailActionOverlap).toBe(false);
 
             expect(errors).toEqual([]);
           } finally {

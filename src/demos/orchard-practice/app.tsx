@@ -130,14 +130,13 @@ type PendingReveal = RevealRequest & { seq: number };
 function revealRangeInView(
   topEl: HTMLElement,
   bottomEl: HTMLElement = topEl,
-  viewportHeight?: number,
 ): void {
   const win = topEl.ownerDocument.defaultView;
   if (!win) return;
   const topRect = topEl.getBoundingClientRect();
   const bottomRect = bottomEl.getBoundingClientRect();
   if (topRect.height <= 0 && bottomRect.height <= 0) return;
-  const vh = viewportHeight ?? win.innerHeight;
+  const vh = win.innerHeight;
   if (topRect.top >= 0 && bottomRect.bottom <= vh) return;
   const span = bottomRect.bottom - topRect.top;
   const pad =
@@ -171,49 +170,34 @@ function revealDetailInView(
     actionBar && rawActionRect && rawActionRect.height > 0
       ? { el: actionBar, rect: rawActionRect }
       : null;
-  const isStickyAction =
-    validAction !== null &&
-    win.getComputedStyle(validAction.el).position === "sticky";
   const hideBtn = detail.querySelector<HTMLButtonElement>(
     "button[data-hide-detail]",
   );
-  const detailHeader =
-    (detail.firstElementChild as HTMLElement | null) ?? hideBtn ?? detail;
 
-  if (isStickyAction && validAction) {
-    const usableVh = Math.max(200, vh - Math.ceil(validAction.rect.height) - 16);
-    if (validTile && detailRect.bottom - validTile.rect.top <= usableVh - 2) {
-      revealRangeInView(validTile.el, detail, usableVh);
-    } else if (focusHide) {
-      revealRangeInView(detail, detail, usableVh);
-    } else if (validTile) {
-      revealRangeInView(validTile.el, detailHeader, usableVh);
-    } else {
-      revealRangeInView(detail, detail, usableVh);
-    }
-  } else if (
+  if (
     validTile &&
     validAction &&
     validAction.rect.bottom - validTile.rect.top <= vh - 2
   ) {
     revealRangeInView(validTile.el, validAction.el);
-  } else if (focusHide) {
-    if (validAction && validAction.rect.bottom - detailRect.top <= vh - 2) {
-      revealRangeInView(detail, validAction.el);
-    } else if (validTile && detailRect.bottom - validTile.rect.top <= vh - 2) {
-      revealRangeInView(validTile.el, detail);
-    } else {
-      revealRangeInView(detail);
-    }
+  } else if (
+    validAction &&
+    validAction.rect.bottom - detailRect.top <= vh - 2
+  ) {
+    revealRangeInView(detail, validAction.el);
   } else if (validTile && detailRect.bottom - validTile.rect.top <= vh - 2) {
     revealRangeInView(validTile.el, detail);
-  } else if (validTile) {
-    revealRangeInView(validTile.el, detailHeader);
   } else {
     revealRangeInView(detail);
   }
 
-  if (focusHide) {
+  const tileRectAfter = validTile?.el.getBoundingClientRect() ?? null;
+  const tileVisibleAfter =
+    tileRectAfter !== null &&
+    tileRectAfter.top >= -1 &&
+    tileRectAfter.bottom <= vh + 1;
+
+  if (focusHide || (validTile !== null && !tileVisibleAfter)) {
     (hideBtn ?? tile)?.focus({ preventScroll: true });
   }
 }
@@ -773,11 +757,10 @@ export function OrchardPracticeApp({
   const parallelSelectionResult = (
     <div
       data-slot="demo-selection-result"
-      data-parallel-action={activeParallelWorker ? "active" : "idle"}
       className={cn(
         "flex min-w-0 flex-wrap items-center justify-between rounded-lg border bg-muted/30 text-sm",
         activeParallelWorker
-          ? "gap-x-3 gap-y-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5"
+          ? "gap-x-3 gap-y-1 px-3 py-1.5 sm:gap-y-1.5 sm:px-3.5 sm:py-2.5"
           : "gap-3 px-3.5 py-3",
       )}
     >
@@ -1095,7 +1078,7 @@ export function OrchardPracticeApp({
 
         {step === "t15-grid-branches" ? (
           <>
-            <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
               <FanOutGrid
                 key={`grid-${resetEpoch}-${gridJumpEpoch}`}
                 title="T-15 Compare chart libraries · fan-out grid"
@@ -1126,7 +1109,7 @@ export function OrchardPracticeApp({
               {gridSelectedId !== null ? parallelSelectionResult : null}
             </div>
 
-            <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-2 sm:gap-3">
               <AgentBranches
                 key={`branches-${resetEpoch}-${branchJumpEpoch}`}
                 title="T-15 Compare chart libraries · split and join"
