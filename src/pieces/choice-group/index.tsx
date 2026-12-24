@@ -75,7 +75,7 @@ export function ChoiceGroup({
               onValueChange ? () => onValueChange(option.value) : undefined
             }
             className={cn(
-              "h-auto! min-h-11 min-w-0 max-w-full shrink! cursor-pointer px-3! py-2! text-left whitespace-normal! [overflow-wrap:anywhere] aria-pressed:border-primary! aria-pressed:bg-primary! aria-pressed:text-primary-foreground! aria-pressed:hover:bg-primary/90! aria-pressed:hover:text-primary-foreground!",
+              "h-auto! min-h-11 min-w-0 max-w-full shrink! cursor-pointer px-3! py-2! text-left text-foreground whitespace-normal! [overflow-wrap:anywhere] motion-reduce:transition-none motion-reduce:duration-0 aria-pressed:border-primary! aria-pressed:bg-primary! aria-pressed:text-primary-foreground! aria-pressed:hover:bg-primary/90! aria-pressed:hover:text-primary-foreground!",
               buttonClassName,
             )}
           >

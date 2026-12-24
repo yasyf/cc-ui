@@ -1,10 +1,23 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { Browser } from "playwright-core";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { compilePieceStyles } from "../../../test/parallel-piece-fixture.ts";
+import { getBrowser } from "../../../test/browser.ts";
+import {
+  compilePieceStyles,
+  type CompiledPieceStyles,
+} from "../../../test/parallel-piece-fixture.ts";
 import { ChoiceGroup, type ChoiceGroupOption } from "./index.tsx";
+
+let cachedStyles: CompiledPieceStyles | null = null;
+function getCompiledStyles(): CompiledPieceStyles {
+  if (!cachedStyles) {
+    cachedStyles = compilePieceStyles(resolve(import.meta.dir, "styles.css"));
+  }
+  return cachedStyles;
+}
 
 const DELIVERY_OPTIONS: readonly ChoiceGroupOption[] = [
   { value: "standard", label: "Standard ground" },
@@ -93,8 +106,11 @@ describe("choice-group static render and shared theme styles", () => {
       const classes = readAttr(btn.tag, "class") ?? "";
       classStrings.add(classes);
       expect(classes).toContain("min-h-11");
+      expect(classes).toContain("text-foreground");
       expect(classes).toContain("whitespace-normal!");
       expect(classes).toContain("[overflow-wrap:anywhere]");
+      expect(classes).toContain("motion-reduce:transition-none");
+      expect(classes).toContain("motion-reduce:duration-0");
       expect(classes).toContain("aria-pressed:bg-primary!");
     }
 
@@ -150,9 +166,7 @@ describe("choice-group static render and shared theme styles", () => {
   });
 
   test("compiles shared shadcn light and dark shadow-host theme styles without duplicate button overrides", () => {
-    const { shadowCss } = compilePieceStyles(
-      resolve(import.meta.dir, "styles.css"),
-    );
+    const { shadowCss } = getCompiledStyles();
 
     expect(shadowCss).toContain("@layer properties{*,");
     expect(shadowCss).not.toMatch(/@property\b/);
@@ -164,6 +178,7 @@ describe("choice-group static render and shared theme styles", () => {
     expect(shadowCss).toContain(
       ".bg-background{background-color:var(--background)}",
     );
+    expect(shadowCss).toContain(".text-foreground{color:var(--foreground)}");
     expect(shadowCss).toContain(
       ".focus-visible\\:border-ring:focus-visible{border-color:var(--ring)}",
     );
@@ -184,6 +199,12 @@ describe("choice-group static render and shared theme styles", () => {
       /\.\\\[overflow-wrap\\:anywhere\\\]\{overflow-wrap:anywhere\}/,
     );
     expect(shadowCss).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\{(?:[^{}]*\{[^{}]*\})*\.motion-reduce\\:transition-none\{transition-property:none\}/,
+    );
+    expect(shadowCss).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\{(?:[^{}]*\{[^{}]*\})*\.motion-reduce\\:duration-0\{[^}]*transition-duration:0m?s[^}]*\}/,
+    );
+    expect(shadowCss).toMatch(
       /\.aria-pressed\\:border-primary\\!\[aria-pressed=["']?true["']?\]\{border-color:var\(--primary\)\s*!important\}/,
     );
     expect(shadowCss).toMatch(
@@ -195,4 +216,149 @@ describe("choice-group static render and shared theme styles", () => {
     expect(shadowCss).not.toMatch(/data-piece=["']?choice-group["']?/);
     expect(shadowCss).not.toContain("--cc-choice-");
   });
+});
+
+describe("choice-group computed dark light-DOM and reduced-motion styles", () => {
+  let browser: Browser;
+
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 45_000);
+
+  test(
+    "uses dark foreground token on unpressed labels in light-DOM dark containers and disables transitions with reduced motion",
+    async () => {
+      const markup = renderToStaticMarkup(
+        React.createElement(ChoiceGroup, {
+          condition: "delivery",
+          label: "Delivery pace",
+          value: "express",
+          options: DELIVERY_OPTIONS,
+        }),
+      );
+      const { shadowCss } = getCompiledStyles();
+      const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>${shadowCss}</style>
+    <style>
+      body { margin: 0; color: rgb(0, 0, 0); background: rgb(255, 255, 255); }
+    </style>
+  </head>
+  <body>
+    <div id="dark-class" class="dark" style="background: var(--background)">
+      <span class="fg-probe" style="color: var(--foreground)"></span>
+      <span class="primary-fg-probe" style="color: var(--primary-foreground)"></span>
+      <span class="primary-bg-probe" style="background-color: var(--primary)"></span>
+      ${markup}
+    </div>
+    <div id="dark-attr" data-theme="dark" style="background: var(--background)">
+      <span class="fg-probe" style="color: var(--foreground)"></span>
+      ${markup}
+    </div>
+  </body>
+</html>`;
+
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 900 },
+      });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      const readStyles = () =>
+        page.evaluate(() => {
+          const readContainer = (id: string) => {
+            const container = document.getElementById(id);
+            const fgProbe = container?.querySelector<HTMLElement>(".fg-probe");
+            const unpressed = container?.querySelector<HTMLButtonElement>(
+              'button[aria-pressed="false"]',
+            );
+            const pressed = container?.querySelector<HTMLButtonElement>(
+              'button[aria-pressed="true"]',
+            );
+            if (!container || !fgProbe || !unpressed || !pressed) {
+              throw new Error(`Missing expected nodes inside #${id}`);
+            }
+            const unpressedStyle = getComputedStyle(unpressed);
+            const pressedStyle = getComputedStyle(pressed);
+            const primaryFgProbe =
+              container.querySelector<HTMLElement>(".primary-fg-probe");
+            const primaryBgProbe =
+              container.querySelector<HTMLElement>(".primary-bg-probe");
+            return {
+              fgProbe: getComputedStyle(fgProbe).color,
+              primaryFgProbe: primaryFgProbe
+                ? getComputedStyle(primaryFgProbe).color
+                : null,
+              primaryBgProbe: primaryBgProbe
+                ? getComputedStyle(primaryBgProbe).backgroundColor
+                : null,
+              unpressedColor: unpressedStyle.color,
+              pressedColor: pressedStyle.color,
+              pressedBg: pressedStyle.backgroundColor,
+              unpressedTransitionProperty: unpressedStyle.transitionProperty,
+              unpressedTransitionDuration: unpressedStyle.transitionDuration,
+              pressedTransitionProperty: pressedStyle.transitionProperty,
+              pressedTransitionDuration: pressedStyle.transitionDuration,
+            };
+          };
+          return {
+            bodyColor: getComputedStyle(document.body).color,
+            darkClass: readContainer("dark-class"),
+            darkAttr: readContainer("dark-attr"),
+          };
+        });
+
+      try {
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await page.setContent(html, { waitUntil: "load" });
+        const normalMotion = await readStyles();
+
+        expect(normalMotion.darkClass.fgProbe).not.toBe(normalMotion.bodyColor);
+        expect(normalMotion.darkClass.unpressedColor).toBe(
+          normalMotion.darkClass.fgProbe,
+        );
+        expect(normalMotion.darkClass.pressedColor).toBe(
+          normalMotion.darkClass.primaryFgProbe,
+        );
+        expect(normalMotion.darkClass.pressedBg).toBe(
+          normalMotion.darkClass.primaryBgProbe,
+        );
+        expect(normalMotion.darkClass.pressedColor).not.toBe(
+          normalMotion.darkClass.unpressedColor,
+        );
+        expect(normalMotion.darkAttr.fgProbe).not.toBe(normalMotion.bodyColor);
+        expect(normalMotion.darkAttr.unpressedColor).toBe(
+          normalMotion.darkAttr.fgProbe,
+        );
+        expect(normalMotion.darkClass.unpressedTransitionProperty).toBe("all");
+        expect(
+          parseFloat(normalMotion.darkClass.unpressedTransitionDuration),
+        ).toBeGreaterThan(0);
+        expect(normalMotion.darkClass.pressedTransitionProperty).toBe("all");
+        expect(
+          parseFloat(normalMotion.darkClass.pressedTransitionDuration),
+        ).toBeGreaterThan(0);
+
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const reducedMotion = await readStyles();
+
+        expect(reducedMotion.darkClass.unpressedTransitionProperty).toBe(
+          "none",
+        );
+        expect(reducedMotion.darkClass.unpressedTransitionDuration).toBe("0s");
+        expect(reducedMotion.darkClass.pressedTransitionProperty).toBe("none");
+        expect(reducedMotion.darkClass.pressedTransitionDuration).toBe("0s");
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    },
+    25_000,
+  );
 });
