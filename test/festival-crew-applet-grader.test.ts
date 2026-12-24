@@ -584,6 +584,8 @@ describe("invented-festival-crew whole-applet browser grader calibration", () =>
     "passes the working festival-crew applet built from decision.json and rejects double-booking, a stale diagram, a missing skill treated as covered and a wrong winner for exact failures at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-festival-crew").decision as unknown as FestivalAuthorDecision;
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedChoiceOrder = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
       const grading = buildFestivalCrewGradingSpec(loadDecisionGrading("invented-festival-crew"));
       const adapter = createReferenceFestivalCrewAdapter();
 
@@ -714,8 +716,12 @@ describe("invented-festival-crew whole-applet browser grader calibration", () =>
           expect(working.states.returnToDefaultOk).toBe(true);
           expect(working.states.noRecordOk).toBe(true);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.labels).toEqual(expectedChoiceOrder);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           for (const variant of cases.filter((v) => v !== "working")) {
             const run = runFor(variant);
