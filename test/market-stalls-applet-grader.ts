@@ -75,7 +75,6 @@ export interface MarketStallsGradingSpec {
   pickTestExpectedRainBenchmarkLeaders: readonly string[];
   pickTestExpectedWinners: readonly string[];
   pickTestExpectedWorstGap: number;
-  pickTargetLabel: string;
   leadChecks: {
     heading: RegExp;
     purpose: RegExp;
@@ -1183,13 +1182,13 @@ export async function gradeMarketStallsApplet(
     if (!rainProfitPreservedOk) reasons.push("digits:rain-profit-not-preserved");
     const digitsPassed = focusSequenceOk && enterNoRecordOk && rainProfitPreservedOk;
 
-    // 5. Labelled one-step Pick B once at X = 90, confirmation, and Undo preserving X = 90 + recommendation
+    // 5. Labelled one-step Pick and Undo across all three stalls at X = 90, preserving X = 90 + recommendation
     let rainProfitPreservedAfterUndoOk = true;
     let activeRecommendationAfterUndoOk = true;
 
     const choiceSteps = await gradePickUndoChoices(
       page,
-      [grading.pickTargetLabel],
+      optionLabels,
       useTouch,
       reasons,
       async (label) => {
@@ -1253,7 +1252,7 @@ export async function gradeMarketStallsApplet(
     );
 
     const choicesPassed =
-      choiceSteps.length === 1 &&
+      choiceSteps.length === optionLabels.length &&
       choiceSteps.every((s) => s.ok) &&
       rainProfitPreservedAfterUndoOk &&
       activeRecommendationAfterUndoOk;
