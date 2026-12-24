@@ -1,0 +1,11 @@
+@import "../src/shadcn/styles.css";
+@source "../src/shadcn";
+@source "../src/pieces/agent-shared";
+@source "../src/pieces/agent-lanes";
+@source "../src/pieces/agent-task-card";
+@source "../src/pieces/agent-branches";
+@source "../src/pieces/fan-out-grid";
+@source "../src/pieces/agent-tree";
+@source "../src/pieces/agent-crew";
+@source "../src/pieces/multi-agent-run";
+@source "../src/pieces/agent-group";

@@ -149,8 +149,8 @@ describe("disclosure card static browser entry", () => {
   }, 45_000);
 
   for (const viewport of [
-    { name: "desktop-1280", width: 1280, height: 900 },
-    { name: "phone-390", width: 390, height: 844 },
+    { name: "desktop-1280", width: 1280, height: 900, hasTouch: false, isMobile: false },
+    { name: "phone-390", width: 390, height: 844, hasTouch: true, isMobile: true },
   ]) {
     test(
       `renders, toggles via keyboard and pointer, preserves focus, and unmounts cleanly on a static page (${viewport.name})`,
@@ -158,6 +158,8 @@ describe("disclosure card static browser entry", () => {
         const server = startStaticServer(STATIC_PAGE_HTML);
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
+          hasTouch: viewport.hasTouch,
+          isMobile: viewport.isMobile,
         });
         const page = await context.newPage();
         const errors: string[] = [];
@@ -228,6 +230,8 @@ describe("disclosure card static browser entry", () => {
               cardRadius: parseFloat(cardStyle.borderTopLeftRadius),
               cardShadow: cardStyle.boxShadow,
               cardBg: cardStyle.backgroundColor,
+              coarsePointer: window.matchMedia("(pointer: coarse)").matches,
+              triggerHeight: trigger.getBoundingClientRect().height,
               unfocusedTriggerShadow: triggerStyle.boxShadow,
               overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
             };
@@ -258,6 +262,12 @@ describe("disclosure card static browser entry", () => {
           expect(initial.cardRadius).toBeGreaterThan(0);
           expect(initial.cardShadow).not.toBe("none");
           expect(initial.cardBg).not.toBe("rgba(0, 0, 0, 0)");
+          expect(initial.coarsePointer).toBe(viewport.hasTouch);
+          if (viewport.hasTouch) {
+            expect(initial.triggerHeight).toBeGreaterThanOrEqual(44);
+          } else {
+            expect(initial.triggerHeight).toBeLessThan(44);
+          }
           expect(initial.overflow).toBe(false);
 
           // Keyboard focus reaches the trigger via Tab and shows the focus-visible ring
