@@ -1300,4 +1300,248 @@ describe("orchard practice standalone demo interactions", () => {
     },
     45_000,
   );
+
+  test(
+    "step 2 keeps latest pick consistent and view-replacement keyboard paths focus visible controls",
+    async () => {
+      const server = startDemoServer();
+      const origin = `http://127.0.0.1:${server.port}`;
+
+      const focusAndEnter = async (page: Page, selector: string, readySel: string) => {
+        await page.evaluate((sel: string) => {
+          const btn = document
+            .getElementById("orchard-practice-host")!
+            .shadowRoot!.querySelector<HTMLButtonElement>(sel)!;
+          btn.scrollIntoView({ block: "center", inline: "nearest" });
+          btn.focus();
+        }, selector);
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          (sel: string) =>
+            Boolean(
+              document
+                .getElementById("orchard-practice-host")
+                ?.shadowRoot?.querySelector(sel),
+            ),
+          readySel,
+        );
+      };
+
+      const readDestination = (page: Page, focusSel: string, regionSel: string) =>
+        page.evaluate(
+          (args: { focusSel: string; regionSel: string }) => {
+            const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+            const inView = (el: HTMLElement | null) => {
+              if (!el) return false;
+              const r = el.getBoundingClientRect();
+              return r.height > 0 && r.top >= -1 && r.bottom <= window.innerHeight + 1;
+            };
+            const active = shadow.activeElement as HTMLElement | null;
+            return {
+              focusMatches: Boolean(active?.matches(args.focusSel)),
+              focusVisible: Boolean(active?.matches(":focus-visible")),
+              focusInView: inView(active),
+              regionInView: inView(shadow.querySelector<HTMLElement>(args.regionSel)),
+            };
+          },
+          { focusSel, regionSel },
+        );
+
+      const readStep2State = (page: Page) =>
+        page.evaluate(() => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const active = shadow.activeElement as HTMLElement | null;
+          const activeRect = active?.getBoundingClientRect() ?? null;
+          const actionBtn = shadow.querySelector<HTMLButtonElement>(
+            '[data-slot="demo-selection-result"] button[data-demo-drilldown-action]',
+          );
+          return {
+            fanOutDetail: shadow.querySelector('[data-slot="fan-out-detail"]') !== null,
+            branchDetail: shadow.querySelector('[data-slot="branch-detail"]') !== null,
+            s6Selected: shadow
+              .querySelector('button[data-fan-out-id="S6"]')
+              ?.getAttribute("data-selected"),
+            s5Selected: shadow
+              .querySelector('button[data-branch-id="S5"]')
+              ?.getAttribute("data-selected"),
+            announcement:
+              shadow.querySelector('[data-slot="demo-announcement"]')?.textContent?.trim() ?? "",
+            resultText:
+              shadow.querySelector('[data-slot="demo-selection-result"]')?.textContent?.trim() ??
+              "",
+            crewAction: actionBtn?.getAttribute("data-demo-drilldown-action") ?? null,
+            crewLabel: actionBtn?.textContent?.trim() ?? null,
+            activeBranchId: active?.getAttribute("data-branch-id") ?? null,
+            activeInView:
+              activeRect !== null &&
+              activeRect.height > 0 &&
+              activeRect.top >= -1 &&
+              activeRect.bottom <= window.innerHeight + 1,
+          };
+        });
+
+      try {
+        for (const viewport of [
+          { width: 320, height: 568 },
+          { width: 390, height: 844 },
+          { width: 1280, height: 800 },
+        ]) {
+          const context = await browser.newContext({ viewport, hasTouch: false });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+
+          try {
+            await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+            await page.waitForFunction(
+              () => document.documentElement.dataset.orchardPracticeReady === "yes",
+            );
+
+            // Tree "Inspect S5 in crew" moves focus to visible S5 crew trigger
+            const coord = await tabToShadowSelector(
+              page,
+              'button[data-agent-tree-node="coordinator"]',
+              20,
+            );
+            expect(coord.reached).toBe(true);
+            await page.keyboard.press("ArrowDown"); // t-15
+            await page.keyboard.press("ArrowDown"); // t-15-s6
+            await page.keyboard.press("ArrowDown"); // t-15-s5
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(() =>
+              Boolean(
+                document
+                  .getElementById("orchard-practice-host")
+                  ?.shadowRoot?.querySelector('button[data-demo-drilldown-action="open-s5-crew"]'),
+              ),
+            );
+            const crewJump = await tabToShadowSelector(
+              page,
+              'button[data-demo-drilldown-action="open-s5-crew"]',
+              10,
+            );
+            expect(crewJump.reached).toBe(true);
+            expect(crewJump.focusVisible).toBe(true);
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return (
+                shadow
+                  ?.querySelector('[data-slot="demo-stage"]')
+                  ?.getAttribute("data-active-step") === "t15-crew" &&
+                shadow?.querySelector('[data-member-id="s5"] [data-slot="agent-crew-detail"]') !==
+                  null
+              );
+            });
+            expect(
+              await readDestination(
+                page,
+                '[data-piece="agent-crew"] button[data-agent-crew-member="s5"]',
+                '[data-member-id="s5"] [data-slot="agent-crew-detail"]',
+              ),
+            ).toEqual({
+              focusMatches: true,
+              focusVisible: true,
+              focusInView: true,
+              regionInView: true,
+            });
+
+            // Replay "Open 6:45 AM lanes" moves focus to visible Builder lane trigger
+            const replayJump = await tabToShadowSelector(
+              page,
+              'button[data-demo-drilldown-action="open-t14-replay"]',
+              10,
+            );
+            expect(replayJump.reached).toBe(true);
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return (
+                shadow
+                  ?.querySelector('[data-slot="demo-stage"]')
+                  ?.getAttribute("data-active-step") === "t14-replay"
+              );
+            });
+            const lanesJump = await tabToShadowSelector(
+              page,
+              'button[data-demo-drilldown-action="open-t14-lanes"]',
+              10,
+            );
+            expect(lanesJump.reached).toBe(true);
+            expect(lanesJump.focusVisible).toBe(true);
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return (
+                shadow
+                  ?.querySelector('[data-slot="demo-stage"]')
+                  ?.getAttribute("data-active-step") === "t14-lanes-card"
+              );
+            });
+            expect(
+              await readDestination(
+                page,
+                '[data-piece="agent-lanes"] button[data-lane-trigger="builder"]',
+                '[data-piece="agent-lanes"] [data-lane-id="builder"]',
+              ),
+            ).toEqual({
+              focusMatches: true,
+              focusVisible: true,
+              focusInView: true,
+              regionInView: true,
+            });
+
+            // Step 2: select grid S6 then branch S5 without hiding S6 -> latest pick consistent
+            await focusAndEnter(
+              page,
+              'button[data-demo-step="t15-grid-branches"]',
+              '[data-slot="demo-stage"][data-active-step="t15-grid-branches"]',
+            );
+            await focusAndEnter(page, 'button[data-fan-out-id="S6"]', '[data-slot="fan-out-detail"]');
+            const afterS6 = await readStep2State(page);
+            expect(afterS6.fanOutDetail).toBe(true);
+            expect(afterS6.branchDetail).toBe(false);
+            expect(afterS6.s6Selected).toBe("true");
+            expect(afterS6.announcement).toContain("S6");
+            expect(afterS6.resultText).toContain("S6 · Bay C export");
+            expect(afterS6.crewAction).toBe("open-crew-s6");
+            expect(afterS6.crewLabel).toBe("Inspect S6 in crew");
+
+            await focusAndEnter(page, 'button[data-branch-id="S5"]', '[data-slot="branch-detail"]');
+            const afterS5 = await readStep2State(page);
+            expect(afterS5.fanOutDetail).toBe(false);
+            expect(afterS5.s6Selected).toBe("false");
+            expect(afterS5.branchDetail).toBe(true);
+            expect(afterS5.s5Selected).toBe("true");
+            expect(afterS5.announcement).toContain("S5");
+            expect(afterS5.resultText).toContain("S5 · Phone chart layout");
+            expect(afterS5.crewAction).toBe("open-crew-s5");
+            expect(afterS5.crewLabel).toBe("Inspect S5 in crew");
+            expect(afterS5.activeBranchId).toBe("S5");
+            expect(afterS5.activeInView).toBe(true);
+
+            // Re-picking grid S6 without hiding S5 switches view back cleanly
+            await focusAndEnter(page, 'button[data-fan-out-id="S6"]', '[data-slot="fan-out-detail"]');
+            const afterS6Again = await readStep2State(page);
+            expect(afterS6Again.fanOutDetail).toBe(true);
+            expect(afterS6Again.branchDetail).toBe(false);
+            expect(afterS6Again.s5Selected).toBe("false");
+            expect(afterS6Again.s6Selected).toBe("true");
+            expect(afterS6Again.crewAction).toBe("open-crew-s6");
+            expect(afterS6Again.crewLabel).toBe("Inspect S6 in crew");
+
+            expect(errors).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
 });

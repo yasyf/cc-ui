@@ -263,6 +263,7 @@ export function OrchardPracticeApp({
   const lanesWrapRef = React.useRef<HTMLDivElement | null>(null);
   const revealSeqRef = React.useRef<number>(0);
   const replayEventSeqRef = React.useRef<number>(0);
+  const branchAnchorRef = React.useRef<{ id: string; top: number } | null>(null);
   const lastExternalResetRef = React.useRef<number>(resetSignal);
   const lastExternalStepSeqRef = React.useRef<number>(externalStep?.seq ?? 0);
 
@@ -273,6 +274,7 @@ export function OrchardPracticeApp({
 
   const resetAll = React.useCallback(
     (message = "Practice reset to the 8 AM overview.") => {
+      branchAnchorRef.current = null;
       setStep(initialStep);
       setTreeExpandedIds([...INITIAL_TREE_EXPANDED]);
       setTreeSelectedId(null);
@@ -443,14 +445,53 @@ export function OrchardPracticeApp({
           '[data-piece="agent-crew"] [data-member-id]',
         ),
       ).find((el) => el.getAttribute("data-member-id") === pendingReveal.memberId);
-      if (member) revealRangeInView(member);
+      if (member) {
+        revealRangeInView(member);
+        const trigger = member.querySelector<HTMLButtonElement>(
+          "button[data-agent-crew-member]",
+        );
+        if (trigger) {
+          revealRangeInView(trigger);
+          trigger.focus({ preventScroll: true });
+        }
+      }
     } else if (pendingReveal.kind === "t14-replay") {
       revealReplayInView(stage);
     } else if (pendingReveal.kind === "stage-top") {
       const first = stage.firstElementChild as HTMLElement | null;
-      if (first) revealRangeInView(first);
+      if (first) {
+        revealRangeInView(first);
+        const target = first.querySelector<HTMLButtonElement>(
+          'button:not([disabled]):not([tabindex="-1"])',
+        );
+        if (target) {
+          revealRangeInView(target);
+          target.focus({ preventScroll: true });
+        }
+      }
     }
   }, [pendingReveal]);
+
+  useIsomorphicLayoutEffect(() => {
+    const anchor = branchAnchorRef.current;
+    if (!anchor) return;
+    branchAnchorRef.current = null;
+    const lane = Array.from(
+      stageRef.current?.querySelectorAll<HTMLElement>(
+        '[data-piece="agent-branches"] button[data-branch-id]',
+      ) ?? [],
+    ).find((el) => el.getAttribute("data-branch-id") === anchor.id);
+    const win = lane?.ownerDocument.defaultView;
+    if (!lane || !win) return;
+    const delta = anchor.top - lane.getBoundingClientRect().top;
+    if (Math.abs(delta) > 1) {
+      win.scrollTo({
+        top: Math.max(0, Math.round(win.scrollY - delta)),
+        left: win.scrollX,
+        behavior: "instant",
+      });
+    }
+  }, [branchSelectedId, gridSelectedId]);
 
   useIsomorphicLayoutEffect(() => {
     if (!pendingReplayEvent) return;
@@ -996,6 +1037,7 @@ export function OrchardPracticeApp({
               onSelect={(item) => {
                 setGridSelectedId(item?.id ?? null);
                 if (item) {
+                  setBranchSelectedId(null);
                   setAnnouncement(
                     `Opened ${item.id} (${item.label}) in fan-out grid: ${item.status}${item.at ? ` · ${item.at}` : ""}.`,
                   );
@@ -1016,8 +1058,22 @@ export function OrchardPracticeApp({
               join={{ label: "Join", waitingOn: ["S5"] }}
               selectedId={branchSelectedId}
               onSelect={(branch) => {
+                if (branch && gridSelectedId !== null) {
+                  const lane = Array.from(
+                    stageRef.current?.querySelectorAll<HTMLElement>(
+                      '[data-piece="agent-branches"] button[data-branch-id]',
+                    ) ?? [],
+                  ).find((el) => el.getAttribute("data-branch-id") === branch.id);
+                  if (lane) {
+                    branchAnchorRef.current = {
+                      id: branch.id,
+                      top: lane.getBoundingClientRect().top,
+                    };
+                  }
+                }
                 setBranchSelectedId(branch?.id ?? null);
                 if (branch) {
+                  setGridSelectedId(null);
                   setAnnouncement(
                     branch.id === "S5"
                       ? "Opened S5 branch details: Running (attempt 2) · join waits for S5 · since 6:30 AM."
