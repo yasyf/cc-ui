@@ -37,6 +37,7 @@ const STATIC_PAGE_HTML = `<!doctype html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
     <title>Disclosure card static fixture</title>
     <style>
       body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; }
