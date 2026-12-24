@@ -2,6 +2,7 @@ import type { Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   escapeRegExp,
   gradePickUndoChoices,
   hasLeadingMatch,
@@ -90,6 +91,7 @@ export interface QuietGradingSpec {
   };
   comparisonSwitchCheck: {
     pinOption: string;
+    pinnedTitle: string;
     switchOption: string;
     pinnedPatterns: readonly RegExp[];
     switchedPatterns: readonly RegExp[];
@@ -158,6 +160,7 @@ export interface QuietGradeReport {
   };
   comparison: {
     pinOk: boolean;
+    pinVisibleOk: boolean;
     retainedFirstOk: boolean;
     switchedActiveOk: boolean;
     deltaOk: boolean;
@@ -417,6 +420,7 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
     let minOptionLabelPx = Infinity;
     const comparisonReport = {
       pinOk: false,
+      pinVisibleOk: false,
       retainedFirstOk: false,
       switchedActiveOk: false,
       deltaOk: false,
@@ -575,13 +579,20 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
         (await pinOptBtn.count()) === 1 &&
         (await switchOptBtn.count()) === 1 &&
         (await pinBtn.count()) === 1 &&
-        (await pinBtn.isVisible())
+        (await pinBtn.isVisible()) &&
+        (await pinBtn.isEnabled())
       ) {
         await activateControl(pinOptBtn.first(), useTouch);
-        await activateControl(pinBtn.first(), useTouch);
+        await pinBtn.first().evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+        const pinEffect = await checkFirstActivationVisibleEffect({
+          control: pinBtn.first(),
+          expectedConsequence: cmp.pinnedTitle,
+          useTouch,
+        });
         const afterPinText = normalizeSpace(await compareRegion.innerText());
         comparisonReport.pinOk =
           afterPinText.includes(cmp.pinOption) && cmp.pinnedPatterns.every((p) => p.test(afterPinText));
+        comparisonReport.pinVisibleOk = pinEffect.passed;
 
         await activateControl(switchOptBtn.first(), useTouch);
         const afterSwitchSelected = normalizeSpace(await selectedRegion.innerText());
@@ -595,12 +606,16 @@ export async function gradeQuietApplet(page: Page, grading: QuietGradingSpec): P
         comparisonReport.deltaOk = cmp.deltaPatterns.every((p) => p.test(afterSwitchCompare));
         comparisonReport.passed =
           comparisonReport.pinOk &&
+          comparisonReport.pinVisibleOk &&
           comparisonReport.retainedFirstOk &&
           comparisonReport.switchedActiveOk &&
           comparisonReport.deltaOk;
         if (!comparisonReport.pinOk) {
           reasons.push("comparison:switch-stale");
         } else {
+          if (!comparisonReport.pinVisibleOk) {
+            reasons.push(`comparison:${pinEffect.reason ?? "pin-not-visible"}`);
+          }
           if (!comparisonReport.switchedActiveOk) reasons.push("comparison:active-not-switched");
           if (!comparisonReport.retainedFirstOk) reasons.push("comparison:pinned-not-retained");
           if (comparisonReport.switchedActiveOk && comparisonReport.retainedFirstOk && !comparisonReport.deltaOk) {
