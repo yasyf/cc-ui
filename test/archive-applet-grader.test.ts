@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
+import type { RecordedEvent } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
@@ -102,6 +103,26 @@ const PIECE_DIR = resolve(import.meta.dir, "..", "src", "pieces", "answer-pick")
 const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
 const JS_HEADERS = { "content-type": "text/javascript; charset=utf-8" };
 const HTML_ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const ALL_ARCHIVE_POINTER_PICK_LABELS = [
+  "Standard (EU)",
+  "Standard (US)",
+  "Cool (EU)",
+  "Cool (US)",
+  "Cold (EU)",
+  "Cold, one zone (EU)",
+  "Frozen (EU)",
+  "Deep (EU)",
+  "Deep (US)",
+  "Cold, one-year hold (EU)",
+  "Flat-rate (EU)",
+] as const;
+const DECOY_POINTER_PICK_LABELS = ["Cold (EU)", "Cold, one-year hold (EU)", "Flat-rate (EU)"] as const;
+
+interface WorkingChoiceEventLog {
+  picks: RecordedEvent[];
+  recorded: RecordedEvent[];
+  undos: RecordedEvent[];
+}
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => HTML_ESC[ch] ?? ch);
 
@@ -1099,7 +1120,7 @@ function buildArchiveGradingSpec(gradingKey: DecisionGradingKey): ArchiveGrading
     digitTestAnchorLabel: "Cold (EU)",
     keyboardPickLabel: "Cold, one-year hold (EU)",
     keyboardFilterQuery: "one-year",
-    pointerPickLabels: ["Cold (EU)", "Cold, one-year hold (EU)", "Flat-rate (EU)"],
+    pointerPickLabels: ALL_ARCHIVE_POINTER_PICK_LABELS,
   };
 }
 
@@ -1243,6 +1264,17 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
     async () => {
       const authorDecision = loadDecisionInput("invented-photo-archive").decision as unknown as ArchiveAuthorDecision;
       const grading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
+      const decoyGrading: ArchiveGradingSpec = {
+        ...grading,
+        pointerPickLabels: DECOY_POINTER_PICK_LABELS,
+      };
+      const allTierIdentities = authorDecision.tiers.map(({ id, label }) => ({ id, label }));
+      const expectedKeyboardIdentity = allTierIdentities.find((tier) => tier.label === grading.keyboardPickLabel);
+      if (!expectedKeyboardIdentity) {
+        throw new Error(`Missing keyboard pick tier: ${grading.keyboardPickLabel}`);
+      }
+      const expectedPointerIdentities = [...allTierIdentities.slice(1), ...allTierIdentities.slice(0, 1)];
+      const expectedWorkingEvents = [expectedKeyboardIdentity, ...expectedPointerIdentities];
 
       const htmlByVariant: Record<ArchiveCalibrationVariant, string> = {
         working: buildArchiveAppletHtml(authorDecision, "working"),
@@ -1333,6 +1365,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           initialIdentical: boolean;
           strictWaitInitialIdentical: boolean;
           working: ArchiveGradeReport;
+          workingEvents: WorkingChoiceEventLog;
           decoy: ArchiveGradeReport;
           strictWaitDecoy: ArchiveGradeReport;
         }> = [];
@@ -1342,11 +1375,67 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
             withReadyPage(browser, `${base}/${variant}`, vp, async (page) => {
               const initialText = (await page.locator("body").innerText()).trim();
               const initialShot = await page.screenshot({ fullPage: true });
-              const report = await gradeArchiveApplet(page, grading);
-              return { initialText, initialShot, report };
+              if (variant === "working") {
+                await page.evaluate(() => {
+                  const sym = Symbol.for("cc.ui.archiveTest.events");
+                  const doc = document as unknown as Record<symbol, unknown>;
+                  const readDetail = (ev: Event) => {
+                    const detail = (ev as CustomEvent<{ id?: unknown; label?: unknown } | null>).detail;
+                    return {
+                      id: typeof detail?.id === "string" ? detail.id : null,
+                      label: typeof detail?.label === "string" ? detail.label : null,
+                    };
+                  };
+                  const log = {
+                    picks: [] as Array<{ id: string | null; label: string | null }>,
+                    recorded: [] as Array<{ id: string | null; label: string | null }>,
+                    undos: [] as Array<{ id: string | null; label: string | null }>,
+                    onPick(ev: Event) {
+                      log.picks.push(readDetail(ev));
+                      const statusEl = document.querySelector<HTMLElement>('[data-ap-state="recorded"]');
+                      log.recorded.push({
+                        id: statusEl?.dataset.apRecordedId ?? null,
+                        label: statusEl?.dataset.apRecordedLabel ?? null,
+                      });
+                    },
+                    onUndo(ev: Event) {
+                      log.undos.push(readDetail(ev));
+                    },
+                  };
+                  document.addEventListener("cc-pick", log.onPick);
+                  document.addEventListener("cc-undo", log.onUndo);
+                  doc[sym] = log;
+                });
+              }
+              const report = await gradeArchiveApplet(page, variant === "working" ? grading : decoyGrading);
+              const events: WorkingChoiceEventLog | null =
+                variant === "working"
+                  ? await page.evaluate((): WorkingChoiceEventLog => {
+                      const sym = Symbol.for("cc.ui.archiveTest.events");
+                      const doc = document as unknown as Record<
+                        symbol,
+                        | {
+                            picks: Array<{ id: string | null; label: string | null }>;
+                            recorded: Array<{ id: string | null; label: string | null }>;
+                            undos: Array<{ id: string | null; label: string | null }>;
+                            onPick: (ev: Event) => void;
+                            onUndo: (ev: Event) => void;
+                          }
+                        | undefined
+                      >;
+                      const log = doc[sym];
+                      if (!log) return { picks: [], recorded: [], undos: [] };
+                      document.removeEventListener("cc-pick", log.onPick);
+                      document.removeEventListener("cc-undo", log.onUndo);
+                      delete doc[sym];
+                      return { picks: log.picks, recorded: log.recorded, undos: log.undos };
+                    })
+                  : null;
+              return { initialText, initialShot, report, events };
             });
 
           const workingRun = await runWithSnapshot("working");
+          if (!workingRun.events) throw new Error("Missing working choice event log");
           const decoyRun = await runWithSnapshot("decoy");
           const strictWaitRun = await runWithSnapshot("strict-wait-decoy");
           const initialIdentical =
@@ -1362,6 +1451,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
             initialIdentical,
             strictWaitInitialIdentical,
             working: workingRun.report,
+            workingEvents: workingRun.events,
             decoy: decoyRun.report,
             strictWaitDecoy: strictWaitRun.report,
           });
@@ -1415,10 +1505,28 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           expect(res.working.digits.hostOk).toBe(true);
           expect(res.working.digits.optionOk).toBe(true);
           expect(res.working.digits.optionKeyFailures).toEqual([]);
+          expect(grading.pointerPickLabels).toEqual(ALL_ARCHIVE_POINTER_PICK_LABELS);
+          expect(grading.pointerPickLabels).toEqual(authorDecision.tiers.map((tier) => tier.label));
           expect(res.working.choices.passed).toBe(true);
           expect(res.working.choices.keyboardPickOk).toBe(true);
-          expect(res.working.choices.steps).toHaveLength(3);
-          expect(res.working.choices.steps.every((s) => s.ok)).toBe(true);
+          expect(res.working.choices.steps).toEqual(
+            ALL_ARCHIVE_POINTER_PICK_LABELS.map(() => ({
+              eventMatched: true,
+              confirmationMatched: true,
+              undoOk: true,
+              ok: true,
+            })),
+          );
+          const pointerPicks = res.workingEvents.picks.slice(1);
+          const pointerRecorded = res.workingEvents.recorded.slice(1);
+          const pointerUndos = res.workingEvents.undos.slice(1);
+          expect(res.workingEvents.picks).toEqual(expectedWorkingEvents);
+          expect(res.workingEvents.recorded).toEqual(expectedWorkingEvents);
+          expect(res.workingEvents.undos).toEqual(expectedWorkingEvents);
+          expect(new Set(pointerPicks.map((item) => item.id)).size).toBe(11);
+          expect(new Set(pointerPicks.map((item) => item.label)).size).toBe(11);
+          expect(new Set(pointerRecorded.map((item) => item.id)).size).toBe(11);
+          expect(new Set(pointerUndos.map((item) => item.id)).size).toBe(11);
 
           // Initially matched stale decoy passes static first screen & initial pictures, fails interactive checks for exact reasons
           expect(res.decoy.passed).toBe(false);
@@ -1606,7 +1714,10 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
     "isolates single faults for stale Cold (EU) and Deep (EU) pictures, missing crossing explanation, and missing host digit notice at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-photo-archive").decision as unknown as ArchiveAuthorDecision;
-      const grading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
+      const grading: ArchiveGradingSpec = {
+        ...buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive")),
+        pointerPickLabels: DECOY_POINTER_PICK_LABELS,
+      };
 
       const isolatedCases: ReadonlyArray<{
         variant: ArchiveFaultVariant;
