@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   escapeRegExp,
   hasLeadingMatch,
   installEventListeners,
@@ -13,9 +14,10 @@ import {
   recommendationStatementPattern,
   removeEventListeners,
   type ChoiceStepGradeResult,
+  type FirstActivationEffectResult,
 } from "./applet-browser-helpers.ts";
 
-export type { ChoiceStepGradeResult };
+export type { ChoiceStepGradeResult, FirstActivationEffectResult };
 
 export type LossSetting = 0 | 3 | 10;
 
@@ -76,6 +78,7 @@ export interface MugOutcomeSnapshot {
 
 export interface MugPageAdapter {
   setLoss(page: Page, loss: LossSetting, useTouch: boolean): Promise<void>;
+  locateLossControl(page: Page, loss: LossSetting): Promise<Locator | null>;
   readLoss(page: Page): Promise<LossSetting | null>;
   readOutcome(page: Page): Promise<MugOutcomeSnapshot>;
   locateBaselineReadout(page: Page): Promise<Locator | null>;
@@ -189,6 +192,46 @@ export interface MugGradeReport {
     statePreservedOk: boolean;
     passed: boolean;
   };
+  reasons: string[];
+  passed: boolean;
+}
+
+export interface MugFirstLossActivationOptions {
+  loss: LossSetting;
+  expectedConsequence: string;
+}
+
+export interface MugFirstLossActivationReport {
+  loss: LossSetting;
+  initialScrollX: number;
+  initialScrollY: number;
+  scrollXAfter: number;
+  scrollYAfter: number;
+  initialLoss: LossSetting | null;
+  lossAfter: LossSetting | null;
+  initialActiveText: string;
+  initialActiveWinners: string[];
+  initialActiveNetUsd: number | null;
+  activeTextAfter: string;
+  baselineTextAfter: string;
+  activeWinnersAfter: string[];
+  activeNetUsdAfter: number | null;
+  activeGapUsdAfter: number | null;
+  effect: FirstActivationEffectResult;
+  activeReadoutInView: boolean;
+  activeReadoutHasConsequence: boolean;
+  baselineActiveDistinctOk: boolean;
+  initialDefaultOk: boolean;
+  controlOk: boolean;
+  stockOk: boolean;
+  cashFlowsOk: boolean;
+  winnerOk: boolean;
+  gapOk: boolean;
+  baselineOk: boolean;
+  consequencesOk: boolean;
+  noRecordOk: boolean;
+  noScrollOk: boolean;
+  trustedPointerTypes: string[];
   reasons: string[];
   passed: boolean;
 }
@@ -578,6 +621,35 @@ async function hasAnswerConfirmation(page: Page): Promise<boolean> {
   return (await countVisibleLocators(answerConfirmationLocator(page))) > 0;
 }
 
+async function areElementsDistinct(a: Locator, b: Locator): Promise<boolean> {
+  const handle = await b.elementHandle();
+  if (!handle) return false;
+  try {
+    return await a.evaluate((el, other) => el !== other && !el.contains(other) && !other.contains(el), handle);
+  } finally {
+    await handle.dispose();
+  }
+}
+
+async function isLocatorInView(locator: Locator): Promise<boolean> {
+  return locator.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const { clientWidth: vw, clientHeight: vh } = document.documentElement;
+    return (
+      style.display !== "none" &&
+      style.visibility !== "hidden" &&
+      Number(style.opacity) > 0 &&
+      r.width > 0 &&
+      r.height > 0 &&
+      r.left >= -1 &&
+      r.right <= vw + 1 &&
+      r.top >= -1 &&
+      r.bottom <= vh + 1
+    );
+  });
+}
+
 async function allChoicesVisible(page: Page, optionLabels: readonly string[]): Promise<boolean> {
   const locators = await Promise.all(optionLabels.map((label) => locateDecoratedChoice(page, label)));
   return locators.length === optionLabels.length && locators.every((el) => el !== null);
@@ -748,14 +820,7 @@ export async function gradeMugReturnsApplet(
             (firstOptionY === null || box.y + box.height <= firstOptionY + 4),
         );
       if (insideFirstScreen(baseBox) && insideFirstScreen(actBox)) {
-        const activeHandle = await activeEl.elementHandle();
-        if (activeHandle) {
-          baselineActiveDistinctOk = await baselineEl.evaluate(
-            (el, other) => el !== other && !el.contains(other) && !other.contains(el),
-            activeHandle,
-          );
-          await activeHandle.dispose();
-        }
+        baselineActiveDistinctOk = await areElementsDistinct(baselineEl, activeEl);
       }
     }
     if (!baselineActiveDistinctOk) reasons.push("lead:baseline-active-not-distinct");
@@ -1125,6 +1190,196 @@ export async function gradeMugReturnsApplet(
       passed,
     };
   } finally {
+    await removeEventListeners(page);
+  }
+}
+
+export async function gradeMugReturnsFirstLossActivation(
+  page: Page,
+  grading: MugGradingSpec,
+  adapter: MugPageAdapter,
+  options: MugFirstLossActivationOptions,
+): Promise<MugFirstLossActivationReport> {
+  const step = grading.states.find((s) => s.loss === options.loss && s.key !== "return-L-3");
+  if (!step || options.loss === grading.defaultLoss) {
+    throw new Error(`No non-default mug-returns scenario step configured for L = ${options.loss}`);
+  }
+  const defaultStep = grading.states.find((s) => s.loss === grading.defaultLoss);
+  if (!defaultStep) {
+    throw new Error(`No default mug-returns scenario step configured for L = ${grading.defaultLoss}`);
+  }
+
+  const reasons: string[] = [];
+  const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+
+  await installEventListeners(page);
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.mugReturns.firstLossPointer");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const types: string[] = [];
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.isTrusted) types.push(ev.pointerType);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    doc[sym] = { types, onPointerDown };
+  });
+
+  try {
+    const initialScroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+    const lossBtn = await adapter.locateLossControl(page, options.loss);
+    if (!lossBtn) {
+      throw new Error(`Missing visible mug-returns loss control for L = ${options.loss}`);
+    }
+
+    const [initialLoss, initialOutcome, beforeLog] = await Promise.all([
+      adapter.readLoss(page),
+      adapter.readOutcome(page),
+      readEventLog(page),
+    ]);
+
+    const initialDefaultOk =
+      initialLoss === grading.defaultLoss &&
+      winnerMatchesState(initialOutcome, defaultStep) &&
+      gapMatchesState(initialOutcome, defaultStep) &&
+      baselineMatchesFixed(initialOutcome);
+    if (!initialDefaultOk) reasons.push("first-activation:not-fresh-default");
+
+    const effect = await checkFirstActivationVisibleEffect({
+      control: lossBtn,
+      expectedConsequence: options.expectedConsequence,
+      useTouch,
+    });
+
+    const [scrollAfter, lossAfter, outcomeAfter, baselineEl, activeEl, afterLog, trustedPointerTypes] =
+      await Promise.all([
+        page.evaluate(() => ({ x: window.scrollX, y: window.scrollY })),
+        adapter.readLoss(page),
+        adapter.readOutcome(page),
+        adapter.locateBaselineReadout(page),
+        adapter.locateActiveReadout(page),
+        readEventLog(page),
+        page.evaluate(() => {
+          const sym = Symbol.for("cc.ui.mugReturns.firstLossPointer");
+          const doc = document as unknown as Record<symbol, { types: string[] } | undefined>;
+          return [...(doc[sym]?.types ?? [])];
+        }),
+      ]);
+
+    const noScrollOk =
+      initialScroll.x === 0 && initialScroll.y === 0 && scrollAfter.x === 0 && scrollAfter.y === 0;
+    if (!noScrollOk) reasons.push("first-activation:scrolled");
+
+    const controlOk = lossAfter === step.loss;
+    if (!controlOk) reasons.push(`first-activation:control-mismatch:${step.key}`);
+
+    const stockOk = grading.optionLabels.every((label) =>
+      matchesOptionStock(outcomeAfter.options[label], step.options[label]),
+    );
+    if (!stockOk) reasons.push(`first-activation:stock:${step.key}`);
+
+    const cashFlowsOk = grading.optionLabels.every((label) =>
+      matchesOptionCashFlow(outcomeAfter.options[label], step.options[label]),
+    );
+    if (!cashFlowsOk) reasons.push(`first-activation:cash-flows:${step.key}`);
+
+    const winnerOk = winnerMatchesState(outcomeAfter, step);
+    if (!winnerOk) reasons.push(`first-activation:winner:${step.key}`);
+
+    const gapOk = gapMatchesState(outcomeAfter, step);
+    if (!gapOk) reasons.push(`first-activation:gap:${step.key}`);
+
+    const baselineOk = baselineMatchesFixed(outcomeAfter);
+    if (!baselineOk) reasons.push(`first-activation:baseline-drifted:${step.key}`);
+
+    const consequencesOk = grading.optionLabels.every((label) =>
+      matchesOptionConsequence(outcomeAfter.options[label].consequenceText, label, step.options[label], step),
+    );
+    if (!consequencesOk) reasons.push(`first-activation:consequences:${step.key}`);
+
+    const baselineActiveDistinctOk =
+      baselineEl !== null && activeEl !== null ? await areElementsDistinct(baselineEl, activeEl) : false;
+    if (!baselineActiveDistinctOk) reasons.push("first-activation:baseline-active-not-distinct");
+
+    const activeReadoutText = activeEl ? normalizeSpace(await activeEl.innerText()) : "";
+    const activeReadoutHasConsequence =
+      activeEl !== null && activeReadoutText.includes(normalizeSpace(options.expectedConsequence));
+    const activeReadoutInView = activeEl !== null ? await isLocatorInView(activeEl) : false;
+
+    if (!effect.passed && effect.reason) {
+      reasons.push(effect.reason);
+    } else if (!activeReadoutHasConsequence) {
+      reasons.push(`first-activation:active-readout-mismatch:${step.key}`);
+    } else if (!activeReadoutInView) {
+      reasons.push("consequence-out-of-view");
+    }
+
+    const noRecordOk =
+      afterLog.picks.length === beforeLog.picks.length && !(await hasAnswerConfirmation(page));
+    if (!noRecordOk) reasons.push("first-activation:recorded-during-explore");
+
+    const passed =
+      reasons.length === 0 &&
+      effect.passed &&
+      activeReadoutInView &&
+      activeReadoutHasConsequence &&
+      baselineActiveDistinctOk &&
+      initialDefaultOk &&
+      noScrollOk &&
+      controlOk &&
+      stockOk &&
+      cashFlowsOk &&
+      winnerOk &&
+      gapOk &&
+      baselineOk &&
+      consequencesOk &&
+      noRecordOk;
+
+    return {
+      loss: options.loss,
+      initialScrollX: initialScroll.x,
+      initialScrollY: initialScroll.y,
+      scrollXAfter: scrollAfter.x,
+      scrollYAfter: scrollAfter.y,
+      initialLoss,
+      lossAfter,
+      initialActiveText: initialOutcome.activeText,
+      initialActiveWinners: initialOutcome.activeWinners,
+      initialActiveNetUsd: initialOutcome.activeNetUsd,
+      activeTextAfter: outcomeAfter.activeText,
+      baselineTextAfter: outcomeAfter.baselineText,
+      activeWinnersAfter: outcomeAfter.activeWinners,
+      activeNetUsdAfter: outcomeAfter.activeNetUsd,
+      activeGapUsdAfter: outcomeAfter.activeGapUsd,
+      effect,
+      activeReadoutInView,
+      activeReadoutHasConsequence,
+      baselineActiveDistinctOk,
+      initialDefaultOk,
+      controlOk,
+      stockOk,
+      cashFlowsOk,
+      winnerOk,
+      gapOk,
+      baselineOk,
+      consequencesOk,
+      noRecordOk,
+      noScrollOk,
+      trustedPointerTypes,
+      reasons,
+      passed,
+    };
+  } finally {
+    await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.mugReturns.firstLossPointer");
+      const doc = document as unknown as Record<
+        symbol,
+        { onPointerDown: (ev: PointerEvent) => void } | undefined
+      >;
+      const entry = doc[sym];
+      if (!entry) return;
+      document.removeEventListener("pointerdown", entry.onPointerDown, true);
+      delete doc[sym];
+    });
     await removeEventListeners(page);
   }
 }
