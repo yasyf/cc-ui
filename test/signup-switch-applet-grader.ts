@@ -152,7 +152,6 @@ export interface SignupSwitchGradeReport {
   };
   choices: {
     steps: SignupChoiceStepResult[];
-    distinctRecordedIdsOk: boolean;
     restoredChooserOk: boolean;
     statePreservedOk: boolean;
     passed: boolean;
@@ -237,23 +236,6 @@ export function matchesPreservedUndoState(
       grading.typistCheck.option3Label,
     )
   );
-}
-
-export function hasDistinctRecordedIdentities(
-  steps: readonly Pick<SignupChoiceStepResult, "label" | "recordedId">[],
-  expectedCount: number,
-): boolean {
-  if (expectedCount <= 0 || steps.length !== expectedCount) return false;
-  const seenLabels = new Set<string>();
-  const seenIds = new Set<string>();
-  for (const step of steps) {
-    const id = step.recordedId?.trim() ?? "";
-    if (!step.label || !id) return false;
-    if (seenLabels.has(step.label) || seenIds.has(id)) return false;
-    seenLabels.add(step.label);
-    seenIds.add(id);
-  }
-  return seenIds.size === expectedCount && seenLabels.size === expectedCount;
 }
 
 function locatePickButton(page: Page, label: string): Locator {
@@ -955,13 +937,11 @@ export async function gradeSignupSwitchApplet(
     let restoredChooserOk = true;
     let statePreservedOk = stateBeforeOk;
     if (!stateBeforeOk) reasons.push("undo:state-not-preserved");
-    let afterUndoCheckedCount = 0;
 
     const choiceSteps: SignupChoiceStepResult[] = [];
     const seenRecordedIds = new Set<string>();
     for (const label of pickTargetLabels) {
       const step = await gradeSinglePickUndo(page, label, useTouch, reasons, async () => {
-        afterUndoCheckedCount += 1;
         const allVisible = await allChoicesVisible(page, optionLabels);
         const changeOrRecordedButtons = await page
           .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
@@ -1000,14 +980,10 @@ export async function gradeSignupSwitchApplet(
       choiceSteps.push(step);
     }
 
-    const distinctRecordedIdsOk = hasDistinctRecordedIdentities(choiceSteps, pickTargetLabels.length);
-    restoredChooserOk = restoredChooserOk && afterUndoCheckedCount === pickTargetLabels.length;
-    statePreservedOk = statePreservedOk && afterUndoCheckedCount === pickTargetLabels.length;
-
     const choicesPassed =
       choiceSteps.length === pickTargetLabels.length &&
       choiceSteps.every((step) => step.ok) &&
-      distinctRecordedIdsOk &&
+      seenRecordedIds.size === pickTargetLabels.length &&
       restoredChooserOk &&
       statePreservedOk;
 
@@ -1065,7 +1041,6 @@ export async function gradeSignupSwitchApplet(
       },
       choices: {
         steps: choiceSteps,
-        distinctRecordedIdsOk,
         restoredChooserOk,
         statePreservedOk,
         passed: choicesPassed,

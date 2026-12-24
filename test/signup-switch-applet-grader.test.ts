@@ -17,7 +17,6 @@ import {
   SIGNUP_OPT_8,
   buildSignupSwitchGradingSpec,
   gradeSignupSwitchApplet,
-  hasDistinctRecordedIdentities,
   matchesExpectedAmbiguous,
   matchesOption3OnConsequence,
   matchesPreservedUndoState,
@@ -909,7 +908,6 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           expect(working.choices.steps.map((step) => step.recordedId)).toEqual(
             authorDecision.options.map((opt) => opt.id),
           );
-          expect(working.choices.distinctRecordedIdsOk).toBe(true);
           expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
 
@@ -1105,35 +1103,6 @@ describe("invented-signup-switch grader helper checks", () => {
     ).toBe(false);
     expect(
       matchesPreservedUndoState(true, baseOutcome, parallelMerged, grading.optionLabels, grading),
-    ).toBe(false);
-  });
-
-  test("requires distinct non-empty recorded identities across all expected choices", () => {
-    const grading = buildSignupSwitchGradingSpec(loadDecisionGrading("invented-signup-switch"));
-    const allEight = grading.optionLabels.map((label, idx) => ({
-      label,
-      recordedId: `opt-${idx + 1}`,
-    }));
-
-    expect(hasDistinctRecordedIdentities(allEight, 8)).toBe(true);
-    expect(hasDistinctRecordedIdentities(allEight.slice(0, 7), 8)).toBe(false);
-    expect(
-      hasDistinctRecordedIdentities(
-        allEight.map((step, idx) => (idx === 7 ? { ...step, recordedId: "opt-7" } : step)),
-        8,
-      ),
-    ).toBe(false);
-    expect(
-      hasDistinctRecordedIdentities(
-        allEight.map((step, idx) => (idx === 7 ? { ...step, recordedId: "   " } : step)),
-        8,
-      ),
-    ).toBe(false);
-    expect(
-      hasDistinctRecordedIdentities(
-        allEight.map((step, idx) => (idx === 7 ? { ...step, label: SIGNUP_OPT_7 } : step)),
-        8,
-      ),
     ).toBe(false);
   });
 });

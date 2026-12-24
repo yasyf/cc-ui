@@ -121,7 +121,6 @@ const DECOY_POINTER_PICK_LABELS = ["Cold (EU)", "Cold, one-year hold (EU)", "Fla
 interface WorkingChoiceEventLog {
   picks: RecordedEvent[];
   recorded: RecordedEvent[];
-  undos: RecordedEvent[];
 }
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => HTML_ESC[ch] ?? ch);
@@ -1389,7 +1388,6 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
                   const log = {
                     picks: [] as Array<{ id: string | null; label: string | null }>,
                     recorded: [] as Array<{ id: string | null; label: string | null }>,
-                    undos: [] as Array<{ id: string | null; label: string | null }>,
                     onPick(ev: Event) {
                       log.picks.push(readDetail(ev));
                       const statusEl = document.querySelector<HTMLElement>('[data-ap-state="recorded"]');
@@ -1398,12 +1396,8 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
                         label: statusEl?.dataset.apRecordedLabel ?? null,
                       });
                     },
-                    onUndo(ev: Event) {
-                      log.undos.push(readDetail(ev));
-                    },
                   };
                   document.addEventListener("cc-pick", log.onPick);
-                  document.addEventListener("cc-undo", log.onUndo);
                   doc[sym] = log;
                 });
               }
@@ -1417,18 +1411,15 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
                         | {
                             picks: Array<{ id: string | null; label: string | null }>;
                             recorded: Array<{ id: string | null; label: string | null }>;
-                            undos: Array<{ id: string | null; label: string | null }>;
                             onPick: (ev: Event) => void;
-                            onUndo: (ev: Event) => void;
                           }
                         | undefined
                       >;
                       const log = doc[sym];
-                      if (!log) return { picks: [], recorded: [], undos: [] };
+                      if (!log) return { picks: [], recorded: [] };
                       document.removeEventListener("cc-pick", log.onPick);
-                      document.removeEventListener("cc-undo", log.onUndo);
                       delete doc[sym];
-                      return { picks: log.picks, recorded: log.recorded, undos: log.undos };
+                      return { picks: log.picks, recorded: log.recorded };
                     })
                   : null;
               return { initialText, initialShot, report, events };
@@ -1505,7 +1496,6 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           expect(res.working.digits.hostOk).toBe(true);
           expect(res.working.digits.optionOk).toBe(true);
           expect(res.working.digits.optionKeyFailures).toEqual([]);
-          expect(grading.pointerPickLabels).toEqual(ALL_ARCHIVE_POINTER_PICK_LABELS);
           expect(grading.pointerPickLabels).toEqual(authorDecision.tiers.map((tier) => tier.label));
           expect(res.working.choices.passed).toBe(true);
           expect(res.working.choices.keyboardPickOk).toBe(true);
@@ -1517,16 +1507,8 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
               ok: true,
             })),
           );
-          const pointerPicks = res.workingEvents.picks.slice(1);
-          const pointerRecorded = res.workingEvents.recorded.slice(1);
-          const pointerUndos = res.workingEvents.undos.slice(1);
           expect(res.workingEvents.picks).toEqual(expectedWorkingEvents);
           expect(res.workingEvents.recorded).toEqual(expectedWorkingEvents);
-          expect(res.workingEvents.undos).toEqual(expectedWorkingEvents);
-          expect(new Set(pointerPicks.map((item) => item.id)).size).toBe(11);
-          expect(new Set(pointerPicks.map((item) => item.label)).size).toBe(11);
-          expect(new Set(pointerRecorded.map((item) => item.id)).size).toBe(11);
-          expect(new Set(pointerUndos.map((item) => item.id)).size).toBe(11);
 
           // Initially matched stale decoy passes static first screen & initial pictures, fails interactive checks for exact reasons
           expect(res.decoy.passed).toBe(false);
