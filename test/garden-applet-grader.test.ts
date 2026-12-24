@@ -57,6 +57,7 @@ type IsolatedFault =
   | "signups-infeasible-not-struck"
   | "signups-recorded-during-explore"
   | "explorer-missing-control"
+  | "explorer-first-refusal-offscreen"
   | "explorer-dependency-refusal-missing"
   | "explorer-exclusion-refusal-missing"
   | "explorer-legal-mismatch"
@@ -519,6 +520,24 @@ function buildGardenAppletHtml(
       ? `  ${optionPicturesPanelHtml}\n\n  ${signUpsPanelHtml}`
       : `  ${signUpsPanelHtml}\n\n  ${optionPicturesPanelHtml}`;
 
+  const explorerSummaryHtml = `<div class="summary-box"${
+    fault === "explorer-first-refusal-offscreen" ? ' style="margin-top:960px"' : ""
+  }>
+      <p id="explorer-metrics"></p>
+      <p id="explorer-verdict"></p>
+      <p id="explorer-reasons"></p>
+    </div>`;
+  const explorerBodyHtml =
+    fault === "explorer-first-refusal-offscreen"
+      ? `    <div class="feat-grid">
+      ${featureCheckboxesHtml}
+    </div>
+    ${explorerSummaryHtml}`
+      : `    ${explorerSummaryHtml}
+    <div class="feat-grid">
+      ${featureCheckboxesHtml}
+    </div>`;
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -591,14 +610,7 @@ ${rulesListItemsHtml}
   <section class="panel" aria-label="Explore feature combinations">
     <h2>Explore feature combinations</h2>
     <p style="margin:0;font-size:13px;color:#475569">Toggle features to test hours, welcome points, dependency/exclusion rules, and budget affordability without recording an answer.</p>
-    <div class="feat-grid">
-      ${featureCheckboxesHtml}
-    </div>
-    <div class="summary-box">
-      <p id="explorer-metrics"></p>
-      <p id="explorer-verdict"></p>
-      <p id="explorer-reasons"></p>
-    </div>
+${explorerBodyHtml}
   </section>
 
   <section class="panel" aria-label="Record your decision">
@@ -1542,6 +1554,16 @@ function buildGardenGradingSpec(gradingKey: DecisionGradingKey): GardenGradingSp
     ],
     minPictureLabelPx: 9.5,
     signUpSteps,
+    firstRefusalCheck: {
+      signUps: 10,
+      budgetHours: 150,
+      initialFeatures: ["Rain barrels", "Raised beds", "Tool shed", "Kids' plot"],
+      toggleFeature: "Rain barrels",
+      hours: 130,
+      points: 18,
+      expectedConsequence: "Raised beds needs Rain barrels or Spigot hookup.",
+      reasonPatterns: [/raised\s+beds\s+needs\s+rain\s+barrels\s+or\s+spigot\s+hookup/i],
+    },
     explorerChecks: [
       {
         key: "beds-without-water",
@@ -1867,6 +1889,7 @@ describe("invented-garden-opening whole-applet browser grader calibration", () =
         if (step.tieExpected) expectedDecoyReasons.push(`signups-tie-missing:${step.signUps}`);
         expectedDecoyReasons.push(`signups-options-mismatch:${step.signUps}`);
       }
+      expectedDecoyReasons.push("explorer:first-refusal-mismatch");
       for (const check of grading.explorerChecks) {
         expectedDecoyReasons.push(
           check.legal ? `explorer-legal-mismatch:${check.key}` : `explorer-refusal-missing:${check.key}`,
@@ -1970,6 +1993,8 @@ describe("invented-garden-opening whole-applet browser grader calibration", () =
           expect(res.working.signUps.baselineDistinctOk).toBe(true);
           expect(res.working.signUps.unnamedLabeledOk).toBe(true);
           expect(res.working.explorer.passed).toBe(true);
+          expect(res.working.explorer.firstRefusalContentOk).toBe(true);
+          expect(res.working.explorer.firstRefusalVisibleOk).toBe(true);
           expect(res.working.explorer.steps).toHaveLength(8);
           expect(res.working.choices.passed).toBe(true);
           expect(res.working.choices.safeExploreOk).toBe(true);
@@ -1992,6 +2017,8 @@ describe("invented-garden-opening whole-applet browser grader calibration", () =
           expect(res.decoy.signUps.baselineDistinctOk).toBe(true);
           expect(res.decoy.signUps.unnamedLabeledOk).toBe(false);
           expect(res.decoy.explorer.passed).toBe(false);
+          expect(res.decoy.explorer.firstRefusalContentOk).toBe(false);
+          expect(res.decoy.explorer.firstRefusalVisibleOk).toBe(false);
           expect(res.decoy.explorer.steps.every((s) => !s.ok)).toBe(true);
           expect(res.decoy.choices.passed).toBe(false);
           expect(res.decoy.choices.safeExploreOk).toBe(true);
@@ -2328,6 +2355,7 @@ const ISOLATED_EXPECTED_REASONS: Readonly<Record<IsolatedFault, string>> = {
   "signups-infeasible-not-struck": "signups-options-mismatch:10",
   "signups-recorded-during-explore": "signups:recorded-during-explore",
   "explorer-missing-control": "missing:explorerControls",
+  "explorer-first-refusal-offscreen": "explorer:consequence-out-of-view",
   "explorer-dependency-refusal-missing": "explorer-refusal-missing:seed-without-shed",
   "explorer-exclusion-refusal-missing": "explorer-refusal-missing:both-south-lawn",
   "explorer-legal-mismatch": "explorer-legal-mismatch:drop-shed-alone",
@@ -2405,6 +2433,7 @@ const ISOLATED_FAULT_GROUPS: ReadonlyArray<{ title: string; faults: readonly Iso
     title: "feature explorer, digits/Enter, infeasible warnings, and own-answer text",
     faults: [
       "explorer-missing-control",
+      "explorer-first-refusal-offscreen",
       "explorer-dependency-refusal-missing",
       "explorer-exclusion-refusal-missing",
       "explorer-legal-mismatch",
@@ -2517,6 +2546,17 @@ async function runIsolatedFaultGroup(
           passed: false,
           reasons: [item.expectedReason],
         });
+        if (item.fault === "explorer-first-refusal-offscreen") {
+          expect({
+            firstRefusalContentOk: report.explorer.firstRefusalContentOk,
+            firstRefusalVisibleOk: report.explorer.firstRefusalVisibleOk,
+            stepsOk: report.explorer.steps.every((s) => s.ok),
+          }).toEqual({
+            firstRefusalContentOk: true,
+            firstRefusalVisibleOk: false,
+            stepsOk: true,
+          });
+        }
       }
     }
   } finally {

@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   escapeRegExp,
   gradePickUndoChoices,
   hasLeadingMatch,
@@ -50,6 +51,17 @@ export interface GardenSignUpStepExpectation {
   namedOptions: readonly GardenNamedOptionStatusExpectation[];
 }
 
+export interface GardenFirstRefusalCheck {
+  signUps: number;
+  budgetHours: number;
+  initialFeatures: readonly string[];
+  toggleFeature: string;
+  hours: number;
+  points: number;
+  expectedConsequence: string;
+  reasonPatterns: readonly RegExp[];
+}
+
 export interface GardenExplorerCheck {
   key: string;
   features: readonly string[];
@@ -79,6 +91,7 @@ export interface GardenGradingSpec {
   optionPictures: readonly GardenOptionPictureExpectation[];
   minPictureLabelPx: number;
   signUpSteps: readonly GardenSignUpStepExpectation[];
+  firstRefusalCheck: GardenFirstRefusalCheck;
   explorerChecks: readonly GardenExplorerCheck[];
   infeasiblePickCheck: {
     signUps: number;
@@ -141,6 +154,8 @@ export interface GardenGradeReport {
     passed: boolean;
   };
   explorer: {
+    firstRefusalContentOk: boolean;
+    firstRefusalVisibleOk: boolean;
     steps: ExplorerStepResult[];
     passed: boolean;
   };
@@ -554,7 +569,7 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
         const box = explorerRegion.getByRole("checkbox", {
           name: new RegExp(`^${escapeRegExp(feat)}(?:\\s|\\(|$)`, "i"),
         });
-        if ((await box.count()) !== 1 || !(await box.isVisible())) {
+        if ((await box.count()) !== 1 || !(await box.isVisible()) || !(await box.isEnabled())) {
           explorerReady = false;
           break;
         }
@@ -562,11 +577,61 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
       }
     }
 
+    let firstRefusalContentOk = false;
+    let firstRefusalVisibleOk = false;
     const explorerSteps: ExplorerStepResult[] = [];
     if (!explorerReady) {
       reasons.push("missing:explorerControls");
     } else {
+      const firstRefusal = grading.firstRefusalCheck;
+      if (signUpControlsReady) {
+        await setSignUps(signUpsInput, firstRefusal.signUps);
+      }
       const beforeExplorer = await readEventLog(page);
+
+      const initialWant = new Set(firstRefusal.initialFeatures);
+      let initialCheckedOk = true;
+      for (const feat of grading.allFeatures) {
+        const box = featureBoxes.get(feat)!;
+        if ((await box.isChecked()) !== initialWant.has(feat)) {
+          initialCheckedOk = false;
+          break;
+        }
+      }
+
+      const toggleBox = featureBoxes.get(firstRefusal.toggleFeature);
+      if (!toggleBox) {
+        reasons.push("explorer:first-refusal-mismatch");
+      } else {
+        await toggleBox.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+        const firstEffect = await checkFirstActivationVisibleEffect({
+          control: toggleBox,
+          expectedConsequence: firstRefusal.expectedConsequence,
+          useTouch,
+        });
+        const toggledOff = !(await toggleBox.isChecked());
+        const firstExplorerText = normalizeSpace(await explorerRegion.innerText());
+        const firstMetricsOk =
+          new RegExp(`\\b${firstRefusal.hours}\\s+hours?\\b`, "i").test(firstExplorerText) &&
+          new RegExp(`\\b${firstRefusal.points}\\s+(?:welcome\\s+)?points?\\b`, "i").test(firstExplorerText) &&
+          new RegExp(
+            `\\b${firstRefusal.hours}\\s*h(?:ours?)?\\s+fits\\s+${firstRefusal.budgetHours}\\s*h(?:ours?)?\\b`,
+            "i",
+          ).test(firstExplorerText);
+        const firstMarkedIllegal =
+          /\billegal\s+combination\b/i.test(firstExplorerText) && !/\blegal\s+bundle\b/i.test(firstExplorerText);
+        const firstReasonsMatched = firstRefusal.reasonPatterns.every((pat) => pat.test(firstExplorerText));
+
+        firstRefusalContentOk =
+          initialCheckedOk && toggledOff && firstMetricsOk && firstMarkedIllegal && firstReasonsMatched;
+        firstRefusalVisibleOk = firstEffect.passed;
+        if (!firstRefusalContentOk) {
+          reasons.push("explorer:first-refusal-mismatch");
+        } else if (!firstRefusalVisibleOk) {
+          reasons.push(`explorer:${firstEffect.reason ?? "first-refusal-not-visible"}`);
+        }
+      }
+
       for (const check of grading.explorerChecks) {
         const wantSet = new Set(check.features);
         for (const feat of grading.allFeatures) {
@@ -608,7 +673,11 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
       }
     }
     const explorerPassed =
-      explorerReady && explorerSteps.length === grading.explorerChecks.length && explorerSteps.every((s) => s.ok);
+      explorerReady &&
+      firstRefusalContentOk &&
+      firstRefusalVisibleOk &&
+      explorerSteps.length === grading.explorerChecks.length &&
+      explorerSteps.every((s) => s.ok);
 
     // 5. Safe exploration (digits 1-6 focus only, Enter no commit), infeasible pick warning, own-answer text, Undo keeps sign-ups, real answer-pick sweep
     if (signUpControlsReady) {
@@ -893,6 +962,8 @@ export async function gradeGardenApplet(page: Page, grading: GardenGradingSpec):
         passed: signUpsPassed,
       },
       explorer: {
+        firstRefusalContentOk,
+        firstRefusalVisibleOk,
         steps: explorerSteps,
         passed: explorerPassed,
       },
