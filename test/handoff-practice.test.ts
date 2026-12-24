@@ -111,6 +111,9 @@ async function readFleetDemoSnapshot(page: Page) {
             (el) => el.dataset.nodeId ?? "",
           )
         : [],
+      fleetText: section?.textContent?.trim() ?? "",
+      decisionPanelPresent:
+        shadow.querySelector('[data-slot="handoff-decision-panel"]') !== null,
       activeTreeNode: active?.getAttribute("data-agent-tree-node") ?? null,
       focusVisible: Boolean(active?.matches(":focus-visible")),
       undersizedButtons,
@@ -337,9 +340,9 @@ describe("handoff practice undo deadline and expiry focus", () => {
               "faster-map",
               "t-11",
               "t-12",
-              "t-14",
               "dark-mode",
             ]);
+            expect(initial.fleetText).not.toMatch(/\bT-14\b/i);
             expect(initial.undersizedButtons).toEqual([]);
             expect(initial.overflow).toBe(false);
 
@@ -357,6 +360,7 @@ describe("handoff practice undo deadline and expiry focus", () => {
               "dark-mode",
               "t-13",
             ]);
+            expect(afterPointerSwitch.fleetText).not.toMatch(/\bT-14\b/i);
             expect(afterPointerSwitch.undersizedButtons).toEqual([]);
             expect(afterPointerSwitch.overflow).toBe(false);
 
@@ -379,7 +383,6 @@ describe("handoff practice undo deadline and expiry focus", () => {
               "faster-map",
               "t-11",
               "t-12",
-              "t-14",
               "dark-mode",
             ]);
             expect(afterKeyboardSwitch.activeTreeNode).toBe("faster-map");
@@ -396,6 +399,94 @@ describe("handoff practice undo deadline and expiry focus", () => {
           }
         }
       } finally {
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
+
+  test(
+    "keeps approval detail open and tree focus when pressing Escape on a fleet row",
+    async () => {
+      const server = startDemoServer();
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+      });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      try {
+        await page.goto(`http://127.0.0.1:${server.port}/index.html`, {
+          waitUntil: "load",
+        });
+        await page.waitForFunction(
+          () => document.documentElement.dataset.handoffPracticeReady === "yes",
+        );
+
+        const host = page.locator("#handoff-practice-host");
+        const fleet = host.locator('[data-slot="fleet-practice-section"]');
+
+        await host.locator("button[data-handoff-decision]").click();
+        await page.waitForFunction(() =>
+          Boolean(
+            document
+              .getElementById("handoff-practice-host")
+              ?.shadowRoot?.querySelector('[data-slot="handoff-decision-panel"]'),
+          ),
+        );
+
+        await fleet.locator('button[data-agent-tree-node="faster-map"]').focus();
+        await page.waitForFunction(
+          () =>
+            document
+              .getElementById("handoff-practice-host")
+              ?.shadowRoot?.activeElement?.getAttribute("data-agent-tree-node") ===
+            "faster-map",
+        );
+
+        await page.keyboard.press("Escape");
+        await page.evaluate(
+          () => new Promise<void>((done) => requestAnimationFrame(() => done())),
+        );
+
+        const afterFleetEscape = await readFleetDemoSnapshot(page);
+        expect(afterFleetEscape.handoffState?.decisionOpen).toBe(true);
+        expect(afterFleetEscape.decisionPanelPresent).toBe(true);
+        expect(afterFleetEscape.activeTreeNode).toBe("faster-map");
+        expect(afterFleetEscape.visibleNodeIds).toEqual([
+          "faster-map",
+          "t-11",
+          "t-12",
+          "dark-mode",
+        ]);
+        expect(afterFleetEscape.fleetText).not.toMatch(/\bT-14\b/i);
+
+        await host.locator("button[data-demo-open-approval]").focus();
+        await page.waitForFunction(() =>
+          Boolean(
+            document
+              .getElementById("handoff-practice-host")
+              ?.shadowRoot?.activeElement?.matches("button[data-demo-open-approval]"),
+          ),
+        );
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => {
+          const win = window as DemoWindow;
+          const shadow = document.getElementById("handoff-practice-host")?.shadowRoot;
+          return Boolean(
+            win.__handoffPractice?.getState().decisionOpen === false &&
+              shadow?.querySelector('[data-slot="handoff-decision-panel"]') === null &&
+              shadow?.activeElement?.matches("button[data-handoff-decision]"),
+          );
+        });
+
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
         server.stop(true);
       }
     },
