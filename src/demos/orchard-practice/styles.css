@@ -17,3 +17,8 @@
     min-width: 44px;
   }
 }
+
+[data-orchard-practice-root] [data-slot="multi-agent-run-lead-status"] {
+  min-width: 4.5rem;
+  justify-content: center;
+}

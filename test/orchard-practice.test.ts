@@ -999,4 +999,168 @@ describe("orchard practice standalone demo interactions", () => {
     },
     45_000,
   );
+
+  test(
+    "phone jump actions reveal targets and Next event shows appended event without page scroll or focus loss",
+    async () => {
+      const server = startDemoServer();
+      const origin = `http://127.0.0.1:${server.port}`;
+
+      const readViewportFit = async (page: Page, selector: string) =>
+        page.evaluate((sel: string) => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const el = shadow.querySelector<HTMLElement>(sel);
+          if (!el) return { found: false, inView: false };
+          const rect = el.getBoundingClientRect();
+          return {
+            found: true,
+            inView:
+              rect.height > 0 &&
+              rect.top >= -1 &&
+              rect.bottom <= window.innerHeight + 1,
+          };
+        }, selector);
+
+      const readReplayV2State = async (page: Page) =>
+        page.evaluate(() => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const log = shadow.querySelector<HTMLElement>('[data-slot="multi-agent-run-log"]')!;
+          const v2 = shadow.querySelector<HTMLElement>('[data-event-id="v2"]')!;
+          const nextBtn = shadow.querySelector<HTMLButtonElement>(
+            "button[data-multi-agent-run-next]",
+          )!;
+          const logRect = log.getBoundingClientRect();
+          const v2Rect = v2.getBoundingClientRect();
+          const viewTop = logRect.top + log.clientTop;
+          const viewBottom = viewTop + log.clientHeight;
+          return {
+            scrollY: window.scrollY,
+            nextStillFocused: shadow.activeElement === nextBtn,
+            v2InLog: v2Rect.top >= viewTop - 1 && v2Rect.bottom <= viewBottom + 1,
+            v2InViewport: v2Rect.top >= -1 && v2Rect.bottom <= window.innerHeight + 1,
+          };
+        });
+
+      try {
+        for (const viewport of [
+          { width: 320, height: 568 },
+          { width: 390, height: 844 },
+        ]) {
+          const context = await browser.newContext({
+            viewport,
+            hasTouch: true,
+            isMobile: true,
+          });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+          const host = page.locator("#orchard-practice-host");
+          const reachAndTap = async (selector: string) => {
+            const loc = host.locator(selector);
+            await loc.evaluate((el) =>
+              el.scrollIntoView({ block: "center", inline: "nearest" }),
+            );
+            await loc.tap();
+          };
+
+          try {
+            await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+            await page.waitForFunction(
+              () => document.documentElement.dataset.orchardPracticeReady === "yes",
+            );
+
+            await reachAndTap('button[data-demo-jump="t15-s6"]');
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return Boolean(shadow?.querySelector('[data-slot="fan-out-detail"]'));
+            });
+            expect((await readViewportFit(page, '[data-slot="fan-out-detail"]')).inView).toBe(
+              true,
+            );
+            expect(
+              (await readViewportFit(page, '[data-piece="fan-out-grid"] button[data-hide-detail]'))
+                .inView,
+            ).toBe(true);
+
+            await reachAndTap('button[data-demo-jump="t15-s5"]');
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return Boolean(shadow?.querySelector('[data-slot="branch-detail"]'));
+            });
+            expect((await readViewportFit(page, '[data-slot="branch-detail"]')).inView).toBe(true);
+            expect(
+              (
+                await readViewportFit(
+                  page,
+                  '[data-piece="agent-branches"] button[data-hide-detail]',
+                )
+              ).inView,
+            ).toBe(true);
+
+            await reachAndTap('button[data-demo-jump="t14-replay"]');
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return (
+                shadow
+                  ?.querySelector('[data-slot="demo-stage"]')
+                  ?.getAttribute("data-active-step") === "t14-replay"
+              );
+            });
+            expect((await readViewportFit(page, "button[data-multi-agent-run-next]")).inView).toBe(
+              true,
+            );
+            expect((await readViewportFit(page, '[data-slot="multi-agent-run-log"]')).inView).toBe(
+              true,
+            );
+
+            const scrollBeforeTap = await page.evaluate(() => window.scrollY);
+            await host.locator("button[data-multi-agent-run-next]").tap();
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return shadow?.querySelector('[data-event-id="v2"]') !== null;
+            });
+
+            const afterTap = await readReplayV2State(page);
+            expect(Math.abs(afterTap.scrollY - scrollBeforeTap)).toBeLessThanOrEqual(1);
+            expect(afterTap.v2InLog).toBe(true);
+            expect(afterTap.v2InViewport).toBe(true);
+
+            await host.locator("button[data-multi-agent-run-reset]").tap();
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return shadow?.querySelector('[data-event-id="v2"]') === null;
+            });
+
+            const scrollBeforeKey = await page.evaluate(() => {
+              const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+              shadow
+                .querySelector<HTMLButtonElement>("button[data-multi-agent-run-next]")!
+                .focus({ preventScroll: true });
+              return window.scrollY;
+            });
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+              return shadow?.querySelector('[data-event-id="v2"]') !== null;
+            });
+
+            const afterKey = await readReplayV2State(page);
+            expect(Math.abs(afterKey.scrollY - scrollBeforeKey)).toBeLessThanOrEqual(1);
+            expect(afterKey.nextStillFocused).toBe(true);
+            expect(afterKey.v2InLog).toBe(true);
+            expect(afterKey.v2InViewport).toBe(true);
+            expect(errors).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
 });

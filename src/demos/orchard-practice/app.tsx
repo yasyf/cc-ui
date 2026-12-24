@@ -113,6 +113,90 @@ const DEFAULT_ANNOUNCEMENT =
 
 const INITIAL_TREE_EXPANDED = collectBranchIds(COORDINATOR_TREE_NODES);
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
+const REVEAL_PADDING_PX = 12;
+
+type RevealRequest =
+  | { kind: "fan-out-detail" }
+  | { kind: "branch-detail" }
+  | { kind: "crew-member"; memberId: string }
+  | { kind: "t14-replay" }
+  | { kind: "stage-top" };
+
+type PendingReveal = RevealRequest & { seq: number };
+
+function revealRangeInView(
+  topEl: HTMLElement,
+  bottomEl: HTMLElement = topEl,
+): void {
+  const win = topEl.ownerDocument.defaultView;
+  if (!win) return;
+  const topRect = topEl.getBoundingClientRect();
+  const bottomRect = bottomEl.getBoundingClientRect();
+  if (topRect.height <= 0 && bottomRect.height <= 0) return;
+  const vh = win.innerHeight;
+  if (topRect.top >= 0 && bottomRect.bottom <= vh) return;
+  const targetTop = Math.max(
+    0,
+    Math.round(win.scrollY + topRect.top - REVEAL_PADDING_PX),
+  );
+  win.scrollTo({ top: targetTop, left: win.scrollX, behavior: "instant" });
+}
+
+function revealReplayInView(container: HTMLElement): void {
+  const win = container.ownerDocument.defaultView;
+  if (!win) return;
+  const card = container.querySelector<HTMLElement>(
+    '[data-piece="multi-agent-run"]',
+  );
+  const leads = card?.querySelector<HTMLElement>(
+    '[data-slot="multi-agent-run-leads"]',
+  );
+  const controls = card?.querySelector<HTMLElement>(
+    '[data-slot="multi-agent-run-controls"]',
+  );
+  const log = card?.querySelector<HTMLElement>(
+    '[data-slot="multi-agent-run-log"]',
+  );
+  const bottomEl = log ?? controls ?? card;
+  if (!bottomEl) return;
+  const bottomRect = bottomEl.getBoundingClientRect();
+  const maxSpan = win.innerHeight - REVEAL_PADDING_PX * 2;
+  const candidates = [card, leads, controls].filter(
+    (el): el is HTMLElement => el !== null && el !== undefined,
+  );
+  let anchor: HTMLElement = controls ?? card ?? bottomEl;
+  for (const candidate of candidates) {
+    if (bottomRect.bottom - candidate.getBoundingClientRect().top <= maxSpan) {
+      anchor = candidate;
+      break;
+    }
+  }
+  revealRangeInView(anchor, bottomEl);
+}
+
+function scrollLogEventIntoView(container: HTMLElement, eventId: string): void {
+  const log = container.querySelector<HTMLElement>(
+    '[data-slot="multi-agent-run-log"]',
+  );
+  if (!log) return;
+  const target = Array.from(
+    log.querySelectorAll<HTMLElement>('[data-slot="multi-agent-run-event"]'),
+  ).find((el) => el.getAttribute("data-event-id") === eventId);
+  if (!target) return;
+  const logRect = log.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  const viewTop = logRect.top + log.clientTop;
+  const viewBottom = viewTop + log.clientHeight;
+  if (targetRect.height >= log.clientHeight || targetRect.top < viewTop) {
+    log.scrollTop += Math.round(targetRect.top - viewTop);
+  } else if (targetRect.bottom > viewBottom) {
+    log.scrollTop += Math.ceil(targetRect.bottom - viewBottom);
+  }
+}
+
 export function OrchardPracticeApp({
   initialStep = "t15-tree-group",
   resetSignal = 0,
@@ -134,12 +218,25 @@ export function OrchardPracticeApp({
   const [selectedLaneTaskId, setSelectedLaneTaskId] = React.useState<string | null>(null);
   const [taskCardOpen, setTaskCardOpen] = React.useState<boolean>(false);
   const [announcement, setAnnouncement] = React.useState<string>(DEFAULT_ANNOUNCEMENT);
+  const [pendingReveal, setPendingReveal] = React.useState<PendingReveal | null>(null);
+  const [pendingReplayEvent, setPendingReplayEvent] = React.useState<{
+    id: string;
+    seq: number;
+  } | null>(null);
 
+  const stageRef = React.useRef<HTMLElement | null>(null);
   const treeWrapRef = React.useRef<HTMLDivElement | null>(null);
   const crewWrapRef = React.useRef<HTMLDivElement | null>(null);
   const lanesWrapRef = React.useRef<HTMLDivElement | null>(null);
+  const revealSeqRef = React.useRef<number>(0);
+  const replayEventSeqRef = React.useRef<number>(0);
   const lastExternalResetRef = React.useRef<number>(resetSignal);
   const lastExternalStepSeqRef = React.useRef<number>(externalStep?.seq ?? 0);
+
+  const requestReveal = React.useCallback((target: RevealRequest) => {
+    revealSeqRef.current += 1;
+    setPendingReveal({ ...target, seq: revealSeqRef.current });
+  }, []);
 
   const resetAll = React.useCallback(
     (message = "Practice reset to the 8 AM overview.") => {
@@ -151,6 +248,8 @@ export function OrchardPracticeApp({
       setCrewSelectedId(null);
       setSelectedLaneTaskId(null);
       setTaskCardOpen(false);
+      setPendingReveal(null);
+      setPendingReplayEvent(null);
       setResetEpoch((n) => n + 1);
       setAnnouncement(message);
     },
@@ -229,7 +328,8 @@ export function OrchardPracticeApp({
     setAnnouncement(
       "Opened T-15 parallel grid with S6 selected: Bay C export failed at 3:40 AM.",
     );
-  }, []);
+    requestReveal({ kind: "fan-out-detail" });
+  }, [requestReveal]);
 
   const jumpToRunningS5 = React.useCallback(() => {
     setStep("t15-grid-branches");
@@ -239,26 +339,76 @@ export function OrchardPracticeApp({
     setAnnouncement(
       "Opened T-15 branches with S5 selected: attempt 2 running run_tests since 6:30 AM; join waits on S5.",
     );
-  }, []);
+    requestReveal({ kind: "branch-detail" });
+  }, [requestReveal]);
 
-  const jumpToCrewWorker = React.useCallback((workerId: string) => {
-    const key = workerId.toLowerCase();
-    const row = T15_WORKER_ROWS.find((w) => w.key === key || w.id === workerId);
-    setStep("t15-crew");
-    setCrewSelectedId(key);
-    setAnnouncement(
-      row?.id === "S5"
-        ? "Opened T-15 crew with S5 selected: attempt 2 running run_tests since 6:30 AM, output not kept."
-        : `Opened T-15 crew with ${row?.id ?? workerId} selected.`,
-    );
-  }, []);
+  const jumpToCrewWorker = React.useCallback(
+    (workerId: string) => {
+      const key = workerId.toLowerCase();
+      const row = T15_WORKER_ROWS.find((w) => w.key === key || w.id === workerId);
+      setStep("t15-crew");
+      setCrewSelectedId(key);
+      setAnnouncement(
+        row?.id === "S5"
+          ? "Opened T-15 crew with S5 selected: attempt 2 running run_tests since 6:30 AM, output not kept."
+          : `Opened T-15 crew with ${row?.id ?? workerId} selected.`,
+      );
+      requestReveal({ kind: "crew-member", memberId: key });
+    },
+    [requestReveal],
+  );
 
   const jumpToSeparateT14 = React.useCallback(() => {
     setStep("t14-replay");
     setAnnouncement(
       "Opened separate task T-14 map labels replay (completed before 8 AM; unrelated to T-15 S6).",
     );
-  }, []);
+    requestReveal({ kind: "t14-replay" });
+  }, [requestReveal]);
+
+  const jumpToStep = React.useCallback(
+    (target: OrchardStepId) => {
+      goToStep(target);
+      requestReveal({ kind: "stage-top" });
+    },
+    [goToStep, requestReveal],
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    if (!pendingReveal) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (pendingReveal.kind === "fan-out-detail") {
+      const detail = stage.querySelector<HTMLElement>(
+        '[data-piece="fan-out-grid"] [data-slot="fan-out-detail"]',
+      );
+      if (detail) revealRangeInView(detail);
+    } else if (pendingReveal.kind === "branch-detail") {
+      const detail = stage.querySelector<HTMLElement>(
+        '[data-piece="agent-branches"] [data-slot="branch-detail"]',
+      );
+      if (detail) revealRangeInView(detail);
+    } else if (pendingReveal.kind === "crew-member") {
+      const member = Array.from(
+        stage.querySelectorAll<HTMLElement>(
+          '[data-piece="agent-crew"] [data-member-id]',
+        ),
+      ).find((el) => el.getAttribute("data-member-id") === pendingReveal.memberId);
+      if (member) revealRangeInView(member);
+    } else if (pendingReveal.kind === "t14-replay") {
+      revealReplayInView(stage);
+    } else if (pendingReveal.kind === "stage-top") {
+      const first = stage.firstElementChild as HTMLElement | null;
+      if (first) revealRangeInView(first);
+    }
+  }, [pendingReveal]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!pendingReplayEvent) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    scrollLogEventIntoView(stage, pendingReplayEvent.id);
+  }, [pendingReplayEvent]);
 
   const handleTreeSelect = React.useCallback((node: AgentTreeNode) => {
     setTreeSelectedId(node.id);
@@ -485,7 +635,7 @@ export function OrchardPracticeApp({
           variant="outline"
           size="sm"
           data-demo-drilldown-action="open-t15-grid"
-          onClick={() => goToStep("t15-grid-branches")}
+          onClick={() => jumpToStep("t15-grid-branches")}
           className="shrink-0 cursor-pointer"
         >
           Open T-15 grid &amp; branches
@@ -729,7 +879,7 @@ export function OrchardPracticeApp({
           role="status"
           aria-live="polite"
           data-slot="demo-announcement"
-          className="m-0 min-w-0 break-words rounded-md bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground"
+          className="m-0 min-h-[4.75rem] min-w-0 break-words rounded-md bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground sm:min-h-[2.75rem]"
         >
           {announcement}
         </p>
@@ -737,6 +887,7 @@ export function OrchardPracticeApp({
 
       {/* Active View Stage */}
       <section
+        ref={stageRef}
         aria-label={currentStepMeta.title}
         data-slot="demo-stage"
         data-active-step={step}
@@ -931,6 +1082,11 @@ export function OrchardPracticeApp({
               defaultVisibleCount={4}
               onVisibleCountChange={(count, appended) => {
                 if (appended) {
+                  replayEventSeqRef.current += 1;
+                  setPendingReplayEvent({
+                    id: appended.id,
+                    seq: replayEventSeqRef.current,
+                  });
                   setAnnouncement(
                     `Replayed ${appended.title} (${appended.timestamp ?? ""}) — ${count} of ${T14_MULTI_AGENT_EVENTS.length} events shown.`,
                   );
@@ -959,7 +1115,7 @@ export function OrchardPracticeApp({
                 variant="outline"
                 size="sm"
                 data-demo-drilldown-action="open-t14-lanes"
-                onClick={() => goToStep("t14-lanes-card")}
+                onClick={() => jumpToStep("t14-lanes-card")}
                 className="shrink-0 cursor-pointer"
               >
                 Open 6:45 AM lanes
