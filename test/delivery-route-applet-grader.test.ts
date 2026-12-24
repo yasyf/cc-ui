@@ -37,7 +37,8 @@ type AppletVariant =
   | "ring-usable-on-shared-leg"
   | "stale-ring-marker"
   | "fastest-ignoring-closure"
-  | "missing-shared-leg";
+  | "missing-shared-leg"
+  | "wrong-hill-pick";
 
 interface RouteAuthorOption {
   id: string;
@@ -398,6 +399,11 @@ function buildRouteAppletHtml(decision: RouteAuthorDecision, variant: AppletVari
     showPreview: false,
     filterable: false,
     onPick({ id, label }) {
+      if (variant === "wrong-hill-pick" && id === "hill") {
+        const ring = options.find((o) => o.id === "ring");
+        picker.setRecordState({ status: "recorded", id: ring.id, label: ring.label });
+        return;
+      }
       picker.setRecordState({ status: "recorded", id, label });
     },
     onUndo(recorded) {
@@ -579,7 +585,7 @@ describe("invented-delivery-route whole-applet browser grader calibration", () =
   }, 45_000);
 
   test(
-    "passes the working route applet built from decision.json and rejects Ring kept usable on R-S, a stale road marker, the fastest route ignoring the closure and a missing shared-leg explanation for exact failures at 390 touch and 1280 desktop",
+    "passes the working route applet built from decision.json and rejects Ring kept usable on R-S, a stale road marker, the fastest route ignoring the closure, a missing shared-leg explanation and a wrong Hill confirmation for exact failures at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput(CASE_ID).decision as unknown as RouteAuthorDecision;
       const grading = buildRouteGradingSpec(loadDecisionGrading(CASE_ID));
@@ -591,6 +597,7 @@ describe("invented-delivery-route whole-applet browser grader calibration", () =
         "stale-ring-marker",
         "fastest-ignoring-closure",
         "missing-shared-leg",
+        "wrong-hill-pick",
       ];
       const htmlByVariant = Object.fromEntries(
         cases.map((variant) => [variant, buildRouteAppletHtml(authorDecision, variant)]),
@@ -632,6 +639,7 @@ describe("invented-delivery-route whole-applet browser grader calibration", () =
         "state:consequence-shared-leg:Ring:closed-R-S",
         "state:consequence-shared-leg:Ring:return-R-S",
       ];
+      const expectedWrongHillPickReasons = ["confirmation-mismatch:Hill"];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
@@ -670,13 +678,24 @@ describe("invented-delivery-route whole-applet browser grader calibration", () =
           const staleMarker = reportFor("stale-ring-marker");
           const fastestIgnoringClosure = reportFor("fastest-ignoring-closure");
           const missingSharedLeg = reportFor("missing-shared-leg");
+          const wrongHillPick = reportFor("wrong-hill-pick");
 
           expect(working).toBeDefined();
           expect(ringUsable).toBeDefined();
           expect(staleMarker).toBeDefined();
           expect(fastestIgnoringClosure).toBeDefined();
           expect(missingSharedLeg).toBeDefined();
-          if (!working || !ringUsable || !staleMarker || !fastestIgnoringClosure || !missingSharedLeg) continue;
+          expect(wrongHillPick).toBeDefined();
+          if (
+            !working ||
+            !ringUsable ||
+            !staleMarker ||
+            !fastestIgnoringClosure ||
+            !missingSharedLeg ||
+            !wrongHillPick
+          ) {
+            continue;
+          }
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -700,8 +719,11 @@ describe("invented-delivery-route whole-applet browser grader calibration", () =
           expect(working.states.returnToDefaultOk).toBe(true);
           expect(working.states.noRecordOk).toBe(true);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(ROUTE_LABELS.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           expect(ringUsable.passed).toBe(false);
           expect(ringUsable.lead.passed).toBe(true);
@@ -733,6 +755,22 @@ describe("invented-delivery-route whole-applet browser grader calibration", () =
           expect(missingSharedLeg.digits.passed).toBe(true);
           expect(missingSharedLeg.choices.passed).toBe(true);
           expect(missingSharedLeg.reasons).toEqual(expectedMissingSharedLegReasons);
+
+          expect(wrongHillPick.passed).toBe(false);
+          expect(wrongHillPick.hasHorizontalOverflow).toBe(false);
+          expect(wrongHillPick.lead.passed).toBe(true);
+          expect(wrongHillPick.routes.passed).toBe(true);
+          expect(wrongHillPick.states.passed).toBe(true);
+          expect(wrongHillPick.digits.passed).toBe(true);
+          expect(wrongHillPick.choices.passed).toBe(false);
+          expect(wrongHillPick.choices.restoredChooserOk).toBe(true);
+          expect(wrongHillPick.choices.statePreservedOk).toBe(true);
+          expect(wrongHillPick.choices.steps).toHaveLength(ROUTE_LABELS.length);
+          expect(wrongHillPick.choices.steps[0]?.ok).toBe(true);
+          expect(wrongHillPick.choices.steps[1]?.confirmationMatched).toBe(false);
+          expect(wrongHillPick.choices.steps[1]?.ok).toBe(false);
+          expect(wrongHillPick.choices.steps[2]?.ok).toBe(true);
+          expect(wrongHillPick.reasons).toEqual(expectedWrongHillPickReasons);
         }
       } finally {
         server.stop(true);
