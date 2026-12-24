@@ -299,10 +299,7 @@ describe("handoff-swimlanes pure helpers", () => {
     expect(() =>
       render({
         ...T14_FIXTURE,
-        lanes: [
-          { id: "researcher", label: "Researcher" },
-          { id: "researcher", label: "Duplicate" },
-        ],
+        lanes: [...T14_LANES, { id: "researcher", label: "Duplicate" }],
       }),
     ).toThrow(TypeError);
     expect(() =>
