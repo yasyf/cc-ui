@@ -30,7 +30,8 @@ type AppletVariant =
   | "squared-decoy"
   | "tie-row-unstyled-decoy"
   | "wrong-winner-row-decoy"
-  | "wrong-table-risk-decoy";
+  | "wrong-table-risk-decoy"
+  | "wrong-setup-b-pick";
 
 interface SharedOutageAuthorOption {
   id: string;
@@ -235,6 +236,7 @@ function buildSharedOutageAppletHtml(decision: SharedOutageAuthorDecision, varia
     unstyledTieAt5: variant === "tie-row-unstyled-decoy",
     wrongSingleWinnerRowAt6: variant === "wrong-winner-row-decoy",
     wrongTableRiskAt7: variant === "wrong-table-risk-decoy",
+    wrongSetupBPick: variant === "wrong-setup-b-pick",
     baseQ,
     minQ,
     maxQ,
@@ -699,6 +701,11 @@ handle = mountAnswerPick(pickHost, {
   showPreview: false,
   shortcutTarget: document,
   onPick(choice) {
+    if (cfg.wrongSetupBPick && choice.id === "setup-b") {
+      const setupA = cfg.options.find((o) => o.id === "setup-a");
+      handle.setRecordState({ status: "recorded", id: setupA.id, label: setupA.label });
+      return;
+    }
     handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
   },
   onUndo(recorded) {
@@ -887,7 +894,6 @@ function buildSharedOutageGradingSpec(gradingKey: DecisionGradingKey): SharedOut
     pickTestOutagePct,
     pickTestExpectedWinners: pickTruth.winners.map((w) => w.label),
     pickTestExpectedWinnerRiskPpm: pickTruth.best.truePpm,
-    pickTargetLabel: "Setup A (Dual Shared-Circuit)",
     leadChecks: {
       heading:
         /which\s+equal-cost\s+projection\s+setup\s+minimizes\s+the\s+chance\s+of\s+no\s+picture\s+when\s+shared\s+circuit\s+outage\s+is\s+q\s*=\s*(?<![\d.,])10%/i,
@@ -1024,12 +1030,16 @@ function deriveSquaredDecoyExpectations(grading: SharedOutageGradingSpec) {
     }
   }
 
-  // After Undo at q = 2%: active recommendation still displays Setup A's squared risk (1.3924%) instead of 2.98%.
+  // After each Undo at q = 2%: active recommendation still displays Setup A's squared risk (1.3924%) instead of 2.98%.
   if (
     !sameStringSet(pickDecoyWinners, grading.pickTestExpectedWinners) ||
     pickDecoyBest !== grading.pickTestExpectedWinnerRiskPpm
   ) {
-    reasons.push(`undo-active-winner-mismatch:${grading.pickTargetLabel}`);
+    const optionLabels = grading.gradingKey.truth.options.map((opt) => opt.label);
+    const orderedPickLabels = optionLabels.length > 1 ? [...optionLabels.slice(1), optionLabels[0]!] : optionLabels;
+    for (const label of orderedPickLabels) {
+      reasons.push(`undo-active-winner-mismatch:${label}`);
+    }
   }
 
   const sortAsc = (arr: number[]) => arr.sort((a, b) => a - b);
@@ -1059,7 +1069,7 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
   }, 45_000);
 
   test(
-    "passes working shared-outage applet across all 11 settings and rejects matched squared-unconditional and isolated wrong-page decoys for exact non-wording errors at 390 touch and 1280 desktop",
+    "passes working shared-outage applet across all 11 settings and rejects matched squared-unconditional, isolated wrong-page decoys, and a wrong Setup B confirmation for exact failures at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-shared-outage")
         .decision as unknown as SharedOutageAuthorDecision;
@@ -1071,6 +1081,7 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
         "tie-row-unstyled-decoy": buildSharedOutageAppletHtml(authorDecision, "tie-row-unstyled-decoy"),
         "wrong-winner-row-decoy": buildSharedOutageAppletHtml(authorDecision, "wrong-winner-row-decoy"),
         "wrong-table-risk-decoy": buildSharedOutageAppletHtml(authorDecision, "wrong-table-risk-decoy"),
+        "wrong-setup-b-pick": buildSharedOutageAppletHtml(authorDecision, "wrong-setup-b-pick"),
       };
 
       const server = Bun.serve({
@@ -1109,6 +1120,7 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
       const expectedWrongTableRiskAgreedKeys = grading.scenarioSteps
         .map((step) => step.key)
         .filter((key) => key !== "q-7");
+      const expectedWrongSetupBPickReasons = ["confirmation-mismatch:Setup B (Self-Powered Primary)"];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
@@ -1118,6 +1130,7 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
           "tie-row-unstyled-decoy",
           "wrong-winner-row-decoy",
           "wrong-table-risk-decoy",
+          "wrong-setup-b-pick",
         ];
         const allowedUrls = new Set([
           `${base}/index.js`,
@@ -1213,7 +1226,8 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
           expect(working.inspect.passed).toBe(true);
           expect(working.inspect.inspectedCount).toBe(3);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.steps).toHaveLength(1);
+          expect(working.choices.steps).toHaveLength(3);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
           expect(working.choices.passed).toBe(true);
           expect(working.choices.outagePreservedAfterUndoOk).toBe(true);
           expect(working.choices.activeRecommendationAfterUndoOk).toBe(true);
@@ -1259,9 +1273,13 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
           expect(decoy.inspect.outagePreservedOk).toBe(true);
           expect(decoy.inspect.picturesReadableOk).toBe(false);
           expect(decoy.digits.passed).toBe(true);
-          expect(decoy.choices.steps).toHaveLength(1);
-          expect(decoy.choices.steps[0]?.eventMatched).toBe(true);
-          expect(decoy.choices.steps[0]?.confirmationMatched).toBe(true);
+          expect(decoy.choices.steps).toHaveLength(3);
+          expect(
+            decoy.choices.steps.every(
+              (step) => step.eventMatched && step.confirmationMatched && !step.undoOk && !step.ok,
+            ),
+          ).toBe(true);
+          expect(decoy.choices.passed).toBe(false);
           expect(decoy.choices.outagePreservedAfterUndoOk).toBe(true);
           expect(decoy.choices.activeRecommendationAfterUndoOk).toBe(false);
           expect(decoy.reasons).toEqual(derivedDecoy.reasons);
@@ -1269,10 +1287,12 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
           const tieRowUnstyled = results.find((entry) => entry.item === "tie-row-unstyled-decoy")?.report.report;
           const wrongWinnerRow = results.find((entry) => entry.item === "wrong-winner-row-decoy")?.report.report;
           const wrongTableRisk = results.find((entry) => entry.item === "wrong-table-risk-decoy")?.report.report;
+          const wrongSetupBPick = results.find((entry) => entry.item === "wrong-setup-b-pick")?.report.report;
           expect(tieRowUnstyled).toBeDefined();
           expect(wrongWinnerRow).toBeDefined();
           expect(wrongTableRisk).toBeDefined();
-          if (!tieRowUnstyled || !wrongWinnerRow || !wrongTableRisk) continue;
+          expect(wrongSetupBPick).toBeDefined();
+          if (!tieRowUnstyled || !wrongWinnerRow || !wrongTableRisk || !wrongSetupBPick) continue;
 
           expect(tieRowUnstyled.passed).toBe(false);
           expect(tieRowUnstyled.hasHorizontalOverflow).toBe(false);
@@ -1313,6 +1333,8 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
           ).toBe(true);
           expect(tieRowUnstyled.inspect.passed).toBe(true);
           expect(tieRowUnstyled.digits.passed).toBe(true);
+          expect(tieRowUnstyled.choices.steps).toHaveLength(3);
+          expect(tieRowUnstyled.choices.steps.every((step) => step.ok)).toBe(true);
           expect(tieRowUnstyled.choices.passed).toBe(true);
           expect(tieRowUnstyled.reasons).toEqual(expectedUnstyledTieReasons);
 
@@ -1357,6 +1379,8 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
           ).toBe(true);
           expect(wrongWinnerRow.inspect.passed).toBe(true);
           expect(wrongWinnerRow.digits.passed).toBe(true);
+          expect(wrongWinnerRow.choices.steps).toHaveLength(3);
+          expect(wrongWinnerRow.choices.steps.every((step) => step.ok)).toBe(true);
           expect(wrongWinnerRow.choices.passed).toBe(true);
           expect(wrongWinnerRow.reasons).toEqual(expectedWrongWinnerRowReasons);
 
@@ -1402,8 +1426,29 @@ describe("invented-shared-outage whole-applet browser grader calibration", () =>
           ).toBe(true);
           expect(wrongTableRisk.inspect.passed).toBe(true);
           expect(wrongTableRisk.digits.passed).toBe(true);
+          expect(wrongTableRisk.choices.steps).toHaveLength(3);
+          expect(wrongTableRisk.choices.steps.every((step) => step.ok)).toBe(true);
           expect(wrongTableRisk.choices.passed).toBe(true);
           expect(wrongTableRisk.reasons).toEqual(expectedWrongTableRiskReasons);
+
+          expect(wrongSetupBPick.passed).toBe(false);
+          expect(wrongSetupBPick.hasHorizontalOverflow).toBe(false);
+          expect(wrongSetupBPick.lead.passed).toBe(true);
+          expect(wrongSetupBPick.pictures.passed).toBe(true);
+          expect(wrongSetupBPick.scenarios.passed).toBe(true);
+          expect(wrongSetupBPick.inspect.passed).toBe(true);
+          expect(wrongSetupBPick.digits.passed).toBe(true);
+          expect(wrongSetupBPick.choices.passed).toBe(false);
+          expect(wrongSetupBPick.choices.outagePreservedAfterUndoOk).toBe(true);
+          expect(wrongSetupBPick.choices.activeRecommendationAfterUndoOk).toBe(true);
+          expect(wrongSetupBPick.choices.steps).toHaveLength(3);
+          expect(wrongSetupBPick.choices.steps[0]?.eventMatched).toBe(true);
+          expect(wrongSetupBPick.choices.steps[0]?.confirmationMatched).toBe(false);
+          expect(wrongSetupBPick.choices.steps[0]?.undoOk).toBe(true);
+          expect(wrongSetupBPick.choices.steps[0]?.ok).toBe(false);
+          expect(wrongSetupBPick.choices.steps[1]?.ok).toBe(true);
+          expect(wrongSetupBPick.choices.steps[2]?.ok).toBe(true);
+          expect(wrongSetupBPick.reasons).toEqual(expectedWrongSetupBPickReasons);
         }
       } finally {
         server.stop(true);
