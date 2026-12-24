@@ -1,0 +1,228 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
+import type { Browser, Page } from "playwright-core";
+import { UNDO_WINDOW_SECONDS } from "../src/demos/handoff-practice/data.ts";
+import { getBrowser } from "./browser.ts";
+
+const DEMO_OUT_DIR = resolve(import.meta.dir, "../demos/handoff-practice");
+const UNDO_WINDOW_MS = UNDO_WINDOW_SECONDS * 1000;
+
+interface DemoWindow extends Window {
+  __handoffPractice?: {
+    getState(): {
+      decisionOpen: boolean;
+      approved: boolean;
+      approvalCount: number;
+      undoRemainingSec: number;
+      announcement: string;
+    };
+  };
+}
+
+function startDemoServer() {
+  const mime: Record<string, string> = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+  };
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const pathname = new URL(req.url).pathname;
+      const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+      if (rel.includes("..")) return new Response("Forbidden", { status: 403 });
+      const file = join(DEMO_OUT_DIR, rel);
+      if (!existsSync(file)) return new Response("Not Found", { status: 404 });
+      return new Response(Bun.file(file), {
+        headers: {
+          "content-type": mime[extname(file)] ?? "application/octet-stream",
+        },
+      });
+    },
+  });
+}
+
+async function readDemoSnapshot(page: Page) {
+  return page.evaluate(() => {
+    const win = window as DemoWindow;
+    const shadow = document.getElementById("handoff-practice-host")!.shadowRoot!;
+    const active = shadow.activeElement as HTMLElement | null;
+    const rect = active?.getBoundingClientRect() ?? null;
+    return {
+      state: win.__handoffPractice?.getState() ?? null,
+      undoButtonPresent: shadow.querySelector("button[data-demo-undo]") !== null,
+      undoWindowText:
+        shadow.querySelector('[data-slot="approval-undo-window"]')?.textContent?.trim() ??
+        null,
+      activeReset: Boolean(active?.matches("button[data-demo-reset]")),
+      activeUndo: Boolean(active?.matches("button[data-demo-undo]")),
+      activeOpenApproval: Boolean(active?.matches("button[data-demo-open-approval]")),
+      focusVisible: Boolean(active?.matches(":focus-visible")),
+      focusInView:
+        rect !== null &&
+        rect.height > 0 &&
+        rect.top >= -1 &&
+        rect.bottom <= window.innerHeight + 1,
+    };
+  });
+}
+
+describe("handoff practice undo deadline and expiry focus", () => {
+  let browser: Browser;
+
+  beforeAll(async () => {
+    browser = await getBrowser();
+  }, 45_000);
+
+  test(
+    "blocks late undo before the next tick and restores focus to Reset practice only when Undo is focused",
+    async () => {
+      const server = startDemoServer();
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+      });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      const host = page.locator("#handoff-practice-host");
+      const approveByKeyboard = async () => {
+        await host.locator("button[data-handoff-decision]").focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() =>
+          Boolean(
+            document
+              .getElementById("handoff-practice-host")
+              ?.shadowRoot?.querySelector("button[data-handoff-approve]"),
+          ),
+        );
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        await page.waitForFunction((expectedSec: number) => {
+          const win = window as DemoWindow;
+          const state = win.__handoffPractice?.getState();
+          const shadow = document.getElementById("handoff-practice-host")?.shadowRoot;
+          return Boolean(
+            state?.approved &&
+              state.undoRemainingSec === expectedSec &&
+              shadow?.activeElement?.matches("button[data-demo-undo]"),
+          );
+        }, UNDO_WINDOW_SECONDS);
+      };
+
+      const resetByKeyboard = async () => {
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => {
+          const win = window as DemoWindow;
+          const state = win.__handoffPractice?.getState();
+          return Boolean(state && !state.approved && state.approvalCount === 0);
+        });
+      };
+
+      try {
+        const origin = `http://127.0.0.1:${server.port}`;
+        const t0 = 1_700_000_000_000;
+        await page.clock.install({ time: t0 });
+        await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+        await page.waitForFunction(
+          () => document.documentElement.dataset.handoffPracticeReady === "yes",
+        );
+
+        const pausedAt = (await page.evaluate(() => Date.now())) + 5_000;
+        await page.clock.pauseAt(pausedAt);
+
+        await approveByKeyboard();
+        await page.clock.setSystemTime(pausedAt + UNDO_WINDOW_MS);
+        const beforeLateUndo = await readDemoSnapshot(page);
+        expect(beforeLateUndo.undoButtonPresent).toBe(true);
+        expect(beforeLateUndo.activeUndo).toBe(true);
+
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => {
+          const win = window as DemoWindow;
+          const shadow = document.getElementById("handoff-practice-host")?.shadowRoot;
+          return Boolean(
+            win.__handoffPractice?.getState().undoRemainingSec === 0 &&
+              shadow?.activeElement?.matches("button[data-demo-reset]"),
+          );
+        });
+
+        const afterLateUndo = await readDemoSnapshot(page);
+        expect(afterLateUndo.state?.approved).toBe(true);
+        expect(afterLateUndo.state?.approvalCount).toBe(1);
+        expect(afterLateUndo.state?.undoRemainingSec).toBe(0);
+        expect(afterLateUndo.state?.announcement).toContain(
+          `Undo window (${UNDO_WINDOW_SECONDS} s) ended`,
+        );
+        expect(afterLateUndo.undoButtonPresent).toBe(false);
+        expect(afterLateUndo.undoWindowText).toBe(
+          `Undo window ended (${UNDO_WINDOW_SECONDS} s)`,
+        );
+        expect(afterLateUndo.activeReset).toBe(true);
+        expect(afterLateUndo.focusVisible).toBe(true);
+        expect(afterLateUndo.focusInView).toBe(true);
+
+        await resetByKeyboard();
+        await approveByKeyboard();
+        await page.clock.fastForward(UNDO_WINDOW_MS);
+        await page.waitForFunction(() => {
+          const win = window as DemoWindow;
+          const shadow = document.getElementById("handoff-practice-host")?.shadowRoot;
+          return Boolean(
+            win.__handoffPractice?.getState().undoRemainingSec === 0 &&
+              shadow?.activeElement?.matches("button[data-demo-reset]"),
+          );
+        });
+
+        const afterFocusedExpiry = await readDemoSnapshot(page);
+        expect(afterFocusedExpiry.state?.approved).toBe(true);
+        expect(afterFocusedExpiry.state?.approvalCount).toBe(1);
+        expect(afterFocusedExpiry.state?.undoRemainingSec).toBe(0);
+        expect(afterFocusedExpiry.undoButtonPresent).toBe(false);
+        expect(afterFocusedExpiry.activeReset).toBe(true);
+        expect(afterFocusedExpiry.focusVisible).toBe(true);
+        expect(afterFocusedExpiry.focusInView).toBe(true);
+
+        await resetByKeyboard();
+        await approveByKeyboard();
+        await host.locator("button[data-demo-open-approval]").focus();
+        await page.waitForFunction(() =>
+          Boolean(
+            document
+              .getElementById("handoff-practice-host")
+              ?.shadowRoot?.activeElement?.matches("button[data-demo-open-approval]"),
+          ),
+        );
+
+        await page.clock.fastForward(UNDO_WINDOW_MS);
+        await page.waitForFunction(() => {
+          const win = window as DemoWindow;
+          const shadow = document.getElementById("handoff-practice-host")?.shadowRoot;
+          return Boolean(
+            win.__handoffPractice?.getState().undoRemainingSec === 0 &&
+              shadow?.querySelector("button[data-demo-undo]") === null,
+          );
+        });
+
+        const afterUnfocusedExpiry = await readDemoSnapshot(page);
+        expect(afterUnfocusedExpiry.state?.approved).toBe(true);
+        expect(afterUnfocusedExpiry.state?.approvalCount).toBe(1);
+        expect(afterUnfocusedExpiry.state?.undoRemainingSec).toBe(0);
+        expect(afterUnfocusedExpiry.undoButtonPresent).toBe(false);
+        expect(afterUnfocusedExpiry.activeOpenApproval).toBe(true);
+        expect(afterUnfocusedExpiry.activeReset).toBe(false);
+
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
+});
