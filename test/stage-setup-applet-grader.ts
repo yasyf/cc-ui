@@ -2,6 +2,7 @@ import type { Locator, Page } from "playwright-core";
 import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   escapeRegExp,
   gradePickUndoChoices,
   hasLeadingMatch,
@@ -15,9 +16,10 @@ import {
   recommendationStatementPattern,
   removeEventListeners,
   type ChoiceStepGradeResult,
+  type FirstActivationEffectResult,
 } from "./applet-browser-helpers.ts";
 
-export type { ChoiceStepGradeResult };
+export type { ChoiceStepGradeResult, FirstActivationEffectResult };
 
 export type StageBottleneck = "scenery" | "lights" | "both";
 export type StageWaitingTrack = "scenery" | "lights" | "none";
@@ -131,6 +133,36 @@ export interface StageSetupGradeReport {
     lightsPreservedAfterUndoOk: boolean;
     passed: boolean;
   };
+  reasons: string[];
+  passed: boolean;
+}
+
+export interface StageSetupFirstPresetOptions {
+  lightsMin: number;
+  expectedConsequence?: string;
+}
+
+export interface StageSetupFirstPresetReport {
+  lightsMin: number;
+  useTouch: boolean;
+  initialScrollX: number;
+  initialScrollY: number;
+  scrollXAfter: number;
+  scrollYAfter: number;
+  initialInputValue: string;
+  inputValueAfter: string;
+  initialWinnerLine: string;
+  winnerLineAfter: string;
+  expectedConsequence: string;
+  effect: FirstActivationEffectResult;
+  initialDefaultOk: boolean;
+  noScrollOk: boolean;
+  inputSyncedOk: boolean;
+  baselineOk: boolean;
+  setupLineOk: boolean;
+  winnerOk: boolean;
+  tableOk: boolean;
+  noRecordOk: boolean;
   reasons: string[];
   passed: boolean;
 }
@@ -386,7 +418,7 @@ async function locateLightsControls(page: Page, presetLights: readonly number[])
   const presetButtons = new Map<number, Locator>();
   for (const val of presetLights) {
     const btn = stageRegion.getByRole("button", { name: String(val), exact: true });
-    if ((await btn.count()) !== 1 || !(await btn.isVisible())) {
+    if ((await btn.count()) !== 1 || !(await btn.isVisible()) || !(await btn.isEnabled())) {
       presetsReady = false;
     } else {
       presetButtons.set(val, btn);
@@ -421,6 +453,67 @@ export function buildBaselineLinePattern(
     `Baseline\\s+recommendation[\\s\\S]*L\\s*=\\s*${grading.baselineLightsMin}(?!\\d|[.,]\\d)[\\s\\S]*${escapeRegExp(grading.gradingKey.truth.recommended)}[\\s\\S]*(?<![\\d.,])${grading.baselineFinishMin}\\s*min`,
     "i",
   );
+}
+
+interface EvaluatedStageScenarioStep {
+  inputValue: string;
+  inputSynced: boolean;
+  winnerLine: string;
+  baselineOk: boolean;
+  setupLineOk: boolean;
+  winnerOk: boolean;
+  tieOk: boolean;
+  tableOk: boolean;
+}
+
+async function evaluateStageScenarioStep(
+  stageRegion: Locator,
+  lightsInput: Locator,
+  optionLabels: readonly string[],
+  baselineLinePattern: RegExp,
+  grading: Pick<StageSetupGradingSpec, "sceneryBaseMin" | "rehearsalMin">,
+  step: StageScenarioStepExpectation,
+): Promise<EvaluatedStageScenarioStep> {
+  const inputValue = await lightsInput.inputValue();
+  const inputSynced = inputValue === String(step.lightsMin);
+
+  const regionLines = await readRegionLines(stageRegion);
+  const baselineLine = regionLines.find((line) => /^Baseline\s+recommendation/i.test(line)) ?? "";
+  const setupLine = regionLines.find((line) => /^Active\s+setup/i.test(line)) ?? "";
+  const winnerLine = regionLines.find((line) => /^Current\s+computed\s+winner/i.test(line)) ?? "";
+
+  const baselineOk = baselineLinePattern.test(baselineLine);
+  const setupLineOk =
+    new RegExp(`Scenery\\s+${grading.sceneryBaseMin}\\s*min`, "i").test(setupLine) &&
+    new RegExp(`Lights\\s+L\\s*=\\s*${step.lightsMin}\\s*min`, "i").test(setupLine) &&
+    new RegExp(`Rehearsal\\s+${grading.rehearsalMin}\\s*min`, "i").test(setupLine);
+
+  const foundOptions = optionLabels.filter((label) => winnerLine.includes(label));
+  const hasTieWord = /\btie[sd]?\b/i.test(winnerLine);
+  const finishMatched = new RegExp(`\\bat\\s+${step.expectedWinnerFinishMin}\\s*min\\b`, "i").test(winnerLine);
+
+  let winnerOk = false;
+  let tieOk = true;
+  if (step.expectedWinners.length > 1) {
+    tieOk = sameStringSet(foundOptions, step.expectedWinners) && hasTieWord && finishMatched;
+    winnerOk = tieOk;
+  } else {
+    winnerOk = sameStringSet(foundOptions, step.expectedWinners) && !hasTieWord && finishMatched;
+  }
+
+  const tableRows = await readTableRows(stageRegion);
+  const tableOk = verifyScheduleTableRows(tableRows, step.expectedRows);
+
+  return {
+    inputValue,
+    inputSynced,
+    winnerLine,
+    baselineOk,
+    setupLineOk,
+    winnerOk,
+    tieOk,
+    tableOk,
+  };
 }
 
 export async function gradeStageSetupApplet(
@@ -605,49 +698,31 @@ export async function gradeStageSetupApplet(
           await setNumberInput(lightsInput, String(step.lightsMin));
         }
 
-        const inputSynced = (await lightsInput.inputValue()) === String(step.lightsMin);
-        if (!inputSynced) reasons.push(`scenario-input-mismatch:${step.key}`);
+        const evaluated = await evaluateStageScenarioStep(
+          stageRegion,
+          lightsInput,
+          optionLabels,
+          baselineLinePattern,
+          grading,
+          step,
+        );
+        if (!evaluated.inputSynced) reasons.push(`scenario-input-mismatch:${step.key}`);
+        if (!evaluated.baselineOk) reasons.push(`scenario-baseline-missing:${step.key}`);
+        if (!evaluated.setupLineOk) reasons.push(`scenario-setup-mismatch:${step.key}`);
 
-        const regionLines = await readRegionLines(stageRegion);
-        const baselineLine = regionLines.find((line) => /^Baseline\s+recommendation/i.test(line)) ?? "";
-        const setupLine = regionLines.find((line) => /^Active\s+setup/i.test(line)) ?? "";
-        const winnerLine = regionLines.find((line) => /^Current\s+computed\s+winner/i.test(line)) ?? "";
-
-        const stepBaselineOk = baselineLinePattern.test(baselineLine);
-        if (!stepBaselineOk) reasons.push(`scenario-baseline-missing:${step.key}`);
-
-        const stepSetupLineOk =
-          new RegExp(`Scenery\\s+${grading.sceneryBaseMin}\\s*min`, "i").test(setupLine) &&
-          new RegExp(`Lights\\s+L\\s*=\\s*${step.lightsMin}\\s*min`, "i").test(setupLine) &&
-          new RegExp(`Rehearsal\\s+${grading.rehearsalMin}\\s*min`, "i").test(setupLine);
-        if (!stepSetupLineOk) reasons.push(`scenario-setup-mismatch:${step.key}`);
-
-        const foundOptions = optionLabels.filter((label) => winnerLine.includes(label));
-        const hasTieWord = /\btie[sd]?\b/i.test(winnerLine);
-        const finishMatched = new RegExp(`\\bat\\s+${step.expectedWinnerFinishMin}\\s*min\\b`, "i").test(winnerLine);
-
-        let stepWinnerOk = false;
-        let stepTieOk = true;
         if (step.expectedWinners.length > 1) {
-          stepTieOk = sameStringSet(foundOptions, step.expectedWinners) && hasTieWord && finishMatched;
-          stepWinnerOk = stepTieOk;
-          if (!stepTieOk) {
+          if (!evaluated.tieOk) {
             if (step.lightsMin === 17) tieAt17Ok = false;
             if (step.lightsMin === 23) tieAt23Ok = false;
             reasons.push(`scenario-tie-mismatch:${step.key}`);
           }
-        } else {
-          stepWinnerOk = sameStringSet(foundOptions, step.expectedWinners) && !hasTieWord && finishMatched;
-          if (!stepWinnerOk) {
-            if (step.lightsMin >= 18) flipOk = false;
-            if (step.lightsMin === 20) noWaitSplitAt20Ok = false;
-            reasons.push(`scenario-winner-mismatch:${step.key}`);
-          }
+        } else if (!evaluated.winnerOk) {
+          if (step.lightsMin >= 18) flipOk = false;
+          if (step.lightsMin === 20) noWaitSplitAt20Ok = false;
+          reasons.push(`scenario-winner-mismatch:${step.key}`);
         }
 
-        const tableRows = await readTableRows(stageRegion);
-        const stepTableOk = verifyScheduleTableRows(tableRows, step.expectedRows);
-        if (!stepTableOk) {
+        if (!evaluated.tableOk) {
           if (step.lightsMin >= 18) flipOk = false;
           if (step.lightsMin === 20) noWaitSplitAt20Ok = false;
           reasons.push(`scenario-table-mismatch:${step.key}`);
@@ -686,19 +761,19 @@ export async function gradeStageSetupApplet(
         scenarioSteps.push({
           key: step.key,
           lightsMin: step.lightsMin,
-          baselineDistinctOk: stepBaselineOk,
-          setupLineOk: stepSetupLineOk,
-          winnerOk: stepWinnerOk,
-          tieOk: stepTieOk,
-          tableOk: stepTableOk,
+          baselineDistinctOk: evaluated.baselineOk,
+          setupLineOk: evaluated.setupLineOk,
+          winnerOk: evaluated.winnerOk,
+          tieOk: evaluated.tieOk,
+          tableOk: evaluated.tableOk,
           dynamicTimelinesOk: stepDynamicOk,
           ok:
-            inputSynced &&
-            stepBaselineOk &&
-            stepSetupLineOk &&
-            stepWinnerOk &&
-            stepTieOk &&
-            stepTableOk &&
+            evaluated.inputSynced &&
+            evaluated.baselineOk &&
+            evaluated.setupLineOk &&
+            evaluated.winnerOk &&
+            evaluated.tieOk &&
+            evaluated.tableOk &&
             stepDynamicOk,
         });
       }
@@ -876,6 +951,123 @@ export async function gradeStageSetupApplet(
         lightsPreservedAfterUndoOk,
         passed: choicesPassed,
       },
+      reasons,
+      passed,
+    };
+  } finally {
+    await removeEventListeners(page);
+  }
+}
+
+export async function gradeStageSetupFirstPresetActivation(
+  page: Page,
+  grading: StageSetupGradingSpec,
+  options: StageSetupFirstPresetOptions,
+): Promise<StageSetupFirstPresetReport> {
+  const step = grading.scenarioSteps.find((s) => s.lightsMin === options.lightsMin && s.viaPreset);
+  const newWinner = step?.expectedWinners[0];
+  if (!step || step.expectedWinners.length !== 1 || !newWinner) {
+    throw new Error(`No single-winner stage-setup preset step configured for L = ${options.lightsMin}`);
+  }
+  if (newWinner === grading.gradingKey.truth.recommended) {
+    throw new Error(`Stage-setup preset L = ${options.lightsMin} does not change the baseline winner`);
+  }
+
+  const expectedConsequence =
+    options.expectedConsequence ??
+    `Current computed winner (L = ${step.lightsMin}): ${newWinner} wins at ${step.expectedWinnerFinishMin} min`;
+  const reasons: string[] = [];
+  const useTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  const optionLabels = grading.gradingKey.truth.options.map((opt) => opt.label);
+  const baselineLinePattern = buildBaselineLinePattern(grading);
+
+  await installEventListeners(page);
+  try {
+    const initialScroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+    const { stageRegion, lightsInput, presetButtons, controlsReady } = await locateLightsControls(
+      page,
+      grading.presetLights,
+    );
+    const presetBtn = presetButtons.get(options.lightsMin);
+    if (!controlsReady || !presetBtn) {
+      throw new Error(`Missing visible stage-setup preset control for L = ${options.lightsMin}`);
+    }
+
+    const initialInputValue = await lightsInput.inputValue();
+    const initialLines = await readRegionLines(stageRegion);
+    const initialWinnerLine = initialLines.find((line) => /^Current\s+computed\s+winner/i.test(line)) ?? "";
+    const beforeLog = await readEventLog(page);
+
+    const initialDefaultOk =
+      initialInputValue === String(grading.baselineLightsMin) &&
+      initialWinnerLine.includes(grading.gradingKey.truth.recommended) &&
+      new RegExp(`\\bat\\s+${grading.baselineFinishMin}\\s*min\\b`, "i").test(initialWinnerLine);
+    if (!initialDefaultOk) reasons.push("first-activation:not-fresh-baseline");
+
+    const effect = await checkFirstActivationVisibleEffect({
+      control: presetBtn,
+      expectedConsequence,
+      useTouch,
+    });
+
+    const scrollAfter = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+    const evaluated = await evaluateStageScenarioStep(
+      stageRegion,
+      lightsInput,
+      optionLabels,
+      baselineLinePattern,
+      grading,
+      step,
+    );
+
+    const noScrollOk =
+      initialScroll.x === 0 && initialScroll.y === 0 && scrollAfter.x === 0 && scrollAfter.y === 0;
+    if (!noScrollOk) reasons.push("first-activation:scrolled");
+    if (!evaluated.inputSynced) reasons.push(`first-activation:input-mismatch:${step.key}`);
+    if (!evaluated.baselineOk) reasons.push(`first-activation:baseline-missing:${step.key}`);
+    if (!evaluated.setupLineOk) reasons.push(`first-activation:setup-mismatch:${step.key}`);
+    if (!evaluated.winnerOk) reasons.push(`first-activation:winner-mismatch:${step.key}`);
+    if (!evaluated.tableOk) reasons.push(`first-activation:table-mismatch:${step.key}`);
+    if (!effect.passed && effect.reason) reasons.push(effect.reason);
+
+    const afterLog = await readEventLog(page);
+    const noRecordOk =
+      afterLog.picks.length === beforeLog.picks.length && (await page.getByRole("status").count()) === 0;
+    if (!noRecordOk) reasons.push("first-activation:recorded-during-explore");
+
+    const passed =
+      reasons.length === 0 &&
+      initialDefaultOk &&
+      effect.passed &&
+      noScrollOk &&
+      evaluated.inputSynced &&
+      evaluated.baselineOk &&
+      evaluated.setupLineOk &&
+      evaluated.winnerOk &&
+      evaluated.tableOk &&
+      noRecordOk;
+
+    return {
+      lightsMin: options.lightsMin,
+      useTouch,
+      initialScrollX: initialScroll.x,
+      initialScrollY: initialScroll.y,
+      scrollXAfter: scrollAfter.x,
+      scrollYAfter: scrollAfter.y,
+      initialInputValue,
+      inputValueAfter: evaluated.inputValue,
+      initialWinnerLine,
+      winnerLineAfter: evaluated.winnerLine,
+      expectedConsequence,
+      effect,
+      initialDefaultOk,
+      noScrollOk,
+      inputSyncedOk: evaluated.inputSynced,
+      baselineOk: evaluated.baselineOk,
+      setupLineOk: evaluated.setupLineOk,
+      winnerOk: evaluated.winnerOk,
+      tableOk: evaluated.tableOk,
+      noRecordOk,
       reasons,
       passed,
     };
