@@ -45,17 +45,23 @@
 }
 
 @media (max-width: 639.98px) {
-  [data-orchard-practice-root] [data-slot="fan-out-detail"],
-  [data-orchard-practice-root] [data-slot="branch-detail"] {
+  [data-orchard-practice-root] [data-slot="fan-out-detail"] {
     padding: 0.625rem 0.75rem;
+  }
+
+  [data-orchard-practice-root] [data-slot="fan-out-detail-rows"] {
+    margin-top: 0.5rem;
+    padding-top: 0.5rem;
   }
 
   [data-orchard-practice-root] [data-slot="fan-out-detail-rows"],
   [data-orchard-practice-root] [data-slot="branch-detail-rows"] {
-    margin-top: 0.5rem;
-    padding-top: 0.5rem;
     grid-template-columns: minmax(5.75rem, auto) minmax(0, 1fr);
     column-gap: 0.75rem;
     align-items: baseline;
+  }
+
+  [data-orchard-practice-root] [data-slot="branch-detail-rows"] {
+    row-gap: 0.5rem;
   }
 }
