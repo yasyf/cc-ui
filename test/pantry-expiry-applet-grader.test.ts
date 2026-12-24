@@ -581,6 +581,8 @@ describe("invented-pantry-expiry whole-applet browser grader calibration", () =>
     "passes the working pantry-expiry applet built from decision.json and rejects total-only, exclusive expiry, latest-first, safest-everywhere and stale-picture pages for exact failures at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-pantry-expiry").decision as unknown as PantryAuthorDecision;
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedChoiceOrder = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
       const grading = buildPantryGradingSpec(loadDecisionGrading("invented-pantry-expiry"));
       const adapter = createReferencePantryAdapter();
 
@@ -709,8 +711,12 @@ describe("invented-pantry-expiry whole-applet browser grader calibration", () =>
           expect(working.states.noRecordOk).toBe(true);
           expect(working.digits.passed).toBe(true);
           expect(working.digits.finalDayPreservedOk).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.labels).toEqual(expectedChoiceOrder);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           for (const variant of cases.filter((v) => v !== "working")) {
             const run = runFor(variant);

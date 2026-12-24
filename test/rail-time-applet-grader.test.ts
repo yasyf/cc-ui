@@ -472,6 +472,8 @@ describe("invented-rail-time whole-applet browser grader calibration", () => {
     "passes the working rail applet built from decision.json and rejects an arithmetic mean of speeds, a skipped wait, a doubled wait and a stale diagram for exact failures at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput(CASE_ID).decision as unknown as RailAuthorDecision;
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedChoiceOrder = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
       const grading = buildRailGradingSpec(loadDecisionGrading(CASE_ID));
       const adapter = createReferenceRailAdapter();
 
@@ -550,8 +552,12 @@ describe("invented-rail-time whole-applet browser grader calibration", () => {
           expect(working.states.returnToDefaultOk).toBe(true);
           expect(working.states.noRecordOk).toBe(true);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.labels).toEqual(expectedChoiceOrder);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           for (const [variant, reasons] of Object.entries(expected) as Array<[AppletVariant, string[]]>) {
             const report = reportFor(variant);

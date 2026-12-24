@@ -509,6 +509,8 @@ describe("invented-rehearsal-overlap whole-applet browser grader calibration", (
     async () => {
       const authorDecision = loadDecisionInput("invented-rehearsal-overlap")
         .decision as unknown as RehearsalAuthorDecision;
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedChoiceOrder = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
       const grading = buildRehearsalGradingSpec(loadDecisionGrading("invented-rehearsal-overlap"));
       const adapter = createReferenceRehearsalAdapter();
 
@@ -672,8 +674,12 @@ describe("invented-rehearsal-overlap whole-applet browser grader calibration", (
           expect(working.states.returnToDefaultOk).toBe(true);
           expect(working.states.noRecordOk).toBe(true);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.labels).toEqual(expectedChoiceOrder);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           expect(summedHours.passed).toBe(false);
           expect(summedHours.lead.passed).toBe(true);
