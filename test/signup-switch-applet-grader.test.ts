@@ -16,6 +16,7 @@ import {
   SIGNUP_OPT_7,
   SIGNUP_OPT_8,
   buildSignupSwitchGradingSpec,
+  checkDistinctRecordedIds,
   gradeSignupSwitchApplet,
   matchesExpectedAmbiguous,
   matchesOption3OnConsequence,
@@ -1104,5 +1105,40 @@ describe("invented-signup-switch grader helper checks", () => {
     expect(
       matchesPreservedUndoState(true, baseOutcome, parallelMerged, grading.optionLabels, grading),
     ).toBe(false);
+  });
+
+  test("requires distinct non-empty recorded IDs across all expected choices and reports repeated IDs", () => {
+    const grading = buildSignupSwitchGradingSpec(loadDecisionGrading("invented-signup-switch"));
+    const allEight = grading.optionLabels.map((label, idx) => ({
+      label,
+      recordedId: `opt-${idx + 1}`,
+    }));
+
+    expect(checkDistinctRecordedIds(allEight, 8)).toEqual({
+      ok: true,
+      duplicateReasons: [],
+    });
+    expect(checkDistinctRecordedIds(allEight.slice(0, 7), 8)).toEqual({
+      ok: false,
+      duplicateReasons: [],
+    });
+    expect(
+      checkDistinctRecordedIds(
+        allEight.map((step, idx) => (idx === 7 ? { ...step, recordedId: "opt-7" } : step)),
+        8,
+      ),
+    ).toEqual({
+      ok: false,
+      duplicateReasons: [`choices:duplicate-recorded-id:${SIGNUP_OPT_8}:opt-7`],
+    });
+    expect(
+      checkDistinctRecordedIds(
+        allEight.map((step, idx) => (idx === 7 ? { ...step, recordedId: "   " } : step)),
+        8,
+      ),
+    ).toEqual({
+      ok: false,
+      duplicateReasons: [],
+    });
   });
 });

@@ -238,6 +238,29 @@ export function matchesPreservedUndoState(
   );
 }
 
+export function checkDistinctRecordedIds(
+  steps: readonly Pick<SignupChoiceStepResult, "label" | "recordedId">[],
+  expectedCount: number,
+): { ok: boolean; duplicateReasons: string[] } {
+  const seenIds = new Set<string>();
+  const duplicateReasons: string[] = [];
+  for (const step of steps) {
+    const id = step.recordedId?.trim() ?? "";
+    if (id.length === 0) continue;
+    if (seenIds.has(id)) {
+      duplicateReasons.push(`choices:duplicate-recorded-id:${step.label}:${step.recordedId}`);
+    } else {
+      seenIds.add(id);
+    }
+  }
+  const ok =
+    expectedCount > 0 &&
+    steps.length === expectedCount &&
+    duplicateReasons.length === 0 &&
+    seenIds.size === expectedCount;
+  return { ok, duplicateReasons };
+}
+
 function locatePickButton(page: Page, label: string): Locator {
   return page.getByRole("button", { name: new RegExp(`^Pick\\s+"?${escapeRegExp(label)}"?$`) });
 }
@@ -939,7 +962,6 @@ export async function gradeSignupSwitchApplet(
     if (!stateBeforeOk) reasons.push("undo:state-not-preserved");
 
     const choiceSteps: SignupChoiceStepResult[] = [];
-    const seenRecordedIds = new Set<string>();
     for (const label of pickTargetLabels) {
       const step = await gradeSinglePickUndo(page, label, useTouch, reasons, async () => {
         const allVisible = await allChoicesVisible(page, optionLabels);
@@ -968,22 +990,18 @@ export async function gradeSignupSwitchApplet(
 
         return chooserRestored && stateBeforeOk && stateAfterOk;
       });
-
-      const recordedIdKey = step.recordedId?.trim() ?? "";
-      if (recordedIdKey.length > 0) {
-        if (seenRecordedIds.has(recordedIdKey)) {
-          reasons.push(`choices:duplicate-recorded-id:${label}:${step.recordedId}`);
-        } else {
-          seenRecordedIds.add(recordedIdKey);
-        }
-      }
       choiceSteps.push(step);
     }
 
+    const { ok: distinctRecordedIdsOk, duplicateReasons } = checkDistinctRecordedIds(
+      choiceSteps,
+      pickTargetLabels.length,
+    );
+    reasons.push(...duplicateReasons);
+
     const choicesPassed =
-      choiceSteps.length === pickTargetLabels.length &&
+      distinctRecordedIdsOk &&
       choiceSteps.every((step) => step.ok) &&
-      seenRecordedIds.size === pickTargetLabels.length &&
       restoredChooserOk &&
       statePreservedOk;
 
