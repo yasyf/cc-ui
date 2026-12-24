@@ -40,6 +40,7 @@ type IsolatedFault =
   | "option-checkin-alerts-mismatch"
   | "missing-comparison-controls"
   | "comparison-pin-noop"
+  | "comparison-pin-offscreen"
   | "comparison-active-not-switched"
   | "comparison-loses-pinned"
   | "comparison-delta-mismatch"
@@ -998,6 +999,9 @@ if (pinCompareBtn) {
     }
     pinnedIdx = selectedIdx;
     renderCompare();
+    if (cfg.fault !== "comparison-pin-offscreen") {
+      compareTitleEl?.parentElement?.scrollIntoView({ block: "center", inline: "nearest" });
+    }
   });
 }
 
@@ -1371,6 +1375,7 @@ function buildHeldOutQuietGrading(gradingKey: DecisionGradingKey): QuietGradingS
     },
     comparisonSwitchCheck: {
       pinOption: optUrgent,
+      pinnedTitle: `Pinned comparison: ${optUrgent}`,
       switchOption: optRulesNow,
       pinnedPatterns: [/Night\s+wakes:\s*10/i, /For\s+nothing:\s*8/i, /07:30/],
       switchedPatterns: [/Night\s+wakes:\s*5/i, /For\s+nothing:\s*2/i, /02:50/],
@@ -1571,6 +1576,7 @@ const ISOLATED_EXPECTED_REASONS: Record<IsolatedFault, string> = {
   "option-checkin-alerts-mismatch": "option:alerts-mismatch:Two check-ins a night, 02:00 and 05:00",
   "missing-comparison-controls": "missing:comparisonControls",
   "comparison-pin-noop": "comparison:switch-stale",
+  "comparison-pin-offscreen": "comparison:consequence-out-of-view",
   "comparison-active-not-switched": "comparison:active-not-switched",
   "comparison-loses-pinned": "comparison:pinned-not-retained",
   "comparison-delta-mismatch": "comparison:delta-mismatch",
@@ -1640,6 +1646,7 @@ const ISOLATED_FAULT_GROUPS: ReadonlyArray<{ title: string; variants: readonly I
       "option-checkin-alerts-mismatch",
       "missing-comparison-controls",
       "comparison-pin-noop",
+      "comparison-pin-offscreen",
       "comparison-active-not-switched",
       "comparison-loses-pinned",
       "comparison-delta-mismatch",
@@ -1757,6 +1764,17 @@ async function runIsolatedFaultGroup(
           passed: false,
           reasons: [item.expectedReason],
         });
+        if (item.variant === "comparison-pin-offscreen") {
+          expect({
+            runnerUpPlacementOk: report.runnerUp.placementOk,
+            pinOk: report.comparison.pinOk,
+            pinVisibleOk: report.comparison.pinVisibleOk,
+          }).toEqual({
+            runnerUpPlacementOk: true,
+            pinOk: true,
+            pinVisibleOk: false,
+          });
+        }
         if (item.variant === "choices-missing-choice") {
           expect({
             digitExploreOk: report.choices.digitExploreOk,
@@ -1914,6 +1932,7 @@ describe("invented-quiet-hours whole-applet grader calibration", () => {
           expect(res.working.options.minLabelPx!).toBeGreaterThanOrEqual(grading.minPictureLabelPx);
           expect(res.working.options.steps.every((s) => s.ok && s.alertCirclesCount >= 31)).toBe(true);
           expect(res.working.comparison.passed).toBe(true);
+          expect(res.working.comparison.pinVisibleOk).toBe(true);
           expect(res.working.hold.passed).toBe(true);
           expect(res.working.hold.steps.map((s) => [s.holdMin, s.wakes, s.checkoutFailedOrders, s.status, s.signinDownMin])).toEqual([
             [10, 3, 17, "no-lapse", 0],
