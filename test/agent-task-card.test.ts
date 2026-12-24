@@ -145,6 +145,7 @@ describe("agent-task-card browser interactions", () => {
                 ?.textContent?.trim(),
               triggerExpanded: trigger.getAttribute("aria-expanded"),
               triggerControls: trigger.getAttribute("aria-controls"),
+              contentId: content.id,
               contentHidden: content.hidden,
               runCountMounted: card.querySelectorAll('[data-slot="task-run"]').length,
               cardBorderWidth: parseFloat(cardStyle.borderTopWidth),
@@ -165,7 +166,8 @@ describe("agent-task-card browser interactions", () => {
           expect(initial.historyScope).toContain("8 AM");
           expect(initial.timeframeNote).toContain("6:45 AM");
           expect(initial.triggerExpanded).toBe("false");
-          expect(initial.triggerControls).toBeTruthy();
+          expect(initial.triggerControls).toBeNull();
+          expect(initial.contentId).toBeTruthy();
           expect(initial.contentHidden).toBe(true);
           expect(initial.runCountMounted).toBe(0);
           expect(initial.cardBorderWidth).toBeGreaterThanOrEqual(1);
@@ -241,8 +243,14 @@ describe("agent-task-card browser interactions", () => {
             const testState = (window as unknown as {
               __taskCardTest: { openEvents: boolean[] };
             }).__taskCardTest;
+            const triggerControls = trigger.getAttribute("aria-controls");
             return {
               triggerExpanded: trigger.getAttribute("aria-expanded"),
+              triggerControls,
+              contentId: content.id,
+              controlsTargetIsContent:
+                triggerControls !== null &&
+                document.getElementById(triggerControls) === content,
               activeIsTrigger: document.activeElement === trigger,
               contentHidden: content.hidden,
               historyTotals: card
@@ -256,6 +264,9 @@ describe("agent-task-card browser interactions", () => {
           });
 
           expect(expanded.triggerExpanded).toBe("true");
+          expect(expanded.contentId).toBe(initial.contentId);
+          expect(expanded.triggerControls).toBe(expanded.contentId);
+          expect(expanded.controlsTargetIsContent).toBe(true);
           expect(expanded.activeIsTrigger).toBe(true);
           expect(expanded.contentHidden).toBe(false);
           expect(expanded.historyTotals).toBe("56 min · $5.28");
@@ -306,20 +317,39 @@ describe("agent-task-card browser interactions", () => {
 
           // Keyboard Space collapses and preserves focus on trigger
           await page.keyboard.press("Space");
-          await page.waitForFunction(
-            () =>
-              document
-                .querySelector('[data-task-history-trigger="T-14"]')
-                ?.getAttribute("aria-expanded") === "false",
-          );
-          expect(
-            await page.evaluate(() => {
-              const trigger = document.querySelector<HTMLButtonElement>(
-                '[data-task-history-trigger="T-14"]',
-              )!;
-              return document.activeElement === trigger;
-            }),
-          ).toBe(true);
+          await page.waitForFunction(() => {
+            const trigger = document.querySelector<HTMLButtonElement>(
+              '[data-task-history-trigger="T-14"]',
+            );
+            const content = document.querySelector<HTMLElement>(
+              '[data-piece="agent-task-card"] [data-slot="collapsible-content"]',
+            );
+            return (
+              trigger?.getAttribute("aria-expanded") === "false" &&
+              Boolean(content?.hidden)
+            );
+          });
+          const collapsed = await page.evaluate(() => {
+            const card = document.querySelector<HTMLElement>(
+              '[data-piece="agent-task-card"]',
+            )!;
+            const trigger = card.querySelector<HTMLButtonElement>(
+              '[data-task-history-trigger="T-14"]',
+            )!;
+            const content = card.querySelector<HTMLElement>(
+              '[data-slot="collapsible-content"]',
+            )!;
+            return {
+              activeIsTrigger: document.activeElement === trigger,
+              triggerExpanded: trigger.getAttribute("aria-expanded"),
+              triggerControls: trigger.getAttribute("aria-controls"),
+              contentHidden: content.hidden,
+            };
+          });
+          expect(collapsed.activeIsTrigger).toBe(true);
+          expect(collapsed.triggerExpanded).toBe("false");
+          expect(collapsed.triggerControls).toBeNull();
+          expect(collapsed.contentHidden).toBe(true);
 
           // Pointer tap expands and collapses cleanly
           await page.locator('[data-task-history-trigger="T-14"]').click();
