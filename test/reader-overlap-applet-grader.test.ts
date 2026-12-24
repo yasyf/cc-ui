@@ -17,7 +17,7 @@ import {
   type ReaderOverlapGradingSpec,
 } from "./reader-overlap-applet-grader.ts";
 
-type AppletVariant = "working" | "decoy" | "tie-decoy";
+type AppletVariant = "working" | "decoy" | "tie-decoy" | "wrong-package-b-pick";
 
 interface OverlapAuthorChannel {
   id: string;
@@ -210,6 +210,7 @@ function buildReaderOverlapAppletHtml(decision: ReaderOverlapAuthorDecision, var
   const cfgJson = JSON.stringify({
     rankByRawTotals: variant === "decoy",
     capWinnersAtTwo: variant === "tie-decoy",
+    wrongPackageBPick: variant === "wrong-package-b-pick",
     baseX,
     minX,
     maxX,
@@ -643,6 +644,13 @@ handle = mountAnswerPick(pickHost, {
   commitOnOptionEnter: false,
   shortcutTarget: document,
   onPick(choice) {
+    if (cfg.wrongPackageBPick && choice.id === "package-b") {
+      const packageC = cfg.options.find((o) => o.id === "package-c");
+      if (packageC) {
+        handle.setRecordState({ status: "recorded", id: packageC.id, label: packageC.label });
+        return;
+      }
+    }
     handle.setRecordState({ status: "recorded", id: choice.id, label: choice.label });
   },
   onUndo(recorded) {
@@ -858,7 +866,6 @@ function buildReaderOverlapGradingSpec(gradingKey: DecisionGradingKey): ReaderOv
     fixedPackageCShared: 5,
     pickTestOverlapA: 40,
     pickTestOverlapB: 25,
-    pickTargetLabel: "Package C (Podcast & Bookmarks)",
     leadChecks: {
       heading:
         /which\s+equal-cost\s+festival\s+outreach\s+package\s+reaches\s+the\s+most\s+distinct\s+readers[\s\S]*X\s*=\s*35(?!\d|[.,]\d)[\s\S]*Y\s*=\s*10(?!\d|[.,]\d)/i,
@@ -897,15 +904,22 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
   }, 45_000);
 
   test(
-    "passes working reader-overlap applet and rejects matched raw-total and three-way-tie decoys for exact ranking errors at 390 touch and 1280 desktop",
+    "passes working reader-overlap applet and rejects matched raw-total, three-way-tie, and wrong Package B confirmation decoys for exact errors at 390 touch and 1280 desktop",
     async () => {
       const authorDecision = loadDecisionInput("invented-reader-overlap").decision as unknown as ReaderOverlapAuthorDecision;
       const grading = buildReaderOverlapGradingSpec(loadDecisionGrading("invented-reader-overlap"));
+      const originalSinglePickTarget = "Package C (Podcast & Bookmarks)";
+      const singleTargetGrading: ReaderOverlapGradingSpec = {
+        ...grading,
+        pickTargetLabels: [originalSinglePickTarget],
+      };
+      const singleTargetVariants = new Set<AppletVariant>(["decoy", "tie-decoy"]);
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildReaderOverlapAppletHtml(authorDecision, "working"),
         decoy: buildReaderOverlapAppletHtml(authorDecision, "decoy"),
         "tie-decoy": buildReaderOverlapAppletHtml(authorDecision, "tie-decoy"),
+        "wrong-package-b-pick": buildReaderOverlapAppletHtml(authorDecision, "wrong-package-b-pick"),
       };
 
       const server = Bun.serve({
@@ -967,16 +981,18 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
       const expectedTwoWayTieKeys = grading.scenarioSteps
         .filter((step) => step.expectedWinners.length === 2)
         .map((step) => step.key);
+      const expectedWrongPackageBPickReasons = ["confirmation-mismatch:Package B (Radio & Flyers)"];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
-        const cases: readonly AppletVariant[] = ["working", "decoy", "tie-decoy"];
+        const cases: readonly AppletVariant[] = ["working", "decoy", "tie-decoy", "wrong-package-b-pick"];
         const allowedUrls = new Set([
           `${base}/index.js`,
           `${base}/core.js`,
           `${base}/working`,
           `${base}/decoy`,
           `${base}/tie-decoy`,
+          `${base}/wrong-package-b-pick`,
         ]);
         const viewports = [
           { label: "390x844 touch", width: 390, height: 844, hasTouch: true },
@@ -991,13 +1007,15 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeReaderOverlapApplet(page, grading),
+          grade: (page, variant) =>
+            gradeReaderOverlapApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading),
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "reader-overlap-applet-grader")) {
           const working = results.find((entry) => entry.item === "working")?.report;
           const decoy = results.find((entry) => entry.item === "decoy")?.report;
           const tieDecoy = results.find((entry) => entry.item === "tie-decoy")?.report;
+          const wrongPackageBPick = results.find((entry) => entry.item === "wrong-package-b-pick")?.report;
           const tieFailedKeys = tieDecoy
             ? tieDecoy.scenarios.steps.filter((step) => !step.ok).map((step) => step.key)
             : [];
@@ -1024,7 +1042,8 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
           expect(tieDecoy).toBeDefined();
-          if (!working || !decoy || !tieDecoy) continue;
+          expect(wrongPackageBPick).toBeDefined();
+          if (!working || !decoy || !tieDecoy || !wrongPackageBPick) continue;
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
@@ -1035,7 +1054,10 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
           expect(working.scenarios.cornersOk).toBe(true);
           expect(working.scenarios.twoWayTiesOk).toBe(true);
           expect(working.scenarios.tripleTieOk).toBe(true);
-          expect(working.choices.steps).toHaveLength(1);
+          expect(working.choices.steps).toHaveLength(3);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.bothInputsPreservedAfterUndoOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           expect(decoy.passed).toBe(false);
           expect(decoy.hasHorizontalOverflow).toBe(false);
@@ -1048,6 +1070,7 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
           expect(decoy.scenarios.twoWayTiesOk).toBe(false);
           expect(decoy.scenarios.tripleTieOk).toBe(false);
           expect(decoy.digits.passed).toBe(true);
+          expect(decoy.choices.steps).toHaveLength(1);
           expect(decoy.choices.passed).toBe(true);
           expect(decoy.reasons).toEqual(expectedDecoyReasons);
 
@@ -1092,6 +1115,23 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
           expect(tieDecoy.choices.bothInputsPreservedAfterUndoOk).toBe(true);
           expect(tieDecoy.choices.passed).toBe(true);
           expect(tieDecoy.reasons).toEqual(expectedTieDecoyReasons);
+
+          expect(wrongPackageBPick.passed).toBe(false);
+          expect(wrongPackageBPick.hasHorizontalOverflow).toBe(false);
+          expect(wrongPackageBPick.lead.passed).toBe(true);
+          expect(wrongPackageBPick.pictures.passed).toBe(true);
+          expect(wrongPackageBPick.scenarios.passed).toBe(true);
+          expect(wrongPackageBPick.digits.passed).toBe(true);
+          expect(wrongPackageBPick.choices.passed).toBe(false);
+          expect(wrongPackageBPick.choices.bothInputsPreservedAfterUndoOk).toBe(true);
+          expect(wrongPackageBPick.choices.steps).toHaveLength(3);
+          expect(wrongPackageBPick.choices.steps[0]?.eventMatched).toBe(true);
+          expect(wrongPackageBPick.choices.steps[0]?.confirmationMatched).toBe(false);
+          expect(wrongPackageBPick.choices.steps[0]?.undoOk).toBe(true);
+          expect(wrongPackageBPick.choices.steps[0]?.ok).toBe(false);
+          expect(wrongPackageBPick.choices.steps[1]?.ok).toBe(true);
+          expect(wrongPackageBPick.choices.steps[2]?.ok).toBe(true);
+          expect(wrongPackageBPick.reasons).toEqual(expectedWrongPackageBPickReasons);
         }
       } finally {
         server.stop(true);

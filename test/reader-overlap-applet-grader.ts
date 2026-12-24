@@ -73,7 +73,7 @@ export interface ReaderOverlapGradingSpec {
   fixedPackageCShared: number;
   pickTestOverlapA: number;
   pickTestOverlapB: number;
-  pickTargetLabel: string;
+  pickTargetLabels?: readonly string[];
   leadChecks: {
     heading: RegExp;
     purpose: RegExp;
@@ -946,10 +946,12 @@ export async function gradeReaderOverlapApplet(
     if (!bothInputsPreservedOk) reasons.push("digits:inputs-not-preserved");
     const digitsPassed = focusSequenceOk && enterNoRecordOk && bothInputsPreservedOk;
 
-    // 5. Labelled one-step Pick C at (40, 25) then Undo retaining both X = 40 and Y = 25
+    // 5. Labelled one-step Pick and Undo across all three packages by default at (40, 25), retaining both X = 40 and Y = 25
     let bothInputsPreservedAfterUndoOk = true;
+    const pickTargetLabels =
+      grading.pickTargetLabels && grading.pickTargetLabels.length > 0 ? grading.pickTargetLabels : optionLabels;
 
-    const choiceSteps = await gradePickUndoChoices(page, [grading.pickTargetLabel], useTouch, reasons, async (label) => {
+    const choiceSteps = await gradePickUndoChoices(page, pickTargetLabels, useTouch, reasons, async (label) => {
       const restoredChoices = await Promise.all(optionLabels.map((optLabel) => locateDecoratedChoice(page, optLabel)));
       const allVisible = restoredChoices.length === optionLabels.length && restoredChoices.every((el) => el !== null);
       const changeOrRecordedButtons = await page
@@ -980,6 +982,7 @@ export async function gradeReaderOverlapApplet(
             grading.pickTestOverlapB,
             grading.fixedPackageCShared,
           ) &&
+          winnerLineBeforePick.length > 0 &&
           winnerLineAfter === winnerLineBeforePick;
       }
 
@@ -993,7 +996,7 @@ export async function gradeReaderOverlapApplet(
     });
 
     const choicesPassed =
-      choiceSteps.length === 1 && choiceSteps.every((s) => s.ok) && bothInputsPreservedAfterUndoOk;
+      choiceSteps.length === pickTargetLabels.length && choiceSteps.every((s) => s.ok) && bothInputsPreservedAfterUndoOk;
 
     const passed =
       reasons.length === 0 && leadPassed && picturesPassed && scenariosPassed && digitsPassed && choicesPassed;
