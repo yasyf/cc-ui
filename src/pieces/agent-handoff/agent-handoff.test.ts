@@ -14,7 +14,6 @@ import {
   AgentHandoff,
   UNRECORDED_DROPPED_TEXT,
   UNRECORDED_REASON_TEXT,
-  formatCarriedReason,
   formatHandoffKindLabel,
   formatHandoffRoute,
   resolveCarriedReason,
@@ -52,9 +51,6 @@ describe("agent-handoff pure helpers", () => {
     expect(formatHandoffKindLabel("handoff")).toBe("Handoff");
     expect(resolveCarriedReason(V1_B2_SEND_BACK)).toBe(
       "label still overlaps at 390 px",
-    );
-    expect(formatCarriedReason("label still overlaps at 390 px")).toBe(
-      "Carried: ‘label still overlaps at 390 px’",
     );
     expect(resolveCarriedReason({ reason: undefined })).toBeUndefined();
     expect(resolveCarriedReason({ reason: "   " })).toBeUndefined();
@@ -112,6 +108,7 @@ describe("agent-handoff pure helpers", () => {
       }),
     );
     expect(openHtml).toContain('data-slot="agent-handoff-panel"');
+    expect(openHtml).not.toContain('data-slot="agent-handoff-panel-heading"');
     expect(openHtml).toContain("Carried:");
     expect(openHtml).toContain("‘label still overlaps at 390 px’");
     expect(openHtml).toContain(UNRECORDED_DROPPED_TEXT);
@@ -169,77 +166,10 @@ const DEFAULT_SPEC: AgentHandoffProps = ${JSON.stringify(DEFAULT_FIXTURE)};
 const host = document.getElementById("handoff-host")!;
 const root = createRoot(host);
 
-interface HarnessOptions {
-  controlled?: boolean;
-}
-
-interface HarnessState {
-  version: number;
-  spec: AgentHandoffProps;
-  options: HarnessOptions;
-  open: boolean;
-}
-
-let updateHarnessSpec:
-  | ((next: AgentHandoffProps, options?: HarnessOptions) => void)
-  | null = null;
-
-function HarnessApp() {
-  const [state, setState] = React.useState<HarnessState>({
-    version: 0,
-    spec: DEFAULT_SPEC,
-    options: {},
-    open: false,
-  });
-
-  React.useLayoutEffect(() => {
-    updateHarnessSpec = (
-      next: AgentHandoffProps,
-      options: HarnessOptions = {},
-    ) => {
-      flushSync(() => {
-        setState((prev) => ({
-          version: prev.version + 1,
-          spec: next,
-          options,
-          open: Boolean(next.open ?? next.defaultOpen),
-        }));
-      });
-    };
-    return () => {
-      updateHarnessSpec = null;
-    };
-  }, []);
-
-  const controlledProps = state.options.controlled
-    ? {
-        open: state.open,
-        onOpenChange: (nextOpen: boolean) => {
-          setState((prev) => ({ ...prev, open: nextOpen }));
-        },
-      }
-    : {};
-
-  return (
-    <AgentHandoff
-      key={state.version}
-      {...state.spec}
-      {...controlledProps}
-    />
-  );
-}
-
 flushSync(() => {
-  root.render(<HarnessApp />);
+  root.render(<AgentHandoff {...DEFAULT_SPEC} />);
 });
 
-function renderHandoff(spec: AgentHandoffProps, options?: HarnessOptions) {
-  updateHarnessSpec?.(spec, options);
-}
-
-(window as unknown as {
-  __agentHandoffFixture: { renderHandoff: typeof renderHandoff };
-}).__agentHandoffFixture = { renderHandoff };
 document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
@@ -353,9 +283,6 @@ document.documentElement.dataset.fixtureReady = "yes";
             const panel = document.querySelector<HTMLElement>(
               '[data-slot="agent-handoff-panel"]',
             )!;
-            const heading = panel.querySelector<HTMLElement>(
-              '[data-slot="agent-handoff-panel-heading"]',
-            )!;
             const carried = panel.querySelector<HTMLElement>(
               '[data-slot="agent-handoff-carried"]',
             )!;
@@ -377,12 +304,16 @@ document.documentElement.dataset.fixtureReady = "yes";
               expanded: trigger.getAttribute("aria-expanded"),
               controls: trigger.getAttribute("aria-controls"),
               contentId: content.id,
+              triggerId: trigger.id,
               cue: trigger
                 .querySelector('[data-slot="agent-handoff-cue"]')
                 ?.textContent?.trim(),
               panelRole: panel.getAttribute("role"),
               panelLabelledBy: panel.getAttribute("aria-labelledby"),
-              headingId: heading.id,
+              hasPanelHeading:
+                panel.querySelector('[data-slot="agent-handoff-panel-heading"]') !==
+                null,
+              panelText: panel.textContent?.trim(),
               carriedText: carried.textContent?.trim(),
               droppedText: droppedMissing.textContent?.trim(),
               carriedInViewport: inViewport(carried.getBoundingClientRect()),
@@ -402,7 +333,12 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(opened.controls).toBe(opened.contentId);
           expect(opened.cue).toBe("Hide");
           expect(opened.panelRole).toBe("region");
-          expect(opened.panelLabelledBy).toBe(opened.headingId);
+          expect(opened.triggerId.length).toBeGreaterThan(0);
+          expect(opened.panelLabelledBy).toBe(opened.triggerId);
+          expect(opened.hasPanelHeading).toBe(false);
+          expect(opened.panelText).not.toContain("V1 → B2");
+          expect(opened.panelText).not.toContain("Send-back");
+          expect(opened.panelText).not.toContain("Reviewer to Builder");
           expect(opened.carriedText).toBe(
             "Carried: ‘label still overlaps at 390 px’",
           );
@@ -502,107 +438,6 @@ document.documentElement.dataset.fixtureReady = "yes";
             inViewport: true,
             overflow: false,
           });
-
-          // Controlled mode Escape also restores visible trigger focus, and missing reason never labels as Carried
-          await page.evaluate((nextSpec: AgentHandoffProps) => {
-            const fx = (window as unknown as {
-              __agentHandoffFixture: {
-                renderHandoff: (
-                  next: AgentHandoffProps,
-                  options?: { controlled?: boolean },
-                ) => void;
-              };
-            }).__agentHandoffFixture;
-            fx.renderHandoff(nextSpec, { controlled: true });
-          }, {
-            handoff: UNRECORDED_HANDOFF,
-            fromLabel: "Researcher",
-            toLabel: "Builder",
-          });
-
-          const controlledShadow = await page.evaluate(() => {
-            const trigger = document.querySelector<HTMLButtonElement>(
-              'button[data-agent-handoff-trigger]',
-            )!;
-            return getComputedStyle(trigger).boxShadow;
-          });
-
-          await page.locator("#before-handoff").focus();
-          await page.keyboard.press("Tab");
-          await page.keyboard.press("Enter");
-          await page.waitForFunction(
-            () =>
-              document.querySelector('[data-slot="agent-handoff-panel"]') !==
-              null,
-          );
-
-          const unrecordedState = await page.evaluate(() => {
-            const hostText =
-              document.getElementById("handoff-host")?.textContent ?? "";
-            const kindBadge = document.querySelector(
-              '[data-slot="agent-handoff-kind"]',
-            );
-            return {
-              hostText,
-              kindText: kindBadge?.textContent?.trim(),
-              kindVariant: kindBadge?.getAttribute("data-variant"),
-              hasCarriedSlot:
-                document.querySelector('[data-slot="agent-handoff-carried"]') !==
-                null,
-              reasonMissingText: document
-                .querySelector('[data-slot="agent-handoff-reason-missing"]')
-                ?.textContent?.trim(),
-              droppedMissingText: document
-                .querySelector('[data-slot="agent-handoff-dropped-missing"]')
-                ?.textContent?.trim(),
-              overflow:
-                document.documentElement.scrollWidth > window.innerWidth + 1,
-            };
-          });
-
-          expect(unrecordedState.kindText).toBe("Handoff");
-          expect(unrecordedState.kindVariant).toBe("secondary");
-          expect(unrecordedState.hasCarriedSlot).toBe(false);
-          expect(unrecordedState.reasonMissingText).toBe(
-            UNRECORDED_REASON_TEXT,
-          );
-          expect(unrecordedState.droppedMissingText).toBe(
-            UNRECORDED_DROPPED_TEXT,
-          );
-          expect(unrecordedState.hostText).toContain("R1 → B1");
-          expect(unrecordedState.hostText).toContain("Spec handoff");
-          expect(unrecordedState.hostText).not.toContain("Carried:");
-          expect(unrecordedState.hostText).not.toContain(
-            "label still overlaps at 390 px",
-          );
-          expect(unrecordedState.overflow).toBe(false);
-
-          await page.keyboard.press("Tab");
-          expect(
-            await page.evaluate(
-              () =>
-                document.activeElement?.hasAttribute(
-                  "data-agent-handoff-close",
-                ) ?? false,
-            ),
-          ).toBe(true);
-
-          await page.keyboard.press("Escape");
-          await page.waitForFunction((shadow: string) => {
-            const panel = document.querySelector(
-              '[data-slot="agent-handoff-panel"]',
-            );
-            const trigger = document.querySelector<HTMLButtonElement>(
-              'button[data-agent-handoff-trigger]',
-            );
-            return Boolean(
-              panel === null &&
-                trigger &&
-                document.activeElement === trigger &&
-                trigger.matches(":focus-visible") &&
-                getComputedStyle(trigger).boxShadow !== shadow,
-            );
-          }, controlledShadow);
         });
       },
       25_000,

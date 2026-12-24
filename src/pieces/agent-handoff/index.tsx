@@ -25,7 +25,6 @@ export interface AgentHandoffProps {
   title?: string;
   description?: string;
   ariaLabel?: string;
-  open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   className?: string;
@@ -55,14 +54,6 @@ export function resolveCarriedReason(
   handoff: Pick<ResolvedHandoffLink, "reason">,
 ): string | undefined {
   return normalizeOptionalText(handoff.reason);
-}
-
-export function formatCarriedReason(reason: string): string {
-  const trimmed = reason.trim();
-  if (trimmed.length === 0) {
-    throw new TypeError("formatCarriedReason requires a non-empty reason");
-  }
-  return `Carried: ‘${trimmed}’`;
 }
 
 export function resolveDroppedItems(
@@ -133,20 +124,6 @@ export function validateAgentHandoffProps(props: AgentHandoffProps): void {
   }
 }
 
-const useIsomorphicLayoutEffect =
-  typeof window !== "undefined" && typeof window.document !== "undefined"
-    ? React.useLayoutEffect
-    : React.useEffect;
-
-function getActiveElement(node: HTMLElement | null): Element | null {
-  if (!node) return null;
-  const root = node.getRootNode();
-  if ("activeElement" in root) {
-    return (root as Document | ShadowRoot).activeElement;
-  }
-  return typeof document !== "undefined" ? document.activeElement : null;
-}
-
 function formatParticipants(
   fromLabel: string | undefined,
   toLabel: string | undefined,
@@ -168,63 +145,14 @@ export function AgentHandoff(props: AgentHandoffProps) {
     title,
     description,
     ariaLabel,
-    open,
     defaultOpen = false,
     onOpenChange,
     className,
   } = props;
 
-  const isControlled = open !== undefined;
-  const [uncontrolledOpen, setUncontrolledOpen] =
-    React.useState<boolean>(defaultOpen);
-  const isOpen = isControlled ? open : uncontrolledOpen;
-
+  const [isOpen, setIsOpen] = React.useState<boolean>(defaultOpen);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
-  const panelRef = React.useRef<HTMLDivElement | null>(null);
-  const wasOpenRef = React.useRef<boolean>(isOpen);
-  const restoreFocusOnCloseRef = React.useRef<boolean>(false);
-  const instanceId = React.useId();
-  const panelHeadingId = `${instanceId}-handoff-heading`;
-
-  if (wasOpenRef.current && !isOpen) {
-    const active = getActiveElement(panelRef.current ?? triggerRef.current);
-    restoreFocusOnCloseRef.current = Boolean(
-      active &&
-        (panelRef.current?.contains(active) || triggerRef.current === active),
-    );
-  }
-
-  useIsomorphicLayoutEffect(() => {
-    const justOpened = !wasOpenRef.current && isOpen;
-    const justClosed = wasOpenRef.current && !isOpen;
-    wasOpenRef.current = isOpen;
-    if (justOpened) {
-      restoreFocusOnCloseRef.current = false;
-      const panel = panelRef.current;
-      if (!panel || typeof panel.scrollIntoView !== "function") return;
-      const viewportHeight =
-        window.innerHeight || document.documentElement.clientHeight;
-      panel.scrollIntoView({
-        block:
-          panel.getBoundingClientRect().height > viewportHeight
-            ? "start"
-            : "nearest",
-        inline: "nearest",
-      });
-      return;
-    }
-    if (justClosed && restoreFocusOnCloseRef.current) {
-      restoreFocusOnCloseRef.current = false;
-      const trigger = triggerRef.current;
-      if (!trigger) return;
-      if (getActiveElement(trigger) !== trigger) {
-        trigger.focus();
-      }
-      if (typeof trigger.scrollIntoView === "function") {
-        trigger.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }
-    }
-  }, [isOpen]);
+  const triggerId = `${React.useId()}-handoff-trigger`;
 
   validateAgentHandoffProps(props);
 
@@ -240,24 +168,24 @@ export function AgentHandoff(props: AgentHandoffProps) {
   const carriedReason = resolveCarriedReason(handoff);
   const droppedItems = resolveDroppedItems(dropped);
   const defaultAriaLabel = `${routeLabel} ${kindLabel.toLowerCase()}`;
-  const panelHeading = participants
-    ? `${routeLabel} · ${kindLabel} · ${participants}`
-    : `${routeLabel} · ${kindLabel}`;
 
   const handleOpenChange = (nextOpen: boolean) => {
-    if (!isControlled) {
-      setUncontrolledOpen(nextOpen);
-    }
+    setIsOpen(nextOpen);
     if (nextOpen !== isOpen) {
       onOpenChange?.(nextOpen);
     }
+  };
+
+  const closeAndFocusTrigger = () => {
+    triggerRef.current?.focus();
+    handleOpenChange(false);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape" && isOpen) {
       event.preventDefault();
       event.stopPropagation();
-      handleOpenChange(false);
+      closeAndFocusTrigger();
     }
   };
 
@@ -288,6 +216,7 @@ export function AgentHandoff(props: AgentHandoffProps) {
           <CollapsibleTrigger asChild>
             <Button
               ref={triggerRef}
+              id={triggerId}
               type="button"
               variant="ghost"
               data-agent-handoff-trigger=""
@@ -350,20 +279,11 @@ export function AgentHandoff(props: AgentHandoffProps) {
 
           <CollapsibleContent>
             <div
-              ref={panelRef}
               role="region"
-              aria-labelledby={panelHeadingId}
+              aria-labelledby={triggerId}
               data-slot="agent-handoff-panel"
               className="min-w-0 scroll-my-3 space-y-2.5 rounded-b-lg border-t border-border/80 bg-card px-3.5 py-3 text-sm sm:px-4"
             >
-              <div
-                id={panelHeadingId}
-                data-slot="agent-handoff-panel-heading"
-                className="min-w-0 [overflow-wrap:anywhere] text-xs font-semibold uppercase tracking-wide text-muted-foreground"
-              >
-                {panelHeading}
-              </div>
-
               {carriedReason !== undefined ? (
                 <p
                   data-slot="agent-handoff-carried"
@@ -432,7 +352,7 @@ export function AgentHandoff(props: AgentHandoffProps) {
                   type="button"
                   variant="outline"
                   data-agent-handoff-close=""
-                  onClick={() => handleOpenChange(false)}
+                  onClick={closeAndFocusTrigger}
                   className="h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]"
                 >
                   Close
