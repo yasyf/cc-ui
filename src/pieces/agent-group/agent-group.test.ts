@@ -1,16 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
-import { getBrowser } from "../../../test/browser.ts";
+import { resolve } from "node:path";
+import {
+  buildPieceFixture,
+  PIECE_VIEWPORTS,
+  withPiecePage,
+  type BuiltPieceFixture,
+} from "../../../test/agent-piece-fixture.ts";
+import { activateControl } from "../../../test/applet-browser-helpers.ts";
 import {
   formatGroupHeading,
   formatWorkerHeadline,
   summarizeGroupStatuses,
   type AgentGroupWorker,
 } from "./index.tsx";
-
-const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
 const T15_WORKERS_FIXTURE: AgentGroupWorker[] = [
   { id: "s1", label: "S1", status: "done", headline: "Completed Bay A temperature section" },
@@ -42,55 +44,6 @@ const ALT_GROUP_FIXTURE: {
   ],
 };
 
-function startFixtureServer(html: string, js: string, css: string) {
-  return Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(req) {
-      const pathname = new URL(req.url).pathname;
-      if (pathname === "/" || pathname === "/index.html") {
-        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
-      }
-      if (pathname === "/harness.js") {
-        return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8" } });
-      }
-      if (pathname === "/styles.css") {
-        return new Response(css, { headers: { "content-type": "text/css; charset=utf-8" } });
-      }
-      if (pathname === "/favicon.ico") {
-        return new Response(null, { status: 204 });
-      }
-      return new Response("Not Found", { status: 404 });
-    },
-  });
-}
-
-const PAGE_HTML = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AgentGroup interaction fixture</title>
-    <link rel="stylesheet" href="/styles.css" />
-    <style>
-      body { margin: 0; padding: 12px; font-family: ui-sans-serif, system-ui, sans-serif; }
-      main { display: grid; gap: 12px; max-width: 720px; margin: 0 auto; }
-      .spacer-top { height: 160px; }
-      .spacer-bottom { height: 900px; }
-    </style>
-  </head>
-  <body>
-    <main>
-      <div class="spacer-top" aria-hidden="true"></div>
-      <button id="before-group" type="button">Before group</button>
-      <div id="group-host"></div>
-      <button id="after-group" type="button">After group</button>
-      <div class="spacer-bottom" aria-hidden="true"></div>
-    </main>
-    <script type="module" src="/harness.js"></script>
-  </body>
-</html>`;
-
 describe("agent-group pure helpers", () => {
   test("formats group heading, worker headline, and status rollup", () => {
     expect(formatGroupHeading("T-15", 6)).toBe("T-15 · 6 workers");
@@ -106,23 +59,32 @@ describe("agent-group pure helpers", () => {
       }),
     ).toBe("Completed Bay A temperature section");
     expect(summarizeGroupStatuses(T15_WORKERS_FIXTURE)).toBe("4 done · 1 running · 1 failed");
+    expect(
+      summarizeGroupStatuses([
+        { status: "stopped" },
+        { status: "waiting" },
+        { status: "idle" },
+        { status: "queued" },
+      ]),
+    ).toBe("1 waiting · 1 queued · 1 idle · 1 stopped");
   });
 });
 
 describe("agent-group browser interactions", () => {
-  let browser: Browser;
-  let tempDir: string;
-  let harnessJs: string;
-  let compiledCss: string;
+  let fixture: BuiltPieceFixture;
 
   beforeAll(async () => {
-    const cacheRoot = join(REPO_ROOT, "node_modules/.cache");
-    mkdirSync(cacheRoot, { recursive: true });
-    tempDir = mkdtempSync(join(cacheRoot, "cc-ui-agent-group-"));
-    const entryPath = join(tempDir, "harness.tsx");
-    writeFileSync(
-      entryPath,
-      `import * as React from "react";
+    fixture = await buildPieceFixture({
+      name: "agent-group",
+      title: "AgentGroup interaction fixture",
+      pieceDir: import.meta.dir,
+      beforeId: "before-group",
+      beforeLabel: "Before group",
+      hostId: "group-host",
+      afterId: "after-group",
+      afterLabel: "After group",
+      spacers: true,
+      harnessCode: `import * as React from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { AgentGroup, type AgentGroupWorker } from ${JSON.stringify(resolve(import.meta.dir, "index.tsx"))};
@@ -130,7 +92,6 @@ import { AgentGroup, type AgentGroupWorker } from ${JSON.stringify(resolve(impor
 const DEFAULT_WORKERS: AgentGroupWorker[] = ${JSON.stringify(T15_WORKERS_FIXTURE)};
 const host = document.getElementById("group-host")!;
 const root = createRoot(host);
-const events: boolean[] = [];
 
 function renderGroup(
   id: string,
@@ -148,9 +109,6 @@ function renderGroup(
         label={label}
         summary={summary}
         workers={workers}
-        onOpenChange={(open) => {
-          events.push(open);
-        }}
       />,
     );
   });
@@ -158,78 +116,22 @@ function renderGroup(
 
 renderGroup("t-15", "T-15", "Chart comparison", DEFAULT_WORKERS);
 (window as unknown as {
-  __agentGroupFixture: { renderGroup: typeof renderGroup; events: typeof events };
-}).__agentGroupFixture = { renderGroup, events };
+  __agentGroupFixture: { renderGroup: typeof renderGroup };
+}).__agentGroupFixture = { renderGroup };
 document.documentElement.dataset.fixtureReady = "yes";
 `,
-    );
-
-    const built = await Bun.build({
-      entrypoints: [entryPath],
-      target: "browser",
-      format: "esm",
-      minify: false,
     });
-    if (!built.success) {
-      throw new Error(built.logs.map((l) => String(l)).join("\n"));
-    }
-    harnessJs = await built.outputs[0]!.text();
-
-    const cssInPath = join(tempDir, "input.css");
-    writeFileSync(
-      cssInPath,
-      `@import ${JSON.stringify(resolve(REPO_ROOT, "src/shadcn/styles.css"))};
-@source ${JSON.stringify(import.meta.dir)};
-`,
-    );
-    const tw = Bun.spawnSync(
-      [resolve(REPO_ROOT, "node_modules/.bin/tailwindcss"), "-i", cssInPath, "--minify"],
-      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
-    );
-    if (tw.exitCode !== 0) {
-      throw new Error(new TextDecoder().decode(tw.stderr));
-    }
-    compiledCss = new TextDecoder().decode(tw.stdout);
-
-    browser = await getBrowser();
   }, 45_000);
 
   afterAll(() => {
-    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    fixture?.cleanup();
   });
 
-  for (const viewport of [
-    { name: "phone-390", width: 390, height: 844, hasTouch: true },
-    { name: "desktop-1280", width: 1280, height: 900, hasTouch: false },
-  ]) {
+  for (const viewport of PIECE_VIEWPORTS) {
     test(
       `opens T-15 · 6 workers to show S1–S6 one-line headline briefs cleanly (${viewport.name})`,
       async () => {
-        const server = startFixtureServer(PAGE_HTML, harnessJs, compiledCss);
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          hasTouch: viewport.hasTouch,
-        });
-        const page = await context.newPage();
-        const press = (selector: string) =>
-          viewport.hasTouch ? page.locator(selector).tap() : page.locator(selector).click();
-        const errors: string[] = [];
-        const requests: string[] = [];
-        page.on("pageerror", (err) => errors.push(err.message));
-        page.on("console", (msg) => {
-          if (msg.type() === "error") errors.push(msg.text());
-        });
-        page.on("request", (req) => requests.push(req.url()));
-
-        try {
-          const origin = `http://127.0.0.1:${server.port}`;
-          await page.goto(`${origin}/index.html`, { waitUntil: "load" });
-          await page.waitForFunction(() => document.documentElement.dataset.fixtureReady === "yes");
-
-          for (const url of requests) {
-            expect(url.startsWith(`${origin}/`)).toBe(true);
-          }
-
+        await withPiecePage(fixture, viewport, async (page) => {
           const initial = await page.evaluate(() => {
             const card = document.querySelector<HTMLElement>('[data-slot="card"]')!;
             const cardStyle = getComputedStyle(card);
@@ -429,7 +331,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             ALT_GROUP_FIXTURE,
           );
 
-          await press('button[data-agent-group-trigger]');
+          await activateControl(page.locator('button[data-agent-group-trigger]'), viewport.hasTouch);
           await page.waitForFunction(
             () =>
               document
@@ -447,11 +349,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(altText).not.toContain("T-15");
           expect(altText).not.toContain("run_tests");
           expect(altText).not.toContain("3:40 AM");
-          expect(errors).toEqual([]);
-        } finally {
-          await context.close();
-          server.stop(true);
-        }
+        });
       },
       25_000,
     );

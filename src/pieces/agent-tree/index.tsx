@@ -1,27 +1,19 @@
 import * as React from "react";
-import { cn } from "cn";
 import { Button } from "../../shadcn/ui/button.tsx";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../../shadcn/ui/card.tsx";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../shadcn/ui/collapsible.tsx";
+import {
+  AgentChevron,
+  AgentPieceCard,
+  AgentStatusBadge,
+  formatRunMetrics,
+  type AgentStatus,
+} from "../agent-shared/index.tsx";
 
-export type AgentTreeStatus =
-  | "running"
-  | "done"
-  | "failed"
-  | "waiting"
-  | "idle"
-  | "queued"
-  | "stopped";
+export type AgentTreeStatus = AgentStatus;
 
 export interface AgentTreeNode {
   id: string;
@@ -71,25 +63,7 @@ export interface VisibleAgentTreeNode {
   hasChildren: boolean;
 }
 
-const STATUS_LABELS: Record<AgentTreeStatus, string> = {
-  running: "Running",
-  done: "Done",
-  failed: "Failed",
-  waiting: "Waiting",
-  idle: "Idle",
-  queued: "Queued",
-  stopped: "Stopped",
-};
-
-const STATUS_CLASSES: Record<AgentTreeStatus, string> = {
-  running: "border-primary/30 bg-primary text-primary-foreground",
-  done: "border-border bg-secondary text-secondary-foreground",
-  failed: "border-destructive/40 bg-destructive text-white",
-  waiting: "border-border bg-muted text-muted-foreground",
-  idle: "border-border bg-muted text-muted-foreground",
-  queued: "border-border bg-muted text-muted-foreground",
-  stopped: "border-border bg-muted text-muted-foreground",
-};
+export { formatRunMetrics as formatNodeMetrics };
 
 export function collectBranchIds(nodes: readonly AgentTreeNode[]): string[] {
   const ids: string[] = [];
@@ -127,20 +101,6 @@ export function flattenVisibleNodes(
   return result;
 }
 
-export function formatNodeMetrics(node: Pick<AgentTreeNode, "runCount" | "costLabel" | "meta">): string {
-  const parts: string[] = [];
-  if (typeof node.runCount === "number" && Number.isFinite(node.runCount)) {
-    parts.push(node.runCount === 1 ? "1 run" : `${node.runCount} runs`);
-  }
-  if (node.costLabel && node.costLabel.trim().length > 0) {
-    parts.push(node.costLabel.trim());
-  }
-  if (node.meta && node.meta.trim().length > 0) {
-    parts.push(node.meta.trim());
-  }
-  return parts.join(" · ");
-}
-
 function buildParentMap(nodes: readonly AgentTreeNode[]): Map<string, string | null> {
   const parents = new Map<string, string | null>();
   const walk = (list: readonly AgentTreeNode[], parentId: string | null) => {
@@ -153,23 +113,6 @@ function buildParentMap(nodes: readonly AgentTreeNode[]): Map<string, string | n
   };
   walk(nodes, null);
   return parents;
-}
-
-function ChevronIcon({ open }: { open: boolean }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={open ? "size-3.5 rotate-90 transition-transform" : "size-3.5 transition-transform"}
-    >
-      <path d="m6 4 4 4-4 4" />
-    </svg>
-  );
 }
 
 export function AgentTree({
@@ -337,12 +280,7 @@ export function AgentTree({
     const isExpanded = hasChildren && expandedSet.has(node.id);
     const isSelected = activeSelectedId === node.id;
     const isTabTarget = effectiveFocusedId === node.id;
-    const metrics = formatNodeMetrics(node);
-    const statusText =
-      node.statusLabel ?? (node.status ? STATUS_LABELS[node.status] : undefined);
-    const statusClass = node.status
-      ? STATUS_CLASSES[node.status]
-      : "border-border bg-secondary text-secondary-foreground";
+    const metrics = formatRunMetrics(node);
 
     const nodeButton = (
       <Button
@@ -375,17 +313,11 @@ export function AgentTree({
               {node.role}
             </span>
           ) : null}
-          {statusText ? (
-            <span
-              data-slot="agent-tree-status"
-              className={cn(
-                "inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[11px] leading-tight font-medium",
-                statusClass,
-              )}
-            >
-              {statusText}
-            </span>
-          ) : null}
+          <AgentStatusBadge
+            status={node.status}
+            label={node.statusLabel}
+            slot="agent-tree-status"
+          />
         </span>
         {metrics ? (
           <span
@@ -421,10 +353,7 @@ export function AgentTree({
           data-state="leaf"
           className="min-w-0"
         >
-          <div
-            data-slot="agent-tree-row"
-            className="flex min-w-0 items-start gap-1"
-          >
+          <div data-slot="agent-tree-row" className="flex min-w-0 items-start gap-1">
             <span aria-hidden="true" className="inline-block size-8 shrink-0" />
             {nodeButton}
           </div>
@@ -444,14 +373,8 @@ export function AgentTree({
         data-state={isExpanded ? "open" : "closed"}
         className="min-w-0"
       >
-        <Collapsible
-          open={isExpanded}
-          onOpenChange={(next) => setNodeExpanded(node.id, next)}
-        >
-          <div
-            data-slot="agent-tree-row"
-            className="flex min-w-0 items-start gap-1"
-          >
+        <Collapsible open={isExpanded} onOpenChange={(next) => setNodeExpanded(node.id, next)}>
+          <div data-slot="agent-tree-row" className="flex min-w-0 items-start gap-1">
             <CollapsibleTrigger asChild>
               <Button
                 type="button"
@@ -463,7 +386,7 @@ export function AgentTree({
                 onKeyDown={(event) => handleNodeKeyDown(event, node, parentId)}
                 className="mt-0.5 shrink-0 cursor-pointer"
               >
-                <ChevronIcon open={isExpanded} />
+                <AgentChevron open={isExpanded} direction="right" />
               </Button>
             </CollapsibleTrigger>
             {nodeButton}
@@ -483,34 +406,21 @@ export function AgentTree({
   };
 
   return (
-    <Card
-      data-piece="agent-tree"
-      className={cn("min-w-0 gap-0 overflow-hidden py-4", className)}
+    <AgentPieceCard
+      piece="agent-tree"
+      title={title}
+      description={description}
+      className={className}
+      contentClassName="px-3 sm:px-6"
     >
-      {title || description ? (
-        <CardHeader className="gap-1 px-4 pb-3 sm:px-6">
-          {title ? (
-            <CardTitle className="min-w-0 break-words text-base leading-snug">
-              {title}
-            </CardTitle>
-          ) : null}
-          {description ? (
-            <CardDescription className="min-w-0 break-words">
-              {description}
-            </CardDescription>
-          ) : null}
-        </CardHeader>
-      ) : null}
-      <CardContent className="px-3 sm:px-6">
-        <ul
-          role="tree"
-          aria-label={ariaLabel ?? title ?? "Agent tree"}
-          data-slot="agent-tree-list"
-          className="m-0 flex min-w-0 list-none flex-col gap-1 p-0"
-        >
-          {nodes.map((node) => renderNode(node, 0, null))}
-        </ul>
-      </CardContent>
-    </Card>
+      <ul
+        role="tree"
+        aria-label={ariaLabel ?? title ?? "Agent tree"}
+        data-slot="agent-tree-list"
+        className="m-0 flex min-w-0 list-none flex-col gap-1 p-0"
+      >
+        {nodes.map((node) => renderNode(node, 0, null))}
+      </ul>
+    </AgentPieceCard>
   );
 }

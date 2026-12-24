@@ -1,15 +1,17 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
-import { getBrowser } from "../../../test/browser.ts";
+import { resolve } from "node:path";
+import {
+  buildPieceFixture,
+  PIECE_VIEWPORTS,
+  withPiecePage,
+  type BuiltPieceFixture,
+} from "../../../test/agent-piece-fixture.ts";
+import { activateControl } from "../../../test/applet-browser-helpers.ts";
 import {
   formatMemberStatusLine,
   type AgentCrewLead,
   type AgentCrewMember,
 } from "./index.tsx";
-
-const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
 const T15_LEAD_FIXTURE: AgentCrewLead = {
   id: "t-15-lead",
@@ -53,51 +55,6 @@ const ALT_CREW_FIXTURE: { lead: AgentCrewLead; members: AgentCrewMember[] } = {
   ],
 };
 
-function startFixtureServer(html: string, js: string, css: string) {
-  return Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(req) {
-      const pathname = new URL(req.url).pathname;
-      if (pathname === "/" || pathname === "/index.html") {
-        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
-      }
-      if (pathname === "/harness.js") {
-        return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8" } });
-      }
-      if (pathname === "/styles.css") {
-        return new Response(css, { headers: { "content-type": "text/css; charset=utf-8" } });
-      }
-      if (pathname === "/favicon.ico") {
-        return new Response(null, { status: 204 });
-      }
-      return new Response("Not Found", { status: 404 });
-    },
-  });
-}
-
-const PAGE_HTML = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AgentCrew interaction fixture</title>
-    <link rel="stylesheet" href="/styles.css" />
-    <style>
-      body { margin: 0; padding: 12px; font-family: ui-sans-serif, system-ui, sans-serif; }
-      main { display: grid; gap: 12px; max-width: 720px; margin: 0 auto; }
-    </style>
-  </head>
-  <body>
-    <main>
-      <button id="before-crew" type="button">Before crew</button>
-      <div id="crew-host"></div>
-      <button id="after-crew" type="button">After crew</button>
-    </main>
-    <script type="module" src="/harness.js"></script>
-  </body>
-</html>`;
-
 describe("agent-crew pure helpers", () => {
   test("formats status line from status, attempt, and current step", () => {
     expect(
@@ -109,19 +66,19 @@ describe("agent-crew pure helpers", () => {
 });
 
 describe("agent-crew browser interactions", () => {
-  let browser: Browser;
-  let tempDir: string;
-  let harnessJs: string;
-  let compiledCss: string;
+  let fixture: BuiltPieceFixture;
 
   beforeAll(async () => {
-    const cacheRoot = join(REPO_ROOT, "node_modules/.cache");
-    mkdirSync(cacheRoot, { recursive: true });
-    tempDir = mkdtempSync(join(cacheRoot, "cc-ui-agent-crew-"));
-    const entryPath = join(tempDir, "harness.tsx");
-    writeFileSync(
-      entryPath,
-      `import * as React from "react";
+    fixture = await buildPieceFixture({
+      name: "agent-crew",
+      title: "AgentCrew interaction fixture",
+      pieceDir: import.meta.dir,
+      beforeId: "before-crew",
+      beforeLabel: "Before crew",
+      hostId: "crew-host",
+      afterId: "after-crew",
+      afterLabel: "After crew",
+      harnessCode: `import * as React from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
@@ -134,7 +91,6 @@ const DEFAULT_LEAD: AgentCrewLead = ${JSON.stringify(T15_LEAD_FIXTURE)};
 const DEFAULT_MEMBERS: AgentCrewMember[] = ${JSON.stringify(T15_MEMBERS_FIXTURE)};
 const host = document.getElementById("crew-host")!;
 const root = createRoot(host);
-const events: Array<string | null> = [];
 
 function renderCrew(
   lead: AgentCrewLead | undefined,
@@ -142,94 +98,28 @@ function renderCrew(
   title = "T-15 crew",
 ) {
   flushSync(() => {
-    root.render(
-      <AgentCrew
-        key={title}
-        title={title}
-        lead={lead}
-        members={members}
-        onSelectedIdChange={(id) => {
-          events.push(id);
-        }}
-      />,
-    );
+    root.render(<AgentCrew key={title} title={title} lead={lead} members={members} />);
   });
 }
 
 renderCrew(DEFAULT_LEAD, DEFAULT_MEMBERS);
 (window as unknown as {
-  __agentCrewFixture: { renderCrew: typeof renderCrew; events: typeof events };
-}).__agentCrewFixture = { renderCrew, events };
+  __agentCrewFixture: { renderCrew: typeof renderCrew };
+}).__agentCrewFixture = { renderCrew };
 document.documentElement.dataset.fixtureReady = "yes";
 `,
-    );
-
-    const built = await Bun.build({
-      entrypoints: [entryPath],
-      target: "browser",
-      format: "esm",
-      minify: false,
     });
-    if (!built.success) {
-      throw new Error(built.logs.map((l) => String(l)).join("\n"));
-    }
-    harnessJs = await built.outputs[0]!.text();
-
-    const cssInPath = join(tempDir, "input.css");
-    writeFileSync(
-      cssInPath,
-      `@import ${JSON.stringify(resolve(REPO_ROOT, "src/shadcn/styles.css"))};
-@source ${JSON.stringify(import.meta.dir)};
-`,
-    );
-    const tw = Bun.spawnSync(
-      [resolve(REPO_ROOT, "node_modules/.bin/tailwindcss"), "-i", cssInPath, "--minify"],
-      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
-    );
-    if (tw.exitCode !== 0) {
-      throw new Error(new TextDecoder().decode(tw.stderr));
-    }
-    compiledCss = new TextDecoder().decode(tw.stdout);
-
-    browser = await getBrowser();
   }, 45_000);
 
   afterAll(() => {
-    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    fixture?.cleanup();
   });
 
-  for (const viewport of [
-    { name: "phone-390", width: 390, height: 844, hasTouch: true },
-    { name: "desktop-1280", width: 1280, height: 900, hasTouch: false },
-  ]) {
+  for (const viewport of PIECE_VIEWPORTS) {
     test(
       `inspects S5 via Tab+Enter and tap with attempt 2 status and no elapsed or charge (${viewport.name})`,
       async () => {
-        const server = startFixtureServer(PAGE_HTML, harnessJs, compiledCss);
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          hasTouch: viewport.hasTouch,
-        });
-        const page = await context.newPage();
-        const press = (selector: string) =>
-          viewport.hasTouch ? page.locator(selector).tap() : page.locator(selector).click();
-        const errors: string[] = [];
-        const requests: string[] = [];
-        page.on("pageerror", (err) => errors.push(err.message));
-        page.on("console", (msg) => {
-          if (msg.type() === "error") errors.push(msg.text());
-        });
-        page.on("request", (req) => requests.push(req.url()));
-
-        try {
-          const origin = `http://127.0.0.1:${server.port}`;
-          await page.goto(`${origin}/index.html`, { waitUntil: "load" });
-          await page.waitForFunction(() => document.documentElement.dataset.fixtureReady === "yes");
-
-          for (const url of requests) {
-            expect(url.startsWith(`${origin}/`)).toBe(true);
-          }
-
+        await withPiecePage(fixture, viewport, async (page) => {
           const initial = await page.evaluate(() => {
             const card = document.querySelector<HTMLElement>('[data-slot="card"]')!;
             const cardStyle = getComputedStyle(card);
@@ -330,7 +220,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           ).toBe("s5");
 
           // Pointer tap on S5 opens same attempt 2 details
-          await press('button[data-agent-crew-member="s5"]');
+          await activateControl(page.locator('button[data-agent-crew-member="s5"]'), viewport.hasTouch);
           await page.waitForFunction(
             () => document.querySelector('button[data-agent-crew-member="s5"]')?.getAttribute("aria-expanded") === "true",
           );
@@ -347,7 +237,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(s5AfterTap.detailText).not.toContain("$");
 
           // Pointer tap on S6 switches open detail to failed worker S6
-          await press('button[data-agent-crew-member="s6"]');
+          await activateControl(page.locator('button[data-agent-crew-member="s6"]'), viewport.hasTouch);
           await page.waitForFunction(
             () =>
               document.querySelector('button[data-agent-crew-member="s6"]')?.getAttribute("aria-expanded") === "true" &&
@@ -371,7 +261,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             fx.renderCrew(alt.lead, alt.members, "Other crew");
           }, ALT_CREW_FIXTURE);
 
-          await press('button[data-agent-crew-member="a1"]');
+          await activateControl(page.locator('button[data-agent-crew-member="a1"]'), viewport.hasTouch);
           await page.waitForFunction(
             () => document.querySelector('button[data-agent-crew-member="a1"]')?.getAttribute("aria-expanded") === "true",
           );
@@ -385,11 +275,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(altText).not.toContain("T-15");
           expect(altText).not.toContain("run_tests");
           expect(altText).not.toContain("Output not kept");
-          expect(errors).toEqual([]);
-        } finally {
-          await context.close();
-          server.stop(true);
-        }
+        });
       },
       25_000,
     );

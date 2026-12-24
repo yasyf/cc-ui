@@ -1,16 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
-import { getBrowser } from "../../../test/browser.ts";
+import { resolve } from "node:path";
+import {
+  buildPieceFixture,
+  PIECE_VIEWPORTS,
+  withPiecePage,
+  type BuiltPieceFixture,
+} from "../../../test/agent-piece-fixture.ts";
+import { activateControl } from "../../../test/applet-browser-helpers.ts";
 import {
   collectBranchIds,
   flattenVisibleNodes,
   formatNodeMetrics,
   type AgentTreeNode,
 } from "./index.tsx";
-
-const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
 const COORDINATOR_TREE_FIXTURE: AgentTreeNode[] = [
   {
@@ -62,51 +64,6 @@ const ALT_TREE_FIXTURE: AgentTreeNode[] = [
   },
 ];
 
-function startFixtureServer(html: string, js: string, css: string) {
-  return Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(req) {
-      const pathname = new URL(req.url).pathname;
-      if (pathname === "/" || pathname === "/index.html") {
-        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
-      }
-      if (pathname === "/harness.js") {
-        return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8" } });
-      }
-      if (pathname === "/styles.css") {
-        return new Response(css, { headers: { "content-type": "text/css; charset=utf-8" } });
-      }
-      if (pathname === "/favicon.ico") {
-        return new Response(null, { status: 204 });
-      }
-      return new Response("Not Found", { status: 404 });
-    },
-  });
-}
-
-const PAGE_HTML = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AgentTree interaction fixture</title>
-    <link rel="stylesheet" href="/styles.css" />
-    <style>
-      body { margin: 0; padding: 12px; font-family: ui-sans-serif, system-ui, sans-serif; }
-      main { display: grid; gap: 12px; max-width: 720px; margin: 0 auto; }
-    </style>
-  </head>
-  <body>
-    <main>
-      <button id="before-tree" type="button">Before tree</button>
-      <div id="tree-host"></div>
-      <button id="after-tree" type="button">After tree</button>
-    </main>
-    <script type="module" src="/harness.js"></script>
-  </body>
-</html>`;
-
 describe("agent-tree pure helpers", () => {
   test("collects branch ids, flattens visible nodes, and formats run count and cost", () => {
     expect(collectBranchIds(COORDINATOR_TREE_FIXTURE)).toEqual(["coordinator", "t-14", "t-15"]);
@@ -120,19 +77,19 @@ describe("agent-tree pure helpers", () => {
 });
 
 describe("agent-tree browser interactions", () => {
-  let browser: Browser;
-  let tempDir: string;
-  let harnessJs: string;
-  let compiledCss: string;
+  let fixture: BuiltPieceFixture;
 
   beforeAll(async () => {
-    const cacheRoot = join(REPO_ROOT, "node_modules/.cache");
-    mkdirSync(cacheRoot, { recursive: true });
-    tempDir = mkdtempSync(join(cacheRoot, "cc-ui-agent-tree-"));
-    const entryPath = join(tempDir, "harness.tsx");
-    writeFileSync(
-      entryPath,
-      `import * as React from "react";
+    fixture = await buildPieceFixture({
+      name: "agent-tree",
+      title: "AgentTree interaction fixture",
+      pieceDir: import.meta.dir,
+      beforeId: "before-tree",
+      beforeLabel: "Before tree",
+      hostId: "tree-host",
+      afterId: "after-tree",
+      afterLabel: "After tree",
+      harnessCode: `import * as React from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { AgentTree, type AgentTreeNode } from ${JSON.stringify(resolve(import.meta.dir, "index.tsx"))};
@@ -140,97 +97,31 @@ import { AgentTree, type AgentTreeNode } from ${JSON.stringify(resolve(import.me
 const DEFAULT_NODES: AgentTreeNode[] = ${JSON.stringify(COORDINATOR_TREE_FIXTURE)};
 const host = document.getElementById("tree-host")!;
 const root = createRoot(host);
-const events: Array<{ changedId: string; expanded: boolean }> = [];
 
 function renderTree(nodes: AgentTreeNode[], title = "Agent tree") {
   flushSync(() => {
-    root.render(
-      <AgentTree
-        key={title}
-        title={title}
-        nodes={nodes}
-        onExpandedChange={(_ids, changedId, expanded) => {
-          events.push({ changedId, expanded });
-        }}
-      />,
-    );
+    root.render(<AgentTree key={title} title={title} nodes={nodes} />);
   });
 }
 
 renderTree(DEFAULT_NODES);
 (window as unknown as {
-  __agentTreeFixture: { renderTree: typeof renderTree; events: typeof events };
-}).__agentTreeFixture = { renderTree, events };
+  __agentTreeFixture: { renderTree: typeof renderTree };
+}).__agentTreeFixture = { renderTree };
 document.documentElement.dataset.fixtureReady = "yes";
 `,
-    );
-
-    const built = await Bun.build({
-      entrypoints: [entryPath],
-      target: "browser",
-      format: "esm",
-      minify: false,
     });
-    if (!built.success) {
-      throw new Error(built.logs.map((l) => String(l)).join("\n"));
-    }
-    harnessJs = await built.outputs[0]!.text();
-
-    const cssInPath = join(tempDir, "input.css");
-    writeFileSync(
-      cssInPath,
-      `@import ${JSON.stringify(resolve(REPO_ROOT, "src/shadcn/styles.css"))};
-@source ${JSON.stringify(import.meta.dir)};
-`,
-    );
-    const tw = Bun.spawnSync(
-      [resolve(REPO_ROOT, "node_modules/.bin/tailwindcss"), "-i", cssInPath, "--minify"],
-      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
-    );
-    if (tw.exitCode !== 0) {
-      throw new Error(new TextDecoder().decode(tw.stderr));
-    }
-    compiledCss = new TextDecoder().decode(tw.stdout);
-
-    browser = await getBrowser();
   }, 45_000);
 
   afterAll(() => {
-    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    fixture?.cleanup();
   });
 
-  for (const viewport of [
-    { name: "phone-390", width: 390, height: 844, hasTouch: true },
-    { name: "desktop-1280", width: 1280, height: 900, hasTouch: false },
-  ]) {
+  for (const viewport of PIECE_VIEWPORTS) {
     test(
       `collapses via tap fold and Left key while keeping count and cost visible (${viewport.name})`,
       async () => {
-        const server = startFixtureServer(PAGE_HTML, harnessJs, compiledCss);
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          hasTouch: viewport.hasTouch,
-        });
-        const page = await context.newPage();
-        const press = (selector: string) =>
-          viewport.hasTouch ? page.locator(selector).tap() : page.locator(selector).click();
-        const errors: string[] = [];
-        const requests: string[] = [];
-        page.on("pageerror", (err) => errors.push(err.message));
-        page.on("console", (msg) => {
-          if (msg.type() === "error") errors.push(msg.text());
-        });
-        page.on("request", (req) => requests.push(req.url()));
-
-        try {
-          const origin = `http://127.0.0.1:${server.port}`;
-          await page.goto(`${origin}/index.html`, { waitUntil: "load" });
-          await page.waitForFunction(() => document.documentElement.dataset.fixtureReady === "yes");
-
-          for (const url of requests) {
-            expect(url.startsWith(`${origin}/`)).toBe(true);
-          }
-
+        await withPiecePage(fixture, viewport, async (page) => {
           const initial = await page.evaluate(() => {
             const card = document.querySelector<HTMLElement>('[data-slot="card"]')!;
             const cardStyle = getComputedStyle(card);
@@ -268,7 +159,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(initial.overflow).toBe(false);
 
           // Tap fold on T-14 collapses its children while count and cost stay visible
-          await press('button[data-agent-tree-fold="t-14"]');
+          await activateControl(page.locator('button[data-agent-tree-fold="t-14"]'), viewport.hasTouch);
           await page.waitForFunction(
             () => document.querySelector('[data-node-id="t-14"]')?.getAttribute("aria-expanded") === "false",
           );
@@ -295,7 +186,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(afterTapFold.overflow).toBe(false);
 
           // Re-expand T-14 via fold tap
-          await press('button[data-agent-tree-fold="t-14"]');
+          await activateControl(page.locator('button[data-agent-tree-fold="t-14"]'), viewport.hasTouch);
           await page.waitForFunction(() => document.querySelector('[data-node-id="t-14-r4"]') !== null);
 
           // Keyboard: Tab into Coordinator, ArrowDown to T-14, ArrowLeft to collapse
@@ -416,11 +307,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(swappedText).not.toContain("Coordinator");
           expect(swappedText).not.toContain("T-14");
           expect(swappedText).not.toContain("$5.28");
-          expect(errors).toEqual([]);
-        } finally {
-          await context.close();
-          server.stop(true);
-        }
+        });
       },
       25_000,
     );
