@@ -51,6 +51,90 @@ const DRIVE_FLEET_FIXTURE: AgentTreeNode[] = [
   },
 ];
 
+const DUPLICATE_ROOT_FIXTURE: AgentTreeNode[] = [
+  {
+    id: "dup-request",
+    label: "Duplicate alpha",
+    role: "Request",
+    status: "running",
+    children: [{ id: "alpha-1", label: "Alpha task", status: "done" }],
+  },
+  {
+    id: "dup-request",
+    label: "Duplicate beta",
+    role: "Request",
+    status: "waiting",
+    children: [{ id: "beta-1", label: "Beta task", status: "waiting" }],
+  },
+];
+
+const PROMOTED_CHILD_FIXTURE: AgentTreeNode[] = [
+  {
+    id: "faster-map",
+    label: "Faster map",
+    role: "Request",
+    status: "running",
+    children: [
+      { id: "t-11", label: "T-11", role: "Tile cache", status: "done" },
+      { id: "t-12", label: "T-12", role: "Route index", status: "running" },
+    ],
+  },
+  {
+    id: "t-14",
+    label: "T-14",
+    role: "Label layout",
+    status: "done",
+    children: [
+      { id: "t-14-r1", label: "T-14 run 1", status: "done" },
+      { id: "t-14-r2", label: "T-14 run 2", status: "done" },
+    ],
+  },
+];
+
+interface FleetRenderOptions {
+  mountKey?: string;
+  requests: AgentTreeNode[];
+  defaultOpenRequestId?: string | null;
+  trackCallbacks?: boolean;
+}
+
+interface FleetEventsSnapshot {
+  selectedEvents: { id: string; label: string; sameRef: boolean }[];
+  expandedEvents: { expandedIds: string[]; changedId: string; expanded: boolean }[];
+  metaEvents: { id: string; sameRef: boolean }[];
+}
+
+interface FleetHarnessApi {
+  renderFleet: (opts: FleetRenderOptions) => void;
+  resetEvents: () => void;
+  readEvents: () => FleetEventsSnapshot;
+}
+
+function readRootExpansion(page: Page) {
+  return page.evaluate(() => {
+    const roots = Array.from(
+      document.querySelectorAll<HTMLElement>('#fleet-host [role="tree"] > li[role="treeitem"]'),
+    );
+    return {
+      roots: roots.map((el) => ({
+        label: el.querySelector('[data-slot="agent-tree-label"]')?.textContent?.trim() ?? "",
+        expanded: el.getAttribute("aria-expanded"),
+      })),
+      openRootCount: roots.filter((el) => el.getAttribute("aria-expanded") === "true").length,
+      visibleLabels: Array.from(
+        document.querySelectorAll<HTMLElement>('#fleet-host [data-slot="agent-tree-label"]'),
+        (el) => el.textContent?.trim() ?? "",
+      ),
+    };
+  });
+}
+
+function readFleetEvents(page: Page): Promise<FleetEventsSnapshot> {
+  return page.evaluate(() =>
+    (window as unknown as { __agentFleetFixture: FleetHarnessApi }).__agentFleetFixture.readEvents(),
+  );
+}
+
 function readFleetState(page: Page) {
   return page.evaluate(() => {
     const host = document.getElementById("fleet-host")!;
@@ -147,15 +231,83 @@ import { AgentFleet, type AgentTreeNode } from ${JSON.stringify(resolve(import.m
 
 const DEFAULT_REQUESTS: AgentTreeNode[] = ${JSON.stringify(DRIVE_FLEET_FIXTURE)};
 const root = createRoot(document.getElementById("fleet-host")!);
-flushSync(() => {
-  root.render(
-    <AgentFleet
-      title="Drive requests"
-      requests={DEFAULT_REQUESTS}
-      defaultOpenRequestId="dark-mode"
-    />,
-  );
-});
+
+let currentRequests: AgentTreeNode[] = DEFAULT_REQUESTS;
+let selectedEvents: { id: string; label: string; sameRef: boolean }[] = [];
+let expandedEvents: { expandedIds: string[]; changedId: string; expanded: boolean }[] = [];
+let metaEvents: { id: string; sameRef: boolean }[] = [];
+
+function containsRef(nodes: readonly AgentTreeNode[], target: AgentTreeNode): boolean {
+  for (const node of nodes) {
+    if (node === target) return true;
+    if (node.children && containsRef(node.children, target)) return true;
+  }
+  return false;
+}
+
+function renderFleet(opts: {
+  mountKey?: string;
+  requests: AgentTreeNode[];
+  defaultOpenRequestId?: string | null;
+  trackCallbacks?: boolean;
+}) {
+  currentRequests = opts.requests;
+  flushSync(() => {
+    root.render(
+      <AgentFleet
+        key={opts.mountKey ?? "default"}
+        title="Drive requests"
+        requests={opts.requests}
+        defaultOpenRequestId={opts.defaultOpenRequestId}
+        onSelect={
+          opts.trackCallbacks
+            ? (node) => {
+                selectedEvents.push({
+                  id: node.id,
+                  label: node.label,
+                  sameRef: containsRef(currentRequests, node),
+                });
+              }
+            : undefined
+        }
+        onExpandedChange={
+          opts.trackCallbacks
+            ? (expandedIds, changedId, expanded) => {
+                expandedEvents.push({ expandedIds: [...expandedIds], changedId, expanded });
+              }
+            : undefined
+        }
+        renderNodeMeta={
+          opts.trackCallbacks
+            ? (node) => {
+                metaEvents.push({ id: node.id, sameRef: containsRef(currentRequests, node) });
+                return null;
+              }
+            : undefined
+        }
+      />,
+    );
+  });
+}
+
+function resetEvents() {
+  selectedEvents = [];
+  expandedEvents = [];
+  metaEvents = [];
+}
+
+function readEvents() {
+  return { selectedEvents, expandedEvents, metaEvents };
+}
+
+renderFleet({ requests: DEFAULT_REQUESTS, defaultOpenRequestId: "dark-mode" });
+(window as unknown as {
+  __agentFleetFixture: {
+    renderFleet: typeof renderFleet;
+    resetEvents: typeof resetEvents;
+    readEvents: typeof readEvents;
+  };
+}).__agentFleetFixture = { renderFleet, resetEvents, readEvents };
 document.documentElement.dataset.fixtureReady = "yes";
 `,
       }),
@@ -362,6 +514,157 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(afterLeftRoot.darkModeExpanded).toBe("false");
         expect(afterLeftRoot.visibleNodeIds).toEqual(["faster-map", "dark-mode"]);
         expect(afterLeftRoot.overflow).toBe(false);
+      });
+    },
+    25_000,
+  );
+
+  test(
+    `keeps at most one duplicate-id root open without dropping requests or changing public callback identities (${desktopViewport.name})`,
+    async () => {
+      await withPiecePage(fixture, desktopViewport, async (page) => {
+        await page.evaluate((requests: AgentTreeNode[]) => {
+          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+            .__agentFleetFixture;
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "duplicate-roots",
+            requests,
+            defaultOpenRequestId: "dup-request",
+            trackCallbacks: true,
+          });
+        }, DUPLICATE_ROOT_FIXTURE);
+
+        const initial = await readRootExpansion(page);
+        expect(initial.roots).toEqual([
+          { label: "Duplicate alpha", expanded: "true" },
+          { label: "Duplicate beta", expanded: "false" },
+        ]);
+        expect(initial.openRootCount).toBe(1);
+        expect(initial.visibleLabels).toEqual(["Duplicate alpha", "Alpha task", "Duplicate beta"]);
+
+        const initialEvents = await readFleetEvents(page);
+        expect(initialEvents.metaEvents.length).toBeGreaterThanOrEqual(4);
+        expect(initialEvents.metaEvents.every((entry) => entry.sameRef)).toBe(true);
+        expect(new Set(initialEvents.metaEvents.map((entry) => entry.id))).toEqual(
+          new Set(["dup-request", "alpha-1", "beta-1"]),
+        );
+
+        await page.evaluate(() => {
+          (window as unknown as { __agentFleetFixture: FleetHarnessApi }).__agentFleetFixture.resetEvents();
+        });
+
+        const secondRootButton = page
+          .locator('#fleet-host [role="tree"] > li[role="treeitem"]')
+          .nth(1)
+          .locator("button[data-agent-tree-node]")
+          .first();
+        await activateControl(secondRootButton, false);
+        await page.waitForFunction(() => {
+          const roots = document.querySelectorAll('#fleet-host [role="tree"] > li[role="treeitem"]');
+          return (
+            roots[0]?.getAttribute("aria-expanded") === "false" &&
+            roots[1]?.getAttribute("aria-expanded") === "true"
+          );
+        });
+
+        const afterSecond = await readRootExpansion(page);
+        expect(afterSecond.roots).toEqual([
+          { label: "Duplicate alpha", expanded: "false" },
+          { label: "Duplicate beta", expanded: "true" },
+        ]);
+        expect(afterSecond.openRootCount).toBe(1);
+        expect(afterSecond.visibleLabels).toEqual(["Duplicate alpha", "Duplicate beta", "Beta task"]);
+
+        const afterEvents = await readFleetEvents(page);
+        expect(afterEvents.expandedEvents).toEqual([
+          { expandedIds: ["dup-request"], changedId: "dup-request", expanded: true },
+        ]);
+        expect(afterEvents.selectedEvents).toEqual([
+          { id: "dup-request", label: "Duplicate beta", sameRef: true },
+        ]);
+        expect(afterEvents.metaEvents.every((entry) => entry.sameRef)).toBe(true);
+        expect(
+          afterEvents.metaEvents.every(
+            (entry) =>
+              entry.id === "dup-request" || entry.id === "alpha-1" || entry.id === "beta-1",
+          ),
+        ).toBe(true);
+      });
+    },
+    25_000,
+  );
+
+  test(
+    `keeps at most one root open when replacing requests promotes an expanded child (${desktopViewport.name})`,
+    async () => {
+      await withPiecePage(fixture, desktopViewport, async (page) => {
+        await page.evaluate((requests: AgentTreeNode[]) => {
+          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+            .__agentFleetFixture;
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "promote-child",
+            requests,
+            defaultOpenRequestId: "faster-map",
+            trackCallbacks: true,
+          });
+        }, DRIVE_FLEET_FIXTURE);
+
+        await activateControl(page.locator('button[data-agent-tree-fold="t-14"]'), false);
+        await page.waitForFunction(
+          () => document.querySelector('[data-node-id="t-14-r1"]') !== null,
+        );
+
+        await page.evaluate((requests: AgentTreeNode[]) => {
+          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+            .__agentFleetFixture;
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "promote-child",
+            requests,
+            defaultOpenRequestId: "faster-map",
+            trackCallbacks: true,
+          });
+        }, PROMOTED_CHILD_FIXTURE);
+
+        const afterReplace = await readRootExpansion(page);
+        expect(afterReplace.roots).toEqual([
+          { label: "Faster map", expanded: "true" },
+          { label: "T-14", expanded: "false" },
+        ]);
+        expect(afterReplace.openRootCount).toBe(1);
+        expect(afterReplace.visibleLabels).toEqual(["Faster map", "T-11", "T-12", "T-14"]);
+
+        await activateControl(page.locator('button[data-agent-tree-node="t-14"]'), false);
+        await page.waitForFunction(
+          () =>
+            document.querySelector('[data-node-id="t-14"]')?.getAttribute("aria-expanded") ===
+              "true" &&
+            document.querySelector('[data-node-id="faster-map"]')?.getAttribute("aria-expanded") ===
+              "false",
+        );
+
+        const afterOpenPromoted = await readRootExpansion(page);
+        expect(afterOpenPromoted.roots).toEqual([
+          { label: "Faster map", expanded: "false" },
+          { label: "T-14", expanded: "true" },
+        ]);
+        expect(afterOpenPromoted.openRootCount).toBe(1);
+        expect(afterOpenPromoted.visibleLabels).toEqual([
+          "Faster map",
+          "T-14",
+          "T-14 run 1",
+          "T-14 run 2",
+        ]);
+
+        const afterEvents = await readFleetEvents(page);
+        expect(afterEvents.expandedEvents).toEqual([
+          { expandedIds: ["t-14"], changedId: "t-14", expanded: true },
+        ]);
+        expect(afterEvents.selectedEvents).toEqual([
+          { id: "t-14", label: "T-14", sameRef: true },
+        ]);
       });
     },
     25_000,
