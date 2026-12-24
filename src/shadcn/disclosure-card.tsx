@@ -110,7 +110,7 @@ function DisclosureCardView({ spec, open, onOpenChange }: DisclosureCardViewProp
                 size="sm"
                 disabled={disabled}
                 aria-label={spec.triggerAriaLabel}
-                className="cursor-pointer"
+                className="cursor-pointer pointer-coarse:min-h-[44px]"
               >
                 <span>{open ? collapseLabel : expandLabel}</span>
                 <svg

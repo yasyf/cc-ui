@@ -23,13 +23,21 @@ Run `bun run build` to produce the seven artifacts in `dist/`:
 
 | Artifact | Purpose | Size |
 | --- | --- | --- |
-| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `295,552` bytes (`90,540` gzipped) |
+| `dist/cc-page.js` | Self-contained ECMAScript module registering `<cc-page>` with Shadow DOM styles and zero runtime dependencies | `334,259` bytes (`103,394` gzipped) |
 | `dist/page.schema.json` | Draft 2020-12 schema validating `{ title, summary?, glance?, blocks[] }` | `73,288` bytes |
-| `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `151,842` bytes (`52,168` gzipped) |
-| `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `137,822` bytes (`46,763` gzipped) |
+| `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `187,345` bytes (`64,810` gzipped) |
+| `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `173,322` bytes (`59,409` gzipped) |
 | `dist/arch-map.schema.json` | Draft 2020-12 schema for `arch/v1` architecture documents | `13,473` bytes |
-| `dist/disclosure-card.js` | Standalone ECMAScript module bundle for the `shadcn/ui` disclosure card with shadow-local compiled Tailwind CSS and zero runtime imports | `289,014` bytes (`92,739` gzipped) |
+| `dist/disclosure-card.js` | Standalone ECMAScript module bundle for the `shadcn/ui` disclosure card with shadow-local compiled Tailwind CSS and zero runtime imports | `289,118` bytes (`92,768` gzipped) |
 | `dist/disclosure-card.THIRD-PARTY-NOTICES.txt` | Third-party copyright and license notices for software bundled or compiled into `dist/disclosure-card.js` | `24,761` bytes |
+
+Gzipped sizes above are measured with GNU `gzip` at level 6 with filename and mtime headers omitted (`-n`):
+
+```sh
+for f in dist/cc-page.js dist/arch-map.js dist/system-map.js dist/disclosure-card.js; do
+  printf '%s: %s bytes (%s gzipped)\n' "$f" "$(wc -c < "$f" | tr -d ' ')" "$(gzip -6 -n -c "$f" | wc -c | tr -d ' ')"
+done
+```
 
 Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dist/` files from that release's assets into their repository. When copying `dist/disclosure-card.js`, copy `dist/disclosure-card.THIRD-PARTY-NOTICES.txt` alongside it.
 
@@ -77,7 +85,7 @@ Consumers pin a GitHub release tag, `cc-ui@v<version>`, and copy the needed `dis
 
 - **Minimal interface and custom body lifecycle:** `mount(host, spec)` (aliased as `mountDisclosureCard`) accepts `{ title, summary?, meta?, body?, details?, renderBody?, defaultOpen?, expandLabel?, collapseLabel?, triggerAriaLabel?, disabled?, onOpenChange? }` and returns `{ isOpen(), setOpen(open), toggle(), update(patch), unmount(), destroy() }`. Unrelated `update(patch)` calls preserve the mounted `renderBody` DOM and focus; `renderBody(container, open)` may return a cleanup function `() => void` that runs when `renderBody` is replaced, the card collapses, or the mount is replaced or unmounted.
 - **Shadow-local styles, not a JS sandbox:** All compiled styles and `--tw-*` property defaults live inside the host element's open Shadow DOM `<style>` tag; mounting or unmounting never adds styles or `@property` registrations to `document.head` or mutates host CSS custom properties. Because the component runs in the host page's JavaScript realm inside an open Shadow DOM root (not a sandboxed `<iframe>`), it shares the document's JS environment and intentionally reads host dark-mode markers (`class="dark"` or `data-theme="dark"`) and theme overrides (`--card`, `--foreground`, `--border`, `--ring`, `--radius`) from the host element.
-- **Single toggle state and keyboard focus:** Radix UI `Collapsible` manages `aria-expanded`, `aria-controls`, `data-state`, and hidden content exclusion from the Tab order while collapsed. Keyboard users reach the trigger button with `Tab`, activate it with `Enter` or `Space`, keep focus on the trigger across toggles, and see the `shadcn/ui` `focus-visible` ring.
+- **Single toggle state and keyboard focus:** Radix UI `Collapsible` manages `aria-expanded`, `aria-controls`, `data-state`, and hidden content exclusion from the Tab order while collapsed. Keyboard users reach the trigger button with `Tab`, activate it with `Enter` or `Space`, keep focus on the trigger across toggles, and see the `shadcn/ui` `focus-visible` ring. On coarse-pointer touch screens, the trigger enforces a minimum `44 px` height (`pointer-coarse:min-h-[44px]`).
 - **Browser compatibility:** Requires standard ES2022 module scripts served over `http://` or `https://` (browsers block `file://` module imports), Open Shadow DOM v1, and Tailwind CSS v4 primitives (`@layer`, `:has()`, `oklch()`, `color-mix()`): Chrome/Edge 111+, Safari 16.4+ (macOS and iOS), and Firefox 128+. Add `class="dark"` or `data-theme="dark"` on the host element for dark mode, or override `--card`, `--foreground`, `--border`, `--ring`, and `--radius` on the host element.
 
 ## Decision applet piece exports
@@ -97,6 +105,40 @@ import { mount as mountCompare } from "cc-ui/compare";
 - **Bundle locally:** Import `cc-ui/answer-pick` and `cc-ui/compare` in your local applet build. Package specifier imports are not directly available at runtime inside an opaque sandboxed `<cc-page>` `custom` iframe (`<iframe sandbox="allow-scripts">`).
 - **Per-option visuals and consequences:** Pass `renderVisual(option, container, role)` to `mount(host, spec, { renderVisual })` from `cc-ui/compare` to draw each option's visual alongside its side-by-side consequences (`"pinned"` and `"compared"`).
 - **Host-owned recording:** `mountAnswerPick` manages exploration, filtering, focus, and confirmation callbacks (`onPick` / `cc-pick`, `onUndo`, `onChange`, `setRecordState`); the host application alone records real answers.
+
+### Worker-view React TSX sources (`src/pieces/`)
+
+Eight composable worker-view React TSX pieces live under `src/pieces/` and build on the vendored `shadcn/ui` primitives in `src/shadcn/ui/` (`Card`, `Button`, `Collapsible`) together with shared status badge and card helpers in `src/pieces/agent-shared/` (`Badge` — a local `shadcn/ui` `Badge` adaptation documented in `src/shadcn/LICENSE.md` — plus `AgentStatusBadge`, `AgentPieceCard`, and `AgentChevron`). They are internal React TSX sources for local bundler consumption rather than unstyled public `package.json` TSX exports or standalone `dist/` bundles:
+
+| Source | Primary exports |
+| --- | --- |
+| `src/pieces/agent-shared/index.tsx` | `Badge`, `badgeVariants`, `AgentStatusBadge`, `AgentPieceCard`, `AgentChevron`, `AGENT_STATUS`, `getAgentStatusLabel`, `formatRunMetrics` |
+| `src/pieces/agent-lanes/index.tsx` | `AgentLanes`, `formatReworkCount` |
+| `src/pieces/agent-task-card/index.tsx` | `AgentTaskCard`, `formatTaskTotals` |
+| `src/pieces/agent-branches/index.tsx` | `AgentBranches`, `summarizeBranches`, `formatBranchesSummary`, `getJoinWaiters`, `createJoinWaiterIndex`, `getFailedBranches`, `formatBranchStatusLine`, `validateAgentBranchesProps` |
+| `src/pieces/fan-out-grid/index.tsx` | `FanOutGrid`, `summarizeFanOut`, `formatFanOutSummary`, `formatFanOutStatusLine`, `moveGridIndex`, `validateFanOutGridProps` |
+| `src/pieces/agent-tree/index.tsx` | `AgentTree`, `collectBranchIds`, `flattenVisibleNodes`, `formatNodeMetrics` |
+| `src/pieces/agent-crew/index.tsx` | `AgentCrew`, `formatMemberStatusLine` |
+| `src/pieces/multi-agent-run/index.tsx` | `MultiAgentRun`, `clampVisibleCount`, `formatRunProgress`, `resolveLeadStatus`, `resolveLeadStatuses` |
+| `src/pieces/agent-group/index.tsx` | `AgentGroup`, `formatGroupHeading`, `formatWorkerHeadline`, `summarizeGroupStatuses` |
+
+- **Tailwind CSS v4 style compilation paths:** Compile TSX with React (`react`, `react-dom`, `radix-ui`, `class-variance-authority`, `cn`) and compile Tailwind CSS v4 from a stylesheet that imports `src/shadcn/styles.css` and registers `@source` paths for `src/shadcn`, `src/pieces/agent-shared`, and every worker-view directory you render (as in `test/agent-pieces-harness.css`; adjust relative paths to your checkout):
+
+```css
+@import "../src/shadcn/styles.css";
+@source "../src/shadcn";
+@source "../src/pieces/agent-shared";
+@source "../src/pieces/agent-lanes";
+@source "../src/pieces/agent-task-card";
+@source "../src/pieces/agent-branches";
+@source "../src/pieces/fan-out-grid";
+@source "../src/pieces/agent-tree";
+@source "../src/pieces/agent-crew";
+@source "../src/pieces/multi-agent-run";
+@source "../src/pieces/agent-group";
+```
+
+  Without `src/pieces/agent-shared` and the rendered piece directories in `@source`, Tailwind CSS v4 omits shared `Badge` and piece utility classes. When mounting inside a Shadow DOM root, transform compiled CSS into shadow-local rules (unwrapping `@supports` inside `@layer properties` and stripping `@property` rules, as in `scripts/build.ts` and `test/parallel-piece-fixture.ts`) rather than injecting styles into `document.head`.
 
 ## Host embedding
 
