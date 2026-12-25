@@ -52,6 +52,7 @@ export interface AgentTaskCardProps {
   replayAsOf?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  renderRunDetail?: (run: AgentTaskRun) => React.ReactNode;
 }
 
 export function formatTaskTotals(
@@ -95,6 +96,7 @@ export function AgentTaskCard({
   replayAsOf,
   open,
   onOpenChange,
+  renderRunDetail,
 }: AgentTaskCardProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
   const isControlled = open !== undefined;
@@ -245,6 +247,7 @@ export function AgentTaskCard({
                     run.outcome === "sent-back" || run.outcome === "failed";
                   const isPassed = run.outcome === "passed";
                   const outcomeText = defaultOutcomeLabel(run.outcome);
+                  const runDetail = renderRunDetail?.(run);
 
                   return (
                     <li
@@ -309,6 +312,15 @@ export function AgentTaskCard({
                         >
                           {run.note}
                         </p>
+                      ) : null}
+
+                      {runDetail ? (
+                        <div
+                          data-slot="task-run-detail"
+                          className="min-w-0 pt-1"
+                        >
+                          {runDetail}
+                        </div>
                       ) : null}
                     </li>
                   );

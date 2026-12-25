@@ -7,12 +7,15 @@ import {
   PRACTICE_BANNER_TEXT,
   T14_RUN_ROWS,
   T14_SUMMARY,
+  T14_V1_SEQUENCE_ACTOR,
+  T14_V1_SEQUENCE_CALLS,
   T15_SUMMARY,
   T15_WORKER_ROWS,
   deriveCoordinatorSummary,
   deriveT14Summary,
   deriveT15Summary,
 } from "../src/demos/orchard-practice/data.ts";
+import { UNPAIRED_REPLIES_TEXT } from "../src/pieces/agent-sequence/index.tsx";
 import { getBrowser } from "./browser.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
@@ -20,7 +23,7 @@ const DEMO_SRC_DIR = resolve(REPO_ROOT, "src/demos/orchard-practice");
 const DEMO_OUT_DIR = resolve(REPO_ROOT, "demos/orchard-practice");
 const UPSTREAM_SHADCN_REVISION = "3f0c4acdb926c227e3d39f500802815f8de261c3";
 
-const EIGHT_PIECE_DIRS = [
+const NINE_PIECE_DIRS = [
   "agent-lanes",
   "agent-task-card",
   "agent-branches",
@@ -29,6 +32,7 @@ const EIGHT_PIECE_DIRS = [
   "agent-crew",
   "multi-agent-run",
   "agent-group",
+  "agent-sequence",
 ] as const;
 
 function startDemoServer() {
@@ -163,9 +167,36 @@ describe("orchard practice dataset, standalone bundle, and notices", () => {
     expect(T14_SUMMARY).toEqual(t14);
     expect(T15_SUMMARY).toEqual(t15);
     expect(COORDINATOR_SUMMARY).toEqual(coord);
+    expect(T14_V1_SEQUENCE_ACTOR).toBe("Reviewer V1");
+    expect(T14_V1_SEQUENCE_CALLS).toEqual([
+      {
+        id: "v1-read-file",
+        tool: "read_file",
+        at: "6:32 AM",
+        outcome: "succeeded",
+        duration: "40 ms",
+        cleanedArguments: [{ name: "path", value: "site/map.js" }],
+      },
+      {
+        id: "v1-run-tests",
+        tool: "run_tests",
+        at: "6:33 AM",
+        outcome: "failed",
+        duration: "12.4 s",
+        cleanedArguments: [{ name: "filter", value: "map label 390" }],
+      },
+      {
+        id: "v1-grep",
+        tool: "grep",
+        at: "6:39 AM",
+        outcome: "succeeded",
+        duration: "0.2 s",
+        cleanedArguments: [{ name: "pattern", value: "label-width" }],
+      },
+    ]);
   });
 
-  test("tracks a standalone zero-import JS bundle, scoped styles, real eight pieces, and matching license notices", () => {
+  test("tracks a standalone zero-import JS bundle, scoped styles, real nine pieces, and matching license notices", () => {
     const bundlePath = resolve(DEMO_OUT_DIR, "orchard-practice.js");
     const htmlPath = resolve(DEMO_OUT_DIR, "index.html");
     const outNoticesPath = resolve(
@@ -209,12 +240,12 @@ describe("orchard practice dataset, standalone bundle, and notices", () => {
     const styles = readFileSync(resolve(DEMO_SRC_DIR, "styles.css"), "utf8");
     expect(styles).toContain('@source "../../shadcn";');
     expect(styles).toContain('@source "../../pieces/agent-shared";');
-    for (const dir of EIGHT_PIECE_DIRS) {
+    for (const dir of NINE_PIECE_DIRS) {
       expect(styles).toContain(`@source "../../pieces/${dir}";`);
     }
 
     const appSource = readFileSync(resolve(DEMO_SRC_DIR, "app.tsx"), "utf8");
-    for (const dir of EIGHT_PIECE_DIRS) {
+    for (const dir of NINE_PIECE_DIRS) {
       expect(appSource).toContain(`../../pieces/${dir}/index.tsx`);
     }
     expect(appSource).not.toMatch(/https?:\/\//);
@@ -525,6 +556,25 @@ describe("orchard practice standalone demo interactions", () => {
 
         const taskCardCheck = await page.evaluate(() => {
           const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const v1Sequence = shadow.querySelector<HTMLElement>(
+            '[data-run-id="V1"] [data-piece="agent-sequence"]',
+          );
+          const v1Steps = v1Sequence
+            ? Array.from(
+                v1Sequence.querySelectorAll<HTMLElement>('[data-slot="sequence-step"]'),
+              ).map((stepEl) => {
+                const outcomeEl = stepEl.querySelector<HTMLElement>(
+                  '[data-slot="sequence-outcome"]',
+                );
+                return [
+                  stepEl.getAttribute("data-step-index"),
+                  stepEl.querySelector('[data-slot="sequence-tool"]')?.textContent?.trim(),
+                  stepEl.querySelector('[data-slot="sequence-time"]')?.textContent?.trim(),
+                  outcomeEl?.textContent?.trim(),
+                  outcomeEl?.getAttribute("data-variant"),
+                ];
+              })
+            : [];
           return {
             replayBadge: shadow
               .querySelector('[data-slot="agent-lanes-replay-badge"]')
@@ -541,12 +591,25 @@ describe("orchard practice standalone demo interactions", () => {
             timeframeNote: shadow
               .querySelector('[data-slot="task-card-timeframe-note"]')
               ?.textContent?.trim(),
+            historyTriggerCount: shadow.querySelectorAll(
+              "button[data-task-history-trigger]",
+            ).length,
             runIds: Array.from(
               shadow.querySelectorAll<HTMLElement>('[data-slot="task-run"]'),
             ).map((el) => el.getAttribute("data-run-id")),
             v1Note: shadow
               .querySelector('[data-run-id="V1"] [data-slot="task-run-note"]')
               ?.textContent?.trim(),
+            v1SequenceSummary: v1Sequence
+              ?.querySelector('[data-slot="sequence-summary"]')
+              ?.textContent?.trim(),
+            v1SequenceReplyNote: v1Sequence
+              ?.querySelector('[data-slot="sequence-reply-note"]')
+              ?.textContent?.trim(),
+            v1SequenceSteps: v1Steps,
+            v1SequenceDetailOpen: Boolean(
+              v1Sequence?.querySelector('[data-slot="sequence-detail"]'),
+            ),
           };
         });
         expect(taskCardCheck.replayBadge).toBe("Replay · 6:45 AM");
@@ -554,8 +617,58 @@ describe("orchard practice standalone demo interactions", () => {
         expect(taskCardCheck.rework).toBe("1 rework");
         expect(taskCardCheck.scope).toBe("Completed history · as of 8 AM");
         expect(taskCardCheck.timeframeNote).toBe("Distinct from 6:45 AM replay");
+        expect(taskCardCheck.historyTriggerCount).toBe(1);
         expect(taskCardCheck.runIds).toEqual(["R1", "B1", "V1", "B2", "V2"]);
         expect(taskCardCheck.v1Note).toBe("label still overlaps at 390 px");
+        expect(taskCardCheck.v1SequenceSummary).toBe(
+          "3 calls · 2 succeeded · 1 failed",
+        );
+        expect(taskCardCheck.v1SequenceReplyNote).toBe(UNPAIRED_REPLIES_TEXT);
+        expect(taskCardCheck.v1SequenceSteps).toEqual([
+          ["1", "read_file", "6:32 AM", "Succeeded", "secondary"],
+          ["2", "run_tests", "6:33 AM", "Failed", "destructive"],
+          ["3", "grep", "6:39 AM", "Succeeded", "secondary"],
+        ]);
+        expect(taskCardCheck.v1SequenceDetailOpen).toBe(false);
+
+        await tapShadow(
+          '[data-run-id="V1"] [data-piece="agent-sequence"] button[data-sequence-step="2"]',
+        );
+        await page.waitForFunction(() => {
+          const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+          return (
+            shadow?.querySelector('[data-run-id="V1"] [data-slot="sequence-detail"]') !==
+            null
+          );
+        });
+
+        const v1FailedDetail = await page.evaluate(() => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const seq = shadow.querySelector<HTMLElement>(
+            '[data-run-id="V1"] [data-piece="agent-sequence"]',
+          )!;
+          const detail = seq.querySelector<HTMLElement>('[data-slot="sequence-detail"]')!;
+          const names = Array.from(
+            detail.querySelectorAll<HTMLElement>('[data-slot="sequence-arg-name"]'),
+          ).map((el) => el.textContent?.trim());
+          const values = Array.from(
+            detail.querySelectorAll<HTMLElement>('[data-slot="sequence-arg-value"]'),
+          ).map((el) => el.textContent?.trim());
+          return {
+            outcomeLine: detail
+              .querySelector('[data-slot="sequence-detail-outcome"]')
+              ?.textContent?.trim(),
+            args: names.map((name, idx) => [name, values[idx]]),
+            replyNote: detail
+              .querySelector('[data-slot="sequence-detail-reply-note"]')
+              ?.textContent?.trim(),
+            sequenceText: seq.textContent ?? "",
+          };
+        });
+        expect(v1FailedDetail.outcomeLine).toBe("Failed · 12.4 s");
+        expect(v1FailedDetail.args).toEqual([["filter", "map label 390"]]);
+        expect(v1FailedDetail.replyNote).toBe(UNPAIRED_REPLIES_TEXT);
+        expect(v1FailedDetail.sequenceText).not.toMatch(/\b(token|retry|approve)\b/i);
 
         const step5Audit = await auditLayoutAndTouch(page, true);
         expect(step5Audit.overflow).toBe(false);

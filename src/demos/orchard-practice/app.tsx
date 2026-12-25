@@ -4,6 +4,10 @@ import { AgentBranches } from "../../pieces/agent-branches/index.tsx";
 import { AgentCrew } from "../../pieces/agent-crew/index.tsx";
 import { AgentGroup } from "../../pieces/agent-group/index.tsx";
 import { AgentLanes, type AgentLane } from "../../pieces/agent-lanes/index.tsx";
+import {
+  AgentSequence,
+  formatSequenceOutcomeLine,
+} from "../../pieces/agent-sequence/index.tsx";
 import { AgentStatusBadge, Badge } from "../../pieces/agent-shared/index.tsx";
 import { AgentTaskCard } from "../../pieces/agent-task-card/index.tsx";
 import {
@@ -33,6 +37,8 @@ import {
   T14_REPLAY_AS_OF,
   T14_SUMMARY,
   T14_TASK_CARD_DATA,
+  T14_V1_SEQUENCE_ACTOR,
+  T14_V1_SEQUENCE_CALLS,
   T15_BRANCH_LANES,
   T15_CREW_LEAD,
   T15_CREW_MEMBERS,
@@ -1289,6 +1295,23 @@ export function OrchardPracticeApp({
                         : "Collapsed T-14 completed history.",
                     );
                   }}
+                  renderRunDetail={(run) =>
+                    run.id === "V1" ? (
+                      <AgentSequence
+                        title="V1 tool calls"
+                        description="Step 2 (run_tests) failed."
+                        actor={T14_V1_SEQUENCE_ACTOR}
+                        calls={T14_V1_SEQUENCE_CALLS}
+                        onSelect={(call) => {
+                          setAnnouncement(
+                            call
+                              ? `Opened V1 ${call.tool} (${call.at}): ${formatSequenceOutcomeLine(call)}.`
+                              : "Closed V1 call details.",
+                          );
+                        }}
+                      />
+                    ) : null
+                  }
                 />
               ) : selectedLaneTaskId === "T-15" ? (
                 <div

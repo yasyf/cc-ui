@@ -8,6 +8,7 @@ import type {
   AgentLane,
   AgentQueuedTask,
 } from "../../pieces/agent-lanes/index.tsx";
+import type { AgentSequenceCall } from "../../pieces/agent-sequence/index.tsx";
 import type {
   AgentRunOutcome,
   AgentTask,
@@ -559,3 +560,32 @@ export const T14_TASK_CARD_DATA: AgentTask = {
     }),
   ),
 };
+
+export const T14_V1_SEQUENCE_ACTOR = "Reviewer V1";
+
+export const T14_V1_SEQUENCE_CALLS: readonly AgentSequenceCall[] = [
+  {
+    id: "v1-read-file",
+    tool: "read_file",
+    at: "6:32 AM",
+    outcome: "succeeded",
+    duration: "40 ms",
+    cleanedArguments: [{ name: "path", value: "site/map.js" }],
+  },
+  {
+    id: "v1-run-tests",
+    tool: "run_tests",
+    at: "6:33 AM",
+    outcome: "failed",
+    duration: "12.4 s",
+    cleanedArguments: [{ name: "filter", value: "map label 390" }],
+  },
+  {
+    id: "v1-grep",
+    tool: "grep",
+    at: "6:39 AM",
+    outcome: "succeeded",
+    duration: "0.2 s",
+    cleanedArguments: [{ name: "pattern", value: "label-width" }],
+  },
+];
