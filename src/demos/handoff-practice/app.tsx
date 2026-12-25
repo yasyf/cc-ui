@@ -1,5 +1,6 @@
 import * as React from "react";
 import { AgentFleet } from "../../pieces/agent-fleet/index.tsx";
+import { AgentMetroMap } from "../../pieces/agent-metro-map/index.tsx";
 import { AgentStatusBadge, Badge } from "../../pieces/agent-shared/index.tsx";
 import { HandoffRelay } from "../../pieces/handoff-relay/index.tsx";
 import { HandoffSwimlanes } from "../../pieces/handoff-swimlanes/index.tsx";
@@ -11,6 +12,11 @@ import {
   CardHeader,
   CardTitle,
 } from "../../shadcn/ui/card.tsx";
+import {
+  T14_REPLAY_AS_OF,
+  T14_RUN_ROWS,
+  formatDollars,
+} from "../orchard-practice/data.ts";
 import {
   FLEET_PRACTICE_REQUESTS,
   PRACTICE_BANNER_TEXT,
@@ -41,6 +47,17 @@ const DEFAULT_ANNOUNCEMENT =
 
 const RELAY_DESCRIPTION =
   "Opens at the V1 → B2 send-back (stage 4 of 6), or with all 6 stages under reduced motion. Reset returns to stage 1 (R1), Show all reveals all 6 stages under reduced motion, and Step or Play advances through B2 → V2 to the synchronized Merge T-14 · map.js decision.";
+
+const METRO_MAP_DESCRIPTION =
+  "Inspect handoffs across R1 → B1 → V1 → B2 → V2, including interchange 3 (V1 → B2) where Reviewer sent work back with its timestamp and run cost.";
+
+const T14_COST_BY_STEP_ID: Readonly<Record<string, string>> = Object.fromEntries(
+  T14_RUN_ROWS.map((row) => [row.id, formatDollars(row.costCents)]),
+);
+
+const T14_TIME_PERIOD = T14_REPLAY_AS_OF.split(/\s+/).at(-1);
+
+type HandoffTraceView = "relay" | "map";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
@@ -82,6 +99,8 @@ export function HandoffPracticeApp({
   const [pendingFocus, setPendingFocus] = React.useState<PendingFocus | null>(
     null,
   );
+  const [handoffView, setHandoffView] =
+    React.useState<HandoffTraceView>("relay");
   const [relayResetKey, setRelayResetKey] = React.useState<number>(0);
 
   const appRef = React.useRef<HTMLDivElement | null>(null);
@@ -129,6 +148,7 @@ export function HandoffPracticeApp({
       setApprovalCount(0);
       setUndoDeadlineMs(null);
       setUndoRemainingSec(0);
+      setHandoffView("relay");
       setRelayResetKey((key) => key + 1);
       setAnnouncement(message);
       requestFocus("reset");
@@ -458,21 +478,69 @@ export function HandoffPracticeApp({
       </div>
 
       <section
-        aria-label="T-14 handoff relay"
+        aria-label={
+          handoffView === "map" ? "T-14 agent metro map" : "T-14 handoff relay"
+        }
         data-slot="handoff-relay-section"
-        className="min-w-0"
+        data-handoff-view={handoffView}
+        className="flex min-w-0 flex-col gap-2"
       >
-        <HandoffRelay
-          key={relayResetKey}
-          title="T-14 handoff relay"
-          description={RELAY_DESCRIPTION}
-          ariaLabel="T-14 handoff relay"
-          lanes={T14_LANES}
-          steps={T14_STEPS}
-          handoffs={T14_HANDOFFS}
-          decision={currentDecision}
-          defaultRevealedCount={4}
-        />
+        <div
+          role="group"
+          aria-label="T-14 handoff view"
+          data-slot="handoff-view-switcher"
+          className="flex min-w-0 flex-wrap items-center justify-between gap-2"
+        >
+          <span className="text-xs font-medium text-muted-foreground">
+            Handoff view
+          </span>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant={handoffView === "relay" ? "default" : "outline"}
+              data-handoff-view-button="relay"
+              aria-pressed={handoffView === "relay"}
+              onClick={() => setHandoffView("relay")}
+              className="h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]"
+            >
+              Relay
+            </Button>
+            <Button
+              type="button"
+              variant={handoffView === "map" ? "default" : "outline"}
+              data-handoff-view-button="map"
+              aria-pressed={handoffView === "map"}
+              onClick={() => setHandoffView("map")}
+              className="h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]"
+            >
+              Metro map
+            </Button>
+          </div>
+        </div>
+        {handoffView === "map" ? (
+          <AgentMetroMap
+            title="T-14 agent metro map"
+            description={METRO_MAP_DESCRIPTION}
+            ariaLabel="T-14 agent metro map"
+            lanes={T14_LANES}
+            steps={T14_STEPS}
+            handoffs={T14_HANDOFFS}
+            costByStepId={T14_COST_BY_STEP_ID}
+            timePeriod={T14_TIME_PERIOD}
+          />
+        ) : (
+          <HandoffRelay
+            key={relayResetKey}
+            title="T-14 handoff relay"
+            description={RELAY_DESCRIPTION}
+            ariaLabel="T-14 handoff relay"
+            lanes={T14_LANES}
+            steps={T14_STEPS}
+            handoffs={T14_HANDOFFS}
+            decision={currentDecision}
+            defaultRevealedCount={4}
+          />
+        )}
       </section>
 
       <section

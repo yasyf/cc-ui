@@ -323,6 +323,99 @@ async function readRelayDemoSnapshot(page: Page) {
   });
 }
 
+async function readMetroMapDemoSnapshot(page: Page) {
+  return page.evaluate(() => {
+    const win = window as DemoWindow;
+    const shadow = document.getElementById("handoff-practice-host")!.shadowRoot!;
+    const swimlanes = shadow.querySelector<HTMLElement>('[data-piece="handoff-swimlanes"]');
+    const section = shadow.querySelector<HTMLElement>('[data-slot="handoff-relay-section"]');
+    const fleet = shadow.querySelector<HTMLElement>('[data-slot="fleet-practice-section"]');
+    const relay = section?.querySelector<HTMLElement>('[data-piece="handoff-relay"]') ?? null;
+    const metro = section?.querySelector<HTMLElement>('[data-piece="agent-metro-map"]') ?? null;
+    const map = metro?.querySelector<HTMLElement>('[data-slot="metro-map"]') ?? null;
+    const tracksSvg = metro?.querySelector<SVGSVGElement>('[data-slot="metro-tracks-svg"]') ?? null;
+    const detail = metro?.querySelector<HTMLElement>('[data-slot="metro-detail"]') ?? null;
+    const readBtn = (view: "relay" | "map") => {
+      const btn = section?.querySelector<HTMLButtonElement>(`button[data-handoff-view-button="${view}"]`);
+      return btn
+        ? { slot: btn.getAttribute("data-slot"), variant: btn.getAttribute("data-variant"), pressed: btn.getAttribute("aria-pressed") }
+        : null;
+    };
+    const active = shadow.activeElement as HTMLElement | null;
+    const activeStyle = active ? getComputedStyle(active) : null;
+    const regionNames = Array.from(
+      shadow.querySelectorAll<HTMLElement>('section[aria-label], section[aria-labelledby], [role="region"]'),
+    )
+      .map((el) => {
+        const ariaLabel = el.getAttribute("aria-label")?.trim();
+        if (ariaLabel) return ariaLabel;
+        const labelledBy = el.getAttribute("aria-labelledby")?.trim();
+        if (!labelledBy) return "";
+        return labelledBy.split(/\s+/).map((id) => shadow.getElementById(id)?.textContent?.trim() ?? "").filter(Boolean).join(" ");
+      })
+      .filter((name) => name.length > 0);
+    const undersizedButtons = section
+      ? Array.from(section.querySelectorAll<HTMLButtonElement>("button"))
+          .filter((btn) => {
+            if (btn.closest("[hidden]")) return false;
+            const rect = btn.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          })
+          .map((btn) => {
+            const rect = btn.getBoundingClientRect();
+            return {
+              label: (btn.getAttribute("aria-label") ?? btn.textContent ?? "").trim(),
+              width: Math.round(rect.width * 100) / 100,
+              height: Math.round(rect.height * 100) / 100,
+            };
+          })
+          .filter((entry) => entry.width < 44 || entry.height < 44)
+      : [];
+    const visibleDisplayCount = (selector: string) =>
+      metro
+        ? Array.from(metro.querySelectorAll<HTMLElement>(selector)).filter(
+            (el) => getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0,
+          ).length
+        : 0;
+    return {
+      handoffView: section?.getAttribute("data-handoff-view") ?? null,
+      relayPresent: relay !== null,
+      mapPresent: metro !== null,
+      mapBelowSwimlanes: swimlanes !== null && section !== null && swimlanes.getBoundingClientRect().bottom <= section.getBoundingClientRect().top + 1,
+      fleetBelowMap: section !== null && fleet !== null && section.getBoundingClientRect().bottom <= fleet.getBoundingClientRect().top + 1,
+      relayBtn: readBtn("relay"),
+      mapBtn: readBtn("map"),
+      summary: metro?.querySelector('[data-slot="metro-summary"]')?.textContent?.trim() ?? null,
+      mapDisplay: map ? getComputedStyle(map).display : null,
+      tracksDisplay: tracksSvg ? getComputedStyle(tracksSvg).display : null,
+      visibleLineLabels: metro
+        ? Array.from(metro.querySelectorAll<HTMLElement>('[data-slot="metro-line"]'))
+            .filter((el) => getComputedStyle(el).display !== "none")
+            .map((el) => el.querySelector('[data-slot="metro-line-label"]')?.textContent?.trim() ?? "")
+        : [],
+      visibleDesktopStations: visibleDisplayCount('[data-slot="metro-station"]'),
+      visiblePhoneStations: visibleDisplayCount('[data-slot="metro-phone-station"]'),
+      interchange3Expanded: metro?.querySelector('button[data-metro-interchange="3"]')?.getAttribute("aria-expanded") ?? null,
+      detailPresent: detail !== null,
+      detailAction: detail?.querySelector('[data-slot="metro-detail-action"]')?.textContent?.trim() ?? null,
+      detailReason: detail?.querySelector('[data-slot="metro-detail-reason"]')?.textContent?.trim() ?? null,
+      detailTime: detail?.querySelector('[data-slot="metro-detail-time"]')?.textContent?.trim() ?? null,
+      detailCost: detail?.querySelector('[data-slot="metro-detail-cost"]')?.textContent?.trim() ?? null,
+      extraApprovalControls: section ? section.querySelectorAll("button[data-handoff-approve], button[data-handoff-decision]").length : 0,
+      activeMapButton: Boolean(active?.matches('button[data-handoff-view-button="map"]')),
+      activeInterchange3: Boolean(active?.matches('button[data-metro-interchange="3"]')),
+      focusVisible: Boolean(active?.matches(":focus-visible")),
+      focusOutline: activeStyle
+        ? { style: activeStyle.outlineStyle, width: activeStyle.outlineWidth, color: activeStyle.outlineColor }
+        : null,
+      regionNames,
+      undersizedButtons,
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      handoffState: win.__handoffPractice?.getState() ?? null,
+    };
+  });
+}
+
 describe("handoff practice undo deadline and expiry focus", () => {
   let browser: Browser;
 
@@ -1234,6 +1327,139 @@ describe("handoff practice undo deadline and expiry focus", () => {
             const afterExternalResetTab = await readDemoSnapshot(page);
             expect(afterExternalResetTab.activeOpenApproval).toBe(true);
             expect(afterExternalResetTab.focusVisible).toBe(true);
+
+            const beforeMapSwitch = await readMetroMapDemoSnapshot(page);
+            expect(beforeMapSwitch.handoffView).toBe("relay");
+            expect(beforeMapSwitch.relayPresent).toBe(true);
+            expect(beforeMapSwitch.mapPresent).toBe(false);
+            expect(beforeMapSwitch.relayBtn).toEqual({ slot: "button", variant: "default", pressed: "true" });
+            expect(beforeMapSwitch.mapBtn).toEqual({ slot: "button", variant: "outline", pressed: "false" });
+            expect(beforeMapSwitch.undersizedButtons).toEqual([]);
+
+            await relaySection.locator('button[data-handoff-view-button="relay"]').focus();
+            await page.keyboard.press("Tab");
+            await page.waitForFunction(() =>
+              Boolean(document.getElementById("handoff-practice-host")?.shadowRoot?.activeElement?.matches('button[data-handoff-view-button="map"]')),
+            );
+            const focusedMapSwitch = await readMetroMapDemoSnapshot(page);
+            expect(focusedMapSwitch.activeMapButton).toBe(true);
+            expect(focusedMapSwitch.focusVisible).toBe(true);
+            expect(focusedMapSwitch.focusOutline).toEqual({ style: "solid", width: "3px", color: "rgb(113, 113, 122)" });
+
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(() => {
+              const section = document.getElementById("handoff-practice-host")?.shadowRoot?.querySelector('[data-slot="handoff-relay-section"]');
+              return Boolean(section?.querySelector('[data-piece="agent-metro-map"]') !== null && section?.querySelector('[data-piece="handoff-relay"]') === null);
+            });
+
+            const mapViewInitial = await readMetroMapDemoSnapshot(page);
+            expect(mapViewInitial.handoffView).toBe("map");
+            expect(mapViewInitial.relayPresent).toBe(false);
+            expect(mapViewInitial.mapPresent).toBe(true);
+            expect(mapViewInitial.mapBelowSwimlanes).toBe(true);
+            expect(mapViewInitial.fleetBelowMap).toBe(true);
+            expect(mapViewInitial.relayBtn).toEqual({ slot: "button", variant: "outline", pressed: "false" });
+            expect(mapViewInitial.mapBtn).toEqual({ slot: "button", variant: "default", pressed: "true" });
+            expect(mapViewInitial.summary).toBe("5 runs · 4 interchanges · 1 send-back");
+            expect(mapViewInitial.detailPresent).toBe(false);
+            expect(mapViewInitial.interchange3Expanded).toBe("false");
+            expect(mapViewInitial.extraApprovalControls).toBe(0);
+            expect(mapViewInitial.undersizedButtons).toEqual([]);
+            expect(mapViewInitial.overflow).toBe(false);
+            expect(mapViewInitial.handoffState?.approved).toBe(false);
+            expect(mapViewInitial.handoffState?.decisionOpen).toBe(false);
+            expect(mapViewInitial.handoffState?.approvalCount).toBe(0);
+            if (vp.width < 768) {
+              expect(mapViewInitial.mapDisplay).toBe("flex");
+              expect(mapViewInitial.tracksDisplay).toBe("none");
+              expect(mapViewInitial.visiblePhoneStations).toBe(5);
+              expect(mapViewInitial.visibleDesktopStations).toBe(0);
+            } else {
+              expect(mapViewInitial.mapDisplay).toBe("grid");
+              expect(mapViewInitial.tracksDisplay).not.toBe("none");
+              expect(mapViewInitial.visibleLineLabels).toEqual(["Researcher", "Builder", "Reviewer"]);
+              expect(mapViewInitial.visibleDesktopStations).toBe(5);
+              expect(mapViewInitial.visiblePhoneStations).toBe(0);
+            }
+
+            await activateControl(relaySection.locator('button[data-metro-interchange="3"]'), vp.hasTouch);
+            await page.waitForFunction(() => Boolean(document.getElementById("handoff-practice-host")?.shadowRoot?.querySelector('[data-slot="metro-detail"]')));
+
+            const afterInterchange3 = await readMetroMapDemoSnapshot(page);
+            expect(afterInterchange3.interchange3Expanded).toBe("true");
+            expect(afterInterchange3.detailPresent).toBe(true);
+            expect(afterInterchange3.detailAction).toBe("Reviewer sent back");
+            expect(afterInterchange3.detailReason).toBe("label still overlaps at 390 px");
+            expect(afterInterchange3.detailTime).toBe("6:40 AM");
+            expect(afterInterchange3.detailCost).toBe("$0.66");
+            expect(new Set(afterInterchange3.regionNames).size).toBe(afterInterchange3.regionNames.length);
+            expect(afterInterchange3.undersizedButtons).toEqual([]);
+            expect(afterInterchange3.overflow).toBe(false);
+
+            await relaySection.locator("button[data-metro-detail-close]").focus();
+            await page.waitForFunction(() =>
+              Boolean(document.getElementById("handoff-practice-host")?.shadowRoot?.activeElement?.matches("button[data-metro-detail-close]")),
+            );
+            await page.keyboard.press("Escape");
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("handoff-practice-host")?.shadowRoot;
+              return Boolean(shadow?.querySelector('[data-slot="metro-detail"]') === null && shadow?.activeElement?.matches('button[data-metro-interchange="3"]'));
+            });
+
+            const afterMapEscape = await readMetroMapDemoSnapshot(page);
+            expect(afterMapEscape.detailPresent).toBe(false);
+            expect(afterMapEscape.interchange3Expanded).toBe("false");
+            expect(afterMapEscape.activeInterchange3).toBe(true);
+            expect(afterMapEscape.focusVisible).toBe(true);
+            expect(afterMapEscape.focusOutline).toEqual({ style: "solid", width: "3px", color: "rgb(113, 113, 122)" });
+
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(() => Boolean(document.getElementById("handoff-practice-host")?.shadowRoot?.querySelector('[data-slot="metro-detail"]')));
+
+            await activateControl(relaySection.locator('button[data-handoff-view-button="relay"]'), vp.hasTouch);
+            await page.waitForFunction(() => {
+              const section = document.getElementById("handoff-practice-host")?.shadowRoot?.querySelector('[data-slot="handoff-relay-section"]');
+              return Boolean(section?.querySelector('[data-piece="handoff-relay"]') !== null && section?.querySelector('[data-piece="agent-metro-map"]') === null);
+            });
+            const afterBackToRelay = await readMetroMapDemoSnapshot(page);
+            expect(afterBackToRelay.handoffView).toBe("relay");
+            expect(afterBackToRelay.relayPresent).toBe(true);
+            expect(afterBackToRelay.mapPresent).toBe(false);
+            expect(afterBackToRelay.relayBtn?.pressed).toBe("true");
+            expect(afterBackToRelay.mapBtn?.pressed).toBe("false");
+
+            await activateControl(relaySection.locator('button[data-handoff-view-button="map"]'), vp.hasTouch);
+            await page.waitForFunction(() => Boolean(document.getElementById("handoff-practice-host")?.shadowRoot?.querySelector('[data-piece="agent-metro-map"]')));
+            expect((await readMetroMapDemoSnapshot(page)).detailPresent).toBe(false);
+
+            await activateControl(relaySection.locator('button[data-metro-interchange="3"]'), vp.hasTouch);
+            await page.waitForFunction(() => Boolean(document.getElementById("handoff-practice-host")?.shadowRoot?.querySelector('[data-slot="metro-detail"]')));
+
+            await activateControl(host.locator("button[data-demo-reset]"), vp.hasTouch);
+            await page.waitForFunction(() => {
+              const shadow = document.getElementById("handoff-practice-host")?.shadowRoot;
+              const section = shadow?.querySelector('[data-slot="handoff-relay-section"]');
+              return Boolean(
+                section?.querySelector('[data-piece="handoff-relay"]') !== null &&
+                  section?.querySelector('[data-piece="agent-metro-map"]') === null &&
+                  section?.querySelectorAll('[data-slot="handoff-relay-stage"]').length === 4 &&
+                  shadow?.activeElement?.matches("button[data-demo-reset]"),
+              );
+            });
+
+            const afterMapReset = await readRelayDemoSnapshot(page);
+            const afterMapResetSwitch = await readMetroMapDemoSnapshot(page);
+            expect(afterMapResetSwitch.handoffView).toBe("relay");
+            expect(afterMapResetSwitch.relayPresent).toBe(true);
+            expect(afterMapResetSwitch.mapPresent).toBe(false);
+            expect(afterMapResetSwitch.relayBtn).toEqual({ slot: "button", variant: "default", pressed: "true" });
+            expect(afterMapResetSwitch.mapBtn).toEqual({ slot: "button", variant: "outline", pressed: "false" });
+            expect(afterMapReset.stageCount).toBe(4);
+            expect(afterMapReset.progress).toBe("Stage 4 of 6");
+            expect(afterMapReset.activeReset).toBe(true);
+            expect(afterMapReset.activeOnBody).toBe(false);
+            expect(afterMapReset.focusInView).toBe(true);
+            expect(afterMapReset.overflow).toBe(false);
 
             expect(errors).toEqual([]);
           } finally {
