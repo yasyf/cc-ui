@@ -294,6 +294,9 @@ function buildReaderOverlapAppletHtml(decision: ReaderOverlapAuthorDecision, var
 
   <section class="panel" aria-label="Shared reader overlaps X and Y comparison">
     <h2>Shared reader overlaps X and Y comparison</h2>
+    <div class="summary-box">
+      <p id="active-winner-line"></p>
+    </div>
     <div class="controls-grid">
       <div class="control-block">
         <div class="field">
@@ -317,7 +320,6 @@ function buildReaderOverlapAppletHtml(decision: ReaderOverlapAuthorDecision, var
     <div class="summary-box">
       <p id="baseline-line"></p>
       <p id="active-inputs-line"></p>
-      <p id="active-winner-line"></p>
     </div>
     <table class="overlap-table" aria-label="Per-package channels, raw total, first-only shared second-only breakdown, and distinct readers">
       <thead>
