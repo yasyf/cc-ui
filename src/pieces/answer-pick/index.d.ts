@@ -115,6 +115,7 @@ export interface MountAnswerPickOptions extends PickStateConfig {
   copy?: PickCopy;
   showList?: boolean;
   showPreview?: boolean;
+  /** Requires `showList !== false`; inactive (including its refocus gates) when `showList` is `false`. */
   showOptionPick?: boolean;
   titleElement?: Element | null;
   questionKey?: string | number | null;
@@ -135,6 +136,7 @@ export interface AnswerPickUpdatePatch {
   copy?: PickCopy;
   showList?: boolean;
   showPreview?: boolean;
+  /** Requires `showList !== false`; inactive (including its refocus gates) when `showList` is `false`. */
   showOptionPick?: boolean;
   titleElement?: Element | null;
   questionKey?: string | number | null;

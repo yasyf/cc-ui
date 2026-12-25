@@ -8286,7 +8286,7 @@ const handle = mountAnswerPick(host, {
   onPick(choice) { pickedLog.push(choice); eventLog.push("pick:" + choice.id); },
   onInspect(choice) { inspectedLog.push({ id: choice.id, label: choice.label }); },
 });
-window.__apControls = { handle, initialChoices, logFocus, focusedLog, pickedLog, ccPickLog, inspectedLog, eventLog };
+window.__apControls = { mountAnswerPick, handle, initialChoices, logFocus, focusedLog, pickedLog, ccPickLog, inspectedLog, eventLog };
 document.documentElement.dataset.ready = "1";
 </script></body></html>`;
 
@@ -8631,15 +8631,61 @@ document.documentElement.dataset.ready = "1";
           ccPickIds: ["c-2", "c-3"],
         });
 
+        // Direct Pick also rejects if onFocus mutates choice.label in place
+        await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: { update: (patch: Record<string, unknown>) => void };
+              initialChoices: Array<{ id: string; label: string }>;
+              logFocus: (choice: { id: string; label: string }) => void;
+            };
+          }).__apControls;
+          api.handle.update({
+            choices: api.initialChoices,
+            focusedId: "c-1",
+            recordState: { status: "idle" },
+            onFocus(choice: { id: string; label: string }) {
+              api.logFocus(choice);
+              if (choice.id === "c-3") choice.label = "Mutated gamma";
+            },
+          });
+        });
+        await page.hover('[data-ap-choice-id="c-1"]');
+        await page.click('[data-ap-option-pick][data-ap-target-id="c-3"]');
+        const afterInPlaceLabelMutation = await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: { getState: () => { focusedId: string | null; latchedChoiceId: string | null } };
+              pickedLog: Array<{ id: string }>;
+              ccPickLog: Array<{ id: string }>;
+            };
+          }).__apControls;
+          const st = api.handle.getState();
+          return {
+            focusedId: st.focusedId,
+            latchedChoiceId: st.latchedChoiceId,
+            pickedIds: api.pickedLog.map((c) => c.id),
+            ccPickIds: api.ccPickLog.map((c) => c.id),
+          };
+        });
+        expect(afterInPlaceLabelMutation).toEqual({
+          focusedId: "c-3",
+          latchedChoiceId: null,
+          pickedIds: ["c-2", "c-3"],
+          ccPickIds: ["c-2", "c-3"],
+        });
+
         // Reordered choices and external questionKey changes arm independent pointer and digit refocus gates under showOptionPick
         await page.evaluate(() => {
           const api = (window as unknown as {
             __apControls: {
               handle: { update: (patch: Record<string, unknown>) => void };
+              initialChoices: Array<{ id: string; label: string }>;
               logFocus: (choice: { id: string; label: string }) => void;
             };
           }).__apControls;
           api.handle.update({
+            choices: api.initialChoices,
             onFocus: api.logFocus,
             focusedId: "c-1",
             recordState: { status: "idle" },
@@ -8873,6 +8919,129 @@ document.documentElement.dataset.ready = "1";
           foundBoth: true,
           pickedIds: ["c-2", "c-3", "c-2", "c-3"],
           ccPickIds: ["c-2", "c-3", "c-2", "c-3"],
+        });
+
+        // Closed shadow tree accepts a fresh touch tap after a change while blocking an underway touch
+        type ControlsWindow = {
+          __apControls: {
+            mountAnswerPick: (host: Element, opts: Record<string, unknown>) => {
+              update: (patch: Record<string, unknown>) => void;
+              destroy: () => void;
+            };
+            handle: { update: (patch: Record<string, unknown>) => void };
+            initialChoices: Array<{ id: string; label: string }>;
+            pickedLog: Array<{ id: string }>;
+            ccPickLog: Array<{ id: string }>;
+          };
+        };
+        const readPickIds = () =>
+          page.evaluate(() => {
+            const api = (window as unknown as ControlsWindow).__apControls;
+            return { pickedIds: api.pickedLog.map((c) => c.id), ccPickIds: api.ccPickLog.map((c) => c.id) };
+          });
+
+        const closedShadowTouchResult = await page.evaluate(() => {
+          const { mountAnswerPick, initialChoices } = (window as unknown as ControlsWindow).__apControls;
+          const shadowHost = document.createElement("div");
+          document.body.append(shadowHost);
+          const closedRoot = shadowHost.attachShadow({ mode: "closed" });
+          const mountEl = document.createElement("div");
+          closedRoot.append(mountEl);
+          const picks: Array<{ id: string }> = [];
+          const closedHandle = mountAnswerPick(mountEl, {
+            choices: initialChoices,
+            showOptionPick: true,
+            questionKey: "cs-1",
+            onPick(choice: { id: string }) {
+              picks.push(choice);
+            },
+          });
+          const touchDown = () =>
+            new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true, cancelable: true, composed: true });
+          const touchClick = () =>
+            new PointerEvent("click", { pointerType: "touch", detail: 1, bubbles: true, cancelable: true, composed: true });
+          closedRoot.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-1"]')?.dispatchEvent(touchDown());
+          closedHandle.update({ questionKey: "cs-2" });
+          closedRoot.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-1"]')?.dispatchEvent(touchClick());
+          const afterUnderway = picks.map((c) => c.id);
+          const freshBtn = closedRoot.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-2"]');
+          freshBtn?.dispatchEvent(touchDown());
+          freshBtn?.dispatchEvent(touchClick());
+          const afterFresh = picks.map((c) => c.id);
+          closedHandle.destroy();
+          shadowHost.remove();
+          return { closedHidden: shadowHost.shadowRoot === null, afterUnderway, afterFresh };
+        });
+        expect(closedShadowTouchResult).toEqual({
+          closedHidden: true,
+          afterUnderway: [],
+          afterFresh: ["c-2"],
+        });
+
+        // Hiding the list disables showOptionPick refocus gating so central Pick stays clickable by mouse
+        await page.evaluate(() => {
+          const api = (window as unknown as ControlsWindow).__apControls;
+          api.handle.update({
+            showList: false,
+            choices: api.initialChoices,
+            focusedId: "c-1",
+            questionKey: "q-hidden",
+            recordState: { status: "idle" },
+          });
+        });
+        await page.click("[data-ap-commit]");
+        expect(await readPickIds()).toEqual({
+          pickedIds: ["c-2", "c-3", "c-2", "c-3", "c-1"],
+          ccPickIds: ["c-2", "c-3", "c-2", "c-3", "c-1"],
+        });
+
+        // Changing questionKey alone clears the duplicate latch so an idle sole choice can be picked again after refocus
+        await page.evaluate(() => {
+          const api = (window as unknown as ControlsWindow).__apControls;
+          api.handle.update({
+            showList: true,
+            showOptionPick: true,
+            choices: [api.initialChoices[0]!],
+            focusedId: "c-1",
+            questionKey: "q-sole-1",
+            recordState: { status: "idle" },
+          });
+        });
+        await page.hover('[data-ap-choice-id="c-1"]');
+        await page.click('[data-ap-option-pick][data-ap-target-id="c-1"]');
+        const solePickBox = await page.locator('[data-ap-option-pick][data-ap-target-id="c-1"]').boundingBox();
+        expect(solePickBox).not.toBeNull();
+        if (!solePickBox) throw new Error("Expected sole choice Pick button bounding box");
+        const solePickX = solePickBox.x + solePickBox.width / 2;
+        const solePickY = solePickBox.y + solePickBox.height / 2;
+        await page.mouse.move(solePickX, solePickY);
+        const soleLatchedBeforeChange = await page.evaluate(() => {
+          const api = (window as unknown as ControlsWindow).__apControls;
+          const latched = Boolean(
+            document.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-1"]')?.disabled,
+          );
+          api.handle.update({ questionKey: "q-sole-2" });
+          return latched;
+        });
+        expect(soleLatchedBeforeChange).toBe(true);
+        await page.mouse.click(solePickX, solePickY);
+        const soleAfterStationaryClick = await page.evaluate(() => {
+          const api = (window as unknown as ControlsWindow).__apControls;
+          return {
+            disabled: Boolean(
+              document.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-1"]')?.disabled,
+            ),
+            pickedCount: api.pickedLog.length,
+            ccPickCount: api.ccPickLog.length,
+          };
+        });
+        expect(soleAfterStationaryClick).toEqual({ disabled: false, pickedCount: 6, ccPickCount: 6 });
+
+        await page.hover('[data-ap-choice-id="c-1"]');
+        await page.click('[data-ap-option-pick][data-ap-target-id="c-1"]');
+        expect(await readPickIds()).toEqual({
+          pickedIds: ["c-2", "c-3", "c-2", "c-3", "c-1", "c-1", "c-1"],
+          ccPickIds: ["c-2", "c-3", "c-2", "c-3", "c-1", "c-1", "c-1"],
         });
         expect(errors).toEqual([]);
       } finally {
