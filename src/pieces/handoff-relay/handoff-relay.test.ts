@@ -306,6 +306,21 @@ describe("handoff-relay pure helpers", () => {
     expect(reducedHtml).toContain("6:58");
     expect(reducedHtml).toContain("Stage 6 of 6");
     expect(reducedHtml).not.toContain("Approve");
+    expect(reducedHtml).toContain(
+      'aria-label="Replay decision: Waiting on you — Merge T-14 · map.js"',
+    );
+
+    const approvedHtml = renderToStaticMarkup(
+      React.createElement(HandoffRelay, {
+        ...T14_RELAY_FIXTURE,
+        decision: { ...T14_DECISION, approved: true },
+        reducedMotion: true,
+      }),
+    );
+    expect(approvedHtml).toContain(
+      'aria-label="Replay decision: Approved — Merge T-14 · map.js"',
+    );
+    expect(approvedHtml).not.toContain('aria-label="Approved"');
   });
 });
 
@@ -775,6 +790,7 @@ document.documentElement.dataset.fixtureReady = "yes";
               decisionTime: decision
                 .querySelector('[data-slot="handoff-relay-stage-time"]')
                 ?.textContent?.trim(),
+              decisionAriaLabel: decision.getAttribute("aria-label"),
               decisionButtonCount: decision.querySelectorAll("button").length,
               playAriaPressed: playBtn.getAttribute("aria-pressed"),
               stepAriaDisabled: stepBtn.getAttribute("aria-disabled"),
@@ -808,6 +824,17 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(afterStepping.decisionAction).toBe("Merge T-14");
           expect(afterStepping.decisionFile).toBe("map.js");
           expect(afterStepping.decisionTime).toBe("6:58");
+          expect(afterStepping.decisionAriaLabel).toBe(
+            "Replay decision: Waiting on you — Merge T-14 · map.js",
+          );
+          expect(
+            await page
+              .getByRole("region", {
+                name: "Replay decision: Waiting on you — Merge T-14 · map.js",
+                exact: true,
+              })
+              .count(),
+          ).toBe(1);
           expect(afterStepping.decisionButtonCount).toBe(0);
           expect(afterStepping.playAriaPressed).toBeNull();
           expect(afterStepping.stepAriaDisabled).toBe("true");

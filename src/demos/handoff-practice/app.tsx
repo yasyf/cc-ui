@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AgentFleet } from "../../pieces/agent-fleet/index.tsx";
 import { AgentStatusBadge, Badge } from "../../pieces/agent-shared/index.tsx";
+import { HandoffRelay } from "../../pieces/handoff-relay/index.tsx";
 import { HandoffSwimlanes } from "../../pieces/handoff-swimlanes/index.tsx";
 import { Button } from "../../shadcn/ui/button.tsx";
 import {
@@ -37,6 +38,9 @@ export interface HandoffPracticeAppProps {
 
 const DEFAULT_ANNOUNCEMENT =
   `Pending approval: ${T14_DECISION_LABEL} is ready at ${T14_DECISION.at} after V2 passed (V1 sent back: label still overlaps at 390 px).`;
+
+const RELAY_DESCRIPTION =
+  "Opens at the V1 → B2 send-back (stage 4 of 6), or with all 6 stages under reduced motion. Reset returns to stage 1 (R1), Show all reveals all 6 stages under reduced motion, and Step or Play advances through B2 → V2 to the synchronized Merge T-14 · map.js decision.";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
@@ -78,6 +82,7 @@ export function HandoffPracticeApp({
   const [pendingFocus, setPendingFocus] = React.useState<PendingFocus | null>(
     null,
   );
+  const [relayResetKey, setRelayResetKey] = React.useState<number>(0);
 
   const appRef = React.useRef<HTMLDivElement | null>(null);
   const approvedRef = React.useRef<boolean>(false);
@@ -124,10 +129,11 @@ export function HandoffPracticeApp({
       setApprovalCount(0);
       setUndoDeadlineMs(null);
       setUndoRemainingSec(0);
-      setPendingFocus(null);
+      setRelayResetKey((key) => key + 1);
       setAnnouncement(message);
+      requestFocus("reset");
     },
-    [],
+    [requestFocus],
   );
 
   React.useEffect(() => {
@@ -450,6 +456,24 @@ export function HandoffPracticeApp({
           </section>
         ) : null}
       </div>
+
+      <section
+        aria-label="T-14 handoff relay"
+        data-slot="handoff-relay-section"
+        className="min-w-0"
+      >
+        <HandoffRelay
+          key={relayResetKey}
+          title="T-14 handoff relay"
+          description={RELAY_DESCRIPTION}
+          ariaLabel="T-14 handoff relay"
+          lanes={T14_LANES}
+          steps={T14_STEPS}
+          handoffs={T14_HANDOFFS}
+          decision={currentDecision}
+          defaultRevealedCount={4}
+        />
+      </section>
 
       <section
         aria-label="Request switching practice"

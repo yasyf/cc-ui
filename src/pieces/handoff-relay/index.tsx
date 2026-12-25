@@ -779,7 +779,7 @@ export function HandoffRelay(props: HandoffRelayProps) {
                 className="min-w-0 scroll-my-3"
               >
                 <section
-                  aria-label={stage.statusLabel}
+                  aria-label={`Replay decision: ${stage.statusLabel} — ${stage.label}`}
                   data-slot="handoff-relay-decision"
                   data-decision-id={stage.decision.id}
                   className={cn(
