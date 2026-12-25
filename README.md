@@ -128,6 +128,7 @@ Composable worker-view React TSX pieces live under `src/pieces/` and build on th
 | `src/pieces/agent-handoff/index.tsx` | `AgentHandoff`, `formatHandoffRoute`, `formatHandoffKindLabel`, `resolveCarriedReason`, `resolveDroppedItems`, `validateAgentHandoffProps` |
 | `src/pieces/handoff-relay/index.tsx` | `HandoffRelay` (renders `AgentHandoff`), `buildHandoffRelayStages`, `clampRevealedCount`, `formatRelayProgress`, `formatRelayStageAnnouncement`, `parseStepWindowBounds`, `validateHandoffRelayProps` |
 | `src/pieces/agent-metro-map/index.tsx` | `AgentMetroMap`, `buildMetroInterchanges`, `formatInterchangeAction`, `formatInterchangeTime`, `formatMetroSummary`, `resolveStepCost`, `validateAgentMetroMapProps` |
+| `src/pieces/agent-sequence/index.tsx` | `AgentSequence`, `formatSequenceOutcomeLine`, `formatSequenceSummary`, `getSequenceOutcomeLabel`, `summarizeSequenceCalls`, `validateAgentSequenceProps` |
 
 - **Tailwind CSS v4 style compilation paths:** Compile TSX with React (`react`, `react-dom`, `radix-ui`, `class-variance-authority`, `cn`) and compile Tailwind CSS v4 from a stylesheet that imports `src/shadcn/styles.css` and registers `@source` paths for `src/shadcn`, `src/pieces/agent-shared`, and every worker-view directory you render (as in `test/agent-pieces-harness.css`; adjust relative paths to your checkout):
 
@@ -148,6 +149,7 @@ Composable worker-view React TSX pieces live under `src/pieces/` and build on th
 @source "../src/pieces/agent-handoff";
 @source "../src/pieces/handoff-relay";
 @source "../src/pieces/agent-metro-map";
+@source "../src/pieces/agent-sequence";
 ```
 
   Without `src/pieces/agent-shared` and the rendered piece directories in `@source` (including `src/pieces/agent-handoff` when rendering `HandoffRelay`), Tailwind CSS v4 omits shared `Badge` and piece utility classes. When mounting inside a Shadow DOM root, transform compiled CSS into shadow-local rules (unwrapping `@supports` inside `@layer properties` and stripping `@property` rules, as in `scripts/build.ts` and `test/parallel-piece-fixture.ts`) rather than injecting styles into `document.head`.
