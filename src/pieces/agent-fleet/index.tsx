@@ -84,7 +84,7 @@ function initialOpenRootId(
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
 
-function ignoreReconcileSelect(_node: AgentTreeNode | null): void {}
+function ignoreReconcileSelect(_node: AgentTreeNode): void {}
 
 export function AgentFleet({
   requests,
@@ -146,12 +146,8 @@ export function AgentFleet({
   );
 
   const handleSelect = React.useCallback(
-    (node: AgentTreeNode | null) => {
-      if (
-        node &&
-        index.expandableRootIds.has(node.id) &&
-        openRootIdRef.current !== node.id
-      ) {
+    (node: AgentTreeNode) => {
+      if (index.expandableRootIds.has(node.id) && openRootIdRef.current !== node.id) {
         handleExpandedChange([...effectiveExpandedIds, node.id], node.id, true);
       }
       onSelect?.(node);
