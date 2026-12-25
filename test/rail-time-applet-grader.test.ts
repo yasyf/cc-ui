@@ -4,8 +4,13 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  finalizeFirstActivationMeasurement,
+  formatFirstActivationMeasurement,
   guardRequiredScreenRuns,
+  measureFirstActivationVisibleEffect,
+  readEventLog,
   runViewportCasesConcurrently,
+  type FirstActivationMeasurement,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -22,6 +27,7 @@ import {
   type RailGradeReport,
   type RailOutcomeSnapshot,
   type RailPageAdapter,
+  type RailStateExpectation,
   type ServiceLabel,
 } from "./rail-time-applet-grader.ts";
 
@@ -475,6 +481,20 @@ describe("invented-rail-time whole-applet browser grader calibration", () => {
       const authoredLabels = authorDecision.options.map((opt) => opt.label);
       const expectedChoiceOrder = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
       const grading = buildRailGradingSpec(loadDecisionGrading(CASE_ID));
+      const defaultState = grading.states.find((state) => state.key === "distance-30");
+      const distance10State = grading.states.find((state) => state.key === "distance-10");
+      if (!defaultState || !distance10State) {
+        throw new Error(`${CASE_ID} grading spec is missing its distance-30 or distance-10 state`);
+      }
+      const formatExpectedSummary = (state: RailStateExpectation) => {
+        const winnerTotal = state.services[state.winner].total;
+        const totals = SERVICE_LABELS.map(
+          (label) => `${label} ${fmt(state.services[label].total.n / state.services[label].total.d)} min`,
+        ).join(" · ");
+        return `${state.winner} ${fmt(winnerTotal.n / winnerTotal.d)} min is fastest at ${state.distance} km, by ${fmt(state.lead.n / state.lead.d)} min over ${state.runnerUp}. ${totals}.`;
+      };
+      const expectedDefaultSummary = formatExpectedSummary(defaultState);
+      const expectedDistance10Summary = formatExpectedSummary(distance10State);
       const adapter = createReferenceRailAdapter();
 
       const cases: readonly AppletVariant[] = [
@@ -526,21 +546,95 @@ describe("invented-rail-time whole-applet browser grader calibration", () => {
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeRailTimeApplet(page, grading, adapter),
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            let firstDistance10Tap = null as FirstActivationMeasurement | null;
+            let distanceActivations = 0;
+            const runAdapter: RailPageAdapter =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? {
+                    ...adapter,
+                    setDistance: async (p, distance, useTouch) => {
+                      const activationIndex = distanceActivations;
+                      distanceActivations += 1;
+                      if (firstDistance10Tap || distance !== distance10State.distance) {
+                        return adapter.setDistance(p, distance, useTouch);
+                      }
+                      const [beforeMatches, beforeEvents] = await Promise.all([
+                        p.getByText(expectedDistance10Summary).count(),
+                        readEventLog(p),
+                      ]);
+                      const measured = await measureFirstActivationVisibleEffect({
+                        control: p.locator(`button.distance-btn[data-distance="${distance}"]`),
+                        consequence: p.locator("[data-active-summary]"),
+                        expectedConsequence: expectedDistance10Summary,
+                        useTouch,
+                      });
+                      const [afterMatches, afterEvents] = await Promise.all([
+                        p.getByText(expectedDistance10Summary).count(),
+                        readEventLog(p),
+                      ]);
+                      firstDistance10Tap = await finalizeFirstActivationMeasurement(p, measured, {
+                        expectedBefore: expectedDefaultSummary,
+                        expectedAfter: expectedDistance10Summary,
+                        recordedByEvents:
+                          afterEvents.picks.length !== beforeEvents.picks.length ||
+                          afterEvents.undos.length !== beforeEvents.undos.length,
+                        extraReasons: [
+                          ...(activationIndex !== 0 ? [`not-first-distance-activation:${activationIndex}`] : []),
+                          ...(beforeMatches !== 0 && measured.effect.reason !== "consequence-already-visible"
+                            ? ["consequence-not-unique-before"]
+                            : []),
+                          ...(afterMatches > 1 ? ["consequence-not-unique-after"] : []),
+                        ],
+                      });
+                    },
+                  }
+                : adapter;
+            const report = await gradeRailTimeApplet(page, grading, runAdapter);
+            return { report, firstDistance10Tap };
+          },
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "rail-time-applet-grader")) {
           console.log(
             [
               `[rail-time-applet-grader] ${viewport.label}`,
-              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
             ].join("\n"),
           );
 
-          const reportFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
-          const working = reportFor("working");
-          expect(working).toBeDefined();
-          if (!working) continue;
+          const runFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
+          const reportFor = (variant: AppletVariant) => runFor(variant)?.report;
+          const workingRun = runFor("working");
+          if (workingRun?.firstDistance10Tap) {
+            console.log(
+              formatFirstActivationMeasurement(
+                "rail-time-first-activation",
+                viewport.label,
+                workingRun.firstDistance10Tap,
+              ),
+            );
+          }
+          expect(workingRun).toBeDefined();
+          if (!workingRun) continue;
+          if (viewport.width === 390 && viewport.height === 844) {
+            const firstTap = workingRun.firstDistance10Tap;
+            expect(firstTap).not.toBeNull();
+            if (firstTap) {
+              expect(firstTap.reasons).toEqual([]);
+              expect(firstTap.beforeConsequence).toBe(expectedDefaultSummary);
+              expect(firstTap.afterConsequence).toBe(expectedDistance10Summary);
+              expect(firstTap.scrollBefore).toEqual([0, 0]);
+              expect(firstTap.scrollAfter).toEqual([0, 0]);
+              expect(firstTap.trustedPointerTypes).toEqual(["touch"]);
+              expect(firstTap.effect.reason).toBeNull();
+              expect(firstTap.effect.consequenceRect).not.toBeNull();
+              expect(firstTap.effect.passed).toBe(true);
+              expect(firstTap.passed).toBe(true);
+            }
+          }
+          const working = workingRun.report;
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
           expect(working.lead.passed).toBe(true);
