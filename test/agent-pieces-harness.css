@@ -14,3 +14,4 @@
 @source "../src/pieces/agent-handoff";
 @source "../src/pieces/handoff-relay";
 @source "../src/pieces/agent-metro-map";
+@source "../src/pieces/agent-sequence";
