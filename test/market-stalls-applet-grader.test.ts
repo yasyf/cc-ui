@@ -1,8 +1,18 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
-import { guardRequiredScreenRuns, runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
+import {
+  finalizeFirstActivationMeasurement,
+  formatFirstActivationMeasurement,
+  guardRequiredScreenRuns,
+  installEventListeners,
+  measureFirstActivationVisibleEffect,
+  readEventLog,
+  removeEventListeners,
+  runViewportCasesConcurrently,
+  type FirstActivationMeasurement,
+} from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
@@ -885,6 +895,70 @@ function formatVariantSummary(name: string, report: MarketStallsGradeReport): st
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptRainProfitCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},tie60=${report.scenarios.rainTieAt60Ok},sw80=${report.scenarios.switch79To81Ok},bnd120=${report.scenarios.bandBoundary119To121Ok},wrong=${report.scenarios.strictWrongRainProfits.length},ties=${report.scenarios.incompleteTieRainProfits.length},dyn=${report.scenarios.dynamicPicturesOk}) | inspect90=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepX=${report.digits.rainProfitPreservedOk}) | choices=${report.choices.passed}(undoX=${report.choices.rainProfitPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
 }
 
+function formatExpectedSingleWinnerLine(step: MarketStallScenarioStepExpectation): string {
+  const winnerLabel = step.expectedWinners[0];
+  if (step.expectedWinners.length !== 1 || !winnerLabel) {
+    throw new Error(`Expected a single winner for ${step.key}, got ${step.expectedWinners.length}`);
+  }
+  const winnerRow = step.expectedRows.find((row) => row.label === winnerLabel);
+  if (!winnerRow) {
+    throw new Error(`Missing expected row for winner ${winnerLabel} at ${step.key}`);
+  }
+  return `Active recommendation (X = $${step.rainProfitC}): ${winnerRow.label} wins at $${winnerRow.worstGap} worst missed profit ($${winnerRow.sunGap} sun gap, $${winnerRow.rainGap} rain gap; guaranteed min $${winnerRow.minProfit}).`;
+}
+
+async function measureFirstRainProfit60Tap(
+  page: Page,
+  baselineRainProfitC: number,
+  expectedBefore: string,
+  expectedAfter: string,
+): Promise<FirstActivationMeasurement> {
+  const rainProfitInput = page.locator("#rain-profit-c-input");
+  const preset60Btn = page.locator('button.preset-btn[data-preset-x="60"]');
+  await installEventListeners(page);
+  try {
+    const [inputBefore, beforeMatches, beforeEvents] = await Promise.all([
+      rainProfitInput.inputValue(),
+      page.getByText(expectedAfter).count(),
+      readEventLog(page),
+    ]);
+    const measured = await measureFirstActivationVisibleEffect({
+      control: preset60Btn,
+      consequence: page.locator("#active-winner-line"),
+      expectedConsequence: expectedAfter,
+      useTouch: true,
+    });
+    const [inputAfter, afterMatches, afterEvents] = await Promise.all([
+      rainProfitInput.inputValue(),
+      page.getByText(expectedAfter).count(),
+      readEventLog(page),
+    ]);
+    return await finalizeFirstActivationMeasurement(page, measured, {
+      expectedBefore,
+      expectedAfter,
+      recordedByEvents:
+        afterEvents.picks.length !== beforeEvents.picks.length ||
+        afterEvents.undos.length !== beforeEvents.undos.length,
+      extraReasons: [
+        ...(inputBefore !== String(baselineRainProfitC) ? [`initial-rain-profit-mismatch:${inputBefore}`] : []),
+        ...(inputAfter !== "60" ? [`after-rain-profit-mismatch:${inputAfter}`] : []),
+        ...(beforeMatches !== 0 && measured.effect.reason !== "consequence-already-visible"
+          ? ["consequence-not-unique-before"]
+          : []),
+        ...(afterMatches > 1 ? ["consequence-not-unique-after"] : []),
+      ],
+    });
+  } finally {
+    await removeEventListeners(page);
+    await page.evaluate((baseX) => {
+      const baselineBtn = document.querySelector(`button.preset-btn[data-preset-x="${baseX}"]`);
+      if (baselineBtn instanceof HTMLButtonElement) baselineBtn.click();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      window.scrollTo(0, 0);
+    }, baselineRainProfitC);
+  }
+}
+
 describe("invented-market-stalls whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -897,6 +971,13 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
       const authorDecision = loadDecisionInput("invented-market-stalls")
         .decision as unknown as MarketStallsAuthorDecision;
       const grading = buildMarketStallsGradingSpec(loadDecisionGrading("invented-market-stalls"));
+      const baselineStep = grading.scenarioSteps.find((step) => step.rainProfitC === grading.baselineRainProfitC);
+      const x60Step = grading.scenarioSteps.find((step) => step.rainProfitC === 60);
+      if (!baselineStep || !x60Step) {
+        throw new Error("invented-market-stalls grading spec is missing its baseline or X = $60 scenario step");
+      }
+      const expectedDefaultWinnerLine = formatExpectedSingleWinnerLine(baselineStep);
+      const expectedX60WinnerLine = formatExpectedSingleWinnerLine(x60Step);
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildMarketStallsAppletHtml(authorDecision, "working"),
@@ -1005,17 +1086,35 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeMarketStallsApplet(page, grading),
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            const firstX60Tap =
+              variant === "working" &&
+              vp?.width === 390 &&
+              vp?.height === 844 &&
+              (await page.evaluate(() => navigator.maxTouchPoints > 0))
+                ? await measureFirstRainProfit60Tap(
+                    page,
+                    grading.baselineRainProfitC,
+                    expectedDefaultWinnerLine,
+                    expectedX60WinnerLine,
+                  )
+                : null;
+            const report = await gradeMarketStallsApplet(page, grading);
+            return { report, firstX60Tap };
+          },
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "market-stalls-applet-grader")) {
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const decoy = results.find((entry) => entry.item === "decoy")?.report;
-          const tieDecoy = results.find((entry) => entry.item === "tie-decoy")?.report;
-          const tieRowDecoy = results.find((entry) => entry.item === "tie-row-decoy")?.report;
-          const tieRowUnstyledDecoy = results.find((entry) => entry.item === "tie-row-unstyled-decoy")?.report;
-          const staleTieRowDecoy = results.find((entry) => entry.item === "stale-tie-row-decoy")?.report;
-          const wrongStallCPick = results.find((entry) => entry.item === "wrong-stall-c-pick")?.report;
+          const runFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
+          const workingRun = runFor("working");
+          const working = workingRun?.report;
+          const decoy = runFor("decoy")?.report;
+          const tieDecoy = runFor("tie-decoy")?.report;
+          const tieRowDecoy = runFor("tie-row-decoy")?.report;
+          const tieRowUnstyledDecoy = runFor("tie-row-unstyled-decoy")?.report;
+          const staleTieRowDecoy = runFor("stale-tie-row-decoy")?.report;
+          const wrongStallCPick = runFor("wrong-stall-c-pick")?.report;
           const tieWrong = tieDecoy
             ? [...tieDecoy.scenarios.strictWrongRainProfits].sort((a, b) => a - b)
             : [];
@@ -1038,10 +1137,15 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           console.log(
             [
               `[market-stalls-applet-grader] ${viewport.label}`,
-              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
               `  tie-decoy wrong=[${tieWrong.join(",")}] ties=[${tieIncomplete.join(",")}] dynPic=[${tiePicFails.join(",")}] agreed=${tieAgreed.length}`,
             ].join("\n"),
           );
+          if (workingRun?.firstX60Tap) {
+            console.log(
+              formatFirstActivationMeasurement("market-stalls-first-activation", viewport.label, workingRun.firstX60Tap),
+            );
+          }
 
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
@@ -1051,6 +1155,7 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
           expect(staleTieRowDecoy).toBeDefined();
           expect(wrongStallCPick).toBeDefined();
           if (
+            !workingRun ||
             !working ||
             !decoy ||
             !tieDecoy ||
@@ -1060,6 +1165,12 @@ describe("invented-market-stalls whole-applet browser grader calibration", () =>
             !wrongStallCPick
           ) {
             continue;
+          }
+
+          if (viewport.width === 390 && viewport.height === 844 && viewport.hasTouch) {
+            expect(workingRun.firstX60Tap?.trustedPointerTypes).toEqual(["touch"]);
+            expect(workingRun.firstX60Tap?.reasons).toEqual([]);
+            expect(workingRun.firstX60Tap?.passed).toBe(true);
           }
 
           expect(working.passed).toBe(true);
