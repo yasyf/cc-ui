@@ -1957,16 +1957,19 @@ document.documentElement.dataset.ready = "1";
           const d1Layout = await page.evaluate(() => {
             const commit = document.querySelector<HTMLElement>("[data-ap-commit]")!.getBoundingClientRect();
             const tab = document.querySelector<HTMLElement>('[data-decision-tab="cutover"]')!.getBoundingClientRect();
+            const barSlot = document.querySelector<HTMLElement>(".cc-ap-bar-slot")!;
             return {
               scrollWidth: document.documentElement.scrollWidth,
               innerWidth: window.innerWidth,
               commitH: commit.height,
               tabH: tab.height,
+              barPosition: getComputedStyle(barSlot).position,
             };
           });
           expect(d1Layout.scrollWidth).toBeLessThanOrEqual(d1Layout.innerWidth + 1);
           expect(d1Layout.commitH).toBeGreaterThanOrEqual(44);
           expect(d1Layout.tabH).toBeGreaterThanOrEqual(44);
+          expect(d1Layout.barPosition).toBe("sticky");
 
           // Decision 2: 10 choices pre-recorded policy + threshold selector
           await page.click('[data-decision-tab="alerting"]');
@@ -2069,6 +2072,47 @@ document.documentElement.dataset.ready = "1";
 
           // Decision 3: 4 choices (<=9 focus-only digits + refusal simulation)
           await page.click('[data-decision-tab="rollout"]');
+          if (vp.width === 390 || vp.width === 1440) {
+            const checkVp = vp.width === 390 ? { width: 320, height: 568 } : { width: 1280, height: 800 };
+            const targets = vp.width === 390 ? ["opt-in-beta", "hold-telemetry"] : ["opt-in-beta"];
+            await page.setViewportSize(checkVp);
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await page.locator('[data-ap-choice-id="canary-5"]').focus();
+            for (const targetId of targets) {
+              await page.keyboard.press("Tab");
+              await page.keyboard.press("Tab");
+              const focusGeom = await page.evaluate(() => {
+                const active = document.activeElement;
+                const barSlot = document.querySelector<HTMLElement>(".cc-ap-bar-slot");
+                const bar = document.querySelector<HTMLElement>("[data-ap-bar]");
+                if (!(active instanceof HTMLButtonElement) || !barSlot || !bar) return null;
+                const rect = active.getBoundingClientRect();
+                const barRect = bar.getBoundingClientRect();
+                const cx = (rect.left + rect.right) / 2;
+                const cy = (rect.top + rect.bottom) / 2;
+                const hit = document.elementFromPoint(cx, cy);
+                return {
+                  targetId: active.dataset.apTargetId ?? null,
+                  barPosition: getComputedStyle(barSlot).position,
+                  inViewport:
+                    rect.left >= -1 &&
+                    rect.right <= window.innerWidth + 1 &&
+                    rect.top >= -1 &&
+                    rect.bottom <= window.innerHeight + 1,
+                  clearsBar: rect.bottom <= barRect.top,
+                  hitInsideButton: Boolean(hit && active.contains(hit)),
+                };
+              });
+              expect(focusGeom).toEqual({
+                targetId,
+                barPosition: "static",
+                inViewport: true,
+                clearsBar: true,
+                hitInsideButton: true,
+              });
+            }
+            await page.setViewportSize({ width: vp.width, height: vp.height });
+          }
           await page.keyboard.press("3");
           expect(await page.textContent("[data-telemetry-count]")).toBe("0");
           expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("ship-next-train");
@@ -8241,19 +8285,25 @@ document.documentElement.dataset.ready = "1";
 <div id="host"></div>
 <script type="module">
 import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
+const initialChoices = ${choicesJson};
 const focusedLog = [];
 const pickedLog = [];
+const ccPickLog = [];
 const inspectedLog = [];
-const handle = mountAnswerPick(document.getElementById("host"), {
-  choices: ${choicesJson},
+const eventLog = [];
+const host = document.getElementById("host");
+host.addEventListener("cc-pick", (ev) => { ccPickLog.push(ev.detail); });
+const logFocus = (choice) => { focusedLog.push({ id: choice.id, label: choice.label }); eventLog.push("focus:" + choice.id); };
+const handle = mountAnswerPick(host, {
+  choices: initialChoices,
   showList: false,
   showPreview: false,
   commitOnOptionEnter: true,
-  onFocus(choice) { focusedLog.push({ id: choice.id, label: choice.label }); },
-  onPick(choice) { pickedLog.push(choice); },
+  onFocus: logFocus,
+  onPick(choice) { pickedLog.push(choice); eventLog.push("pick:" + choice.id); },
   onInspect(choice) { inspectedLog.push({ id: choice.id, label: choice.label }); },
 });
-window.__apControls = { handle, focusedLog, pickedLog, inspectedLog };
+window.__apControls = { mountAnswerPick, handle, initialChoices, logFocus, focusedLog, pickedLog, ccPickLog, inspectedLog, eventLog };
 document.documentElement.dataset.ready = "1";
 </script></body></html>`;
 
@@ -8383,6 +8433,387 @@ document.documentElement.dataset.ready = "1";
         const afterCommit = await readState();
         expect(afterCommit.hasList).toBe(false);
         expect(afterCommit.pickedLog).toEqual([{ id: "c-2", label: "Beta plan" }]);
+
+        // Opt-in per-option Pick lets one tap on an initially unfocused choice request it once without changing row click
+        await page.evaluate(() => {
+          const { handle } = (window as unknown as {
+            __apControls: { handle: { update: (patch: Record<string, unknown>) => void } };
+          }).__apControls;
+          handle.update({ showList: true, showOptionPick: true, focusedId: "c-1", recordState: { status: "idle" } });
+        });
+        const optionPickProbe = await page.evaluate(() => {
+          const opt = document.querySelector<HTMLElement>('[data-ap-choice-id="c-3"]');
+          const btn = document.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-3"]');
+          return {
+            optPressed: opt?.getAttribute("aria-pressed") ?? null,
+            separateControl: Boolean(btn && !btn.closest("[data-ap-choice-id]") && !btn.querySelector("[data-ap-choice-id]")),
+            disabledBefore: btn?.disabled ?? true,
+          };
+        });
+        expect(optionPickProbe).toEqual({ optPressed: "false", separateControl: true, disabledBefore: false });
+        await page.getByRole("button", { name: 'Pick "Gamma plan"', exact: true }).click();
+        const afterOptionPick = await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: { getState: () => { focusedId: string | null; recordState: { status: string } } };
+              focusedLog: Array<{ id: string; label: string }>;
+              pickedLog: Array<{ id: string; label: string }>;
+              eventLog: string[];
+            };
+          }).__apControls;
+          const btn = document.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-3"]');
+          const commit = document.querySelector<HTMLButtonElement>("[data-ap-commit]");
+          return {
+            focusedId: api.handle.getState().focusedId,
+            recordStatus: api.handle.getState().recordState.status,
+            focusedLog: [...api.focusedLog],
+            pickedLog: [...api.pickedLog],
+            eventLog: [...api.eventLog],
+            optionPickDisabled: btn?.disabled ?? false,
+            commitDisabled: commit?.disabled ?? false,
+          };
+        });
+        expect(afterOptionPick).toEqual({
+          focusedId: "c-3",
+          recordStatus: "idle",
+          focusedLog: [
+            { id: "c-3", label: "Gamma plan" },
+            { id: "c-2", label: "Beta plan" },
+            { id: "c-3", label: "Gamma plan" },
+          ],
+          pickedLog: [
+            { id: "c-2", label: "Beta plan" },
+            { id: "c-3", label: "Gamma plan" },
+          ],
+          eventLog: ["focus:c-3", "focus:c-2", "pick:c-2", "focus:c-3", "pick:c-3"],
+          optionPickDisabled: true,
+          commitDisabled: true,
+        });
+        await page.click('[data-ap-choice-id="c-1"]');
+        const afterRowFocus = await readState();
+        expect(afterRowFocus.focusedId).toBe("c-1");
+        expect(afterRowFocus.pickedLog).toEqual([
+          { id: "c-2", label: "Beta plan" },
+          { id: "c-3", label: "Gamma plan" },
+        ]);
+
+        // Rendering per-option Pick buttons stays linear in choice count rather than rescanning choices per row
+        const linearRenderCalls = await page.evaluate(() => {
+          const { handle, initialChoices } = (window as unknown as {
+            __apControls: {
+              handle: {
+                update: (patch: Record<string, unknown>) => void;
+                setFilter: (q: string) => void;
+              };
+              initialChoices: Array<{ id: string; label: string }>;
+            };
+          }).__apControls;
+          const manyChoices = Array.from({ length: 12 }, (_, idx) => ({
+            id: `lin-${idx + 1}`,
+            label: `Option ${idx + 1} plan`,
+          }));
+          let filterCalls = 0;
+          handle.update({
+            choices: manyChoices,
+            showList: true,
+            showOptionPick: true,
+            filterable: true,
+            filterFn: (choice: { label: string }, q: string) => {
+              filterCalls += 1;
+              return choice.label.toLowerCase().includes(q);
+            },
+            focusedId: "lin-1",
+            recordState: { status: "idle" },
+          });
+          handle.setFilter("plan");
+          filterCalls = 0;
+          handle.update({ showPreview: true });
+          const callsForRender = filterCalls;
+          handle.setFilter("");
+          handle.update({
+            choices: initialChoices,
+            showPreview: false,
+            filterable: null,
+            filterFn: undefined,
+            focusedId: "c-1",
+            recordState: { status: "idle" },
+          });
+          return callsForRender;
+        });
+        expect(linearRenderCalls).toBe(12);
+
+        // Direct Pick revalidates after onFocus when the callback synchronously removes the target or sets pending
+        await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: {
+                update: (patch: Record<string, unknown>) => void;
+                setChoices: (choices: Array<{ id: string; label: string }>) => void;
+              };
+              initialChoices: Array<{ id: string; label: string }>;
+              logFocus: (choice: { id: string; label: string }) => void;
+            };
+          }).__apControls;
+          api.handle.update({
+            focusedId: "c-1",
+            recordState: { status: "idle" },
+            onFocus(choice: { id: string; label: string }) {
+              api.logFocus(choice);
+              if (choice.id === "c-3") {
+                api.handle.setChoices(api.initialChoices.filter((c) => c.id !== "c-3"));
+              }
+            },
+          });
+        });
+        await page.click('[data-ap-option-pick][data-ap-target-id="c-3"]');
+        const afterFocusRemovesTarget = await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: {
+                getState: () => {
+                  choices: Array<{ id: string }>;
+                  focusedId: string | null;
+                  latchedChoiceId: string | null;
+                };
+              };
+              pickedLog: Array<{ id: string; label: string }>;
+              ccPickLog: Array<{ id: string; label: string }>;
+            };
+          }).__apControls;
+          const st = api.handle.getState();
+          return {
+            choiceIds: st.choices.map((c) => c.id),
+            focusedId: st.focusedId,
+            latchedChoiceId: st.latchedChoiceId,
+            pickedIds: api.pickedLog.map((c) => c.id),
+            ccPickIds: api.ccPickLog.map((c) => c.id),
+          };
+        });
+        expect(afterFocusRemovesTarget).toEqual({
+          choiceIds: ["c-1", "c-2"],
+          focusedId: "c-1",
+          latchedChoiceId: null,
+          pickedIds: ["c-2", "c-3"],
+          ccPickIds: ["c-2", "c-3"],
+        });
+
+        await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: {
+                update: (patch: Record<string, unknown>) => void;
+                setRecordState: (rs: Record<string, unknown>) => void;
+              };
+              initialChoices: Array<{ id: string; label: string }>;
+              logFocus: (choice: { id: string; label: string }) => void;
+            };
+          }).__apControls;
+          api.handle.update({
+            choices: api.initialChoices,
+            focusedId: "c-1",
+            recordState: { status: "idle" },
+            onFocus(choice: { id: string; label: string }) {
+              api.logFocus(choice);
+              if (choice.id === "c-2") {
+                api.handle.setRecordState({ status: "pending", id: "c-1", label: "Alpha plan" });
+              }
+            },
+          });
+        });
+        await page.click('[data-ap-option-pick][data-ap-target-id="c-2"]');
+        const afterFocusSetsPending = await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: { getState: () => { focusedId: string | null; recordState: { status: string; id?: string } } };
+              pickedLog: Array<{ id: string; label: string }>;
+              ccPickLog: Array<{ id: string; label: string }>;
+            };
+          }).__apControls;
+          const st = api.handle.getState();
+          return {
+            focusedId: st.focusedId,
+            recordStatus: st.recordState.status,
+            recordId: st.recordState.id ?? null,
+            pickedIds: api.pickedLog.map((c) => c.id),
+            ccPickIds: api.ccPickLog.map((c) => c.id),
+          };
+        });
+        expect(afterFocusSetsPending).toEqual({
+          focusedId: "c-2",
+          recordStatus: "pending",
+          recordId: "c-1",
+          pickedIds: ["c-2", "c-3"],
+          ccPickIds: ["c-2", "c-3"],
+        });
+
+        // Nested picker Pick click with the same choice id answers only the owning inner picker
+        await page.evaluate(() => {
+          const { mountAnswerPick, initialChoices } = (window as unknown as {
+            __apControls: {
+              mountAnswerPick: (host: Element, opts: Record<string, unknown>) => {
+                getState: () => { focusedId: string | null };
+                destroy: () => void;
+              };
+              initialChoices: Array<{ id: string; label: string }>;
+            };
+          }).__apControls;
+          const outerHost = document.createElement("div");
+          outerHost.id = "nested-outer-host";
+          document.body.append(outerHost);
+          const outerPicks: Array<{ id: string; label: string }> = [];
+          const outerCcPicks: Array<{ id: string; label: string }> = [];
+          const innerPicks: Array<{ id: string; label: string }> = [];
+          const innerCcPicks: Array<{ id: string; label: string }> = [];
+          const outerHandle = mountAnswerPick(outerHost, {
+            choices: initialChoices,
+            showOptionPick: true,
+            focusedId: "c-1",
+            onPick(choice: { id: string; label: string }) {
+              outerPicks.push(choice);
+            },
+          });
+          const outerRoot = outerHost.querySelector(':scope > section[data-cc-answer-pick="1"]');
+          outerHost.addEventListener("cc-pick", (ev) => {
+            if (ev.target === outerRoot) {
+              outerCcPicks.push((ev as CustomEvent<{ id: string; label: string }>).detail);
+            }
+          });
+          const innerHost = document.createElement("div");
+          innerHost.id = "nested-inner-host";
+          outerRoot?.prepend(innerHost);
+          const innerHandle = mountAnswerPick(innerHost, {
+            choices: initialChoices,
+            showOptionPick: true,
+            focusedId: "c-1",
+            onPick(choice: { id: string; label: string }) {
+              innerPicks.push(choice);
+            },
+          });
+          const innerRoot = innerHost.querySelector(':scope > section[data-cc-answer-pick="1"]');
+          innerHost.addEventListener("cc-pick", (ev) => {
+            if (ev.target === innerRoot) {
+              innerCcPicks.push((ev as CustomEvent<{ id: string; label: string }>).detail);
+            }
+          });
+          (window as unknown as Record<string, unknown>).__apNestedClick = {
+            outerHost,
+            outerRoot,
+            innerRoot,
+            outerHandle,
+            innerHandle,
+            outerPicks,
+            outerCcPicks,
+            innerPicks,
+            innerCcPicks,
+          };
+        });
+        await page.click('#nested-inner-host [data-ap-option-pick][data-ap-target-id="c-3"]');
+        const nestedPickResult = await page.evaluate(() => {
+          const state = (window as unknown as {
+            __apNestedClick: {
+              outerHost: HTMLElement;
+              outerRoot: Element | null;
+              innerRoot: Element | null;
+              outerHandle: { getState: () => { focusedId: string | null }; destroy: () => void };
+              innerHandle: { getState: () => { focusedId: string | null }; destroy: () => void };
+              outerPicks: Array<{ id: string; label: string }>;
+              outerCcPicks: Array<{ id: string; label: string }>;
+              innerPicks: Array<{ id: string; label: string }>;
+              innerCcPicks: Array<{ id: string; label: string }>;
+            };
+          }).__apNestedClick;
+          const result = {
+            nested: Boolean(state.outerRoot && state.innerRoot && state.outerRoot.contains(state.innerRoot)),
+            outerFocusedId: state.outerHandle.getState().focusedId,
+            innerFocusedId: state.innerHandle.getState().focusedId,
+            outerPicks: [...state.outerPicks],
+            outerCcPicks: [...state.outerCcPicks],
+            innerPicks: [...state.innerPicks],
+            innerCcPicks: [...state.innerCcPicks],
+          };
+          state.innerHandle.destroy();
+          state.outerHandle.destroy();
+          state.outerHost.remove();
+          return result;
+        });
+        expect(nestedPickResult).toEqual({
+          nested: true,
+          outerFocusedId: "c-1",
+          innerFocusedId: "c-3",
+          outerPicks: [],
+          outerCcPicks: [],
+          innerPicks: [{ id: "c-3", label: "Gamma plan" }],
+          innerCcPicks: [{ id: "c-3", label: "Gamma plan" }],
+        });
+
+        // Direct Pick emits once when copy.barTargetText calls handle.update({ showPreview: false }) on first latch
+        type BarUpdateHandle = {
+          getState: () => { latchedChoiceId: string | null };
+          update: (patch: Record<string, unknown>) => void;
+          destroy: () => void;
+        };
+        await page.evaluate(() => {
+          const { mountAnswerPick } = (window as unknown as {
+            __apControls: { mountAnswerPick: (host: Element, opts: Record<string, unknown>) => BarUpdateHandle };
+          }).__apControls;
+          const host = document.createElement("div");
+          host.id = "bar-update-host";
+          document.body.append(host);
+          const picks: Array<{ id: string; label: string }> = [];
+          const ccPicks: Array<{ id: string; label: string }> = [];
+          host.addEventListener("cc-pick", (ev) => {
+            ccPicks.push((ev as CustomEvent<{ id: string; label: string }>).detail);
+          });
+          const updates = { count: 0 };
+          let handle: BarUpdateHandle | null = null;
+          handle = mountAnswerPick(host, {
+            choices: [{ id: "solo", label: "Solo plan", detail: "Solo detail" }],
+            showOptionPick: true,
+            copy: {
+              barTargetText(choice: { label: string }) {
+                const current = handle;
+                if (updates.count === 0 && current && current.getState().latchedChoiceId === "solo") {
+                  updates.count += 1;
+                  current.update({ showPreview: false });
+                }
+                return `Focused: ${choice.label}`;
+              },
+            },
+            onPick(choice: { id: string; label: string }) {
+              picks.push(choice);
+            },
+          });
+          (window as unknown as Record<string, unknown>).__apBarUpdate = { host, handle, updates, picks, ccPicks };
+        });
+        await page.click('#bar-update-host [data-ap-option-pick][data-ap-target-id="solo"]');
+        const barUpdateResult = await page.evaluate(() => {
+          const state = (window as unknown as {
+            __apBarUpdate: {
+              host: HTMLElement;
+              handle: BarUpdateHandle;
+              updates: { count: number };
+              picks: Array<{ id: string; label: string }>;
+              ccPicks: Array<{ id: string; label: string }>;
+            };
+          }).__apBarUpdate;
+          const result = {
+            updateCount: state.updates.count,
+            hasPreview: Boolean(state.host.querySelector("[data-ap-preview]")),
+            latchedChoiceId: state.handle.getState().latchedChoiceId,
+            picks: [...state.picks],
+            ccPicks: [...state.ccPicks],
+          };
+          state.handle.destroy();
+          state.host.remove();
+          return result;
+        });
+        expect(barUpdateResult).toEqual({
+          updateCount: 1,
+          hasPreview: false,
+          latchedChoiceId: "solo",
+          picks: [{ id: "solo", label: "Solo plan" }],
+          ccPicks: [{ id: "solo", label: "Solo plan" }],
+        });
         expect(errors).toEqual([]);
       } finally {
         await context.close();

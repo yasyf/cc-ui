@@ -132,14 +132,23 @@ export function isChooserOpen(state) {
   return true;
 }
 
-export function canActivatePick(state, customFilter) {
+export function canActivateVisibleChoice(state, choice) {
+  if (!choice) return false;
   if (state.recordState.status === "pending") return false;
   if (state.recordState.status === "recorded" && !state.changing) return false;
-  const target = getFocusedChoice(state, customFilter);
-  if (!target) return false;
-  if (state.recordState.status === "recorded" && state.recordState.id === target.id) return false;
-  if (state.latchedChoiceId === target.id) return false;
+  if (state.recordState.status === "recorded" && state.recordState.id === choice.id) return false;
+  if (state.latchedChoiceId === choice.id) return false;
   return true;
+}
+
+export function canActivatePick(state, customFilter, choiceId) {
+  if (state.recordState.status === "pending") return false;
+  if (state.recordState.status === "recorded" && !state.changing) return false;
+  const target =
+    choiceId !== undefined && choiceId !== null
+      ? findChoiceById(getVisibleChoices(state, customFilter), choiceId)
+      : getFocusedChoice(state, customFilter);
+  return canActivateVisibleChoice(state, target);
 }
 
 export function reducePick(state, action, customFilter) {
@@ -259,12 +268,17 @@ export function reducePick(state, action, customFilter) {
   }
 
   if (action.type === "activate") {
-    if (!canActivatePick(state, customFilter)) return { state };
-    const target = getFocusedChoice(state, customFilter);
+    const choiceId = action.id !== undefined ? (typeof action.id === "string" ? action.id : "") : undefined;
+    if (!canActivatePick(state, customFilter, choiceId)) return { state };
+    const target =
+      choiceId !== undefined
+        ? findChoiceById(getVisibleChoices(state, customFilter), choiceId)
+        : getFocusedChoice(state, customFilter);
     if (!target) return { state };
     return {
       state: {
         ...state,
+        focusedId: target.id,
         latchedChoiceId: target.id,
         ignoredDigits: [],
       },

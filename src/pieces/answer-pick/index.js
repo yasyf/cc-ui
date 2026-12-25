@@ -2,6 +2,7 @@ import {
   MAX_DIGIT_FOCUS_CHOICES,
   allowsDigitFocus,
   canActivatePick,
+  canActivateVisibleChoice,
   createPickState,
   filterChoices,
   getFocusedChoice,
@@ -237,6 +238,49 @@ const STYLES = String.raw`
 }
 .cc-ap-group:first-child { margin-top: 0; }
 
+.cc-ap-opt-row {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.cc-ap-opt-row .cc-ap-opt {
+  flex: 1 1 220px;
+  width: auto;
+}
+.cc-ap .cc-ap-opt-pick {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 9px 14px;
+  border: 1px solid color-mix(in srgb, var(--ap-accent) 45%, var(--ap-line));
+  border-radius: 10px;
+  background: var(--ap-paper);
+  color: var(--ap-accent);
+  font-weight: 650;
+  font-size: 13.5px;
+  line-height: 1.25;
+  text-align: center;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.cc-ap .cc-ap-opt-pick:hover:not(:disabled) {
+  border-color: var(--ap-accent);
+  background: var(--ap-accent);
+  color: #ffffff;
+}
+.cc-ap .cc-ap-opt-pick:disabled {
+  background: var(--ap-panel);
+  border-color: var(--ap-line);
+  color: var(--ap-muted);
+  opacity: 1;
+}
+
 .cc-ap-opt {
   display: grid;
   gap: 4px;
@@ -409,6 +453,9 @@ const STYLES = String.raw`
   bottom: 8px;
   z-index: 8;
 }
+.cc-ap-bar-slot.is-static {
+  position: static;
+}
 .cc-ap-bar {
   display: flex;
   align-items: center;
@@ -478,6 +525,17 @@ const STYLES = String.raw`
 }
 
 @media (max-width: 640px) {
+  .cc-ap-opt-row {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .cc-ap-opt-row .cc-ap-opt {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .cc-ap .cc-ap-opt-pick {
+    width: 100%;
+  }
   .cc-ap-bar {
     padding: 10px 12px;
   }
@@ -617,6 +675,7 @@ export function mountAnswerPick(host, options = {}) {
   let copy = resolveCopy(options.copy);
   let showList = options.showList !== false;
   let showPreview = options.showPreview !== false;
+  let showOptionPick = options.showOptionPick === true;
   let filterable = typeof options.filterable === "boolean" ? options.filterable : null;
   let filterFn = typeof options.filterFn === "function" ? options.filterFn : undefined;
   let onPick = typeof options.onPick === "function" ? options.onPick : null;
@@ -625,6 +684,7 @@ export function mountAnswerPick(host, options = {}) {
   let onChange = typeof options.onChange === "function" ? options.onChange : null;
   let onInspect = typeof options.onInspect === "function" ? options.onInspect : null;
   let shortcutTarget = options.shortcutTarget === undefined ? host : options.shortcutTarget;
+  let destroyed = false;
 
   let state = createPickState({
     choices: options.choices || [],
@@ -707,15 +767,46 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   function apply(action, focusOpts = {}) {
+    if (destroyed) return;
+    if (action.type === "activate" && action.id !== undefined) {
+      const choiceId = action.id;
+      const initialTarget = getVisibleChoices(state, filterFn).find((c) => c.id === choiceId) || null;
+      if (!canActivateVisibleChoice(state, initialTarget)) return;
+      const initialLabel = initialTarget.label;
+      if (state.focusedId !== initialTarget.id) {
+        const focusRes = reducePick(state, { type: "focus", id: initialTarget.id }, filterFn);
+        state = focusRes.state;
+        const focusRenderSeq = renderSeq + 1;
+        render();
+        if (destroyed || renderSeq !== focusRenderSeq) return;
+        dispatchEffect(focusRes.effect);
+        if (destroyed) return;
+        const currentTarget = getVisibleChoices(state, filterFn).find((c) => c.id === choiceId) || null;
+        if (
+          state.focusedId !== choiceId ||
+          !canActivateVisibleChoice(state, currentTarget) ||
+          currentTarget.label !== initialLabel
+        ) {
+          return;
+        }
+      }
+      const res = reducePick(state, { type: "activate", id: choiceId }, filterFn);
+      if (!res.effect) return;
+      state = res.state;
+      render();
+      if (!destroyed) {
+        dispatchEffect(res.effect);
+      }
+      return;
+    }
+
     const res = reducePick(state, action, filterFn);
-    const prevState = state;
     state = res.state;
     const shouldFocusOption =
       focusOpts.focusOption ||
       Boolean(res.effect && res.effect.moveDomFocus);
     render({ focusOption: shouldFocusOption });
     if (res.effect) dispatchEffect(res.effect);
-    return prevState !== state || Boolean(res.effect);
   }
 
   function shouldShowFilter() {
@@ -874,9 +965,6 @@ export function mountAnswerPick(host, options = {}) {
     const emptyText = visible.length === 0 ? copy.emptyFilterText(state.filter) : "";
     if (seq !== renderSeq) return;
 
-    bodySlot.replaceChildren();
-    bodySlot.hidden = false;
-
     const container = document.createElement("div");
     const wantPreview = showPreview && Boolean(focused);
     container.className = `cc-ap-body${wantPreview ? " has-preview" : ""}`;
@@ -900,7 +988,7 @@ export function mountAnswerPick(host, options = {}) {
     } else {
       const listbox = document.createElement("div");
       listbox.className = "cc-ap-list";
-      listbox.setAttribute("role", "listbox");
+      listbox.setAttribute("role", showOptionPick ? "group" : "listbox");
       listbox.setAttribute("aria-label", copy.listLabel);
       listbox.dataset.apList = "1";
 
@@ -920,9 +1008,14 @@ export function mountAnswerPick(host, options = {}) {
 
         const isFocused = Boolean(focused && focused.id === choice.id);
         const isRecorded = state.recordState.status === "recorded" && state.recordState.id === choice.id;
-        const optEl = document.createElement("div");
-        optEl.setAttribute("role", "option");
-        optEl.setAttribute("aria-selected", isFocused ? "true" : "false");
+        const optEl = document.createElement(showOptionPick ? "button" : "div");
+        if (showOptionPick) {
+          optEl.type = "button";
+          optEl.setAttribute("aria-pressed", isFocused ? "true" : "false");
+        } else {
+          optEl.setAttribute("role", "option");
+          optEl.setAttribute("aria-selected", isFocused ? "true" : "false");
+        }
         optEl.tabIndex = isFocused ? 0 : -1;
         optEl.className =
           "cc-ap-opt" +
@@ -932,9 +1025,9 @@ export function mountAnswerPick(host, options = {}) {
         optEl.dataset.apChoiceId = choice.id;
         optEl.dataset.apChoiceLabel = choice.label;
 
-        const top = document.createElement("div");
+        const top = document.createElement(showOptionPick ? "span" : "div");
         top.className = "cc-ap-opt-top";
-        const left = document.createElement("div");
+        const left = document.createElement(showOptionPick ? "span" : "div");
         left.className = "cc-ap-opt-left";
 
         if (showKeyHints) {
@@ -994,7 +1087,30 @@ export function mountAnswerPick(host, options = {}) {
           optEl.append(sr);
         }
 
-        listbox.append(optEl);
+        if (showOptionPick) {
+          const row = document.createElement("div");
+          row.className = "cc-ap-opt-row";
+          const pickBtn = document.createElement("button");
+          pickBtn.type = "button";
+          pickBtn.className = "cc-ap-opt-pick";
+          pickBtn.dataset.apOptionPick = "1";
+          pickBtn.dataset.apTargetId = choice.id;
+          pickBtn.dataset.apTargetLabel = choice.label;
+          const canPickOption = canActivateVisibleChoice(state, choice);
+          pickBtn.disabled = !canPickOption;
+          if (state.recordState.status === "pending" && state.recordState.id === choice.id) {
+            pickBtn.textContent = copy.pendingText(state.recordState.id, state.recordState.label);
+          } else if (isRecorded) {
+            pickBtn.textContent = copy.alreadyRecordedButtonText(choice);
+          } else {
+            pickBtn.textContent = copy.pickButtonText(choice, state.recordState);
+          }
+          if (seq !== renderSeq) return;
+          row.append(optEl, pickBtn);
+          listbox.append(row);
+        } else {
+          listbox.append(optEl);
+        }
       }
 
       listWrap.append(listbox);
@@ -1040,7 +1156,9 @@ export function mountAnswerPick(host, options = {}) {
       container.append(preview);
     }
 
-    bodySlot.append(container);
+    if (seq !== renderSeq) return;
+    bodySlot.replaceChildren(container);
+    bodySlot.hidden = false;
 
     const focusId = focusOption
       ? focused
@@ -1063,6 +1181,7 @@ export function mountAnswerPick(host, options = {}) {
 
   function renderBar(focused, seq) {
     const chooserOpen = isChooserOpen(state);
+    barSlot.classList.toggle("is-static", showList && showOptionPick);
     if (!chooserOpen) {
       barSlot.replaceChildren();
       barSlot.hidden = true;
@@ -1082,8 +1201,7 @@ export function mountAnswerPick(host, options = {}) {
     const hintLine = document.createElement("span");
     hintLine.className = "cc-ap-bar-hint";
 
-    const canCommit = canActivatePick(state, filterFn);
-    if (seq !== renderSeq) return;
+    const canCommit = canActivateVisibleChoice(state, focused);
     const sameAsRecorded =
       Boolean(focused) &&
       state.recordState.status === "recorded" &&
@@ -1144,8 +1262,7 @@ export function mountAnswerPick(host, options = {}) {
     const seq = ++renderSeq;
     const visible = getVisibleChoices(state, filterFn);
     if (seq !== renderSeq) return;
-    const focused = getFocusedChoice(state, filterFn);
-    if (seq !== renderSeq) return;
+    const focused = state.focusedId ? visible.find((c) => c.id === state.focusedId) || null : null;
     renderNotice(seq);
     if (seq !== renderSeq) return;
     renderStatus(seq);
@@ -1158,13 +1275,26 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   function handleClick(ev) {
-    const target = ev.target instanceof Element ? ev.target : null;
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
+    const origin = eventOrigins.get(ev) || null;
+    const owningRoot = (origin && origin.root) || findOwningPickerRoot(ev, path);
+    if (owningRoot && owningRoot !== root) return;
+    const target = origin && origin.root === root ? origin.target : resolveLocalTarget(ev, path);
     if (!target) return;
+    if (!origin) eventOrigins.set(ev, { root, target });
 
     const commitBtn = target.closest("[data-ap-commit]");
     if (commitBtn && root.contains(commitBtn)) {
       ev.preventDefault();
       apply({ type: "activate" });
+      return;
+    }
+
+    const optionPickBtn = target.closest("[data-ap-option-pick]");
+    if (optionPickBtn && root.contains(optionPickBtn)) {
+      ev.preventDefault();
+      const id = optionPickBtn.dataset.apTargetId;
+      if (id) apply({ type: "activate", id });
       return;
     }
 
@@ -1261,7 +1391,7 @@ export function mountAnswerPick(host, options = {}) {
     const optionEl = targetOption instanceof HTMLElement && bodySlot.contains(targetOption) ? targetOption : null;
     let source = "host";
     if (inOwnRoot) {
-      if (localTarget.closest("[data-ap-commit]")) source = "pick-button";
+      if (localTarget.closest("[data-ap-commit], [data-ap-option-pick]")) source = "pick-button";
       else if (optionEl) source = "option";
       else if (localTarget.closest("button, a, summary, [role='tab']")) source = "other-control";
     }
@@ -1319,7 +1449,22 @@ export function mountAnswerPick(host, options = {}) {
     );
 
     const changed = res.state !== prevState || Boolean(res.effect);
-    if (!changed) return;
+    if (!changed) {
+      if (
+        !inInput &&
+        !ev.ctrlKey &&
+        !ev.metaKey &&
+        !ev.altKey &&
+        source === "option" &&
+        ev.key === "Enter" &&
+        optionEl &&
+        optionEl.tagName === "BUTTON" &&
+        optionEl.dataset.apChoiceId === state.focusedId
+      ) {
+        ev.preventDefault();
+      }
+      return;
+    }
 
     if (
       !inInput &&
@@ -1430,9 +1575,11 @@ export function mountAnswerPick(host, options = {}) {
       apply({ type: "setRecordState", recordState, keepChooserOpen: Boolean(opts.keepChooserOpen) });
     },
     update(patch = {}) {
+      if (destroyed) return;
       if (patch.copy) copy = resolveCopy(patch.copy);
       if (typeof patch.showList === "boolean") showList = patch.showList;
       if (typeof patch.showPreview === "boolean") showPreview = patch.showPreview;
+      if (typeof patch.showOptionPick === "boolean") showOptionPick = patch.showOptionPick;
       if (typeof patch.filterable === "boolean" || patch.filterable === null) filterable = patch.filterable;
       const filterFnUpdated = "filterFn" in patch;
       if (filterFnUpdated) filterFn = typeof patch.filterFn === "function" ? patch.filterFn : undefined;
@@ -1468,6 +1615,7 @@ export function mountAnswerPick(host, options = {}) {
       render();
     },
     destroy() {
+      destroyed = true;
       renderSeq += 1;
       mountedRoots.delete(root);
       root.removeEventListener("click", handleClick);

@@ -84,7 +84,7 @@ export type PickAction =
   | { type: "moveFocus"; delta?: number; to?: "first" | "last" }
   | { type: "filter"; query: string }
   | { type: "clearIgnoredDigits" }
-  | { type: "activate" }
+  | { type: "activate"; id?: string }
   | { type: "undo" }
   | { type: "change" }
   | { type: "cancelChange" }
@@ -115,6 +115,8 @@ export interface MountAnswerPickOptions extends PickStateConfig {
   copy?: PickCopy;
   showList?: boolean;
   showPreview?: boolean;
+  /** Opt-in per-option Pick button (requires `showList !== false`). No changed-choice guard: use only for practice, not live decisions or swapping questions under a user; never mutate inputs in place, replace choices via `setChoices` or `update({ choices })`. */
+  showOptionPick?: boolean;
   filterable?: boolean | null;
   shortcutTarget?: EventTarget | null;
   onPick?: (choice: StablePick) => void;
@@ -132,6 +134,8 @@ export interface AnswerPickUpdatePatch {
   copy?: PickCopy;
   showList?: boolean;
   showPreview?: boolean;
+  /** Opt-in per-option Pick button (requires `showList !== false`). No changed-choice guard: use only for practice, not live decisions or swapping questions under a user; never mutate inputs in place, replace choices via `setChoices` or `update({ choices })`. */
+  showOptionPick?: boolean;
   filterable?: boolean | null;
   filterFn?: ((choice: PickChoice, query: string) => boolean) | undefined;
   onPick?: ((choice: StablePick) => void) | null;
@@ -173,6 +177,7 @@ export function isChooserOpen(state: PickState): boolean;
 export function canActivatePick(
   state: PickState,
   customFilter?: (choice: PickChoice, query: string) => boolean,
+  choiceId?: string | null,
 ): boolean;
 export function reducePick(
   state: PickState,
