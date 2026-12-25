@@ -5,6 +5,7 @@ import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.
 import {
   activateControl,
   escapeRegExp,
+  finalizeFirstActivationMeasurement,
   formatFirstActivationMeasurement,
   guardRequiredScreenRuns,
   measureFirstActivationVisibleEffect,
@@ -765,26 +766,13 @@ describe("invented-mural-restore whole-applet browser grader calibration", () =>
                         useTouch,
                       });
                       const afterLog = await readEventLog(p);
-                      const recordedStatus = await p
-                        .getByRole("status")
-                        .filter({ hasText: /\bRecorded:\s*"[^"]+"/ })
-                        .count();
-                      const reasons = [...measured.reasons];
-                      if (measured.beforeConsequence !== expectedDefaultSummary) reasons.push("initial-summary-mismatch");
-                      if (
-                        measured.afterConsequence !== expectedThu19Summary &&
-                        !reasons.includes("consequence-text-mismatch")
-                      ) {
-                        reasons.push("consequence-text-mismatch");
-                      }
-                      if (
-                        afterLog.picks.length !== beforeLog.picks.length ||
-                        afterLog.undos.length !== beforeLog.undos.length ||
-                        recordedStatus !== 0
-                      ) {
-                        reasons.push("recorded-during-first-activation");
-                      }
-                      firstThu19Tap = { ...measured, reasons, passed: reasons.length === 0 && measured.passed };
+                      firstThu19Tap = await finalizeFirstActivationMeasurement(p, measured, {
+                        expectedBefore: expectedDefaultSummary,
+                        expectedAfter: expectedThu19Summary,
+                        recordedByEvents:
+                          afterLog.picks.length !== beforeLog.picks.length ||
+                          afterLog.undos.length !== beforeLog.undos.length,
+                      });
                     },
                   }
                 : adapter;

@@ -4,6 +4,7 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  finalizeFirstActivationMeasurement,
   formatFirstActivationMeasurement,
   guardRequiredScreenRuns,
   measureFirstActivationVisibleEffect,
@@ -647,22 +648,11 @@ describe("invented-funding-date whole-applet browser grader calibration", () => 
                           useTouch,
                         }),
                       );
-                      const recordedStatus = await p
-                        .getByRole("status")
-                        .filter({ hasText: /\bRecorded:\s*"[^"]+"/ })
-                        .count();
-                      const reasons = [...measured.reasons];
-                      if (measured.beforeConsequence !== expectedDefaultSummary) reasons.push("initial-summary-mismatch");
-                      if (
-                        measured.afterConsequence !== expectedDay2Summary &&
-                        !reasons.includes("consequence-text-mismatch")
-                      ) {
-                        reasons.push("consequence-text-mismatch");
-                      }
-                      if (pickedLabels.length !== 0 || recordedStatus !== 0) {
-                        reasons.push("recorded-during-first-activation");
-                      }
-                      firstDay2Tap = { ...measured, reasons, passed: reasons.length === 0 && measured.passed };
+                      firstDay2Tap = await finalizeFirstActivationMeasurement(p, measured, {
+                        expectedBefore: expectedDefaultSummary,
+                        expectedAfter: expectedDay2Summary,
+                        recordedByEvents: pickedLabels.length !== 0,
+                      });
                     },
                   }
                 : adapter;

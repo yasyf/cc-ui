@@ -755,6 +755,27 @@ export async function measureFirstActivationVisibleEffect(
   }
 }
 
+export async function finalizeFirstActivationMeasurement(
+  page: Page,
+  measured: FirstActivationMeasurement,
+  options: {
+    expectedBefore: string;
+    expectedAfter: string;
+    recordedByEvents: boolean;
+    extraReasons?: readonly string[];
+  },
+): Promise<FirstActivationMeasurement> {
+  const recordedStatus = await page.getByRole("status").filter({ hasText: /\bRecorded:\s*"[^"]+"/ }).count();
+  const reasons = [...measured.reasons];
+  if (measured.beforeConsequence !== options.expectedBefore) reasons.push("initial-summary-mismatch");
+  if (measured.afterConsequence !== options.expectedAfter && !reasons.includes("consequence-text-mismatch")) {
+    reasons.push("consequence-text-mismatch");
+  }
+  if (options.extraReasons) reasons.push(...options.extraReasons);
+  if (options.recordedByEvents || recordedStatus !== 0) reasons.push("recorded-during-first-activation");
+  return { ...measured, reasons, passed: reasons.length === 0 && measured.passed };
+}
+
 export function formatFirstActivationMeasurement(tag: string, viewportLabel: string, m: FirstActivationMeasurement): string {
   const r = m.effect.consequenceRect;
   const bounds = r ? `l=${r.left},r=${r.right},t=${r.top},b=${r.bottom},w=${r.width},h=${r.height}` : "none";
