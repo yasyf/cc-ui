@@ -627,6 +627,40 @@ function formatVariantSummary(name: string, report: SeedlingFloorGradeReport): s
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,mono=${report.pictures.floorLineMonotoneOk},upd=${report.pictures.updatedAcrossFloorsOk}) | floors=${report.floors.passed}(5=${report.floors.allFiveSettingsOk},rev=${report.floors.reversibleOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
+}
+
 describe("invented-seedling-floor whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -640,6 +674,9 @@ describe("invented-seedling-floor whole-applet browser grader calibration", () =
         .decision as unknown as SeedlingAuthorDecision;
       const grading = buildSeedlingFloorGradingSpec(loadDecisionGrading("invented-seedling-floor"));
       const adapter = createReferenceSeedlingFloorAdapter();
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels =
+        authoredLabels.length > 1 ? [...authoredLabels.slice(1), authoredLabels[0]!] : authoredLabels;
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildSeedlingFloorAppletHtml(authorDecision, "working"),
@@ -690,7 +727,11 @@ describe("invented-seedling-floor whole-applet browser grader calibration", () =
         `state:consequences:${key}`,
       ]);
 
-      const expectedWrongPickReasons = [`confirmation-mismatch:${SEEDLING_OPT_COLD}`];
+      const expectedWrongPickReasons = [
+        `confirmation-mismatch:${SEEDLING_OPT_HEATED}`,
+        `confirmation-mismatch:${SEEDLING_OPT_COLD}`,
+        `confirmation-mismatch:${SEEDLING_OPT_OPEN}`,
+      ];
 
       try {
         const base = `http://127.0.0.1:${server.port}`;
@@ -718,27 +759,32 @@ describe("invented-seedling-floor whole-applet browser grader calibration", () =
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page) => gradeSeedlingFloorApplet(page, grading, adapter),
+          grade: async (page, variant) =>
+            variant === "working"
+              ? recordPickedLabels(page, () => gradeSeedlingFloorApplet(page, grading, adapter))
+              : { report: await gradeSeedlingFloorApplet(page, grading, adapter), pickedLabels: [] as string[] },
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "seedling-floor-applet-grader")) {
           console.log(
             [
               `[seedling-floor-applet-grader] ${viewport.label}`,
-              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
             ].join("\n"),
           );
 
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const avgVsFloor = results.find((entry) => entry.item === "average-vs-floor")?.report;
-          const strictBoundary = results.find((entry) => entry.item === "strict-boundary")?.report;
-          const wrongPick = results.find((entry) => entry.item === "wrong-pick-option")?.report;
+          const runOf = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
+          const workingRun = runOf("working");
+          const avgVsFloor = runOf("average-vs-floor")?.report;
+          const strictBoundary = runOf("strict-boundary")?.report;
+          const wrongPick = runOf("wrong-pick-option")?.report;
 
-          expect(working).toBeDefined();
+          expect(workingRun).toBeDefined();
           expect(avgVsFloor).toBeDefined();
           expect(strictBoundary).toBeDefined();
           expect(wrongPick).toBeDefined();
-          if (!working || !avgVsFloor || !strictBoundary || !wrongPick) continue;
+          if (!workingRun || !avgVsFloor || !strictBoundary || !wrongPick) continue;
+          const working = workingRun.report;
 
           // 1. Working page passes completely at both widths
           expect(working.passed).toBe(true);
@@ -776,8 +822,12 @@ describe("invented-seedling-floor whole-applet browser grader calibration", () =
           expect(stepByKey.get("f-60-return")?.activeWinner).toBe(SEEDLING_OPT_HEATED);
 
           expect(working.digits.passed).toBe(true);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
+          expect(working.choices.floorPreservedOk).toBe(true);
           expect(working.choices.passed).toBe(true);
-          expect(working.choices.step.ok).toBe(true);
 
           // 2. Isolated known-bad: comparing average survivors against floor F
           expect(avgVsFloor.passed).toBe(false);
@@ -788,6 +838,10 @@ describe("invented-seedling-floor whole-applet browser grader calibration", () =
           expect(avgVsFloor.floors.steps.filter((s) => s.ok).map((s) => s.key)).toEqual(["f-40"]);
           expect(avgVsFloor.floors.steps.filter((s) => !s.ok).map((s) => s.key)).toEqual([...avgDecoyFailKeys]);
           expect(avgVsFloor.digits.passed).toBe(true);
+          expect(avgVsFloor.choices.steps).toHaveLength(authoredLabels.length);
+          expect(avgVsFloor.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(avgVsFloor.choices.restoredChooserOk).toBe(true);
+          expect(avgVsFloor.choices.floorPreservedOk).toBe(true);
           expect(avgVsFloor.choices.passed).toBe(true);
           expect(avgVsFloor.reasons).toEqual(expectedAverageVsFloorReasons);
 
@@ -802,10 +856,14 @@ describe("invented-seedling-floor whole-applet browser grader calibration", () =
             ...strictBoundaryFailKeys,
           ]);
           expect(strictBoundary.digits.passed).toBe(true);
+          expect(strictBoundary.choices.steps).toHaveLength(authoredLabels.length);
+          expect(strictBoundary.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(strictBoundary.choices.restoredChooserOk).toBe(true);
+          expect(strictBoundary.choices.floorPreservedOk).toBe(true);
           expect(strictBoundary.choices.passed).toBe(true);
           expect(strictBoundary.reasons).toEqual(expectedStrictBoundaryReasons);
 
-          // 4. Isolated known-bad: recording the wrong option on Pick Cold frame
+          // 4. Isolated known-bad: recording the wrong option on Pick
           expect(wrongPick.passed).toBe(false);
           expect(wrongPick.hasHorizontalOverflow).toBe(false);
           expect(wrongPick.lead.passed).toBe(true);
@@ -813,8 +871,14 @@ describe("invented-seedling-floor whole-applet browser grader calibration", () =
           expect(wrongPick.floors.passed).toBe(true);
           expect(wrongPick.digits.passed).toBe(true);
           expect(wrongPick.choices.passed).toBe(false);
-          expect(wrongPick.choices.step.confirmationMatched).toBe(false);
-          expect(wrongPick.choices.step.ok).toBe(false);
+          expect(wrongPick.choices.restoredChooserOk).toBe(true);
+          expect(wrongPick.choices.floorPreservedOk).toBe(true);
+          expect(wrongPick.choices.steps).toHaveLength(authoredLabels.length);
+          expect(
+            wrongPick.choices.steps.every(
+              (step) => step.eventMatched && !step.confirmationMatched && step.undoOk && !step.ok,
+            ),
+          ).toBe(true);
           expect(wrongPick.reasons).toEqual(expectedWrongPickReasons);
         }
       } finally {

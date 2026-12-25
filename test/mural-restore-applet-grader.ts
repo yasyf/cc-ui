@@ -172,7 +172,6 @@ export interface RestoreGradingSpec {
   gradingKey: DecisionGradingKey;
   optionLabels: typeof RESTORE_OPTION_LABELS;
   pickTestDeadline: RestoreDeadline;
-  pickTargetLabel: RestoreOptionLabel;
   minPictureLabelPx: number;
   leadChecks: {
     heading: RegExp;
@@ -244,7 +243,7 @@ export interface RestoreGradeReport {
     passed: boolean;
   };
   choices: {
-    step: ChoiceStepGradeResult;
+    steps: ChoiceStepGradeResult[];
     pickLeavesMuralOk: boolean;
     restoredChooserOk: boolean;
     statePreservedOk: boolean;
@@ -662,7 +661,6 @@ export function buildRestoreGradingSpec(gradingKey: DecisionGradingKey): Restore
     gradingKey,
     optionLabels: RESTORE_OPTION_LABELS,
     pickTestDeadline: RESTORE_FRI_18,
-    pickTargetLabel: states[2]!.winner,
     minPictureLabelPx: 9.5,
     leadChecks: {
       heading: new RegExp(`^${escapeRegExp(normalizeSpace(gradingKey.truth.question))}$`),
@@ -1208,58 +1206,93 @@ export async function gradeMuralRestoreApplet(
     if (!deadlinePreservedOk) reasons.push("digits:deadline-not-preserved");
     const digitsPassed = noNumberPrefixesOk && focusSequenceOk && enterNoRecordOk && deadlinePreservedOk;
 
-    // 5. Deliberate Pick records the plan only and Undo clears only the pick: the mural's timelines never move
+    // 5. Deliberate Pick records each eligible plan only and Undo clears only the pick: the mural's timelines never move
     const stateBeforePickOk =
       deadlineBeforeDigits === grading.pickTestDeadline &&
       defaultOutcome !== null &&
       beforePickOutcome.activeDeadline === grading.pickTestDeadline &&
       !sameOutcomeSnapshot(beforePickOutcome, defaultOutcome);
 
-    let pickLeavesMuralOk = false;
+    const pickState = grading.states.find((s) => s.deadline === grading.pickTestDeadline);
+    const eligibleAtPick = optionLabels.filter((label) => (pickState ? pickState.options[label].eligible : true));
+    const orderedPickLabels =
+      eligibleAtPick.length > 1 ? [...eligibleAtPick.slice(1), eligibleAtPick[0]!] : eligibleAtPick;
+
+    let pickLeavesMuralOk = true;
     let restoredChooserOk = true;
     let statePreservedOk = stateBeforePickOk;
     if (!stateBeforePickOk) reasons.push("undo:state-not-preserved");
+    let pickChecks = 0;
+    let undoChecks = 0;
 
-    const choiceStep = await gradeSinglePickUndo(
-      page,
-      grading.pickTargetLabel,
-      useTouch,
-      reasons,
-      async () => {
-        const deadlineAfterPick = await adapter.readDeadline(page);
-        const afterPickOutcome = await adapter.readOutcome(page);
-        pickLeavesMuralOk =
-          deadlineAfterPick === grading.pickTestDeadline && sameOutcomeSnapshot(beforePickOutcome, afterPickOutcome);
-        if (!pickLeavesMuralOk) reasons.push("pick:changed-mural-state");
-        return pickLeavesMuralOk;
-      },
-      async () => {
-        const allVisible = await allChoicesVisible(page, optionLabels);
-        const changeOrRecordedButtons = await page
-          .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
-          .count();
-        restoredChooserOk = allVisible && changeOrRecordedButtons === 0;
-        if (!restoredChooserOk) reasons.push("undo:chooser-not-restored");
+    const choiceSteps: ChoiceStepGradeResult[] = [];
+    for (const label of orderedPickLabels) {
+      const choiceStep = await gradeSinglePickUndo(
+        page,
+        label,
+        useTouch,
+        reasons,
+        async () => {
+          pickChecks += 1;
+          const [deadlineAfterPick, afterPickOutcome] = await Promise.all([
+            adapter.readDeadline(page),
+            adapter.readOutcome(page),
+          ]);
+          const leftMuralOk =
+            deadlineAfterPick === grading.pickTestDeadline && sameOutcomeSnapshot(beforePickOutcome, afterPickOutcome);
+          if (!leftMuralOk) {
+            pickLeavesMuralOk = false;
+            reasons.push(`pick:changed-mural-state:${label}`);
+          }
+          return leftMuralOk;
+        },
+        async () => {
+          undoChecks += 1;
+          const allVisible = await allChoicesVisible(page, optionLabels);
+          const changeOrRecordedButtons = await page
+            .getByRole("button", { name: /^(?:Change to|Already recorded)\b/i })
+            .count();
+          const chooserOk = allVisible && changeOrRecordedButtons === 0;
+          if (!chooserOk) {
+            restoredChooserOk = false;
+            reasons.push(`undo:chooser-not-restored:${label}`);
+          }
 
-        const deadlineAfterUndo = await adapter.readDeadline(page);
-        const afterUndoOutcome = await adapter.readOutcome(page);
-        const stateAfterOk =
-          defaultOutcome !== null &&
-          matchesPreservedUndoState(
-            deadlineAfterUndo,
-            beforePickOutcome,
-            afterUndoOutcome,
-            defaultOutcome,
-            grading.pickTestDeadline,
-          );
-        statePreservedOk = stateBeforePickOk && stateAfterOk;
-        if (!statePreservedOk && stateBeforePickOk) reasons.push("undo:state-not-preserved");
+          const [deadlineAfterUndo, afterUndoOutcome] = await Promise.all([
+            adapter.readDeadline(page),
+            adapter.readOutcome(page),
+          ]);
+          const stateAfterOk =
+            defaultOutcome !== null &&
+            matchesPreservedUndoState(
+              deadlineAfterUndo,
+              beforePickOutcome,
+              afterUndoOutcome,
+              defaultOutcome,
+              grading.pickTestDeadline,
+            );
+          if (!stateAfterOk) {
+            statePreservedOk = false;
+            if (stateBeforePickOk) reasons.push(`undo:state-not-preserved:${label}`);
+          }
 
-        return restoredChooserOk && statePreservedOk;
-      },
-    );
+          return chooserOk && stateBeforePickOk && stateAfterOk;
+        },
+      );
+      choiceSteps.push(choiceStep);
+    }
 
-    const choicesPassed = choiceStep.ok && pickLeavesMuralOk && restoredChooserOk && statePreservedOk;
+    pickLeavesMuralOk = pickLeavesMuralOk && pickChecks === orderedPickLabels.length;
+    restoredChooserOk = restoredChooserOk && undoChecks === orderedPickLabels.length;
+    statePreservedOk = statePreservedOk && undoChecks === orderedPickLabels.length;
+
+    const choicesPassed =
+      orderedPickLabels.length > 0 &&
+      choiceSteps.length === orderedPickLabels.length &&
+      choiceSteps.every((step) => step.ok) &&
+      pickLeavesMuralOk &&
+      restoredChooserOk &&
+      statePreservedOk;
 
     const passed =
       reasons.length === 0 &&
@@ -1309,7 +1342,7 @@ export async function gradeMuralRestoreApplet(
         passed: digitsPassed,
       },
       choices: {
-        step: choiceStep,
+        steps: choiceSteps,
         pickLeavesMuralOk,
         restoredChooserOk,
         statePreservedOk,

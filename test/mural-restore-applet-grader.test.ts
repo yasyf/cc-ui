@@ -629,6 +629,40 @@ function formatVariantSummary(name: string, report: RestoreGradeReport): string 
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,upd=${report.pictures.updatedAcrossSettingsOk}) | states=${report.states.passed}(thu19=${report.states.snapshotWinsThu19Ok},fri05=${report.states.panelWinsFri05Ok},fri18=${report.states.manualWinsFri18Ok},ret=${report.states.returnToDefaultOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
 }
 
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
+}
+
 const STATE_KEYS: readonly RestoreStateKey[] = ["F-05", "T-19", "F-18", "return-F-05"];
 const DEADLINE_OF: Record<RestoreStateKey, RestoreDeadline> = {
   "F-05": RESTORE_FRI_05,
@@ -676,6 +710,9 @@ describe("invented-mural-restore whole-applet browser grader calibration", () =>
       const authorDecision = loadDecisionInput("invented-mural-restore").decision as unknown as RestoreAuthorDecision;
       const grading = buildRestoreGradingSpec(loadDecisionGrading("invented-mural-restore"));
       const adapter = createReferenceRestoreAdapter();
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels =
+        authoredLabels.length > 1 ? [...authoredLabels.slice(1), authoredLabels[0]!] : authoredLabels;
 
       const cases: readonly AppletVariant[] = [
         "working",
@@ -724,12 +761,15 @@ describe("invented-mural-restore whole-applet browser grader calibration", () =>
           concurrencyPerViewport: 3,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeMuralRestoreApplet(page, grading, adapter);
+          grade: async (page, variant) => {
+            const { report, pickedLabels } =
+              variant === "working"
+                ? await recordPickedLabels(page, () => gradeMuralRestoreApplet(page, grading, adapter))
+                : { report: await gradeMuralRestoreApplet(page, grading, adapter), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
           },
         });
 
@@ -781,9 +821,13 @@ describe("invented-mural-restore whole-applet browser grader calibration", () =>
           expect(stepByKey.get("F-18")?.eligible).toEqual(perPlan([true, true, true]));
           expect(stepByKey.get("F-18")?.shown).toEqual(perPlan([0, 8, 14]));
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.passed).toBe(true);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
           expect(working.choices.pickLeavesMuralOk).toBe(true);
+          expect(working.choices.restoredChooserOk).toBe(true);
           expect(working.choices.statePreservedOk).toBe(true);
+          expect(working.choices.passed).toBe(true);
 
           for (const variant of cases) {
             if (variant === "working") continue;
@@ -799,6 +843,11 @@ describe("invented-mural-restore whole-applet browser grader calibration", () =>
             expect(report.pictures.updatedAcrossSettingsOk).toBe(variant !== "stale-timeline");
             expect(report.states.noRecordOk).toBe(true);
             expect(report.digits.passed).toBe(true);
+            expect(report.choices.steps).toHaveLength(authoredLabels.length);
+            expect(report.choices.steps.every((step) => step.ok)).toBe(true);
+            expect(report.choices.pickLeavesMuralOk).toBe(true);
+            expect(report.choices.restoredChooserOk).toBe(true);
+            expect(report.choices.statePreservedOk).toBe(true);
             expect(report.choices.passed).toBe(true);
 
             const steps = new Map(report.states.steps.map((s) => [s.key, s]));
