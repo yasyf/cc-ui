@@ -777,20 +777,20 @@ export function mountAnswerPick(host, options = {}) {
     return activeEl === btn;
   }
 
-  function restoreKeyboardOptInFocus(kind, id) {
+  function restoreOptInPostAction(kind, id, focusTarget = true) {
     if (destroyed || !showList || !showOptionPick) return;
     let target = null;
-    if (kind === "pick" && state.recordState.status === "recorded" && !statusSlot.hidden) {
+    if (focusTarget && kind === "pick" && state.recordState.status === "recorded" && !statusSlot.hidden) {
       target = statusSlot.querySelector('[data-ap-action="undo"]');
     } else if (
       ((kind === "pick" && state.recordState.status === "error") ||
-        (kind === "undo" && state.recordState.status === "idle")) &&
+        (focusTarget && kind === "undo" && state.recordState.status === "idle")) &&
       !bodySlot.hidden &&
       id
     ) {
       target = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(id)}"]`);
     }
-    if (!(target instanceof HTMLButtonElement) || target.disabled) return;
+    if (!(target instanceof HTMLButtonElement) || (focusTarget && target.disabled)) return;
     const rootNode = root.getRootNode ? root.getRootNode() : document;
     const shadowActive = rootNode instanceof ShadowRoot ? rootNode.activeElement : null;
     const docActive = document.activeElement;
@@ -800,8 +800,11 @@ export function mountAnswerPick(host, options = {}) {
       if (errorEl instanceof HTMLElement && typeof errorEl.scrollIntoView === "function") {
         errorEl.scrollIntoView({ block: "nearest" });
       }
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block: "nearest" });
+      }
     }
-    target.focus();
+    if (focusTarget) target.focus();
   }
 
   function apply(action, focusOpts = {}) {
@@ -834,7 +837,7 @@ export function mountAnswerPick(host, options = {}) {
       render();
       if (!destroyed) {
         dispatchEffect(res.effect);
-        if (focusOpts.restoreKeyboardFocus) restoreKeyboardOptInFocus("pick", choiceId);
+        restoreOptInPostAction("pick", choiceId, Boolean(focusOpts.restoreKeyboardFocus));
       }
       return;
     }
@@ -848,7 +851,7 @@ export function mountAnswerPick(host, options = {}) {
     if (res.effect) {
       dispatchEffect(res.effect);
       if (focusOpts.restoreKeyboardFocus && res.effect.type === "undo") {
-        restoreKeyboardOptInFocus("undo", res.effect.recorded.id);
+        restoreOptInPostAction("undo", res.effect.recorded.id);
       }
     }
   }

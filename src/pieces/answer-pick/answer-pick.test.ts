@@ -9055,40 +9055,42 @@ document.documentElement.dataset.ready = "1";
           });
         }
 
-        // Synchronous keyboard refusal of lin-12 on the 12-choice list at 320x568 with no host scroll
+        // Synchronous keyboard and pointer refusal of lin-12 on the 12-choice list at 320x568 with no host scroll
         await page.setViewportSize({ width: 320, height: 568 });
-        await page.evaluate(() => {
-          const api = (window as unknown as {
-            __apControls: {
-              handle: { update: (p: Record<string, unknown>) => void; setRecordState: (rs: Record<string, unknown>) => void };
-              manyChoices: Array<{ id: string; label: string }>;
-              logFocus: (choice: { id: string; label: string }) => void;
-            };
-          }).__apControls;
-          const refusedPicks: Array<{ id: string; label: string }> = [];
-          api.handle.update({
-            choices: api.manyChoices,
-            showList: true,
-            showOptionPick: true,
-            showPreview: false,
-            filterable: null,
-            filterFn: undefined,
-            focusedId: "lin-1",
-            recordState: { status: "idle" },
-            onFocus: api.logFocus,
-            onPick(choice: { id: string; label: string }) {
-              refusedPicks.push(choice);
-              api.handle.setRecordState({
-                status: "error",
-                id: choice.id,
-                label: choice.label,
-                message: `Caller refused "${choice.label}". Nothing was recorded.`,
-                detail: "Retry or focus another choice.",
-              });
-            },
+        const resetLongRefusal = () =>
+          page.evaluate(() => {
+            const api = (window as unknown as {
+              __apControls: {
+                handle: { update: (p: Record<string, unknown>) => void; setRecordState: (rs: Record<string, unknown>) => void };
+                manyChoices: Array<{ id: string; label: string }>;
+                logFocus: (choice: { id: string; label: string }) => void;
+              };
+            }).__apControls;
+            const refusedPicks: Array<{ id: string; label: string }> = [];
+            api.handle.update({
+              choices: api.manyChoices,
+              showList: true,
+              showOptionPick: true,
+              showPreview: false,
+              filterable: null,
+              filterFn: undefined,
+              focusedId: "lin-1",
+              recordState: { status: "idle" },
+              onFocus: api.logFocus,
+              onPick(choice: { id: string; label: string }) {
+                refusedPicks.push(choice);
+                api.handle.setRecordState({
+                  status: "error",
+                  id: choice.id,
+                  label: choice.label,
+                  message: `Caller refused "${choice.label}". Nothing was recorded.`,
+                  detail: "Retry or focus another choice.",
+                });
+              },
+            });
+            (window as unknown as Record<string, unknown>).__apLongRefusal = { refusedPicks };
+            window.scrollTo(0, 0);
           });
-          (window as unknown as Record<string, unknown>).__apLongRefusal = { refusedPicks };
-        });
 
         const readLongRefusalSnap = () =>
           page.evaluate(() => {
@@ -9133,11 +9135,13 @@ document.documentElement.dataset.ready = "1";
               errorCount: errorEls.length,
               noticeRole: noticeEl?.getAttribute("role") ?? null,
               noticeLive: noticeEl?.getAttribute("aria-live") ?? null,
+              noticeHead: noticeEl?.querySelector(".cc-ap-status-head")?.textContent ?? null,
               refusedIds: win.__apLongRefusal.refusedPicks.map((c) => c.id),
               activeInHost: Boolean(active && host && host.contains(active)),
               activeOptionPick: active?.dataset.apOptionPick ?? null,
               activeTargetId: active?.dataset.apTargetId ?? null,
               activeDisabled: active?.disabled ?? null,
+              buttonDisabled: buttonEl instanceof HTMLButtonElement ? buttonEl.disabled : null,
               focusVisible: Boolean(active && active.matches(":focus-visible") && outlineWidth > 0),
               noticeWhollyVisible,
               buttonWhollyVisible,
@@ -9146,6 +9150,58 @@ document.documentElement.dataset.ready = "1";
             };
           });
 
+        const waitForSettled = () =>
+          page.evaluate(
+            () =>
+              new Promise<void>((resolveFrame) => {
+                requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolveFrame, 100)));
+              }),
+          );
+
+        const expectRefusalVisible = (
+          snap: Awaited<ReturnType<typeof readLongRefusalSnap>>,
+          keyboard: boolean,
+        ) => {
+          expect({
+            status: snap.status,
+            recordedCount: snap.recordedCount,
+            errorCount: snap.errorCount,
+            noticeRole: snap.noticeRole,
+            noticeLive: snap.noticeLive,
+            noticeHead: snap.noticeHead,
+            refusedIds: snap.refusedIds,
+            activeInHost: snap.activeInHost,
+            activeOptionPick: snap.activeOptionPick,
+            activeTargetId: snap.activeTargetId,
+            activeDisabled: snap.activeDisabled,
+            buttonDisabled: snap.buttonDisabled,
+            focusVisible: snap.focusVisible,
+            noticeWhollyVisible: snap.noticeWhollyVisible,
+            buttonWhollyVisible: snap.buttonWhollyVisible,
+            bothWhollyVisible: snap.bothWhollyVisible,
+            noticeClearsButton: snap.noticeClearsButton,
+          }).toEqual({
+            status: "error",
+            recordedCount: 0,
+            errorCount: 1,
+            noticeRole: "alert",
+            noticeLive: "assertive",
+            noticeHead: 'Caller refused "Option 12 plan". Nothing was recorded.',
+            refusedIds: ["lin-12"],
+            activeInHost: keyboard,
+            activeOptionPick: keyboard ? "1" : null,
+            activeTargetId: keyboard ? "lin-12" : null,
+            activeDisabled: keyboard ? false : null,
+            buttonDisabled: false,
+            focusVisible: keyboard,
+            noticeWhollyVisible: true,
+            buttonWhollyVisible: true,
+            bothWhollyVisible: true,
+            noticeClearsButton: true,
+          });
+        };
+
+        await resetLongRefusal();
         await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
         await page.keyboard.press("Tab");
         const beforeLongRefusal = await readLongRefusalSnap();
@@ -9165,48 +9221,38 @@ document.documentElement.dataset.ready = "1";
 
         await page.keyboard.press("Enter");
         const afterKeyRefusal = await readLongRefusalSnap();
-        await page.evaluate(
-          () =>
-            new Promise<void>((resolveFrame) => {
-              requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolveFrame, 100)));
-            }),
-        );
+        await waitForSettled();
         const settledRefusal = await readLongRefusalSnap();
-
         for (const snap of [afterKeyRefusal, settledRefusal]) {
-          expect({
-            status: snap.status,
-            recordedCount: snap.recordedCount,
-            errorCount: snap.errorCount,
-            noticeRole: snap.noticeRole,
-            noticeLive: snap.noticeLive,
-            refusedIds: snap.refusedIds,
-            activeInHost: snap.activeInHost,
-            activeOptionPick: snap.activeOptionPick,
-            activeTargetId: snap.activeTargetId,
-            activeDisabled: snap.activeDisabled,
-            focusVisible: snap.focusVisible,
-            noticeWhollyVisible: snap.noticeWhollyVisible,
-            buttonWhollyVisible: snap.buttonWhollyVisible,
-            bothWhollyVisible: snap.bothWhollyVisible,
-            noticeClearsButton: snap.noticeClearsButton,
-          }).toEqual({
-            status: "error",
-            recordedCount: 0,
-            errorCount: 1,
-            noticeRole: "alert",
-            noticeLive: "assertive",
-            refusedIds: ["lin-12"],
-            activeInHost: true,
-            activeOptionPick: "1",
-            activeTargetId: "lin-12",
-            activeDisabled: false,
-            focusVisible: true,
-            noticeWhollyVisible: true,
-            buttonWhollyVisible: true,
-            bothWhollyVisible: true,
-            noticeClearsButton: true,
-          });
+          expectRefusalVisible(snap, true);
+        }
+
+        // Real pointer refusal with lin-12 Pick positioned at the bottom of the 320x568 viewport
+        await resetLongRefusal();
+        await page.evaluate(() => {
+          document
+            .querySelector('#host [data-ap-option-pick][data-ap-target-id="lin-12"]')
+            ?.scrollIntoView({ block: "nearest" });
+        });
+        const beforePointerRefusal = await readLongRefusalSnap();
+        expect({
+          viewport: beforePointerRefusal.viewport,
+          status: beforePointerRefusal.status,
+          errorCount: beforePointerRefusal.errorCount,
+          buttonWhollyVisible: beforePointerRefusal.buttonWhollyVisible,
+        }).toEqual({
+          viewport: { width: 320, height: 568 },
+          status: "idle",
+          errorCount: 0,
+          buttonWhollyVisible: true,
+        });
+
+        await page.locator('#host [data-ap-option-pick][data-ap-target-id="lin-12"]').click();
+        const afterPointerRefusal = await readLongRefusalSnap();
+        await waitForSettled();
+        const settledPointerRefusal = await readLongRefusalSnap();
+        for (const snap of [afterPointerRefusal, settledPointerRefusal]) {
+          expectRefusalVisible(snap, false);
         }
         expect(errors).toEqual([]);
       } finally {
