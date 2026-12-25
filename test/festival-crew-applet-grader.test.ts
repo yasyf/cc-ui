@@ -4,8 +4,11 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  formatFirstActivationMeasurement,
   guardRequiredScreenRuns,
+  measureFirstActivationVisibleEffect,
   runViewportCasesConcurrently,
+  type FirstActivationMeasurement,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -587,6 +590,8 @@ describe("invented-festival-crew whole-applet browser grader calibration", () =>
       const authoredLabels = authorDecision.options.map((opt) => opt.label);
       const expectedChoiceOrder = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
       const grading = buildFestivalCrewGradingSpec(loadDecisionGrading("invented-festival-crew"));
+      const photoState = grading.states.find((state) => state.key === "photo")!;
+      const expectedPhotoConsequence = `${photoState.winner} wins at USD ${photoState.crews[photoState.winner].cost} per event`;
       const adapter = createReferenceFestivalCrewAdapter();
 
       const cases: readonly AppletVariant[] = [
@@ -674,12 +679,29 @@ describe("invented-festival-crew whole-applet browser grader calibration", () =>
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeFestivalCrewApplet(page, grading, adapter);
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            let firstPhotoTap: FirstActivationMeasurement | null = null;
+            const runAdapter: FestivalCrewPageAdapter =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? {
+                    ...adapter,
+                    setSpecialty: async (p, sp, useTouch) => {
+                      if (firstPhotoTap || sp !== photoState.specialty) return adapter.setSpecialty(p, sp, useTouch);
+                      firstPhotoTap = await measureFirstActivationVisibleEffect({
+                        control: p.locator(`button.specialty-btn[data-specialty="${sp}"]`).first(),
+                        consequence: p.locator("[data-active-summary]"),
+                        expectedConsequence: expectedPhotoConsequence,
+                        useTouch,
+                      });
+                    },
+                  }
+                : adapter;
+            const report = await gradeFestivalCrewApplet(page, grading, runAdapter);
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, unrelatedStatusCount, unrelatedStatusVisible, firstPhotoTap };
           },
         });
 
@@ -693,9 +715,17 @@ describe("invented-festival-crew whole-applet browser grader calibration", () =>
 
           const runFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
           const workingRun = runFor("working");
+          if (workingRun?.firstPhotoTap) {
+            console.log(formatFirstActivationMeasurement("festival-crew-first-activation", viewport.label, workingRun.firstPhotoTap));
+          }
           expect(workingRun).toBeDefined();
           if (!workingRun) continue;
           const working = workingRun.report;
+          if (viewport.width === 390 && viewport.height === 844) {
+            expect(workingRun.firstPhotoTap?.trustedPointerTypes).toEqual(["touch"]);
+            expect(workingRun.firstPhotoTap?.reasons).toEqual([]);
+            expect(workingRun.firstPhotoTap?.passed).toBe(true);
+          }
 
           expect(workingRun.unrelatedStatusCount).toBe(1);
           expect(workingRun.unrelatedStatusVisible).toBe(true);

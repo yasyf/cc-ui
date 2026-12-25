@@ -691,6 +691,76 @@ export async function checkFirstActivationVisibleEffect(
   return { passed: reason === null, reason, consequenceRect: after.rect };
 }
 
+export type FirstActivationMeasurement = Awaited<ReturnType<typeof measureFirstActivationVisibleEffect>>;
+
+export async function measureFirstActivationVisibleEffect(
+  options: FirstActivationEffectOptions & { consequence: Locator },
+) {
+  const startedAt = performance.now();
+  const page = options.control.page();
+  const symKey = "cc.ui.appletGrader.firstActivationPointer";
+  const readState = async () => {
+    const [scroll, count] = await Promise.all([
+      page.evaluate(() => [Math.round(window.scrollX * 10) / 10, Math.round(window.scrollY * 10) / 10] as const),
+      options.consequence.count(),
+    ]);
+    const text = count === 1 && (await options.consequence.isVisible()) ? normalizeSpace(await options.consequence.innerText()) : "";
+    return { scroll, text };
+  };
+  await page.evaluate((k) => {
+    const types: string[] = [];
+    const onPointerDown = (ev: PointerEvent) => { if (ev.isTrusted) types.push(ev.pointerType); };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    (document as unknown as Record<symbol, unknown>)[Symbol.for(k)] = { types, onPointerDown };
+  }, symKey);
+  try {
+    const before = await readState();
+    const effect = await checkFirstActivationVisibleEffect(options);
+    const after = await readState();
+    const trustedPointerTypes = await page.evaluate(
+      (k) => [...((document as unknown as Record<symbol, { types: string[] } | undefined>)[Symbol.for(k)]?.types ?? [])],
+      symKey,
+    );
+    const reasons: string[] = [];
+    if (before.scroll[0] !== 0 || before.scroll[1] !== 0) reasons.push("initial-scroll-nonzero");
+    if (after.scroll[0] !== 0 || after.scroll[1] !== 0) reasons.push("scrolled-on-activation");
+    const expectedPointer = options.useTouch ? "touch" : "mouse";
+    if (trustedPointerTypes.length !== 1 || trustedPointerTypes[0] !== expectedPointer) {
+      reasons.push(`unexpected-pointer:${trustedPointerTypes.join(",") || "none"}`);
+    }
+    if (before.text.includes(options.expectedConsequence)) reasons.push("initial-consequence-already-matches");
+    if (after.text === before.text || !after.text.includes(options.expectedConsequence)) reasons.push("consequence-text-mismatch");
+    if (!effect.passed) reasons.push(effect.reason ?? "first-activation-failed");
+    const elapsedMs = Math.round((performance.now() - startedAt) * 10) / 10;
+    return {
+      beforeConsequence: before.text,
+      afterConsequence: after.text,
+      scrollBefore: before.scroll,
+      scrollAfter: after.scroll,
+      effect,
+      trustedPointerTypes,
+      elapsedMs,
+      reasons,
+      passed: reasons.length === 0 && effect.passed,
+    };
+  } finally {
+    await page.evaluate((k) => {
+      const sym = Symbol.for(k);
+      const doc = document as unknown as Record<symbol, { onPointerDown: (ev: PointerEvent) => void } | undefined>;
+      const entry = doc[sym];
+      if (!entry) return;
+      document.removeEventListener("pointerdown", entry.onPointerDown, true);
+      delete doc[sym];
+    }, symKey).catch(() => {});
+  }
+}
+
+export function formatFirstActivationMeasurement(tag: string, viewportLabel: string, m: FirstActivationMeasurement): string {
+  const r = m.effect.consequenceRect;
+  const bounds = r ? `l=${r.left},r=${r.right},t=${r.top},b=${r.bottom},w=${r.width},h=${r.height}` : "none";
+  return `[${tag}] ${viewportLabel} | ${m.passed ? "PASS" : "FAIL"} | consequence=${JSON.stringify(m.beforeConsequence)}->${JSON.stringify(m.afterConsequence)} | bounds=${bounds} | scroll=${m.scrollBefore.join(",")}->${m.scrollAfter.join(",")} | touch=${m.trustedPointerTypes.join(",") || "none"} | reason=${m.reasons.join(",") || "none"} | elapsed=${m.elapsedMs}ms`;
+}
+
 export async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
   await page.evaluate(() => {
     const sym = Symbol.for("cc.ui.test.pickedLabels");
