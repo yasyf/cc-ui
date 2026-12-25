@@ -247,6 +247,7 @@ describe("choice-group computed dark light-DOM and reduced-motion styles", () =>
     </style>
   </head>
   <body>
+    <button id="before-choice" type="button">Before choices</button>
     <div id="dark-class" class="dark" style="background: var(--background)">
       <span class="fg-probe" style="color: var(--foreground)"></span>
       <span class="primary-fg-probe" style="color: var(--primary-foreground)"></span>
@@ -354,6 +355,69 @@ describe("choice-group computed dark light-DOM and reduced-motion styles", () =>
         expect(reducedMotion.darkClass.unpressedTransitionDuration).toBe("0s");
         expect(reducedMotion.darkClass.pressedTransitionProperty).toBe("none");
         expect(reducedMotion.darkClass.pressedTransitionDuration).toBe("0s");
+
+        await page.emulateMedia({
+          reducedMotion: "no-preference",
+          forcedColors: "none",
+        });
+        await page.locator("#before-choice").focus();
+
+        const readFocus = (selector: string) =>
+          page.evaluate((sel) => {
+            const container = document.getElementById("dark-class")!;
+            const btn = container.querySelector<HTMLButtonElement>(sel)!;
+            const idle = container.querySelector<HTMLButtonElement>(
+              'button[data-val="overnight"]',
+            )!;
+            const style = getComputedStyle(btn);
+            return {
+              forced: window.matchMedia("(forced-colors: active)").matches,
+              active: document.activeElement === btn,
+              focusVisible: btn.matches(":focus-visible"),
+              pressed: btn.getAttribute("aria-pressed"),
+              boxShadow: style.boxShadow,
+              outlineStyle: style.outlineStyle,
+              outlineWidth: parseFloat(style.outlineWidth),
+              outlineOffset: parseFloat(style.outlineOffset),
+              outlineColor: style.outlineColor,
+              transitionProperty: style.transitionProperty,
+              containerBg: getComputedStyle(container).backgroundColor,
+              idleOutlineStyle: getComputedStyle(idle).outlineStyle,
+            };
+          }, selector);
+
+        for (const [selector, pressed] of [
+          ['button[data-val="standard"]', "false"],
+          ['button[data-val="express"]', "true"],
+        ] as const) {
+          await page.keyboard.press("Tab");
+          const normalFocus = await readFocus(selector);
+          expect(normalFocus.forced).toBe(false);
+          expect(normalFocus.active).toBe(true);
+          expect(normalFocus.focusVisible).toBe(true);
+          expect(normalFocus.pressed).toBe(pressed);
+          expect(normalFocus.outlineStyle).toBe("none");
+
+          await page.emulateMedia({ forcedColors: "active" });
+          try {
+            const forcedFocus = await readFocus(selector);
+            expect(forcedFocus.forced).toBe(true);
+            expect(forcedFocus.active).toBe(true);
+            expect(forcedFocus.focusVisible).toBe(true);
+            expect(forcedFocus.pressed).toBe(pressed);
+            expect(forcedFocus.boxShadow).toBe("none");
+            expect(forcedFocus.outlineStyle).toBe("solid");
+            expect(forcedFocus.outlineWidth).toBeGreaterThanOrEqual(2);
+            expect(forcedFocus.outlineOffset).toBeGreaterThanOrEqual(2);
+            expect(forcedFocus.outlineColor).not.toBe("rgba(0, 0, 0, 0)");
+            expect(forcedFocus.outlineColor).not.toBe("transparent");
+            expect(forcedFocus.outlineColor).not.toBe(forcedFocus.containerBg);
+            expect(forcedFocus.transitionProperty).toBe("none");
+            expect(forcedFocus.idleOutlineStyle).toBe("none");
+          } finally {
+            await page.emulateMedia({ forcedColors: "none" });
+          }
+        }
         expect(errors).toEqual([]);
       } finally {
         await context.close();
