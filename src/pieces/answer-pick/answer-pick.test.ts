@@ -1957,16 +1957,19 @@ document.documentElement.dataset.ready = "1";
           const d1Layout = await page.evaluate(() => {
             const commit = document.querySelector<HTMLElement>("[data-ap-commit]")!.getBoundingClientRect();
             const tab = document.querySelector<HTMLElement>('[data-decision-tab="cutover"]')!.getBoundingClientRect();
+            const barSlot = document.querySelector<HTMLElement>(".cc-ap-bar-slot")!;
             return {
               scrollWidth: document.documentElement.scrollWidth,
               innerWidth: window.innerWidth,
               commitH: commit.height,
               tabH: tab.height,
+              barPosition: getComputedStyle(barSlot).position,
             };
           });
           expect(d1Layout.scrollWidth).toBeLessThanOrEqual(d1Layout.innerWidth + 1);
           expect(d1Layout.commitH).toBeGreaterThanOrEqual(44);
           expect(d1Layout.tabH).toBeGreaterThanOrEqual(44);
+          expect(d1Layout.barPosition).toBe("sticky");
 
           // Decision 2: 10 choices pre-recorded policy + threshold selector
           await page.click('[data-decision-tab="alerting"]');
@@ -2069,6 +2072,47 @@ document.documentElement.dataset.ready = "1";
 
           // Decision 3: 4 choices (<=9 focus-only digits + refusal simulation)
           await page.click('[data-decision-tab="rollout"]');
+          if (vp.width === 390 || vp.width === 1440) {
+            const checkVp = vp.width === 390 ? { width: 320, height: 568 } : { width: 1280, height: 800 };
+            const targets = vp.width === 390 ? ["opt-in-beta", "hold-telemetry"] : ["opt-in-beta"];
+            await page.setViewportSize(checkVp);
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await page.locator('[data-ap-choice-id="canary-5"]').focus();
+            for (const targetId of targets) {
+              await page.keyboard.press("Tab");
+              await page.keyboard.press("Tab");
+              const focusGeom = await page.evaluate(() => {
+                const active = document.activeElement;
+                const barSlot = document.querySelector<HTMLElement>(".cc-ap-bar-slot");
+                const bar = document.querySelector<HTMLElement>("[data-ap-bar]");
+                if (!(active instanceof HTMLButtonElement) || !barSlot || !bar) return null;
+                const rect = active.getBoundingClientRect();
+                const barRect = bar.getBoundingClientRect();
+                const cx = (rect.left + rect.right) / 2;
+                const cy = (rect.top + rect.bottom) / 2;
+                const hit = document.elementFromPoint(cx, cy);
+                return {
+                  targetId: active.dataset.apTargetId ?? null,
+                  barPosition: getComputedStyle(barSlot).position,
+                  inViewport:
+                    rect.left >= -1 &&
+                    rect.right <= window.innerWidth + 1 &&
+                    rect.top >= -1 &&
+                    rect.bottom <= window.innerHeight + 1,
+                  clearsBar: rect.bottom <= barRect.top,
+                  hitInsideButton: Boolean(hit && active.contains(hit)),
+                };
+              });
+              expect(focusGeom).toEqual({
+                targetId,
+                barPosition: "static",
+                inViewport: true,
+                clearsBar: true,
+                hitInsideButton: true,
+              });
+            }
+            await page.setViewportSize({ width: vp.width, height: vp.height });
+          }
           await page.keyboard.press("3");
           expect(await page.textContent("[data-telemetry-count]")).toBe("0");
           expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("ship-next-train");

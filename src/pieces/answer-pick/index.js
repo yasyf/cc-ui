@@ -453,6 +453,9 @@ const STYLES = String.raw`
   bottom: 8px;
   z-index: 8;
 }
+.cc-ap-bar-slot.is-static {
+  position: static;
+}
 .cc-ap-bar {
   display: flex;
   align-items: center;
@@ -1178,6 +1181,7 @@ export function mountAnswerPick(host, options = {}) {
 
   function renderBar(focused, seq) {
     const chooserOpen = isChooserOpen(state);
+    barSlot.classList.toggle("is-static", showList && showOptionPick);
     if (!chooserOpen) {
       barSlot.replaceChildren();
       barSlot.hidden = true;
