@@ -168,6 +168,25 @@ async function readRelayDemoSnapshot(page: Page) {
       '[data-slot="agent-handoff-carried-value"]',
     );
     const sendBackCarriedRect = sendBackCarried?.getBoundingClientRect() ?? null;
+    const active = shadow.activeElement as HTMLElement | null;
+    const activeRect = active?.getBoundingClientRect() ?? null;
+    const regionNames = Array.from(
+      shadow.querySelectorAll<HTMLElement>(
+        'section[aria-label], section[aria-labelledby], [role="region"]',
+      ),
+    )
+      .map((el) => {
+        const ariaLabel = el.getAttribute("aria-label")?.trim();
+        if (ariaLabel) return ariaLabel;
+        const labelledBy = el.getAttribute("aria-labelledby")?.trim();
+        if (!labelledBy) return "";
+        return labelledBy
+          .split(/\s+/)
+          .map((id) => shadow.getElementById(id)?.textContent?.trim() ?? "")
+          .filter(Boolean)
+          .join(" ");
+      })
+      .filter((name) => name.length > 0);
     const visibleButtons = section
       ? Array.from(section.querySelectorAll<HTMLButtonElement>("button")).filter(
           (btn) => {
@@ -236,6 +255,14 @@ async function readRelayDemoSnapshot(page: Page) {
         sendBackCarriedRect.width > 0 &&
         sendBackCarriedRect.height > 0,
       decisionPresent: decision !== null,
+      decisionRegionName: decision?.getAttribute("aria-label") ?? null,
+      regionNames,
+      description:
+        relay
+          ?.querySelector(
+            ':scope > [data-slot="card-header"] > [data-slot="card-description"]',
+          )
+          ?.textContent?.trim() ?? null,
       decisionStatus:
         decision
           ?.querySelector('[data-slot="handoff-relay-decision-status"]')
@@ -263,6 +290,13 @@ async function readRelayDemoSnapshot(page: Page) {
         relay
           ?.querySelector("button[data-handoff-relay-play]")
           ?.textContent?.trim() ?? null,
+      activeReset: Boolean(active?.matches("button[data-demo-reset]")),
+      activeOnBody: document.activeElement === document.body,
+      focusInView:
+        activeRect !== null &&
+        activeRect.height > 0 &&
+        activeRect.top >= -1 &&
+        activeRect.bottom <= window.innerHeight + 1,
       undersizedButtons,
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       handoffState: win.__handoffPractice?.getState() ?? null,
@@ -369,6 +403,11 @@ describe("handoff practice undo deadline and expiry focus", () => {
         expect(afterLateUndo.focusInView).toBe(true);
 
         await resetByKeyboard();
+        const afterKeyboardReset = await readDemoSnapshot(page);
+        expect(afterKeyboardReset.activeReset).toBe(true);
+        expect(afterKeyboardReset.focusVisible).toBe(true);
+        expect(afterKeyboardReset.focusInView).toBe(true);
+
         await approveByKeyboard();
         await page.clock.fastForward(UNDO_WINDOW_MS);
         await page.waitForFunction(() => {
@@ -625,6 +664,11 @@ describe("handoff practice undo deadline and expiry focus", () => {
             const relayInitial = await readRelayDemoSnapshot(page);
             expect(relayInitial.relayBelowSwimlanes).toBe(true);
             expect(relayInitial.fleetBelowRelay).toBe(true);
+            expect(relayInitial.description).toContain(
+              "Starts at the V1 → B2 send-back",
+            );
+            expect(relayInitial.description).toContain("step through B2 → V2");
+            expect(relayInitial.description).not.toContain("Reduced motion");
             expect(relayInitial.stageCount).toBe(4);
             expect(relayInitial.stageKinds).toEqual([
               "brief",
@@ -685,6 +729,20 @@ describe("handoff practice undo deadline and expiry focus", () => {
             expect(afterRelayStep2.stageCount).toBe(6);
             expect(afterRelayStep2.progress).toBe("Stage 6 of 6");
             expect(afterRelayStep2.decisionPresent).toBe(true);
+            expect(afterRelayStep2.decisionRegionName).toBe(
+              "Replay decision: Waiting on you — Merge T-14 · map.js",
+            );
+            expect(
+              await host
+                .getByRole("region", {
+                  name: "Replay decision: Waiting on you — Merge T-14 · map.js",
+                  exact: true,
+                })
+                .count(),
+            ).toBe(1);
+            expect(new Set(afterRelayStep2.regionNames).size).toBe(
+              afterRelayStep2.regionNames.length,
+            );
             expect(afterRelayStep2.decisionStatus).toBe("Waiting on you");
             expect(afterRelayStep2.decisionAction).toBe("Merge T-14");
             expect(afterRelayStep2.decisionFile).toBe("map.js");
@@ -708,6 +766,19 @@ describe("handoff practice undo deadline and expiry focus", () => {
                   ?.shadowRoot?.querySelector("button[data-handoff-approve]"),
               ),
             );
+            expect(
+              await host
+                .getByRole("region", { name: "Pending approval", exact: true })
+                .count(),
+            ).toBe(1);
+            expect(
+              await host
+                .getByRole("region", {
+                  name: "Replay decision: Waiting on you — Merge T-14 · map.js",
+                  exact: true,
+                })
+                .count(),
+            ).toBe(1);
             await activateControl(
               host.locator("button[data-handoff-approve]"),
               vp.hasTouch,
@@ -729,6 +800,25 @@ describe("handoff practice undo deadline and expiry focus", () => {
             expect(afterApprove.relayBelowReceipt).toBe(true);
             expect(afterApprove.stageCount).toBe(6);
             expect(afterApprove.decisionStatus).toBe("Approved");
+            expect(afterApprove.decisionRegionName).toBe(
+              "Replay decision: Approved — Merge T-14 · map.js",
+            );
+            expect(
+              await host
+                .getByRole("region", { name: "Approved", exact: true })
+                .count(),
+            ).toBe(1);
+            expect(
+              await host
+                .getByRole("region", {
+                  name: "Replay decision: Approved — Merge T-14 · map.js",
+                  exact: true,
+                })
+                .count(),
+            ).toBe(1);
+            expect(new Set(afterApprove.regionNames).size).toBe(
+              afterApprove.regionNames.length,
+            );
             expect(afterApprove.decisionSummary).toContain("Saved (practice)");
             expect(afterApprove.decisionButtonCount).toBe(0);
             expect(afterApprove.handoffState?.approved).toBe(true);
@@ -755,11 +845,73 @@ describe("handoff practice undo deadline and expiry focus", () => {
             expect(afterUndo.relayBelowReceipt).toBeNull();
             expect(afterUndo.stageCount).toBe(6);
             expect(afterUndo.decisionStatus).toBe("Waiting on you");
+            expect(afterUndo.decisionRegionName).toBe(
+              "Replay decision: Waiting on you — Merge T-14 · map.js",
+            );
+            expect(
+              await host
+                .getByRole("region", { name: "Approved", exact: true })
+                .count(),
+            ).toBe(0);
+            expect(
+              await host
+                .getByRole("region", { name: "Pending approval", exact: true })
+                .count(),
+            ).toBe(1);
+            expect(new Set(afterUndo.regionNames).size).toBe(
+              afterUndo.regionNames.length,
+            );
             expect(afterUndo.decisionSummary).toContain(
               "Merge T-14 · map.js is ready after V2 passed at 6:58",
             );
             expect(afterUndo.handoffState?.approved).toBe(false);
 
+            await relaySection
+              .locator("button[data-handoff-relay-play]")
+              .focus();
+            await page.waitForFunction(() =>
+              Boolean(
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.activeElement?.matches(
+                    "button[data-handoff-relay-play]",
+                  ),
+              ),
+            );
+            await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "handoff-practice-host",
+              )!.shadowRoot!;
+              const resetBtn = shadow.querySelector<HTMLButtonElement>(
+                "button[data-demo-reset]",
+              )!;
+              const probe = {
+                mousedownPrevented: false,
+                relayFocusedAtClick: false,
+              };
+              (
+                window as unknown as { __resetFocusProbe?: typeof probe }
+              ).__resetFocusProbe = probe;
+              resetBtn.addEventListener(
+                "mousedown",
+                (ev) => {
+                  ev.preventDefault();
+                  probe.mousedownPrevented = ev.defaultPrevented;
+                },
+                { capture: true, once: true },
+              );
+              resetBtn.addEventListener(
+                "click",
+                () => {
+                  probe.relayFocusedAtClick = Boolean(
+                    shadow.activeElement?.matches(
+                      "button[data-handoff-relay-play]",
+                    ),
+                  );
+                },
+                { capture: true, once: true },
+              );
+            });
             await activateControl(
               host.locator("button[data-demo-reset]"),
               vp.hasTouch,
@@ -776,8 +928,25 @@ describe("handoff practice undo deadline and expiry focus", () => {
                   !state.decisionOpen &&
                   state.approvalCount === 0 &&
                   shadow?.querySelectorAll('[data-slot="handoff-relay-stage"]')
-                    .length === 4,
+                    .length === 4 &&
+                  shadow?.activeElement?.matches("button[data-demo-reset]"),
               );
+            });
+
+            const resetProbe = await page.evaluate(
+              () =>
+                (
+                  window as unknown as {
+                    __resetFocusProbe?: {
+                      mousedownPrevented: boolean;
+                      relayFocusedAtClick: boolean;
+                    };
+                  }
+                ).__resetFocusProbe ?? null,
+            );
+            expect(resetProbe).toEqual({
+              mousedownPrevented: true,
+              relayFocusedAtClick: true,
             });
 
             const afterDemoReset = await readRelayDemoSnapshot(page);
@@ -790,10 +959,71 @@ describe("handoff practice undo deadline and expiry focus", () => {
             expect(afterDemoReset.sendBackReasonVisible).toBe(true);
             expect(afterDemoReset.decisionPresent).toBe(false);
             expect(afterDemoReset.playLabel).toBe("Play");
+            expect(afterDemoReset.activeReset).toBe(true);
+            expect(afterDemoReset.activeOnBody).toBe(false);
+            expect(afterDemoReset.focusInView).toBe(true);
             expect(afterDemoReset.handoffState?.approved).toBe(false);
             expect(afterDemoReset.handoffState?.decisionOpen).toBe(false);
             expect(afterDemoReset.handoffState?.approvalCount).toBe(0);
             expect(afterDemoReset.overflow).toBe(false);
+
+            await page.keyboard.press("Tab");
+            await page.waitForFunction(() =>
+              Boolean(
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.activeElement?.matches(
+                    "button[data-demo-open-approval]",
+                  ),
+              ),
+            );
+            const afterResetTab = await readDemoSnapshot(page);
+            expect(afterResetTab.activeOpenApproval).toBe(true);
+            expect(afterResetTab.focusVisible).toBe(true);
+
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            await page.waitForFunction(() => {
+              const relay = document
+                .getElementById("handoff-practice-host")
+                ?.shadowRoot?.querySelector('[data-piece="handoff-relay"]');
+              return Boolean(
+                relay?.querySelectorAll('[data-slot="handoff-relay-stage"]')
+                  .length === 6 &&
+                  relay
+                    ?.querySelector(
+                      ':scope > [data-slot="card-header"] > [data-slot="card-description"]',
+                    )
+                    ?.textContent?.includes("all 6 stages immediately"),
+              );
+            });
+
+            await page.reload({ waitUntil: "load" });
+            await page.waitForFunction(
+              () =>
+                document.documentElement.dataset.handoffPracticeReady === "yes",
+            );
+
+            const reducedRelay = await readRelayDemoSnapshot(page);
+            expect(reducedRelay.stageCount).toBe(6);
+            expect(reducedRelay.progress).toBe("Stage 6 of 6");
+            expect(reducedRelay.decisionPresent).toBe(true);
+            expect(reducedRelay.decisionRegionName).toBe(
+              "Replay decision: Waiting on you — Merge T-14 · map.js",
+            );
+            expect(reducedRelay.playLabel).toBe("Show all");
+            expect(reducedRelay.description).toContain(
+              "all 6 stages immediately",
+            );
+            expect(reducedRelay.description).not.toContain(
+              "Starts at the V1 → B2 send-back",
+            );
+            expect(reducedRelay.description).not.toContain(
+              "step through B2 → V2",
+            );
+            expect(new Set(reducedRelay.regionNames).size).toBe(
+              reducedRelay.regionNames.length,
+            );
+            expect(reducedRelay.overflow).toBe(false);
 
             expect(errors).toEqual([]);
           } finally {
