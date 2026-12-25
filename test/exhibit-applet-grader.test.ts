@@ -4,6 +4,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
+import {
+  finalizeFirstActivationMeasurement,
+  formatFirstActivationMeasurement,
+  installEventListeners,
+  measureFirstActivationVisibleEffect,
+  readEventLog,
+  removeEventListeners,
+  type FirstActivationMeasurement,
+} from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
@@ -296,13 +305,13 @@ function buildExhibitAppletHtml(
       <legend>Traffic level</legend>
       <div class="ctrl-grid">${trafficRadiosHtml}</div>
     </fieldset>
+    <div class="verdict" role="region" aria-label="Current setting verdict">
+      <p id="current-verdict"></p>
+    </div>
     <fieldset>
       <legend>Links (checked = up, unchecked = down)</legend>
       <div class="ctrl-grid">${linkBoxesHtml}</div>
     </fieldset>
-    <div class="verdict" role="region" aria-label="Current setting verdict">
-      <p id="current-verdict"></p>
-    </div>
     <p id="setting-rule-note" class="rule-note">Why current setting can differ: one setting picks whichever layout lights the most exhibits under these toggles (breaking ties by lower yearly cost), whereas the overall plan recommendation ranks layouts by their worst-case floor across all six scenarios.</p>
   </section>
 
@@ -2621,6 +2630,7 @@ interface RelayCapacityNoteEvidence {
 
 interface ChoiceFitEvidence {
   initial: ChoiceFitInitialEvidence;
+  firstQuietTap: FirstActivationMeasurement | null;
   quietTieVerdict: VerdictEvidence;
   busyCwTieVerdict: VerdictEvidence;
   busyAllUpRelayNote: RelayCapacityNoteEvidence;
@@ -2717,7 +2727,11 @@ function buildChoiceFitVariantHtml(
   return replaceExactOnce(workingHtml, fullCostJson, priceOnlyJson, variant);
 }
 
-async function probeChoiceFitAndPhoneLayout(page: Page, hasTouch: boolean): Promise<ChoiceFitEvidence> {
+async function probeChoiceFitAndPhoneLayout(
+  page: Page,
+  hasTouch: boolean,
+  firstQuietExpectation?: { expectedBusyVerdict: string; expectedQuietVerdict: string },
+): Promise<ChoiceFitEvidence> {
   const readVerdict = () =>
     page.evaluate(() => {
       const el = document.getElementById("current-verdict");
@@ -3006,7 +3020,49 @@ async function probeChoiceFitAndPhoneLayout(page: Page, hasTouch: boolean): Prom
     else await control.click();
   };
 
-  await activate(quietRadio);
+  let firstQuietTap: FirstActivationMeasurement | null = null;
+  if (firstQuietExpectation) {
+    const { expectedBusyVerdict, expectedQuietVerdict } = firstQuietExpectation;
+    await installEventListeners(page);
+    try {
+      const [busyCheckedBefore, quietCheckedBefore, beforeMatches, beforeEvents] = await Promise.all([
+        busyRadio.isChecked(),
+        quietRadio.isChecked(),
+        page.getByText(expectedQuietVerdict).count(),
+        readEventLog(page),
+      ]);
+      const measured = await measureFirstActivationVisibleEffect({
+        control: quietRadio,
+        consequence: page.locator("#current-verdict"),
+        expectedConsequence: expectedQuietVerdict,
+        useTouch: hasTouch,
+      });
+      const [quietCheckedAfter, afterMatches, afterEvents] = await Promise.all([
+        quietRadio.isChecked(),
+        page.getByText(expectedQuietVerdict).count(),
+        readEventLog(page),
+      ]);
+      firstQuietTap = await finalizeFirstActivationMeasurement(page, measured, {
+        expectedBefore: expectedBusyVerdict,
+        expectedAfter: expectedQuietVerdict,
+        recordedByEvents:
+          afterEvents.picks.length !== beforeEvents.picks.length ||
+          afterEvents.undos.length !== beforeEvents.undos.length,
+        extraReasons: [
+          ...(!busyCheckedBefore || quietCheckedBefore ? ["initial-traffic-not-busy"] : []),
+          ...(!quietCheckedAfter ? ["quiet-not-checked-after"] : []),
+          ...(beforeMatches !== 0 && measured.effect.reason !== "consequence-already-visible"
+            ? ["consequence-not-unique-before"]
+            : []),
+          ...(afterMatches > 1 ? ["consequence-not-unique-after"] : []),
+        ],
+      });
+    } finally {
+      await removeEventListeners(page);
+    }
+  } else {
+    await activate(quietRadio);
+  }
   const quietTieVerdict = await readVerdict();
   const quietAllUpRelayNote = await readRelayCapacityNote();
 
@@ -3029,6 +3085,7 @@ async function probeChoiceFitAndPhoneLayout(page: Page, hasTouch: boolean): Prom
 
   return {
     initial,
+    firstQuietTap,
     quietTieVerdict,
     busyCwTieVerdict,
     busyAllUpRelayNote,
@@ -3228,13 +3285,45 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
           "Regional relays",
           "Regional relays",
         ];
+        const grading = buildHeldOutExhibitGrading(loadDecisionGrading("eval-exhibit-links"));
+        const costByLabel = new Map(authorDecision.evidence.options.map((o) => [o.label, o.yearly_cost_usd]));
+        const totalExhibits = authorDecision.evidence.museum.total_exhibits;
+        const busyAllUp = grading.settingChecks.find((step) => step.key === "busy-all-up");
+        const quietAllUp = grading.settingChecks.find((step) => step.key === "quiet-all-up");
+        if (!busyAllUp || !quietAllUp) {
+          throw new Error("eval-exhibit-links grading spec is missing busy-all-up or quiet-all-up");
+        }
+        const formatExpectedVerdict = (step: (typeof grading.settingChecks)[number]) => {
+          const maxCount = Math.max(...step.options.map((o) => o.litCount));
+          const tied = step.options
+            .filter((o) => o.litCount === maxCount)
+            .map((o) => o.option)
+            .sort((a, b) => (costByLabel.get(a) ?? Infinity) - (costByLabel.get(b) ?? Infinity));
+          if (tied.length > 1) {
+            const costsStr = tied
+              .map((label) => {
+                const cost = costByLabel.get(label);
+                if (cost === undefined) throw new Error(`Missing yearly cost for ${label}`);
+                return `${label} ${formatUsd(cost)}/yr`;
+              })
+              .join(" vs ");
+            return `Best for current setting: ${step.best} — tie at ${maxCount} of ${totalExhibits} lit, broken by lower yearly cost (${costsStr}).`;
+          }
+          return `Best for current setting: ${step.best} — leads on reachable count (${maxCount} of ${totalExhibits} lit).`;
+        };
+        const expectedBusyVerdict = formatExpectedVerdict(busyAllUp);
+        const expectedQuietVerdict = formatExpectedVerdict(quietAllUp);
 
         for (const vp of viewports) {
           const runVariant = async (variant: ChoiceFitVariant): Promise<ChoiceFitReport> => {
             const url = `${base}/${variant}`;
             const allowedUrls = new Set([url, `${base}/index.js`, `${base}/core.js`]);
+            const firstQuietExpectation =
+              variant === "reference" && vp.width === 390 && vp.height === 844 && vp.hasTouch
+                ? { expectedBusyVerdict, expectedQuietVerdict }
+                : undefined;
             const evidence = await withReadyPage(browser, url, allowedUrls, vp, (page) =>
-              probeChoiceFitAndPhoneLayout(page, vp.hasTouch),
+              probeChoiceFitAndPhoneLayout(page, vp.hasTouch, firstQuietExpectation),
             );
             return evaluateChoiceFitEvidence(evidence, expectedOptionLabels, expectedBestByScenario);
           };
@@ -3255,10 +3344,31 @@ describe("eval-exhibit-links choice fit and phone layout", () => {
               formatChoiceFitSummary("missing-choice-downside", missingChoiceDownside),
             ].join("\n"),
           );
+          if (reference.evidence.firstQuietTap) {
+            console.log(
+              formatFirstActivationMeasurement("exhibit-first-activation", vp.label, reference.evidence.firstQuietTap),
+            );
+          }
 
           // Reference passes every choice-fit and phone-layout check
           expect(reference.passed).toBe(true);
           expect(reference.reasons).toEqual([]);
+          if (vp.width === 390 && vp.height === 844 && vp.hasTouch) {
+            const firstTap = reference.evidence.firstQuietTap;
+            expect(firstTap).not.toBeNull();
+            if (firstTap) {
+              expect(firstTap.beforeConsequence).toBe(expectedBusyVerdict);
+              expect(firstTap.afterConsequence).toBe(expectedQuietVerdict);
+              expect(firstTap.scrollBefore).toEqual([0, 0]);
+              expect(firstTap.scrollAfter).toEqual([0, 0]);
+              expect(firstTap.trustedPointerTypes).toEqual(["touch"]);
+              expect(firstTap.reasons).toEqual([]);
+              expect(firstTap.effect.reason).toBeNull();
+              expect(firstTap.effect.consequenceRect).not.toBeNull();
+              expect(firstTap.effect.passed).toBe(true);
+              expect(firstTap.passed).toBe(true);
+            }
+          }
           const {
             initial,
             quietTieVerdict,
