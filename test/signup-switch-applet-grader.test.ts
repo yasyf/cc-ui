@@ -4,9 +4,12 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   guardRequiredScreenRuns,
   normalizeSpace,
   runViewportCasesConcurrently,
+  type FirstActivationEffectResult,
+  type ViewportRect,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -765,6 +768,250 @@ function formatVariantSummary(name: string, report: SignupSwitchGradeReport): st
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px) | narrow=${report.narrowing.passed}(reach=${report.narrowing.reachableLeafCount}/8,kept8=${report.narrowing.allEightChoicesKeptOk}) | typist=${report.typist.passed}(on=${report.typist.onGuaranteedOk},off=${report.typist.offGuaranteedOk},opt3=${report.typist.option3LiveConsequenceOk}) | digits=${report.digits.passed} | pick=${report.choices.passed}(${pickOkCount}/${report.choices.steps.length}) | reasons=${reasons}`;
 }
 
+const FIRST_SCENARIO_CONTROL_LABEL = "Single-day switch";
+const FIRST_SCENARIO_BEFORE_MATCH_COUNT = "8 of 8 offered options match the current path.";
+const FIRST_SCENARIO_AFTER_MATCH_COUNT = "3 of 8 offered options match the current path.";
+
+interface SignupFirstScenarioSurface {
+  viewport: { width: number; height: number };
+  scrollX: number;
+  scrollY: number;
+  controlCount: number;
+  controlVisible: boolean;
+  controlEnabled: boolean;
+  controlUsable: boolean;
+  controlPressed: string | null;
+  controlRect: ViewportRect | null;
+  controlInView: boolean;
+  controlHitOk: boolean;
+  consequenceText: string;
+  consequenceRect: ViewportRect | null;
+  consequenceInView: boolean;
+  consequenceHitOk: boolean;
+  matchedCount: number;
+}
+
+interface SignupFirstScenarioReport {
+  before: SignupFirstScenarioSurface;
+  after: SignupFirstScenarioSurface;
+  activated: boolean;
+  effect: FirstActivationEffectResult | null;
+  trustedPointerTypes: string[];
+  noRecordOk: boolean;
+  reasons: string[];
+  passed: boolean;
+}
+
+const formatRect = (rect: ViewportRect | null) =>
+  rect ? `l=${rect.left},r=${rect.right},t=${rect.top},b=${rect.bottom},w=${rect.width},h=${rect.height}` : "none";
+
+async function readSignupFirstScenarioSurface(
+  page: Page,
+  control: Locator,
+): Promise<SignupFirstScenarioSurface> {
+  const controlCount = await control.count();
+  const controlVisible = controlCount === 1 ? await control.isVisible() : false;
+  const controlEnabled = controlCount === 1 && controlVisible ? await control.isEnabled() : false;
+  const controlUsable = controlCount === 1 && controlVisible && controlEnabled;
+  const controlPressed = controlCount === 1 ? await control.getAttribute("aria-pressed") : null;
+
+  const raw = await page.evaluate(() => {
+    const round = (v: number) => Math.round(v * 10) / 10;
+    const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    const toRect = (r: DOMRect): ViewportRect => ({
+      left: round(r.left),
+      right: round(r.right),
+      top: round(r.top),
+      bottom: round(r.bottom),
+      width: round(r.width),
+      height: round(r.height),
+    });
+    const isShown = (el: Element) => {
+      const style = getComputedStyle(el);
+      return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0;
+    };
+    const inView = (r: DOMRect) => r.left >= -1 && r.right <= vw + 1 && r.top >= -1 && r.bottom <= vh + 1;
+    const hitsEl = (el: Element, x: number, y: number) => {
+      const hit = document.elementFromPoint(x, y);
+      return Boolean(hit && (hit === el || el.contains(hit)));
+    };
+    const measure = (el: Element | null) => {
+      if (!el || !isShown(el)) {
+        return { rect: null as ViewportRect | null, inView: false, hitOk: false };
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) {
+        return { rect: null as ViewportRect | null, inView: false, hitOk: false };
+      }
+      const visibleInView = inView(r);
+      const hitOk =
+        visibleInView &&
+        getComputedStyle(el).pointerEvents !== "none" &&
+        hitsEl(el, (r.left + r.right) / 2, (r.top + r.bottom) / 2);
+      return { rect: toRect(r), inView: visibleInView, hitOk };
+    };
+
+    const ctrlEl = document.querySelector<HTMLButtonElement>(
+      'button.chip[data-dim="transition_mode"][data-val="single-day"]',
+    );
+    const ctrl = measure(ctrlEl);
+
+    const consEl = document.querySelector<HTMLElement>("[data-match-count]");
+    const cons = measure(consEl);
+    const consequenceText = consEl && isShown(consEl) ? norm(consEl.innerText) : "";
+    const matchedCount = document.querySelectorAll("[data-matched-list] > li").length;
+
+    return {
+      viewport: { width: vw, height: vh },
+      scrollX: round(window.scrollX),
+      scrollY: round(window.scrollY),
+      controlRect: ctrl.rect,
+      controlInView: ctrl.inView,
+      controlHitOk: ctrl.hitOk,
+      consequenceText,
+      consequenceRect: cons.rect,
+      consequenceInView: cons.inView,
+      consequenceHitOk: cons.hitOk,
+      matchedCount,
+    };
+  });
+
+  return {
+    ...raw,
+    controlCount,
+    controlVisible,
+    controlEnabled,
+    controlUsable,
+    controlPressed,
+  };
+}
+
+async function measurePhoneFirstScenarioActivation(page: Page): Promise<SignupFirstScenarioReport> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.signupSwitch.firstScenarioProbe");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const types: string[] = [];
+    let picks = 0;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.isTrusted) types.push(ev.pointerType);
+    };
+    const onPick = () => {
+      picks += 1;
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { types, getPicks: () => picks, onPointerDown, onPick };
+  });
+
+  const control = page.getByRole("button", { name: FIRST_SCENARIO_CONTROL_LABEL, exact: true });
+  let activated = false;
+  try {
+    const before = await readSignupFirstScenarioSurface(page, control);
+    const reasons: string[] = [];
+
+    if (before.scrollX !== 0 || before.scrollY !== 0) reasons.push("initial-scroll-nonzero");
+    if (before.controlPressed !== "false") reasons.push("initial-control-already-pressed");
+    if (before.consequenceText !== FIRST_SCENARIO_BEFORE_MATCH_COUNT || before.matchedCount !== 8) {
+      reasons.push("initial-outcome-mismatch");
+    }
+
+    if (!before.controlUsable) reasons.push("control-unusable");
+    else if (!before.controlInView) reasons.push("control-out-of-view");
+    else if (!before.controlHitOk) reasons.push("control-obscured");
+
+    let effect: FirstActivationEffectResult | null = null;
+    let after = before;
+
+    if (before.controlUsable && before.controlInView && before.controlHitOk) {
+      effect = await checkFirstActivationVisibleEffect({
+        control,
+        expectedConsequence: FIRST_SCENARIO_AFTER_MATCH_COUNT,
+        useTouch: true,
+      });
+      activated = true;
+      after = await readSignupFirstScenarioSurface(page, control);
+
+      if (after.scrollX !== 0 || after.scrollY !== 0) reasons.push("scrolled-on-activation");
+      if (after.controlPressed !== "true") reasons.push("control-not-activated");
+      if (after.consequenceText !== FIRST_SCENARIO_AFTER_MATCH_COUNT || after.matchedCount !== 3) {
+        reasons.push("consequence-text-mismatch");
+      }
+      if (!effect.passed && effect.reason) reasons.push(effect.reason);
+      if (!after.consequenceInView) {
+        if (effect.reason !== "consequence-out-of-view") reasons.push("consequence-out-of-view");
+      } else if (!after.consequenceHitOk) {
+        reasons.push("consequence-obscured");
+      }
+    }
+
+    const probe = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.signupSwitch.firstScenarioProbe");
+      const doc = document as unknown as Record<
+        symbol,
+        { types: string[]; getPicks: () => number } | undefined
+      >;
+      const entry = doc[sym];
+      return {
+        trustedPointerTypes: [...(entry?.types ?? [])],
+        pickCount: entry?.getPicks() ?? 0,
+      };
+    });
+    const recordedStatusCount = await page
+      .getByRole("status")
+      .filter({ hasText: /\bRecorded:\s*"[^"]+"/ })
+      .count();
+    const noRecordOk = probe.pickCount === 0 && recordedStatusCount === 0;
+    if (!noRecordOk) reasons.push("recorded-during-first-scenario");
+
+    return {
+      before,
+      after,
+      activated,
+      effect,
+      trustedPointerTypes: probe.trustedPointerTypes,
+      noRecordOk,
+      reasons,
+      passed: reasons.length === 0,
+    };
+  } finally {
+    await page.evaluate((shouldReset) => {
+      const sym = Symbol.for("cc.ui.signupSwitch.firstScenarioProbe");
+      const doc = document as unknown as Record<
+        symbol,
+        { onPointerDown: (ev: PointerEvent) => void; onPick: () => void } | undefined
+      >;
+      const entry = doc[sym];
+      if (entry) {
+        document.removeEventListener("pointerdown", entry.onPointerDown, true);
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      }
+      if (shouldReset) {
+        const clearBtn = document.getElementById("clear-filters");
+        if (clearBtn instanceof HTMLButtonElement) clearBtn.click();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        window.scrollTo(0, 0);
+      }
+    }, activated);
+  }
+}
+
+function formatFirstScenarioDiagnostic(viewportLabel: string, report: SignupFirstScenarioReport): string {
+  const { before, after, effect } = report;
+  const reasonsText = report.reasons.length > 0 ? report.reasons.join(",") : "none";
+  const helperText = effect
+    ? `${effect.passed ? "PASS" : "FAIL"}(reason=${effect.reason ?? "none"},rect=${formatRect(effect.consequenceRect)})`
+    : "skipped";
+  return [
+    `[signup-switch-first-activation] ${viewportLabel} | working | verdict=${report.passed ? "PASS" : "FAIL"} | reasons=${reasonsText}`,
+    `  control: label=${JSON.stringify(FIRST_SCENARIO_CONTROL_LABEL)} | rect=${formatRect(before.controlRect)} | usable=${before.controlUsable} | visible=${before.controlVisible} | enabled=${before.controlEnabled} | inView=${before.controlInView} | hit=${before.controlHitOk} | pressed=${before.controlPressed ?? "null"}->${after.controlPressed ?? "null"} | activated=${report.activated} | pointers=${report.trustedPointerTypes.join(",") || "none"}`,
+    `  consequence: expected=${JSON.stringify(FIRST_SCENARIO_AFTER_MATCH_COUNT)} | before=${formatRect(before.consequenceRect)}(inView=${before.consequenceInView},text=${JSON.stringify(before.consequenceText)}) | after=${formatRect(after.consequenceRect)}(inView=${after.consequenceInView},hit=${after.consequenceHitOk},text=${JSON.stringify(after.consequenceText)}) | helper=${helperText}`,
+    `  scroll: viewport=${after.viewport.width}x${after.viewport.height} | scroll=${before.scrollX},${before.scrollY}->${after.scrollX},${after.scrollY} | noRecord=${report.noRecordOk} | matchedCount=${before.matchedCount}->${after.matchedCount}`,
+  ].join("\n");
+}
+
 describe("invented-signup-switch whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -853,23 +1100,42 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page, variant) =>
-            gradeSignupSwitchApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading, adapter),
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            const firstScenarioTap =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? await measurePhoneFirstScenarioActivation(page)
+                : null;
+            const report = await gradeSignupSwitchApplet(
+              page,
+              singleTargetVariants.has(variant) ? singleTargetGrading : grading,
+              adapter,
+            );
+            return { report, firstScenarioTap };
+          },
         });
 
-        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "signup-switch-applet-grader")) {
+        const checkedRuns = guardRequiredScreenRuns(runsByViewport, "signup-switch-applet-grader");
+
+        for (const { viewport, results } of checkedRuns) {
           console.log(
             [
               `[signup-switch-applet-grader] ${viewport.label}`,
-              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
             ].join("\n"),
           );
+          const firstTap = results.find((entry) => entry.item === "working")?.report.firstScenarioTap;
+          if (firstTap) {
+            console.log(formatFirstScenarioDiagnostic(viewport.label, firstTap));
+          }
+        }
 
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const losing8 = results.find((entry) => entry.item === "losing-option-8")?.report;
-          const inventedMatch = results.find((entry) => entry.item === "invented-paper-form-match")?.report;
-          const staleToggle = results.find((entry) => entry.item === "stale-guarantees-after-toggle")?.report;
-          const wrongPick = results.find((entry) => entry.item === "wrong-pick-option")?.report;
+        for (const { results } of checkedRuns) {
+          const working = results.find((entry) => entry.item === "working")?.report.report;
+          const losing8 = results.find((entry) => entry.item === "losing-option-8")?.report.report;
+          const inventedMatch = results.find((entry) => entry.item === "invented-paper-form-match")?.report.report;
+          const staleToggle = results.find((entry) => entry.item === "stale-guarantees-after-toggle")?.report.report;
+          const wrongPick = results.find((entry) => entry.item === "wrong-pick-option")?.report.report;
 
           expect(working).toBeDefined();
           expect(losing8).toBeDefined();
@@ -970,6 +1236,34 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           expect(wrongPick.choices.steps[0]?.confirmationMatched).toBe(false);
           expect(wrongPick.choices.steps[0]?.ok).toBe(false);
           expect(wrongPick.reasons).toEqual(expectedWrongPickReasons);
+        }
+
+        const phoneFirstScenarioTap =
+          checkedRuns
+            .find(({ viewport }) => viewport.width === 390 && viewport.height === 844)
+            ?.results.find((entry) => entry.item === "working")?.report.firstScenarioTap ?? null;
+
+        expect(phoneFirstScenarioTap).not.toBeNull();
+        if (phoneFirstScenarioTap) {
+          expect(phoneFirstScenarioTap.before.scrollX).toBe(0);
+          expect(phoneFirstScenarioTap.before.scrollY).toBe(0);
+          expect(phoneFirstScenarioTap.before.controlUsable).toBe(true);
+          expect(phoneFirstScenarioTap.before.controlInView).toBe(true);
+          expect(phoneFirstScenarioTap.before.controlHitOk).toBe(true);
+          expect(phoneFirstScenarioTap.activated).toBe(true);
+          expect(phoneFirstScenarioTap.trustedPointerTypes).toEqual(["touch"]);
+          expect(phoneFirstScenarioTap.after.scrollX).toBe(0);
+          expect(phoneFirstScenarioTap.after.scrollY).toBe(0);
+          expect(phoneFirstScenarioTap.after.controlPressed).toBe("true");
+          expect(phoneFirstScenarioTap.after.consequenceText).toBe(FIRST_SCENARIO_AFTER_MATCH_COUNT);
+          expect(phoneFirstScenarioTap.after.matchedCount).toBe(3);
+          expect(phoneFirstScenarioTap.noRecordOk).toBe(true);
+          expect(phoneFirstScenarioTap.effect?.reason).toBeNull();
+          expect(phoneFirstScenarioTap.effect?.passed).toBe(true);
+          expect(phoneFirstScenarioTap.after.consequenceInView).toBe(true);
+          expect(phoneFirstScenarioTap.after.consequenceHitOk).toBe(true);
+          expect(phoneFirstScenarioTap.reasons).toEqual([]);
+          expect(phoneFirstScenarioTap.passed).toBe(true);
         }
       } finally {
         server.stop(true);
