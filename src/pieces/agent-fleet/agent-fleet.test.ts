@@ -154,6 +154,29 @@ function readSelectedNodeIds(page: Page) {
   }));
 }
 
+function readSwitchState(page: Page) {
+  return page.evaluate(() => ({
+    visibleNodeIds: Array.from(
+      document.querySelectorAll<HTMLElement>("#fleet-host [data-node-id]"),
+      (el) => el.dataset.nodeId ?? "",
+    ),
+    currentIds: Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '#fleet-host button[data-agent-tree-node][aria-current="true"]',
+      ),
+      (el) => el.getAttribute("data-agent-tree-node") ?? "",
+    ),
+    tabStopIds: Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '#fleet-host button[data-agent-tree-node][tabindex="0"]',
+      ),
+      (el) => el.getAttribute("data-agent-tree-node") ?? "",
+    ),
+    activeNode:
+      document.activeElement?.getAttribute("data-agent-tree-node") ?? null,
+  }));
+}
+
 function readFleetEvents(page: Page): Promise<FleetEventsSnapshot> {
   return page.evaluate(() =>
     (window as unknown as { __agentFleetFixture: FleetHarnessApi }).__agentFleetFixture.readEvents(),
@@ -720,37 +743,52 @@ document.documentElement.dataset.fixtureReady = "yes";
   );
 
   test(
-    `keeps at most one root open when replacing requests promotes an expanded child (${desktopViewport.name})`,
+    `keeps at most one root open and reconciles selection, tab stop, and focus across promoted and removed rows (${desktopViewport.name})`,
     async () => {
       await withPiecePage(fixture, desktopViewport, async (page) => {
-        await page.evaluate((requests: AgentTreeNode[]) => {
-          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
-            .__agentFleetFixture;
-          fx.resetEvents();
-          fx.renderFleet({
-            mountKey: "promote-child",
-            requests,
-            defaultOpenRequestId: "faster-map",
-            trackCallbacks: true,
-          });
-        }, DRIVE_FLEET_FIXTURE);
+        const renderPromoted = (requests: AgentTreeNode[]) =>
+          page.evaluate((nextRequests: AgentTreeNode[]) => {
+            const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+              .__agentFleetFixture;
+            fx.resetEvents();
+            fx.renderFleet({
+              mountKey: "promote-child",
+              requests: nextRequests,
+              defaultOpenRequestId: "faster-map",
+              trackCallbacks: true,
+            });
+          }, requests);
+
+        await renderPromoted(DRIVE_FLEET_FIXTURE);
 
         await activateControl(page.locator('button[data-agent-tree-fold="t-14"]'), false);
         await page.waitForFunction(
           () => document.querySelector('[data-node-id="t-14-r1"]') !== null,
         );
 
-        await page.evaluate((requests: AgentTreeNode[]) => {
-          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
-            .__agentFleetFixture;
-          fx.resetEvents();
-          fx.renderFleet({
-            mountKey: "promote-child",
-            requests,
-            defaultOpenRequestId: "faster-map",
-            trackCallbacks: true,
-          });
-        }, PROMOTED_CHILD_FIXTURE);
+        const t14Run1 = page.locator('button[data-agent-tree-node="t-14-r1"]');
+        await activateControl(t14Run1, false);
+        await t14Run1.focus();
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["t-14-r1"],
+          buttonIds: ["t-14-r1"],
+        });
+        expect(await readSwitchState(page)).toEqual({
+          visibleNodeIds: [
+            "faster-map",
+            "t-11",
+            "t-12",
+            "t-14",
+            "t-14-r1",
+            "t-14-r2",
+            "dark-mode",
+          ],
+          currentIds: ["t-14-r1"],
+          tabStopIds: ["t-14-r1"],
+          activeNode: "t-14-r1",
+        });
+
+        await renderPromoted(PROMOTED_CHILD_FIXTURE);
 
         const afterReplace = await readRootExpansion(page);
         expect(afterReplace.roots).toEqual([
@@ -759,6 +797,16 @@ document.documentElement.dataset.fixtureReady = "yes";
         ]);
         expect(afterReplace.openRootCount).toBe(1);
         expect(afterReplace.visibleLabels).toEqual(["Faster map", "T-11", "T-12", "T-14"]);
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["t-14"],
+          buttonIds: ["t-14"],
+        });
+        expect(await readSwitchState(page)).toEqual({
+          visibleNodeIds: ["faster-map", "t-11", "t-12", "t-14"],
+          currentIds: ["t-14"],
+          tabStopIds: ["t-14"],
+          activeNode: "t-14",
+        });
 
         await activateControl(page.locator('button[data-agent-tree-node="t-14"]'), false);
         await page.waitForFunction(
@@ -789,6 +837,50 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(afterEvents.selectedEvents).toEqual([
           { id: "t-14", label: "T-14", sameRef: true },
         ]);
+
+        const promotedFasterMap = PROMOTED_CHILD_FIXTURE[0]!;
+        const promotedT14 = PROMOTED_CHILD_FIXTURE[1]!;
+        const promotedRun2 = promotedT14.children![1]!;
+
+        const openRun1 = page.locator('button[data-agent-tree-node="t-14-r1"]');
+        await activateControl(openRun1, false);
+        await openRun1.focus();
+        await renderPromoted([
+          promotedFasterMap,
+          { ...promotedT14, children: [promotedRun2] },
+        ]);
+
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["t-14"],
+          buttonIds: ["t-14"],
+        });
+        expect(await readSwitchState(page)).toEqual({
+          visibleNodeIds: ["faster-map", "t-14", "t-14-r2"],
+          currentIds: ["t-14"],
+          tabStopIds: ["t-14"],
+          activeNode: "t-14",
+        });
+
+        await activateControl(page.locator('button[data-agent-tree-node="t-14-r2"]'), false);
+        await page.locator("#before-fleet").focus();
+        await renderPromoted([
+          promotedFasterMap,
+          { ...promotedT14, children: [] },
+        ]);
+
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["t-14"],
+          buttonIds: ["t-14"],
+        });
+        expect(await readSwitchState(page)).toEqual({
+          visibleNodeIds: ["faster-map", "t-14"],
+          currentIds: ["t-14"],
+          tabStopIds: ["t-14"],
+          activeNode: null,
+        });
+        expect(
+          await page.evaluate(() => document.activeElement?.id ?? null),
+        ).toBe("before-fleet");
       });
     },
     25_000,
@@ -798,28 +890,6 @@ document.documentElement.dataset.fixtureReady = "yes";
     `moves aria-current and roving tab stop on chevron and ArrowRight request switches (${desktopViewport.name})`,
     async () => {
       await withPiecePage(fixture, desktopViewport, async (page) => {
-        const readSwitchState = () =>
-          page.evaluate(() => ({
-            visibleNodeIds: Array.from(
-              document.querySelectorAll<HTMLElement>("#fleet-host [data-node-id]"),
-              (el) => el.dataset.nodeId ?? "",
-            ),
-            currentIds: Array.from(
-              document.querySelectorAll<HTMLElement>(
-                '#fleet-host button[data-agent-tree-node][aria-current="true"]',
-              ),
-              (el) => el.getAttribute("data-agent-tree-node") ?? "",
-            ),
-            tabStopIds: Array.from(
-              document.querySelectorAll<HTMLElement>(
-                '#fleet-host button[data-agent-tree-node][tabindex="0"]',
-              ),
-              (el) => el.getAttribute("data-agent-tree-node") ?? "",
-            ),
-            activeNode:
-              document.activeElement?.getAttribute("data-agent-tree-node") ?? null,
-          }));
-
         const waitForOpen = (openId: "faster-map" | "dark-mode") => {
           const closedId = openId === "faster-map" ? "dark-mode" : "faster-map";
           return page.waitForFunction(
@@ -868,7 +938,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         await activateControl(page.locator('button[data-agent-tree-fold="dark-mode"]'), false);
         await waitForOpen("dark-mode");
 
-        expect(await readSwitchState()).toMatchObject({
+        expect(await readSwitchState(page)).toMatchObject({
           visibleNodeIds: ["faster-map", "dark-mode", "t-13"],
           currentIds: ["dark-mode"],
           tabStopIds: ["dark-mode"],
@@ -891,7 +961,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         await activateControl(page.locator('button[data-agent-tree-fold="faster-map"]'), false);
         await waitForOpen("faster-map");
 
-        expect(await readSwitchState()).toMatchObject({
+        expect(await readSwitchState(page)).toMatchObject({
           visibleNodeIds: ["faster-map", "t-11", "t-12", "t-14", "dark-mode"],
           currentIds: ["faster-map"],
           tabStopIds: ["faster-map"],
@@ -914,7 +984,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         await page.keyboard.press("ArrowRight");
         await waitForOpen("dark-mode");
 
-        expect(await readSwitchState()).toEqual({
+        expect(await readSwitchState(page)).toEqual({
           visibleNodeIds: ["faster-map", "dark-mode", "t-13"],
           currentIds: ["dark-mode"],
           tabStopIds: ["dark-mode"],
@@ -933,7 +1003,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         await page.keyboard.press("ArrowRight");
         await waitForOpen("faster-map");
 
-        expect(await readSwitchState()).toEqual({
+        expect(await readSwitchState(page)).toEqual({
           visibleNodeIds: ["faster-map", "t-11", "t-12", "t-14", "dark-mode"],
           currentIds: ["faster-map"],
           tabStopIds: ["faster-map"],
