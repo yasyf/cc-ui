@@ -139,6 +139,137 @@ async function readFleetDemoSnapshot(page: Page) {
   });
 }
 
+async function readRelayDemoSnapshot(page: Page) {
+  return page.evaluate(() => {
+    const win = window as DemoWindow;
+    const shadow = document.getElementById("handoff-practice-host")!.shadowRoot!;
+    const swimlanes = shadow.querySelector<HTMLElement>(
+      '[data-piece="handoff-swimlanes"]',
+    );
+    const receipt = shadow.querySelector<HTMLElement>(
+      '[data-slot="approval-receipt"]',
+    );
+    const section = shadow.querySelector<HTMLElement>(
+      '[data-slot="handoff-relay-section"]',
+    );
+    const fleet = shadow.querySelector<HTMLElement>(
+      '[data-slot="fleet-practice-section"]',
+    );
+    const relay = section?.querySelector<HTMLElement>(
+      '[data-piece="handoff-relay"]',
+    );
+    const decision = relay?.querySelector<HTMLElement>(
+      '[data-slot="handoff-relay-decision"]',
+    );
+    const sendBackStage = relay?.querySelector<HTMLElement>(
+      '[data-slot="handoff-relay-stage"][data-stage-kind="send-back"]',
+    );
+    const sendBackCarried = sendBackStage?.querySelector<HTMLElement>(
+      '[data-slot="agent-handoff-carried-value"]',
+    );
+    const sendBackCarriedRect = sendBackCarried?.getBoundingClientRect() ?? null;
+    const visibleButtons = section
+      ? Array.from(section.querySelectorAll<HTMLButtonElement>("button")).filter(
+          (btn) => {
+            if (btn.closest("[hidden]")) return false;
+            const rect = btn.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          },
+        )
+      : [];
+    const undersizedButtons = visibleButtons
+      .map((btn) => {
+        const rect = btn.getBoundingClientRect();
+        return {
+          label: (btn.getAttribute("aria-label") ?? btn.textContent ?? "").trim(),
+          width: Math.round(rect.width * 100) / 100,
+          height: Math.round(rect.height * 100) / 100,
+        };
+      })
+      .filter((entry) => entry.width < 44 || entry.height < 44);
+
+    return {
+      relayBelowSwimlanes:
+        swimlanes !== null &&
+        section !== null &&
+        swimlanes.getBoundingClientRect().bottom <=
+          section.getBoundingClientRect().top + 1,
+      relayBelowReceipt:
+        receipt === null
+          ? null
+          : section !== null &&
+            receipt.getBoundingClientRect().bottom <=
+              section.getBoundingClientRect().top + 1,
+      fleetBelowRelay:
+        section !== null &&
+        fleet !== null &&
+        section.getBoundingClientRect().bottom <=
+          fleet.getBoundingClientRect().top + 1,
+      stageCount:
+        relay?.querySelectorAll('[data-slot="handoff-relay-stage"]').length ?? 0,
+      stageKinds: relay
+        ? Array.from(
+            relay.querySelectorAll<HTMLElement>(
+              '[data-slot="handoff-relay-stage"]',
+            ),
+            (el) => el.getAttribute("data-stage-kind") ?? "",
+          )
+        : [],
+      progress:
+        relay
+          ?.querySelector('[data-slot="handoff-relay-progress"]')
+          ?.textContent?.trim() ?? null,
+      announcement:
+        relay
+          ?.querySelector('[data-slot="handoff-relay-announcement"]')
+          ?.textContent?.trim() ?? null,
+      hasBriefSummary:
+        relay?.querySelector('[data-slot="handoff-relay-brief-summary"]') !==
+        null,
+      sendBackExpanded:
+        sendBackStage
+          ?.querySelector("button[data-agent-handoff-trigger]")
+          ?.getAttribute("aria-expanded") ?? null,
+      sendBackReasonText: sendBackCarried?.textContent?.trim() ?? null,
+      sendBackReasonVisible:
+        sendBackCarriedRect !== null &&
+        sendBackCarriedRect.width > 0 &&
+        sendBackCarriedRect.height > 0,
+      decisionPresent: decision !== null,
+      decisionStatus:
+        decision
+          ?.querySelector('[data-slot="handoff-relay-decision-status"]')
+          ?.textContent?.trim() ?? null,
+      decisionAction:
+        decision
+          ?.querySelector('[data-slot="handoff-relay-decision-action"]')
+          ?.textContent?.trim() ?? null,
+      decisionFile:
+        decision
+          ?.querySelector('[data-slot="handoff-relay-decision-file"]')
+          ?.textContent?.trim() ?? null,
+      decisionSummary:
+        decision
+          ?.querySelector('[data-slot="handoff-relay-decision-summary"]')
+          ?.textContent?.trim() ?? null,
+      decisionButtonCount: decision
+        ? decision.querySelectorAll("button").length
+        : 0,
+      stepAriaDisabled:
+        relay
+          ?.querySelector("button[data-handoff-relay-step]")
+          ?.getAttribute("aria-disabled") ?? null,
+      playLabel:
+        relay
+          ?.querySelector("button[data-handoff-relay-play]")
+          ?.textContent?.trim() ?? null,
+      undersizedButtons,
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      handoffState: win.__handoffPractice?.getState() ?? null,
+    };
+  });
+}
+
 describe("handoff practice undo deadline and expiry focus", () => {
   let browser: Browser;
 
@@ -485,6 +616,184 @@ describe("handoff practice undo deadline and expiry focus", () => {
             expect(afterWorkerArrowRight.tabStopNodeIds).toEqual(["faster-map"]);
             expect(afterWorkerArrowRight.activeTreeNode).toBe("faster-map");
             expect(afterWorkerArrowRight.focusVisible).toBe(true);
+
+            const host = page.locator("#handoff-practice-host");
+            const relaySection = host.locator(
+              '[data-slot="handoff-relay-section"]',
+            );
+
+            const relayInitial = await readRelayDemoSnapshot(page);
+            expect(relayInitial.relayBelowSwimlanes).toBe(true);
+            expect(relayInitial.fleetBelowRelay).toBe(true);
+            expect(relayInitial.stageCount).toBe(4);
+            expect(relayInitial.stageKinds).toEqual([
+              "brief",
+              "handoff",
+              "handoff",
+              "send-back",
+            ]);
+            expect(relayInitial.progress).toBe("Stage 4 of 6");
+            expect(relayInitial.announcement).toContain("V1 → B2");
+            expect(relayInitial.announcement).toContain(
+              "label still overlaps at 390 px",
+            );
+            expect(relayInitial.hasBriefSummary).toBe(false);
+            expect(relayInitial.sendBackExpanded).toBe("true");
+            expect(relayInitial.sendBackReasonText).toBe(
+              "‘label still overlaps at 390 px’",
+            );
+            expect(relayInitial.sendBackReasonVisible).toBe(true);
+            expect(relayInitial.decisionPresent).toBe(false);
+            expect(relayInitial.playLabel).toBe("Play");
+            expect(relayInitial.undersizedButtons).toEqual([]);
+            expect(relayInitial.overflow).toBe(false);
+
+            await activateControl(
+              relaySection.locator("button[data-handoff-relay-step]"),
+              vp.hasTouch,
+            );
+            await page.waitForFunction(
+              () =>
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.querySelectorAll(
+                    '[data-slot="handoff-relay-stage"]',
+                  ).length === 5,
+            );
+
+            const afterRelayStep1 = await readRelayDemoSnapshot(page);
+            expect(afterRelayStep1.stageCount).toBe(5);
+            expect(afterRelayStep1.progress).toBe("Stage 5 of 6");
+            expect(afterRelayStep1.stageKinds[4]).toBe("handoff");
+            expect(afterRelayStep1.decisionPresent).toBe(false);
+            expect(afterRelayStep1.overflow).toBe(false);
+
+            await activateControl(
+              relaySection.locator("button[data-handoff-relay-step]"),
+              vp.hasTouch,
+            );
+            await page.waitForFunction(
+              () =>
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.querySelectorAll(
+                    '[data-slot="handoff-relay-stage"]',
+                  ).length === 6,
+            );
+
+            const afterRelayStep2 = await readRelayDemoSnapshot(page);
+            expect(afterRelayStep2.stageCount).toBe(6);
+            expect(afterRelayStep2.progress).toBe("Stage 6 of 6");
+            expect(afterRelayStep2.decisionPresent).toBe(true);
+            expect(afterRelayStep2.decisionStatus).toBe("Waiting on you");
+            expect(afterRelayStep2.decisionAction).toBe("Merge T-14");
+            expect(afterRelayStep2.decisionFile).toBe("map.js");
+            expect(afterRelayStep2.decisionSummary).toContain(
+              "Merge T-14 · map.js is ready after V2 passed at 6:58",
+            );
+            expect(afterRelayStep2.decisionButtonCount).toBe(0);
+            expect(afterRelayStep2.stepAriaDisabled).toBe("true");
+            expect(afterRelayStep2.playLabel).toBe("Replay");
+            expect(afterRelayStep2.undersizedButtons).toEqual([]);
+            expect(afterRelayStep2.overflow).toBe(false);
+
+            await activateControl(
+              host.locator("button[data-handoff-decision]"),
+              vp.hasTouch,
+            );
+            await page.waitForFunction(() =>
+              Boolean(
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.querySelector("button[data-handoff-approve]"),
+              ),
+            );
+            await activateControl(
+              host.locator("button[data-handoff-approve]"),
+              vp.hasTouch,
+            );
+            await page.waitForFunction(() => {
+              const win = window as DemoWindow;
+              const shadow = document.getElementById(
+                "handoff-practice-host",
+              )?.shadowRoot;
+              return Boolean(
+                win.__handoffPractice?.getState().approved &&
+                  shadow
+                    ?.querySelector('[data-slot="handoff-relay-decision-status"]')
+                    ?.textContent?.trim() === "Approved",
+              );
+            });
+
+            const afterApprove = await readRelayDemoSnapshot(page);
+            expect(afterApprove.relayBelowReceipt).toBe(true);
+            expect(afterApprove.stageCount).toBe(6);
+            expect(afterApprove.decisionStatus).toBe("Approved");
+            expect(afterApprove.decisionSummary).toContain("Saved (practice)");
+            expect(afterApprove.decisionButtonCount).toBe(0);
+            expect(afterApprove.handoffState?.approved).toBe(true);
+            expect(afterApprove.overflow).toBe(false);
+
+            await activateControl(
+              host.locator("button[data-demo-undo]"),
+              vp.hasTouch,
+            );
+            await page.waitForFunction(() => {
+              const win = window as DemoWindow;
+              const shadow = document.getElementById(
+                "handoff-practice-host",
+              )?.shadowRoot;
+              return Boolean(
+                win.__handoffPractice?.getState().approved === false &&
+                  shadow
+                    ?.querySelector('[data-slot="handoff-relay-decision-status"]')
+                    ?.textContent?.trim() === "Waiting on you",
+              );
+            });
+
+            const afterUndo = await readRelayDemoSnapshot(page);
+            expect(afterUndo.relayBelowReceipt).toBeNull();
+            expect(afterUndo.stageCount).toBe(6);
+            expect(afterUndo.decisionStatus).toBe("Waiting on you");
+            expect(afterUndo.decisionSummary).toContain(
+              "Merge T-14 · map.js is ready after V2 passed at 6:58",
+            );
+            expect(afterUndo.handoffState?.approved).toBe(false);
+
+            await activateControl(
+              host.locator("button[data-demo-reset]"),
+              vp.hasTouch,
+            );
+            await page.waitForFunction(() => {
+              const win = window as DemoWindow;
+              const state = win.__handoffPractice?.getState();
+              const shadow = document.getElementById(
+                "handoff-practice-host",
+              )?.shadowRoot;
+              return Boolean(
+                state &&
+                  !state.approved &&
+                  !state.decisionOpen &&
+                  state.approvalCount === 0 &&
+                  shadow?.querySelectorAll('[data-slot="handoff-relay-stage"]')
+                    .length === 4,
+              );
+            });
+
+            const afterDemoReset = await readRelayDemoSnapshot(page);
+            expect(afterDemoReset.stageCount).toBe(4);
+            expect(afterDemoReset.progress).toBe("Stage 4 of 6");
+            expect(afterDemoReset.sendBackExpanded).toBe("true");
+            expect(afterDemoReset.sendBackReasonText).toBe(
+              "‘label still overlaps at 390 px’",
+            );
+            expect(afterDemoReset.sendBackReasonVisible).toBe(true);
+            expect(afterDemoReset.decisionPresent).toBe(false);
+            expect(afterDemoReset.playLabel).toBe("Play");
+            expect(afterDemoReset.handoffState?.approved).toBe(false);
+            expect(afterDemoReset.handoffState?.decisionOpen).toBe(false);
+            expect(afterDemoReset.handoffState?.approvalCount).toBe(0);
+            expect(afterDemoReset.overflow).toBe(false);
 
             expect(errors).toEqual([]);
           } finally {

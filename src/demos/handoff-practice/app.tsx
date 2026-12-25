@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AgentFleet } from "../../pieces/agent-fleet/index.tsx";
 import { AgentStatusBadge, Badge } from "../../pieces/agent-shared/index.tsx";
+import { HandoffRelay } from "../../pieces/handoff-relay/index.tsx";
 import { HandoffSwimlanes } from "../../pieces/handoff-swimlanes/index.tsx";
 import { Button } from "../../shadcn/ui/button.tsx";
 import {
@@ -78,6 +79,7 @@ export function HandoffPracticeApp({
   const [pendingFocus, setPendingFocus] = React.useState<PendingFocus | null>(
     null,
   );
+  const [relayResetKey, setRelayResetKey] = React.useState<number>(0);
 
   const appRef = React.useRef<HTMLDivElement | null>(null);
   const approvedRef = React.useRef<boolean>(false);
@@ -125,6 +127,7 @@ export function HandoffPracticeApp({
       setUndoDeadlineMs(null);
       setUndoRemainingSec(0);
       setPendingFocus(null);
+      setRelayResetKey((key) => key + 1);
       setAnnouncement(message);
     },
     [],
@@ -450,6 +453,24 @@ export function HandoffPracticeApp({
           </section>
         ) : null}
       </div>
+
+      <section
+        aria-label="T-14 handoff relay"
+        data-slot="handoff-relay-section"
+        className="min-w-0"
+      >
+        <HandoffRelay
+          key={relayResetKey}
+          title="T-14 handoff relay"
+          description="Starts at the V1 → B2 send-back so you can read why V1 sent B1 back, then step through B2 → V2 and the synchronized Merge T-14 · map.js decision."
+          ariaLabel="T-14 handoff relay"
+          lanes={T14_LANES}
+          steps={T14_STEPS}
+          handoffs={T14_HANDOFFS}
+          decision={currentDecision}
+          defaultRevealedCount={4}
+        />
+      </section>
 
       <section
         aria-label="Request switching practice"

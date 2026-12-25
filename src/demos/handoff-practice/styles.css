@@ -3,6 +3,8 @@
 @source "../../pieces/agent-shared";
 @source "../../pieces/agent-tree";
 @source "../../pieces/agent-fleet";
+@source "../../pieces/agent-handoff";
+@source "../../pieces/handoff-relay";
 @source "../../pieces/handoff-swimlanes";
 @source "./";
 
