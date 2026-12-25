@@ -575,11 +575,12 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
           role="group"
           data-slot="metro-map"
           aria-label="Handoff metro map"
+          tabIndex={0}
           style={{
             gridTemplateColumns: desktopGridTemplateColumns,
             gridTemplateRows: `repeat(${lanes.length}, 1fr)`,
           }}
-          className="flex min-w-0 flex-col gap-2 md:grid md:w-0 md:min-w-full md:items-center md:gap-0 md:overflow-x-auto md:rounded-lg md:border md:bg-muted/20 md:p-3"
+          className="flex min-w-0 flex-col gap-2 rounded-lg outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:grid md:w-0 md:min-w-full md:items-center md:gap-0 md:overflow-x-auto md:border md:bg-muted/20 md:p-3"
         >
           {lanes.map((lane, laneIdx) => {
             const dotClass =

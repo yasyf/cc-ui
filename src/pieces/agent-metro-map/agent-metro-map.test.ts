@@ -692,6 +692,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             await page.keyboard.press("Tab");
             await page.keyboard.press("Tab");
             await page.keyboard.press("Tab");
+            await page.keyboard.press("Tab");
             await page.waitForFunction((unfocusedShadow: string) => {
               const el = document.querySelector<HTMLButtonElement>(
                 'button[data-metro-interchange="3"]',
@@ -779,6 +780,7 @@ document.documentElement.dataset.fixtureReady = "yes";
 
             // Keyboard Tab+Enter on interchange 3 -> Tab into Close -> Escape returns focus
             await page.locator("#before-metro").focus();
+            await page.keyboard.press("Tab");
             await page.keyboard.press("Tab");
             await page.keyboard.press("Tab");
             await page.keyboard.press("Tab");
@@ -892,6 +894,62 @@ document.documentElement.dataset.fixtureReady = "yes";
             expect(lastButton.left).toBeGreaterThanOrEqual(
               scrolledGeo.mapLeft - 1,
             );
+
+            await page.evaluate((spec: AgentMetroMapProps) => {
+              (
+                window as unknown as {
+                  __renderMetroSpec: (next: AgentMetroMapProps) => void;
+                }
+              ).__renderMetroSpec(spec);
+              document.querySelector<HTMLElement>(
+                '[data-slot="metro-map"]',
+              )!.scrollLeft = 0;
+            }, { ...LONG_METRO_FIXTURE, handoffs: [] });
+            await page.locator("#before-metro").focus();
+            const emptyBefore = await page.evaluate(() => {
+              const map = document.querySelector<HTMLElement>(
+                '[data-slot="metro-map"]',
+              )!;
+              return {
+                interchanges: document.querySelectorAll(
+                  "button[data-metro-interchange]",
+                ).length,
+                tabIndexAttr: map.getAttribute("tabindex"),
+                tabIndex: map.tabIndex,
+                scrollWidth: map.scrollWidth,
+                clientWidth: map.clientWidth,
+                scrollLeft: map.scrollLeft,
+                unfocusedShadow: getComputedStyle(map).boxShadow,
+              };
+            });
+            expect(emptyBefore.interchanges).toBe(0);
+            expect(emptyBefore.tabIndexAttr).toBe("0");
+            expect(emptyBefore.tabIndex).toBe(0);
+            expect(emptyBefore.scrollWidth).toBeGreaterThan(
+              emptyBefore.clientWidth + 100,
+            );
+            expect(emptyBefore.scrollLeft).toBe(0);
+
+            await page.keyboard.press("Tab");
+            await page.waitForFunction((unfocusedShadow: string) => {
+              const map = document.querySelector<HTMLElement>(
+                '[data-slot="metro-map"]',
+              );
+              return Boolean(
+                map &&
+                  document.activeElement === map &&
+                  map.matches(":focus-visible") &&
+                  getComputedStyle(map).boxShadow !== unfocusedShadow,
+              );
+            }, emptyBefore.unfocusedShadow);
+
+            await page.keyboard.press("ArrowRight");
+            await page.waitForFunction(() => {
+              const map = document.querySelector<HTMLElement>(
+                '[data-slot="metro-map"]',
+              );
+              return Boolean(map && map.scrollLeft > 0);
+            });
           }
         });
       },
