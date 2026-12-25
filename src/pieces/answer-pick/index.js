@@ -712,18 +712,14 @@ export function mountAnswerPick(host, options = {}) {
   let destroyed = false;
   let lastPointerX = null;
   let lastPointerY = null;
-  let lastPointerDownType = "";
   let pointerRefocusRequired = false;
   let digitRefocusRequired = false;
   let lockedPointerX = null;
   let lockedPointerY = null;
   let lastMoveWasStationary = false;
-  let titlePointerDown = false;
-  let titlePointerUpTimer = null;
-  let tabFocusPending = false;
-  let tabFocusTimer = null;
-  let keyboardButtonActivation = null;
-  let keyboardButtonTimer = null;
+  let refocusEpoch = 0;
+  let touchPointerEpoch = -1;
+  let touchPickTarget = null;
 
   let state = createPickState({
     choices: options.choices || [],
@@ -805,43 +801,14 @@ export function mountAnswerPick(host, options = {}) {
     }
   }
 
-  function clearTabFocusTimer() {
-    if (tabFocusTimer !== null) {
-      clearTimeout(tabFocusTimer);
-      tabFocusTimer = null;
-    }
-  }
-
-  function clearTitlePointerUpTimer() {
-    if (titlePointerUpTimer !== null) {
-      clearTimeout(titlePointerUpTimer);
-      titlePointerUpTimer = null;
-    }
-  }
-
-  function clearKeyboardButtonActivation() {
-    keyboardButtonActivation = null;
-    if (keyboardButtonTimer !== null) {
-      clearTimeout(keyboardButtonTimer);
-      keyboardButtonTimer = null;
-    }
-  }
-
-  function markKeyboardButtonActivation(btn) {
-    clearKeyboardButtonActivation();
-    keyboardButtonActivation = btn;
-  }
-
   function armRefocusGates() {
+    refocusEpoch += 1;
     pointerRefocusRequired = true;
     digitRefocusRequired = true;
     lockedPointerX = lastPointerX;
     lockedPointerY = lastPointerY;
     lastMoveWasStationary = false;
-    titlePointerDown = false;
-    clearTitlePointerUpTimer();
-    tabFocusPending = false;
-    clearTabFocusTimer();
+    touchPickTarget = null;
   }
 
   function clearRefocusGates() {
@@ -850,35 +817,12 @@ export function mountAnswerPick(host, options = {}) {
     lockedPointerX = null;
     lockedPointerY = null;
     lastMoveWasStationary = false;
-    titlePointerDown = false;
-    clearTitlePointerUpTimer();
-    tabFocusPending = false;
-    clearTabFocusTimer();
-  }
-
-  function isNodeInTitle(target) {
-    return Boolean(titleElement && target instanceof Node && titleElement.contains(target));
-  }
-
-  function handleTitlePointerDown() {
-    clearTitlePointerUpTimer();
-    titlePointerDown = true;
-    tabFocusPending = false;
-    clearTabFocusTimer();
+    touchPointerEpoch = -1;
+    touchPickTarget = null;
   }
 
   function handleTitleClick(ev) {
-    const deliberate = ev.detail > 0 || titlePointerDown;
-    titlePointerDown = false;
-    clearTitlePointerUpTimer();
-    if (!showOptionPick || !digitRefocusRequired || !deliberate) return;
-    digitRefocusRequired = false;
-  }
-
-  function handleTitleFocusIn() {
-    if (!showOptionPick || !digitRefocusRequired || !tabFocusPending) return;
-    tabFocusPending = false;
-    clearTabFocusTimer();
+    if (!showOptionPick || !digitRefocusRequired || ev.detail <= 0) return;
     digitRefocusRequired = false;
   }
 
@@ -887,9 +831,7 @@ export function mountAnswerPick(host, options = {}) {
     if (ev.key !== "Tab" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const rootNode = titleElement && titleElement.getRootNode ? titleElement.getRootNode() : ownerDoc;
     const active = rootNode && "activeElement" in rootNode ? rootNode.activeElement : ownerDoc.activeElement;
-    if (isNodeInTitle(active)) {
-      tabFocusPending = false;
-      clearTabFocusTimer();
+    if (titleElement && active instanceof Node && titleElement.contains(active)) {
       digitRefocusRequired = false;
     }
   }
@@ -898,18 +840,12 @@ export function mountAnswerPick(host, options = {}) {
     const resolved = nextEl instanceof Element ? nextEl : null;
     if (resolved === titleElement) return;
     if (titleElement) {
-      titleElement.removeEventListener("pointerdown", handleTitlePointerDown);
       titleElement.removeEventListener("click", handleTitleClick);
-      titleElement.removeEventListener("focusin", handleTitleFocusIn);
       titleElement.removeEventListener("keyup", handleTitleKeyup);
     }
     titleElement = resolved;
-    titlePointerDown = false;
-    clearTitlePointerUpTimer();
     if (titleElement) {
-      titleElement.addEventListener("pointerdown", handleTitlePointerDown);
       titleElement.addEventListener("click", handleTitleClick);
-      titleElement.addEventListener("focusin", handleTitleFocusIn);
       titleElement.addEventListener("keyup", handleTitleKeyup);
     }
   }
@@ -935,7 +871,14 @@ export function mountAnswerPick(host, options = {}) {
         }
         if (destroyed) return true;
         if (questionKey !== initialQuestionKey) return true;
-        if (showOptionPick && pointerRefocusRequired && !focusOpts.keyboardActivation) return true;
+        if (
+          showOptionPick &&
+          pointerRefocusRequired &&
+          !focusOpts.keyboardActivation &&
+          focusOpts.touchEpoch !== refocusEpoch
+        ) {
+          return true;
+        }
         const currentTarget = getVisibleChoices(state, filterFn).find((c) => c.id === choiceId) || null;
         if (
           state.focusedId !== choiceId ||
@@ -965,9 +908,8 @@ export function mountAnswerPick(host, options = {}) {
     const shouldFocusOption =
       focusOpts.focusOption ||
       Boolean(res.effect && res.effect.moveDomFocus);
-    const expectedRenderSeq = renderSeq + 1;
     render({ focusOption: shouldFocusOption });
-    if (res.effect && !destroyed && renderSeq === expectedRenderSeq) dispatchEffect(res.effect);
+    if (res.effect) dispatchEffect(res.effect);
     return prevState !== state || Boolean(res.effect);
   }
 
@@ -1435,6 +1377,18 @@ export function mountAnswerPick(host, options = {}) {
     renderBar(focused, seq);
   }
 
+  function consumePickClick(ev, btn) {
+    const isKeyboard = ev.detail === 0;
+    const isFreshTouch =
+      touchPointerEpoch === refocusEpoch &&
+      touchPickTarget === btn &&
+      (!ev.pointerType || ev.pointerType === "touch");
+    touchPointerEpoch = -1;
+    touchPickTarget = null;
+    if (showOptionPick && pointerRefocusRequired && !isKeyboard && !isFreshTouch) return null;
+    return { keyboardActivation: isKeyboard, touchEpoch: isFreshTouch ? refocusEpoch : -1 };
+  }
+
   function handleClick(ev) {
     const target = ev.target instanceof Element ? ev.target : null;
     if (!target) return;
@@ -1442,9 +1396,7 @@ export function mountAnswerPick(host, options = {}) {
     const commitBtn = target.closest("[data-ap-commit]");
     if (commitBtn && root.contains(commitBtn)) {
       ev.preventDefault();
-      const isKeyboard = ev.detail === 0 && keyboardButtonActivation === commitBtn;
-      clearKeyboardButtonActivation();
-      if (showOptionPick && pointerRefocusRequired && !isKeyboard) return;
+      if (!consumePickClick(ev, commitBtn)) return;
       apply({ type: "activate" });
       return;
     }
@@ -1452,11 +1404,10 @@ export function mountAnswerPick(host, options = {}) {
     const optionPickBtn = target.closest("[data-ap-option-pick]");
     if (optionPickBtn && root.contains(optionPickBtn)) {
       ev.preventDefault();
-      const isKeyboard = ev.detail === 0 && keyboardButtonActivation === optionPickBtn;
-      clearKeyboardButtonActivation();
-      if (showOptionPick && pointerRefocusRequired && !isKeyboard) return;
+      const activation = consumePickClick(ev, optionPickBtn);
+      if (!activation) return;
       const id = optionPickBtn.dataset.apTargetId;
-      if (id) apply({ type: "activate", id }, { keyboardActivation: isKeyboard });
+      if (id) apply({ type: "activate", id }, activation);
       return;
     }
 
@@ -1480,12 +1431,6 @@ export function mountAnswerPick(host, options = {}) {
 
     const optEl = target.closest("[data-ap-choice-id]");
     if (optEl && root.contains(optEl)) {
-      if (showOptionPick && pointerRefocusRequired && lastPointerDownType === "touch") {
-        pointerRefocusRequired = false;
-        lockedPointerX = null;
-        lockedPointerY = null;
-        lastMoveWasStationary = false;
-      }
       const id = optEl.dataset.apChoiceId;
       if (id) {
         apply({ type: "focus", id }, { focusOption: true });
@@ -1517,12 +1462,13 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   function handleDocPointerMove(ev) {
+    if (ev.pointerType === "touch") return;
     const x = ev.clientX;
     const y = ev.clientY;
     if (typeof x !== "number" || typeof y !== "number") return;
     lastPointerX = x;
     lastPointerY = y;
-    if (!showOptionPick || !pointerRefocusRequired || ev.pointerType === "touch") return;
+    if (!showOptionPick || !pointerRefocusRequired) return;
     const isStationary =
       lockedPointerX !== null && lockedPointerY !== null && x === lockedPointerX && y === lockedPointerY;
     lastMoveWasStationary = isStationary;
@@ -1541,17 +1487,24 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   function handleDocPointerDown(ev) {
-    clearKeyboardButtonActivation();
-    tabFocusPending = false;
-    clearTabFocusTimer();
-    lastPointerDownType = typeof ev.pointerType === "string" ? ev.pointerType : "";
-    if (!isNodeInTitle(ev.target)) {
-      titlePointerDown = false;
-      clearTitlePointerUpTimer();
+    if (ev.pointerType === "touch") {
+      const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
+      const localTarget = resolveLocalTarget(ev, path);
+      const btn = localTarget ? localTarget.closest("[data-ap-commit], [data-ap-option-pick]") : null;
+      if (btn && root.contains(btn)) {
+        touchPointerEpoch = refocusEpoch;
+        touchPickTarget = btn;
+      } else {
+        touchPointerEpoch = -1;
+        touchPickTarget = null;
+      }
+      return;
     }
+    touchPointerEpoch = -1;
+    touchPickTarget = null;
     const x = ev.clientX;
     const y = ev.clientY;
-    if (typeof x === "number" && typeof y === "number" && lastPointerDownType !== "touch") {
+    if (typeof x === "number" && typeof y === "number") {
       lastPointerX = x;
       lastPointerY = y;
       if (showOptionPick && pointerRefocusRequired && lockedPointerX === null) {
@@ -1561,49 +1514,11 @@ export function mountAnswerPick(host, options = {}) {
     }
   }
 
-  function handleDocPointerUp() {
-    if (!titlePointerDown) return;
-    clearTitlePointerUpTimer();
-    titlePointerUpTimer = setTimeout(() => {
-      titlePointerDown = false;
-      titlePointerUpTimer = null;
-    }, 0);
-  }
-
-  function handleDocKeydownCapture(ev) {
-    if (ev.key === "Tab" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-      tabFocusPending = true;
-      clearTabFocusTimer();
-      tabFocusTimer = setTimeout(() => {
-        tabFocusPending = false;
-        tabFocusTimer = null;
-      }, 0);
-    } else {
-      tabFocusPending = false;
-      clearTabFocusTimer();
-    }
-  }
-
   function handleRootKeydown(ev) {
     if (ev.isComposing || eventOrigins.has(ev)) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
     const localTarget = resolveLocalTarget(ev, path);
-    if (localTarget) {
-      eventOrigins.set(ev, { root, target: localTarget });
-      if (!ev.repeat && (ev.key === "Enter" || ev.key === " ")) {
-        const btn = localTarget.closest("[data-ap-commit], [data-ap-option-pick]");
-        if (btn && root.contains(btn)) markKeyboardButtonActivation(btn);
-      }
-    }
-  }
-
-  function handleRootKeyup(ev) {
-    if ((ev.key === "Enter" || ev.key === " ") && keyboardButtonActivation) {
-      if (keyboardButtonTimer !== null) clearTimeout(keyboardButtonTimer);
-      keyboardButtonTimer = setTimeout(() => {
-        clearKeyboardButtonActivation();
-      }, 0);
-    }
+    if (localTarget) eventOrigins.set(ev, { root, target: localTarget });
   }
 
   function handleKeydown(ev) {
@@ -1786,14 +1701,10 @@ export function mountAnswerPick(host, options = {}) {
 
   root.addEventListener("click", handleClick);
   root.addEventListener("keydown", handleRootKeydown);
-  root.addEventListener("keyup", handleRootKeyup);
   root.addEventListener("pointermove", handleRootPointerMove, { passive: true });
   filterInput.addEventListener("input", handleFilterInput);
   ownerDoc.addEventListener("pointermove", handleDocPointerMove, { capture: true, passive: true });
   ownerDoc.addEventListener("pointerdown", handleDocPointerDown, { capture: true, passive: true });
-  ownerDoc.addEventListener("pointerup", handleDocPointerUp, { capture: true, passive: true });
-  ownerDoc.addEventListener("pointercancel", handleDocPointerUp, { capture: true, passive: true });
-  ownerDoc.addEventListener("keydown", handleDocKeydownCapture, true);
   const hasShortcutTarget = Boolean(
     shortcutTarget &&
       (typeof shortcutTarget === "object" || typeof shortcutTarget === "function") &&
@@ -1894,19 +1805,14 @@ export function mountAnswerPick(host, options = {}) {
       destroyed = true;
       renderSeq += 1;
       clearRefocusGates();
-      clearKeyboardButtonActivation();
       bindTitleElement(null);
       mountedRoots.delete(root);
       root.removeEventListener("click", handleClick);
       root.removeEventListener("keydown", handleRootKeydown);
-      root.removeEventListener("keyup", handleRootKeyup);
       root.removeEventListener("pointermove", handleRootPointerMove);
       filterInput.removeEventListener("input", handleFilterInput);
       ownerDoc.removeEventListener("pointermove", handleDocPointerMove, true);
       ownerDoc.removeEventListener("pointerdown", handleDocPointerDown, true);
-      ownerDoc.removeEventListener("pointerup", handleDocPointerUp, true);
-      ownerDoc.removeEventListener("pointercancel", handleDocPointerUp, true);
-      ownerDoc.removeEventListener("keydown", handleDocKeydownCapture, true);
       if (hasShortcutTarget) {
         const targetRoots = shortcutTargetRoots.get(shortcutTarget);
         if (targetRoots) {

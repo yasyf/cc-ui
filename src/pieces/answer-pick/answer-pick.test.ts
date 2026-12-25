@@ -2083,6 +2083,27 @@ document.documentElement.dataset.ready = "1";
           await page.click("[data-ap-commit]");
           expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("ship-next-train");
 
+          if (vp.hasTouch) {
+            const undoBtn = page.locator('[data-ap-action="undo"]');
+            await undoBtn.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+            await undoBtn.tap();
+            const fastPosture = page.locator('[data-posture="fast"]');
+            await fastPosture.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+            await fastPosture.tap();
+            await page.keyboard.press("2");
+            expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("ship-next-train");
+            const rolloutTitle = page.locator(".case-title");
+            expect(await rolloutTitle.getAttribute("tabindex")).toBe("0");
+            await rolloutTitle.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+            await rolloutTitle.tap();
+            await page.keyboard.press("2");
+            expect(await page.getAttribute("[data-ap-commit]", "data-ap-target-id")).toBe("opt-in-beta");
+            const freshPick = page.locator('[data-ap-option-pick][data-ap-target-id="canary-5"]');
+            await freshPick.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+            await freshPick.tap();
+            expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("canary-5");
+          }
+
           const d3Overflow = await page.evaluate(() => ({
             scrollWidth: document.documentElement.scrollWidth,
             innerWidth: window.innerWidth,
@@ -8820,6 +8841,36 @@ document.documentElement.dataset.ready = "1";
         });
         expect(afterFinalPointerUnlock).toEqual({
           focusedId: "c-3",
+          pickedIds: ["c-2", "c-3", "c-2", "c-3"],
+          ccPickIds: ["c-2", "c-3", "c-2", "c-3"],
+        });
+
+        const underwayTouchResult = await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: { update: (patch: Record<string, unknown>) => void };
+              pickedLog: Array<{ id: string }>;
+              ccPickLog: Array<{ id: string }>;
+            };
+          }).__apControls;
+          api.handle.update({ recordState: { status: "idle" } });
+          const pickBefore = document.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-1"]');
+          pickBefore?.dispatchEvent(
+            new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true, cancelable: true, composed: true }),
+          );
+          api.handle.update({ questionKey: "q-3" });
+          const pickAfter = document.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-1"]');
+          pickAfter?.dispatchEvent(
+            new PointerEvent("click", { pointerType: "touch", detail: 1, bubbles: true, cancelable: true, composed: true }),
+          );
+          return {
+            foundBoth: Boolean(pickBefore && pickAfter && !pickAfter.disabled),
+            pickedIds: api.pickedLog.map((c) => c.id),
+            ccPickIds: api.ccPickLog.map((c) => c.id),
+          };
+        });
+        expect(underwayTouchResult).toEqual({
+          foundBoth: true,
           pickedIds: ["c-2", "c-3", "c-2", "c-3"],
           ccPickIds: ["c-2", "c-3", "c-2", "c-3"],
         });
