@@ -54,6 +54,7 @@ async function readDemoSnapshot(page: Page) {
     const shadow = document.getElementById("handoff-practice-host")!.shadowRoot!;
     const active = shadow.activeElement as HTMLElement | null;
     const rect = active?.getBoundingClientRect() ?? null;
+    const style = active ? getComputedStyle(active) : null;
     return {
       state: win.__handoffPractice?.getState() ?? null,
       undoButtonPresent: shadow.querySelector("button[data-demo-undo]") !== null,
@@ -64,6 +65,13 @@ async function readDemoSnapshot(page: Page) {
       activeUndo: Boolean(active?.matches("button[data-demo-undo]")),
       activeOpenApproval: Boolean(active?.matches("button[data-demo-open-approval]")),
       focusVisible: Boolean(active?.matches(":focus-visible")),
+      focusOutline: style
+        ? {
+            style: style.outlineStyle,
+            width: style.outlineWidth,
+            color: style.outlineColor,
+          }
+        : null,
       focusInView:
         rect !== null &&
         rect.height > 0 &&
@@ -411,12 +419,22 @@ describe("handoff practice undo deadline and expiry focus", () => {
         );
         expect(afterLateUndo.activeReset).toBe(true);
         expect(afterLateUndo.focusVisible).toBe(true);
+        expect(afterLateUndo.focusOutline).toEqual({
+          style: "solid",
+          width: "3px",
+          color: "rgb(113, 113, 122)",
+        });
         expect(afterLateUndo.focusInView).toBe(true);
 
         await resetByKeyboard();
         const afterKeyboardReset = await readDemoSnapshot(page);
         expect(afterKeyboardReset.activeReset).toBe(true);
         expect(afterKeyboardReset.focusVisible).toBe(true);
+        expect(afterKeyboardReset.focusOutline).toEqual({
+          style: "solid",
+          width: "3px",
+          color: "rgb(113, 113, 122)",
+        });
         expect(afterKeyboardReset.focusInView).toBe(true);
 
         await approveByKeyboard();
@@ -437,6 +455,11 @@ describe("handoff practice undo deadline and expiry focus", () => {
         expect(afterFocusedExpiry.undoButtonPresent).toBe(false);
         expect(afterFocusedExpiry.activeReset).toBe(true);
         expect(afterFocusedExpiry.focusVisible).toBe(true);
+        expect(afterFocusedExpiry.focusOutline).toEqual({
+          style: "solid",
+          width: "3px",
+          color: "rgb(113, 113, 122)",
+        });
         expect(afterFocusedExpiry.focusInView).toBe(true);
 
         await resetByKeyboard();
