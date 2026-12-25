@@ -2164,9 +2164,18 @@ document.documentElement.dataset.ready = "1";
               });
 
             await page.click('[data-ap-action="undo"]');
+            const beforePickCount = Number((await page.textContent("[data-telemetry-count]")) ?? "NaN");
             await page.locator('[data-ap-choice-id="opt-in-beta"]').focus();
             await page.keyboard.press("Tab");
-            await page.keyboard.press(pickKey);
+            if (pickKey === "Enter") {
+              await page.keyboard.down("Enter");
+              await page.keyboard.down("Enter");
+              await page.keyboard.up("Enter");
+            } else {
+              await page.keyboard.press(pickKey);
+            }
+            expect(Number((await page.textContent("[data-telemetry-count]")) ?? "NaN") - beforePickCount).toBe(1);
+            expect(await page.locator('[data-ap-state="recorded"]').count()).toBe(1);
             expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("opt-in-beta");
             expect(await readFocusedControl()).toEqual({
               action: "undo",
