@@ -1167,6 +1167,23 @@ describe("handoff practice undo deadline and expiry focus", () => {
                   ),
               ),
             );
+            await page.keyboard.press("Tab");
+            await page.waitForFunction(() =>
+              Boolean(
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.activeElement?.matches(
+                    'button[data-handoff-relay-step][aria-disabled="true"]',
+                  ),
+              ),
+            );
+            const afterRelayDisabledTab = await readDemoSnapshot(page);
+            expect(afterRelayDisabledTab.focusVisible).toBe(true);
+            expect(afterRelayDisabledTab.focusOutline).toEqual({
+              style: "solid",
+              width: "3px",
+              color: "rgb(0, 0, 0)",
+            });
             await page.evaluate(() => {
               (window as DemoWindow).__handoffPractice?.reset();
             });
