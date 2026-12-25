@@ -4,6 +4,7 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  finalizeFirstActivationMeasurement,
   formatFirstActivationMeasurement,
   guardRequiredScreenRuns,
   measureFirstActivationVisibleEffect,
@@ -696,31 +697,23 @@ describe("invented-pantry-expiry whole-applet browser grader calibration", () =>
                         expectedConsequence: expectedDay28Summary,
                         useTouch,
                       });
-                      const [afterMatches, afterEvents, recordedStatus] = await Promise.all([
+                      const [afterMatches, afterEvents] = await Promise.all([
                         p.getByText(expectedDay28Summary).count(),
                         readEventLog(p),
-                        p.getByRole("status").filter({ hasText: /\bRecorded:\s*"[^"]+"/ }).count(),
                       ]);
-                      const reasons = [...measured.reasons];
-                      if (measured.beforeConsequence !== expectedDefaultSummary) reasons.push("initial-summary-mismatch");
-                      if (
-                        measured.afterConsequence !== expectedDay28Summary &&
-                        !reasons.includes("consequence-text-mismatch")
-                      ) {
-                        reasons.push("consequence-text-mismatch");
-                      }
-                      if (beforeMatches !== 0 && measured.effect.reason !== "consequence-already-visible") {
-                        reasons.push("consequence-not-unique-before");
-                      }
-                      if (afterMatches > 1) reasons.push("consequence-not-unique-after");
-                      if (
-                        afterEvents.picks.length !== beforeEvents.picks.length ||
-                        afterEvents.undos.length !== beforeEvents.undos.length ||
-                        recordedStatus !== 0
-                      ) {
-                        reasons.push("recorded-during-first-activation");
-                      }
-                      firstDay28Tap = { ...measured, reasons, passed: reasons.length === 0 && measured.passed };
+                      firstDay28Tap = await finalizeFirstActivationMeasurement(p, measured, {
+                        expectedBefore: expectedDefaultSummary,
+                        expectedAfter: expectedDay28Summary,
+                        recordedByEvents:
+                          afterEvents.picks.length !== beforeEvents.picks.length ||
+                          afterEvents.undos.length !== beforeEvents.undos.length,
+                        extraReasons: [
+                          ...(beforeMatches !== 0 && measured.effect.reason !== "consequence-already-visible"
+                            ? ["consequence-not-unique-before"]
+                            : []),
+                          ...(afterMatches > 1 ? ["consequence-not-unique-after"] : []),
+                        ],
+                      });
                     },
                   }
                 : adapter;
