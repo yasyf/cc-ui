@@ -210,7 +210,7 @@ export function AgentTree({
   expandedIds: controlledExpandedIds,
   onExpandedChange,
   defaultSelectedId = null,
-  selectedId: controlledSelectedId,
+  selectedId: rawControlledSelectedId,
   onSelect,
   selectRootOnExpand = false,
   reconcileVisibleState = false,
@@ -219,14 +219,17 @@ export function AgentTree({
   renderNodeMeta,
   className,
 }: AgentTreeProps) {
+  const initialSelectedId = defaultSelectedId === "" ? null : defaultSelectedId;
+  const controlledSelectedId =
+    rawControlledSelectedId === "" ? null : rawControlledSelectedId;
   const [uncontrolledExpanded, setUncontrolledExpanded] = React.useState<string[]>(
     () => (defaultExpandedIds ? [...defaultExpandedIds] : collectBranchIds(nodes)),
   );
   const [uncontrolledSelectedId, setUncontrolledSelectedId] = React.useState<string | null>(
-    defaultSelectedId,
+    initialSelectedId,
   );
   const [focusedId, setFocusedId] = React.useState<string | null>(
-    () => defaultSelectedId ?? nodes[0]?.id ?? null,
+    () => initialSelectedId ?? nodes[0]?.id ?? null,
   );
 
   const treeRef = React.useRef<HTMLUListElement | null>(null);
@@ -307,16 +310,15 @@ export function AgentTree({
   }
 
   useIsomorphicLayoutEffect(() => {
+    const prevParents = prevParentMapRef.current;
+    prevParentMapRef.current = parentMap;
+
     if (!reconcileVisibleState) {
-      prevParentMapRef.current = null;
       prevFocusedElRef.current = null;
       lastReconciledControlledRef.current = null;
       lastReconciledUncontrolledRef.current = null;
       return;
     }
-
-    const prevParents = prevParentMapRef.current;
-    prevParentMapRef.current = parentMap;
 
     const reconcileHandler = onReconcileSelect ?? onSelect;
 

@@ -961,6 +961,14 @@ document.documentElement.dataset.fixtureReady = "yes";
           const controlledEmpty = run({ ...ctrlBase, requests: [], selectedId: "t-11" });
           const controlledStayEmpty = run({ ...ctrlBase, requests: [], selectedId: "t-11" });
           const controlledAfterClear = run({ ...ctrlBase, requests: [], selectedId: null });
+          const blankBase = {
+            mountKey: "blank-controlled",
+            defaultOpenRequestId: "faster-map",
+            trackCallbacks: true,
+          };
+          const blankInitial = run({ ...blankBase, requests, selectedId: "" });
+          const blankRerender1 = run({ ...blankBase, requests, selectedId: "" });
+          const blankRerender2 = run({ ...blankBase, requests, selectedId: "" });
           return {
             initialEmptyUncontrolled,
             initialEmptyControlled,
@@ -968,6 +976,9 @@ document.documentElement.dataset.fixtureReady = "yes";
             controlledEmpty,
             controlledStayEmpty,
             controlledAfterClear,
+            blankInitial,
+            blankRerender1,
+            blankRerender2,
           };
         }, DRIVE_FLEET_FIXTURE);
         expect(emptyChecks).toEqual({
@@ -977,6 +988,41 @@ document.documentElement.dataset.fixtureReady = "yes";
           controlledEmpty: { expanded: 0, selected: 0, clears: 1 },
           controlledStayEmpty: { expanded: 0, selected: 0, clears: 0 },
           controlledAfterClear: { expanded: 0, selected: 0, clears: 0 },
+          blankInitial: { expanded: 0, selected: 0, clears: 0 },
+          blankRerender1: { expanded: 0, selected: 0, clears: 0 },
+          blankRerender2: { expanded: 0, selected: 0, clears: 0 },
+        });
+        expect(await readSelectedNodeIds(page)).toEqual({ treeItemIds: [], buttonIds: [] });
+        await activateControl(page.locator('button[data-agent-tree-node="t-11"]'), false);
+        await page.waitForFunction(
+          () =>
+            (window as unknown as { __agentFleetFixture: FleetHarnessApi }).__agentFleetFixture
+              .readEvents()
+              .selectedEvents.length === 1,
+        );
+        expect(await readSelectedNodeIds(page)).toEqual({ treeItemIds: [], buttonIds: [] });
+        expect(await readFleetEvents(page)).toMatchObject({
+          expandedEvents: [],
+          selectedEvents: [{ id: "t-11", label: "T-11", sameRef: true }],
+          clearCount: 0,
+        });
+        const blankAfterEmpty = await page.evaluate(() => {
+          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+            .__agentFleetFixture;
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "blank-controlled",
+            requests: [],
+            defaultOpenRequestId: "faster-map",
+            selectedId: "",
+            trackCallbacks: true,
+          });
+          return fx.readEvents();
+        });
+        expect(blankAfterEmpty).toMatchObject({
+          expandedEvents: [],
+          selectedEvents: [],
+          clearCount: 0,
         });
       });
     },
