@@ -618,7 +618,6 @@ function renderStage() {
   eyebrow.textContent = def.kindLabel;
   const title = document.createElement("h2");
   title.className = "case-title";
-  if (id === "rollout") title.tabIndex = 0;
   title.textContent = def.question;
   const lead = document.createElement("p");
   lead.className = "case-lead";
@@ -776,7 +775,6 @@ function renderStage() {
     recordState: st.recordState,
     openChooserWhenRecorded: id === "alerting",
     showOptionPick: id === "rollout",
-    titleElement: id === "rollout" ? title : null,
     shortcutTarget: document,
     copy: {
       listLabel: `${def.tabTitle} options`,
