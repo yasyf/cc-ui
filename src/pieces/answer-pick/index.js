@@ -1392,9 +1392,6 @@ export function mountAnswerPick(host, options = {}) {
     if (
       !ev.defaultPrevented &&
       ev.repeat &&
-      !ev.ctrlKey &&
-      !ev.metaKey &&
-      !ev.altKey &&
       showList &&
       showOptionPick &&
       (ev.key === "Enter" || ev.key === " ")
