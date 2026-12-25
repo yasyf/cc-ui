@@ -1016,6 +1016,11 @@ describe("handoff practice undo deadline and expiry focus", () => {
             const afterResetTab = await readDemoSnapshot(page);
             expect(afterResetTab.activeOpenApproval).toBe(true);
             expect(afterResetTab.focusVisible).toBe(true);
+            expect(afterResetTab.focusOutline).toEqual({
+              style: "solid",
+              width: "3px",
+              color: "rgb(113, 113, 122)",
+            });
 
             await page.emulateMedia({ reducedMotion: "reduce" });
             await page.waitForFunction(() => {
@@ -1162,6 +1167,23 @@ describe("handoff practice undo deadline and expiry focus", () => {
                   ),
               ),
             );
+            await page.keyboard.press("Tab");
+            await page.waitForFunction(() =>
+              Boolean(
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.activeElement?.matches(
+                    'button[data-handoff-relay-step][aria-disabled="true"]',
+                  ),
+              ),
+            );
+            const afterRelayDisabledTab = await readDemoSnapshot(page);
+            expect(afterRelayDisabledTab.focusVisible).toBe(true);
+            expect(afterRelayDisabledTab.focusOutline).toEqual({
+              style: "solid",
+              width: "3px",
+              color: "rgb(0, 0, 0)",
+            });
             await page.evaluate(() => {
               (window as DemoWindow).__handoffPractice?.reset();
             });

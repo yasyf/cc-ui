@@ -15,11 +15,13 @@
   }
 }
 
-[data-handoff-practice-root] button[data-agent-tree-node]:focus-visible,
-[data-handoff-practice-root] button[data-handoff-decision]:focus-visible,
-[data-handoff-practice-root] button[data-demo-reset]:focus-visible {
+[data-handoff-practice-root] button:focus-visible {
   outline: 3px solid #71717a;
   outline-offset: 1px;
   box-shadow: none;
   transition: none;
+}
+
+[data-handoff-practice-root] button[aria-disabled="true"]:focus-visible {
+  outline-color: #000;
 }
