@@ -48,6 +48,194 @@ const T14_METRO_FIXTURE: AgentMetroMapProps = {
   timePeriod: T14_TIME_PERIOD,
 };
 
+const LONG_STEP_LABELS = ["research", "build", "review"] as const;
+
+const LONG_METRO_FIXTURE: AgentMetroMapProps = {
+  title: "Long agent metro map",
+  lanes: T14_LANES,
+  steps: Array.from({ length: 20 }, (_, i) => {
+    const lane = T14_LANES[i % T14_LANES.length]!;
+    const isSendBack = i % 6 === 2;
+    const startMin = String(i * 2).padStart(2, "0");
+    const endMin = String(i * 2 + 1).padStart(2, "0");
+    return {
+      id: `S${i + 1}`,
+      laneId: lane.id,
+      label: LONG_STEP_LABELS[i % LONG_STEP_LABELS.length]!,
+      window: `7:${startMin}–7:${endMin}`,
+      status: isSendBack ? ("failed" as const) : ("done" as const),
+      ...(isSendBack ? { statusLabel: "Sent back", note: `retry step ${i + 1}` } : {}),
+    };
+  }),
+};
+
+function measureDesktopGeometry() {
+  const mainRect = document.querySelector<HTMLElement>("main")!.getBoundingClientRect();
+  const cardRect = document
+    .querySelector<HTMLElement>('[data-piece="agent-metro-map"]')!
+    .getBoundingClientRect();
+  const map = document.querySelector<HTMLElement>('[data-slot="metro-map"]')!;
+  const mapRect = map.getBoundingClientRect();
+
+  const lines = Array.from(
+    document.querySelectorAll<HTMLElement>('[data-slot="metro-line"]'),
+  ).map((el) => {
+    const r = el.getBoundingClientRect();
+    return { id: el.dataset.laneId ?? "", centerY: r.top + r.height / 2 };
+  });
+
+  const stations = Array.from(
+    document.querySelectorAll<HTMLElement>('[data-slot="metro-station"]'),
+  ).map((el) => {
+    const r = el.getBoundingClientRect();
+    const inner = el.firstElementChild?.getBoundingClientRect();
+    const label = el
+      .querySelector<HTMLElement>('[data-slot="metro-station-label"]')
+      ?.getBoundingClientRect();
+    return {
+      laneId: el.dataset.laneId ?? "",
+      left: r.left,
+      right: r.right,
+      width: r.width,
+      height: r.height,
+      centerX: r.left + r.width / 2,
+      centerY: r.top + r.height / 2,
+      innerLeft: inner?.left ?? 0,
+      innerRight: inner?.right ?? 0,
+      innerWidth: inner?.width ?? 0,
+      innerHeight: inner?.height ?? 0,
+      labelWidth: label?.width ?? 0,
+      labelHeight: label?.height ?? 0,
+    };
+  });
+
+  const buttons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("button[data-metro-interchange]"),
+  ).map((btn) => {
+    const r = btn.getBoundingClientRect();
+    return {
+      left: r.left,
+      right: r.right,
+      width: r.width,
+      height: r.height,
+      centerX: r.left + r.width / 2,
+      centerY: r.top + r.height / 2,
+    };
+  });
+
+  const paths = Array.from(
+    document.querySelectorAll<SVGPathElement>('[data-slot="metro-transfer-path"]'),
+  ).map((path) => {
+    const ctm = path.getScreenCTM()!;
+    const project = (x: number, y: number) => ({
+      x: ctm.a * x + ctm.c * y + ctm.e,
+      y: ctm.b * x + ctm.d * y + ctm.f,
+    });
+    const startRaw = path.getPointAtLength(0);
+    const endRaw = path.getPointAtLength(path.getTotalLength());
+    const nums = (path.getAttribute("d") ?? "").match(/-?\d+(?:\.\d+)?/g) ?? [];
+    const points: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+      points.push(project(Number(nums[i]), Number(nums[i + 1])));
+    }
+    return {
+      start: project(startRaw.x, startRaw.y),
+      end: project(endRaw.x, endRaw.y),
+      points,
+    };
+  });
+
+  return {
+    mainWidth: mainRect.width,
+    mainRight: mainRect.right,
+    cardRight: cardRect.right,
+    mapLeft: mapRect.left,
+    mapRight: mapRect.right,
+    mapScrollWidth: map.scrollWidth,
+    mapClientWidth: map.clientWidth,
+    mapScrollLeft: map.scrollLeft,
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+    lines,
+    stations,
+    buttons,
+    paths,
+  };
+}
+
+function expectAlignedDesktopGeometry(
+  geo: ReturnType<typeof measureDesktopGeometry>,
+  opts: {
+    expectedSteps: number;
+    expectedInterchanges: number;
+    expectScrollable: boolean;
+    minLabelWidth: number;
+  },
+): void {
+  const expectNear = (actual: number, expected: number, tol = 1.5) => {
+    expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tol);
+  };
+  expect(geo.overflow).toBe(false);
+  expect(geo.mainWidth).toBeLessThanOrEqual(721);
+  expect(geo.cardRight).toBeLessThanOrEqual(geo.mainRight + 1);
+  expect(geo.mapRight).toBeLessThanOrEqual(geo.cardRight + 1);
+  if (opts.expectScrollable) {
+    expect(geo.mapScrollWidth).toBeGreaterThan(geo.mapClientWidth + 100);
+  } else {
+    expect(geo.mapScrollWidth).toBeLessThanOrEqual(geo.mapClientWidth + 1);
+  }
+
+  expect(geo.stations).toHaveLength(opts.expectedSteps);
+  expect(geo.buttons).toHaveLength(opts.expectedInterchanges);
+  expect(geo.paths).toHaveLength(opts.expectedInterchanges);
+
+  const lineCenterById = new Map(geo.lines.map((l) => [l.id, l.centerY]));
+  for (let i = 0; i < geo.stations.length; i += 1) {
+    const station = geo.stations[i]!;
+    expect(station.width).toBeGreaterThanOrEqual(68);
+    expect(station.height).toBeGreaterThanOrEqual(36);
+    expect(station.innerWidth).toBeGreaterThanOrEqual(32);
+    expect(station.innerHeight).toBeGreaterThanOrEqual(28);
+    expect(station.innerLeft).toBeGreaterThanOrEqual(station.left - 1);
+    expect(station.innerRight).toBeLessThanOrEqual(station.right + 1);
+    expect(station.labelWidth).toBeGreaterThanOrEqual(opts.minLabelWidth);
+    expect(station.labelHeight).toBeGreaterThanOrEqual(10);
+    expect(station.labelHeight).toBeLessThanOrEqual(40);
+    expectNear(station.centerY, lineCenterById.get(station.laneId)!, 2);
+    if (i > 0) {
+      expect(station.left).toBeGreaterThanOrEqual(geo.stations[i - 1]!.right - 1);
+    }
+  }
+
+  for (let i = 0; i < opts.expectedInterchanges; i += 1) {
+    const btn = geo.buttons[i]!;
+    const path = geo.paths[i]!;
+    const from = geo.stations[i]!;
+    const to = geo.stations[i + 1]!;
+    expect(btn.width).toBeGreaterThanOrEqual(44);
+    expect(btn.height).toBeGreaterThanOrEqual(44);
+    expect(btn.left).toBeGreaterThanOrEqual(from.right - 1);
+    expect(btn.right).toBeLessThanOrEqual(to.left + 1);
+    expectNear(btn.centerY, (from.centerY + to.centerY) / 2, 2);
+
+    expectNear(path.start.x, from.centerX);
+    expectNear(path.start.y, from.centerY);
+    expectNear(path.end.x, to.centerX);
+    expectNear(path.end.y, to.centerY);
+
+    expect(path.points).toHaveLength(4);
+    const [p0, bend1, bend2, p3] = path.points;
+    expectNear(p0!.x, from.centerX);
+    expectNear(p0!.y, from.centerY);
+    expectNear(bend1!.x, btn.centerX);
+    expectNear(bend1!.y, from.centerY);
+    expectNear(bend2!.x, btn.centerX);
+    expectNear(bend2!.y, to.centerY);
+    expectNear((bend1!.y + bend2!.y) / 2, btn.centerY);
+    expectNear(p3!.x, to.centerX);
+    expectNear(p3!.y, to.centerY);
+  }
+}
+
 describe("agent-metro-map pure helpers", () => {
   test("derives T-14 interchange details from input without inventing costs, periods, or reasons", () => {
     const interchanges = buildMetroInterchanges(T14_METRO_FIXTURE);
@@ -189,9 +377,13 @@ import {
 
 const DEFAULT_SPEC: AgentMetroMapProps = ${JSON.stringify(T14_METRO_FIXTURE)};
 const root = createRoot(document.getElementById("metro-host")!);
-flushSync(() => {
-  root.render(<AgentMetroMap {...DEFAULT_SPEC} />);
-});
+const renderSpec = (spec: AgentMetroMapProps) => {
+  flushSync(() => {
+    root.render(<AgentMetroMap {...spec} />);
+  });
+};
+renderSpec(DEFAULT_SPEC);
+(window as unknown as { __renderMetroSpec: (spec: AgentMetroMapProps) => void }).__renderMetroSpec = renderSpec;
 document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
@@ -438,6 +630,14 @@ document.documentElement.dataset.fixtureReady = "yes";
                 expect(btn.left).toBeGreaterThan(initial.buttons[i - 1]!.left);
               }
             }
+
+            const initialGeo = await page.evaluate(measureDesktopGeometry);
+            expectAlignedDesktopGeometry(initialGeo, {
+              expectedSteps: 5,
+              expectedInterchanges: 4,
+              expectScrollable: false,
+              minLabelWidth: 10,
+            });
           }
 
           const thirdUnfocusedShadow = initial.buttons[2]!.unfocusedShadow;
@@ -647,6 +847,52 @@ document.documentElement.dataset.fixtureReady = "yes";
             inViewport: true,
             overflow: false,
           });
+
+          if (viewport.width >= 768) {
+            await page.evaluate((spec: AgentMetroMapProps) => {
+              (
+                window as unknown as {
+                  __renderMetroSpec: (next: AgentMetroMapProps) => void;
+                }
+              ).__renderMetroSpec(spec);
+            }, LONG_METRO_FIXTURE);
+            const longGeo = await page.evaluate(measureDesktopGeometry);
+            expectAlignedDesktopGeometry(longGeo, {
+              expectedSteps: 20,
+              expectedInterchanges: 19,
+              expectScrollable: true,
+              minLabelWidth: 20,
+            });
+
+            await page.evaluate(() => {
+              const map = document.querySelector<HTMLElement>(
+                '[data-slot="metro-map"]',
+              )!;
+              map.scrollLeft = map.scrollWidth;
+            });
+            const scrolledGeo = await page.evaluate(measureDesktopGeometry);
+            expect(scrolledGeo.mapScrollLeft).toBeGreaterThan(0);
+            expectAlignedDesktopGeometry(scrolledGeo, {
+              expectedSteps: 20,
+              expectedInterchanges: 19,
+              expectScrollable: true,
+              minLabelWidth: 20,
+            });
+            const lastStation = scrolledGeo.stations[19]!;
+            const lastButton = scrolledGeo.buttons[18]!;
+            expect(lastStation.right).toBeLessThanOrEqual(
+              scrolledGeo.mapRight + 1,
+            );
+            expect(lastStation.left).toBeGreaterThanOrEqual(
+              scrolledGeo.mapLeft - 1,
+            );
+            expect(lastButton.right).toBeLessThanOrEqual(
+              scrolledGeo.mapRight + 1,
+            );
+            expect(lastButton.left).toBeGreaterThanOrEqual(
+              scrolledGeo.mapLeft - 1,
+            );
+          }
         });
       },
       25_000,

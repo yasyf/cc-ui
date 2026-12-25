@@ -72,6 +72,12 @@ const LINE_DOT_CLASSES: readonly string[] = [
   "border-2 border-muted-foreground bg-secondary",
 ];
 
+const METRO_ROW_UNIT = 64;
+const METRO_STATION_UNIT = 72;
+const METRO_TRANSFER_UNIT = 44;
+const METRO_STATION_MIN_REM = METRO_STATION_UNIT / 16;
+const METRO_TRANSFER_MIN_REM = METRO_TRANSFER_UNIT / 16;
+
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" && typeof window.document !== "undefined"
     ? React.useLayoutEffect
@@ -323,9 +329,9 @@ function MetroTracksSvg({
   interchanges: readonly AgentMetroInterchange[];
   selectedInterchangeId: string | null;
 }) {
-  const rowUnit = 64;
-  const stationUnit = 60;
-  const transferUnit = 40;
+  const rowUnit = METRO_ROW_UNIT;
+  const stationUnit = METRO_STATION_UNIT;
+  const transferUnit = METRO_TRANSFER_UNIT;
   const stride = stationUnit + transferUnit;
   const safeSteps = Math.max(1, stepCount);
   const totalTrackCols = safeSteps * 2 - 1;
@@ -529,10 +535,12 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
   const normalizedTitle = normalizeOptionalText(title);
   const cardAriaLabel =
     normalizeOptionalText(ariaLabel) ?? normalizedTitle ?? "Agent metro map";
+  const stationTrack = `minmax(${METRO_STATION_MIN_REM}rem, ${METRO_STATION_UNIT}fr)`;
+  const transferTrack = `minmax(${METRO_TRANSFER_MIN_REM}rem, ${METRO_TRANSFER_UNIT}fr)`;
   const desktopGridTemplateColumns =
     steps.length <= 1
-      ? "minmax(6rem, 6.25rem) minmax(0, 1fr)"
-      : `minmax(6rem, 6.25rem) repeat(${steps.length - 1}, minmax(0, 3fr) minmax(2.75rem, 2fr)) minmax(0, 3fr)`;
+      ? `minmax(6rem, 6.25rem) ${stationTrack}`
+      : `minmax(6rem, 6.25rem) repeat(${steps.length - 1}, ${stationTrack} ${transferTrack}) ${stationTrack}`;
 
   return (
     <AgentPieceCard
@@ -571,7 +579,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
             gridTemplateColumns: desktopGridTemplateColumns,
             gridTemplateRows: `repeat(${lanes.length}, 1fr)`,
           }}
-          className="flex min-w-0 flex-col gap-2 md:grid md:items-center md:gap-0 md:rounded-lg md:border md:bg-muted/20 md:p-3"
+          className="flex min-w-0 flex-col gap-2 md:grid md:w-0 md:min-w-full md:items-center md:gap-0 md:overflow-x-auto md:rounded-lg md:border md:bg-muted/20 md:p-3"
         >
           {lanes.map((lane, laneIdx) => {
             const dotClass =
