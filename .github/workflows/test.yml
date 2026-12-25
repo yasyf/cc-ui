@@ -71,6 +71,7 @@ jobs:
           --path-ignore-patterns=test/funding-date-applet-grader.test.ts
           --path-ignore-patterns=test/hall-refund-applet-grader.test.ts
           --path-ignore-patterns=test/layout-experience-applet-grader.test.ts
+          --path-ignore-patterns=test/live.test.ts
           --path-ignore-patterns=test/market-stalls-applet-grader.test.ts
           --path-ignore-patterns=test/mug-returns-applet-grader.test.ts
           --path-ignore-patterns=test/mural-restore-applet-grader.test.ts
@@ -368,6 +369,7 @@ jobs:
           bun test
           ./test/hall-refund-applet-grader.test.ts
           ./test/layout-experience-applet-grader.test.ts
+          ./test/live.test.ts
           ./test/market-stalls-applet-grader.test.ts
           ./test/mug-returns-applet-grader.test.ts
           ./test/mural-restore-applet-grader.test.ts
