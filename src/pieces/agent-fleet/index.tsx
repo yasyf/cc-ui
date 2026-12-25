@@ -13,7 +13,12 @@ export type { AgentTreeNode, AgentTreeNodeRenderState, AgentTreeStatus };
 export interface AgentFleetProps
   extends Omit<
     AgentTreeProps,
-    "nodes" | "defaultExpandedIds" | "expandedIds" | "selectRootOnExpand"
+    | "nodes"
+    | "defaultExpandedIds"
+    | "expandedIds"
+    | "selectRootOnExpand"
+    | "reconcileVisibleState"
+    | "onReconcileSelect"
   > {
   /** Request roots and descendants; every node must have a non-blank, globally unique public `id`. */
   requests: readonly AgentTreeNode[];
@@ -161,7 +166,9 @@ export function AgentFleet({
       expandedIds={effectiveExpandedIds}
       onExpandedChange={handleExpandedChange}
       onSelect={handleSelect}
+      onReconcileSelect={onSelect}
       selectRootOnExpand
+      reconcileVisibleState
       className={cn(
         "[&_button]:min-h-11 [&_button]:min-w-11 [&_[data-slot=agent-tree-row]>span[aria-hidden=true]]:size-11",
         className,
