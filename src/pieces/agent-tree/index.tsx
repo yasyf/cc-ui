@@ -48,10 +48,10 @@ export interface AgentTreeProps {
   ) => void;
   defaultSelectedId?: string | null;
   selectedId?: string | null;
-  onSelect?: (node: AgentTreeNode) => void;
+  onSelect?: (node: AgentTreeNode | null) => void;
   selectRootOnExpand?: boolean;
   reconcileVisibleState?: boolean;
-  onReconcileSelect?: (node: AgentTreeNode) => void;
+  onReconcileSelect?: (node: AgentTreeNode | null) => void;
   renderNodeMeta?: (
     node: AgentTreeNode,
     state: AgentTreeNodeRenderState,
@@ -316,13 +316,19 @@ export function AgentTree({
     const prevParents = prevParentMapRef.current;
     prevParentMapRef.current = parentMap;
 
+    const reconcileHandler = onReconcileSelect ?? onSelect;
+
     const notifyReconciled = (resolvedId: string | null) => {
-      if (!resolvedId || !onReconcileSelect) return;
+      if (!reconcileHandler) return;
+      if (resolvedId === null) {
+        reconcileHandler(null);
+        return;
+      }
       const targetNode = visibleNodes.find(
         (entry) => entry.node.id === resolvedId,
       )?.node;
       if (targetNode) {
-        onReconcileSelect(targetNode);
+        reconcileHandler(targetNode);
       }
     };
 
@@ -396,6 +402,7 @@ export function AgentTree({
     effectiveUncontrolledSelectedId,
     focusedId,
     onReconcileSelect,
+    onSelect,
     parentMap,
     reconcileVisibleState,
     uncontrolledSelectedId,

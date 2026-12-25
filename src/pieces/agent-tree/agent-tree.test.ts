@@ -64,6 +64,27 @@ const ALT_TREE_FIXTURE: AgentTreeNode[] = [
   },
 ];
 
+interface TreeRenderOptions {
+  mountKey?: string;
+  reconcileVisibleState?: boolean;
+  useReconcileSelect?: boolean;
+  keepEvents?: boolean;
+}
+
+interface TreeHarnessApi {
+  renderTree: (
+    nodes: AgentTreeNode[],
+    title?: string,
+    selectedId?: string | null,
+    opts?: TreeRenderOptions,
+  ) => void;
+  readSelectCalls: () => number;
+  readEvents: () => {
+    selectEvents: (string | null)[];
+    reconcileEvents: (string | null)[];
+  };
+}
+
 describe("agent-tree pure helpers", () => {
   test("collects branch ids, flattens visible nodes, and formats run count and cost", () => {
     expect(collectBranchIds(COORDINATOR_TREE_FIXTURE)).toEqual(["coordinator", "t-14", "t-15"]);
@@ -98,31 +119,56 @@ const DEFAULT_NODES: AgentTreeNode[] = ${JSON.stringify(COORDINATOR_TREE_FIXTURE
 const host = document.getElementById("tree-host")!;
 const root = createRoot(host);
 
-let selectCalls = 0;
+let selectEvents: (string | null)[] = [];
+let reconcileEvents: (string | null)[] = [];
 
 function renderTree(
   nodes: AgentTreeNode[],
   title = "Agent tree",
   selectedId?: string | null,
+  opts?: {
+    mountKey?: string;
+    reconcileVisibleState?: boolean;
+    useReconcileSelect?: boolean;
+    keepEvents?: boolean;
+  },
 ) {
-  selectCalls = 0;
+  if (!opts?.keepEvents) {
+    selectEvents = [];
+    reconcileEvents = [];
+  }
   flushSync(() => {
     root.render(
       <AgentTree
-        key={title}
+        key={opts?.mountKey ?? title}
         title={title}
         nodes={nodes}
         selectedId={selectedId}
-        onSelect={() => {
-          selectCalls += 1;
+        reconcileVisibleState={opts?.reconcileVisibleState}
+        onSelect={(node) => {
+          selectEvents.push(node ? node.id : null);
         }}
+        onReconcileSelect={
+          opts?.useReconcileSelect
+            ? (node) => {
+                reconcileEvents.push(node ? node.id : null);
+              }
+            : undefined
+        }
       />,
     );
   });
 }
 
 function readSelectCalls() {
-  return selectCalls;
+  return selectEvents.length;
+}
+
+function readEvents() {
+  return {
+    selectEvents: [...selectEvents],
+    reconcileEvents: [...reconcileEvents],
+  };
 }
 
 renderTree(DEFAULT_NODES);
@@ -130,8 +176,9 @@ renderTree(DEFAULT_NODES);
   __agentTreeFixture: {
     renderTree: typeof renderTree;
     readSelectCalls: typeof readSelectCalls;
+    readEvents: typeof readEvents;
   };
-}).__agentTreeFixture = { renderTree, readSelectCalls };
+}).__agentTreeFixture = { renderTree, readSelectCalls, readEvents };
 document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
@@ -349,6 +396,179 @@ document.documentElement.dataset.fixtureReady = "yes";
             ).__agentTreeFixture.readSelectCalls(),
           }));
           expect(controlledFoldState).toEqual({ treeItemIds: [], buttonIds: [], selectCalls: 0 });
+
+          // Opted-in standalone controlled AgentTree with only onSelect receives replacement and clear once
+          await page.evaluate((nodes: AgentTreeNode[]) => {
+            const fx = (
+              window as unknown as { __agentTreeFixture: TreeHarnessApi }
+            ).__agentTreeFixture;
+            fx.renderTree(nodes, "Controlled fallback", "t-14-r4", {
+              mountKey: "reconcile-fallback",
+              reconcileVisibleState: true,
+            });
+          }, COORDINATOR_TREE_FIXTURE);
+          expect(
+            await page.evaluate(() =>
+              (
+                window as unknown as { __agentTreeFixture: TreeHarnessApi }
+              ).__agentTreeFixture.readEvents(),
+            ),
+          ).toEqual({ selectEvents: [], reconcileEvents: [] });
+
+          await activateControl(
+            page.locator('button[data-agent-tree-fold="t-14"]'),
+            viewport.hasTouch,
+          );
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('[data-node-id="t-14"]')
+                ?.getAttribute("aria-expanded") === "false",
+          );
+          expect(
+            await page.evaluate(() =>
+              (
+                window as unknown as { __agentTreeFixture: TreeHarnessApi }
+              ).__agentTreeFixture.readEvents(),
+            ),
+          ).toEqual({ selectEvents: ["t-14"], reconcileEvents: [] });
+
+          const afterControlledEmpty = await page.evaluate((nodes: AgentTreeNode[]) => {
+            const fx = (
+              window as unknown as { __agentTreeFixture: TreeHarnessApi }
+            ).__agentTreeFixture;
+            fx.renderTree(nodes, "Controlled fallback", "t-14", {
+              mountKey: "reconcile-fallback",
+              reconcileVisibleState: true,
+            });
+            const afterAccept = fx.readEvents();
+            fx.renderTree([], "Controlled fallback", "t-14", {
+              mountKey: "reconcile-fallback",
+              reconcileVisibleState: true,
+            });
+            const afterEmpty = fx.readEvents();
+            fx.renderTree([], "Controlled fallback", null, {
+              mountKey: "reconcile-fallback",
+              reconcileVisibleState: true,
+              keepEvents: true,
+            });
+            const afterAcceptClear = fx.readEvents();
+            return { afterAccept, afterEmpty, afterAcceptClear };
+          }, COORDINATOR_TREE_FIXTURE);
+          expect(afterControlledEmpty).toEqual({
+            afterAccept: { selectEvents: [], reconcileEvents: [] },
+            afterEmpty: { selectEvents: [null], reconcileEvents: [] },
+            afterAcceptClear: { selectEvents: [null], reconcileEvents: [] },
+          });
+
+          // Prefers onReconcileSelect over onSelect when both are supplied
+          await page.evaluate((nodes: AgentTreeNode[]) => {
+            const fx = (
+              window as unknown as { __agentTreeFixture: TreeHarnessApi }
+            ).__agentTreeFixture;
+            fx.renderTree(nodes, "Controlled prefer", "t-14-r4", {
+              mountKey: "reconcile-prefer",
+              reconcileVisibleState: true,
+              useReconcileSelect: true,
+            });
+          }, COORDINATOR_TREE_FIXTURE);
+          await activateControl(
+            page.locator('button[data-agent-tree-fold="t-14"]'),
+            viewport.hasTouch,
+          );
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('[data-node-id="t-14"]')
+                ?.getAttribute("aria-expanded") === "false",
+          );
+          const preferEvents = await page.evaluate(() => {
+            const fx = (
+              window as unknown as { __agentTreeFixture: TreeHarnessApi }
+            ).__agentTreeFixture;
+            const afterFold = fx.readEvents();
+            fx.renderTree([], "Controlled prefer", "t-14", {
+              mountKey: "reconcile-prefer",
+              reconcileVisibleState: true,
+              useReconcileSelect: true,
+            });
+            const afterEmpty = fx.readEvents();
+            return { afterFold, afterEmpty };
+          });
+          expect(preferEvents).toEqual({
+            afterFold: { selectEvents: [], reconcileEvents: ["t-14"] },
+            afterEmpty: { selectEvents: [], reconcileEvents: [null] },
+          });
+
+          // Initially empty unselected trees do not emit a clear
+          const initiallyEmptyEvents = await page.evaluate(() => {
+            const fx = (
+              window as unknown as { __agentTreeFixture: TreeHarnessApi }
+            ).__agentTreeFixture;
+            fx.renderTree([], "Empty controlled", null, {
+              mountKey: "empty-controlled",
+              reconcileVisibleState: true,
+            });
+            const controlled = fx.readEvents();
+            fx.renderTree([], "Empty uncontrolled", undefined, {
+              mountKey: "empty-uncontrolled",
+              reconcileVisibleState: true,
+            });
+            const uncontrolled = fx.readEvents();
+            return { controlled, uncontrolled };
+          });
+          expect(initiallyEmptyEvents).toEqual({
+            controlled: { selectEvents: [], reconcileEvents: [] },
+            uncontrolled: { selectEvents: [], reconcileEvents: [] },
+          });
+
+          // Uncontrolled opted-in selected tree emits null once when emptied
+          await page.evaluate((nodes: AgentTreeNode[]) => {
+            const fx = (
+              window as unknown as { __agentTreeFixture: TreeHarnessApi }
+            ).__agentTreeFixture;
+            fx.renderTree(nodes, "Uncontrolled empty", undefined, {
+              mountKey: "uncontrolled-empty",
+              reconcileVisibleState: true,
+            });
+          }, COORDINATOR_TREE_FIXTURE);
+          await activateControl(
+            page.locator('button[data-agent-tree-node="t-14"]'),
+            viewport.hasTouch,
+          );
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('[data-node-id="t-14"]')
+                ?.getAttribute("aria-selected") === "true",
+          );
+          const uncontrolledEmptyResult = await page.evaluate(() => {
+            const fx = (
+              window as unknown as { __agentTreeFixture: TreeHarnessApi }
+            ).__agentTreeFixture;
+            const afterSelect = fx.readEvents();
+            fx.renderTree([], "Uncontrolled empty", undefined, {
+              mountKey: "uncontrolled-empty",
+              reconcileVisibleState: true,
+            });
+            const afterEmpty = fx.readEvents();
+            fx.renderTree([], "Uncontrolled empty", undefined, {
+              mountKey: "uncontrolled-empty",
+              reconcileVisibleState: true,
+              keepEvents: true,
+            });
+            const afterStayEmpty = fx.readEvents();
+            const remainingSelected = document.querySelectorAll(
+              '#tree-host [aria-selected="true"]',
+            ).length;
+            return { afterSelect, afterEmpty, afterStayEmpty, remainingSelected };
+          });
+          expect(uncontrolledEmptyResult).toEqual({
+            afterSelect: { selectEvents: ["t-14"], reconcileEvents: [] },
+            afterEmpty: { selectEvents: [null], reconcileEvents: [] },
+            afterStayEmpty: { selectEvents: [null], reconcileEvents: [] },
+            remainingSelected: 0,
+          });
 
           // Props-driven check: swap to completely different tree
           const swappedText = await page.evaluate((altNodes: AgentTreeNode[]) => {

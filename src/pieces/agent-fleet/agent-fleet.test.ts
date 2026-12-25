@@ -106,10 +106,11 @@ interface FleetRenderOptions {
   defaultOpenRequestId?: string | null;
   selectedId?: string | null;
   trackCallbacks?: boolean;
+  trackExpanded?: boolean;
 }
 
 interface FleetEventsSnapshot {
-  selectedEvents: { id: string; label: string; sameRef: boolean }[];
+  selectedEvents: ({ id: string; label: string; sameRef: boolean } | null)[];
   expandedEvents: { expandedIds: string[]; changedId: string; expanded: boolean }[];
   metaEvents: { id: string; sameRef: boolean }[];
 }
@@ -281,7 +282,7 @@ const DEFAULT_REQUESTS: AgentTreeNode[] = ${JSON.stringify(DRIVE_FLEET_FIXTURE)}
 const root = createRoot(document.getElementById("fleet-host")!);
 
 let currentRequests: AgentTreeNode[] = DEFAULT_REQUESTS;
-let selectedEvents: { id: string; label: string; sameRef: boolean }[] = [];
+let selectedEvents: ({ id: string; label: string; sameRef: boolean } | null)[] = [];
 let expandedEvents: { expandedIds: string[]; changedId: string; expanded: boolean }[] = [];
 let metaEvents: { id: string; sameRef: boolean }[] = [];
 
@@ -299,6 +300,7 @@ function renderFleet(opts: {
   defaultOpenRequestId?: string | null;
   selectedId?: string | null;
   trackCallbacks?: boolean;
+  trackExpanded?: boolean;
 }) {
   currentRequests = opts.requests;
   flushSync(() => {
@@ -312,16 +314,20 @@ function renderFleet(opts: {
         onSelect={
           opts.trackCallbacks
             ? (node) => {
-                selectedEvents.push({
-                  id: node.id,
-                  label: node.label,
-                  sameRef: containsRef(currentRequests, node),
-                });
+                selectedEvents.push(
+                  node
+                    ? {
+                        id: node.id,
+                        label: node.label,
+                        sameRef: containsRef(currentRequests, node),
+                      }
+                    : null,
+                );
               }
             : undefined
         }
         onExpandedChange={
-          opts.trackCallbacks
+          opts.trackCallbacks || opts.trackExpanded
             ? (expandedIds, changedId, expanded) => {
                 expandedEvents.push({ expandedIds: [...expandedIds], changedId, expanded });
               }
@@ -693,7 +699,11 @@ document.documentElement.dataset.fixtureReady = "yes";
           buttonIds: ["req-alpha"],
         });
 
-        const selectedPublicId = afterSelectEvents.selectedEvents[0]!.id;
+        const selectedEvent = afterSelectEvents.selectedEvents[0];
+        if (!selectedEvent) {
+          throw new Error("Expected selected event for req-beta");
+        }
+        const selectedPublicId = selectedEvent.id;
         await renderNeighbors(
           [NEIGHBOR_REQUESTS_FIXTURE[1]!, NEIGHBOR_REQUESTS_FIXTURE[2]!],
           selectedPublicId,
@@ -902,6 +912,90 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(afterRemoveLastChildEvents.selectedEvents).toEqual([
           { id: "t-14", label: "T-14", sameRef: true },
         ]);
+
+        await renderPromoted([]);
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: [],
+          buttonIds: [],
+        });
+        expect(await readSwitchState(page)).toEqual({
+          visibleNodeIds: [],
+          currentIds: [],
+          tabStopIds: [],
+          activeNode: null,
+        });
+        const afterEmptyEvents = await readFleetEvents(page);
+        expect(afterEmptyEvents.expandedEvents).toEqual([]);
+        expect(afterEmptyEvents.selectedEvents).toEqual([null]);
+
+        await renderPromoted([]);
+        const afterStayEmptyEvents = await readFleetEvents(page);
+        expect(afterStayEmptyEvents.expandedEvents).toEqual([]);
+        expect(afterStayEmptyEvents.selectedEvents).toEqual([]);
+
+        const emptyFleetChecks = await page.evaluate((requests: AgentTreeNode[]) => {
+          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+            .__agentFleetFixture;
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "empty-uncontrolled",
+            requests: [],
+            trackCallbacks: true,
+          });
+          const initialEmptyUncontrolled = fx.readEvents();
+
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "empty-controlled-unselected",
+            requests: [],
+            selectedId: null,
+            trackCallbacks: true,
+          });
+          const initialEmptyControlled = fx.readEvents();
+
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "empty-controlled-selected",
+            requests,
+            defaultOpenRequestId: "faster-map",
+            selectedId: "t-11",
+            trackCallbacks: true,
+          });
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "empty-controlled-selected",
+            requests: [],
+            defaultOpenRequestId: "faster-map",
+            selectedId: "t-11",
+            trackCallbacks: true,
+          });
+          const controlledEmpty = fx.readEvents();
+
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "empty-controlled-selected",
+            requests: [],
+            defaultOpenRequestId: "faster-map",
+            selectedId: null,
+            trackCallbacks: true,
+          });
+          const controlledAfterClear = fx.readEvents();
+
+          return {
+            initialEmptyUncontrolled,
+            initialEmptyControlled,
+            controlledEmpty,
+            controlledAfterClear,
+          };
+        }, DRIVE_FLEET_FIXTURE);
+        expect(emptyFleetChecks.initialEmptyUncontrolled.expandedEvents).toEqual([]);
+        expect(emptyFleetChecks.initialEmptyUncontrolled.selectedEvents).toEqual([]);
+        expect(emptyFleetChecks.initialEmptyControlled.expandedEvents).toEqual([]);
+        expect(emptyFleetChecks.initialEmptyControlled.selectedEvents).toEqual([]);
+        expect(emptyFleetChecks.controlledEmpty.expandedEvents).toEqual([]);
+        expect(emptyFleetChecks.controlledEmpty.selectedEvents).toEqual([null]);
+        expect(emptyFleetChecks.controlledAfterClear.expandedEvents).toEqual([]);
+        expect(emptyFleetChecks.controlledAfterClear.selectedEvents).toEqual([]);
       });
     },
     25_000,
@@ -1047,6 +1141,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             requests,
             defaultOpenRequestId: "faster-map",
             selectedId: "t-11",
+            trackExpanded: true,
           });
         }, DRIVE_FLEET_FIXTURE);
 
@@ -1067,7 +1162,12 @@ document.documentElement.dataset.fixtureReady = "yes";
           treeItemIds: [],
           buttonIds: [],
         });
+        expect(await readFleetEvents(page)).toMatchObject({
+          expandedEvents: [{ expandedIds: ["dark-mode"], changedId: "dark-mode", expanded: true }],
+          selectedEvents: [],
+        });
 
+        await resetEvents();
         await activateControl(page.locator('button[data-agent-tree-fold="faster-map"]'), false);
         await waitForOpen("faster-map");
         expect(await readSelectedNodeIds(page)).toEqual({
@@ -1075,6 +1175,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           buttonIds: ["t-11"],
         });
 
+        await resetEvents();
         await activateControl(page.locator('button[data-agent-tree-fold="dark-mode"]'), false);
         await waitForOpen("dark-mode");
 
@@ -1086,6 +1187,10 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(await readSelectedNodeIds(page)).toEqual({
           treeItemIds: [],
           buttonIds: [],
+        });
+        expect(await readFleetEvents(page)).toMatchObject({
+          expandedEvents: [{ expandedIds: ["dark-mode"], changedId: "dark-mode", expanded: true }],
+          selectedEvents: [],
         });
       });
     },

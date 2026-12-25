@@ -517,7 +517,12 @@ export function OrchardPracticeApp({
     scrollLogEventIntoView(stage, pendingReplayEvent.id);
   }, [pendingReplayEvent]);
 
-  const handleTreeSelect = React.useCallback((node: AgentTreeNode) => {
+  const handleTreeSelect = React.useCallback((node: AgentTreeNode | null) => {
+    if (!node) {
+      setTreeSelectedId(null);
+      setAnnouncement("Cleared tree selection.");
+      return;
+    }
     setTreeSelectedId(node.id);
     if (node.id === "t-15-s6") {
       setAnnouncement(
