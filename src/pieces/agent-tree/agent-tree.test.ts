@@ -98,16 +98,40 @@ const DEFAULT_NODES: AgentTreeNode[] = ${JSON.stringify(COORDINATOR_TREE_FIXTURE
 const host = document.getElementById("tree-host")!;
 const root = createRoot(host);
 
-function renderTree(nodes: AgentTreeNode[], title = "Agent tree") {
+let selectCalls = 0;
+
+function renderTree(
+  nodes: AgentTreeNode[],
+  title = "Agent tree",
+  selectedId?: string | null,
+) {
+  selectCalls = 0;
   flushSync(() => {
-    root.render(<AgentTree key={title} title={title} nodes={nodes} />);
+    root.render(
+      <AgentTree
+        key={title}
+        title={title}
+        nodes={nodes}
+        selectedId={selectedId}
+        onSelect={() => {
+          selectCalls += 1;
+        }}
+      />,
+    );
   });
+}
+
+function readSelectCalls() {
+  return selectCalls;
 }
 
 renderTree(DEFAULT_NODES);
 (window as unknown as {
-  __agentTreeFixture: { renderTree: typeof renderTree };
-}).__agentTreeFixture = { renderTree };
+  __agentTreeFixture: {
+    renderTree: typeof renderTree;
+    readSelectCalls: typeof readSelectCalls;
+  };
+}).__agentTreeFixture = { renderTree, readSelectCalls };
 document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
@@ -291,6 +315,40 @@ document.documentElement.dataset.fixtureReady = "yes";
           // ArrowRight re-expands Coordinator
           await page.keyboard.press("ArrowRight");
           await page.waitForFunction(() => document.querySelector('[data-node-id="t-14"]') !== null);
+
+          // Controlled selection: folding selected child's parent must not silently highlight parent
+          await page.evaluate((nodes: AgentTreeNode[]) => {
+            const fx = (window as unknown as {
+              __agentTreeFixture: {
+                renderTree: (
+                  nodes: AgentTreeNode[],
+                  title?: string,
+                  selectedId?: string | null,
+                ) => void;
+              };
+            }).__agentTreeFixture;
+            fx.renderTree(nodes, "Controlled fold", "t-14-r4");
+          }, COORDINATOR_TREE_FIXTURE);
+          await activateControl(page.locator('button[data-agent-tree-fold="t-14"]'), viewport.hasTouch);
+          await page.waitForFunction(
+            () => document.querySelector('[data-node-id="t-14"]')?.getAttribute("aria-expanded") === "false",
+          );
+          const controlledFoldState = await page.evaluate(() => ({
+            treeItemIds: Array.from(
+              document.querySelectorAll<HTMLElement>('#tree-host [data-node-id][aria-selected="true"]'),
+              (el) => el.dataset.nodeId ?? "",
+            ),
+            buttonIds: Array.from(
+              document.querySelectorAll<HTMLElement>(
+                '#tree-host button[data-agent-tree-node][data-selected="true"], #tree-host button[data-agent-tree-node][aria-current="true"]',
+              ),
+              (el) => el.getAttribute("data-agent-tree-node") ?? "",
+            ),
+            selectCalls: (
+              window as unknown as { __agentTreeFixture: { readSelectCalls: () => number } }
+            ).__agentTreeFixture.readSelectCalls(),
+          }));
+          expect(controlledFoldState).toEqual({ treeItemIds: [], buttonIds: [], selectCalls: 0 });
 
           // Props-driven check: swap to completely different tree
           const swappedText = await page.evaluate((altNodes: AgentTreeNode[]) => {

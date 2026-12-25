@@ -50,6 +50,8 @@ export interface AgentTreeProps {
   selectedId?: string | null;
   onSelect?: (node: AgentTreeNode) => void;
   selectRootOnExpand?: boolean;
+  reconcileVisibleState?: boolean;
+  onReconcileSelect?: (node: AgentTreeNode) => void;
   renderNodeMeta?: (
     node: AgentTreeNode,
     state: AgentTreeNodeRenderState,
@@ -116,6 +118,88 @@ function buildParentMap(nodes: readonly AgentTreeNode[]): Map<string, string | n
   return parents;
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
+function resolveVisibleId(
+  targetId: string | null,
+  visibleIds: ReadonlySet<string>,
+  parentMap: ReadonlyMap<string, string | null>,
+  prevParentMap: ReadonlyMap<string, string | null> | null,
+  visibleNodes: readonly VisibleAgentTreeNode[],
+): string | null {
+  if (!targetId) return null;
+  if (visibleIds.has(targetId)) return targetId;
+
+  const visited = new Set<string>([targetId]);
+  let cursor = parentMap.get(targetId) ?? null;
+  while (cursor && !visited.has(cursor)) {
+    if (visibleIds.has(cursor)) return cursor;
+    visited.add(cursor);
+    cursor = parentMap.get(cursor) ?? null;
+  }
+
+  if (!parentMap.has(targetId) && prevParentMap) {
+    let prevCursor = prevParentMap.get(targetId) ?? null;
+    while (prevCursor && !visited.has(prevCursor)) {
+      if (visibleIds.has(prevCursor)) return prevCursor;
+      visited.add(prevCursor);
+      prevCursor = parentMap.has(prevCursor)
+        ? parentMap.get(prevCursor) ?? null
+        : prevParentMap.get(prevCursor) ?? null;
+    }
+  }
+
+  return visibleNodes[0]?.node.id ?? null;
+}
+
+function getRootActiveElement(el: Element | null): Element | null {
+  if (!el) return null;
+  const root = el.getRootNode();
+  if (root && "activeElement" in root) {
+    return (root as Document | ShadowRoot).activeElement;
+  }
+  return el.ownerDocument?.activeElement ?? null;
+}
+
+function getFocusedElementInTree(treeEl: HTMLUListElement | null): HTMLElement | null {
+  if (!treeEl || typeof HTMLElement === "undefined") return null;
+  const active = getRootActiveElement(treeEl);
+  return active instanceof HTMLElement && treeEl.contains(active) ? active : null;
+}
+
+function isFocusLostToDocument(treeEl: HTMLUListElement): boolean {
+  const root = treeEl.getRootNode();
+  const doc = treeEl.ownerDocument;
+  if (typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot) {
+    if (root.activeElement !== null) return false;
+    const docActive = doc.activeElement;
+    return (
+      !docActive ||
+      docActive === doc.body ||
+      docActive === doc.documentElement ||
+      docActive === root.host
+    );
+  }
+  const docActive = doc.activeElement;
+  return !docActive || docActive === doc.body || docActive === doc.documentElement;
+}
+
+function findNodeButton(
+  treeEl: HTMLUListElement | null,
+  nodeRefs: ReadonlyMap<string, HTMLButtonElement>,
+  id: string,
+): HTMLButtonElement | null {
+  const refEl = nodeRefs.get(id);
+  if (refEl?.isConnected) return refEl;
+  if (!treeEl) return null;
+  return (
+    Array.from(
+      treeEl.querySelectorAll<HTMLButtonElement>("button[data-agent-tree-node]"),
+    ).find((btn) => btn.getAttribute("data-agent-tree-node") === id) ?? null
+  );
+}
+
 export function AgentTree({
   nodes,
   title,
@@ -128,6 +212,8 @@ export function AgentTree({
   selectedId: controlledSelectedId,
   onSelect,
   selectRootOnExpand = false,
+  reconcileVisibleState = false,
+  onReconcileSelect,
   renderNodeMeta,
   className,
 }: AgentTreeProps) {
@@ -141,37 +227,168 @@ export function AgentTree({
     () => defaultSelectedId ?? nodes[0]?.id ?? null,
   );
 
+  const treeRef = React.useRef<HTMLUListElement | null>(null);
   const nodeRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+  const prevParentMapRef = React.useRef<Map<string, string | null> | null>(null);
+  const prevFocusedElRef = React.useRef<HTMLElement | null>(null);
+  const lastReconciledControlledRef = React.useRef<{
+    selectedId: string;
+    resolvedId: string | null;
+  } | null>(null);
 
   const activeExpandedIds = controlledExpandedIds ?? uncontrolledExpanded;
   const expandedSet = React.useMemo(
     () => new Set(activeExpandedIds),
     [activeExpandedIds],
   );
-  const activeSelectedId =
-    controlledSelectedId !== undefined ? controlledSelectedId : uncontrolledSelectedId;
 
   const visibleNodes = React.useMemo(
     () => flattenVisibleNodes(nodes, expandedSet),
     [nodes, expandedSet],
   );
+  const visibleIds = React.useMemo(
+    () => new Set(visibleNodes.map((entry) => entry.node.id)),
+    [visibleNodes],
+  );
   const parentMap = React.useMemo(() => buildParentMap(nodes), [nodes]);
+  const prevParentMap = reconcileVisibleState ? prevParentMapRef.current : null;
 
-  const effectiveFocusedId = React.useMemo(() => {
-    const visibleIds = new Set(visibleNodes.map((entry) => entry.node.id));
-    if (focusedId && visibleIds.has(focusedId)) return focusedId;
-    let cursor = focusedId ? parentMap.get(focusedId) ?? null : null;
-    while (cursor) {
-      if (visibleIds.has(cursor)) return cursor;
-      cursor = parentMap.get(cursor) ?? null;
+  const effectiveUncontrolledSelectedId = React.useMemo(
+    () =>
+      !reconcileVisibleState || uncontrolledSelectedId === null
+        ? uncontrolledSelectedId
+        : resolveVisibleId(
+            uncontrolledSelectedId,
+            visibleIds,
+            parentMap,
+            prevParentMap,
+            visibleNodes,
+          ),
+    [
+      reconcileVisibleState,
+      uncontrolledSelectedId,
+      visibleIds,
+      parentMap,
+      prevParentMap,
+      visibleNodes,
+    ],
+  );
+
+  const activeSelectedId =
+    controlledSelectedId !== undefined
+      ? controlledSelectedId
+      : effectiveUncontrolledSelectedId;
+
+  const effectiveFocusedId = React.useMemo(
+    () =>
+      resolveVisibleId(
+        focusedId,
+        visibleIds,
+        parentMap,
+        prevParentMap,
+        visibleNodes,
+      ) ?? visibleNodes[0]?.node.id ?? null,
+    [focusedId, visibleIds, parentMap, prevParentMap, visibleNodes],
+  );
+
+  if (reconcileVisibleState) {
+    const currentFocusedInTree = getFocusedElementInTree(treeRef.current);
+    if (currentFocusedInTree) {
+      prevFocusedElRef.current = currentFocusedInTree;
+    } else if (prevFocusedElRef.current?.isConnected) {
+      prevFocusedElRef.current = null;
     }
-    return visibleNodes[0]?.node.id ?? null;
-  }, [focusedId, parentMap, visibleNodes]);
+  }
 
-  const focusNode = React.useCallback((id: string) => {
-    setFocusedId(id);
-    nodeRefs.current.get(id)?.focus();
-  }, []);
+  useIsomorphicLayoutEffect(() => {
+    if (!reconcileVisibleState) {
+      prevParentMapRef.current = null;
+      prevFocusedElRef.current = null;
+      lastReconciledControlledRef.current = null;
+      return;
+    }
+
+    const prevParents = prevParentMapRef.current;
+    prevParentMapRef.current = parentMap;
+
+    if (controlledSelectedId === undefined) {
+      lastReconciledControlledRef.current = null;
+      if (uncontrolledSelectedId !== effectiveUncontrolledSelectedId) {
+        setUncontrolledSelectedId(effectiveUncontrolledSelectedId);
+      }
+    } else if (controlledSelectedId === null || visibleIds.has(controlledSelectedId)) {
+      lastReconciledControlledRef.current = null;
+    } else {
+      const last = lastReconciledControlledRef.current;
+      const keepLast =
+        last !== null &&
+        last.selectedId === controlledSelectedId &&
+        (last.resolvedId === null
+          ? visibleNodes.length === 0
+          : visibleIds.has(last.resolvedId));
+      if (!keepLast) {
+        const anchorId =
+          last !== null && last.selectedId === controlledSelectedId && last.resolvedId
+            ? last.resolvedId
+            : controlledSelectedId;
+        const resolvedId = resolveVisibleId(
+          anchorId,
+          visibleIds,
+          parentMap,
+          prevParents,
+          visibleNodes,
+        );
+        lastReconciledControlledRef.current = {
+          selectedId: controlledSelectedId,
+          resolvedId,
+        };
+        if (resolvedId) {
+          const targetNode = visibleNodes.find(
+            (entry) => entry.node.id === resolvedId,
+          )?.node;
+          if (targetNode) {
+            (onReconcileSelect ?? onSelect)?.(targetNode);
+          }
+        }
+      }
+    }
+
+    if (focusedId !== effectiveFocusedId) {
+      setFocusedId(effectiveFocusedId);
+    }
+
+    const prevFocused = prevFocusedElRef.current;
+    const treeEl = treeRef.current;
+    if (prevFocused && !prevFocused.isConnected) {
+      prevFocusedElRef.current = null;
+      if (treeEl && effectiveFocusedId && isFocusLostToDocument(treeEl)) {
+        findNodeButton(treeEl, nodeRefs.current, effectiveFocusedId)?.focus();
+      }
+    }
+  }, [
+    controlledSelectedId,
+    effectiveFocusedId,
+    effectiveUncontrolledSelectedId,
+    focusedId,
+    onReconcileSelect,
+    onSelect,
+    parentMap,
+    reconcileVisibleState,
+    uncontrolledSelectedId,
+    visibleIds,
+    visibleNodes,
+  ]);
+
+  const focusNode = React.useCallback(
+    (id: string) => {
+      setFocusedId(id);
+      const target = reconcileVisibleState
+        ? findNodeButton(treeRef.current, nodeRefs.current, id)
+        : nodeRefs.current.get(id);
+      target?.focus();
+    },
+    [reconcileVisibleState],
+  );
 
   const selectNode = React.useCallback(
     (node: AgentTreeNode) => {
@@ -425,6 +642,7 @@ export function AgentTree({
       contentClassName="px-3 sm:px-6"
     >
       <ul
+        ref={treeRef}
         role="tree"
         aria-label={ariaLabel ?? title ?? "Agent tree"}
         data-slot="agent-tree-list"
