@@ -1,3 +1,4 @@
+import type { AgentTreeNode } from "../../pieces/agent-fleet/index.tsx";
 import {
   formatDecisionLabel,
   formatHandoffsSummary,
@@ -91,3 +92,27 @@ export const T14_SUMMARY_TEXT = formatHandoffsSummary(
 );
 
 export const T14_DECISION_LABEL = formatDecisionLabel(T14_DECISION);
+
+export const FLEET_PRACTICE_REQUESTS: readonly AgentTreeNode[] = [
+  {
+    id: "faster-map",
+    label: "Faster map",
+    role: "Request",
+    status: "running",
+    summary: "2 tasks · T-11, T-12",
+    children: [
+      { id: "t-11", label: "T-11", role: "Tile cache", status: "done" },
+      { id: "t-12", label: "T-12", role: "Route index", status: "running" },
+    ],
+  },
+  {
+    id: "dark-mode",
+    label: "Dark mode",
+    role: "Request",
+    status: "waiting",
+    summary: "1 task · T-13",
+    children: [
+      { id: "t-13", label: "T-13", role: "Theme tokens", status: "waiting" },
+    ],
+  },
+];

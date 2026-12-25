@@ -1,6 +1,8 @@
 @import "../../shadcn/styles.css";
 @source "../../shadcn";
 @source "../../pieces/agent-shared";
+@source "../../pieces/agent-tree";
+@source "../../pieces/agent-fleet";
 @source "../../pieces/handoff-swimlanes";
 @source "./";
 
@@ -9,4 +11,12 @@
     min-height: 44px;
     min-width: 44px;
   }
+}
+
+[data-handoff-practice-root] button[data-agent-tree-node]:focus-visible,
+[data-handoff-practice-root] button[data-handoff-decision]:focus-visible {
+  outline: 3px solid #71717a;
+  outline-offset: 1px;
+  box-shadow: none;
+  transition: none;
 }

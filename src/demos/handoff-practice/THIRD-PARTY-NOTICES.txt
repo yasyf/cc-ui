@@ -15,8 +15,16 @@ Summary of included third-party components:
 - react-dom (19.3.1, including react-dom/client) — MIT
 - scheduler (0.28.0, transitive dependency of react-dom) — MIT
 - radix-ui (1.9.1) and bundled @radix-ui/* transitive packages — MIT
+  - @radix-ui/react-collapsible (1.2.6)
   - @radix-ui/react-compose-refs (1.1.7)
+  - @radix-ui/react-context (1.3.2)
+  - @radix-ui/react-id (1.1.7)
+  - @radix-ui/react-presence (1.1.15)
+  - @radix-ui/react-primitive (2.2.4)
   - @radix-ui/react-slot (1.5.4)
+  - @radix-ui/react-use-controllable-state (1.3.4)
+  - @radix-ui/react-use-effect-event (0.0.7)
+  - @radix-ui/react-use-layout-effect (1.1.6)
   - @radix-ui/utils (0.0.6)
 - class-variance-authority (0.7.1) — Apache-2.0
 - clsx (2.1.1, transitive dependency of class-variance-authority) — MIT
@@ -67,8 +75,16 @@ SOFTWARE.
 Packages bundled into demos/handoff-practice/handoff-practice.js (unused Radix
 primitives and their separate dependencies are tree-shaken out):
 - radix-ui@1.9.1
+- @radix-ui/react-collapsible@1.2.6
 - @radix-ui/react-compose-refs@1.1.7
+- @radix-ui/react-context@1.3.2
+- @radix-ui/react-id@1.1.7
+- @radix-ui/react-presence@1.1.15
+- @radix-ui/react-primitive@2.2.4
 - @radix-ui/react-slot@1.5.4
+- @radix-ui/react-use-controllable-state@1.3.4
+- @radix-ui/react-use-effect-event@0.0.7
+- @radix-ui/react-use-layout-effect@1.1.6
 - @radix-ui/utils@0.0.6
 Repository: https://github.com/radix-ui/primitives
 Upstream ref: release commit b5b4708147b873f5b372451f2181ce589c837109
@@ -432,6 +448,7 @@ SOFTWARE.
 
 Source files included via `src/shadcn/` and `src/pieces/agent-shared/`:
 - `src/shadcn/ui/card.tsx` (from `apps/v4/registry/new-york-v4/ui/card.tsx`)
+- `src/shadcn/ui/collapsible.tsx` (from `apps/v4/registry/new-york-v4/ui/collapsible.tsx`)
 - `src/shadcn/ui/button.tsx` (from `apps/v4/registry/new-york-v4/ui/button.tsx`)
 - `src/pieces/agent-shared/badge.tsx` (from `apps/v4/registry/new-york-v4/ui/badge.tsx`)
 - `src/shadcn/styles.css` theme tokens (from `apps/v4/app/globals.css`)

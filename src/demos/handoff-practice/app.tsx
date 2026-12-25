@@ -1,4 +1,5 @@
 import * as React from "react";
+import { AgentFleet } from "../../pieces/agent-fleet/index.tsx";
 import { AgentStatusBadge, Badge } from "../../pieces/agent-shared/index.tsx";
 import { HandoffSwimlanes } from "../../pieces/handoff-swimlanes/index.tsx";
 import { Button } from "../../shadcn/ui/button.tsx";
@@ -10,6 +11,7 @@ import {
   CardTitle,
 } from "../../shadcn/ui/card.tsx";
 import {
+  FLEET_PRACTICE_REQUESTS,
   PRACTICE_BANNER_TEXT,
   T14_DECISION,
   T14_DECISION_LABEL,
@@ -254,7 +256,7 @@ export function HandoffPracticeApp({
     requestFocus(decisionOpen ? "approve" : "decision-trigger");
   }, [decisionOpen, expireUndoWindow, requestFocus]);
 
-  const handleAppKeyDown = React.useCallback(
+  const handleApprovalKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
       if (event.key === "Escape" && decisionOpen) {
         event.preventDefault();
@@ -285,7 +287,6 @@ export function HandoffPracticeApp({
     <div
       ref={appRef}
       data-handoff-practice-app=""
-      onKeyDown={handleAppKeyDown}
       className="flex min-w-0 flex-col gap-4 text-foreground"
     >
       <header
@@ -320,129 +321,149 @@ export function HandoffPracticeApp({
         </div>
       </header>
 
-      <Card
-        data-slot="demo-lead-summary"
-        className="min-w-0 gap-0! overflow-hidden py-4!"
+      <div
+        data-slot="approval-practice-area"
+        onKeyDown={handleApprovalKeyDown}
+        className="flex min-w-0 flex-col gap-4"
       >
-        <CardHeader className="min-w-0 grid-cols-1 gap-1.5 px-4! pb-3 sm:px-6!">
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <AgentStatusBadge
-                status={approved ? "done" : "waiting"}
-                label={approved ? "Saved (practice)" : "Pending approval"}
-                slot="lead-approval-badge"
-                size="default"
-              />
-              {T14_DECISION.at ? (
-                <span
-                  data-slot="lead-approval-time"
-                  className="font-mono text-xs tabular-nums text-muted-foreground"
-                >
-                  {T14_DECISION.at}
-                </span>
-              ) : null}
-            </div>
-            <Badge variant="outline" data-slot="lead-handoff-summary">
-              {T14_SUMMARY_TEXT}
-            </Badge>
-          </div>
-          <CardTitle
-            data-slot="lead-approval-title"
-            className="min-w-0 [overflow-wrap:anywhere] text-base leading-snug"
-          >
-            {T14_DECISION_LABEL}
-          </CardTitle>
-          <CardDescription
-            data-slot="lead-approval-description"
-            className="min-w-0 [overflow-wrap:anywhere]"
-          >
-            {approved
-              ? undoRemainingSec > 0
-                ? `Saved (practice) locally — nothing is sent. Undo stays available for ${undoRemainingSec} s below.`
-                : "Saved (practice) locally — nothing is sent. Undo window ended; use Reset practice to start over."
-              : "Waiting on approval after V2 passed at 6:58. Earlier V1 sent back B1 (“label still overlaps at 390 px”), and B2 fixed it."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex min-w-0 flex-col gap-2.5 px-4! sm:px-6!">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant={approved || decisionOpen ? "outline" : "default"}
-              data-demo-open-approval=""
-              aria-expanded={decisionOpen}
-              onClick={handleToggleApprovalFromLead}
-              className="h-auto! min-h-11 min-w-11 w-full cursor-pointer whitespace-normal! px-4! py-2.5! [overflow-wrap:anywhere] sm:w-auto"
-            >
-              {decisionOpen
-                ? "Hide approval detail"
-                : approved
-                  ? "Show approval detail"
-                  : "Review approval"}
-            </Button>
-          </div>
-          <p
-            role="status"
-            aria-live="polite"
-            data-slot="demo-announcement"
-            className="m-0 min-h-[2.75rem] min-w-0 [overflow-wrap:anywhere] rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground"
-          >
-            {announcement}
-          </p>
-        </CardContent>
-      </Card>
-
-      <HandoffSwimlanes
-        title="T-14 handoff swimlanes"
-        description="Follow R1 → B1 → V1 (sent back) → B2 → V2, then open the decision diamond to inspect and approve Merge T-14 · map.js."
-        lanes={T14_LANES}
-        steps={T14_STEPS}
-        handoffs={T14_HANDOFFS}
-        decision={currentDecision}
-        decisionOpen={decisionOpen}
-        onDecisionOpenChange={handleDecisionOpenChange}
-        onApprove={handleApprove}
-      />
-
-      {approved ? (
-        <section
-          aria-label="Practice approval receipt"
-          data-slot="approval-receipt"
-          className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-primary/40 bg-card px-4 py-3.5 shadow-xs sm:px-6"
+        <Card
+          data-slot="demo-lead-summary"
+          className="min-w-0 gap-0! overflow-hidden py-4!"
         >
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Badge variant="secondary" data-slot="approval-saved-badge">
-                Saved (practice)
+          <CardHeader className="min-w-0 grid-cols-1 gap-1.5 px-4! pb-3 sm:px-6!">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <AgentStatusBadge
+                  status={approved ? "done" : "waiting"}
+                  label={approved ? "Saved (practice)" : "Pending approval"}
+                  slot="lead-approval-badge"
+                  size="default"
+                />
+                {T14_DECISION.at ? (
+                  <span
+                    data-slot="lead-approval-time"
+                    className="font-mono text-xs tabular-nums text-muted-foreground"
+                  >
+                    {T14_DECISION.at}
+                  </span>
+                ) : null}
+              </div>
+              <Badge variant="outline" data-slot="lead-handoff-summary">
+                {T14_SUMMARY_TEXT}
               </Badge>
-              <span
-                data-slot="approval-undo-window"
-                className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+            </div>
+            <CardTitle
+              data-slot="lead-approval-title"
+              className="min-w-0 [overflow-wrap:anywhere] text-base leading-snug"
+            >
+              {T14_DECISION_LABEL}
+            </CardTitle>
+            <CardDescription
+              data-slot="lead-approval-description"
+              className="min-w-0 [overflow-wrap:anywhere]"
+            >
+              {approved
+                ? undoRemainingSec > 0
+                  ? `Saved (practice) locally — nothing is sent. Undo stays available for ${undoRemainingSec} s below.`
+                  : "Saved (practice) locally — nothing is sent. Undo window ended; use Reset practice to start over."
+                : "Waiting on approval after V2 passed at 6:58. Earlier V1 sent back B1 (“label still overlaps at 390 px”), and B2 fixed it."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex min-w-0 flex-col gap-2.5 px-4! sm:px-6!">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant={approved || decisionOpen ? "outline" : "default"}
+                data-demo-open-approval=""
+                aria-expanded={decisionOpen}
+                onClick={handleToggleApprovalFromLead}
+                className="h-auto! min-h-11 min-w-11 w-full cursor-pointer whitespace-normal! px-4! py-2.5! [overflow-wrap:anywhere] sm:w-auto"
               >
-                {undoRemainingSec > 0
-                  ? `Undo available for ${undoRemainingSec} s`
-                  : `Undo window ended (${UNDO_WINDOW_SECONDS} s)`}
-              </span>
+                {decisionOpen
+                  ? "Hide approval detail"
+                  : approved
+                    ? "Show approval detail"
+                    : "Review approval"}
+              </Button>
             </div>
             <p
-              data-slot="approval-receipt-detail"
-              className="m-0 min-w-0 [overflow-wrap:anywhere] text-sm text-foreground"
+              role="status"
+              aria-live="polite"
+              data-slot="demo-announcement"
+              className="m-0 min-h-[2.75rem] min-w-0 [overflow-wrap:anywhere] rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground"
             >
-              {`${T14_DECISION_LABEL} approved locally. Nothing is sent.`}
+              {announcement}
             </p>
-          </div>
-          {undoRemainingSec > 0 ? (
-            <Button
-              type="button"
-              variant="outline"
-              data-demo-undo=""
-              onClick={handleUndo}
-              className="h-auto! min-h-11 min-w-11 w-full shrink-0 cursor-pointer whitespace-normal! px-4! py-2.5! [overflow-wrap:anywhere] sm:w-auto"
-            >
-              Undo
-            </Button>
-          ) : null}
-        </section>
-      ) : null}
+          </CardContent>
+        </Card>
+
+        <HandoffSwimlanes
+          title="T-14 handoff swimlanes"
+          description="Follow R1 → B1 → V1 (sent back) → B2 → V2, then open the decision diamond to inspect and approve Merge T-14 · map.js."
+          lanes={T14_LANES}
+          steps={T14_STEPS}
+          handoffs={T14_HANDOFFS}
+          decision={currentDecision}
+          decisionOpen={decisionOpen}
+          onDecisionOpenChange={handleDecisionOpenChange}
+          onApprove={handleApprove}
+        />
+
+        {approved ? (
+          <section
+            aria-label="Practice approval receipt"
+            data-slot="approval-receipt"
+            className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-primary/40 bg-card px-4 py-3.5 shadow-xs sm:px-6"
+          >
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Badge variant="secondary" data-slot="approval-saved-badge">
+                  Saved (practice)
+                </Badge>
+                <span
+                  data-slot="approval-undo-window"
+                  className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                >
+                  {undoRemainingSec > 0
+                    ? `Undo available for ${undoRemainingSec} s`
+                    : `Undo window ended (${UNDO_WINDOW_SECONDS} s)`}
+                </span>
+              </div>
+              <p
+                data-slot="approval-receipt-detail"
+                className="m-0 min-w-0 [overflow-wrap:anywhere] text-sm text-foreground"
+              >
+                {`${T14_DECISION_LABEL} approved locally. Nothing is sent.`}
+              </p>
+            </div>
+            {undoRemainingSec > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                data-demo-undo=""
+                onClick={handleUndo}
+                className="h-auto! min-h-11 min-w-11 w-full shrink-0 cursor-pointer whitespace-normal! px-4! py-2.5! [overflow-wrap:anywhere] sm:w-auto"
+              >
+                Undo
+              </Button>
+            ) : null}
+          </section>
+        ) : null}
+      </div>
+
+      <section
+        aria-label="Request switching practice"
+        data-slot="fleet-practice-section"
+        className="min-w-0"
+      >
+        <AgentFleet
+          title="Request switching practice"
+          description="Separate example, not linked to the approval above. Open Faster map or Dark mode to switch requests; opening one folds the other."
+          ariaLabel="Request switching practice"
+          requests={FLEET_PRACTICE_REQUESTS}
+          defaultOpenRequestId="faster-map"
+        />
+      </section>
     </div>
   );
 }
