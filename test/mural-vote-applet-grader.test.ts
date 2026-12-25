@@ -5,8 +5,13 @@ import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.
 import {
   activateControl,
   assertRequiredScreenRuns,
+  finalizeFirstActivationMeasurement,
+  formatFirstActivationMeasurement,
   guardRequiredScreenRuns,
+  measureFirstActivationVisibleEffect,
+  readEventLog,
   runViewportCasesConcurrently,
+  type FirstActivationMeasurement,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -26,6 +31,7 @@ import {
   readBoundVoteCounts,
   type MuralCandidateId,
   type MuralCandidateLabel,
+  type MuralStepExpectation,
   type MuralVoteGradeReport,
   type MuralVoteOutcomeSnapshot,
   type MuralVotePageAdapter,
@@ -576,6 +582,12 @@ describe("invented-mural-vote whole-applet browser grader calibration", () => {
     async () => {
       const authorDecision = loadDecisionInput("invented-mural-vote").decision as unknown as MuralAuthorDecision;
       const grading = buildMuralVoteGradingSpec(loadDecisionGrading("invented-mural-vote"));
+      const defaultStep = buildMuralStepExpectation("x-18-default", 18);
+      const x8Step = buildMuralStepExpectation("x-8", 8);
+      const summaryOf = (step: MuralStepExpectation) =>
+        `Active pick at x = ${step.setting}: ${step.winners[0] ?? ""} alone, Round 2 final ${MURAL_RIVER} ${step.finals.river} vs ${MURAL_FOREST} ${step.finals.forest} (${step.transfers.forest} to ${MURAL_FOREST}, ${step.transfers.river} to ${MURAL_RIVER}).`;
+      const expectedDefaultSummary = summaryOf(defaultStep);
+      const expectedX8Summary = summaryOf(x8Step);
       const adapter = createReferenceMuralVoteAdapter();
 
       const cases: readonly AppletVariant[] = [
@@ -640,12 +652,52 @@ describe("invented-mural-vote whole-applet browser grader calibration", () => {
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeMuralVoteApplet(page, grading, adapter);
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            let firstX8Tap = null as FirstActivationMeasurement | null;
+            const runAdapter: MuralVotePageAdapter =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? {
+                    ...adapter,
+                    setStarsToForest: async (p, setting, useTouch) => {
+                      if (firstX8Tap || setting !== x8Step.setting) {
+                        return adapter.setStarsToForest(p, setting, useTouch);
+                      }
+                      const [beforeMatches, beforeEvents] = await Promise.all([
+                        p.getByText(expectedX8Summary).count(),
+                        readEventLog(p),
+                      ]);
+                      const measured = await measureFirstActivationVisibleEffect({
+                        control: p.locator('button.x-btn[data-x="8"]'),
+                        consequence: p.locator("[data-active-text]"),
+                        expectedConsequence: expectedX8Summary,
+                        useTouch,
+                      });
+                      const [afterMatches, afterEvents] = await Promise.all([
+                        p.getByText(expectedX8Summary).count(),
+                        readEventLog(p),
+                      ]);
+                      firstX8Tap = await finalizeFirstActivationMeasurement(p, measured, {
+                        expectedBefore: expectedDefaultSummary,
+                        expectedAfter: expectedX8Summary,
+                        recordedByEvents:
+                          afterEvents.picks.length !== beforeEvents.picks.length ||
+                          afterEvents.undos.length !== beforeEvents.undos.length,
+                        extraReasons: [
+                          ...(beforeMatches !== 0 && measured.effect.reason !== "consequence-already-visible"
+                            ? ["consequence-not-unique-before"]
+                            : []),
+                          ...(afterMatches > 1 ? ["consequence-not-unique-after"] : []),
+                        ],
+                      });
+                    },
+                  }
+                : adapter;
+            const report = await gradeMuralVoteApplet(page, grading, runAdapter);
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, unrelatedStatusCount, unrelatedStatusVisible, firstX8Tap };
           },
         });
 
@@ -659,9 +711,19 @@ describe("invented-mural-vote whole-applet browser grader calibration", () => {
 
           const reportFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
           const workingRun = reportFor("working");
+          if (workingRun?.firstX8Tap) {
+            console.log(
+              formatFirstActivationMeasurement("mural-vote-first-activation", viewport.label, workingRun.firstX8Tap),
+            );
+          }
           expect(workingRun).toBeDefined();
           if (!workingRun) continue;
           const working = workingRun.report;
+          if (viewport.width === 390 && viewport.height === 844) {
+            expect(workingRun.firstX8Tap?.trustedPointerTypes).toEqual(["touch"]);
+            expect(workingRun.firstX8Tap?.reasons).toEqual([]);
+            expect(workingRun.firstX8Tap?.passed).toBe(true);
+          }
 
           expect(workingRun.unrelatedStatusCount).toBe(1);
           expect(workingRun.unrelatedStatusVisible).toBe(true);
