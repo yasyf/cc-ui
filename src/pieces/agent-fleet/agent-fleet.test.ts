@@ -807,6 +807,17 @@ document.documentElement.dataset.fixtureReady = "yes";
           tabStopIds: ["t-14"],
           activeNode: "t-14",
         });
+        const afterReplaceEvents = await readFleetEvents(page);
+        expect(afterReplaceEvents.expandedEvents).toEqual([]);
+        expect(afterReplaceEvents.selectedEvents).toEqual([
+          { id: "t-14", label: "T-14", sameRef: true },
+        ]);
+
+        await page.evaluate(() => {
+          (
+            window as unknown as { __agentFleetFixture: FleetHarnessApi }
+          ).__agentFleetFixture.resetEvents();
+        });
 
         await activateControl(page.locator('button[data-agent-tree-node="t-14"]'), false);
         await page.waitForFunction(
@@ -860,6 +871,11 @@ document.documentElement.dataset.fixtureReady = "yes";
           tabStopIds: ["t-14"],
           activeNode: "t-14",
         });
+        const afterRemoveFocusedEvents = await readFleetEvents(page);
+        expect(afterRemoveFocusedEvents.expandedEvents).toEqual([]);
+        expect(afterRemoveFocusedEvents.selectedEvents).toEqual([
+          { id: "t-14", label: "T-14", sameRef: true },
+        ]);
 
         await activateControl(page.locator('button[data-agent-tree-node="t-14-r2"]'), false);
         await page.locator("#before-fleet").focus();
@@ -881,6 +897,11 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(
           await page.evaluate(() => document.activeElement?.id ?? null),
         ).toBe("before-fleet");
+        const afterRemoveLastChildEvents = await readFleetEvents(page);
+        expect(afterRemoveLastChildEvents.expandedEvents).toEqual([]);
+        expect(afterRemoveLastChildEvents.selectedEvents).toEqual([
+          { id: "t-14", label: "T-14", sameRef: true },
+        ]);
       });
     },
     25_000,
@@ -1016,6 +1037,56 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(arrowToFasterEvents.selectedEvents).toEqual([
           { id: "faster-map", label: "Faster map", sameRef: true },
         ]);
+
+        await page.evaluate((requests: AgentTreeNode[]) => {
+          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+            .__agentFleetFixture;
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "controlled-no-handler",
+            requests,
+            defaultOpenRequestId: "faster-map",
+            selectedId: "t-11",
+          });
+        }, DRIVE_FLEET_FIXTURE);
+
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["t-11"],
+          buttonIds: ["t-11"],
+        });
+
+        await activateControl(page.locator('button[data-agent-tree-node="dark-mode"]'), false);
+        await waitForOpen("dark-mode");
+
+        expect(await readSwitchState(page)).toMatchObject({
+          visibleNodeIds: ["faster-map", "dark-mode", "t-13"],
+          currentIds: [],
+          tabStopIds: ["dark-mode"],
+        });
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: [],
+          buttonIds: [],
+        });
+
+        await activateControl(page.locator('button[data-agent-tree-fold="faster-map"]'), false);
+        await waitForOpen("faster-map");
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: ["t-11"],
+          buttonIds: ["t-11"],
+        });
+
+        await activateControl(page.locator('button[data-agent-tree-fold="dark-mode"]'), false);
+        await waitForOpen("dark-mode");
+
+        expect(await readSwitchState(page)).toMatchObject({
+          visibleNodeIds: ["faster-map", "dark-mode", "t-13"],
+          currentIds: [],
+          tabStopIds: ["dark-mode"],
+        });
+        expect(await readSelectedNodeIds(page)).toEqual({
+          treeItemIds: [],
+          buttonIds: [],
+        });
       });
     },
     25_000,

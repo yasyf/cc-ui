@@ -235,6 +235,10 @@ export function AgentTree({
     selectedId: string;
     resolvedId: string | null;
   } | null>(null);
+  const lastReconciledUncontrolledRef = React.useRef<{
+    fromId: string | null;
+    toId: string | null;
+  } | null>(null);
 
   const activeExpandedIds = controlledExpandedIds ?? uncontrolledExpanded;
   const expandedSet = React.useMemo(
@@ -305,50 +309,71 @@ export function AgentTree({
       prevParentMapRef.current = null;
       prevFocusedElRef.current = null;
       lastReconciledControlledRef.current = null;
+      lastReconciledUncontrolledRef.current = null;
       return;
     }
 
     const prevParents = prevParentMapRef.current;
     prevParentMapRef.current = parentMap;
 
+    const notifyReconciled = (resolvedId: string | null) => {
+      if (!resolvedId || !onReconcileSelect) return;
+      const targetNode = visibleNodes.find(
+        (entry) => entry.node.id === resolvedId,
+      )?.node;
+      if (targetNode) {
+        onReconcileSelect(targetNode);
+      }
+    };
+
     if (controlledSelectedId === undefined) {
       lastReconciledControlledRef.current = null;
-      if (uncontrolledSelectedId !== effectiveUncontrolledSelectedId) {
+      if (uncontrolledSelectedId === effectiveUncontrolledSelectedId) {
+        lastReconciledUncontrolledRef.current = null;
+      } else {
         setUncontrolledSelectedId(effectiveUncontrolledSelectedId);
+        const last = lastReconciledUncontrolledRef.current;
+        const alreadyNotified =
+          last !== null &&
+          last.fromId === uncontrolledSelectedId &&
+          last.toId === effectiveUncontrolledSelectedId;
+        if (!alreadyNotified) {
+          lastReconciledUncontrolledRef.current = {
+            fromId: uncontrolledSelectedId,
+            toId: effectiveUncontrolledSelectedId,
+          };
+          notifyReconciled(effectiveUncontrolledSelectedId);
+        }
       }
-    } else if (controlledSelectedId === null || visibleIds.has(controlledSelectedId)) {
-      lastReconciledControlledRef.current = null;
     } else {
-      const last = lastReconciledControlledRef.current;
-      const keepLast =
-        last !== null &&
-        last.selectedId === controlledSelectedId &&
-        (last.resolvedId === null
-          ? visibleNodes.length === 0
-          : visibleIds.has(last.resolvedId));
-      if (!keepLast) {
-        const anchorId =
-          last !== null && last.selectedId === controlledSelectedId && last.resolvedId
-            ? last.resolvedId
-            : controlledSelectedId;
-        const resolvedId = resolveVisibleId(
-          anchorId,
-          visibleIds,
-          parentMap,
-          prevParents,
-          visibleNodes,
-        );
-        lastReconciledControlledRef.current = {
-          selectedId: controlledSelectedId,
-          resolvedId,
-        };
-        if (resolvedId) {
-          const targetNode = visibleNodes.find(
-            (entry) => entry.node.id === resolvedId,
-          )?.node;
-          if (targetNode) {
-            (onReconcileSelect ?? onSelect)?.(targetNode);
-          }
+      lastReconciledUncontrolledRef.current = null;
+      if (controlledSelectedId === null || visibleIds.has(controlledSelectedId)) {
+        lastReconciledControlledRef.current = null;
+      } else {
+        const last = lastReconciledControlledRef.current;
+        const keepLast =
+          last !== null &&
+          last.selectedId === controlledSelectedId &&
+          (last.resolvedId === null
+            ? visibleNodes.length === 0
+            : visibleIds.has(last.resolvedId));
+        if (!keepLast) {
+          const anchorId =
+            last !== null && last.selectedId === controlledSelectedId && last.resolvedId
+              ? last.resolvedId
+              : controlledSelectedId;
+          const resolvedId = resolveVisibleId(
+            anchorId,
+            visibleIds,
+            parentMap,
+            prevParents,
+            visibleNodes,
+          );
+          lastReconciledControlledRef.current = {
+            selectedId: controlledSelectedId,
+            resolvedId,
+          };
+          notifyReconciled(resolvedId);
         }
       }
     }
@@ -371,7 +396,6 @@ export function AgentTree({
     effectiveUncontrolledSelectedId,
     focusedId,
     onReconcileSelect,
-    onSelect,
     parentMap,
     reconcileVisibleState,
     uncontrolledSelectedId,
