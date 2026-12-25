@@ -1,8 +1,18 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
-import { guardRequiredScreenRuns, runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
+import {
+  finalizeFirstActivationMeasurement,
+  formatFirstActivationMeasurement,
+  guardRequiredScreenRuns,
+  installEventListeners,
+  measureFirstActivationVisibleEffect,
+  readEventLog,
+  removeEventListeners,
+  runViewportCasesConcurrently,
+  type FirstActivationMeasurement,
+} from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
@@ -834,6 +844,70 @@ function formatVariantSummary(name: string, report: ParcelMixGradeReport): strin
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | scenarios=${report.scenarios.passed}(tie25=${report.scenarios.tieAt25Ok},tie50=${report.scenarios.tieAt50Ok},flip=${report.scenarios.flipOk},dyn=${report.scenarios.dynamicPicturesOk}) | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},mix=${report.digits.mixPreservedOk}) | choices=${report.choices.passed}(undoMix=${report.choices.mixPreservedAfterUndoOk}) | reasons=${reasons}`;
 }
 
+function formatExpectedSingleWinnerLine(step: ParcelMixScenarioStepExpectation): string {
+  const winnerLabel = step.expectedWinners[0];
+  if (step.expectedWinners.length !== 1 || !winnerLabel) {
+    throw new Error(`Expected a single winner for ${step.key}, got ${step.expectedWinners.length}`);
+  }
+  const winnerRow = step.expectedRows.find((row) => row.label === winnerLabel);
+  if (!winnerRow) {
+    throw new Error(`Missing expected row for winner ${winnerLabel} at ${step.key}`);
+  }
+  return `Current computed winner (${step.fragileSharePct}% fragile): ${winnerRow.label} wins at ${formatExactPct(winnerRow.expectedRate)} expected intact (${formatExactPct(winnerRow.stdContrib)} standard + ${formatExactPct(winnerRow.frgContrib)} fragile).`;
+}
+
+async function measureFirstFragile0Tap(
+  page: Page,
+  baselineFragilePct: number,
+  expectedBefore: string,
+  expectedAfter: string,
+): Promise<FirstActivationMeasurement> {
+  const mixInput = page.locator("#fragile-share-input");
+  const preset0Btn = page.locator('button.preset-btn[data-preset-f="0"]');
+  await installEventListeners(page);
+  try {
+    const [inputBefore, beforeMatches, beforeEvents] = await Promise.all([
+      mixInput.inputValue(),
+      page.getByText(expectedAfter).count(),
+      readEventLog(page),
+    ]);
+    const measured = await measureFirstActivationVisibleEffect({
+      control: preset0Btn,
+      consequence: page.locator("#computed-winner-line"),
+      expectedConsequence: expectedAfter,
+      useTouch: true,
+    });
+    const [inputAfter, afterMatches, afterEvents] = await Promise.all([
+      mixInput.inputValue(),
+      page.getByText(expectedAfter).count(),
+      readEventLog(page),
+    ]);
+    return await finalizeFirstActivationMeasurement(page, measured, {
+      expectedBefore,
+      expectedAfter,
+      recordedByEvents:
+        afterEvents.picks.length !== beforeEvents.picks.length ||
+        afterEvents.undos.length !== beforeEvents.undos.length,
+      extraReasons: [
+        ...(inputBefore !== String(baselineFragilePct) ? [`initial-fragile-share-mismatch:${inputBefore}`] : []),
+        ...(inputAfter !== "0" ? [`after-fragile-share-mismatch:${inputAfter}`] : []),
+        ...(beforeMatches !== 0 && measured.effect.reason !== "consequence-already-visible"
+          ? ["consequence-not-unique-before"]
+          : []),
+        ...(afterMatches > 1 ? ["consequence-not-unique-after"] : []),
+      ],
+    });
+  } finally {
+    await removeEventListeners(page);
+    await page.evaluate((baseF) => {
+      const baselineBtn = document.querySelector(`button.preset-btn[data-preset-f="${baseF}"]`);
+      if (baselineBtn instanceof HTMLButtonElement) baselineBtn.click();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      window.scrollTo(0, 0);
+    }, baselineFragilePct);
+  }
+}
+
 describe("invented-parcel-mix whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -845,6 +919,13 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
     async () => {
       const authorDecision = loadDecisionInput("invented-parcel-mix").decision as unknown as ParcelAuthorDecision;
       const grading = buildParcelMixGradingSpec(loadDecisionGrading("invented-parcel-mix"));
+      const baselineStep = grading.scenarioSteps.find((step) => step.fragileSharePct === grading.baselineFragilePct);
+      const f0Step = grading.scenarioSteps.find((step) => step.fragileSharePct === 0);
+      if (!baselineStep || !f0Step) {
+        throw new Error("invented-parcel-mix grading spec is missing its baseline or 0% fragile scenario step");
+      }
+      const expectedDefaultWinnerLine = formatExpectedSingleWinnerLine(baselineStep);
+      const expectedF0WinnerLine = formatExpectedSingleWinnerLine(f0Step);
       const originalSinglePickTarget = "Method C (Foam Cradle)";
       const singleTargetGrading: ParcelMixGradingSpec = {
         ...grading,
@@ -965,15 +1046,35 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page, variant) =>
-            gradeParcelMixApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading),
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            const firstF0Tap =
+              variant === "working" &&
+              vp?.width === 390 &&
+              vp?.height === 844 &&
+              (await page.evaluate(() => navigator.maxTouchPoints > 0))
+                ? await measureFirstFragile0Tap(
+                    page,
+                    grading.baselineFragilePct,
+                    expectedDefaultWinnerLine,
+                    expectedF0WinnerLine,
+                  )
+                : null;
+            const report = await gradeParcelMixApplet(
+              page,
+              singleTargetVariants.has(variant) ? singleTargetGrading : grading,
+            );
+            return { report, firstF0Tap };
+          },
         });
 
         for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "parcel-mix-applet-grader")) {
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const decoy = results.find((entry) => entry.item === "decoy")?.report;
-          const swappedDecoy = results.find((entry) => entry.item === "swapped-weights-decoy")?.report;
-          const wrongMethodBPick = results.find((entry) => entry.item === "wrong-method-b-pick")?.report;
+          const runFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
+          const workingRun = runFor("working");
+          const working = workingRun?.report;
+          const decoy = runFor("decoy")?.report;
+          const swappedDecoy = runFor("swapped-weights-decoy")?.report;
+          const wrongMethodBPick = runFor("wrong-method-b-pick")?.report;
           const swappedWrongKeys = swappedDecoy
             ? swappedDecoy.scenarios.steps.filter((step) => !step.winnerOk && step.tieOk).map((step) => step.key)
             : [];
@@ -993,16 +1094,38 @@ describe("invented-parcel-mix whole-applet browser grader calibration", () => {
           console.log(
             [
               `[parcel-mix-applet-grader] ${viewport.label}`,
-              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
               `  swapped-weights-decoy wrong=[${swappedWrongKeys.join(",")}] ties=[${swappedTieFailKeys.join(",")}] table=[${swappedTableFailKeys.join(",")}] dynPic=[${swappedPicFailKeys.join(",")}] tie50=${swappedDecoy?.scenarios.tieAt50Ok ?? false} sampledAgreed=${swappedAgreedKeys.length}/${grading.scenarioSteps.length}`,
             ].join("\n"),
           );
+          if (workingRun?.firstF0Tap) {
+            console.log(
+              formatFirstActivationMeasurement("parcel-mix-first-activation", viewport.label, workingRun.firstF0Tap),
+            );
+          }
 
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
           expect(swappedDecoy).toBeDefined();
           expect(wrongMethodBPick).toBeDefined();
-          if (!working || !decoy || !swappedDecoy || !wrongMethodBPick) continue;
+          if (!workingRun || !working || !decoy || !swappedDecoy || !wrongMethodBPick) continue;
+
+          if (viewport.width === 390 && viewport.height === 844 && viewport.hasTouch) {
+            const firstTap = workingRun.firstF0Tap;
+            expect(firstTap).not.toBeNull();
+            if (firstTap) {
+              expect(firstTap.beforeConsequence).toBe(expectedDefaultWinnerLine);
+              expect(firstTap.afterConsequence).toBe(expectedF0WinnerLine);
+              expect(firstTap.scrollBefore).toEqual([0, 0]);
+              expect(firstTap.scrollAfter).toEqual([0, 0]);
+              expect(firstTap.trustedPointerTypes).toEqual(["touch"]);
+              expect(firstTap.reasons).toEqual([]);
+              expect(firstTap.effect.reason).toBeNull();
+              expect(firstTap.effect.consequenceRect).not.toBeNull();
+              expect(firstTap.effect.passed).toBe(true);
+              expect(firstTap.passed).toBe(true);
+            }
+          }
 
           expect(working.passed).toBe(true);
           expect(working.reasons).toEqual([]);
