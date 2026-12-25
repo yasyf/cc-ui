@@ -4,8 +4,12 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  formatFirstActivationMeasurement,
   guardRequiredScreenRuns,
+  measureFirstActivationVisibleEffect,
+  recordPickedLabels,
   runViewportCasesConcurrently,
+  type FirstActivationMeasurement,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -546,6 +550,12 @@ describe("invented-funding-date whole-applet browser grader calibration", () => 
     async () => {
       const authorDecision = loadDecisionInput("invented-funding-date").decision as unknown as FundingAuthorDecision;
       const grading = buildFundingGradingSpec(loadDecisionGrading("invented-funding-date"));
+      const defaultState = grading.defaultState;
+      const day2State = grading.states.find((state) => state.key === "day-2");
+      if (!day2State) throw new Error("invented-funding-date grading spec is missing its day-2 state");
+      const horizonDay = authorDecision.facts.horizon_day;
+      const expectedDefaultSummary = `${defaultState.winner} wins: ends Day ${horizonDay} at USD ${defaultState.plans[defaultState.winner].endBalance}.`;
+      const expectedDay2Summary = `${day2State.winner} wins: ends Day ${horizonDay} at USD ${day2State.plans[day2State.winner].endBalance}.`;
       const adapter = createReferenceFundingAdapter();
 
       const cases: readonly AppletVariant[] = [
@@ -620,12 +630,47 @@ describe("invented-funding-date whole-applet browser grader calibration", () => 
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeFundingDateApplet(page, grading, adapter);
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            let firstDay2Tap = null as FirstActivationMeasurement | null;
+            const runAdapter: FundingPageAdapter =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? {
+                    ...adapter,
+                    setGrantDay: async (p, day, useTouch) => {
+                      if (firstDay2Tap || day !== day2State.grantDay) return adapter.setGrantDay(p, day, useTouch);
+                      const { report: measured, pickedLabels } = await recordPickedLabels(p, () =>
+                        measureFirstActivationVisibleEffect({
+                          control: p.locator(`button.grant-btn[data-grant-day="${day}"]`).first(),
+                          consequence: p.locator("[data-active-summary]"),
+                          expectedConsequence: expectedDay2Summary,
+                          useTouch,
+                        }),
+                      );
+                      const recordedStatus = await p
+                        .getByRole("status")
+                        .filter({ hasText: /\bRecorded:\s*"[^"]+"/ })
+                        .count();
+                      const reasons = [...measured.reasons];
+                      if (measured.beforeConsequence !== expectedDefaultSummary) reasons.push("initial-summary-mismatch");
+                      if (
+                        measured.afterConsequence !== expectedDay2Summary &&
+                        !reasons.includes("consequence-text-mismatch")
+                      ) {
+                        reasons.push("consequence-text-mismatch");
+                      }
+                      if (pickedLabels.length !== 0 || recordedStatus !== 0) {
+                        reasons.push("recorded-during-first-activation");
+                      }
+                      firstDay2Tap = { ...measured, reasons, passed: reasons.length === 0 && measured.passed };
+                    },
+                  }
+                : adapter;
+            const report = await gradeFundingDateApplet(page, grading, runAdapter);
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, unrelatedStatusCount, unrelatedStatusVisible, firstDay2Tap };
           },
         });
 
@@ -639,9 +684,30 @@ describe("invented-funding-date whole-applet browser grader calibration", () => 
 
           const runFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
           const workingRun = runFor("working");
+          if (workingRun?.firstDay2Tap) {
+            console.log(
+              formatFirstActivationMeasurement("funding-date-first-activation", viewport.label, workingRun.firstDay2Tap),
+            );
+          }
           expect(workingRun).toBeDefined();
           if (!workingRun) continue;
           const working = workingRun.report;
+          if (viewport.width === 390 && viewport.height === 844) {
+            const firstTap = workingRun.firstDay2Tap;
+            expect(firstTap).not.toBeNull();
+            if (firstTap) {
+              expect(firstTap.reasons).toEqual([]);
+              expect(firstTap.beforeConsequence).toBe(expectedDefaultSummary);
+              expect(firstTap.afterConsequence).toBe(expectedDay2Summary);
+              expect(firstTap.scrollBefore).toEqual([0, 0]);
+              expect(firstTap.scrollAfter).toEqual([0, 0]);
+              expect(firstTap.trustedPointerTypes).toEqual(["touch"]);
+              expect(firstTap.effect.reason).toBeNull();
+              expect(firstTap.effect.consequenceRect).not.toBeNull();
+              expect(firstTap.effect.passed).toBe(true);
+              expect(firstTap.passed).toBe(true);
+            }
+          }
 
           expect(workingRun.unrelatedStatusCount).toBe(1);
           expect(workingRun.unrelatedStatusVisible).toBe(true);
