@@ -774,6 +774,7 @@ function renderStage() {
     focusedId: st.focusedId,
     recordState: st.recordState,
     openChooserWhenRecorded: id === "alerting",
+    showOptionPick: id === "rollout",
     shortcutTarget: document,
     copy: {
       listLabel: `${def.tabTitle} options`,
