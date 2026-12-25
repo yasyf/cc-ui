@@ -52,6 +52,7 @@ export interface AgentTreeProps {
   selectRootOnExpand?: boolean;
   reconcileVisibleState?: boolean;
   onReconcileSelect?: (node: AgentTreeNode) => void;
+  onSelectionClear?: () => void;
   renderNodeMeta?: (
     node: AgentTreeNode,
     state: AgentTreeNodeRenderState,
@@ -209,22 +210,29 @@ export function AgentTree({
   expandedIds: controlledExpandedIds,
   onExpandedChange,
   defaultSelectedId = null,
-  selectedId: controlledSelectedId,
+  selectedId: rawControlledSelectedId,
   onSelect,
   selectRootOnExpand = false,
   reconcileVisibleState = false,
   onReconcileSelect,
+  onSelectionClear,
   renderNodeMeta,
   className,
 }: AgentTreeProps) {
+  const initialSelectedId =
+    reconcileVisibleState && defaultSelectedId === "" ? null : defaultSelectedId;
+  const controlledSelectedId =
+    reconcileVisibleState && rawControlledSelectedId === ""
+      ? null
+      : rawControlledSelectedId;
   const [uncontrolledExpanded, setUncontrolledExpanded] = React.useState<string[]>(
     () => (defaultExpandedIds ? [...defaultExpandedIds] : collectBranchIds(nodes)),
   );
   const [uncontrolledSelectedId, setUncontrolledSelectedId] = React.useState<string | null>(
-    defaultSelectedId,
+    initialSelectedId,
   );
   const [focusedId, setFocusedId] = React.useState<string | null>(
-    () => defaultSelectedId ?? nodes[0]?.id ?? null,
+    () => initialSelectedId ?? nodes[0]?.id ?? null,
   );
 
   const treeRef = React.useRef<HTMLUListElement | null>(null);
@@ -305,24 +313,31 @@ export function AgentTree({
   }
 
   useIsomorphicLayoutEffect(() => {
+    const prevParents = prevParentMapRef.current;
+    prevParentMapRef.current = parentMap;
+
     if (!reconcileVisibleState) {
-      prevParentMapRef.current = null;
       prevFocusedElRef.current = null;
       lastReconciledControlledRef.current = null;
       lastReconciledUncontrolledRef.current = null;
       return;
     }
 
-    const prevParents = prevParentMapRef.current;
-    prevParentMapRef.current = parentMap;
+    const reconcileHandler = onReconcileSelect ?? onSelect;
 
     const notifyReconciled = (resolvedId: string | null) => {
-      if (!resolvedId || !onReconcileSelect) return;
+      if (resolvedId === null) {
+        if (prevParents !== null && prevParents.size > 0) {
+          onSelectionClear?.();
+        }
+        return;
+      }
+      if (!reconcileHandler) return;
       const targetNode = visibleNodes.find(
         (entry) => entry.node.id === resolvedId,
       )?.node;
       if (targetNode) {
-        onReconcileSelect(targetNode);
+        reconcileHandler(targetNode);
       }
     };
 
@@ -396,6 +411,8 @@ export function AgentTree({
     effectiveUncontrolledSelectedId,
     focusedId,
     onReconcileSelect,
+    onSelect,
+    onSelectionClear,
     parentMap,
     reconcileVisibleState,
     uncontrolledSelectedId,

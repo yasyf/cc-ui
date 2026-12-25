@@ -84,6 +84,8 @@ function initialOpenRootId(
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
 
+function ignoreReconcileSelect(_node: AgentTreeNode): void {}
+
 export function AgentFleet({
   requests,
   defaultOpenRequestId,
@@ -166,7 +168,7 @@ export function AgentFleet({
       expandedIds={effectiveExpandedIds}
       onExpandedChange={handleExpandedChange}
       onSelect={handleSelect}
-      onReconcileSelect={onSelect}
+      onReconcileSelect={onSelect ?? ignoreReconcileSelect}
       selectRootOnExpand
       reconcileVisibleState
       className={cn(

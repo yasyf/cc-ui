@@ -106,12 +106,14 @@ interface FleetRenderOptions {
   defaultOpenRequestId?: string | null;
   selectedId?: string | null;
   trackCallbacks?: boolean;
+  trackExpanded?: boolean;
 }
 
 interface FleetEventsSnapshot {
   selectedEvents: { id: string; label: string; sameRef: boolean }[];
   expandedEvents: { expandedIds: string[]; changedId: string; expanded: boolean }[];
   metaEvents: { id: string; sameRef: boolean }[];
+  clearCount: number;
 }
 
 interface FleetHarnessApi {
@@ -284,6 +286,7 @@ let currentRequests: AgentTreeNode[] = DEFAULT_REQUESTS;
 let selectedEvents: { id: string; label: string; sameRef: boolean }[] = [];
 let expandedEvents: { expandedIds: string[]; changedId: string; expanded: boolean }[] = [];
 let metaEvents: { id: string; sameRef: boolean }[] = [];
+let clearCount = 0;
 
 function containsRef(nodes: readonly AgentTreeNode[], target: AgentTreeNode): boolean {
   for (const node of nodes) {
@@ -299,6 +302,7 @@ function renderFleet(opts: {
   defaultOpenRequestId?: string | null;
   selectedId?: string | null;
   trackCallbacks?: boolean;
+  trackExpanded?: boolean;
 }) {
   currentRequests = opts.requests;
   flushSync(() => {
@@ -320,8 +324,15 @@ function renderFleet(opts: {
               }
             : undefined
         }
-        onExpandedChange={
+        onSelectionClear={
           opts.trackCallbacks
+            ? () => {
+                clearCount += 1;
+              }
+            : undefined
+        }
+        onExpandedChange={
+          opts.trackCallbacks || opts.trackExpanded
             ? (expandedIds, changedId, expanded) => {
                 expandedEvents.push({ expandedIds: [...expandedIds], changedId, expanded });
               }
@@ -344,10 +355,11 @@ function resetEvents() {
   selectedEvents = [];
   expandedEvents = [];
   metaEvents = [];
+  clearCount = 0;
 }
 
 function readEvents() {
-  return { selectedEvents, expandedEvents, metaEvents };
+  return { selectedEvents, expandedEvents, metaEvents, clearCount };
 }
 
 renderFleet({ requests: DEFAULT_REQUESTS, defaultOpenRequestId: "dark-mode" });
@@ -902,6 +914,116 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(afterRemoveLastChildEvents.selectedEvents).toEqual([
           { id: "t-14", label: "T-14", sameRef: true },
         ]);
+
+        await renderPromoted([]);
+        expect(await readSelectedNodeIds(page)).toEqual({ treeItemIds: [], buttonIds: [] });
+        expect(await readSwitchState(page)).toEqual({
+          visibleNodeIds: [],
+          currentIds: [],
+          tabStopIds: [],
+          activeNode: null,
+        });
+        expect(await readFleetEvents(page)).toMatchObject({
+          expandedEvents: [],
+          selectedEvents: [],
+          clearCount: 1,
+        });
+
+        await renderPromoted([]);
+        expect(await readFleetEvents(page)).toMatchObject({
+          expandedEvents: [],
+          selectedEvents: [],
+          clearCount: 0,
+        });
+
+        const emptyChecks = await page.evaluate((requests: AgentTreeNode[]) => {
+          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+            .__agentFleetFixture;
+          const run = (opts: FleetRenderOptions) => {
+            fx.resetEvents();
+            fx.renderFleet(opts);
+            const ev = fx.readEvents();
+            return {
+              expanded: ev.expandedEvents.length,
+              selected: ev.selectedEvents.length,
+              clears: ev.clearCount,
+            };
+          };
+          const ctrlBase = {
+            mountKey: "empty-controlled-selected",
+            defaultOpenRequestId: "faster-map",
+            trackCallbacks: true,
+          };
+          const initialEmptyUncontrolled = run({ mountKey: "empty-unctrl", requests: [], trackCallbacks: true });
+          const initialEmptyControlled = run({ mountKey: "empty-ctrl", requests: [], selectedId: null, trackCallbacks: true });
+          const initialEmptySelected = run({ mountKey: "empty-sel", requests: [], selectedId: "t-11", trackCallbacks: true });
+          run({ ...ctrlBase, requests, selectedId: "t-11" });
+          const controlledEmpty = run({ ...ctrlBase, requests: [], selectedId: "t-11" });
+          const controlledStayEmpty = run({ ...ctrlBase, requests: [], selectedId: "t-11" });
+          const controlledAfterClear = run({ ...ctrlBase, requests: [], selectedId: null });
+          const blankBase = {
+            mountKey: "blank-controlled",
+            defaultOpenRequestId: "faster-map",
+            trackCallbacks: true,
+          };
+          const blankInitial = run({ ...blankBase, requests, selectedId: "" });
+          const blankRerender1 = run({ ...blankBase, requests, selectedId: "" });
+          const blankRerender2 = run({ ...blankBase, requests, selectedId: "" });
+          return {
+            initialEmptyUncontrolled,
+            initialEmptyControlled,
+            initialEmptySelected,
+            controlledEmpty,
+            controlledStayEmpty,
+            controlledAfterClear,
+            blankInitial,
+            blankRerender1,
+            blankRerender2,
+          };
+        }, DRIVE_FLEET_FIXTURE);
+        expect(emptyChecks).toEqual({
+          initialEmptyUncontrolled: { expanded: 0, selected: 0, clears: 0 },
+          initialEmptyControlled: { expanded: 0, selected: 0, clears: 0 },
+          initialEmptySelected: { expanded: 0, selected: 0, clears: 0 },
+          controlledEmpty: { expanded: 0, selected: 0, clears: 1 },
+          controlledStayEmpty: { expanded: 0, selected: 0, clears: 0 },
+          controlledAfterClear: { expanded: 0, selected: 0, clears: 0 },
+          blankInitial: { expanded: 0, selected: 0, clears: 0 },
+          blankRerender1: { expanded: 0, selected: 0, clears: 0 },
+          blankRerender2: { expanded: 0, selected: 0, clears: 0 },
+        });
+        expect(await readSelectedNodeIds(page)).toEqual({ treeItemIds: [], buttonIds: [] });
+        await activateControl(page.locator('button[data-agent-tree-node="t-11"]'), false);
+        await page.waitForFunction(
+          () =>
+            (window as unknown as { __agentFleetFixture: FleetHarnessApi }).__agentFleetFixture
+              .readEvents()
+              .selectedEvents.length === 1,
+        );
+        expect(await readSelectedNodeIds(page)).toEqual({ treeItemIds: [], buttonIds: [] });
+        expect(await readFleetEvents(page)).toMatchObject({
+          expandedEvents: [],
+          selectedEvents: [{ id: "t-11", label: "T-11", sameRef: true }],
+          clearCount: 0,
+        });
+        const blankAfterEmpty = await page.evaluate(() => {
+          const fx = (window as unknown as { __agentFleetFixture: FleetHarnessApi })
+            .__agentFleetFixture;
+          fx.resetEvents();
+          fx.renderFleet({
+            mountKey: "blank-controlled",
+            requests: [],
+            defaultOpenRequestId: "faster-map",
+            selectedId: "",
+            trackCallbacks: true,
+          });
+          return fx.readEvents();
+        });
+        expect(blankAfterEmpty).toMatchObject({
+          expandedEvents: [],
+          selectedEvents: [],
+          clearCount: 0,
+        });
       });
     },
     25_000,
@@ -1047,6 +1169,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             requests,
             defaultOpenRequestId: "faster-map",
             selectedId: "t-11",
+            trackExpanded: true,
           });
         }, DRIVE_FLEET_FIXTURE);
 
@@ -1067,7 +1190,12 @@ document.documentElement.dataset.fixtureReady = "yes";
           treeItemIds: [],
           buttonIds: [],
         });
+        expect(await readFleetEvents(page)).toMatchObject({
+          expandedEvents: [{ expandedIds: ["dark-mode"], changedId: "dark-mode", expanded: true }],
+          selectedEvents: [],
+        });
 
+        await resetEvents();
         await activateControl(page.locator('button[data-agent-tree-fold="faster-map"]'), false);
         await waitForOpen("faster-map");
         expect(await readSelectedNodeIds(page)).toEqual({
@@ -1075,6 +1203,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           buttonIds: ["t-11"],
         });
 
+        await resetEvents();
         await activateControl(page.locator('button[data-agent-tree-fold="dark-mode"]'), false);
         await waitForOpen("dark-mode");
 
@@ -1086,6 +1215,10 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(await readSelectedNodeIds(page)).toEqual({
           treeItemIds: [],
           buttonIds: [],
+        });
+        expect(await readFleetEvents(page)).toMatchObject({
+          expandedEvents: [{ expandedIds: ["dark-mode"], changedId: "dark-mode", expanded: true }],
+          selectedEvents: [],
         });
       });
     },
