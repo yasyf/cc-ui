@@ -305,13 +305,13 @@ function buildExhibitAppletHtml(
       <legend>Traffic level</legend>
       <div class="ctrl-grid">${trafficRadiosHtml}</div>
     </fieldset>
+    <div class="verdict" role="region" aria-label="Current setting verdict">
+      <p id="current-verdict"></p>
+    </div>
     <fieldset>
       <legend>Links (checked = up, unchecked = down)</legend>
       <div class="ctrl-grid">${linkBoxesHtml}</div>
     </fieldset>
-    <div class="verdict" role="region" aria-label="Current setting verdict">
-      <p id="current-verdict"></p>
-    </div>
     <p id="setting-rule-note" class="rule-note">Why current setting can differ: one setting picks whichever layout lights the most exhibits under these toggles (breaking ties by lower yearly cost), whereas the overall plan recommendation ranks layouts by their worst-case floor across all six scenarios.</p>
   </section>
 
