@@ -66,9 +66,11 @@ const ALT_TREE_FIXTURE: AgentTreeNode[] = [
 
 interface TreeRenderOptions {
   mountKey?: string;
+  defaultSelectedId?: string | null;
   reconcileVisibleState?: boolean;
   useReconcileSelect?: boolean;
   keepEvents?: boolean;
+  showMeta?: boolean;
 }
 
 interface TreeHarnessApi {
@@ -130,9 +132,11 @@ function renderTree(
   selectedId?: string | null,
   opts?: {
     mountKey?: string;
+    defaultSelectedId?: string | null;
     reconcileVisibleState?: boolean;
     useReconcileSelect?: boolean;
     keepEvents?: boolean;
+    showMeta?: boolean;
   },
 ) {
   if (!opts?.keepEvents) {
@@ -146,6 +150,7 @@ function renderTree(
         key={opts?.mountKey ?? title}
         title={title}
         nodes={nodes}
+        defaultSelectedId={opts?.defaultSelectedId}
         selectedId={selectedId}
         reconcileVisibleState={opts?.reconcileVisibleState}
         onSelect={(node) => {
@@ -161,6 +166,15 @@ function renderTree(
         onSelectionClear={() => {
           clearCount += 1;
         }}
+        renderNodeMeta={
+          opts?.showMeta
+            ? (_node, state) => (
+                <span data-slot="test-node-meta" data-meta-selected={String(state.selected)}>
+                  {state.selected ? "selected-meta" : "idle-meta"}
+                </span>
+              )
+            : undefined
+        }
       />,
     );
   });
@@ -565,6 +579,68 @@ document.documentElement.dataset.fixtureReady = "yes";
             afterClick: { selectEvents: ["t-14"], reconcileEvents: [], clearCount: 0 },
             selectedCount: 0,
             afterEmpty: { selectEvents: ["t-14"], reconcileEvents: [], clearCount: 0 },
+          });
+
+          // Without reconciliation, legacy selectedId="" and defaultSelectedId="" keep highlighting a row with id=""
+          const legacyBlank = await page.evaluate(() => {
+            const fx = (window as unknown as { __agentTreeFixture: TreeHarnessApi }).__agentTreeFixture;
+            const blankNodes: AgentTreeNode[] = [
+              { id: "", label: "Blank root" },
+              { id: "other", label: "Other root" },
+            ];
+            const readRow = (id: string) => {
+              const item = document.querySelector<HTMLElement>(`#tree-host [data-node-id="${id}"]`);
+              const btn = document.querySelector<HTMLElement>(`#tree-host button[data-agent-tree-node="${id}"]`);
+              const meta = btn?.querySelector<HTMLElement>('[data-slot="test-node-meta"]');
+              return {
+                ariaSelected: item?.getAttribute("aria-selected") ?? null,
+                dataSelected: btn?.getAttribute("data-selected") ?? null,
+                ariaCurrent: btn?.getAttribute("aria-current") ?? null,
+                variant: btn?.getAttribute("data-variant") ?? null,
+                metaSelected: meta?.getAttribute("data-meta-selected") ?? null,
+              };
+            };
+            fx.renderTree(blankNodes, "Legacy blank controlled", "", {
+              mountKey: "legacy-blank-ctrl",
+              showMeta: true,
+            });
+            const controlled = {
+              blank: readRow(""),
+              other: readRow("other"),
+              events: fx.readEvents(),
+            };
+            fx.renderTree(blankNodes, "Legacy blank default", undefined, {
+              mountKey: "legacy-blank-default",
+              defaultSelectedId: "",
+              showMeta: true,
+            });
+            const uncontrolled = {
+              blank: readRow(""),
+              other: readRow("other"),
+              events: fx.readEvents(),
+            };
+            return { controlled, uncontrolled };
+          });
+          const expectedLegacyBlank = {
+            blank: {
+              ariaSelected: "true",
+              dataSelected: "true",
+              ariaCurrent: "true",
+              variant: "secondary",
+              metaSelected: "true",
+            },
+            other: {
+              ariaSelected: "false",
+              dataSelected: "false",
+              ariaCurrent: null,
+              variant: "ghost",
+              metaSelected: "false",
+            },
+            events: { selectEvents: [], reconcileEvents: [], clearCount: 0 },
+          };
+          expect(legacyBlank).toEqual({
+            controlled: expectedLegacyBlank,
+            uncontrolled: expectedLegacyBlank,
           });
 
           // Enabling reconciliation in the same update that empties a selected tree fires onSelectionClear once

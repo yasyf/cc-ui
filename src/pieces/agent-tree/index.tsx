@@ -219,9 +219,12 @@ export function AgentTree({
   renderNodeMeta,
   className,
 }: AgentTreeProps) {
-  const initialSelectedId = defaultSelectedId === "" ? null : defaultSelectedId;
+  const initialSelectedId =
+    reconcileVisibleState && defaultSelectedId === "" ? null : defaultSelectedId;
   const controlledSelectedId =
-    rawControlledSelectedId === "" ? null : rawControlledSelectedId;
+    reconcileVisibleState && rawControlledSelectedId === ""
+      ? null
+      : rawControlledSelectedId;
   const [uncontrolledExpanded, setUncontrolledExpanded] = React.useState<string[]>(
     () => (defaultExpandedIds ? [...defaultExpandedIds] : collectBranchIds(nodes)),
   );
