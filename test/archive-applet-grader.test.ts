@@ -378,15 +378,6 @@ function buildArchiveAppletHtml(
     <p><strong>Baseline recommendation (at ${baseRestored.toLocaleString("en-US")} GB restored, ${basePurged.toLocaleString("en-US")} GB purged, and base limits):</strong> ${escapeHtml(optionsBlock.recommended)} is recommended at ${formatUsd(recEval.cost.totalCents)} a month (${formatUsd(recEval.cost.storageCents)} storage + ${formatUsd(recEval.cost.restoreCents)} restores + ${formatUsd(recEval.cost.purgeCents)} early-delete), kept distinct from the current computed cheapest fitting set as inputs change.</p>
   </header>
 
-  <section class="panel" aria-label="Price explanations and crossing">
-    <h2>Why the prices land this way</h2>
-    <ul class="explain-list">
-      <li><strong>Cheapest overall is not allowed:</strong> ${escapeHtml(overallCheapest.tier.label)} is ${formatUsd(overallCheapest.cost.totalCents)} a month (${formatUsd(overallCheapest.cost.storageCents)} storage + ${formatUsd(overallCheapest.cost.restoreCents)} restores + ${formatUsd(overallCheapest.cost.purgeCents)} early-delete), but fails two limits: ${escapeHtml(overallCheapest.failedLimits.join(" and "))}; allowing US alone does not rescue it.</li>
-      <li><strong>Lower storage rate still costs more at base purges:</strong> ${escapeHtml(lowerRateFitting.tier.label)} charges $${lowerRateFitting.tier.storage_usd_per_gb_month}/GB storage (below ${escapeHtml(recEval.tier.label)}'s $${recEval.tier.storage_usd_per_gb_month}/GB), yet totals ${formatUsd(lowerRateFitting.cost.totalCents)} a month (${formatUsd(lowerRateFitting.cost.storageCents)} storage + ${formatUsd(lowerRateFitting.cost.restoreCents)} restores + ${formatUsd(lowerRateFitting.cost.purgeCents)} early-delete for ${oneYearShortfall} shortfall days) — ${formatUsd(lowerRateFitting.cost.totalCents - recEval.cost.totalCents)} more than ${escapeHtml(recEval.tier.label)} at ${basePurged.toLocaleString("en-US")} GB purged.</li>${crossingExplanationHtml}
-      <li><strong>Base fitting order (cheapest first):</strong> ${escapeHtml(fittingOrderSummary)}.</li>
-    </ul>
-  </section>
-
   <section class="panel" aria-label="Usage, limits, and cheapest fitting tiers">
     <h2>Usage, limits, and cheapest fitting tiers</h2>
     <div class="controls-grid">
@@ -422,6 +413,15 @@ function buildArchiveAppletHtml(
       </thead>
       <tbody id="tiers-tbody"></tbody>
     </table>
+  </section>
+
+  <section class="panel" aria-label="Price explanations and crossing">
+    <h2>Why the prices land this way</h2>
+    <ul class="explain-list">
+      <li><strong>Cheapest overall is not allowed:</strong> ${escapeHtml(overallCheapest.tier.label)} is ${formatUsd(overallCheapest.cost.totalCents)} a month (${formatUsd(overallCheapest.cost.storageCents)} storage + ${formatUsd(overallCheapest.cost.restoreCents)} restores + ${formatUsd(overallCheapest.cost.purgeCents)} early-delete), but fails two limits: ${escapeHtml(overallCheapest.failedLimits.join(" and "))}; allowing US alone does not rescue it.</li>
+      <li><strong>Lower storage rate still costs more at base purges:</strong> ${escapeHtml(lowerRateFitting.tier.label)} charges $${lowerRateFitting.tier.storage_usd_per_gb_month}/GB storage (below ${escapeHtml(recEval.tier.label)}'s $${recEval.tier.storage_usd_per_gb_month}/GB), yet totals ${formatUsd(lowerRateFitting.cost.totalCents)} a month (${formatUsd(lowerRateFitting.cost.storageCents)} storage + ${formatUsd(lowerRateFitting.cost.restoreCents)} restores + ${formatUsd(lowerRateFitting.cost.purgeCents)} early-delete for ${oneYearShortfall} shortfall days) — ${formatUsd(lowerRateFitting.cost.totalCents - recEval.cost.totalCents)} more than ${escapeHtml(recEval.tier.label)} at ${basePurged.toLocaleString("en-US")} GB purged.</li>${crossingExplanationHtml}
+      <li><strong>Base fitting order (cheapest first):</strong> ${escapeHtml(fittingOrderSummary)}.</li>
+    </ul>
   </section>
 
   <section class="panel" aria-label="All eleven tier pictures and consequences">
