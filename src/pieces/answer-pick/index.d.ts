@@ -116,6 +116,8 @@ export interface MountAnswerPickOptions extends PickStateConfig {
   showList?: boolean;
   showPreview?: boolean;
   showOptionPick?: boolean;
+  titleElement?: Element | null;
+  questionKey?: string | number | null;
   filterable?: boolean | null;
   shortcutTarget?: EventTarget | null;
   onPick?: (choice: StablePick) => void;
@@ -134,6 +136,8 @@ export interface AnswerPickUpdatePatch {
   showList?: boolean;
   showPreview?: boolean;
   showOptionPick?: boolean;
+  titleElement?: Element | null;
+  questionKey?: string | number | null;
   filterable?: boolean | null;
   filterFn?: ((choice: PickChoice, query: string) => boolean) | undefined;
   onPick?: ((choice: StablePick) => void) | null;
