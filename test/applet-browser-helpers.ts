@@ -639,8 +639,11 @@ export interface FirstActivationEffectResult {
 
 async function readViewportRect(locator: Locator): Promise<{ rect: ViewportRect; inView: boolean } | null> {
   return locator.evaluate((el) => {
+    const s = getComputedStyle(el);
     const r = el.getBoundingClientRect();
-    if (Number(getComputedStyle(el).opacity) <= 0 || r.width <= 0 || r.height <= 0) return null;
+    if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) <= 0 || r.width <= 0 || r.height <= 0) {
+      return null;
+    }
     const n = (v: number) => Math.round(v * 10) / 10;
     const { clientWidth: vw, clientHeight: vh } = document.documentElement;
     return {
@@ -649,6 +652,13 @@ async function readViewportRect(locator: Locator): Promise<{ rect: ViewportRect;
     };
   });
 }
+
+async function readSingleViewportRect(locator: Locator): Promise<{ rect: ViewportRect; inView: boolean } | null> {
+  return (await locator.count()) === 1 && (await locator.isVisible()) ? readViewportRect(locator) : null;
+}
+
+const formatViewportRect = (r: ViewportRect | null): string =>
+  r ? `l=${r.left},r=${r.right},t=${r.top},b=${r.bottom},w=${r.width},h=${r.height}` : "none";
 
 async function inspectConsequence(page: Page, expected: string) {
   const matches = page.getByText(expected);
@@ -777,9 +787,165 @@ export async function finalizeFirstActivationMeasurement(
 }
 
 export function formatFirstActivationMeasurement(tag: string, viewportLabel: string, m: FirstActivationMeasurement): string {
-  const r = m.effect.consequenceRect;
-  const bounds = r ? `l=${r.left},r=${r.right},t=${r.top},b=${r.bottom},w=${r.width},h=${r.height}` : "none";
-  return `[${tag}] ${viewportLabel} | ${m.passed ? "PASS" : "FAIL"} | consequence=${JSON.stringify(m.beforeConsequence)}->${JSON.stringify(m.afterConsequence)} | bounds=${bounds} | scroll=${m.scrollBefore.join(",")}->${m.scrollAfter.join(",")} | touch=${m.trustedPointerTypes.join(",") || "none"} | reason=${m.reasons.join(",") || "none"} | elapsed=${m.elapsedMs}ms`;
+  return `[${tag}] ${viewportLabel} | ${m.passed ? "PASS" : "FAIL"} | consequence=${JSON.stringify(m.beforeConsequence)}->${JSON.stringify(m.afterConsequence)} | bounds=${formatViewportRect(m.effect.consequenceRect)} | scroll=${m.scrollBefore.join(",")}->${m.scrollAfter.join(",")} | touch=${m.trustedPointerTypes.join(",") || "none"} | reason=${m.reasons.join(",") || "none"} | elapsed=${m.elapsedMs}ms`;
+}
+
+export interface FirstNumericEditOptions {
+  input: Locator;
+  expectedInputBefore: string;
+  targetValue: string;
+  otherInput?: { locator: Locator; expectedBefore: string; expectedAfter: string };
+  result: Locator;
+  expectedBefore: string;
+  expectedAfter: string;
+}
+
+export type FirstNumericEditMeasurement = Awaited<ReturnType<typeof measureFirstNumericEditVisibleEffect>>;
+
+export async function measureFirstNumericEditVisibleEffect(options: FirstNumericEditOptions) {
+  if (!options.expectedBefore.trim() || !options.expectedAfter.trim()) {
+    throw new Error("expectedBefore and expectedAfter must not be empty");
+  }
+  if (options.expectedBefore === options.expectedAfter) {
+    throw new Error("expectedAfter must differ from expectedBefore");
+  }
+  const startedAt = performance.now();
+  const page = options.input.page();
+  const other = options.otherInput;
+  const readScroll = (): Promise<readonly [number, number]> =>
+    page.evaluate((): [number, number] => [Math.round(window.scrollX * 10) / 10, Math.round(window.scrollY * 10) / 10]);
+  const readResultState = async () => {
+    const matches = page.getByText(options.expectedAfter);
+    const [count, matchCount] = await Promise.all([options.result.count(), matches.count()]);
+    const text = count === 1 && (await options.result.isVisible()) ? normalizeSpace(await options.result.innerText()) : "";
+    const box = await readSingleViewportRect(options.result);
+    let inViewMatchRect: ViewportRect | null = null;
+    for (let i = 0; i < matchCount; i += 1) {
+      const matchBox = await readSingleViewportRect(matches.nth(i));
+      if (matchBox?.inView) {
+        inViewMatchRect = matchBox.rect;
+        break;
+      }
+    }
+    return { text, box, matchCount, inViewMatchRect };
+  };
+
+  await installEventListeners(page);
+  try {
+    const [viewport, scrollBefore, inputCount, otherCount, inputBox, beforeResult, beforeEvents] = await Promise.all([
+      page.evaluate(() => ({ width: document.documentElement.clientWidth, height: document.documentElement.clientHeight })),
+      readScroll(),
+      options.input.count(),
+      other ? other.locator.count() : Promise.resolve(0),
+      readSingleViewportRect(options.input),
+      readResultState(),
+      readEventLog(page),
+    ]);
+    const inputUsable = inputCount === 1 && (await options.input.isVisible()) && (await options.input.isEnabled());
+    const [inputBefore, otherInputBefore] = await Promise.all([
+      inputCount === 1 ? options.input.inputValue() : Promise.resolve(""),
+      other ? (otherCount === 1 ? other.locator.inputValue() : Promise.resolve("")) : Promise.resolve(null),
+    ]);
+    const inputInView = Boolean(inputBox?.inView) && scrollBefore[0] === 0 && scrollBefore[1] === 0;
+
+    let scrollAfter = scrollBefore;
+    let inputAfter = inputBefore;
+    let otherInputAfter = otherInputBefore;
+    let afterResult = beforeResult;
+
+    if (inputUsable && inputInView && !beforeResult.inViewMatchRect) {
+      await options.input.fill(options.targetValue);
+      await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      [scrollAfter, inputAfter, otherInputAfter, afterResult] = await Promise.all([
+        readScroll(),
+        options.input.inputValue(),
+        other ? (otherCount === 1 ? other.locator.inputValue() : Promise.resolve("")) : Promise.resolve(null),
+        readResultState(),
+      ]);
+    }
+
+    const [afterEvents, statusCount] = await Promise.all([readEventLog(page), page.getByRole("status").count()]);
+    const inViewBefore = Boolean(beforeResult.box?.inView) && scrollBefore[0] === 0 && scrollBefore[1] === 0;
+    const inViewAfter = Boolean(afterResult.box?.inView) && scrollAfter[0] === 0 && scrollAfter[1] === 0;
+    const answerRecorded =
+      afterEvents.picks.length !== beforeEvents.picks.length ||
+      afterEvents.undos.length !== beforeEvents.undos.length ||
+      statusCount !== 0;
+
+    const reasons: string[] = [];
+    if (scrollBefore[0] !== 0 || scrollBefore[1] !== 0) reasons.push("initial-scroll-nonzero");
+    if (!inputUsable) reasons.push("input-unusable");
+    else if (!inputInView) reasons.push("input-out-of-view");
+    if (inputBefore !== options.expectedInputBefore) reasons.push(`input-before-mismatch:${inputBefore}`);
+    if (inputAfter !== options.targetValue) reasons.push(`input-after-mismatch:${inputAfter}`);
+    if (other && otherInputBefore !== other.expectedBefore) reasons.push(`other-input-before-mismatch:${otherInputBefore ?? ""}`);
+    if (other && otherInputAfter !== other.expectedAfter) reasons.push(`other-input-after-mismatch:${otherInputAfter ?? ""}`);
+    if (beforeResult.text !== options.expectedBefore) reasons.push("before-text-mismatch");
+    if (beforeResult.inViewMatchRect) reasons.push("result-already-visible");
+    else if (beforeResult.matchCount !== 0) reasons.push("result-not-unique-before");
+    if (afterResult.text !== options.expectedAfter) reasons.push("after-text-mismatch");
+    if (afterResult.matchCount > 1) reasons.push("result-not-unique-after");
+    if (scrollAfter[0] !== 0 || scrollAfter[1] !== 0) reasons.push("scrolled-on-edit");
+    if (!beforeResult.inViewMatchRect) {
+      if (afterResult.text !== options.expectedAfter || !afterResult.box) reasons.push("result-missing");
+      else if (!inViewAfter) reasons.push("result-out-of-view");
+    }
+    if (answerRecorded) reasons.push("answer-recorded");
+
+    return {
+      viewport,
+      inputUsable,
+      inputRect: inputBox?.rect ?? null,
+      inputInView,
+      inputBefore,
+      inputAfter,
+      otherInputBefore,
+      otherInputAfter,
+      beforeText: beforeResult.text,
+      afterText: afterResult.text,
+      boundsBefore: beforeResult.box?.rect ?? null,
+      boundsAfter: afterResult.box?.rect ?? null,
+      inViewBefore,
+      inViewAfter,
+      scrollBefore,
+      scrollAfter,
+      answerRecorded,
+      elapsedMs: Math.round((performance.now() - startedAt) * 10) / 10,
+      reasons,
+      passed: reasons.length === 0,
+    };
+  } finally {
+    await removeEventListeners(page);
+    if (other && (await other.locator.count()) === 1) {
+      await other.locator.evaluate((el, value) => {
+        if (el instanceof HTMLInputElement) el.value = value;
+      }, other.expectedBefore);
+    }
+    if ((await options.input.count()) === 1) {
+      await options.input.evaluate((el, value) => {
+        if (el instanceof HTMLInputElement) {
+          el.value = value;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }, options.expectedInputBefore);
+    }
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      window.scrollTo(0, 0);
+    });
+  }
+}
+
+export function formatFirstNumericEditMeasurement(
+  tag: string,
+  viewportLabel: string,
+  m: FirstNumericEditMeasurement,
+): string {
+  const other =
+    m.otherInputBefore !== null || m.otherInputAfter !== null
+      ? `,other=${m.otherInputBefore ?? ""}->${m.otherInputAfter ?? ""}`
+      : "";
+  return `[${tag}] ${viewportLabel} | ${m.passed ? "PASS" : "FAIL"} | method=direct-fill | vp=${m.viewport.width}x${m.viewport.height} | input=${m.inputBefore}->${m.inputAfter}${other}(usable=${m.inputUsable},inView=${m.inputInView},bounds=${formatViewportRect(m.inputRect)}) | result=${JSON.stringify(m.beforeText)}->${JSON.stringify(m.afterText)} | boundsBefore=${formatViewportRect(m.boundsBefore)}(inView=${m.inViewBefore}) | boundsAfter=${formatViewportRect(m.boundsAfter)}(inView=${m.inViewAfter}) | scroll=${m.scrollBefore.join(",")}->${m.scrollAfter.join(",")} | recorded=${m.answerRecorded} | reasons=${m.reasons.join(",") || "none"} | elapsed=${m.elapsedMs}ms`;
 }
 
 export async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
