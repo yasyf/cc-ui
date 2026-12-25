@@ -528,7 +528,8 @@ export function HandoffPracticeApp({
             costByStepId={T14_COST_BY_STEP_ID}
             timePeriod={T14_TIME_PERIOD}
           />
-        ) : (
+        ) : null}
+        <div hidden={handoffView === "map"} className="min-w-0">
           <HandoffRelay
             key={relayResetKey}
             title="T-14 handoff relay"
@@ -540,7 +541,7 @@ export function HandoffPracticeApp({
             decision={currentDecision}
             defaultRevealedCount={4}
           />
-        )}
+        </div>
       </section>
 
       <section

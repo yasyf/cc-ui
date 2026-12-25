@@ -346,6 +346,7 @@ async function readMetroMapDemoSnapshot(page: Page) {
     const regionNames = Array.from(
       shadow.querySelectorAll<HTMLElement>('section[aria-label], section[aria-labelledby], [role="region"]'),
     )
+      .filter((el) => el.closest("[hidden]") === null)
       .map((el) => {
         const ariaLabel = el.getAttribute("aria-label")?.trim();
         if (ariaLabel) return ariaLabel;
@@ -377,9 +378,28 @@ async function readMetroMapDemoSnapshot(page: Page) {
             (el) => getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0,
           ).length
         : 0;
+    const relayWrapper = relay?.parentElement ?? null;
+    const relayRect = relay?.getBoundingClientRect() ?? null;
+    const relayHidden = Boolean(
+      relay &&
+        relay.closest("[hidden]") !== null &&
+        getComputedStyle(relayWrapper ?? relay).display === "none" &&
+        relayRect !== null &&
+        relayRect.width === 0 &&
+        relayRect.height === 0,
+    );
+    const relayVisible = Boolean(
+      relay &&
+        relay.closest("[hidden]") === null &&
+        getComputedStyle(relay).display !== "none" &&
+        relayRect !== null &&
+        relayRect.width > 0 &&
+        relayRect.height > 0,
+    );
     return {
       handoffView: section?.getAttribute("data-handoff-view") ?? null,
-      relayPresent: relay !== null,
+      relayVisible,
+      relayHidden,
       mapPresent: metro !== null,
       mapBelowSwimlanes: swimlanes !== null && section !== null && swimlanes.getBoundingClientRect().bottom <= section.getBoundingClientRect().top + 1,
       fleetBelowMap: section !== null && fleet !== null && section.getBoundingClientRect().bottom <= fleet.getBoundingClientRect().top + 1,
@@ -1330,11 +1350,21 @@ describe("handoff practice undo deadline and expiry focus", () => {
 
             const beforeMapSwitch = await readMetroMapDemoSnapshot(page);
             expect(beforeMapSwitch.handoffView).toBe("relay");
-            expect(beforeMapSwitch.relayPresent).toBe(true);
+            expect(beforeMapSwitch.relayVisible).toBe(true);
+            expect(beforeMapSwitch.relayHidden).toBe(false);
             expect(beforeMapSwitch.mapPresent).toBe(false);
             expect(beforeMapSwitch.relayBtn).toEqual({ slot: "button", variant: "default", pressed: "true" });
             expect(beforeMapSwitch.mapBtn).toEqual({ slot: "button", variant: "outline", pressed: "false" });
             expect(beforeMapSwitch.undersizedButtons).toEqual([]);
+
+            await activateControl(relaySection.locator("button[data-handoff-relay-reset]"), vp.hasTouch);
+            await page.waitForFunction(
+              () =>
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.querySelectorAll('[data-slot="handoff-relay-stage"]')
+                  .length === 1,
+            );
 
             await relaySection.locator('button[data-handoff-view-button="relay"]').focus();
             await page.keyboard.press("Tab");
@@ -1349,12 +1379,20 @@ describe("handoff practice undo deadline and expiry focus", () => {
             await page.keyboard.press("Enter");
             await page.waitForFunction(() => {
               const section = document.getElementById("handoff-practice-host")?.shadowRoot?.querySelector('[data-slot="handoff-relay-section"]');
-              return Boolean(section?.querySelector('[data-piece="agent-metro-map"]') !== null && section?.querySelector('[data-piece="handoff-relay"]') === null);
+              const relay = section?.querySelector<HTMLElement>('[data-piece="handoff-relay"]');
+              return Boolean(section?.querySelector('[data-piece="agent-metro-map"]') !== null && relay?.closest("[hidden]"));
             });
 
             const mapViewInitial = await readMetroMapDemoSnapshot(page);
             expect(mapViewInitial.handoffView).toBe("map");
-            expect(mapViewInitial.relayPresent).toBe(false);
+            expect(mapViewInitial.relayVisible).toBe(false);
+            expect(mapViewInitial.relayHidden).toBe(true);
+            expect(
+              await host.getByRole("group", { name: "T-14 handoff relay", exact: true }).count(),
+            ).toBe(0);
+            expect(
+              await relaySection.getByRole("button", { name: /^(Play|Pause|Replay|Show all|Step|Reset)$/ }).count(),
+            ).toBe(0);
             expect(mapViewInitial.mapPresent).toBe(true);
             expect(mapViewInitial.mapBelowSwimlanes).toBe(true);
             expect(mapViewInitial.fleetBelowMap).toBe(true);
@@ -1419,14 +1457,30 @@ describe("handoff practice undo deadline and expiry focus", () => {
             await activateControl(relaySection.locator('button[data-handoff-view-button="relay"]'), vp.hasTouch);
             await page.waitForFunction(() => {
               const section = document.getElementById("handoff-practice-host")?.shadowRoot?.querySelector('[data-slot="handoff-relay-section"]');
-              return Boolean(section?.querySelector('[data-piece="handoff-relay"]') !== null && section?.querySelector('[data-piece="agent-metro-map"]') === null);
+              const relay = section?.querySelector<HTMLElement>('[data-piece="handoff-relay"]');
+              return Boolean(
+                relay &&
+                  relay.closest("[hidden]") === null &&
+                  section?.querySelector('[data-piece="agent-metro-map"]') === null,
+              );
             });
             const afterBackToRelay = await readMetroMapDemoSnapshot(page);
+            const afterBackToRelayState = await readRelayDemoSnapshot(page);
             expect(afterBackToRelay.handoffView).toBe("relay");
-            expect(afterBackToRelay.relayPresent).toBe(true);
+            expect(afterBackToRelay.relayVisible).toBe(true);
+            expect(afterBackToRelay.relayHidden).toBe(false);
+            expect(
+              await host.getByRole("group", { name: "T-14 handoff relay", exact: true }).count(),
+            ).toBe(1);
             expect(afterBackToRelay.mapPresent).toBe(false);
             expect(afterBackToRelay.relayBtn?.pressed).toBe("true");
             expect(afterBackToRelay.mapBtn?.pressed).toBe("false");
+            expect(afterBackToRelayState.stageCount).toBe(1);
+            expect(afterBackToRelayState.stageKinds).toEqual(["brief"]);
+            expect(afterBackToRelayState.progress).toBe("Stage 1 of 6");
+            expect(afterBackToRelayState.playLabel).toBe("Play");
+            expect(afterBackToRelayState.resetAriaDisabled).toBe("true");
+            expect(afterBackToRelayState.decisionPresent).toBe(false);
 
             await activateControl(relaySection.locator('button[data-handoff-view-button="map"]'), vp.hasTouch);
             await page.waitForFunction(() => Boolean(document.getElementById("handoff-practice-host")?.shadowRoot?.querySelector('[data-piece="agent-metro-map"]')));
@@ -1439,8 +1493,10 @@ describe("handoff practice undo deadline and expiry focus", () => {
             await page.waitForFunction(() => {
               const shadow = document.getElementById("handoff-practice-host")?.shadowRoot;
               const section = shadow?.querySelector('[data-slot="handoff-relay-section"]');
+              const relay = section?.querySelector<HTMLElement>('[data-piece="handoff-relay"]');
               return Boolean(
-                section?.querySelector('[data-piece="handoff-relay"]') !== null &&
+                relay &&
+                  relay.closest("[hidden]") === null &&
                   section?.querySelector('[data-piece="agent-metro-map"]') === null &&
                   section?.querySelectorAll('[data-slot="handoff-relay-stage"]').length === 4 &&
                   shadow?.activeElement?.matches("button[data-demo-reset]"),
@@ -1450,7 +1506,8 @@ describe("handoff practice undo deadline and expiry focus", () => {
             const afterMapReset = await readRelayDemoSnapshot(page);
             const afterMapResetSwitch = await readMetroMapDemoSnapshot(page);
             expect(afterMapResetSwitch.handoffView).toBe("relay");
-            expect(afterMapResetSwitch.relayPresent).toBe(true);
+            expect(afterMapResetSwitch.relayVisible).toBe(true);
+            expect(afterMapResetSwitch.relayHidden).toBe(false);
             expect(afterMapResetSwitch.mapPresent).toBe(false);
             expect(afterMapResetSwitch.relayBtn).toEqual({ slot: "button", variant: "default", pressed: "true" });
             expect(afterMapResetSwitch.mapBtn).toEqual({ slot: "button", variant: "outline", pressed: "false" });
