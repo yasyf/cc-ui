@@ -32,16 +32,11 @@ import {
 export const UNRECORDED_COST_TEXT = "Not recorded";
 export const UNRECORDED_TIME_TEXT = "Not recorded";
 
-export interface AgentMetroStep extends HandoffStep {
-  cost?: string;
-  at?: string;
-}
-
 export interface AgentMetroInterchange {
   index: number;
   handoff: ResolvedHandoffLink;
-  fromStep: AgentMetroStep;
-  toStep: AgentMetroStep;
+  fromStep: HandoffStep;
+  toStep: HandoffStep;
   fromLane: HandoffWorkerLane;
   toLane: HandoffWorkerLane;
   fromLaneIndex: number;
@@ -59,25 +54,16 @@ export interface AgentMetroMapProps {
   description?: string;
   ariaLabel?: string;
   lanes: readonly HandoffWorkerLane[];
-  steps: readonly AgentMetroStep[];
+  steps: readonly HandoffStep[];
   handoffs?: readonly HandoffLink[];
   costByStepId?: Readonly<Record<string, string>>;
   timePeriod?: string;
-  selectedInterchangeId?: string | null;
   defaultSelectedInterchangeId?: string | null;
-  onSelectInterchange?: (interchange: AgentMetroInterchange | null) => void;
   className?: string;
 }
 
 const VALID_AGENT_STATUSES = new Set<string>(Object.keys(AGENT_STATUS));
 const BARE_CLOCK_RE = /^\d{1,2}:\d{2}$/;
-
-const DESKTOP_INTERCHANGE_GRID_CLASS: Record<number, string> = {
-  1: "md:grid-cols-1",
-  2: "md:grid-cols-2",
-  3: "md:grid-cols-3",
-  4: "md:grid-cols-4",
-};
 
 const LINE_DOT_CLASSES: readonly string[] = [
   "bg-foreground",
@@ -115,13 +101,10 @@ export function formatInterchangeAction(
 }
 
 export function formatInterchangeTime(
-  step: Pick<AgentMetroStep, "window" | "at">,
+  step: Pick<HandoffStep, "window">,
   timePeriod?: string,
 ): string | undefined {
-  const explicitAt = normalizeOptionalText(step.at);
-  const raw =
-    explicitAt ??
-    normalizeOptionalText(parseStepWindowBounds(step.window).end);
+  const raw = normalizeOptionalText(parseStepWindowBounds(step.window).end);
   if (!raw) return undefined;
   const period = normalizeOptionalText(timePeriod);
   if (period && BARE_CLOCK_RE.test(raw)) {
@@ -131,11 +114,9 @@ export function formatInterchangeTime(
 }
 
 export function resolveStepCost(
-  step: Pick<AgentMetroStep, "id" | "cost">,
+  step: Pick<HandoffStep, "id">,
   costByStepId?: Readonly<Record<string, string>>,
 ): string | undefined {
-  const direct = normalizeOptionalText(step.cost);
-  if (direct !== undefined) return direct;
   if (costByStepId !== undefined && Object.hasOwn(costByStepId, step.id)) {
     return normalizeOptionalText(costByStepId[step.id]);
   }
@@ -159,12 +140,12 @@ export function formatMetroSummary(
   return parts.join(" · ");
 }
 
-export function validateAgentMetroMapProps(
+function validateAndResolveHandoffs(
   props: Pick<
     AgentMetroMapProps,
     "lanes" | "steps" | "handoffs" | "costByStepId" | "timePeriod"
   >,
-): void {
+): ResolvedHandoffLink[] {
   if (!props || typeof props !== "object") {
     throw new TypeError("AgentMetroMap requires a props object");
   }
@@ -213,12 +194,6 @@ export function validateAgentMetroMapProps(
         `Metro station "${step.id}" has invalid status "${String(step.status)}"`,
       );
     }
-    if (step.cost !== undefined && typeof step.cost !== "string") {
-      throw new TypeError(`Metro station "${step.id}" cost must be a string`);
-    }
-    if (step.at !== undefined && typeof step.at !== "string") {
-      throw new TypeError(`Metro station "${step.id}" at must be a string`);
-    }
   }
 
   const resolvedHandoffs = resolveChronologicalHandoffs(
@@ -253,6 +228,17 @@ export function validateAgentMetroMapProps(
   if (props.timePeriod !== undefined && typeof props.timePeriod !== "string") {
     throw new TypeError("AgentMetroMap timePeriod must be a string");
   }
+
+  return resolvedHandoffs;
+}
+
+export function validateAgentMetroMapProps(
+  props: Pick<
+    AgentMetroMapProps,
+    "lanes" | "steps" | "handoffs" | "costByStepId" | "timePeriod"
+  >,
+): void {
+  validateAndResolveHandoffs(props);
 }
 
 export function buildMetroInterchanges(
@@ -261,7 +247,7 @@ export function buildMetroInterchanges(
     "lanes" | "steps" | "handoffs" | "costByStepId" | "timePeriod"
   >,
 ): AgentMetroInterchange[] {
-  validateAgentMetroMapProps(input);
+  const resolvedHandoffs = validateAndResolveHandoffs(input);
 
   const laneById = new Map<string, HandoffWorkerLane>();
   const laneIndexById = new Map<string, number>();
@@ -270,17 +256,12 @@ export function buildMetroInterchanges(
     laneIndexById.set(lane.id, idx);
   });
 
-  const stepById = new Map<string, AgentMetroStep>();
+  const stepById = new Map<string, HandoffStep>();
   const stepIndexById = new Map<string, number>();
   input.steps.forEach((step, idx) => {
     stepById.set(step.id, step);
     stepIndexById.set(step.id, idx);
   });
-
-  const resolvedHandoffs = resolveChronologicalHandoffs(
-    input.steps,
-    input.handoffs,
-  );
 
   return resolvedHandoffs.map((handoff, idx) => {
     const fromStep = stepById.get(handoff.fromStepId)!;
@@ -343,8 +324,12 @@ function MetroTracksSvg({
   selectedInterchangeId: string | null;
 }) {
   const rowUnit = 64;
-  const colUnit = 100;
-  const width = Math.max(1, stepCount) * colUnit;
+  const stationUnit = 60;
+  const transferUnit = 40;
+  const stride = stationUnit + transferUnit;
+  const safeSteps = Math.max(1, stepCount);
+  const totalTrackCols = safeSteps * 2 - 1;
+  const width = safeSteps * stationUnit + (safeSteps - 1) * transferUnit;
   const height = Math.max(1, laneCount) * rowUnit;
 
   return (
@@ -355,19 +340,19 @@ function MetroTracksSvg({
       preserveAspectRatio="none"
       fill="none"
       style={{
-        gridColumn: `2 / ${stepCount + 2}`,
+        gridColumn: `2 / ${totalTrackCols + 2}`,
         gridRow: `1 / ${laneCount + 1}`,
       }}
-      className="pointer-events-none h-full w-full self-stretch"
+      className="pointer-events-none hidden h-full w-full self-stretch md:block"
     >
       {Array.from({ length: laneCount }, (_, laneIdx) => {
         const y = laneIdx * rowUnit + rowUnit / 2;
         return (
           <line
             key={`rail-${laneIdx}`}
-            x1={20}
+            x1={12}
             y1={y}
-            x2={width - 20}
+            x2={width - 12}
             y2={y}
             stroke="var(--border)"
             strokeWidth="3"
@@ -378,9 +363,9 @@ function MetroTracksSvg({
       })}
 
       {interchanges.map((item) => {
-        const x1 = item.fromStepIndex * colUnit + colUnit / 2;
+        const x1 = item.fromStepIndex * stride + stationUnit / 2;
         const y1 = item.fromLaneIndex * rowUnit + rowUnit / 2;
-        const x2 = item.toStepIndex * colUnit + colUnit / 2;
+        const x2 = item.toStepIndex * stride + stationUnit / 2;
         const y2 = item.toLaneIndex * rowUnit + rowUnit / 2;
         const midX = (x1 + x2) / 2;
         const isSendBack = item.handoff.kind === "send-back";
@@ -425,21 +410,13 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
     handoffs,
     costByStepId,
     timePeriod,
-    selectedInterchangeId,
     defaultSelectedInterchangeId = null,
-    onSelectInterchange,
     className,
   } = props;
 
-  validateAgentMetroMapProps(props);
-
-  const isControlled = selectedInterchangeId !== undefined;
-  const [uncontrolledSelectedId, setUncontrolledSelectedId] = React.useState<
-    string | null
-  >(defaultSelectedInterchangeId);
-  const activeSelectedId = isControlled
-    ? selectedInterchangeId
-    : uncontrolledSelectedId;
+  const [selectedId, setSelectedId] = React.useState<string | null>(
+    defaultSelectedInterchangeId,
+  );
 
   const interchanges = React.useMemo(
     () =>
@@ -474,9 +451,8 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
   }, [interchanges]);
 
   const selectedInterchange = React.useMemo(
-    () =>
-      interchanges.find((item) => item.handoff.id === activeSelectedId) ?? null,
-    [interchanges, activeSelectedId],
+    () => interchanges.find((item) => item.handoff.id === selectedId) ?? null,
+    [interchanges, selectedId],
   );
 
   const triggerRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
@@ -491,18 +467,6 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
 
   if (selectedInterchange !== null) {
     lastSelectedIndexRef.current = selectedInterchange.index - 1;
-  }
-
-  if (wasOpenRef.current && selectedInterchange === null) {
-    const lastTrigger =
-      triggerRefs.current[lastSelectedIndexRef.current] ?? null;
-    const active = getActiveElement(detailPanelRef.current ?? lastTrigger);
-    restoreFocusOnCloseRef.current =
-      restoreFocusOnCloseRef.current ||
-      Boolean(
-        active &&
-          (detailPanelRef.current?.contains(active) || active === lastTrigger),
-      );
   }
 
   useIsomorphicLayoutEffect(() => {
@@ -539,31 +503,24 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
     }
   }, [selectedInterchange?.handoff.id]);
 
-  const commitSelection = (next: AgentMetroInterchange | null) => {
-    const nextId = next?.handoff.id ?? null;
-    if (!isControlled) {
-      setUncontrolledSelectedId(nextId);
-    }
-    if (nextId !== activeSelectedId) {
-      onSelectInterchange?.(next);
-    }
+  const closeDetail = () => {
+    restoreFocusOnCloseRef.current = true;
+    setSelectedId(null);
   };
 
   const handleToggleInterchange = (item: AgentMetroInterchange) => {
     if (selectedInterchange?.handoff.id === item.handoff.id) {
-      restoreFocusOnCloseRef.current = true;
-      commitSelection(null);
+      closeDetail();
       return;
     }
-    commitSelection(item);
+    setSelectedId(item.handoff.id);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape" && selectedInterchange !== null) {
       event.preventDefault();
       event.stopPropagation();
-      restoreFocusOnCloseRef.current = true;
-      commitSelection(null);
+      closeDetail();
     }
   };
 
@@ -572,8 +529,10 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
   const normalizedTitle = normalizeOptionalText(title);
   const cardAriaLabel =
     normalizeOptionalText(ariaLabel) ?? normalizedTitle ?? "Agent metro map";
-  const desktopInterchangeGridClass =
-    DESKTOP_INTERCHANGE_GRID_CLASS[interchanges.length] ?? "md:grid-cols-4";
+  const desktopGridTemplateColumns =
+    steps.length <= 1
+      ? "minmax(6rem, 6.25rem) minmax(0, 1fr)"
+      : `minmax(6rem, 6.25rem) repeat(${steps.length - 1}, minmax(0, 3fr) minmax(2.75rem, 2fr)) minmax(0, 3fr)`;
 
   return (
     <AgentPieceCard
@@ -606,144 +565,69 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
 
         <div
           role="group"
-          data-slot="metro-map-desktop"
-          aria-label="Desktop transit map"
-          className="hidden min-w-0 flex-col gap-2 rounded-lg border bg-muted/20 p-3 md:flex"
+          data-slot="metro-map"
+          aria-label="Handoff metro map"
+          style={{
+            gridTemplateColumns: desktopGridTemplateColumns,
+            gridTemplateRows: `repeat(${lanes.length}, 1fr)`,
+          }}
+          className="flex min-w-0 flex-col gap-2 md:grid md:items-center md:gap-0 md:rounded-lg md:border md:bg-muted/20 md:p-3"
         >
-          <div
-            data-slot="metro-map-grid"
-            className="grid min-w-0 items-center"
-            style={{
-              gridTemplateColumns: `minmax(6.5rem, 7.5rem) repeat(${steps.length}, minmax(0, 1fr))`,
-              gridTemplateRows: `repeat(${lanes.length}, 1fr)`,
-            }}
-          >
-            {lanes.map((lane, laneIdx) => {
-              const dotClass =
-                LINE_DOT_CLASSES[laneIdx % LINE_DOT_CLASSES.length] ??
-                "bg-foreground";
-              return (
-                <div
-                  key={lane.id}
-                  data-slot="metro-line"
-                  data-lane-id={lane.id}
-                  style={{ gridColumn: 1, gridRow: laneIdx + 1 }}
-                  className="flex min-h-[4.5rem] min-w-0 items-center gap-2 py-2 pr-2"
-                >
+          {lanes.map((lane, laneIdx) => {
+            const dotClass =
+              LINE_DOT_CLASSES[laneIdx % LINE_DOT_CLASSES.length] ??
+              "bg-foreground";
+            return (
+              <div
+                key={lane.id}
+                data-slot="metro-line"
+                data-lane-id={lane.id}
+                style={{ gridColumn: 1, gridRow: laneIdx + 1 }}
+                className="hidden min-h-[4.5rem] min-w-0 items-center gap-2 py-2 pr-2 md:flex"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn("size-2.5 shrink-0 rounded-full", dotClass)}
+                />
+                <span className="flex min-w-0 flex-col">
                   <span
-                    aria-hidden="true"
-                    className={cn("size-2.5 shrink-0 rounded-full", dotClass)}
-                  />
-                  <span className="flex min-w-0 flex-col">
-                    <span
-                      data-slot="metro-line-label"
-                      className="min-w-0 [overflow-wrap:anywhere] text-xs font-semibold text-foreground"
-                    >
-                      {lane.label}
-                    </span>
-                    {lane.role ? (
-                      <span
-                        data-slot="metro-line-role"
-                        className="min-w-0 [overflow-wrap:anywhere] text-[11px] text-muted-foreground"
-                      >
-                        {lane.role}
-                      </span>
-                    ) : null}
-                  </span>
-                </div>
-              );
-            })}
-
-            <MetroTracksSvg
-              laneCount={lanes.length}
-              stepCount={steps.length}
-              interchanges={interchanges}
-              selectedInterchangeId={selectedInterchange?.handoff.id ?? null}
-            />
-
-            {steps.map((step, stepIdx) => {
-              const laneIdx = laneIndexById.get(step.laneId);
-              if (laneIdx === undefined) return null;
-              const isFailed = step.status === "failed";
-              const isHighlighted =
-                selectedInterchange?.fromStep.id === step.id ||
-                selectedInterchange?.toStep.id === step.id;
-
-              return (
-                <div
-                  key={step.id}
-                  data-slot="metro-station"
-                  data-step-id={step.id}
-                  data-lane-id={step.laneId}
-                  data-status={step.status}
-                  style={{
-                    gridColumn: stepIdx + 2,
-                    gridRow: laneIdx + 1,
-                  }}
-                  className="relative z-10 flex min-w-0 items-center justify-center px-1 py-1.5"
-                >
-                  <div
-                    className={cn(
-                      "flex min-w-0 max-w-full flex-col items-center gap-0.5 rounded-md border bg-card px-2 py-1 text-center shadow-xs",
-                      isFailed
-                        ? "border-destructive/60 bg-destructive/5"
-                        : "border-border",
-                      isHighlighted && "ring-2 ring-primary/60",
-                    )}
+                    data-slot="metro-line-label"
+                    className="min-w-0 [overflow-wrap:anywhere] text-xs font-semibold text-foreground"
                   >
-                    <span className="flex min-w-0 max-w-full items-center gap-1">
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          "size-2 shrink-0 rounded-full border-2 bg-card",
-                          isFailed ? "border-destructive" : "border-foreground",
-                        )}
-                      />
-                      <span
-                        data-slot="metro-station-id"
-                        className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground"
-                      >
-                        {step.id}
-                      </span>
-                    </span>
+                    {lane.label}
+                  </span>
+                  {lane.role ? (
                     <span
-                      data-slot="metro-station-label"
-                      className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs leading-tight text-muted-foreground"
+                      data-slot="metro-line-role"
+                      className="min-w-0 [overflow-wrap:anywhere] text-[11px] text-muted-foreground"
                     >
-                      {step.label}
+                      {lane.role}
                     </span>
-                    {isFailed || step.statusLabel ? (
-                      <AgentStatusBadge
-                        status={step.status}
-                        label={step.statusLabel}
-                        slot="metro-station-status"
-                        size="compact"
-                      />
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                  ) : null}
+                </span>
+              </div>
+            );
+          })}
 
-        <ol
-          aria-label="Handoff interchanges"
-          data-slot="metro-list"
-          className={cn(
-            "m-0 flex min-w-0 list-none flex-col gap-2 p-0",
-            interchanges.length > 0 && "md:grid md:gap-2",
-            interchanges.length > 0 && desktopInterchangeGridClass,
-          )}
-        >
-          {steps.map((step) => {
+          <MetroTracksSvg
+            laneCount={lanes.length}
+            stepCount={steps.length}
+            interchanges={interchanges}
+            selectedInterchangeId={selectedInterchange?.handoff.id ?? null}
+          />
+
+          {steps.map((step, stepIdx) => {
             const lane = laneById.get(step.laneId);
+            const laneIdx = laneIndexById.get(step.laneId);
             const outgoing = outgoingInterchangeByFromStepId.get(step.id);
             const isFailed = step.status === "failed";
+            const isHighlighted =
+              selectedInterchange?.fromStep.id === step.id ||
+              selectedInterchange?.toStep.id === step.id;
 
             return (
               <React.Fragment key={step.id}>
-                <li
+                <div
                   data-slot="metro-phone-station"
                   data-step-id={step.id}
                   data-lane-id={step.laneId}
@@ -794,28 +678,93 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                       {step.window}
                     </span>
                   </div>
-                </li>
+                </div>
+
+                {laneIdx !== undefined ? (
+                  <div
+                    data-slot="metro-station"
+                    data-step-id={step.id}
+                    data-lane-id={step.laneId}
+                    data-status={step.status}
+                    style={{
+                      gridColumn: stepIdx * 2 + 2,
+                      gridRow: laneIdx + 1,
+                    }}
+                    className="relative z-10 hidden min-w-0 items-center justify-center px-0.5 py-1.5 md:flex"
+                  >
+                    <div
+                      className={cn(
+                        "flex min-w-0 max-w-full flex-col items-center gap-0.5 rounded-md border bg-card px-1.5 py-1 text-center shadow-xs",
+                        isFailed
+                          ? "border-destructive/60 bg-destructive/5"
+                          : "border-border",
+                        isHighlighted && "ring-2 ring-primary/60",
+                      )}
+                    >
+                      <span className="flex min-w-0 max-w-full items-center gap-1">
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "size-2 shrink-0 rounded-full border-2 bg-card",
+                            isFailed
+                              ? "border-destructive"
+                              : "border-foreground",
+                          )}
+                        />
+                        <span
+                          data-slot="metro-station-id"
+                          className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground"
+                        >
+                          {step.id}
+                        </span>
+                      </span>
+                      <span
+                        data-slot="metro-station-label"
+                        className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs leading-tight text-muted-foreground"
+                      >
+                        {step.label}
+                      </span>
+                      {isFailed || step.statusLabel ? (
+                        <AgentStatusBadge
+                          status={step.status}
+                          label={step.statusLabel}
+                          slot="metro-station-status"
+                          size="compact"
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
 
                 {outgoing ? (
-                  <li
-                    data-slot="metro-interchange-item"
-                    data-interchange-index={outgoing.index}
-                    data-interchange-id={outgoing.handoff.id}
-                    className="min-w-0"
-                  >
-                    {(() => {
-                      const isSelected =
-                        selectedInterchange?.handoff.id === outgoing.handoff.id;
-                      const isSendBack = outgoing.handoff.kind === "send-back";
-                      const routeLabel = formatHandoffRoute(outgoing.handoff);
+                  (() => {
+                    const isSelected =
+                      selectedInterchange?.handoff.id === outgoing.handoff.id;
+                    const isSendBack = outgoing.handoff.kind === "send-back";
+                    const routeLabel = formatHandoffRoute(outgoing.handoff);
+                    const minRow =
+                      Math.min(outgoing.fromLaneIndex, outgoing.toLaneIndex) + 1;
+                    const maxRow =
+                      Math.max(outgoing.fromLaneIndex, outgoing.toLaneIndex) + 2;
 
-                      return (
+                    return (
+                      <div
+                        data-slot="metro-interchange-item"
+                        data-interchange-index={outgoing.index}
+                        data-interchange-id={outgoing.handoff.id}
+                        style={{
+                          gridColumn: outgoing.fromStepIndex * 2 + 3,
+                          gridRow: `${minRow} / ${maxRow}`,
+                        }}
+                        className="min-w-0 md:relative md:z-20 md:flex md:items-center md:justify-center"
+                      >
                         <Button
                           ref={(el) => {
                             triggerRefs.current[outgoing.index - 1] = el;
                           }}
                           type="button"
                           variant={isSelected ? "secondary" : "outline"}
+                          aria-label={`Interchange ${outgoing.index}: ${routeLabel}, ${formatHandoffKindLabel(outgoing.handoff.kind)}, ${outgoing.fromLane.label} to ${outgoing.toLane.label}`}
                           data-metro-interchange={String(outgoing.index)}
                           data-interchange-id={outgoing.handoff.id}
                           data-handoff-kind={outgoing.handoff.kind}
@@ -824,45 +773,64 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                           aria-controls={isSelected ? detailPanelId : undefined}
                           onClick={() => handleToggleInterchange(outgoing)}
                           className={cn(
-                            "h-auto! min-h-11 w-full min-w-0 max-w-full shrink scroll-my-3 cursor-pointer flex-col items-start! justify-between! gap-1.5 px-3! py-2.5! text-left whitespace-normal! [overflow-wrap:anywhere]",
-                            isSendBack &&
-                              "border-destructive/50 bg-destructive/5! hover:bg-destructive/10!",
-                            isSelected && "border-primary bg-accent/60!",
+                            "h-auto! min-h-11 w-full min-w-0 max-w-full shrink scroll-my-3 cursor-pointer flex-col items-start! justify-between! gap-1.5 px-3! py-2.5! text-left whitespace-normal! [overflow-wrap:anywhere] md:h-11! md:w-11! md:min-w-11 md:items-center! md:justify-center! md:gap-0 md:rounded-full! md:px-0! md:py-0! md:text-center",
+                            isSelected
+                              ? isSendBack
+                                ? "border border-destructive bg-destructive/15! md:border-2 md:bg-destructive! md:text-white!"
+                                : "border border-primary bg-accent/60! md:border-2 md:bg-accent!"
+                              : isSendBack
+                                ? "border-destructive/50 bg-destructive/5! hover:bg-destructive/10! md:border-2 md:border-destructive md:bg-card! md:text-destructive md:hover:bg-destructive/10!"
+                                : undefined,
                           )}
                         >
-                          <span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5">
-                            <span
-                              data-slot="metro-interchange-number"
-                              className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground"
-                            >
-                              {`Interchange ${outgoing.index}`}
+                          <span
+                            aria-hidden="true"
+                            data-slot="metro-interchange-node"
+                            className="hidden md:flex md:flex-col md:items-center md:justify-center md:leading-none"
+                          >
+                            <span className="font-mono text-xs font-semibold">
+                              {outgoing.index}
                             </span>
-                            <InterchangeKindBadge
-                              kind={outgoing.handoff.kind}
-                              slot="metro-interchange-kind"
-                            />
+                            <span className="text-[11px] font-semibold">
+                              {isSendBack ? "↩" : "→"}
+                            </span>
                           </span>
-                          <span
-                            data-slot="metro-interchange-route"
-                            className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground"
-                          >
-                            {routeLabel}
-                          </span>
-                          <span
-                            data-slot="metro-interchange-participants"
-                            className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-muted-foreground"
-                          >
-                            {`${outgoing.fromLane.label} → ${outgoing.toLane.label}`}
+
+                          <span className="flex w-full min-w-0 flex-col items-start gap-1.5 md:hidden">
+                            <span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5">
+                              <span
+                                data-slot="metro-interchange-number"
+                                className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground"
+                              >
+                                {`Interchange ${outgoing.index}`}
+                              </span>
+                              <InterchangeKindBadge
+                                kind={outgoing.handoff.kind}
+                                slot="metro-interchange-kind"
+                              />
+                            </span>
+                            <span
+                              data-slot="metro-interchange-route"
+                              className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs font-semibold text-foreground"
+                            >
+                              {routeLabel}
+                            </span>
+                            <span
+                              data-slot="metro-interchange-participants"
+                              className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-muted-foreground"
+                            >
+                              {`${outgoing.fromLane.label} → ${outgoing.toLane.label}`}
+                            </span>
                           </span>
                         </Button>
-                      );
-                    })()}
-                  </li>
+                      </div>
+                    );
+                  })()
                 ) : null}
               </React.Fragment>
             );
           })}
-        </ol>
+        </div>
 
         {interchanges.length === 0 ? (
           <p
@@ -876,10 +844,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
         <Collapsible
           open={selectedInterchange !== null}
           onOpenChange={(open) => {
-            if (!open) {
-              restoreFocusOnCloseRef.current = true;
-              commitSelection(null);
-            }
+            if (!open) closeDetail();
           }}
         >
           <CollapsibleContent>
@@ -976,30 +941,6 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                       className="m-0 min-w-0 [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-foreground"
                     >
                       {selectedInterchange.runCost ?? UNRECORDED_COST_TEXT}
-                    </dd>
-                  </div>
-
-                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <dt className="text-xs font-medium text-muted-foreground">
-                      From run
-                    </dt>{" "}
-                    <dd
-                      data-slot="metro-detail-from"
-                      className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-foreground"
-                    >
-                      {`${selectedInterchange.fromStep.id} · ${selectedInterchange.fromLane.label} (${selectedInterchange.fromStep.label})`}
-                    </dd>
-                  </div>
-
-                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <dt className="text-xs font-medium text-muted-foreground">
-                      To run
-                    </dt>{" "}
-                    <dd
-                      data-slot="metro-detail-to"
-                      className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-foreground"
-                    >
-                      {`${selectedInterchange.toStep.id} · ${selectedInterchange.toLane.label} (${selectedInterchange.toStep.label})`}
                     </dd>
                   </div>
                 </dl>

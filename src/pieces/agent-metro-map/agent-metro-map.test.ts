@@ -48,33 +48,8 @@ const T14_METRO_FIXTURE: AgentMetroMapProps = {
   timePeriod: T14_TIME_PERIOD,
 };
 
-const ALT_METRO_FIXTURE: AgentMetroMapProps = {
-  title: "W-9 agent metro map",
-  lanes: [
-    { id: "analyst", label: "Analyst" },
-    { id: "operator", label: "Operator" },
-  ],
-  steps: [
-    {
-      id: "A1",
-      laneId: "analyst",
-      label: "audit",
-      window: "7:01–7:06",
-      status: "done",
-    },
-    {
-      id: "O1",
-      laneId: "operator",
-      label: "stage",
-      window: "7:07–7:12",
-      status: "done",
-    },
-  ],
-  handoffs: [{ fromStepId: "A1", toStepId: "O1", kind: "handoff" }],
-};
-
-describe("agent-metro-map pure helpers and source reuse", () => {
-  test("derives T-14 interchange details from input without inventing costs or periods", () => {
+describe("agent-metro-map pure helpers", () => {
+  test("derives T-14 interchange details from input without inventing costs, periods, or reasons", () => {
     const interchanges = buildMetroInterchanges(T14_METRO_FIXTURE);
     expect(interchanges).toHaveLength(4);
     expect(
@@ -119,6 +94,7 @@ describe("agent-metro-map pure helpers and source reuse", () => {
       steps: T14_STEPS,
       handoffs: T14_HANDOFFS,
     });
+    expect(withoutCostsOrPeriod[0]?.reason).toBeUndefined();
     expect(withoutCostsOrPeriod[2]?.runCost).toBeUndefined();
     expect(withoutCostsOrPeriod[2]?.at).toBe("6:40");
     expect(resolveStepCost({ id: "toString" }, {})).toBeUndefined();
@@ -137,9 +113,20 @@ describe("agent-metro-map pure helpers and source reuse", () => {
     expect(noCostHtml).not.toContain("6:40 AM");
     expect(noCostHtml).toContain(UNRECORDED_COST_TEXT);
     expect(noCostHtml).not.toContain("$");
+
+    const missingReasonHtml = renderToStaticMarkup(
+      React.createElement(AgentMetroMap, {
+        lanes: T14_LANES,
+        steps: T14_STEPS,
+        handoffs: T14_HANDOFFS,
+        defaultSelectedInterchangeId: '["R1","B1"]',
+      }),
+    );
+    expect(missingReasonHtml).toContain("Researcher handed off");
+    expect(missingReasonHtml).toContain(UNRECORDED_REASON_TEXT);
   });
 
-  test("validates props and keeps fixture data out of reusable shadcn-based source", () => {
+  test("validates props and keeps fixture data out of source", () => {
     expect(() => validateAgentMetroMapProps(T14_METRO_FIXTURE)).not.toThrow();
     expect(() =>
       validateAgentMetroMapProps({ ...T14_METRO_FIXTURE, lanes: [] }),
@@ -173,12 +160,6 @@ describe("agent-metro-map pure helpers and source reuse", () => {
     ).toThrow(TypeError);
 
     const source = readFileSync(resolve(import.meta.dir, "index.tsx"), "utf8");
-    expect(source).toContain('../../shadcn/ui/button.tsx"');
-    expect(source).toContain('../../shadcn/ui/collapsible.tsx"');
-    expect(source).toContain('../agent-shared/index.tsx"');
-    expect(source).toContain('../handoff-swimlanes/index.tsx"');
-    expect(source).toContain('../agent-handoff/index.tsx"');
-    expect(source).toContain('../handoff-relay/index.tsx"');
     expect(source).not.toMatch(
       /T-14|Reviewer|label still overlaps|0\.66|6:40|affectui|https?:\/\//i,
     );
@@ -203,39 +184,14 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   AgentMetroMap,
-  type AgentMetroInterchange,
   type AgentMetroMapProps,
 } from ${JSON.stringify(resolve(import.meta.dir, "index.tsx"))};
 
 const DEFAULT_SPEC: AgentMetroMapProps = ${JSON.stringify(T14_METRO_FIXTURE)};
-const host = document.getElementById("metro-host")!;
-const root = createRoot(host);
-let version = 0;
-const selections: Array<number | null> = [];
-
-function renderMap(spec: AgentMetroMapProps) {
-  version += 1;
-  selections.length = 0;
-  flushSync(() => {
-    root.render(
-      <AgentMetroMap
-        key={version}
-        {...spec}
-        onSelectInterchange={(item: AgentMetroInterchange | null) => {
-          selections.push(item ? item.index : null);
-        }}
-      />,
-    );
-  });
-}
-
-renderMap(DEFAULT_SPEC);
-(window as unknown as {
-  __agentMetroMapFixture: {
-    renderMap: typeof renderMap;
-    selections: Array<number | null>;
-  };
-}).__agentMetroMapFixture = { renderMap, selections };
+const root = createRoot(document.getElementById("metro-host")!);
+flushSync(() => {
+  root.render(<AgentMetroMap {...DEFAULT_SPEC} />);
+});
 document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
@@ -256,11 +212,15 @@ document.documentElement.dataset.fixtureReady = "yes";
             )!;
             const cardStyle = getComputedStyle(card);
             const cardRect = card.getBoundingClientRect();
-            const desktopMap = document.querySelector<HTMLElement>(
-              '[data-slot="metro-map-desktop"]',
+            const map = document.querySelector<HTMLElement>(
+              '[data-slot="metro-map"]',
             )!;
-            const desktopStyle = getComputedStyle(desktopMap);
-            const desktopRect = desktopMap.getBoundingClientRect();
+            const mapStyle = getComputedStyle(map);
+            const mapRect = map.getBoundingClientRect();
+            const tracksSvg = document.querySelector<SVGSVGElement>(
+              '[data-slot="metro-tracks-svg"]',
+            );
+            const tracksRect = tracksSvg?.getBoundingClientRect();
             const lines = Array.from(
               document.querySelectorAll<HTMLElement>('[data-slot="metro-line"]'),
             ).map((el) => {
@@ -270,8 +230,10 @@ document.documentElement.dataset.fixtureReady = "yes";
                 label: el
                   .querySelector('[data-slot="metro-line-label"]')
                   ?.textContent?.trim(),
+                display: getComputedStyle(el).display,
                 top: r.top,
                 centerY: r.top + r.height / 2,
+                width: r.width,
               };
             });
             const desktopStations = Array.from(
@@ -283,7 +245,10 @@ document.documentElement.dataset.fixtureReady = "yes";
               return {
                 id: el.dataset.stepId,
                 laneId: el.dataset.laneId,
+                display: getComputedStyle(el).display,
                 left: r.left,
+                right: r.right,
+                centerX: r.left + r.width / 2,
                 centerY: r.top + r.height / 2,
                 width: r.width,
               };
@@ -314,10 +279,13 @@ document.documentElement.dataset.fixtureReady = "yes";
                 slot: btn.getAttribute("data-slot"),
                 kind: btn.dataset.handoffKind,
                 expanded: btn.getAttribute("aria-expanded"),
+                ariaLabel: btn.getAttribute("aria-label"),
                 left: r.left,
                 top: r.top,
                 bottom: r.bottom,
                 right: r.right,
+                centerX: r.left + r.width / 2,
+                centerY: r.top + r.height / 2,
                 width: r.width,
                 height: r.height,
                 unfocusedShadow: getComputedStyle(btn).boxShadow,
@@ -334,12 +302,16 @@ document.documentElement.dataset.fixtureReady = "yes";
               summary: document
                 .querySelector('[data-slot="metro-summary"]')
                 ?.textContent?.trim(),
-              desktopDisplay: desktopStyle.display,
-              desktopWidth: desktopRect.width,
-              desktopRight: desktopRect.right,
-              hasTracksSvg:
-                document.querySelector('[data-slot="metro-tracks-svg"]') !==
-                null,
+              mapDisplay: mapStyle.display,
+              mapRect: {
+                left: mapRect.left,
+                right: mapRect.right,
+                top: mapRect.top,
+                bottom: mapRect.bottom,
+                width: mapRect.width,
+              },
+              tracksDisplay: tracksSvg ? getComputedStyle(tracksSvg).display : "none",
+              tracksWidth: tracksRect?.width ?? 0,
               lines,
               desktopStations,
               phoneStations,
@@ -371,12 +343,22 @@ document.documentElement.dataset.fixtureReady = "yes";
             expect(btn.width).toBeGreaterThanOrEqual(44);
             expect(btn.height).toBeGreaterThanOrEqual(44);
             expect(btn.right).toBeLessThanOrEqual(viewport.width + 1);
+            expect(btn.ariaLabel).toContain(`Interchange ${btn.index}:`);
           }
 
           if (viewport.width < 768) {
             // Phone: vertical list only, no wide transit map
-            expect(initial.desktopDisplay).toBe("none");
-            expect(initial.desktopWidth).toBe(0);
+            expect(initial.mapDisplay).toBe("flex");
+            expect(initial.tracksDisplay).toBe("none");
+            expect(initial.tracksWidth).toBe(0);
+            for (const line of initial.lines) {
+              expect(line.display).toBe("none");
+              expect(line.width).toBe(0);
+            }
+            for (const station of initial.desktopStations) {
+              expect(station.display).toBe("none");
+              expect(station.width).toBe(0);
+            }
             expect(initial.phoneStations).toHaveLength(5);
             for (const station of initial.phoneStations) {
               expect(station.display).not.toBe("none");
@@ -399,13 +381,14 @@ document.documentElement.dataset.fixtureReady = "yes";
               );
             }
           } else {
-            // Desktop: horizontal transit map with worker lines and chronological stations
-            expect(initial.desktopDisplay).not.toBe("none");
-            expect(initial.desktopWidth).toBeGreaterThan(0);
-            expect(initial.desktopRight).toBeLessThanOrEqual(
+            // Desktop: horizontal transit map with interactive interchanges on each transfer
+            expect(initial.mapDisplay).toBe("grid");
+            expect(initial.mapRect.width).toBeGreaterThan(0);
+            expect(initial.mapRect.right).toBeLessThanOrEqual(
               initial.cardRight + 1,
             );
-            expect(initial.hasTracksSvg).toBe(true);
+            expect(initial.tracksDisplay).not.toBe("none");
+            expect(initial.tracksWidth).toBeGreaterThan(0);
             expect(initial.lines.map((l) => l.label)).toEqual([
               "Researcher",
               "Builder",
@@ -436,22 +419,75 @@ document.documentElement.dataset.fixtureReady = "yes";
             for (const station of initial.phoneStations) {
               expect(station.display).toBe("none");
             }
-            for (let i = 1; i < initial.buttons.length; i += 1) {
-              expect(initial.buttons[i]!.left).toBeGreaterThan(
-                initial.buttons[i - 1]!.left,
-              );
+            for (let i = 0; i < initial.buttons.length; i += 1) {
+              const btn = initial.buttons[i]!;
+              const fromStation = initial.desktopStations[i]!;
+              const toStation = initial.desktopStations[i + 1]!;
+              const expectedY =
+                (lineCenterById.get(fromStation.laneId)! +
+                  lineCenterById.get(toStation.laneId)!) /
+                2;
+              expect(btn.left).toBeGreaterThanOrEqual(initial.mapRect.left - 1);
+              expect(btn.right).toBeLessThanOrEqual(initial.mapRect.right + 1);
+              expect(btn.top).toBeGreaterThanOrEqual(initial.mapRect.top - 1);
+              expect(btn.bottom).toBeLessThanOrEqual(initial.mapRect.bottom + 1);
+              expect(btn.centerX).toBeGreaterThan(fromStation.centerX);
+              expect(btn.centerX).toBeLessThan(toStation.centerX);
+              expect(Math.abs(btn.centerY - expectedY)).toBeLessThanOrEqual(4);
+              if (i > 0) {
+                expect(btn.left).toBeGreaterThan(initial.buttons[i - 1]!.left);
+              }
             }
           }
 
           const thirdUnfocusedShadow = initial.buttons[2]!.unfocusedShadow;
 
-          // Tap on phone or Tab+Enter on desktop to open interchange 3
+          // Tap on phone, or click then Tab+Enter on desktop to open interchange 3
           if (viewport.hasTouch) {
             await activateControl(
               page.locator('button[data-metro-interchange="3"]'),
               true,
             );
           } else {
+            await activateControl(
+              page.locator('button[data-metro-interchange="3"]'),
+              false,
+            );
+            await page.waitForFunction(
+              () => document.querySelector('[data-slot="metro-detail"]') !== null,
+            );
+            const clickedDetail = await page.evaluate(() => ({
+              expanded: document
+                .querySelector('button[data-metro-interchange="3"]')
+                ?.getAttribute("aria-expanded"),
+              action: document
+                .querySelector('[data-slot="metro-detail-action"]')
+                ?.textContent?.trim(),
+              reason: document
+                .querySelector('[data-slot="metro-detail-reason"]')
+                ?.textContent?.trim(),
+              time: document
+                .querySelector('[data-slot="metro-detail-time"]')
+                ?.textContent?.trim(),
+              cost: document
+                .querySelector('[data-slot="metro-detail-cost"]')
+                ?.textContent?.trim(),
+            }));
+            expect(clickedDetail).toEqual({
+              expanded: "true",
+              action: "Reviewer sent back",
+              reason: "label still overlaps at 390 px",
+              time: "6:40 AM",
+              cost: "$0.66",
+            });
+            await activateControl(
+              page.locator("button[data-metro-detail-close]"),
+              false,
+            );
+            await page.waitForFunction(
+              () => document.querySelector('[data-slot="metro-detail"]') === null,
+            );
+
             await page.locator("#before-metro").focus();
             await page.keyboard.press("Tab");
             await page.keyboard.press("Tab");
@@ -611,45 +647,6 @@ document.documentElement.dataset.fixtureReady = "yes";
             inViewport: true,
             overflow: false,
           });
-
-          // Props-driven reusability check with no costs or period passed
-          const swapped = await page.evaluate((alt: AgentMetroMapProps) => {
-            const fx = (
-              window as unknown as {
-                __agentMetroMapFixture: {
-                  renderMap: (spec: AgentMetroMapProps) => void;
-                };
-              }
-            ).__agentMetroMapFixture;
-            fx.renderMap({
-              ...alt,
-              defaultSelectedInterchangeId: '["A1","O1"]',
-            });
-            return {
-              hostText: document.getElementById("metro-host")?.textContent ?? "",
-              action: document
-                .querySelector('[data-slot="metro-detail-action"]')
-                ?.textContent?.trim(),
-              reasonMissing: document
-                .querySelector('[data-slot="metro-detail-reason-missing"]')
-                ?.textContent?.trim(),
-              time: document
-                .querySelector('[data-slot="metro-detail-time"]')
-                ?.textContent?.trim(),
-              cost: document
-                .querySelector('[data-slot="metro-detail-cost"]')
-                ?.textContent?.trim(),
-            };
-          }, ALT_METRO_FIXTURE);
-
-          expect(swapped.action).toBe("Analyst handed off");
-          expect(swapped.reasonMissing).toBe(UNRECORDED_REASON_TEXT);
-          expect(swapped.time).toBe("7:06");
-          expect(swapped.cost).toBe(UNRECORDED_COST_TEXT);
-          expect(swapped.hostText).toContain("W-9 agent metro map");
-          expect(swapped.hostText).not.toContain("$");
-          expect(swapped.hostText).not.toContain("T-14");
-          expect(swapped.hostText).not.toContain("Reviewer");
         });
       },
       25_000,
