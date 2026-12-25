@@ -580,7 +580,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
             gridTemplateColumns: desktopGridTemplateColumns,
             gridTemplateRows: `repeat(${lanes.length}, 1fr)`,
           }}
-          className="flex min-w-0 flex-col gap-2 rounded-lg outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:grid md:w-0 md:min-w-full md:items-center md:gap-0 md:overflow-x-auto md:border md:bg-muted/20 md:p-3"
+          className="flex min-w-0 flex-col gap-2 rounded-lg outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 forced-colors:focus-visible:[outline:2px_solid_Highlight] forced-colors:focus-visible:outline-offset-2 forced-colors:focus-visible:transition-none md:grid md:w-0 md:min-w-full md:items-center md:gap-0 md:overflow-x-auto md:border md:bg-muted/20 md:p-3"
         >
           {lanes.map((lane, laneIdx) => {
             const dotClass =
