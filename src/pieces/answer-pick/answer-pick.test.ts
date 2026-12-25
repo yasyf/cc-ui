@@ -2134,6 +2134,95 @@ document.documentElement.dataset.ready = "1";
           await page.click("[data-ap-commit]");
           expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("ship-next-train");
 
+          if (vp.width === 390 || vp.width === 1440) {
+            const checkVp = vp.width === 390 ? { width: 320, height: 568 } : { width: 1280, height: 800 };
+            const pickKey = vp.width === 390 ? "Enter" : "Space";
+            const undoKey = vp.width === 390 ? "Space" : "Enter";
+            await page.setViewportSize(checkVp);
+            const readFocusedControl = () =>
+              page.evaluate(() => {
+                const active = document.activeElement;
+                if (!(active instanceof HTMLButtonElement)) return null;
+                const style = getComputedStyle(active);
+                const outlineWidth = style.outlineStyle === "none" ? 0 : parseFloat(style.outlineWidth) || 0;
+                const rect = active.getBoundingClientRect();
+                const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+                return {
+                  action: active.dataset.apAction ?? null,
+                  optionPick: active.dataset.apOptionPick ?? null,
+                  targetId: active.dataset.apTargetId ?? null,
+                  focusVisible: active.matches(":focus-visible") && outlineWidth > 0,
+                  inViewport:
+                    rect.width > 0 &&
+                    rect.height > 0 &&
+                    rect.left >= 0 &&
+                    rect.right <= window.innerWidth &&
+                    rect.top >= 0 &&
+                    rect.bottom <= window.innerHeight,
+                  hitInsideButton: Boolean(hit && active.contains(hit)),
+                };
+              });
+
+            await page.click('[data-ap-action="undo"]');
+            await page.locator('[data-ap-choice-id="opt-in-beta"]').focus();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press(pickKey);
+            expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("opt-in-beta");
+            expect(await readFocusedControl()).toEqual({
+              action: "undo",
+              optionPick: null,
+              targetId: null,
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+
+            await page.keyboard.press(undoKey);
+            expect(await page.locator('[data-ap-state="recorded"]').count()).toBe(0);
+            expect(await readFocusedControl()).toEqual({
+              action: null,
+              optionPick: "1",
+              targetId: "opt-in-beta",
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+            await page.keyboard.press("Tab");
+            expect(await readFocusedControl()).toEqual({
+              action: null,
+              optionPick: "1",
+              targetId: "ship-next-train",
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+
+            await page.click('[data-save-mode="refuse"]');
+            await page.locator('[data-ap-choice-id="opt-in-beta"]').focus();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Tab");
+            await page.keyboard.press(pickKey);
+            expect(await page.isVisible('[data-ap-state="error"]')).toBe(true);
+            expect(await readFocusedControl()).toEqual({
+              action: null,
+              optionPick: "1",
+              targetId: "ship-next-train",
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+            await page.keyboard.press("Tab");
+            expect(await readFocusedControl()).toEqual({
+              action: null,
+              optionPick: "1",
+              targetId: "hold-telemetry",
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+            await page.setViewportSize({ width: vp.width, height: vp.height });
+          }
+
           const d3Overflow = await page.evaluate(() => ({
             scrollWidth: document.documentElement.scrollWidth,
             innerWidth: window.innerWidth,
