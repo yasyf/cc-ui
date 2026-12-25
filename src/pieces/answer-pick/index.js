@@ -268,6 +268,7 @@ const STYLES = String.raw`
   text-align: center;
   max-width: 100%;
   overflow-wrap: anywhere;
+  scroll-margin: 8px;
 }
 .cc-ap .cc-ap-opt-pick:hover:not(:disabled) {
   border-color: var(--ap-accent);

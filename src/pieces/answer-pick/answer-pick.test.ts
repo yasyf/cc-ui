@@ -2088,24 +2088,31 @@ document.documentElement.dataset.ready = "1";
                 if (!(active instanceof HTMLButtonElement) || !barSlot || !bar) return null;
                 const rect = active.getBoundingClientRect();
                 const barRect = bar.getBoundingClientRect();
+                const activeStyle = getComputedStyle(active);
+                const outlineWidth =
+                  activeStyle.outlineStyle === "none" ? 0 : parseFloat(activeStyle.outlineWidth) || 0;
+                const outlineOffset = parseFloat(activeStyle.outlineOffset) || 0;
+                const outlineExtent = outlineWidth > 0 ? Math.max(0, outlineWidth + outlineOffset) : 0;
                 const cx = (rect.left + rect.right) / 2;
                 const cy = (rect.top + rect.bottom) / 2;
                 const hit = document.elementFromPoint(cx, cy);
                 return {
                   targetId: active.dataset.apTargetId ?? null,
                   barPosition: getComputedStyle(barSlot).position,
+                  focusVisible: active.matches(":focus-visible") && outlineWidth > 0,
                   inViewport:
-                    rect.left >= -1 &&
-                    rect.right <= window.innerWidth + 1 &&
-                    rect.top >= -1 &&
-                    rect.bottom <= window.innerHeight + 1,
-                  clearsBar: rect.bottom <= barRect.top,
+                    rect.left - outlineExtent >= 0 &&
+                    rect.right + outlineExtent <= window.innerWidth &&
+                    rect.top - outlineExtent >= 0 &&
+                    rect.bottom + outlineExtent <= window.innerHeight,
+                  clearsBar: rect.bottom + outlineExtent <= barRect.top,
                   hitInsideButton: Boolean(hit && active.contains(hit)),
                 };
               });
               expect(focusGeom).toEqual({
                 targetId,
                 barPosition: "static",
+                focusVisible: true,
                 inViewport: true,
                 clearsBar: true,
                 hitInsideButton: true,
