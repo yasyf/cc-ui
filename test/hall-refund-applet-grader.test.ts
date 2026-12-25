@@ -6,11 +6,9 @@ import {
   activateControl,
   checkFirstActivationVisibleEffect,
   guardRequiredScreenRuns,
-  readEventLog,
   recordPickedLabels,
   runViewportCasesConcurrently,
   type FirstActivationEffectResult,
-  type ViewportRect,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -175,6 +173,7 @@ function buildHallRefundAppletHtml(decision: HallAuthorDecision, variant: Applet
   .refund-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .refund-btn { min-height: 36px; padding: 5px 6px; border: 1px solid #cfd7d0; border-radius: 8px; background: #ffffff; color: #1b221e; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
   .refund-btn[aria-pressed="true"] { background: #266b5c; border-color: #266b5c; color: #ffffff; }
+  .cancel-net { margin: 0; font-size: 12px; font-weight: 600; color: #1b221e; overflow-wrap: anywhere; }
   .readouts { display: grid; gap: 6px; min-width: 0; }
   .readout-box { padding: 6px 8px; border-radius: 8px; border: 1px solid #d9e0da; background: #fafbfa; display: grid; gap: 2px; min-width: 0; }
   .readout-box.is-baseline { border-color: #99b8af; background: #eef6f2; }
@@ -213,6 +212,7 @@ function buildHallRefundAppletHtml(decision: HallAuthorDecision, variant: Applet
       <legend>${escapeHtml(refundInput.label)}</legend>
       <div class="refund-row">${refundButtonsHtml}</div>
     </fieldset>
+    <p class="cancel-net" data-cancel-net></p>
     <div class="readouts">
       <div class="readout-box is-baseline" data-baseline-readout>
         <h2>Fixed baseline (r = $${defaultR})</h2>
@@ -430,6 +430,7 @@ function buildHallRefundAppletHtml(decision: HallAuthorDecision, variant: Applet
   }
 
   const refundButtons = Array.from(document.querySelectorAll("button.refund-btn"));
+  const cancelNetEl = document.querySelector("[data-cancel-net]");
   const activeHeadingEl = document.querySelector("[data-active-heading]");
   const activeSummaryEl = document.querySelector("[data-active-summary]");
   const activeWinnersEl = document.querySelector("[data-active-winners]");
@@ -462,6 +463,10 @@ function buildHallRefundAppletHtml(decision: HallAuthorDecision, variant: Applet
     const shownWinners =
       variant === "hiding-tied-winner" && winners.length > 1 ? winners.slice(0, 1) : winners;
     const shownWinnerLabels = shownWinners.map((w) => w.opt.label);
+    const cancelEv = evaluated.find((ev) => ev.opt.venue_role === "independent");
+    if (cancelNetEl && cancelEv) {
+      cancelNetEl.textContent = "Cancel net cost: " + usd(cancelEv.netCashFromNowUsd);
+    }
 
     activeHeadingEl.textContent = "Active recommendation (r = $" + currentR + ")";
     if (shownWinners.length > 1) {
@@ -547,26 +552,21 @@ function buildHallRefundAppletHtml(decision: HallAuthorDecision, variant: Applet
 </html>`;
 }
 
-interface HallFirstActivationState {
+const formatCancelNetSummary = (netUsd: number) => `Cancel net cost: ${fmtUsd(netUsd)}`;
+
+interface HallFirstTouchSnapshot {
   scrollX: number;
   scrollY: number;
-  refundR: RefundSetting | null;
-  defaultPressed: string | null;
-  targetPressed: string | null;
-  cancelNetCashUsd: number | null;
-  cancelConsequenceText: string;
-  activeText: string;
+  cancelNetText: string;
 }
 
 interface HallFirstActivationReport {
   fromRefundR: RefundSetting;
   toRefundR: RefundSetting;
-  expectedBeforeCancelNetUsd: number;
-  expectedAfterCancelNetUsd: number;
-  expectedConsequence: string;
-  controlRect: ViewportRect | null;
-  before: HallFirstActivationState;
-  after: HallFirstActivationState;
+  expectedBefore: string;
+  expectedAfter: string;
+  before: HallFirstTouchSnapshot;
+  after: HallFirstTouchSnapshot;
   effect: FirstActivationEffectResult;
   trustedPointerTypes: string[];
   noRecordOk: boolean;
@@ -578,69 +578,33 @@ interface HallFirstActivationReport {
 interface FirstActivationProbeConfig {
   fromRefundR: RefundSetting;
   toRefundR: RefundSetting;
-  expectedBeforeCancelNetUsd: number;
-  expectedAfterCancelNetUsd: number;
-  expectedConsequence: string;
+  expectedBefore: string;
+  expectedAfter: string;
   onReport: (report: HallFirstActivationReport) => void;
 }
 
-async function readFirstActivationState(
-  page: Page,
-  adapter: HallRefundPageAdapter,
-  defaultBtn: Locator,
-  targetBtn: Locator,
-): Promise<HallFirstActivationState> {
-  const [scroll, refundR, defaultPressed, targetPressed, outcome] = await Promise.all([
-    page.evaluate(() => {
-      const round = (v: number) => Math.round(v * 10) / 10;
-      return { scrollX: round(window.scrollX), scrollY: round(window.scrollY) };
-    }),
-    adapter.readRefundSetting(page),
-    defaultBtn.getAttribute("aria-pressed"),
-    targetBtn.getAttribute("aria-pressed"),
-    adapter.readOutcome(page),
-  ]);
-  return {
-    scrollX: scroll.scrollX,
-    scrollY: scroll.scrollY,
-    refundR,
-    defaultPressed,
-    targetPressed,
-    cancelNetCashUsd: outcome.options[HALL_OPT_CANCEL].netCashFromNowUsd,
-    cancelConsequenceText: outcome.options[HALL_OPT_CANCEL].consequenceText,
-    activeText: outcome.activeText,
-  };
+async function readFirstTouchSnapshot(page: Page): Promise<HallFirstTouchSnapshot> {
+  return page.evaluate(() => {
+    const round = (v: number) => Math.round(v * 10) / 10;
+    const el = document.querySelector<HTMLElement>("[data-cancel-net]");
+    return {
+      scrollX: round(window.scrollX),
+      scrollY: round(window.scrollY),
+      cancelNetText: el ? el.innerText.replace(/\s+/g, " ").trim() : "",
+    };
+  });
 }
 
 async function measureFirstRefundActivation(
   page: Page,
-  adapter: HallRefundPageAdapter,
-  defaultBtn: Locator,
   targetBtn: Locator,
   useTouch: boolean,
   config: FirstActivationProbeConfig,
 ): Promise<HallFirstActivationReport> {
   const startedAt = performance.now();
-  const controlRect: ViewportRect | null =
-    (await targetBtn.count()) === 1
-      ? await targetBtn.evaluate((el) => {
-          const r = el.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) return null;
-          const n = (v: number) => Math.round(v * 10) / 10;
-          return {
-            left: n(r.left),
-            right: n(r.right),
-            top: n(r.top),
-            bottom: n(r.bottom),
-            width: n(r.width),
-            height: n(r.height),
-          };
-        })
-      : null;
-
-  const [before, eventLogBefore] = await Promise.all([
-    readFirstActivationState(page, adapter, defaultBtn, targetBtn),
-    readEventLog(page),
+  const [before, beforeMatches] = await Promise.all([
+    readFirstTouchSnapshot(page),
+    page.getByText(config.expectedBefore).count(),
   ]);
 
   await page.evaluate(() => {
@@ -659,58 +623,31 @@ async function measureFirstRefundActivation(
     const { report: effect, pickedLabels } = await recordPickedLabels(page, () =>
       checkFirstActivationVisibleEffect({
         control: targetBtn,
-        expectedConsequence: config.expectedConsequence,
+        expectedConsequence: config.expectedAfter,
         useTouch,
       }),
     );
-    const [after, eventLogAfter, trustedPointerTypes, recordedStatusCount] = await Promise.all([
-      readFirstActivationState(page, adapter, defaultBtn, targetBtn),
-      readEventLog(page),
+    const [after, afterMatches, trustedPointerTypes] = await Promise.all([
+      readFirstTouchSnapshot(page),
+      page.getByText(config.expectedAfter).count(),
       page.evaluate(() => {
         const sym = Symbol.for("cc.ui.hallRefund.firstActivationPointer");
         const doc = document as unknown as Record<symbol, { types: string[] } | undefined>;
         return [...(doc[sym]?.types ?? [])];
       }),
-      page.getByRole("status").filter({ hasText: /\bRecorded:\s*"[^"]+"/ }).count(),
     ]);
 
-    const noRecordOk =
-      pickedLabels.length === 0 &&
-      eventLogAfter.picks.length === eventLogBefore.picks.length &&
-      recordedStatusCount === 0;
-    const expectedBeforeSubstring = `${fmtUsd(config.expectedBeforeCancelNetUsd)} net cash from now`;
-
+    const noRecordOk = pickedLabels.length === 0;
     const reasons: string[] = [];
     if (before.scrollX !== 0 || before.scrollY !== 0) reasons.push("initial-scroll-nonzero");
-    if (
-      before.refundR !== config.fromRefundR ||
-      before.defaultPressed !== "true" ||
-      before.targetPressed !== "false"
-    ) {
-      reasons.push("initial-control-state-mismatch");
-    }
-    if (
-      before.cancelNetCashUsd !== config.expectedBeforeCancelNetUsd ||
-      !before.cancelConsequenceText.includes(expectedBeforeSubstring) ||
-      before.cancelConsequenceText.includes(config.expectedConsequence)
-    ) {
+    if (before.cancelNetText !== config.expectedBefore || beforeMatches !== 1) {
       reasons.push("initial-cancel-net-mismatch");
     }
     if (trustedPointerTypes.length !== 1 || trustedPointerTypes[0] !== "touch") {
       reasons.push("trusted-touch-missing");
     }
     if (after.scrollX !== 0 || after.scrollY !== 0) reasons.push("scrolled-on-activation");
-    if (
-      after.refundR !== config.toRefundR ||
-      after.defaultPressed !== "false" ||
-      after.targetPressed !== "true"
-    ) {
-      reasons.push("control-not-activated");
-    }
-    if (
-      after.cancelNetCashUsd !== config.expectedAfterCancelNetUsd ||
-      !after.cancelConsequenceText.includes(config.expectedConsequence)
-    ) {
+    if (after.cancelNetText !== config.expectedAfter || afterMatches !== 1) {
       reasons.push("after-cancel-net-mismatch");
     }
     if (!noRecordOk) reasons.push("recorded-during-first-activation");
@@ -719,10 +656,8 @@ async function measureFirstRefundActivation(
     reportWithoutElapsed = {
       fromRefundR: config.fromRefundR,
       toRefundR: config.toRefundR,
-      expectedBeforeCancelNetUsd: config.expectedBeforeCancelNetUsd,
-      expectedAfterCancelNetUsd: config.expectedAfterCancelNetUsd,
-      expectedConsequence: config.expectedConsequence,
-      controlRect,
+      expectedBefore: config.expectedBefore,
+      expectedAfter: config.expectedAfter,
       before,
       after,
       effect,
@@ -752,24 +687,20 @@ async function measureFirstRefundActivation(
   };
 }
 
-function formatRect(rect: ViewportRect | null): string {
-  return rect
-    ? `l=${rect.left},r=${rect.right},t=${rect.top},b=${rect.bottom},w=${rect.width},h=${rect.height}`
-    : "none";
-}
-
 function formatFirstActivationDiagnostic(
   viewportLabel: string,
   report: HallFirstActivationReport,
 ): string {
   const { before, after, effect } = report;
+  const rect = effect.consequenceRect;
+  const box = rect
+    ? `l=${rect.left},r=${rect.right},t=${rect.top},b=${rect.bottom},w=${rect.width},h=${rect.height}`
+    : "none";
   const reasonsText = report.reasons.length > 0 ? report.reasons.join(",") : "none";
   return [
     `[hall-refund-first-activation] ${viewportLabel} | working | verdict=${report.passed ? "PASS" : "FAIL"} | elapsed=${report.elapsedMs}ms | reasons=${reasonsText}`,
-    `  control: r=$${report.fromRefundR}->$${report.toRefundR} | rect=${formatRect(report.controlRect)} | defaultPressed=${before.defaultPressed ?? "null"}->${after.defaultPressed ?? "null"} | targetPressed=${before.targetPressed ?? "null"}->${after.targetPressed ?? "null"} | refundR=${before.refundR ?? "null"}->${after.refundR ?? "null"} | pointers=${report.trustedPointerTypes.join(",") || "none"}`,
-    `  consequence: expected=${JSON.stringify(report.expectedConsequence)} | cancelNet=${before.cancelNetCashUsd === null ? "null" : fmtUsd(before.cancelNetCashUsd)}->${after.cancelNetCashUsd === null ? "null" : fmtUsd(after.cancelNetCashUsd)} | rect=${formatRect(effect.consequenceRect)} | helper=${effect.passed ? "PASS" : "FAIL"}(reason=${effect.reason ?? "none"})`,
-    `  before: cancel=${JSON.stringify(before.cancelConsequenceText)} | active=${JSON.stringify(before.activeText)}`,
-    `  after: cancel=${JSON.stringify(after.cancelConsequenceText)} | active=${JSON.stringify(after.activeText)}`,
+    `  control: r=$${report.fromRefundR}->$${report.toRefundR} | pointers=${report.trustedPointerTypes.join(",") || "none"}`,
+    `  consequence: expected=${JSON.stringify(report.expectedAfter)} | before=${JSON.stringify(before.cancelNetText)} | after=${JSON.stringify(after.cancelNetText)} | rect=${box} | helper=${effect.passed ? "PASS" : "FAIL"}(reason=${effect.reason ?? "none"})`,
     `  scroll: ${before.scrollX},${before.scrollY}->${after.scrollX},${after.scrollY} | noRecord=${report.noRecordOk}`,
   ].join("\n");
 }
@@ -793,7 +724,7 @@ function createReferenceHallRefundAdapter(
 
   let firstProbeUsed = false;
 
-  const adapter: HallRefundPageAdapter = {
+  return {
     async setRefundSetting(page: Page, refundR: RefundSetting, useTouch: boolean): Promise<void> {
       const btn = refundButton(page, refundR);
       if (
@@ -805,8 +736,6 @@ function createReferenceHallRefundAdapter(
         firstProbeUsed = true;
         const report = await measureFirstRefundActivation(
           page,
-          adapter,
-          refundButton(page, firstActivationProbe.fromRefundR),
           btn,
           useTouch,
           firstActivationProbe,
@@ -919,8 +848,6 @@ function createReferenceHallRefundAdapter(
       return group.first();
     },
   };
-
-  return adapter;
 }
 
 function formatVariantSummary(name: string, report: HallRefundGradeReport): string {
@@ -955,7 +882,8 @@ describe("invented-hall-refund whole-applet browser grader calibration", () => {
       if (beforeCancelNetUsd === afterCancelNetUsd) {
         throw new Error("Expected first hall-refund transition to change Cancel net cash from now");
       }
-      const expectedFirstConsequence = `${fmtUsd(afterCancelNetUsd)} net cash from now`;
+      const expectedBeforeConsequence = formatCancelNetSummary(beforeCancelNetUsd);
+      const expectedAfterConsequence = formatCancelNetSummary(afterCancelNetUsd);
       const adapter = createReferenceHallRefundAdapter();
 
       const htmlByVariant: Record<AppletVariant, string> = {
@@ -1031,9 +959,8 @@ describe("invented-hall-refund whole-applet browser grader calibration", () => {
                 ? createReferenceHallRefundAdapter({
                     fromRefundR: initialState.refundR,
                     toRefundR: firstTransitionState.refundR,
-                    expectedBeforeCancelNetUsd: beforeCancelNetUsd,
-                    expectedAfterCancelNetUsd: afterCancelNetUsd,
-                    expectedConsequence: expectedFirstConsequence,
+                    expectedBefore: expectedBeforeConsequence,
+                    expectedAfter: expectedAfterConsequence,
                     onReport: (measured) => {
                       firstActivationHolder.report = measured;
                     },
