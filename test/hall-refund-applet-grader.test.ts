@@ -4,8 +4,13 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   guardRequiredScreenRuns,
+  readEventLog,
+  recordPickedLabels,
   runViewportCasesConcurrently,
+  type FirstActivationEffectResult,
+  type ViewportRect,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -542,22 +547,273 @@ function buildHallRefundAppletHtml(decision: HallAuthorDecision, variant: Applet
 </html>`;
 }
 
+interface HallFirstActivationState {
+  scrollX: number;
+  scrollY: number;
+  refundR: RefundSetting | null;
+  defaultPressed: string | null;
+  targetPressed: string | null;
+  cancelNetCashUsd: number | null;
+  cancelConsequenceText: string;
+  activeText: string;
+}
+
+interface HallFirstActivationReport {
+  fromRefundR: RefundSetting;
+  toRefundR: RefundSetting;
+  expectedBeforeCancelNetUsd: number;
+  expectedAfterCancelNetUsd: number;
+  expectedConsequence: string;
+  controlRect: ViewportRect | null;
+  before: HallFirstActivationState;
+  after: HallFirstActivationState;
+  effect: FirstActivationEffectResult;
+  trustedPointerTypes: string[];
+  noRecordOk: boolean;
+  elapsedMs: number;
+  reasons: string[];
+  passed: boolean;
+}
+
+interface FirstActivationProbeConfig {
+  fromRefundR: RefundSetting;
+  toRefundR: RefundSetting;
+  expectedBeforeCancelNetUsd: number;
+  expectedAfterCancelNetUsd: number;
+  expectedConsequence: string;
+  onReport: (report: HallFirstActivationReport) => void;
+}
+
+async function readFirstActivationState(
+  page: Page,
+  adapter: HallRefundPageAdapter,
+  defaultBtn: Locator,
+  targetBtn: Locator,
+): Promise<HallFirstActivationState> {
+  const [scroll, refundR, defaultPressed, targetPressed, outcome] = await Promise.all([
+    page.evaluate(() => {
+      const round = (v: number) => Math.round(v * 10) / 10;
+      return { scrollX: round(window.scrollX), scrollY: round(window.scrollY) };
+    }),
+    adapter.readRefundSetting(page),
+    defaultBtn.getAttribute("aria-pressed"),
+    targetBtn.getAttribute("aria-pressed"),
+    adapter.readOutcome(page),
+  ]);
+  return {
+    scrollX: scroll.scrollX,
+    scrollY: scroll.scrollY,
+    refundR,
+    defaultPressed,
+    targetPressed,
+    cancelNetCashUsd: outcome.options[HALL_OPT_CANCEL].netCashFromNowUsd,
+    cancelConsequenceText: outcome.options[HALL_OPT_CANCEL].consequenceText,
+    activeText: outcome.activeText,
+  };
+}
+
+async function measureFirstRefundActivation(
+  page: Page,
+  adapter: HallRefundPageAdapter,
+  defaultBtn: Locator,
+  targetBtn: Locator,
+  useTouch: boolean,
+  config: FirstActivationProbeConfig,
+): Promise<HallFirstActivationReport> {
+  const startedAt = performance.now();
+  const controlRect: ViewportRect | null =
+    (await targetBtn.count()) === 1
+      ? await targetBtn.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return null;
+          const n = (v: number) => Math.round(v * 10) / 10;
+          return {
+            left: n(r.left),
+            right: n(r.right),
+            top: n(r.top),
+            bottom: n(r.bottom),
+            width: n(r.width),
+            height: n(r.height),
+          };
+        })
+      : null;
+
+  const [before, eventLogBefore] = await Promise.all([
+    readFirstActivationState(page, adapter, defaultBtn, targetBtn),
+    readEventLog(page),
+  ]);
+
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.hallRefund.firstActivationPointer");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const types: string[] = [];
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.isTrusted) types.push(ev.pointerType);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    doc[sym] = { types, onPointerDown };
+  });
+
+  let reportWithoutElapsed: Omit<HallFirstActivationReport, "elapsedMs">;
+  try {
+    const { report: effect, pickedLabels } = await recordPickedLabels(page, () =>
+      checkFirstActivationVisibleEffect({
+        control: targetBtn,
+        expectedConsequence: config.expectedConsequence,
+        useTouch,
+      }),
+    );
+    const [after, eventLogAfter, trustedPointerTypes, recordedStatusCount] = await Promise.all([
+      readFirstActivationState(page, adapter, defaultBtn, targetBtn),
+      readEventLog(page),
+      page.evaluate(() => {
+        const sym = Symbol.for("cc.ui.hallRefund.firstActivationPointer");
+        const doc = document as unknown as Record<symbol, { types: string[] } | undefined>;
+        return [...(doc[sym]?.types ?? [])];
+      }),
+      page.getByRole("status").filter({ hasText: /\bRecorded:\s*"[^"]+"/ }).count(),
+    ]);
+
+    const noRecordOk =
+      pickedLabels.length === 0 &&
+      eventLogAfter.picks.length === eventLogBefore.picks.length &&
+      recordedStatusCount === 0;
+    const expectedBeforeSubstring = `${fmtUsd(config.expectedBeforeCancelNetUsd)} net cash from now`;
+
+    const reasons: string[] = [];
+    if (before.scrollX !== 0 || before.scrollY !== 0) reasons.push("initial-scroll-nonzero");
+    if (
+      before.refundR !== config.fromRefundR ||
+      before.defaultPressed !== "true" ||
+      before.targetPressed !== "false"
+    ) {
+      reasons.push("initial-control-state-mismatch");
+    }
+    if (
+      before.cancelNetCashUsd !== config.expectedBeforeCancelNetUsd ||
+      !before.cancelConsequenceText.includes(expectedBeforeSubstring) ||
+      before.cancelConsequenceText.includes(config.expectedConsequence)
+    ) {
+      reasons.push("initial-cancel-net-mismatch");
+    }
+    if (trustedPointerTypes.length !== 1 || trustedPointerTypes[0] !== "touch") {
+      reasons.push("trusted-touch-missing");
+    }
+    if (after.scrollX !== 0 || after.scrollY !== 0) reasons.push("scrolled-on-activation");
+    if (
+      after.refundR !== config.toRefundR ||
+      after.defaultPressed !== "false" ||
+      after.targetPressed !== "true"
+    ) {
+      reasons.push("control-not-activated");
+    }
+    if (
+      after.cancelNetCashUsd !== config.expectedAfterCancelNetUsd ||
+      !after.cancelConsequenceText.includes(config.expectedConsequence)
+    ) {
+      reasons.push("after-cancel-net-mismatch");
+    }
+    if (!noRecordOk) reasons.push("recorded-during-first-activation");
+    if (!effect.passed) reasons.push(effect.reason ?? "first-activation-failed");
+
+    reportWithoutElapsed = {
+      fromRefundR: config.fromRefundR,
+      toRefundR: config.toRefundR,
+      expectedBeforeCancelNetUsd: config.expectedBeforeCancelNetUsd,
+      expectedAfterCancelNetUsd: config.expectedAfterCancelNetUsd,
+      expectedConsequence: config.expectedConsequence,
+      controlRect,
+      before,
+      after,
+      effect,
+      trustedPointerTypes,
+      noRecordOk,
+      reasons,
+      passed: reasons.length === 0 && effect.passed,
+    };
+  } finally {
+    await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.hallRefund.firstActivationPointer");
+      const doc = document as unknown as Record<
+        symbol,
+        { onPointerDown: (ev: PointerEvent) => void } | undefined
+      >;
+      const entry = doc[sym];
+      if (entry) {
+        document.removeEventListener("pointerdown", entry.onPointerDown, true);
+        delete doc[sym];
+      }
+    });
+  }
+
+  return {
+    ...reportWithoutElapsed,
+    elapsedMs: Math.round((performance.now() - startedAt) * 10) / 10,
+  };
+}
+
+function formatRect(rect: ViewportRect | null): string {
+  return rect
+    ? `l=${rect.left},r=${rect.right},t=${rect.top},b=${rect.bottom},w=${rect.width},h=${rect.height}`
+    : "none";
+}
+
+function formatFirstActivationDiagnostic(
+  viewportLabel: string,
+  report: HallFirstActivationReport,
+): string {
+  const { before, after, effect } = report;
+  const reasonsText = report.reasons.length > 0 ? report.reasons.join(",") : "none";
+  return [
+    `[hall-refund-first-activation] ${viewportLabel} | working | verdict=${report.passed ? "PASS" : "FAIL"} | elapsed=${report.elapsedMs}ms | reasons=${reasonsText}`,
+    `  control: r=$${report.fromRefundR}->$${report.toRefundR} | rect=${formatRect(report.controlRect)} | defaultPressed=${before.defaultPressed ?? "null"}->${after.defaultPressed ?? "null"} | targetPressed=${before.targetPressed ?? "null"}->${after.targetPressed ?? "null"} | refundR=${before.refundR ?? "null"}->${after.refundR ?? "null"} | pointers=${report.trustedPointerTypes.join(",") || "none"}`,
+    `  consequence: expected=${JSON.stringify(report.expectedConsequence)} | cancelNet=${before.cancelNetCashUsd === null ? "null" : fmtUsd(before.cancelNetCashUsd)}->${after.cancelNetCashUsd === null ? "null" : fmtUsd(after.cancelNetCashUsd)} | rect=${formatRect(effect.consequenceRect)} | helper=${effect.passed ? "PASS" : "FAIL"}(reason=${effect.reason ?? "none"})`,
+    `  before: cancel=${JSON.stringify(before.cancelConsequenceText)} | active=${JSON.stringify(before.activeText)}`,
+    `  after: cancel=${JSON.stringify(after.cancelConsequenceText)} | active=${JSON.stringify(after.activeText)}`,
+    `  scroll: ${before.scrollX},${before.scrollY}->${after.scrollX},${after.scrollY} | noRecord=${report.noRecordOk}`,
+  ].join("\n");
+}
+
 /**
  * Reference-page interaction and readout adapter.
  * Kept separate from the outcome checks in test/hall-refund-applet-grader.ts so any
  * other valid layout can be graded by supplying its own adapter.
  */
-function createReferenceHallRefundAdapter(): HallRefundPageAdapter {
+function createReferenceHallRefundAdapter(
+  firstActivationProbe?: FirstActivationProbeConfig,
+): HallRefundPageAdapter {
   const parseRefund = (text: string): RefundSetting | null => {
     const match = text.match(/r\s*=\s*\$(\d+)/i);
     if (!match?.[1]) return null;
     const val = Number(match[1]);
     return val === 0 || val === 20 || val === 40 || val === 60 ? val : null;
   };
+  const refundButton = (page: Page, refundR: RefundSetting): Locator =>
+    page.getByRole("button", { name: new RegExp(`^r\\s*=\\s*\\$${refundR}$`, "i") });
 
-  return {
+  let firstProbeUsed = false;
+
+  const adapter: HallRefundPageAdapter = {
     async setRefundSetting(page: Page, refundR: RefundSetting, useTouch: boolean): Promise<void> {
-      const btn = page.getByRole("button", { name: new RegExp(`^r\\s*=\\s*\\$${refundR}$`, "i") });
+      const btn = refundButton(page, refundR);
+      if (
+        firstActivationProbe &&
+        !firstProbeUsed &&
+        useTouch &&
+        refundR === firstActivationProbe.toRefundR
+      ) {
+        firstProbeUsed = true;
+        const report = await measureFirstRefundActivation(
+          page,
+          adapter,
+          refundButton(page, firstActivationProbe.fromRefundR),
+          btn,
+          useTouch,
+          firstActivationProbe,
+        );
+        firstActivationProbe.onReport(report);
+        return;
+      }
       await activateControl(btn.first(), useTouch);
     },
 
@@ -663,6 +919,8 @@ function createReferenceHallRefundAdapter(): HallRefundPageAdapter {
       return group.first();
     },
   };
+
+  return adapter;
 }
 
 function formatVariantSummary(name: string, report: HallRefundGradeReport): string {
@@ -682,6 +940,22 @@ describe("invented-hall-refund whole-applet browser grader calibration", () => {
       const authorDecision = loadDecisionInput("invented-hall-refund")
         .decision as unknown as HallAuthorDecision;
       const grading = buildHallRefundGradingSpec(loadDecisionGrading("invented-hall-refund"));
+      const initialState = grading.states[0];
+      const firstTransitionState = grading.states[1];
+      if (
+        !initialState ||
+        !firstTransitionState ||
+        initialState.refundR !== grading.defaultRefundR ||
+        firstTransitionState.refundR === grading.defaultRefundR
+      ) {
+        throw new Error("invented-hall-refund grading spec is missing default and first non-default states");
+      }
+      const beforeCancelNetUsd = initialState.options[HALL_OPT_CANCEL].netCashFromNowUsd;
+      const afterCancelNetUsd = firstTransitionState.options[HALL_OPT_CANCEL].netCashFromNowUsd;
+      if (beforeCancelNetUsd === afterCancelNetUsd) {
+        throw new Error("Expected first hall-refund transition to change Cancel net cash from now");
+      }
+      const expectedFirstConsequence = `${fmtUsd(afterCancelNetUsd)} net cash from now`;
       const adapter = createReferenceHallRefundAdapter();
 
       const htmlByVariant: Record<AppletVariant, string> = {
@@ -749,23 +1023,51 @@ describe("invented-hall-refund whole-applet browser grader calibration", () => {
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeHallRefundApplet(page, grading, adapter);
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            const firstActivationHolder: { report: HallFirstActivationReport | null } = { report: null };
+            const runAdapter =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? createReferenceHallRefundAdapter({
+                    fromRefundR: initialState.refundR,
+                    toRefundR: firstTransitionState.refundR,
+                    expectedBeforeCancelNetUsd: beforeCancelNetUsd,
+                    expectedAfterCancelNetUsd: afterCancelNetUsd,
+                    expectedConsequence: expectedFirstConsequence,
+                    onReport: (measured) => {
+                      firstActivationHolder.report = measured;
+                    },
+                  })
+                : adapter;
+            const report = await gradeHallRefundApplet(page, grading, runAdapter);
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return {
+              report,
+              unrelatedStatusCount,
+              unrelatedStatusVisible,
+              firstActivation: firstActivationHolder.report,
+            };
           },
         });
 
-        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "hall-refund-applet-grader")) {
+        const checkedRuns = guardRequiredScreenRuns(runsByViewport, "hall-refund-applet-grader");
+
+        for (const { viewport, results } of checkedRuns) {
           console.log(
             [
               `[hall-refund-applet-grader] ${viewport.label}`,
               ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
             ].join("\n"),
           );
+          const firstActivation = results.find((entry) => entry.item === "working")?.report.firstActivation;
+          if (firstActivation) {
+            console.log(formatFirstActivationDiagnostic(viewport.label, firstActivation));
+          }
+        }
 
+        for (const { results } of checkedRuns) {
           const workingRun = results.find((entry) => entry.item === "working")?.report;
           const working = workingRun?.report;
           const fullDeposit = results.find((entry) => entry.item === "full-deposit-refund")?.report.report;
@@ -863,6 +1165,17 @@ describe("invented-hall-refund whole-applet browser grader calibration", () => {
             ),
           ).toBe(true);
           expect(wrongPick.reasons).toEqual(expectedWrongPickReasons);
+        }
+
+        const phoneFirstActivation =
+          checkedRuns
+            .find(({ viewport }) => viewport.width === 390 && viewport.height === 844 && viewport.hasTouch)
+            ?.results.find((entry) => entry.item === "working")?.report.firstActivation ?? null;
+
+        expect(phoneFirstActivation).not.toBeNull();
+        if (phoneFirstActivation) {
+          expect(phoneFirstActivation.reasons).toEqual([]);
+          expect(phoneFirstActivation.passed).toBe(true);
         }
       } finally {
         server.stop(true);
