@@ -1016,6 +1016,11 @@ describe("handoff practice undo deadline and expiry focus", () => {
             const afterResetTab = await readDemoSnapshot(page);
             expect(afterResetTab.activeOpenApproval).toBe(true);
             expect(afterResetTab.focusVisible).toBe(true);
+            expect(afterResetTab.focusOutline).toEqual({
+              style: "solid",
+              width: "3px",
+              color: "rgb(113, 113, 122)",
+            });
 
             await page.emulateMedia({ reducedMotion: "reduce" });
             await page.waitForFunction(() => {
