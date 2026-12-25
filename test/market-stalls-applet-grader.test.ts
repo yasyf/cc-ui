@@ -305,9 +305,9 @@ ${variant === "tie-row-unstyled-decoy" ? "" : "  table.market-table tr.is-winner
       </div>
     </div>
     <div class="summary-box">
+      <p id="active-winner-line"></p>
       <p id="baseline-line"></p>
       <p id="active-benchmarks-line"></p>
-      <p id="active-winner-line"></p>
     </div>
     <table class="market-table" aria-label="Per-stall sun and rain profits, guaranteed minimum floor, missed-profit gaps, and binding worst gap">
       <thead>
