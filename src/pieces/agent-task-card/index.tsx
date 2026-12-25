@@ -248,6 +248,10 @@ export function AgentTaskCard({
                   const isPassed = run.outcome === "passed";
                   const outcomeText = defaultOutcomeLabel(run.outcome);
                   const runDetail = renderRunDetail?.(run);
+                  const hasRunDetail =
+                    runDetail != null &&
+                    typeof runDetail !== "boolean" &&
+                    runDetail !== "";
 
                   return (
                     <li
@@ -314,7 +318,7 @@ export function AgentTaskCard({
                         </p>
                       ) : null}
 
-                      {runDetail ? (
+                      {hasRunDetail ? (
                         <div
                           data-slot="task-run-detail"
                           className="min-w-0 pt-1"

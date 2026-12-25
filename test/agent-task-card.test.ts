@@ -85,6 +85,36 @@ describe("agent-task-card source and exports", () => {
     expect(expandedHtml).toContain('data-run-outcome="running"');
     expect(expandedHtml).not.toMatch(/completed history/i);
   });
+
+  test("renders 0 from renderRunDetail and omits empty results", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(AgentTaskCard, {
+        task: INVENTED_T14_TASK,
+        open: true,
+        renderRunDetail: (run) => {
+          if (run.id === "R1") return 0;
+          if (run.id === "B1") return null;
+          if (run.id === "V1") return false;
+          if (run.id === "B2") return true;
+          return "";
+        },
+      }),
+    );
+    const details = Array.from(
+      html.matchAll(/<div\b[^>]*data-slot="task-run-detail"[^>]*>(.*?)<\/div>/g),
+      (m) => m[1],
+    );
+    expect(details).toEqual(["0"]);
+    expect(
+      renderToStaticMarkup(
+        React.createElement(AgentTaskCard, {
+          task: INVENTED_T14_TASK,
+          open: true,
+          renderRunDetail: () => undefined,
+        }),
+      ),
+    ).not.toContain('data-slot="task-run-detail"');
+  });
 });
 
 describe("agent-task-card browser interactions", () => {
