@@ -276,7 +276,17 @@ jobs:
           ./node_modules/.bin/playwright-core install ffmpeg
           echo "GARDEN_REVIEW_MEDIA_DIR=${media_dir}" >> "$GITHUB_ENV"
       - name: Test
-        run: bun test ./test/garden-applet-grader.test.ts
+        run: >-
+          bun test
+          ./test/assembly-throughput-applet-grader.test.ts
+          ./test/bakery-boxes-applet-grader.test.ts
+          ./test/checkin-waits-applet-grader.test.ts
+          ./test/crate-trips-applet-grader.test.ts
+          ./test/delivery-route-applet-grader.test.ts
+          ./test/ferry-seats-applet-grader.test.ts
+          ./test/festival-crew-applet-grader.test.ts
+          ./test/funding-date-applet-grader.test.ts
+          ./test/garden-applet-grader.test.ts
       - name: Verify garden review media
         if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
@@ -356,14 +366,6 @@ jobs:
       - name: Test
         run: >-
           bun test
-          ./test/assembly-throughput-applet-grader.test.ts
-          ./test/bakery-boxes-applet-grader.test.ts
-          ./test/checkin-waits-applet-grader.test.ts
-          ./test/crate-trips-applet-grader.test.ts
-          ./test/delivery-route-applet-grader.test.ts
-          ./test/ferry-seats-applet-grader.test.ts
-          ./test/festival-crew-applet-grader.test.ts
-          ./test/funding-date-applet-grader.test.ts
           ./test/hall-refund-applet-grader.test.ts
           ./test/layout-experience-applet-grader.test.ts
           ./test/market-stalls-applet-grader.test.ts
