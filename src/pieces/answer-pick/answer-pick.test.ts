@@ -8701,6 +8701,75 @@ document.documentElement.dataset.ready = "1";
           innerPicks: [{ id: "c-3", label: "Gamma plan" }],
           innerCcPicks: [{ id: "c-3", label: "Gamma plan" }],
         });
+
+        // Direct Pick emits once when copy.barTargetText calls handle.update({ showPreview: false }) on first latch
+        type BarUpdateHandle = {
+          getState: () => { latchedChoiceId: string | null };
+          update: (patch: Record<string, unknown>) => void;
+          destroy: () => void;
+        };
+        await page.evaluate(() => {
+          const { mountAnswerPick } = (window as unknown as {
+            __apControls: { mountAnswerPick: (host: Element, opts: Record<string, unknown>) => BarUpdateHandle };
+          }).__apControls;
+          const host = document.createElement("div");
+          host.id = "bar-update-host";
+          document.body.append(host);
+          const picks: Array<{ id: string; label: string }> = [];
+          const ccPicks: Array<{ id: string; label: string }> = [];
+          host.addEventListener("cc-pick", (ev) => {
+            ccPicks.push((ev as CustomEvent<{ id: string; label: string }>).detail);
+          });
+          const updates = { count: 0 };
+          let handle: BarUpdateHandle | null = null;
+          handle = mountAnswerPick(host, {
+            choices: [{ id: "solo", label: "Solo plan", detail: "Solo detail" }],
+            showOptionPick: true,
+            copy: {
+              barTargetText(choice: { label: string }) {
+                const current = handle;
+                if (updates.count === 0 && current && current.getState().latchedChoiceId === "solo") {
+                  updates.count += 1;
+                  current.update({ showPreview: false });
+                }
+                return `Focused: ${choice.label}`;
+              },
+            },
+            onPick(choice: { id: string; label: string }) {
+              picks.push(choice);
+            },
+          });
+          (window as unknown as Record<string, unknown>).__apBarUpdate = { host, handle, updates, picks, ccPicks };
+        });
+        await page.click('#bar-update-host [data-ap-option-pick][data-ap-target-id="solo"]');
+        const barUpdateResult = await page.evaluate(() => {
+          const state = (window as unknown as {
+            __apBarUpdate: {
+              host: HTMLElement;
+              handle: BarUpdateHandle;
+              updates: { count: number };
+              picks: Array<{ id: string; label: string }>;
+              ccPicks: Array<{ id: string; label: string }>;
+            };
+          }).__apBarUpdate;
+          const result = {
+            updateCount: state.updates.count,
+            hasPreview: Boolean(state.host.querySelector("[data-ap-preview]")),
+            latchedChoiceId: state.handle.getState().latchedChoiceId,
+            picks: [...state.picks],
+            ccPicks: [...state.ccPicks],
+          };
+          state.handle.destroy();
+          state.host.remove();
+          return result;
+        });
+        expect(barUpdateResult).toEqual({
+          updateCount: 1,
+          hasPreview: false,
+          latchedChoiceId: "solo",
+          picks: [{ id: "solo", label: "Solo plan" }],
+          ccPicks: [{ id: "solo", label: "Solo plan" }],
+        });
         expect(errors).toEqual([]);
       } finally {
         await context.close();

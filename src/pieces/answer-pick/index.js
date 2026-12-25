@@ -790,9 +790,8 @@ export function mountAnswerPick(host, options = {}) {
       const res = reducePick(state, { type: "activate", id: choiceId }, filterFn);
       if (!res.effect) return;
       state = res.state;
-      const activateRenderSeq = renderSeq + 1;
       render();
-      if (!destroyed && renderSeq === activateRenderSeq) {
+      if (!destroyed) {
         dispatchEffect(res.effect);
       }
       return;
