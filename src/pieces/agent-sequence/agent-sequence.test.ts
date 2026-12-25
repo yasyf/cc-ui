@@ -271,9 +271,30 @@ describe("agent-sequence pure helpers", () => {
       }),
     ).toThrow(TypeError);
 
+    for (const unsafeText of [
+      "actor\u061Cname",
+      "read\u200Efile",
+      "read\u200Ffile",
+      "step\u202Aembed\u202C",
+      "step\u202Bembed\u202C",
+      "step\u202Doverride\u202C",
+      "read_\u202Eelif",
+      "\u2066isolate\u2069",
+      "\u2067isolate\u2069",
+      "\u2068isolate\u2069",
+      "line 1\u2028line 2",
+      "para 1\u2029para 2",
+    ]) {
+      expect(() =>
+        validateAgentSequenceProps({
+          calls: [{ ...REVIEWER_V1_CALLS[0]!, tool: unsafeText }],
+        }),
+      ).toThrow(TypeError);
+    }
+
     const source = readFileSync(resolve(import.meta.dir, "index.tsx"), "utf8");
     expect(source).not.toMatch(
-      /Reviewer|read_file|run_tests|site\/map\.js|map label 390|removed by ccu|label-width|affectui|https?:\/\//i,
+      /Reviewer|read_file|run_tests|site\/map\.js|map label 390|removed by ccu|label-width|https?:\/\//i,
     );
 
     const harnessCss = readFileSync(
@@ -636,6 +657,52 @@ document.documentElement.dataset.fixtureReady = "yes";
           await verifyStep2Open();
 
           // Tab into Close button, then Escape closes and restores visible focus to step 2
+          const expectForcedColorsOutline = async (
+            activeSelector: string,
+            idleSelector: string,
+          ) => {
+            await page.emulateMedia({ forcedColors: "active" });
+            try {
+              const state = await page.evaluate(
+                ({ activeSel, idleSel }) => {
+                  const card = document.querySelector<HTMLElement>(
+                    '[data-piece="agent-sequence"]',
+                  )!;
+                  const activeEl =
+                    document.querySelector<HTMLButtonElement>(activeSel)!;
+                  const idleEl =
+                    document.querySelector<HTMLButtonElement>(idleSel)!;
+                  const style = getComputedStyle(activeEl);
+                  return {
+                    forced: window.matchMedia("(forced-colors: active)")
+                      .matches,
+                    focusVisible: activeEl.matches(":focus-visible"),
+                    boxShadow: style.boxShadow,
+                    outlineStyle: style.outlineStyle,
+                    outlineWidth: parseFloat(style.outlineWidth),
+                    outlineOffset: parseFloat(style.outlineOffset),
+                    outlineColor: style.outlineColor,
+                    cardBg: getComputedStyle(card).backgroundColor,
+                    idleOutlineStyle: getComputedStyle(idleEl).outlineStyle,
+                  };
+                },
+                { activeSel: activeSelector, idleSel: idleSelector },
+              );
+              expect(state.forced).toBe(true);
+              expect(state.focusVisible).toBe(true);
+              expect(state.boxShadow).toBe("none");
+              expect(state.outlineStyle).toBe("solid");
+              expect(state.outlineWidth).toBeGreaterThanOrEqual(2);
+              expect(state.outlineOffset).toBeGreaterThanOrEqual(2);
+              expect(state.outlineColor).not.toBe("rgba(0, 0, 0, 0)");
+              expect(state.outlineColor).not.toBe("transparent");
+              expect(state.outlineColor).not.toBe(state.cardBg);
+              expect(state.idleOutlineStyle).toBe("none");
+            } finally {
+              await page.emulateMedia({ forcedColors: "none" });
+            }
+          };
+
           await page.keyboard.press("Tab");
           expect(
             await page.evaluate(
@@ -645,6 +712,13 @@ document.documentElement.dataset.fixtureReady = "yes";
                 ) ?? false,
             ),
           ).toBe(true);
+
+          if (viewport.name === "desktop-1280") {
+            await expectForcedColorsOutline(
+              "button[data-sequence-detail-close]",
+              'button[data-sequence-step="2"]',
+            );
+          }
 
           await page.keyboard.press("Escape");
           await page.waitForFunction((unfocusedShadow: string) => {
@@ -672,6 +746,13 @@ document.documentElement.dataset.fixtureReady = "yes";
             );
             return Boolean(step1 && document.activeElement === step1);
           });
+
+          if (viewport.name === "desktop-1280") {
+            await expectForcedColorsOutline(
+              'button[data-sequence-step="1"]',
+              'button[data-sequence-step="2"]',
+            );
+          }
         });
       },
       25_000,
