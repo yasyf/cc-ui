@@ -3,6 +3,7 @@ import type { DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   activateControl,
   escapeRegExp,
+  gradePickUndoChoices,
   hasLeadingMatch,
   installEventListeners,
   locateDecoratedChoice,
@@ -47,7 +48,6 @@ export interface CrateTripsGradingSpec {
   pickTestCrates: number;
   pickTestExpectedWinners: readonly string[];
   pickTestExpectedWinnerCostUsd: number;
-  pickTargetLabel: string;
   leadChecks: {
     heading: RegExp;
     purpose: RegExp;
@@ -762,131 +762,17 @@ function locatePickButton(page: Page, label: string): Locator {
   return page.getByRole("button", { name: new RegExp(`^Pick\\s+"?${escapeRegExp(label)}"?$`) });
 }
 
-function answerConfirmationLocator(page: Page, label?: string): Locator {
-  const pattern =
-    label !== undefined
-      ? new RegExp(`\\bRecorded:\\s*"${escapeRegExp(label)}"`)
-      : ANY_ANSWER_CONFIRMATION_PATTERN;
-  return page.getByRole("status").filter({ hasText: pattern });
-}
-
-async function countVisibleLocators(locator: Locator): Promise<number> {
-  const count = await locator.count();
-  let visible = 0;
-  for (let i = 0; i < count; i++) {
-    if (await locator.nth(i).isVisible()) visible += 1;
-  }
-  return visible;
+function answerConfirmationLocator(page: Page): Locator {
+  return page.getByRole("status").filter({ hasText: ANY_ANSWER_CONFIRMATION_PATTERN });
 }
 
 async function hasAnswerConfirmation(page: Page): Promise<boolean> {
-  return (await countVisibleLocators(answerConfirmationLocator(page))) > 0;
-}
-
-async function gradeCrateTripsPickUndo(
-  page: Page,
-  label: string,
-  useTouch: boolean,
-  reasons: string[],
-  afterUndoCleared: (label: string) => Promise<boolean>,
-): Promise<ChoiceStepGradeResult> {
-  const step: ChoiceStepGradeResult = {
-    eventMatched: false,
-    confirmationMatched: false,
-    undoOk: false,
-    ok: false,
-  };
-  const choiceEl = await locateDecoratedChoice(page, label);
-  if (!choiceEl) {
-    reasons.push(`missing-choice:${label}`);
-    return step;
+  const locator = answerConfirmationLocator(page);
+  const count = await locator.count();
+  for (let i = 0; i < count; i += 1) {
+    if (await locator.nth(i).isVisible()) return true;
   }
-
-  const beforeSelect = await readEventLog(page);
-  await activateControl(choiceEl, useTouch);
-  const afterSelect = await readEventLog(page);
-  const selectedAttr = (await choiceEl.getAttribute("aria-selected")) ?? (await choiceEl.getAttribute("aria-checked"));
-  const selectRecordedNothing =
-    selectedAttr === "true" &&
-    afterSelect.picks.length === beforeSelect.picks.length &&
-    !(await hasAnswerConfirmation(page));
-  if (!selectRecordedNothing) reasons.push(`recorded-on-select:${label}`);
-
-  const pickBtn = locatePickButton(page, label);
-  if ((await pickBtn.count()) !== 1 || !(await pickBtn.isVisible()) || !(await pickBtn.isEnabled())) {
-    reasons.push(`missing-pick-button:${label}`);
-    return step;
-  }
-
-  await activateControl(pickBtn.first(), useTouch);
-  const afterPick = await readEventLog(page);
-  const newPicks = afterPick.picks.slice(beforeSelect.picks.length);
-  const firstPick = newPicks[0];
-  step.eventMatched =
-    newPicks.length === 1 &&
-    firstPick !== undefined &&
-    firstPick.label === label &&
-    typeof firstPick.id === "string" &&
-    firstPick.id.length > 0;
-  if (newPicks.length !== 1) reasons.push(`pick-event-count:${label}:${newPicks.length}`);
-  else if (!step.eventMatched) reasons.push(`pick-event-mismatch:${label}`);
-
-  const allConfirmations = answerConfirmationLocator(page);
-  const matchingConfirmation = answerConfirmationLocator(page, label);
-  const visibleConfirmations = await countVisibleLocators(allConfirmations);
-  const visibleMatching = await countVisibleLocators(matchingConfirmation);
-  step.confirmationMatched = visibleConfirmations === 1 && visibleMatching === 1;
-  if (!step.confirmationMatched) reasons.push(`confirmation-mismatch:${label}`);
-
-  let confirmEl: Locator | null = null;
-  if (visibleMatching === 1) {
-    const matchCount = await matchingConfirmation.count();
-    for (let i = 0; i < matchCount; i++) {
-      const candidate = matchingConfirmation.nth(i);
-      if (await candidate.isVisible()) {
-        confirmEl = candidate;
-        break;
-      }
-    }
-  }
-
-  if (confirmEl !== null) {
-    const undoBtn = confirmEl.getByRole("button", { name: /^Undo(?:\s*u)?$/i });
-    if ((await undoBtn.count()) === 1 && (await undoBtn.isVisible())) {
-      await activateControl(undoBtn.first(), useTouch);
-      const afterUndo = await readEventLog(page);
-      const newUndos = afterUndo.undos.slice(beforeSelect.undos.length);
-      const undoEventCount = newUndos.length;
-      const firstUndo = newUndos[0];
-      const expectedPickId =
-        newPicks.length === 1 &&
-        firstPick !== undefined &&
-        typeof firstPick.id === "string" &&
-        firstPick.id.length > 0
-          ? firstPick.id
-          : null;
-      const undoIdentityOk =
-        undoEventCount === 1 &&
-        firstUndo !== undefined &&
-        (!step.confirmationMatched ||
-          (firstUndo.label === label &&
-            (expectedPickId !== null
-              ? firstUndo.id === expectedPickId
-              : typeof firstUndo.id === "string" && firstUndo.id.length > 0)));
-      if (undoEventCount !== 1) reasons.push(`undo-event-count:${label}:${undoEventCount}`);
-      else if (!undoIdentityOk) reasons.push(`undo-event-mismatch:${label}`);
-
-      const undoCleared = !(await hasAnswerConfirmation(page));
-      if (!undoCleared) reasons.push(`undo-did-not-clear:${label}`);
-      const afterUndoOk = undoCleared ? await afterUndoCleared(label) : false;
-      step.undoOk = undoEventCount === 1 && undoIdentityOk && undoCleared && afterUndoOk;
-    } else {
-      reasons.push(`missing-undo-button:${label}`);
-    }
-  }
-
-  step.ok = selectRecordedNothing && step.eventMatched && step.confirmationMatched && step.undoOk;
-  return step;
+  return false;
 }
 
 export async function gradeCrateTripsApplet(
@@ -1403,13 +1289,13 @@ export async function gradeCrateTripsApplet(
     if (!cratesPreservedOk) reasons.push("digits:crates-not-preserved");
     const digitsPassed = focusSequenceOk && enterNoRecordOk && cratesPreservedOk;
 
-    // 5. Labelled one-step Pick Small Truck once at N = 17, confirmation, and Undo preserving N = 17 + active recommendation
+    // 5. Labelled one-step Pick and Undo across all three trucks at N = 17, preserving N = 17 + active recommendation
     let cratesPreservedAfterUndoOk = true;
     let activeRecommendationAfterUndoOk = true;
 
-    const choiceStep = await gradeCrateTripsPickUndo(
+    const choiceSteps = await gradePickUndoChoices(
       page,
-      grading.pickTargetLabel,
+      optionLabels,
       useTouch,
       reasons,
       async (label) => {
@@ -1463,11 +1349,11 @@ export async function gradeCrateTripsApplet(
         if (!chooserOk) reasons.push(`undo-chooser-not-restored:${label}`);
         return chooserOk && cratesKept && activeRecCorrect;
       },
+      answerConfirmationLocator(page),
     );
-    const choiceSteps = [choiceStep];
 
     const choicesPassed =
-      choiceSteps.length === 1 &&
+      choiceSteps.length === optionLabels.length &&
       choiceSteps.every((s) => s.ok) &&
       cratesPreservedAfterUndoOk &&
       activeRecommendationAfterUndoOk;

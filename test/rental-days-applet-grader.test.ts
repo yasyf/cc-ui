@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   guardRequiredScreenRuns,
@@ -852,7 +852,6 @@ function buildRentalDaysGradingSpec(gradingKey: DecisionGradingKey): RentalDaysG
     pickTestDays,
     pickTestExpectedWinners: pickTruth.winners.map((w) => w.label),
     pickTestExpectedWinnerCostUsd: pickTruth.best.totalUsd,
-    pickTargetLabel: "Plan B (Base Plus Low Daily)",
     leadChecks: {
       heading:
         /which\s+equipment\s+rental\s+plan\s+minimizes\s+total\s+cost\s+for\s+exactly\s+d\s*=\s*10\s+whole\s+days/i,
@@ -889,6 +888,40 @@ function formatVariantSummary(name: string, report: RentalDaysGradeReport): stri
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptDayCount},pics=${report.scenarios.sweptPictureDayCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},tie6=${report.scenarios.tieAt6Ok},cliff=${report.scenarios.cliff9To10Ok},wrongCost=[${[...report.scenarios.wrongCostDays].sort((a, b) => a - b).join(",")}],wrongWin=[${[...report.scenarios.wrongWinnerDays].sort((a, b) => a - b).join(",")}],wrongMark=[${[...report.scenarios.wrongMarkedWinnerDays].sort((a, b) => a - b).join(",")}],wrongPic=[${[...report.scenarios.wrongPictureDays].sort((a, b) => a - b).join(",")}],wrongTie=[${[...report.scenarios.wrongTieDays].sort((a, b) => a - b).join(",")}],dyn=${report.scenarios.dynamicPicturesOk}) | inspect8=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepD=${report.digits.daysPreservedOk}) | choices=${report.choices.passed}(undoD=${report.choices.daysPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
 }
 
+async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.test.pickedLabels");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const picked: string[] = [];
+    const onPick = (ev: Event) => {
+      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
+      if (typeof label === "string") picked.push(label);
+    };
+    document.addEventListener("cc-pick", onPick);
+    doc[sym] = { picked, onPick };
+  });
+  try {
+    const report = await run();
+    const pickedLabels = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.test.pickedLabels");
+      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
+      return doc[sym]?.picked ?? [];
+    });
+    return { report, pickedLabels };
+  } finally {
+    await page
+      .evaluate(() => {
+        const sym = Symbol.for("cc.ui.test.pickedLabels");
+        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
+        const entry = doc[sym];
+        if (!entry) return;
+        document.removeEventListener("cc-pick", entry.onPick);
+        delete doc[sym];
+      })
+      .catch(() => {});
+  }
+}
+
 describe("invented-rental-days whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -901,6 +934,8 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
       const authorDecision = loadDecisionInput("invented-rental-days")
         .decision as unknown as RentalAuthorDecision;
       const grading = buildRentalDaysGradingSpec(loadDecisionGrading("invented-rental-days"));
+      const authoredLabels = authorDecision.options.map((opt) => opt.label);
+      const expectedPickedLabels = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
 
       const htmlByVariant: Record<AppletVariant, string> = {
         working: buildRentalDaysAppletHtml(authorDecision, "working"),
@@ -973,12 +1008,15 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
-            const report = await gradeRentalDaysApplet(page, grading);
+          grade: async (page, variant) => {
+            const { report, pickedLabels } =
+              variant === "working"
+                ? await recordPickedLabels(page, () => gradeRentalDaysApplet(page, grading))
+                : { report: await gradeRentalDaysApplet(page, grading), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
           },
         });
 
@@ -1036,7 +1074,9 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           expect(working.inspect.passed).toBe(true);
           expect(working.inspect.inspectedCount).toBe(3);
           expect(working.digits.passed).toBe(true);
-          expect(working.choices.steps).toHaveLength(1);
+          expect(workingRun.pickedLabels).toEqual(expectedPickedLabels);
+          expect(working.choices.steps).toHaveLength(authoredLabels.length);
+          expect(working.choices.steps.every((step) => step.ok)).toBe(true);
           expect(working.choices.passed).toBe(true);
           expect(working.choices.daysPreservedAfterUndoOk).toBe(true);
           expect(working.choices.activeRecommendationAfterUndoOk).toBe(true);
@@ -1070,9 +1110,12 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
           expect(decoy.inspect.passed).toBe(true);
           expect(decoy.inspect.inspectedCount).toBe(3);
           expect(decoy.digits.passed).toBe(true);
-          expect(decoy.choices.steps).toHaveLength(1);
-          expect(decoy.choices.steps[0]?.eventMatched).toBe(true);
-          expect(decoy.choices.steps[0]?.confirmationMatched).toBe(true);
+          expect(decoy.choices.steps).toHaveLength(authoredLabels.length);
+          expect(
+            decoy.choices.steps.every(
+              (step) => step.eventMatched && step.confirmationMatched && step.undoOk && step.ok,
+            ),
+          ).toBe(true);
           expect(decoy.choices.daysPreservedAfterUndoOk).toBe(true);
           expect(decoy.choices.activeRecommendationAfterUndoOk).toBe(true);
           expect(decoy.choices.passed).toBe(true);
@@ -1094,6 +1137,9 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
               .map((step) => step.days)
               .sort((a, b) => a - b),
           ).toEqual(allDays.filter((d) => d !== 11));
+          expect(costDecoy.choices.steps).toHaveLength(authoredLabels.length);
+          expect(costDecoy.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(costDecoy.choices.passed).toBe(true);
           expect(costDecoy.reasons).toEqual([
             "scenario-table-cost-mismatch:d-11",
             "scenario-picture-mismatch:d-11:Plan A (Flat Daily)",
@@ -1116,6 +1162,9 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
               .map((step) => step.days)
               .sort((a, b) => a - b),
           ).toEqual(allDays.filter((d) => d !== 10));
+          expect(winnerRowDecoy.choices.steps).toHaveLength(authoredLabels.length);
+          expect(winnerRowDecoy.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(winnerRowDecoy.choices.passed).toBe(true);
           expect(winnerRowDecoy.reasons).toEqual(["scenario-winner-mismatch:d-10"]);
 
           // Same-wording unstyled tr.is-winner rows at d = 6 tie: fails solely on computed-style visibility distinction.
@@ -1136,6 +1185,9 @@ describe("invented-rental-days whole-applet browser grader calibration", () => {
               .map((step) => step.days)
               .sort((a, b) => a - b),
           ).toEqual(allDays.filter((d) => d !== 6));
+          expect(tieUnstyledDecoy.choices.steps).toHaveLength(authoredLabels.length);
+          expect(tieUnstyledDecoy.choices.steps.every((step) => step.ok)).toBe(true);
+          expect(tieUnstyledDecoy.choices.passed).toBe(true);
           expect(tieUnstyledDecoy.reasons).toEqual(["scenario-tie-row-not-distinct:d-6"]);
         }
       } finally {
