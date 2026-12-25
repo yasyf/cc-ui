@@ -8,6 +8,8 @@ import { getBrowser } from "./browser.ts";
 
 const DEMO_OUT_DIR = resolve(import.meta.dir, "../demos/handoff-practice");
 const UNDO_WINDOW_MS = UNDO_WINDOW_SECONDS * 1000;
+const EXPECTED_RELAY_DESCRIPTION =
+  "Opens at the V1 → B2 send-back (stage 4 of 6), or with all 6 stages under reduced motion. Reset returns to stage 1 (R1), Show all reveals all 6 stages under reduced motion, and Step or Play advances through B2 → V2 to the synchronized Merge T-14 · map.js decision.";
 
 interface DemoWindow extends Window {
   __handoffPractice?: {
@@ -18,6 +20,7 @@ interface DemoWindow extends Window {
       undoRemainingSec: number;
       announcement: string;
     };
+    reset(): void;
   };
 }
 
@@ -285,6 +288,14 @@ async function readRelayDemoSnapshot(page: Page) {
       stepAriaDisabled:
         relay
           ?.querySelector("button[data-handoff-relay-step]")
+          ?.getAttribute("aria-disabled") ?? null,
+      playAriaDisabled:
+        relay
+          ?.querySelector("button[data-handoff-relay-play]")
+          ?.getAttribute("aria-disabled") ?? null,
+      resetAriaDisabled:
+        relay
+          ?.querySelector("button[data-handoff-relay-reset]")
           ?.getAttribute("aria-disabled") ?? null,
       playLabel:
         relay
@@ -664,11 +675,13 @@ describe("handoff practice undo deadline and expiry focus", () => {
             const relayInitial = await readRelayDemoSnapshot(page);
             expect(relayInitial.relayBelowSwimlanes).toBe(true);
             expect(relayInitial.fleetBelowRelay).toBe(true);
-            expect(relayInitial.description).toContain(
-              "Starts at the V1 → B2 send-back",
+            expect(relayInitial.description).toBe(EXPECTED_RELAY_DESCRIPTION);
+            expect(relayInitial.description).not.toContain(
+              "Reduced motion is on",
             );
-            expect(relayInitial.description).toContain("step through B2 → V2");
-            expect(relayInitial.description).not.toContain("Reduced motion");
+            expect(relayInitial.description).not.toContain(
+              "shows all 6 stages immediately",
+            );
             expect(relayInitial.stageCount).toBe(4);
             expect(relayInitial.stageKinds).toEqual([
               "brief",
@@ -990,10 +1003,8 @@ describe("handoff practice undo deadline and expiry focus", () => {
                 relay?.querySelectorAll('[data-slot="handoff-relay-stage"]')
                   .length === 6 &&
                   relay
-                    ?.querySelector(
-                      ':scope > [data-slot="card-header"] > [data-slot="card-description"]',
-                    )
-                    ?.textContent?.includes("all 6 stages immediately"),
+                    ?.querySelector("button[data-handoff-relay-play]")
+                    ?.textContent?.trim() === "Show all",
               );
             });
 
@@ -1011,19 +1022,173 @@ describe("handoff practice undo deadline and expiry focus", () => {
               "Replay decision: Waiting on you — Merge T-14 · map.js",
             );
             expect(reducedRelay.playLabel).toBe("Show all");
-            expect(reducedRelay.description).toContain(
-              "all 6 stages immediately",
+            expect(reducedRelay.playAriaDisabled).toBe("true");
+            expect(reducedRelay.stepAriaDisabled).toBe("true");
+            expect(reducedRelay.resetAriaDisabled).toBeNull();
+            expect(reducedRelay.announcement).toContain(
+              "Reduced motion active: showing all 6 stages",
             );
-            expect(reducedRelay.description).not.toContain(
-              "Starts at the V1 → B2 send-back",
-            );
-            expect(reducedRelay.description).not.toContain(
-              "step through B2 → V2",
-            );
+            expect(reducedRelay.description).toBe(EXPECTED_RELAY_DESCRIPTION);
             expect(new Set(reducedRelay.regionNames).size).toBe(
               reducedRelay.regionNames.length,
             );
             expect(reducedRelay.overflow).toBe(false);
+
+            await activateControl(
+              relaySection.locator("button[data-handoff-relay-reset]"),
+              vp.hasTouch,
+            );
+            await page.waitForFunction(
+              () =>
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.querySelectorAll(
+                    '[data-slot="handoff-relay-stage"]',
+                  ).length === 1,
+            );
+
+            const afterReducedRelayReset = await readRelayDemoSnapshot(page);
+            expect(afterReducedRelayReset.stageCount).toBe(1);
+            expect(afterReducedRelayReset.stageKinds).toEqual(["brief"]);
+            expect(afterReducedRelayReset.progress).toBe("Stage 1 of 6");
+            expect(afterReducedRelayReset.decisionPresent).toBe(false);
+            expect(afterReducedRelayReset.playLabel).toBe("Show all");
+            expect(afterReducedRelayReset.playAriaDisabled).toBeNull();
+            expect(afterReducedRelayReset.stepAriaDisabled).toBeNull();
+            expect(afterReducedRelayReset.resetAriaDisabled).toBe("true");
+            expect(afterReducedRelayReset.announcement).toContain(
+              "Reset to Stage 1 of 6",
+            );
+            expect(afterReducedRelayReset.description).toBe(
+              EXPECTED_RELAY_DESCRIPTION,
+            );
+            expect(afterReducedRelayReset.overflow).toBe(false);
+
+            await activateControl(
+              relaySection.locator("button[data-handoff-relay-play]"),
+              vp.hasTouch,
+            );
+            await page.waitForFunction(
+              () =>
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.querySelectorAll(
+                    '[data-slot="handoff-relay-stage"]',
+                  ).length === 6,
+            );
+
+            const afterReducedShowAll = await readRelayDemoSnapshot(page);
+            expect(afterReducedShowAll.stageCount).toBe(6);
+            expect(afterReducedShowAll.progress).toBe("Stage 6 of 6");
+            expect(afterReducedShowAll.decisionPresent).toBe(true);
+            expect(afterReducedShowAll.playLabel).toBe("Show all");
+            expect(afterReducedShowAll.playAriaDisabled).toBe("true");
+            expect(afterReducedShowAll.stepAriaDisabled).toBe("true");
+            expect(afterReducedShowAll.resetAriaDisabled).toBeNull();
+            expect(afterReducedShowAll.announcement).toContain(
+              "Reduced motion active: showing all 6 stages",
+            );
+            expect(afterReducedShowAll.description).toBe(
+              EXPECTED_RELAY_DESCRIPTION,
+            );
+            expect(afterReducedShowAll.overflow).toBe(false);
+
+            await page.emulateMedia({ reducedMotion: "no-preference" });
+            await page.waitForFunction(
+              () =>
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.querySelector(
+                    "button[data-handoff-relay-play]",
+                  )
+                  ?.textContent?.trim() === "Replay",
+            );
+
+            const afterReducedMotionOff = await readRelayDemoSnapshot(page);
+            expect(afterReducedMotionOff.stageCount).toBe(6);
+            expect(afterReducedMotionOff.progress).toBe("Stage 6 of 6");
+            expect(afterReducedMotionOff.decisionPresent).toBe(true);
+            expect(afterReducedMotionOff.decisionStatus).toBe("Waiting on you");
+            expect(afterReducedMotionOff.playLabel).toBe("Replay");
+            expect(afterReducedMotionOff.playAriaDisabled).toBeNull();
+            expect(afterReducedMotionOff.stepAriaDisabled).toBe("true");
+            expect(afterReducedMotionOff.resetAriaDisabled).toBeNull();
+            expect(afterReducedMotionOff.announcement).toContain(
+              "Stage 6 of 6",
+            );
+            expect(afterReducedMotionOff.announcement).toContain(
+              "Waiting on you",
+            );
+            expect(afterReducedMotionOff.announcement).not.toContain(
+              "Reduced motion active",
+            );
+            expect(afterReducedMotionOff.description).toBe(
+              EXPECTED_RELAY_DESCRIPTION,
+            );
+            expect(afterReducedMotionOff.overflow).toBe(false);
+
+            await relaySection
+              .locator("button[data-handoff-relay-play]")
+              .focus();
+            await page.waitForFunction(() =>
+              Boolean(
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.activeElement?.matches(
+                    "button[data-handoff-relay-play]",
+                  ),
+              ),
+            );
+            await page.evaluate(() => {
+              (window as DemoWindow).__handoffPractice?.reset();
+            });
+            await page.waitForFunction(() => {
+              const win = window as DemoWindow;
+              const state = win.__handoffPractice?.getState();
+              const shadow = document.getElementById(
+                "handoff-practice-host",
+              )?.shadowRoot;
+              return Boolean(
+                state &&
+                  !state.approved &&
+                  !state.decisionOpen &&
+                  state.approvalCount === 0 &&
+                  shadow?.querySelectorAll('[data-slot="handoff-relay-stage"]')
+                    .length === 4 &&
+                  shadow?.activeElement?.matches("button[data-demo-reset]"),
+              );
+            });
+
+            const afterExternalReset = await readRelayDemoSnapshot(page);
+            expect(afterExternalReset.stageCount).toBe(4);
+            expect(afterExternalReset.progress).toBe("Stage 4 of 6");
+            expect(afterExternalReset.decisionPresent).toBe(false);
+            expect(afterExternalReset.playLabel).toBe("Play");
+            expect(afterExternalReset.sendBackExpanded).toBe("true");
+            expect(afterExternalReset.activeReset).toBe(true);
+            expect(afterExternalReset.activeOnBody).toBe(false);
+            expect(afterExternalReset.focusInView).toBe(true);
+            expect(afterExternalReset.description).toBe(
+              EXPECTED_RELAY_DESCRIPTION,
+            );
+            expect(afterExternalReset.handoffState?.approved).toBe(false);
+            expect(afterExternalReset.handoffState?.decisionOpen).toBe(false);
+            expect(afterExternalReset.handoffState?.approvalCount).toBe(0);
+            expect(afterExternalReset.overflow).toBe(false);
+
+            await page.keyboard.press("Tab");
+            await page.waitForFunction(() =>
+              Boolean(
+                document
+                  .getElementById("handoff-practice-host")
+                  ?.shadowRoot?.activeElement?.matches(
+                    "button[data-demo-open-approval]",
+                  ),
+              ),
+            );
+            const afterExternalResetTab = await readDemoSnapshot(page);
+            expect(afterExternalResetTab.activeOpenApproval).toBe(true);
+            expect(afterExternalResetTab.focusVisible).toBe(true);
 
             expect(errors).toEqual([]);
           } finally {

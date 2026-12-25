@@ -39,18 +39,11 @@ export interface HandoffPracticeAppProps {
 const DEFAULT_ANNOUNCEMENT =
   `Pending approval: ${T14_DECISION_LABEL} is ready at ${T14_DECISION.at} after V2 passed (V1 sent back: label still overlaps at 390 px).`;
 
+const RELAY_DESCRIPTION =
+  "Opens at the V1 → B2 send-back (stage 4 of 6), or with all 6 stages under reduced motion. Reset returns to stage 1 (R1), Show all reveals all 6 stages under reduced motion, and Step or Play advances through B2 → V2 to the synchronized Merge T-14 · map.js decision.";
+
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
-
-function readPrefersReducedMotion(): boolean {
-  if (
-    typeof window === "undefined" ||
-    typeof window.matchMedia !== "function"
-  ) {
-    return false;
-  }
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
 
 type FocusTarget = "decision-trigger" | "approve" | "undo" | "reset";
 
@@ -90,8 +83,6 @@ export function HandoffPracticeApp({
     null,
   );
   const [relayResetKey, setRelayResetKey] = React.useState<number>(0);
-  const [prefersReducedMotion, setPrefersReducedMotion] =
-    React.useState<boolean>(() => readPrefersReducedMotion());
 
   const appRef = React.useRef<HTMLDivElement | null>(null);
   const approvedRef = React.useRef<boolean>(false);
@@ -144,25 +135,6 @@ export function HandoffPracticeApp({
     },
     [requestFocus],
   );
-
-  React.useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return;
-    }
-    const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setPrefersReducedMotion(mql.matches);
-    const onChange = (event: MediaQueryListEvent) => {
-      setPrefersReducedMotion(event.matches);
-    };
-    if (typeof mql.addEventListener === "function") {
-      mql.addEventListener("change", onChange);
-      return () => mql.removeEventListener("change", onChange);
-    }
-    return undefined;
-  }, []);
 
   React.useEffect(() => {
     if (resetSignal !== lastExternalResetRef.current) {
@@ -316,10 +288,6 @@ export function HandoffPracticeApp({
     }),
     [approved, undoRemainingSec],
   );
-
-  const relayDescription = prefersReducedMotion
-    ? "Reduced motion is on: shows all 6 stages immediately from R1 and the V1 → B2 send-back through B2 → V2 to the synchronized Merge T-14 · map.js decision."
-    : "Starts at the V1 → B2 send-back so you can read why V1 sent B1 back, then step through B2 → V2 and the synchronized Merge T-14 · map.js decision.";
 
   return (
     <div
@@ -497,7 +465,7 @@ export function HandoffPracticeApp({
         <HandoffRelay
           key={relayResetKey}
           title="T-14 handoff relay"
-          description={relayDescription}
+          description={RELAY_DESCRIPTION}
           ariaLabel="T-14 handoff relay"
           lanes={T14_LANES}
           steps={T14_STEPS}
