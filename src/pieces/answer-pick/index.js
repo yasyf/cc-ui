@@ -762,13 +762,22 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   function apply(action, focusOpts = {}) {
-    const res = reducePick(state, action, filterFn);
     const prevState = state;
+    const res = reducePick(state, action, filterFn);
     state = res.state;
+    const focusChoice =
+      action.type === "activate" &&
+      action.id !== undefined &&
+      res.effect &&
+      res.effect.type === "pick" &&
+      res.state.focusedId !== prevState.focusedId
+        ? res.state.choices.find((c) => c.id === res.state.focusedId) || null
+        : null;
     const shouldFocusOption =
       focusOpts.focusOption ||
       Boolean(res.effect && res.effect.moveDomFocus);
     render({ focusOption: shouldFocusOption });
+    if (focusChoice) dispatchEffect({ type: "focus", choice: focusChoice });
     if (res.effect) dispatchEffect(res.effect);
     return prevState !== state || Boolean(res.effect);
   }

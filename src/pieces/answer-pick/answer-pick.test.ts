@@ -8244,16 +8244,17 @@ import { mountAnswerPick } from "/src/pieces/answer-pick/index.js";
 const focusedLog = [];
 const pickedLog = [];
 const inspectedLog = [];
+const eventLog = [];
 const handle = mountAnswerPick(document.getElementById("host"), {
   choices: ${choicesJson},
   showList: false,
   showPreview: false,
   commitOnOptionEnter: true,
-  onFocus(choice) { focusedLog.push({ id: choice.id, label: choice.label }); },
-  onPick(choice) { pickedLog.push(choice); },
+  onFocus(choice) { focusedLog.push({ id: choice.id, label: choice.label }); eventLog.push("focus:" + choice.id); },
+  onPick(choice) { pickedLog.push(choice); eventLog.push("pick:" + choice.id); },
   onInspect(choice) { inspectedLog.push({ id: choice.id, label: choice.label }); },
 });
-window.__apControls = { handle, focusedLog, pickedLog, inspectedLog };
+window.__apControls = { handle, focusedLog, pickedLog, inspectedLog, eventLog };
 document.documentElement.dataset.ready = "1";
 </script></body></html>`;
 
@@ -8406,7 +8407,9 @@ document.documentElement.dataset.ready = "1";
           const api = (window as unknown as {
             __apControls: {
               handle: { getState: () => { focusedId: string | null; recordState: { status: string } } };
+              focusedLog: Array<{ id: string; label: string }>;
               pickedLog: Array<{ id: string; label: string }>;
+              eventLog: string[];
             };
           }).__apControls;
           const btn = document.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-3"]');
@@ -8414,7 +8417,9 @@ document.documentElement.dataset.ready = "1";
           return {
             focusedId: api.handle.getState().focusedId,
             recordStatus: api.handle.getState().recordState.status,
+            focusedLog: [...api.focusedLog],
             pickedLog: [...api.pickedLog],
+            eventLog: [...api.eventLog],
             optionPickDisabled: btn?.disabled ?? false,
             commitDisabled: commit?.disabled ?? false,
           };
@@ -8422,10 +8427,16 @@ document.documentElement.dataset.ready = "1";
         expect(afterOptionPick).toEqual({
           focusedId: "c-3",
           recordStatus: "idle",
+          focusedLog: [
+            { id: "c-3", label: "Gamma plan" },
+            { id: "c-2", label: "Beta plan" },
+            { id: "c-3", label: "Gamma plan" },
+          ],
           pickedLog: [
             { id: "c-2", label: "Beta plan" },
             { id: "c-3", label: "Gamma plan" },
           ],
+          eventLog: ["focus:c-3", "focus:c-2", "pick:c-2", "focus:c-3", "pick:c-3"],
           optionPickDisabled: true,
           commitDisabled: true,
         });
