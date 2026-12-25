@@ -681,7 +681,7 @@ describe("invented-festival-crew whole-applet browser grader calibration", () =>
           caseName: (variant) => variant,
           grade: async (page, variant) => {
             const vp = page.viewportSize();
-            let firstPhotoTap: FirstActivationMeasurement | null = null;
+            let firstPhotoTap = null as FirstActivationMeasurement | null;
             const runAdapter: FestivalCrewPageAdapter =
               variant === "working" && vp?.width === 390 && vp?.height === 844
                 ? {
