@@ -8383,6 +8383,59 @@ document.documentElement.dataset.ready = "1";
         const afterCommit = await readState();
         expect(afterCommit.hasList).toBe(false);
         expect(afterCommit.pickedLog).toEqual([{ id: "c-2", label: "Beta plan" }]);
+
+        // Opt-in per-option Pick lets one tap on an initially unfocused choice request it once without changing row click
+        await page.evaluate(() => {
+          const { handle } = (window as unknown as {
+            __apControls: { handle: { update: (patch: Record<string, unknown>) => void } };
+          }).__apControls;
+          handle.update({ showList: true, showOptionPick: true, focusedId: "c-1", recordState: { status: "idle" } });
+        });
+        const optionPickProbe = await page.evaluate(() => {
+          const opt = document.querySelector<HTMLElement>('[data-ap-choice-id="c-3"]');
+          const btn = document.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-3"]');
+          return {
+            optPressed: opt?.getAttribute("aria-pressed") ?? null,
+            separateControl: Boolean(btn && !btn.closest("[data-ap-choice-id]") && !btn.querySelector("[data-ap-choice-id]")),
+            disabledBefore: btn?.disabled ?? true,
+          };
+        });
+        expect(optionPickProbe).toEqual({ optPressed: "false", separateControl: true, disabledBefore: false });
+        await page.getByRole("button", { name: 'Pick "Gamma plan"', exact: true }).click();
+        const afterOptionPick = await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: { getState: () => { focusedId: string | null; recordState: { status: string } } };
+              pickedLog: Array<{ id: string; label: string }>;
+            };
+          }).__apControls;
+          const btn = document.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-3"]');
+          const commit = document.querySelector<HTMLButtonElement>("[data-ap-commit]");
+          return {
+            focusedId: api.handle.getState().focusedId,
+            recordStatus: api.handle.getState().recordState.status,
+            pickedLog: [...api.pickedLog],
+            optionPickDisabled: btn?.disabled ?? false,
+            commitDisabled: commit?.disabled ?? false,
+          };
+        });
+        expect(afterOptionPick).toEqual({
+          focusedId: "c-3",
+          recordStatus: "idle",
+          pickedLog: [
+            { id: "c-2", label: "Beta plan" },
+            { id: "c-3", label: "Gamma plan" },
+          ],
+          optionPickDisabled: true,
+          commitDisabled: true,
+        });
+        await page.click('[data-ap-choice-id="c-1"]');
+        const afterRowFocus = await readState();
+        expect(afterRowFocus.focusedId).toBe("c-1");
+        expect(afterRowFocus.pickedLog).toEqual([
+          { id: "c-2", label: "Beta plan" },
+          { id: "c-3", label: "Gamma plan" },
+        ]);
         expect(errors).toEqual([]);
       } finally {
         await context.close();
