@@ -96,10 +96,13 @@ const STYLES = String.raw`
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   padding: 14px 16px;
   border-radius: var(--ap-radius);
   border: 1px solid var(--ap-line);
   background: var(--ap-paper);
+  scroll-margin: 8px;
 }
 .cc-ap-status.is-recorded {
   border-color: color-mix(in srgb, var(--ap-good) 38%, var(--ap-line));
@@ -792,6 +795,12 @@ export function mountAnswerPick(host, options = {}) {
     const shadowActive = rootNode instanceof ShadowRoot ? rootNode.activeElement : null;
     const docActive = document.activeElement;
     if (shadowActive || (docActive && docActive !== document.body && docActive !== document.documentElement)) return;
+    if (kind === "pick" && state.recordState.status === "error" && state.recordState.id === id) {
+      const errorEl = bodySlot.querySelector('[data-ap-state="error"]');
+      if (errorEl instanceof HTMLElement && typeof errorEl.scrollIntoView === "function") {
+        errorEl.scrollIntoView({ block: "nearest" });
+      }
+    }
     target.focus();
   }
 
@@ -881,22 +890,7 @@ export function mountAnswerPick(host, options = {}) {
     noticeSlot.append(banner);
   }
 
-  function renderStatus(seq) {
-    const rs = state.recordState;
-    if (rs.status === "idle") {
-      statusSlot.replaceChildren();
-      statusSlot.hidden = true;
-      return;
-    }
-    let headText = "";
-    if (rs.status === "pending") headText = copy.pendingText(rs.id, rs.label, rs.detail);
-    else if (rs.status === "recorded") headText = copy.recordedHeading(rs.id, rs.label, rs.detail);
-    else if (rs.status === "error") headText = copy.errorHeading(rs.message);
-    if (seq !== renderSeq) return;
-
-    statusSlot.replaceChildren();
-    statusSlot.hidden = false;
-
+  function buildStatusCard(rs, headText) {
     const card = document.createElement("div");
     card.className = `cc-ap-status is-${rs.status}`;
     card.dataset.apState = rs.status;
@@ -922,6 +916,26 @@ export function mountAnswerPick(host, options = {}) {
       copyCol.append(detail);
     }
     card.append(copyCol);
+    return card;
+  }
+
+  function renderStatus(seq, inlineErrorId) {
+    const rs = state.recordState;
+    if (rs.status === "idle" || inlineErrorId) {
+      statusSlot.replaceChildren();
+      statusSlot.hidden = true;
+      return;
+    }
+    let headText = "";
+    if (rs.status === "pending") headText = copy.pendingText(rs.id, rs.label, rs.detail);
+    else if (rs.status === "recorded") headText = copy.recordedHeading(rs.id, rs.label, rs.detail);
+    else if (rs.status === "error") headText = copy.errorHeading(rs.message);
+    if (seq !== renderSeq) return;
+
+    statusSlot.replaceChildren();
+    statusSlot.hidden = false;
+
+    const card = buildStatusCard(rs, headText);
 
     if (rs.status === "recorded" && (rs.canUndo || rs.canChange)) {
       const actions = document.createElement("div");
@@ -990,7 +1004,7 @@ export function mountAnswerPick(host, options = {}) {
     hintNoteEl.textContent = hintText;
   }
 
-  function renderBody(visible, focused, { focusOption, preserveFocusId } = {}, seq) {
+  function renderBody(visible, focused, { focusOption, preserveFocusId } = {}, seq, inlineErrorId) {
     const chooserOpen = showList && isChooserOpen(state);
     if (!chooserOpen) {
       bodySlot.replaceChildren();
@@ -1028,6 +1042,7 @@ export function mountAnswerPick(host, options = {}) {
       listbox.dataset.apList = "1";
 
       let lastGroup = null;
+      let pendingInlineErrorId = inlineErrorId;
       const total = state.choices.length;
       const showKeyHints = state.digitFocus && allowsDigitFocus(total) && !state.filter.trim();
 
@@ -1143,6 +1158,12 @@ export function mountAnswerPick(host, options = {}) {
           if (seq !== renderSeq) return;
           row.append(optEl, pickBtn);
           listbox.append(row);
+          if (pendingInlineErrorId === choice.id) {
+            const errorHead = copy.errorHeading(state.recordState.message);
+            if (seq !== renderSeq) return;
+            listbox.append(buildStatusCard(state.recordState, errorHead));
+            pendingInlineErrorId = null;
+          }
         } else {
           listbox.append(optEl);
         }
@@ -1298,13 +1319,22 @@ export function mountAnswerPick(host, options = {}) {
     const visible = getVisibleChoices(state, filterFn);
     if (seq !== renderSeq) return;
     const focused = state.focusedId ? visible.find((c) => c.id === state.focusedId) || null : null;
+    const inlineErrorId =
+      showList &&
+      showOptionPick &&
+      isChooserOpen(state) &&
+      state.recordState.status === "error" &&
+      state.recordState.id &&
+      visible.some((c) => c.id === state.recordState.id)
+        ? state.recordState.id
+        : null;
     renderNotice(seq);
     if (seq !== renderSeq) return;
-    renderStatus(seq);
+    renderStatus(seq, inlineErrorId);
     if (seq !== renderSeq) return;
     renderToolbar(visible, seq);
     if (seq !== renderSeq) return;
-    renderBody(visible, focused, opts, seq);
+    renderBody(visible, focused, opts, seq, inlineErrorId);
     if (seq !== renderSeq) return;
     renderBar(focused, seq);
   }

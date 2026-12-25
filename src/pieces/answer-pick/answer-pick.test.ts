@@ -9096,46 +9096,53 @@ document.documentElement.dataset.ready = "1";
               __apControls: { handle: { getState: () => { recordState: { status: string } } } };
               __apLongRefusal: { refusedPicks: Array<{ id: string; label: string }> };
             };
-            const round = (n: number) => Math.round(n * 10) / 10;
             const vw = window.innerWidth;
             const vh = window.innerHeight;
-            const measureEl = (el: Element | null) => {
-              if (!el) return { bounds: null, whollyVisible: false };
+            const isWhollyVisible = (el: Element | null, pad = 0) => {
+              if (!el) return false;
               const r = el.getBoundingClientRect();
-              return {
-                bounds: {
-                  top: round(r.top),
-                  right: round(r.right),
-                  bottom: round(r.bottom),
-                  left: round(r.left),
-                  width: round(r.width),
-                  height: round(r.height),
-                },
-                whollyVisible: r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= vw && r.top >= 0 && r.bottom <= vh,
-              };
+              return (
+                r.width > 0 &&
+                r.height > 0 &&
+                r.left - pad >= 0 &&
+                r.right + pad <= vw &&
+                r.top - pad >= 0 &&
+                r.bottom + pad <= vh
+              );
             };
             const host = document.getElementById("host");
             const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
             const style = active ? getComputedStyle(active) : null;
             const outlineWidth = style && style.outlineStyle !== "none" ? parseFloat(style.outlineWidth) || 0 : 0;
-            const notice = measureEl(document.querySelector('#host [data-ap-state="error"]'));
-            const button = measureEl(document.querySelector('#host [data-ap-option-pick][data-ap-target-id="lin-12"]'));
+            const outlineOffset = style ? parseFloat(style.outlineOffset) || 0 : 0;
+            const outlineExtent = outlineWidth > 0 ? Math.max(0, outlineWidth + outlineOffset) : 0;
+            const errorEls = document.querySelectorAll('#host [data-ap-state="error"]');
+            const noticeEl = errorEls[0] ?? null;
+            const buttonEl = document.querySelector('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            const noticeWhollyVisible = isWhollyVisible(noticeEl);
+            const buttonWhollyVisible = isWhollyVisible(buttonEl, outlineExtent);
+            const noticeClearsButton = Boolean(
+              noticeEl &&
+                buttonEl &&
+                buttonEl.getBoundingClientRect().bottom + outlineExtent <= noticeEl.getBoundingClientRect().top,
+            );
             return {
               viewport: { width: vw, height: vh },
-              scroll: { x: round(window.scrollX), y: round(window.scrollY) },
               status: win.__apControls.handle.getState().recordState.status,
               recordedCount: document.querySelectorAll('#host [data-ap-state="recorded"]').length,
+              errorCount: errorEls.length,
+              noticeRole: noticeEl?.getAttribute("role") ?? null,
+              noticeLive: noticeEl?.getAttribute("aria-live") ?? null,
               refusedIds: win.__apLongRefusal.refusedPicks.map((c) => c.id),
               activeInHost: Boolean(active && host && host.contains(active)),
               activeOptionPick: active?.dataset.apOptionPick ?? null,
               activeTargetId: active?.dataset.apTargetId ?? null,
               activeDisabled: active?.disabled ?? null,
               focusVisible: Boolean(active && active.matches(":focus-visible") && outlineWidth > 0),
-              notice: notice.bounds,
-              button: button.bounds,
-              noticeWhollyVisible: notice.whollyVisible,
-              buttonWhollyVisible: button.whollyVisible,
-              bothWhollyVisible: notice.whollyVisible && button.whollyVisible,
+              noticeWhollyVisible,
+              buttonWhollyVisible,
+              bothWhollyVisible: noticeWhollyVisible && buttonWhollyVisible,
+              noticeClearsButton,
             };
           });
 
@@ -9166,46 +9173,39 @@ document.documentElement.dataset.ready = "1";
         );
         const settledRefusal = await readLongRefusalSnap();
 
-        const pickMeasure = (snap: Awaited<ReturnType<typeof readLongRefusalSnap>>) => ({
-          scroll: snap.scroll,
-          notice: snap.notice,
-          button: snap.button,
-          focusVisible: snap.focusVisible,
-          noticeWhollyVisible: snap.noticeWhollyVisible,
-          buttonWhollyVisible: snap.buttonWhollyVisible,
-          bothWhollyVisible: snap.bothWhollyVisible,
-        });
-        console.log(
-          "[answer-pick long-refusal]",
-          JSON.stringify({
-            viewport: afterKeyRefusal.viewport,
-            scrollBefore: beforeLongRefusal.scroll,
-            afterKey: pickMeasure(afterKeyRefusal),
-            settled: pickMeasure(settledRefusal),
-          }),
-        );
-
         for (const snap of [afterKeyRefusal, settledRefusal]) {
           expect({
             status: snap.status,
             recordedCount: snap.recordedCount,
+            errorCount: snap.errorCount,
+            noticeRole: snap.noticeRole,
+            noticeLive: snap.noticeLive,
             refusedIds: snap.refusedIds,
-            hasNotice: Boolean(snap.notice && snap.notice.width > 0 && snap.notice.height > 0),
             activeInHost: snap.activeInHost,
             activeOptionPick: snap.activeOptionPick,
             activeTargetId: snap.activeTargetId,
             activeDisabled: snap.activeDisabled,
             focusVisible: snap.focusVisible,
+            noticeWhollyVisible: snap.noticeWhollyVisible,
+            buttonWhollyVisible: snap.buttonWhollyVisible,
+            bothWhollyVisible: snap.bothWhollyVisible,
+            noticeClearsButton: snap.noticeClearsButton,
           }).toEqual({
             status: "error",
             recordedCount: 0,
+            errorCount: 1,
+            noticeRole: "alert",
+            noticeLive: "assertive",
             refusedIds: ["lin-12"],
-            hasNotice: true,
             activeInHost: true,
             activeOptionPick: "1",
             activeTargetId: "lin-12",
             activeDisabled: false,
             focusVisible: true,
+            noticeWhollyVisible: true,
+            buttonWhollyVisible: true,
+            bothWhollyVisible: true,
+            noticeClearsButton: true,
           });
         }
         expect(errors).toEqual([]);
