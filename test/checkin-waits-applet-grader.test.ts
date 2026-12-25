@@ -4,9 +4,12 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   guardRequiredScreenRuns,
+  readEventLog,
   recordPickedLabels,
   runViewportCasesConcurrently,
+  type FirstActivationEffectResult,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -438,18 +441,205 @@ function buildCheckinWaitsAppletHtml(decision: CheckinAuthorDecision, variant: A
 </html>`;
 }
 
+const formatWaitLeadSummary = (state: CheckinStateExpectation): string =>
+  `${state.winner} ${state.winnerWaitMinutes} min, lead ${state.runnerUpLeadMinutes} min`;
+
+interface CheckinFirstTouchSnapshot {
+  scrollX: number;
+  scrollY: number;
+  activeSummaryText: string;
+}
+
+interface CheckinFirstActivationReport {
+  fromPercentile: Percentile;
+  toPercentile: Percentile;
+  expectedConsequence: string;
+  before: CheckinFirstTouchSnapshot;
+  after: CheckinFirstTouchSnapshot;
+  effect: FirstActivationEffectResult;
+  trustedPointerTypes: string[];
+  noRecordOk: boolean;
+  elapsedMs: number;
+  reasons: string[];
+  passed: boolean;
+}
+
+interface FirstActivationProbeConfig {
+  fromPercentile: Percentile;
+  toPercentile: Percentile;
+  expectedConsequence: string;
+  onReport: (report: CheckinFirstActivationReport) => void;
+}
+
+async function readFirstTouchSnapshot(page: Page): Promise<CheckinFirstTouchSnapshot> {
+  return page.evaluate(() => {
+    const round = (v: number) => Math.round(v * 10) / 10;
+    const el = document.querySelector<HTMLElement>("[data-active-summary]");
+    return {
+      scrollX: round(window.scrollX),
+      scrollY: round(window.scrollY),
+      activeSummaryText: el ? el.innerText.replace(/\s+/g, " ").trim() : "",
+    };
+  });
+}
+
+async function measureFirstPercentileActivation(
+  page: Page,
+  targetBtn: Locator,
+  useTouch: boolean,
+  config: FirstActivationProbeConfig,
+): Promise<CheckinFirstActivationReport> {
+  const startedAt = performance.now();
+  const [before, beforeMatches, beforeEvents] = await Promise.all([
+    readFirstTouchSnapshot(page),
+    page.getByText(config.expectedConsequence).count(),
+    readEventLog(page),
+  ]);
+
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.checkinWaits.firstActivationPointer");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const types: string[] = [];
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.isTrusted) types.push(ev.pointerType);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    doc[sym] = { types, onPointerDown };
+  });
+
+  let reportWithoutElapsed: Omit<CheckinFirstActivationReport, "elapsedMs">;
+  try {
+    let effect: FirstActivationEffectResult = {
+      passed: false,
+      reason: null,
+      consequenceRect: null,
+    };
+    let helperError: string | null = null;
+    try {
+      effect = await checkFirstActivationVisibleEffect({
+        control: targetBtn,
+        expectedConsequence: config.expectedConsequence,
+        useTouch,
+      });
+    } catch (err) {
+      helperError = err instanceof Error ? err.message : String(err);
+    }
+
+    const [after, afterMatches, afterEvents, recordedStatusCount, trustedPointerTypes] = await Promise.all([
+      readFirstTouchSnapshot(page),
+      page.getByText(config.expectedConsequence).count(),
+      readEventLog(page),
+      page
+        .getByRole("status")
+        .filter({ hasText: /\bRecorded:\s*"[^"]+"/ })
+        .count(),
+      page.evaluate(() => {
+        const sym = Symbol.for("cc.ui.checkinWaits.firstActivationPointer");
+        const doc = document as unknown as Record<symbol, { types: string[] } | undefined>;
+        return [...(doc[sym]?.types ?? [])];
+      }),
+    ]);
+
+    const noRecordOk = afterEvents.picks.length === beforeEvents.picks.length && recordedStatusCount === 0;
+    const reasons: string[] = [];
+    if (before.scrollX !== 0 || before.scrollY !== 0) reasons.push("initial-scroll-nonzero");
+    if (after.scrollX !== 0 || after.scrollY !== 0) reasons.push("scrolled-on-activation");
+    if (trustedPointerTypes.length !== 1 || trustedPointerTypes[0] !== "touch") {
+      reasons.push("trusted-touch-missing");
+    }
+    if (helperError !== null) {
+      reasons.push(`helper-error:${helperError}`);
+    } else if (!effect.passed) {
+      reasons.push(effect.reason ?? "first-activation-failed");
+    }
+    if (effect.reason !== "consequence-already-visible" && beforeMatches !== 0) {
+      reasons.push("consequence-not-unique-before");
+    }
+    if (afterMatches > 1) reasons.push("consequence-not-unique-after");
+    if (!noRecordOk) reasons.push("recorded-during-first-activation");
+
+    reportWithoutElapsed = {
+      fromPercentile: config.fromPercentile,
+      toPercentile: config.toPercentile,
+      expectedConsequence: config.expectedConsequence,
+      before,
+      after,
+      effect,
+      trustedPointerTypes,
+      noRecordOk,
+      reasons,
+      passed: reasons.length === 0 && effect.passed,
+    };
+  } finally {
+    await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.checkinWaits.firstActivationPointer");
+      const doc = document as unknown as Record<
+        symbol,
+        { onPointerDown: (ev: PointerEvent) => void } | undefined
+      >;
+      const entry = doc[sym];
+      if (entry) {
+        document.removeEventListener("pointerdown", entry.onPointerDown, true);
+        delete doc[sym];
+      }
+    });
+  }
+
+  return {
+    ...reportWithoutElapsed,
+    elapsedMs: Math.round((performance.now() - startedAt) * 10) / 10,
+  };
+}
+
+function formatFirstActivationDiagnostic(
+  viewportLabel: string,
+  report: CheckinFirstActivationReport,
+): string {
+  const { before, after, effect } = report;
+  const rect = effect.consequenceRect;
+  const box = rect
+    ? `l=${rect.left},r=${rect.right},t=${rect.top},b=${rect.bottom},w=${rect.width},h=${rect.height}`
+    : "none";
+  const reasonsText = report.reasons.length > 0 ? report.reasons.join(",") : "none";
+  return [
+    `[checkin-waits-first-activation] ${viewportLabel} | working | verdict=${report.passed ? "PASS" : "FAIL"} | elapsed=${report.elapsedMs}ms | reasons=${reasonsText}`,
+    `  control: ${report.fromPercentile}th->${report.toPercentile}th percentile | pointers=${report.trustedPointerTypes.join(",") || "none"}`,
+    `  consequence: expected=${JSON.stringify(report.expectedConsequence)} | before=${JSON.stringify(before.activeSummaryText)} | after=${JSON.stringify(after.activeSummaryText)} | bounds=${box} | helper=${effect.passed ? "PASS" : "FAIL"}(reason=${effect.reason ?? "none"})`,
+    `  scroll: ${before.scrollX},${before.scrollY}->${after.scrollX},${after.scrollY} | noRecord=${report.noRecordOk}`,
+  ].join("\n");
+}
+
 /** Reference-page adapter; another layout can be graded by supplying its own. */
-function createReferenceCheckinAdapter(): CheckinPageAdapter {
+function createReferenceCheckinAdapter(
+  firstActivationProbe?: FirstActivationProbeConfig,
+): CheckinPageAdapter {
   const parsePercentile = (text: string): Percentile | null => {
     const match = text.match(/\b(\d+)th\s+percentile\b/);
     if (!match?.[1]) return null;
     const val = Number(match[1]);
     return val === 50 || val === 90 || val === 95 ? val : null;
   };
+  let firstProbeUsed = false;
 
   return {
     async setPercentile(page: Page, percentile: Percentile, useTouch: boolean): Promise<void> {
       const btn = page.getByRole("button", { name: new RegExp(`^${percentile}th percentile$`) });
+      if (
+        firstActivationProbe &&
+        !firstProbeUsed &&
+        useTouch &&
+        percentile === firstActivationProbe.toPercentile
+      ) {
+        firstProbeUsed = true;
+        const report = await measureFirstPercentileActivation(
+          page,
+          btn,
+          useTouch,
+          firstActivationProbe,
+        );
+        firstActivationProbe.onReport(report);
+        return;
+      }
       await activateControl(btn.first(), useTouch);
     },
 
@@ -624,6 +814,20 @@ describe("invented-checkin-waits whole-applet browser grader calibration", () =>
     async () => {
       const authorDecision = loadDecisionInput("invented-checkin-waits").decision as unknown as CheckinAuthorDecision;
       const grading = buildCheckinGradingSpec(loadDecisionGrading("invented-checkin-waits"));
+      const initialState = grading.states[0];
+      const firstTransitionState = grading.states[1];
+      if (
+        !initialState ||
+        !firstTransitionState ||
+        initialState.key !== "P-90" ||
+        firstTransitionState.key !== "P-50"
+      ) {
+        throw new Error("invented-checkin-waits grading spec is missing P-90 and P-50 states");
+      }
+      const expectedFirstConsequence = formatWaitLeadSummary(firstTransitionState);
+      if (expectedFirstConsequence === formatWaitLeadSummary(initialState)) {
+        throw new Error("Expected P-50 first activation to change the active wait and lead summary");
+      }
       const adapter = createReferenceCheckinAdapter();
       const authoredLabels = authorDecision.options.map((opt) => opt.label);
       const expectedPickedLabels =
@@ -676,25 +880,52 @@ describe("invented-checkin-waits whole-applet browser grader calibration", () =>
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
           grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            const firstActivationHolder: { report: CheckinFirstActivationReport | null } = { report: null };
+            const runAdapter =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? createReferenceCheckinAdapter({
+                    fromPercentile: initialState.percentile,
+                    toPercentile: firstTransitionState.percentile,
+                    expectedConsequence: expectedFirstConsequence,
+                    onReport: (measured) => {
+                      firstActivationHolder.report = measured;
+                    },
+                  })
+                : adapter;
             const { report, pickedLabels } =
               variant === "working"
-                ? await recordPickedLabels(page, () => gradeCheckinWaitsApplet(page, grading, adapter))
-                : { report: await gradeCheckinWaitsApplet(page, grading, adapter), pickedLabels: [] as string[] };
+                ? await recordPickedLabels(page, () => gradeCheckinWaitsApplet(page, grading, runAdapter))
+                : { report: await gradeCheckinWaitsApplet(page, grading, runAdapter), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
+            return {
+              report,
+              pickedLabels,
+              unrelatedStatusCount,
+              unrelatedStatusVisible,
+              firstActivation: firstActivationHolder.report,
+            };
           },
         });
 
-        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "checkin-waits-applet-grader")) {
+        const checkedRuns = guardRequiredScreenRuns(runsByViewport, "checkin-waits-applet-grader");
+
+        for (const { viewport, results } of checkedRuns) {
           console.log(
             [
               `[checkin-waits-applet-grader] ${viewport.label}`,
               ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
             ].join("\n"),
           );
+          const firstActivation = results.find((entry) => entry.item === "working")?.report.firstActivation;
+          if (firstActivation) {
+            console.log(formatFirstActivationDiagnostic(viewport.label, firstActivation));
+          }
+        }
 
+        for (const { results } of checkedRuns) {
           const reportOf = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
           const workingRun = reportOf("working");
           expect(workingRun).toBeDefined();
@@ -788,6 +1019,17 @@ describe("invented-checkin-waits whole-applet browser grader calibration", () =>
               expect(steps.get("P-95")?.svgOk).toBe(true);
             }
           }
+        }
+
+        const phoneFirstActivation =
+          checkedRuns
+            .find(({ viewport }) => viewport.width === 390 && viewport.height === 844 && viewport.hasTouch)
+            ?.results.find((entry) => entry.item === "working")?.report.firstActivation ?? null;
+
+        expect(phoneFirstActivation).not.toBeNull();
+        if (phoneFirstActivation) {
+          expect(phoneFirstActivation.reasons).toEqual([]);
+          expect(phoneFirstActivation.passed).toBe(true);
         }
       } finally {
         server.stop(true);
