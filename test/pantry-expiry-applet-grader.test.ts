@@ -4,8 +4,12 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  formatFirstActivationMeasurement,
   guardRequiredScreenRuns,
+  measureFirstActivationVisibleEffect,
+  readEventLog,
   runViewportCasesConcurrently,
+  type FirstActivationMeasurement,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -584,6 +588,12 @@ describe("invented-pantry-expiry whole-applet browser grader calibration", () =>
       const authoredLabels = authorDecision.options.map((opt) => opt.label);
       const expectedChoiceOrder = [...authoredLabels.slice(1), ...authoredLabels.slice(0, 1)];
       const grading = buildPantryGradingSpec(loadDecisionGrading("invented-pantry-expiry"));
+      const day28State = grading.states.find((state) => state.key === "day-28");
+      if (!day28State) throw new Error("invented-pantry-expiry grading spec is missing its day-28 state");
+      const summaryOf = (state: typeof grading.defaultState) =>
+        `${state.winner} wins at USD ${state.plans[state.winner].price}.`;
+      const expectedDefaultSummary = summaryOf(grading.defaultState);
+      const expectedDay28Summary = summaryOf(day28State);
       const adapter = createReferencePantryAdapter();
 
       const cases: readonly AppletVariant[] = [
@@ -666,14 +676,60 @@ describe("invented-pantry-expiry whole-applet browser grader calibration", () =>
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: async (page) => {
+          grade: async (page, variant) => {
             const started = performance.now();
-            const report = await gradePantryExpiryApplet(page, grading, adapter);
+            const vp = page.viewportSize();
+            let firstDay28Tap = null as FirstActivationMeasurement | null;
+            const runAdapter: PantryPageAdapter =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? {
+                    ...adapter,
+                    setFinalDay: async (p, day, useTouch) => {
+                      if (firstDay28Tap || day !== day28State.finalDay) return adapter.setFinalDay(p, day, useTouch);
+                      const [beforeMatches, beforeEvents] = await Promise.all([
+                        p.getByText(expectedDay28Summary).count(),
+                        readEventLog(p),
+                      ]);
+                      const measured = await measureFirstActivationVisibleEffect({
+                        control: p.locator(`button.final-day-btn[data-final-day="${day}"]`),
+                        consequence: p.locator("[data-active-summary]"),
+                        expectedConsequence: expectedDay28Summary,
+                        useTouch,
+                      });
+                      const [afterMatches, afterEvents, recordedStatus] = await Promise.all([
+                        p.getByText(expectedDay28Summary).count(),
+                        readEventLog(p),
+                        p.getByRole("status").filter({ hasText: /\bRecorded:\s*"[^"]+"/ }).count(),
+                      ]);
+                      const reasons = [...measured.reasons];
+                      if (measured.beforeConsequence !== expectedDefaultSummary) reasons.push("initial-summary-mismatch");
+                      if (
+                        measured.afterConsequence !== expectedDay28Summary &&
+                        !reasons.includes("consequence-text-mismatch")
+                      ) {
+                        reasons.push("consequence-text-mismatch");
+                      }
+                      if (beforeMatches !== 0 && measured.effect.reason !== "consequence-already-visible") {
+                        reasons.push("consequence-not-unique-before");
+                      }
+                      if (afterMatches > 1) reasons.push("consequence-not-unique-after");
+                      if (
+                        afterEvents.picks.length !== beforeEvents.picks.length ||
+                        afterEvents.undos.length !== beforeEvents.undos.length ||
+                        recordedStatus !== 0
+                      ) {
+                        reasons.push("recorded-during-first-activation");
+                      }
+                      firstDay28Tap = { ...measured, reasons, passed: reasons.length === 0 && measured.passed };
+                    },
+                  }
+                : adapter;
+            const report = await gradePantryExpiryApplet(page, grading, runAdapter);
             const elapsedMs = Math.round(performance.now() - started);
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, elapsedMs, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, elapsedMs, unrelatedStatusCount, unrelatedStatusVisible, firstDay28Tap };
           },
         });
 
@@ -687,9 +743,19 @@ describe("invented-pantry-expiry whole-applet browser grader calibration", () =>
 
           const runFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
           const workingRun = runFor("working");
+          if (workingRun?.firstDay28Tap) {
+            console.log(
+              formatFirstActivationMeasurement("pantry-expiry-first-activation", viewport.label, workingRun.firstDay28Tap),
+            );
+          }
           expect(workingRun).toBeDefined();
           if (!workingRun) continue;
           const working = workingRun.report;
+          if (viewport.width === 390 && viewport.height === 844) {
+            expect(workingRun.firstDay28Tap?.trustedPointerTypes).toEqual(["touch"]);
+            expect(workingRun.firstDay28Tap?.reasons).toEqual([]);
+            expect(workingRun.firstDay28Tap?.passed).toBe(true);
+          }
 
           expect(workingRun.unrelatedStatusCount).toBe(1);
           expect(workingRun.unrelatedStatusVisible).toBe(true);
