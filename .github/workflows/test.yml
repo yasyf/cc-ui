@@ -58,6 +58,7 @@ jobs:
       - name: Test
         run: >-
           bun test --path-ignore-patterns=test/garden-applet-grader.test.ts --path-ignore-patterns=test/quiet-applet-grader.test.ts
+          --path-ignore-patterns=src/pieces/answer-pick/answer-pick.test.ts
           --path-ignore-patterns=test/archive-applet-grader.test.ts
           --path-ignore-patterns=test/assembly-throughput-applet-grader.test.ts
           --path-ignore-patterns=test/bakery-boxes-applet-grader.test.ts
@@ -338,6 +339,7 @@ jobs:
       - name: Test
         run: >-
           bun test
+          ./src/pieces/answer-pick/answer-pick.test.ts
           ./test/archive-applet-grader.test.ts
           ./test/capacity-plan-applet-grader.test.ts
           ./test/quiet-applet-grader.test.ts
