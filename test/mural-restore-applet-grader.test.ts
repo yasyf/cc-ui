@@ -5,9 +5,13 @@ import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.
 import {
   activateControl,
   escapeRegExp,
+  formatFirstActivationMeasurement,
   guardRequiredScreenRuns,
+  measureFirstActivationVisibleEffect,
+  readEventLog,
   recordPickedLabels,
   runViewportCasesConcurrently,
+  type FirstActivationMeasurement,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -676,6 +680,20 @@ describe("invented-mural-restore whole-applet browser grader calibration", () =>
     async () => {
       const authorDecision = loadDecisionInput("invented-mural-restore").decision as unknown as RestoreAuthorDecision;
       const grading = buildRestoreGradingSpec(loadDecisionGrading("invented-mural-restore"));
+      const defaultState = grading.states.find((state) => state.key === "F-05");
+      const thu19State = grading.states.find((state) => state.key === "T-19");
+      if (!defaultState || !thu19State) {
+        throw new Error("invented-mural-restore grading spec is missing its F-05 or T-19 state");
+      }
+      const formatExpectedSummary = (state: RestoreStateExpectation) => {
+        const tail =
+          state.runnerUp !== null && state.leadEdits !== null
+            ? `, ${state.leadEdits} edits ahead of ${state.runnerUp} (${state.options[state.runnerUp].shown} shown).`
+            : "; only eligible plan.";
+        return `Active recommendation (${state.deadline}, +${RESTORE_DEADLINE_HOURS[state.deadline]}h): ${state.winner} ${state.winnerShown} shown, ${state.winnerSpareHours}h spare${tail}`;
+      };
+      const expectedDefaultSummary = formatExpectedSummary(defaultState);
+      const expectedThu19Summary = formatExpectedSummary(thu19State);
       const adapter = createReferenceRestoreAdapter();
       const authoredLabels = authorDecision.options.map((opt) => opt.label);
       const expectedPickedLabels =
@@ -729,14 +747,55 @@ describe("invented-mural-restore whole-applet browser grader calibration", () =>
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
           grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            let firstThu19Tap = null as FirstActivationMeasurement | null;
+            const runAdapter: RestorePageAdapter =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? {
+                    ...adapter,
+                    setDeadline: async (p, deadline, useTouch) => {
+                      if (firstThu19Tap || deadline !== thu19State.deadline) {
+                        return adapter.setDeadline(p, deadline, useTouch);
+                      }
+                      const beforeLog = await readEventLog(p);
+                      const measured = await measureFirstActivationVisibleEffect({
+                        control: p.getByRole("button", { name: new RegExp(`^${escapeRegExp(deadline)} \\(`) }),
+                        consequence: p.locator("[data-active-summary]"),
+                        expectedConsequence: expectedThu19Summary,
+                        useTouch,
+                      });
+                      const afterLog = await readEventLog(p);
+                      const recordedStatus = await p
+                        .getByRole("status")
+                        .filter({ hasText: /\bRecorded:\s*"[^"]+"/ })
+                        .count();
+                      const reasons = [...measured.reasons];
+                      if (measured.beforeConsequence !== expectedDefaultSummary) reasons.push("initial-summary-mismatch");
+                      if (
+                        measured.afterConsequence !== expectedThu19Summary &&
+                        !reasons.includes("consequence-text-mismatch")
+                      ) {
+                        reasons.push("consequence-text-mismatch");
+                      }
+                      if (
+                        afterLog.picks.length !== beforeLog.picks.length ||
+                        afterLog.undos.length !== beforeLog.undos.length ||
+                        recordedStatus !== 0
+                      ) {
+                        reasons.push("recorded-during-first-activation");
+                      }
+                      firstThu19Tap = { ...measured, reasons, passed: reasons.length === 0 && measured.passed };
+                    },
+                  }
+                : adapter;
             const { report, pickedLabels } =
               variant === "working"
-                ? await recordPickedLabels(page, () => gradeMuralRestoreApplet(page, grading, adapter))
-                : { report: await gradeMuralRestoreApplet(page, grading, adapter), pickedLabels: [] as string[] };
+                ? await recordPickedLabels(page, () => gradeMuralRestoreApplet(page, grading, runAdapter))
+                : { report: await gradeMuralRestoreApplet(page, grading, runAdapter), pickedLabels: [] as string[] };
             const liveStatuses = page.getByRole("status");
             const unrelatedStatusCount = await liveStatuses.count();
             const unrelatedStatusVisible = unrelatedStatusCount > 0 ? await liveStatuses.first().isVisible() : false;
-            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible };
+            return { report, pickedLabels, unrelatedStatusCount, unrelatedStatusVisible, firstThu19Tap };
           },
         });
 
@@ -750,9 +809,30 @@ describe("invented-mural-restore whole-applet browser grader calibration", () =>
 
           const reportOf = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
           const workingRun = reportOf("working");
+          if (workingRun?.firstThu19Tap) {
+            console.log(
+              formatFirstActivationMeasurement("mural-restore-first-activation", viewport.label, workingRun.firstThu19Tap),
+            );
+          }
           expect(workingRun).toBeDefined();
           if (!workingRun) continue;
           const working = workingRun.report;
+          if (viewport.width === 390 && viewport.height === 844) {
+            const firstTap = workingRun.firstThu19Tap;
+            expect(firstTap).not.toBeNull();
+            if (firstTap) {
+              expect(firstTap.reasons).toEqual([]);
+              expect(firstTap.beforeConsequence).toBe(expectedDefaultSummary);
+              expect(firstTap.afterConsequence).toBe(expectedThu19Summary);
+              expect(firstTap.scrollBefore).toEqual([0, 0]);
+              expect(firstTap.scrollAfter).toEqual([0, 0]);
+              expect(firstTap.trustedPointerTypes).toEqual(["touch"]);
+              expect(firstTap.effect.reason).toBeNull();
+              expect(firstTap.effect.consequenceRect).not.toBeNull();
+              expect(firstTap.effect.passed).toBe(true);
+              expect(firstTap.passed).toBe(true);
+            }
+          }
 
           // The active readout is an unrelated role="status" that stays present and visible.
           expect(workingRun.unrelatedStatusCount).toBe(1);
