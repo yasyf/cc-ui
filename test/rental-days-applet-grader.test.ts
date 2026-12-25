@@ -1,10 +1,11 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   guardRequiredScreenRuns,
   recommendationStatementPattern,
+  recordPickedLabels,
   runViewportCasesConcurrently,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
@@ -886,40 +887,6 @@ function buildRentalDaysGradingSpec(gradingKey: DecisionGradingKey): RentalDaysG
 function formatVariantSummary(name: string, report: RentalDaysGradeReport): string {
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptDayCount},pics=${report.scenarios.sweptPictureDayCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},tie6=${report.scenarios.tieAt6Ok},cliff=${report.scenarios.cliff9To10Ok},wrongCost=[${[...report.scenarios.wrongCostDays].sort((a, b) => a - b).join(",")}],wrongWin=[${[...report.scenarios.wrongWinnerDays].sort((a, b) => a - b).join(",")}],wrongMark=[${[...report.scenarios.wrongMarkedWinnerDays].sort((a, b) => a - b).join(",")}],wrongPic=[${[...report.scenarios.wrongPictureDays].sort((a, b) => a - b).join(",")}],wrongTie=[${[...report.scenarios.wrongTieDays].sort((a, b) => a - b).join(",")}],dyn=${report.scenarios.dynamicPicturesOk}) | inspect8=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepD=${report.digits.daysPreservedOk}) | choices=${report.choices.passed}(undoD=${report.choices.daysPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
-}
-
-async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.test.pickedLabels");
-    const doc = document as unknown as Record<symbol, unknown>;
-    const picked: string[] = [];
-    const onPick = (ev: Event) => {
-      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
-      if (typeof label === "string") picked.push(label);
-    };
-    document.addEventListener("cc-pick", onPick);
-    doc[sym] = { picked, onPick };
-  });
-  try {
-    const report = await run();
-    const pickedLabels = await page.evaluate(() => {
-      const sym = Symbol.for("cc.ui.test.pickedLabels");
-      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
-      return doc[sym]?.picked ?? [];
-    });
-    return { report, pickedLabels };
-  } finally {
-    await page
-      .evaluate(() => {
-        const sym = Symbol.for("cc.ui.test.pickedLabels");
-        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
-        const entry = doc[sym];
-        if (!entry) return;
-        document.removeEventListener("cc-pick", entry.onPick);
-        delete doc[sym];
-      })
-      .catch(() => {});
-  }
 }
 
 describe("invented-rental-days whole-applet browser grader calibration", () => {

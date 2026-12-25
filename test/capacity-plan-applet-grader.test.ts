@@ -1,10 +1,11 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   guardRequiredScreenRuns,
   recommendationStatementPattern,
+  recordPickedLabels,
   runViewportCasesConcurrently,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
@@ -910,40 +911,6 @@ function formatVariantSummary(name: string, report: CapacityPlanGradeReport): st
   const countOrList = (arr: readonly number[]) =>
     arr.length <= 6 ? `[${[...arr].sort((a, b) => a - b).join(",")}]` : `${arr.length}`;
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk},cons=${report.pictures.consequencesOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptHighCostCount},pics=${report.scenarios.sweptPictureHighCostCount},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},bind6466=${report.scenarios.bindingTransition64To66Ok},tie90=${report.scenarios.tieAt90Ok},tie9195=${report.scenarios.tie91To95Ok},strictWrong=${countOrList(report.scenarios.strictWrongHs)},incTie=${countOrList(report.scenarios.incompleteTieHs)},wrongDisp=${countOrList(report.scenarios.wrongDisplayedRegretHs)},wrongTable=${countOrList(report.scenarios.wrongTableHs)},wrongMark=${countOrList(report.scenarios.wrongMarkedWinnerHs)},wrongTie=${countOrList(report.scenarios.wrongTieHs)},dyn=${report.scenarios.dynamicPicturesOk}) | inspect95=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepH=${report.digits.highCostPreservedOk}) | choices=${report.choices.passed}(undoH=${report.choices.highCostPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
-}
-
-async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.test.pickedLabels");
-    const doc = document as unknown as Record<symbol, unknown>;
-    const picked: string[] = [];
-    const onPick = (ev: Event) => {
-      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
-      if (typeof label === "string") picked.push(label);
-    };
-    document.addEventListener("cc-pick", onPick);
-    doc[sym] = { picked, onPick };
-  });
-  try {
-    const report = await run();
-    const pickedLabels = await page.evaluate(() => {
-      const sym = Symbol.for("cc.ui.test.pickedLabels");
-      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
-      return doc[sym]?.picked ?? [];
-    });
-    return { report, pickedLabels };
-  } finally {
-    await page
-      .evaluate(() => {
-        const sym = Symbol.for("cc.ui.test.pickedLabels");
-        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
-        const entry = doc[sym];
-        if (!entry) return;
-        document.removeEventListener("cc-pick", entry.onPick);
-        delete doc[sym];
-      })
-      .catch(() => {});
-  }
 }
 
 type FirstPresetVariant = "working" | "readout-below-fold";

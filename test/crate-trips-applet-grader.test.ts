@@ -1,10 +1,11 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
 import {
   guardRequiredScreenRuns,
   recommendationStatementPattern,
+  recordPickedLabels,
   runViewportCasesConcurrently,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
@@ -786,40 +787,6 @@ function formatVariantSummary(name: string, report: CrateTripsGradeReport): stri
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
   const sortNums = (arr: readonly number[]) => [...arr].sort((a, b) => a - b).join(",");
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk},cons=${report.pictures.consequencesOk}) | sweep=${report.scenarios.passed}(n=${report.scenarios.sweptCrateCount},pics=${report.scenarios.sweptPictureCrateCount},def=${report.scenarios.initialDefaultOk},base=${report.scenarios.fixedBaselinePreservedOk},walk=${report.scenarios.baselineActiveWalkOk},end=${report.scenarios.endpointsOk},tie1920=${report.scenarios.trueTie19To20Ok},noFalseTie2530=${report.scenarios.noFalseTie25To30Ok},wrongCost=[${sortNums(report.scenarios.wrongDisplayedCostNs)}],wrongTbl=[${sortNums(report.scenarios.wrongTableNs)}],wrongWinId=[${sortNums(report.scenarios.wrongWinnerIdentityNs)}],wrongWin=[${sortNums(report.scenarios.wrongWinnerNs)}],wrongMark=[${sortNums(report.scenarios.wrongMarkedWinnerNs)}],disallowedMark=[${sortNums(report.scenarios.disallowedMarkedWinnerNs)}],wrongTie=[${sortNums(report.scenarios.wrongTieNs)}],falseTie=[${sortNums(report.scenarios.falseTieNs)}],dyn=${report.scenarios.dynamicPicturesOk}) | inspect17=${report.inspect.passed} | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepN=${report.digits.cratesPreservedOk}) | choices=${report.choices.passed}(undoN=${report.choices.cratesPreservedAfterUndoOk},undoRec=${report.choices.activeRecommendationAfterUndoOk}) | reasons=${reasons}`;
-}
-
-async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.test.pickedLabels");
-    const doc = document as unknown as Record<symbol, unknown>;
-    const picked: string[] = [];
-    const onPick = (ev: Event) => {
-      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
-      if (typeof label === "string") picked.push(label);
-    };
-    document.addEventListener("cc-pick", onPick);
-    doc[sym] = { picked, onPick };
-  });
-  try {
-    const report = await run();
-    const pickedLabels = await page.evaluate(() => {
-      const sym = Symbol.for("cc.ui.test.pickedLabels");
-      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
-      return doc[sym]?.picked ?? [];
-    });
-    return { report, pickedLabels };
-  } finally {
-    await page
-      .evaluate(() => {
-        const sym = Symbol.for("cc.ui.test.pickedLabels");
-        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
-        const entry = doc[sym];
-        if (!entry) return;
-        document.removeEventListener("cc-pick", entry.onPick);
-        delete doc[sym];
-      })
-      .catch(() => {});
-  }
 }
 
 describe("invented-crate-trips whole-applet browser grader calibration", () => {

@@ -7,6 +7,7 @@ import {
   checkFirstActivationVisibleEffect,
   guardRequiredScreenRuns,
   readSvgLabelEvidence,
+  recordPickedLabels,
   runViewportCasesConcurrently,
   type FirstActivationEffectResult,
   type ViewportRect,
@@ -755,40 +756,6 @@ function formatVariantSummary(name: string, report: LayoutExperienceGradeReport)
   const late = report.timeline.firstScreenLateControl;
   const lateDiag = `lateCtrl=${late.passed}(${formatRect(late.rect)},vis=${late.visible},en=${late.enabled},inView=${late.inView},hit=${late.hitOk},scroll=${late.scrollX},${late.scrollY},vp=${late.viewport.width}x${late.viewport.height})`;
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | anti=${report.antiPatterns.passed} | lead=${report.lead.passed} | wb=${report.workbench.passed} | matrix=${report.matrix.passed}(cols=${report.matrix.sideBySideOk}) | tl=${report.timeline.passed}(shapes=${report.timeline.distinctShapeCount}/3,min=${report.timeline.minLabelPx ?? 0}px,${lateDiag}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
-}
-
-async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.test.pickedLabels");
-    const doc = document as unknown as Record<symbol, unknown>;
-    const picked: string[] = [];
-    const onPick = (ev: Event) => {
-      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
-      if (typeof label === "string") picked.push(label);
-    };
-    document.addEventListener("cc-pick", onPick);
-    doc[sym] = { picked, onPick };
-  });
-  try {
-    const report = await run();
-    const pickedLabels = await page.evaluate(() => {
-      const sym = Symbol.for("cc.ui.test.pickedLabels");
-      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
-      return doc[sym]?.picked ?? [];
-    });
-    return { report, pickedLabels };
-  } finally {
-    await page
-      .evaluate(() => {
-        const sym = Symbol.for("cc.ui.test.pickedLabels");
-        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
-        const entry = doc[sym];
-        if (!entry) return;
-        document.removeEventListener("cc-pick", entry.onPick);
-        delete doc[sym];
-      })
-      .catch(() => {});
-  }
 }
 
 type FirstTimelineTapVariant = "working" | "timeline-below-fold";

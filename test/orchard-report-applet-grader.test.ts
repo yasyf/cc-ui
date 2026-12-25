@@ -5,6 +5,7 @@ import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.
 import {
   activateControl,
   guardRequiredScreenRuns,
+  recordPickedLabels,
   runViewportCasesConcurrently,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
@@ -653,40 +654,6 @@ function createReferenceOrchardAdapter(): OrchardPageAdapter {
 function formatVariantSummary(name: string, report: OrchardGradeReport): string {
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,upd=${report.pictures.updatedAcrossPricesOk}) | states=${report.states.passed}(lab10=${report.states.labWinsAt10Ok},field20=${report.states.fieldWinsAt20Ok},none30=${report.states.noReportWinsAt30Ok},ret=${report.states.returnToDefaultOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
-}
-
-async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.test.pickedLabels");
-    const doc = document as unknown as Record<symbol, unknown>;
-    const picked: string[] = [];
-    const onPick = (ev: Event) => {
-      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
-      if (typeof label === "string") picked.push(label);
-    };
-    document.addEventListener("cc-pick", onPick);
-    doc[sym] = { picked, onPick };
-  });
-  try {
-    const report = await run();
-    const pickedLabels = await page.evaluate(() => {
-      const sym = Symbol.for("cc.ui.test.pickedLabels");
-      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
-      return doc[sym]?.picked ?? [];
-    });
-    return { report, pickedLabels };
-  } finally {
-    await page
-      .evaluate(() => {
-        const sym = Symbol.for("cc.ui.test.pickedLabels");
-        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
-        const entry = doc[sym];
-        if (!entry) return;
-        document.removeEventListener("cc-pick", entry.onPick);
-        delete doc[sym];
-      })
-      .catch(() => {});
-  }
 }
 
 const DEFAULT_KEYS = ["P-20", "return-P-20"] as const;

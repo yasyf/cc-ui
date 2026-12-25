@@ -5,6 +5,7 @@ import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.
 import {
   activateControl,
   guardRequiredScreenRuns,
+  recordPickedLabels,
   runViewportCasesConcurrently,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
@@ -554,40 +555,6 @@ function createReferenceCheckinAdapter(): CheckinPageAdapter {
 function formatVariantSummary(name: string, report: CheckinGradeReport): string {
   const reasons = report.reasons.length > 0 ? report.reasons.join(", ") : "none";
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,upd=${report.pictures.updatedAcrossSettingsOk}) | states=${report.states.passed}(desk50=${report.states.deskWinsAt50Ok},kiosk90=${report.states.kioskWinsAt90Ok},phone95=${report.states.phoneWinsAt95Ok},ret=${report.states.returnToDefaultOk}) | digits=${report.digits.passed} | pick=${report.choices.passed} | reasons=${reasons}`;
-}
-
-async function recordPickedLabels<T>(page: Page, run: () => Promise<T>): Promise<{ report: T; pickedLabels: string[] }> {
-  await page.evaluate(() => {
-    const sym = Symbol.for("cc.ui.test.pickedLabels");
-    const doc = document as unknown as Record<symbol, unknown>;
-    const picked: string[] = [];
-    const onPick = (ev: Event) => {
-      const label = (ev as CustomEvent<{ label?: unknown } | null>).detail?.label;
-      if (typeof label === "string") picked.push(label);
-    };
-    document.addEventListener("cc-pick", onPick);
-    doc[sym] = { picked, onPick };
-  });
-  try {
-    const report = await run();
-    const pickedLabels = await page.evaluate(() => {
-      const sym = Symbol.for("cc.ui.test.pickedLabels");
-      const doc = document as unknown as Record<symbol, { picked: string[] } | undefined>;
-      return doc[sym]?.picked ?? [];
-    });
-    return { report, pickedLabels };
-  } finally {
-    await page
-      .evaluate(() => {
-        const sym = Symbol.for("cc.ui.test.pickedLabels");
-        const doc = document as unknown as Record<symbol, { onPick: (ev: Event) => void } | undefined>;
-        const entry = doc[sym];
-        if (!entry) return;
-        document.removeEventListener("cc-pick", entry.onPick);
-        delete doc[sym];
-      })
-      .catch(() => {});
-  }
 }
 
 const STATE_KEYS: readonly CheckinStateKey[] = ["P-90", "P-50", "P-95", "return-P-90"];
