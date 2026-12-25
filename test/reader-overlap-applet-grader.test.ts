@@ -1,8 +1,20 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
-import { guardRequiredScreenRuns, runViewportCasesConcurrently } from "./applet-browser-helpers.ts";
+import {
+  finalizeFirstActivationMeasurement,
+  guardRequiredScreenRuns,
+  installEventListeners,
+  normalizeSpace,
+  readEventLog,
+  removeEventListeners,
+  runViewportCasesConcurrently,
+  type FirstActivationEffectReason,
+  type FirstActivationEffectResult,
+  type FirstActivationMeasurement,
+  type ViewportRect,
+} from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
@@ -897,6 +909,216 @@ function formatVariantSummary(name: string, report: ReaderOverlapGradeReport): s
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pictures=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px,geom=${report.pictures.geometryOk},metrics=${report.pictures.metricsOk}) | scenarios=${report.scenarios.passed}(indep=${report.scenarios.independentInputsOk},corners=${report.scenarios.cornersOk},tie2=${report.scenarios.twoWayTiesOk},tie3=${report.scenarios.tripleTieOk},flip=${report.scenarios.flipOk},dyn=${report.scenarios.dynamicPicturesOk}) | digits=${report.digits.passed}(seq=${report.digits.focusSequenceOk},enter=${report.digits.enterNoRecordOk},keepXY=${report.digits.bothInputsPreservedOk}) | choices=${report.choices.passed}(undoXY=${report.choices.bothInputsPreservedAfterUndoOk}) | reasons=${reasons}`;
 }
 
+interface FirstNumericEditMeasurement extends FirstActivationMeasurement {
+  viewport: { width: number; height: number };
+  controlUsable: boolean;
+  controlRect: ViewportRect | null;
+  controlInView: boolean;
+  inputABefore: string;
+  inputAAfter: string;
+  inputBBefore: string;
+  inputBAfter: string;
+  consequenceRectBefore: ViewportRect | null;
+  consequenceInViewBefore: boolean;
+  consequenceInViewAfter: boolean;
+  answerRecorded: boolean;
+}
+
+const formatViewportRect = (r: ViewportRect | null): string =>
+  r ? `l=${r.left},r=${r.right},t=${r.top},b=${r.bottom},w=${r.width},h=${r.height}` : "none";
+
+function formatExpectedSingleWinnerLine(step: OverlapScenarioStepExpectation): string {
+  const winnerLabel = step.expectedWinners[0];
+  if (step.expectedWinners.length !== 1 || !winnerLabel) {
+    throw new Error(`Expected a single winner for ${step.key}, got ${step.expectedWinners.length}`);
+  }
+  const winnerRow = step.expectedRows.find((row) => row.label === winnerLabel);
+  if (!winnerRow) {
+    throw new Error(`Missing expected row for winner ${winnerLabel} at ${step.key}`);
+  }
+  return `Active recommendation (X = ${step.overlapA}, Y = ${step.overlapB}): ${winnerRow.label} wins at ${winnerRow.uniqueReaders} distinct readers (${winnerRow.firstOnly} first-only, ${winnerRow.shared} shared, ${winnerRow.secondOnly} second-only).`;
+}
+
+async function readElementViewportBox(locator: Locator): Promise<{ rect: ViewportRect; inView: boolean } | null> {
+  if ((await locator.count()) !== 1 || !(await locator.isVisible())) return null;
+  return locator.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) <= 0 || r.width <= 0 || r.height <= 0) {
+      return null;
+    }
+    const n = (v: number) => Math.round(v * 10) / 10;
+    const { clientWidth: vw, clientHeight: vh } = document.documentElement;
+    return {
+      rect: { left: n(r.left), right: n(r.right), top: n(r.top), bottom: n(r.bottom), width: n(r.width), height: n(r.height) },
+      inView: r.left >= -1 && r.right <= vw + 1 && r.top >= -1 && r.bottom <= vh + 1,
+    };
+  });
+}
+
+async function readVisibleConsequenceBox(page: Page, consequence: Locator, expectedText: string) {
+  const matches = page.getByText(expectedText);
+  const [count, matchingCount] = await Promise.all([consequence.count(), matches.count()]);
+  const text = count === 1 && (await consequence.isVisible()) ? normalizeSpace(await consequence.innerText()) : "";
+  const box = await readElementViewportBox(consequence);
+  let inViewMatchRect: ViewportRect | null = null;
+  for (let i = 0; i < matchingCount; i += 1) {
+    const matchBox = await readElementViewportBox(matches.nth(i));
+    if (matchBox?.inView) {
+      inViewMatchRect = matchBox.rect;
+      break;
+    }
+  }
+  return { text, box, matchingCount, inViewMatchRect };
+}
+
+async function measureFirstOverlapA15Edit(
+  page: Page,
+  baselineOverlapA: number,
+  baselineOverlapB: number,
+  targetOverlapA: number,
+  targetOverlapB: number,
+  expectedBefore: string,
+  expectedAfter: string,
+): Promise<FirstNumericEditMeasurement> {
+  const startedAt = performance.now();
+  const overlapAInput = page.locator("#overlap-a-input");
+  const overlapBInput = page.locator("#overlap-b-input");
+  const winnerLine = page.locator("#active-winner-line");
+  const readScroll = () =>
+    page.evaluate(() => [Math.round(window.scrollX * 10) / 10, Math.round(window.scrollY * 10) / 10] as const);
+
+  await installEventListeners(page);
+  try {
+    const [viewport, scrollBefore, controlCount, controlBCount, controlBox, beforeConseq, beforeEvents] =
+      await Promise.all([
+        page.evaluate(() => ({ width: document.documentElement.clientWidth, height: document.documentElement.clientHeight })),
+        readScroll(),
+        overlapAInput.count(),
+        overlapBInput.count(),
+        readElementViewportBox(overlapAInput),
+        readVisibleConsequenceBox(page, winnerLine, expectedAfter),
+        readEventLog(page),
+      ]);
+    const controlUsable = controlCount === 1 && (await overlapAInput.isVisible()) && (await overlapAInput.isEnabled());
+    const [inputABefore, inputBBefore] = await Promise.all([
+      controlCount === 1 ? overlapAInput.inputValue() : Promise.resolve(""),
+      controlBCount === 1 ? overlapBInput.inputValue() : Promise.resolve(""),
+    ]);
+    const controlRect = controlBox?.rect ?? null;
+    const controlInView = Boolean(controlBox?.inView);
+
+    const reasons: string[] = [];
+    if (scrollBefore[0] !== 0 || scrollBefore[1] !== 0) reasons.push("initial-scroll-nonzero");
+    if (!controlUsable) reasons.push("control-unusable");
+    else if (!controlInView) reasons.push("control-out-of-view");
+    if (beforeConseq.text.includes(expectedAfter)) reasons.push("initial-consequence-already-matches");
+
+    let effect: FirstActivationEffectResult;
+    let scrollAfter = scrollBefore;
+    let inputAAfter = inputABefore;
+    let inputBAfter = inputBBefore;
+    let afterConseq = beforeConseq;
+
+    if (beforeConseq.inViewMatchRect) {
+      effect = { passed: false, reason: "consequence-already-visible", consequenceRect: beforeConseq.inViewMatchRect };
+    } else if (controlUsable && controlInView) {
+      // Direct fill without harness scroll; does not claim native soft keyboard coverage.
+      await overlapAInput.fill(String(targetOverlapA));
+      await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      [scrollAfter, inputAAfter, inputBAfter, afterConseq] = await Promise.all([
+        readScroll(),
+        overlapAInput.inputValue(),
+        controlBCount === 1 ? overlapBInput.inputValue() : Promise.resolve(""),
+        readVisibleConsequenceBox(page, winnerLine, expectedAfter),
+      ]);
+      const reason: FirstActivationEffectReason | null =
+        afterConseq.text !== expectedAfter || !afterConseq.box
+          ? "consequence-missing"
+          : afterConseq.box.inView
+            ? null
+            : "consequence-out-of-view";
+      effect = { passed: reason === null, reason, consequenceRect: afterConseq.box?.rect ?? null };
+    } else {
+      effect = { passed: false, reason: "consequence-missing", consequenceRect: beforeConseq.box?.rect ?? null };
+    }
+
+    if (scrollAfter[0] !== 0 || scrollAfter[1] !== 0) reasons.push("scrolled-on-activation");
+    if (afterConseq.text === beforeConseq.text || !afterConseq.text.includes(expectedAfter)) {
+      reasons.push("consequence-text-mismatch");
+    }
+    if (!effect.passed) reasons.push(effect.reason ?? "first-activation-failed");
+
+    const [afterEvents, statusCount] = await Promise.all([readEventLog(page), page.getByRole("status").count()]);
+    const answerRecorded =
+      afterEvents.picks.length !== beforeEvents.picks.length ||
+      afterEvents.undos.length !== beforeEvents.undos.length ||
+      statusCount !== 0;
+
+    const baseMeasured: FirstActivationMeasurement = {
+      beforeConsequence: beforeConseq.text,
+      afterConsequence: afterConseq.text,
+      scrollBefore,
+      scrollAfter,
+      effect,
+      trustedPointerTypes: [],
+      elapsedMs: Math.round((performance.now() - startedAt) * 10) / 10,
+      reasons,
+      passed: reasons.length === 0 && effect.passed,
+    };
+    const finalized = await finalizeFirstActivationMeasurement(page, baseMeasured, {
+      expectedBefore,
+      expectedAfter,
+      recordedByEvents: answerRecorded,
+      extraReasons: [
+        ...(inputABefore !== String(baselineOverlapA) ? [`initial-overlap-a-mismatch:${inputABefore}`] : []),
+        ...(inputBBefore !== String(baselineOverlapB) ? [`initial-overlap-b-mismatch:${inputBBefore}`] : []),
+        ...(inputAAfter !== String(targetOverlapA) ? [`after-overlap-a-mismatch:${inputAAfter}`] : []),
+        ...(inputBAfter !== String(targetOverlapB) ? [`after-overlap-b-mismatch:${inputBAfter}`] : []),
+        ...(beforeConseq.matchingCount !== 0 && effect.reason !== "consequence-already-visible"
+          ? ["consequence-not-unique-before"]
+          : []),
+        ...(afterConseq.matchingCount > 1 ? ["consequence-not-unique-after"] : []),
+      ],
+    });
+    return {
+      ...finalized,
+      viewport,
+      controlUsable,
+      controlRect,
+      controlInView,
+      inputABefore,
+      inputAAfter,
+      inputBBefore,
+      inputBAfter,
+      consequenceRectBefore: beforeConseq.box?.rect ?? null,
+      consequenceInViewBefore: Boolean(beforeConseq.box?.inView),
+      consequenceInViewAfter: Boolean(afterConseq.box?.inView),
+      answerRecorded,
+    };
+  } finally {
+    await removeEventListeners(page);
+    await page.evaluate(
+      ({ baseX, baseY }) => {
+        const inputA = document.getElementById("overlap-a-input");
+        const inputB = document.getElementById("overlap-b-input");
+        if (inputB instanceof HTMLInputElement) inputB.value = String(baseY);
+        if (inputA instanceof HTMLInputElement) {
+          inputA.value = String(baseX);
+          inputA.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        window.scrollTo(0, 0);
+      },
+      { baseX: baselineOverlapA, baseY: baselineOverlapB },
+    );
+  }
+}
+
+function formatFirstNumericEditMeasurement(tag: string, viewportLabel: string, m: FirstNumericEditMeasurement): string {
+  return `[${tag}] ${viewportLabel} | ${m.passed ? "PASS" : "FAIL"} | method=direct-fill(no-soft-keyboard) | vp=${m.viewport.width}x${m.viewport.height} | inputs=X:${m.inputABefore}->${m.inputAAfter},Y:${m.inputBBefore}->${m.inputBAfter} | control=${formatViewportRect(m.controlRect)}(usable=${m.controlUsable},inView=${m.controlInView}) | consequence=${JSON.stringify(m.beforeConsequence)}->${JSON.stringify(m.afterConsequence)} | boundsBefore=${formatViewportRect(m.consequenceRectBefore)}(inView=${m.consequenceInViewBefore}) | boundsAfter=${formatViewportRect(m.effect.consequenceRect)}(inView=${m.consequenceInViewAfter}) | scroll=${m.scrollBefore.join(",")}->${m.scrollAfter.join(",")} | recorded=${m.answerRecorded} | reason=${m.reasons.join(",") || "none"} | elapsed=${m.elapsedMs}ms`;
+}
+
 describe("invented-reader-overlap whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -908,6 +1130,31 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
     async () => {
       const authorDecision = loadDecisionInput("invented-reader-overlap").decision as unknown as ReaderOverlapAuthorDecision;
       const grading = buildReaderOverlapGradingSpec(loadDecisionGrading("invented-reader-overlap"));
+      const baselineStep = grading.scenarioSteps.find(
+        (step) =>
+          step.key === "default-35-10" &&
+          step.overlapA === grading.baselineOverlapA &&
+          step.overlapB === grading.baselineOverlapB,
+      );
+      const firstChangingStep = grading.scenarioSteps.find((step) => step.change !== "none");
+      if (
+        !baselineStep ||
+        !firstChangingStep ||
+        firstChangingStep.key !== "walk-15-10" ||
+        firstChangingStep.change !== "x" ||
+        firstChangingStep.viaPreset ||
+        firstChangingStep.overlapA === baselineStep.overlapA ||
+        firstChangingStep.overlapB !== baselineStep.overlapB
+      ) {
+        throw new Error(
+          "invented-reader-overlap grading spec is missing its default-35-10 baseline or walk-15-10 first numeric edit step",
+        );
+      }
+      const expectedDefaultWinnerLine = formatExpectedSingleWinnerLine(baselineStep);
+      const expectedWalk1510WinnerLine = formatExpectedSingleWinnerLine(firstChangingStep);
+      if (expectedDefaultWinnerLine === expectedWalk1510WinnerLine) {
+        throw new Error("Expected walk-15-10 to change the active recommendation from default-35-10");
+      }
       const originalSinglePickTarget = "Package C (Podcast & Bookmarks)";
       const singleTargetGrading: ReaderOverlapGradingSpec = {
         ...grading,
@@ -1007,37 +1254,77 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page, variant) =>
-            gradeReaderOverlapApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading),
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            const firstOverlapA15Edit =
+              variant === "working" &&
+              vp?.width === 390 &&
+              vp?.height === 844 &&
+              (await page.evaluate(() => navigator.maxTouchPoints > 0))
+                ? await measureFirstOverlapA15Edit(
+                    page,
+                    grading.baselineOverlapA,
+                    grading.baselineOverlapB,
+                    firstChangingStep.overlapA,
+                    firstChangingStep.overlapB,
+                    expectedDefaultWinnerLine,
+                    expectedWalk1510WinnerLine,
+                  )
+                : null;
+            const report = await gradeReaderOverlapApplet(
+              page,
+              singleTargetVariants.has(variant) ? singleTargetGrading : grading,
+            );
+            return { report, firstOverlapA15Edit };
+          },
         });
 
-        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "reader-overlap-applet-grader")) {
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const decoy = results.find((entry) => entry.item === "decoy")?.report;
-          const tieDecoy = results.find((entry) => entry.item === "tie-decoy")?.report;
-          const wrongPackageBPick = results.find((entry) => entry.item === "wrong-package-b-pick")?.report;
-          const tieFailedKeys = tieDecoy
-            ? tieDecoy.scenarios.steps.filter((step) => !step.ok).map((step) => step.key)
-            : [];
-          const tiePicFailKeys = tieDecoy
+        const checkedRuns = guardRequiredScreenRuns(runsByViewport, "reader-overlap-applet-grader");
+        const summarizeTie = (tieDecoy: ReaderOverlapGradeReport | undefined) => ({
+          tieFailedKeys: tieDecoy ? tieDecoy.scenarios.steps.filter((step) => !step.ok).map((step) => step.key) : [],
+          tiePicFailKeys: tieDecoy
             ? tieDecoy.scenarios.steps.filter((step) => !step.dynamicPicturesOk).map((step) => step.key)
-            : [];
-          const tieAgreedKeys = tieDecoy
-            ? tieDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key)
-            : [];
-          const tieTwoWayAgreedKeys = tieDecoy
+            : [],
+          tieAgreedKeys: tieDecoy ? tieDecoy.scenarios.steps.filter((step) => step.ok).map((step) => step.key) : [],
+          tieTwoWayAgreedKeys: tieDecoy
             ? tieDecoy.scenarios.steps
                 .filter((step) => expectedTwoWayTieKeys.includes(step.key) && step.ok && step.tieOk)
                 .map((step) => step.key)
-            : [];
+            : [],
+        });
+
+        for (const { viewport, results } of checkedRuns) {
+          const runFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
+          const workingRun = runFor("working");
+          const { tieFailedKeys, tiePicFailKeys, tieAgreedKeys, tieTwoWayAgreedKeys } = summarizeTie(
+            runFor("tie-decoy")?.report,
+          );
 
           console.log(
             [
               `[reader-overlap-applet-grader] ${viewport.label}`,
-              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
               `  tie-decoy failed=[${tieFailedKeys.join(",")}] dynPic=[${tiePicFailKeys.join(",")}] twoWayTies=${tieTwoWayAgreedKeys.length}/${expectedTwoWayTieKeys.length} sampledAgreed=${tieAgreedKeys.length}/${grading.scenarioSteps.length}`,
             ].join("\n"),
           );
+          if (workingRun?.firstOverlapA15Edit) {
+            console.log(
+              formatFirstNumericEditMeasurement(
+                "reader-overlap-first-edit",
+                viewport.label,
+                workingRun.firstOverlapA15Edit,
+              ),
+            );
+          }
+        }
+
+        for (const { results } of checkedRuns) {
+          const runFor = (variant: AppletVariant) => results.find((entry) => entry.item === variant)?.report;
+          const working = runFor("working")?.report;
+          const decoy = runFor("decoy")?.report;
+          const tieDecoy = runFor("tie-decoy")?.report;
+          const wrongPackageBPick = runFor("wrong-package-b-pick")?.report;
+          const { tieFailedKeys, tiePicFailKeys, tieAgreedKeys, tieTwoWayAgreedKeys } = summarizeTie(tieDecoy);
 
           expect(working).toBeDefined();
           expect(decoy).toBeDefined();
@@ -1132,6 +1419,33 @@ describe("invented-reader-overlap whole-applet browser grader calibration", () =
           expect(wrongPackageBPick.choices.steps[1]?.ok).toBe(true);
           expect(wrongPackageBPick.choices.steps[2]?.ok).toBe(true);
           expect(wrongPackageBPick.reasons).toEqual(expectedWrongPackageBPickReasons);
+        }
+
+        const phoneFirstEdit =
+          checkedRuns
+            .find(({ viewport }) => viewport.width === 390 && viewport.height === 844 && viewport.hasTouch)
+            ?.results.find((entry) => entry.item === "working")?.report.firstOverlapA15Edit ?? null;
+
+        expect(phoneFirstEdit).not.toBeNull();
+        if (phoneFirstEdit) {
+          expect(phoneFirstEdit.controlUsable).toBe(true);
+          expect(phoneFirstEdit.controlRect).not.toBeNull();
+          expect(phoneFirstEdit.controlInView).toBe(true);
+          expect(phoneFirstEdit.inputABefore).toBe(String(grading.baselineOverlapA));
+          expect(phoneFirstEdit.inputBBefore).toBe(String(grading.baselineOverlapB));
+          expect(phoneFirstEdit.inputAAfter).toBe(String(firstChangingStep.overlapA));
+          expect(phoneFirstEdit.inputBAfter).toBe(String(firstChangingStep.overlapB));
+          expect(phoneFirstEdit.beforeConsequence).toBe(expectedDefaultWinnerLine);
+          expect(phoneFirstEdit.afterConsequence).toBe(expectedWalk1510WinnerLine);
+          expect(phoneFirstEdit.scrollBefore).toEqual([0, 0]);
+          expect(phoneFirstEdit.scrollAfter).toEqual([0, 0]);
+          expect(phoneFirstEdit.effect.reason).toBeNull();
+          expect(phoneFirstEdit.effect.consequenceRect).not.toBeNull();
+          expect(phoneFirstEdit.effect.passed).toBe(true);
+          expect(phoneFirstEdit.consequenceInViewAfter).toBe(true);
+          expect(phoneFirstEdit.answerRecorded).toBe(false);
+          expect(phoneFirstEdit.reasons).toEqual([]);
+          expect(phoneFirstEdit.passed).toBe(true);
         }
       } finally {
         server.stop(true);
