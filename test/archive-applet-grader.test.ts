@@ -1,8 +1,15 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput, type DecisionGradingKey } from "../evals/decisions/load.ts";
-import type { RecordedEvent } from "./applet-browser-helpers.ts";
+import {
+  installEventListeners,
+  normalizeSpace,
+  readEventLog,
+  removeEventListeners,
+  type RecordedEvent,
+  type ViewportRect,
+} from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import { describeNumericLeadChecks, patternAt } from "./lead-number-assertions.ts";
 import {
@@ -1252,6 +1259,173 @@ function formatNoFitSummary(name: string, report: ArchiveNoFitReport, extra = ""
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | controls=${report.controlsReady} | winner=${report.winnerNoFitOk} | table=${report.tableExclusionsOk} | cards=${report.cardExclusionsOk} | choices=${report.choiceExclusionsOk} | safe=${report.exploredSafelyOk}${suffix} | reasons=${reasons}`;
 }
 
+interface ArchiveFirstEditMeasurement {
+  stepKey: string;
+  inputId: string;
+  inputUsable: boolean;
+  inputRect: ViewportRect | null;
+  inputInView: boolean;
+  inputBefore: string;
+  inputAfter: string;
+  otherInputAfter: string;
+  beforeText: string;
+  afterText: string;
+  boundsBefore: ViewportRect | null;
+  boundsAfter: ViewportRect | null;
+  inViewBefore: boolean;
+  inViewAfter: boolean;
+  scrollBefore: readonly [number, number];
+  scrollAfter: readonly [number, number];
+  answerRecorded: boolean;
+  reasons: string[];
+  passed: boolean;
+}
+
+const formatRect = (r: ViewportRect | null): string =>
+  r ? `l=${r.left},r=${r.right},t=${r.top},b=${r.bottom},w=${r.width},h=${r.height}` : "none";
+
+function formatExpectedCheapestLine(step: ArchiveScenarioStepExpectation, tierCount: number): string {
+  if (step.expectedWinnerCents === null || step.expectedWinners.length === 0) {
+    return `Current computed cheapest fitting tier: No tier fits the active limits (0 of ${tierCount} tiers fit).`;
+  }
+  const prefix =
+    step.expectedWinners.length === 1
+      ? "Current computed cheapest fitting tier:"
+      : "Current computed cheapest fitting tiers (tie):";
+  return `${prefix} ${step.expectedWinners.join(" and ")} at ${formatUsd(step.expectedWinnerCents)}/month (${step.expectedFittingCount} of ${tierCount} tiers fit).`;
+}
+
+async function readViewportBox(locator: Locator): Promise<{ rect: ViewportRect; inView: boolean } | null> {
+  if ((await locator.count()) !== 1 || !(await locator.isVisible())) return null;
+  return locator.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) <= 0 || r.width <= 0 || r.height <= 0) {
+      return null;
+    }
+    const n = (v: number) => Math.round(v * 10) / 10;
+    const { clientWidth: vw, clientHeight: vh } = document.documentElement;
+    return {
+      rect: { left: n(r.left), right: n(r.right), top: n(r.top), bottom: n(r.bottom), width: n(r.width), height: n(r.height) },
+      inView: r.left >= -1 && r.right <= vw + 1 && r.top >= -1 && r.bottom <= vh + 1,
+    };
+  });
+}
+
+async function measureFirstArchiveNumericEdit(
+  page: Page,
+  baseline: ArchiveScenarioStepExpectation,
+  target: ArchiveScenarioStepExpectation,
+  expectedBefore: string,
+  expectedAfter: string,
+): Promise<ArchiveFirstEditMeasurement> {
+  const editRestored = target.restoredGb !== baseline.restoredGb;
+  const inputId = editRestored ? "restored-input" : "purged-input";
+  const otherInputId = editRestored ? "purged-input" : "restored-input";
+  const baseValue = String(editRestored ? baseline.restoredGb : baseline.purgedGb);
+  const targetValue = String(editRestored ? target.restoredGb : target.purgedGb);
+  const expectedOtherValue = String(editRestored ? target.purgedGb : target.restoredGb);
+
+  const editedInput = page.locator(`#${inputId}`);
+  const otherInput = page.locator(`#${otherInputId}`);
+  const winnerLine = page.locator("#computed-winner-line");
+  const readScroll = (): Promise<readonly [number, number]> =>
+    page.evaluate((): [number, number] => [Math.round(window.scrollX * 10) / 10, Math.round(window.scrollY * 10) / 10]);
+  const readText = async (loc: Locator) =>
+    (await loc.count()) === 1 && (await loc.isVisible()) ? normalizeSpace(await loc.innerText()) : "";
+
+  await installEventListeners(page);
+  try {
+    const [scrollBefore, inputCount, otherCount, inputBox, beforeText, beforeBox, beforeEvents] = await Promise.all([
+      readScroll(),
+      editedInput.count(),
+      otherInput.count(),
+      readViewportBox(editedInput),
+      readText(winnerLine),
+      readViewportBox(winnerLine),
+      readEventLog(page),
+    ]);
+    const inputUsable = inputCount === 1 && (await editedInput.isVisible()) && (await editedInput.isEnabled());
+    const inputBefore = inputCount === 1 ? await editedInput.inputValue() : "";
+    const inputInView = Boolean(inputBox?.inView) && scrollBefore[0] === 0 && scrollBefore[1] === 0;
+
+    if (inputUsable) {
+      await editedInput.fill(targetValue);
+      await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    }
+
+    const [scrollAfter, inputAfter, otherInputAfter, afterText, afterBox, afterEvents, statusCount] = await Promise.all([
+      readScroll(),
+      inputCount === 1 ? editedInput.inputValue() : Promise.resolve(""),
+      otherCount === 1 ? otherInput.inputValue() : Promise.resolve(""),
+      readText(winnerLine),
+      readViewportBox(winnerLine),
+      readEventLog(page),
+      page.getByRole("status").count(),
+    ]);
+
+    const inViewBefore = Boolean(beforeBox?.inView) && scrollBefore[0] === 0 && scrollBefore[1] === 0;
+    const inViewAfter = Boolean(afterBox?.inView) && scrollAfter[0] === 0 && scrollAfter[1] === 0;
+    const answerRecorded =
+      afterEvents.picks.length !== beforeEvents.picks.length ||
+      afterEvents.undos.length !== beforeEvents.undos.length ||
+      statusCount !== 0;
+
+    const reasons: string[] = [];
+    if (scrollBefore[0] !== 0 || scrollBefore[1] !== 0) reasons.push("initial-scroll-nonzero");
+    if (!inputUsable) reasons.push("input-unusable");
+    else if (!inputInView) reasons.push("input-out-of-view");
+    if (inputBefore !== baseValue) reasons.push(`input-before-mismatch:${inputBefore}`);
+    if (inputAfter !== targetValue) reasons.push(`input-after-mismatch:${inputAfter}`);
+    if (otherInputAfter !== expectedOtherValue) reasons.push(`other-input-mismatch:${otherInputAfter}`);
+    if (beforeText !== expectedBefore) reasons.push("before-text-mismatch");
+    if (afterText !== expectedAfter) reasons.push("after-text-mismatch");
+    if (scrollAfter[0] !== 0 || scrollAfter[1] !== 0) reasons.push("scrolled-on-edit");
+    if (!inViewAfter) reasons.push("result-out-of-view");
+    if (answerRecorded) reasons.push("answer-recorded");
+
+    return {
+      stepKey: target.key,
+      inputId,
+      inputUsable,
+      inputRect: inputBox?.rect ?? null,
+      inputInView,
+      inputBefore,
+      inputAfter,
+      otherInputAfter,
+      beforeText,
+      afterText,
+      boundsBefore: beforeBox?.rect ?? null,
+      boundsAfter: afterBox?.rect ?? null,
+      inViewBefore,
+      inViewAfter,
+      scrollBefore,
+      scrollAfter,
+      answerRecorded,
+      reasons,
+      passed: reasons.length === 0,
+    };
+  } finally {
+    await removeEventListeners(page);
+    await page.evaluate(
+      ({ id, value }) => {
+        const el = document.getElementById(id);
+        if (el instanceof HTMLInputElement) {
+          el.value = value;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        window.scrollTo(0, 0);
+      },
+      { id: inputId, value: baseValue },
+    );
+  }
+}
+
+function formatFirstEditSummary(viewportLabel: string, m: ArchiveFirstEditMeasurement): string {
+  return `[archive-applet-grader:first-edit] ${viewportLabel} | ${m.passed ? "PASS" : "FAIL"} | step=${m.stepKey} | input=#${m.inputId}(${m.inputBefore}->${m.inputAfter},other=${m.otherInputAfter},usable=${m.inputUsable},inView=${m.inputInView},bounds=${formatRect(m.inputRect)}) | text=${JSON.stringify(m.beforeText)}->${JSON.stringify(m.afterText)} | boundsBefore=${formatRect(m.boundsBefore)}(inView=${m.inViewBefore}) | boundsAfter=${formatRect(m.boundsAfter)}(inViewAtZeroScroll=${m.inViewAfter}) | scroll=${m.scrollBefore.join(",")}->${m.scrollAfter.join(",")} | recorded=${m.answerRecorded} | reasons=${m.reasons.join(",") || "none"}`;
+}
+
 describe("invented-photo-archive whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -1263,6 +1437,37 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
     async () => {
       const authorDecision = loadDecisionInput("invented-photo-archive").decision as unknown as ArchiveAuthorDecision;
       const grading = buildArchiveGradingSpec(loadDecisionGrading("invented-photo-archive"));
+      const baselineStep = grading.scenarioSteps.find(
+        (step) =>
+          step.restoredGb === grading.baselineRestoredGb &&
+          step.purgedGb === grading.baselinePurgedGb &&
+          step.maxRestoreWait === "60 seconds" &&
+          step.minNines === "11 nines" &&
+          step.regionRule === "EU only",
+      );
+      const firstEditStep = baselineStep
+        ? grading.scenarioSteps.find((step) => {
+            const restoredChanged = step.restoredGb !== baselineStep.restoredGb;
+            const purgedChanged = step.purgedGb !== baselineStep.purgedGb;
+            const cheapestChanged =
+              step.expectedWinnerCents !== baselineStep.expectedWinnerCents ||
+              step.expectedWinners.length !== baselineStep.expectedWinners.length ||
+              step.expectedWinners.some((label, idx) => label !== baselineStep.expectedWinners[idx]);
+            return (
+              restoredChanged !== purgedChanged &&
+              step.maxRestoreWait === baselineStep.maxRestoreWait &&
+              step.minNines === baselineStep.minNines &&
+              step.regionRule === baselineStep.regionRule &&
+              cheapestChanged
+            );
+          })
+        : undefined;
+      if (!baselineStep || !firstEditStep) {
+        throw new Error("invented-photo-archive grading spec is missing baseline or first single numeric edit step");
+      }
+      const tierCount = grading.gradingKey.truth.options.length;
+      const expectedBeforeWinnerLine = formatExpectedCheapestLine(baselineStep, tierCount);
+      const expectedAfterWinnerLine = formatExpectedCheapestLine(firstEditStep, tierCount);
       const decoyGrading: ArchiveGradingSpec = {
         ...grading,
         pointerPickLabels: DECOY_POINTER_PICK_LABELS,
@@ -1365,6 +1570,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           strictWaitInitialIdentical: boolean;
           working: ArchiveGradeReport;
           workingEvents: WorkingChoiceEventLog;
+          firstEdit: ArchiveFirstEditMeasurement | null;
           decoy: ArchiveGradeReport;
           strictWaitDecoy: ArchiveGradeReport;
         }> = [];
@@ -1374,6 +1580,16 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
             withReadyPage(browser, `${base}/${variant}`, vp, async (page) => {
               const initialText = (await page.locator("body").innerText()).trim();
               const initialShot = await page.screenshot({ fullPage: true });
+              const firstEdit =
+                variant === "working" && vp.width === 390 && vp.height === 844 && vp.hasTouch
+                  ? await measureFirstArchiveNumericEdit(
+                      page,
+                      baselineStep,
+                      firstEditStep,
+                      expectedBeforeWinnerLine,
+                      expectedAfterWinnerLine,
+                    )
+                  : null;
               if (variant === "working") {
                 await page.evaluate(() => {
                   const sym = Symbol.for("cc.ui.archiveTest.events");
@@ -1422,7 +1638,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
                       return { picks: log.picks, recorded: log.recorded };
                     })
                   : null;
-              return { initialText, initialShot, report, events };
+              return { initialText, initialShot, report, events, firstEdit };
             });
 
           const workingRun = await runWithSnapshot("working");
@@ -1443,6 +1659,7 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
             strictWaitInitialIdentical,
             working: workingRun.report,
             workingEvents: workingRun.events,
+            firstEdit: workingRun.firstEdit,
             decoy: decoyRun.report,
             strictWaitDecoy: strictWaitRun.report,
           });
@@ -1464,6 +1681,9 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
               ...formatOptionKeyFailures("strict-wait-decoy", res.strictWaitDecoy.digits.optionKeyFailures),
             ].join("\n"),
           );
+          if (res.firstEdit) {
+            console.log(formatFirstEditSummary(res.label, res.firstEdit));
+          }
         }
 
         for (const res of resultsByViewport) {
@@ -1574,6 +1794,27 @@ describe("invented-photo-archive whole-applet browser grader calibration", () =>
           expect(res.strictWaitDecoy.choices.steps).toHaveLength(3);
           expect(res.strictWaitDecoy.choices.steps.every((s) => s.ok)).toBe(true);
           expect(res.strictWaitDecoy.reasons).toEqual(expectedStrictWaitReasons);
+        }
+
+        const phoneFirstEdit = resultsByViewport.find((res) => res.width === 390)?.firstEdit ?? null;
+        expect(phoneFirstEdit).not.toBeNull();
+        if (phoneFirstEdit) {
+          expect(phoneFirstEdit.stepKey).toBe("restore-3100-tie");
+          expect(phoneFirstEdit.inputUsable).toBe(true);
+          expect(phoneFirstEdit.inputRect).not.toBeNull();
+          expect(phoneFirstEdit.inputInView).toBe(true);
+          expect(phoneFirstEdit.inputBefore).toBe(String(baselineStep.restoredGb));
+          expect(phoneFirstEdit.inputAfter).toBe(String(firstEditStep.restoredGb));
+          expect(phoneFirstEdit.otherInputAfter).toBe(String(firstEditStep.purgedGb));
+          expect(phoneFirstEdit.beforeText).toBe(expectedBeforeWinnerLine);
+          expect(phoneFirstEdit.afterText).toBe(expectedAfterWinnerLine);
+          expect(phoneFirstEdit.scrollBefore).toEqual([0, 0]);
+          expect(phoneFirstEdit.scrollAfter).toEqual([0, 0]);
+          expect(phoneFirstEdit.boundsAfter).not.toBeNull();
+          expect(phoneFirstEdit.inViewAfter).toBe(true);
+          expect(phoneFirstEdit.answerRecorded).toBe(false);
+          expect(phoneFirstEdit.reasons).toEqual([]);
+          expect(phoneFirstEdit.passed).toBe(true);
         }
       } finally {
         server.stop(true);
