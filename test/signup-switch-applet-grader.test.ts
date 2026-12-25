@@ -4,9 +4,12 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { loadDecisionGrading, loadDecisionInput } from "../evals/decisions/load.ts";
 import {
   activateControl,
+  checkFirstActivationVisibleEffect,
   guardRequiredScreenRuns,
   normalizeSpace,
+  recordPickedLabels,
   runViewportCasesConcurrently,
+  type FirstActivationEffectResult,
 } from "./applet-browser-helpers.ts";
 import { getBrowser } from "./browser.ts";
 import {
@@ -166,6 +169,7 @@ function buildSignupSwitchAppletHtml(decision: SignupAuthorDecision, variant: Ap
   .toggle-row { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; cursor: pointer; }
   .toggle-row input { width: 20px; height: 20px; flex: 0 0 auto; accent-color: #266b5c; cursor: pointer; }
   .clear-btn { min-height: 40px; padding: 6px 12px; border: 1px solid #cfd7d0; border-radius: 8px; background: #f4f6f3; color: #1b221e; font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+  .match-count { margin: 0; font-size: 13px; font-weight: 600; color: #1b221e; overflow-wrap: anywhere; }
   .dims { display: grid; gap: 8px; min-width: 0; }
   .dim-group { margin: 0; padding: 8px 10px; border: 1px solid #e1e6e1; border-radius: 10px; min-width: 0; }
   .dim-group legend { font-size: 12px; font-weight: 650; color: #46534b; padding: 0 4px; }
@@ -221,6 +225,7 @@ function buildSignupSwitchAppletHtml(decision: SignupAuthorDecision, variant: Ap
       </label>
       <button type="button" id="clear-filters" class="clear-btn">Clear narrowing</button>
     </div>
+    <p class="match-count" role="status" aria-live="polite" data-match-count></p>
     <div class="dims">
       ${dimensionsHtml}
     </div>
@@ -236,7 +241,6 @@ function buildSignupSwitchAppletHtml(decision: SignupAuthorDecision, variant: Ap
       </div>
       <div class="outcome-box" data-outcome="compatible">
         <h2>Compatible path matches</h2>
-        <p role="status" aria-live="polite" data-match-count></p>
         <p class="zero-note" data-zero-note hidden>0 offered options match this unoffered path (paper-only + form refuses duplicate surnames). Reverse or clear a step to view offered setups.</p>
         <ul class="outcome-list" data-matched-list></ul>
       </div>
@@ -765,6 +769,143 @@ function formatVariantSummary(name: string, report: SignupSwitchGradeReport): st
   return `  ${name}: ${report.passed ? "PASS" : "FAIL"} | overflow=${report.hasHorizontalOverflow} | lead=${report.lead.passed} | pics=${report.pictures.distinctPictureCount}/${report.pictures.optionCount}(min=${report.pictures.minLabelPx ?? 0}px) | narrow=${report.narrowing.passed}(reach=${report.narrowing.reachableLeafCount}/8,kept8=${report.narrowing.allEightChoicesKeptOk}) | typist=${report.typist.passed}(on=${report.typist.onGuaranteedOk},off=${report.typist.offGuaranteedOk},opt3=${report.typist.option3LiveConsequenceOk}) | digits=${report.digits.passed} | pick=${report.choices.passed}(${pickOkCount}/${report.choices.steps.length}) | reasons=${reasons}`;
 }
 
+const FIRST_SCENARIO_CONTROL_LABEL = "Single-day switch";
+const FIRST_SCENARIO_BEFORE_MATCH_COUNT = "8 of 8 offered options match the current path.";
+const FIRST_SCENARIO_AFTER_MATCH_COUNT = "3 of 8 offered options match the current path.";
+
+interface SignupFirstTapState {
+  scrollX: number;
+  scrollY: number;
+  pressed: string | null;
+  consequenceText: string;
+  matchedCount: number;
+}
+
+interface SignupFirstScenarioReport {
+  before: SignupFirstTapState;
+  after: SignupFirstTapState;
+  effect: FirstActivationEffectResult;
+  trustedPointerTypes: string[];
+  noRecordOk: boolean;
+  elapsedMs: number;
+  reasons: string[];
+  passed: boolean;
+}
+
+async function readSignupFirstTapState(page: Page, control: Locator): Promise<SignupFirstTapState> {
+  const [pressed, raw] = await Promise.all([
+    control.getAttribute("aria-pressed"),
+    page.evaluate(() => {
+      const round = (v: number) => Math.round(v * 10) / 10;
+      const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+      const consEl = document.querySelector<HTMLElement>("[data-match-count]");
+      return {
+        scrollX: round(window.scrollX),
+        scrollY: round(window.scrollY),
+        consequenceText: consEl ? norm(consEl.innerText) : "",
+        matchedCount: document.querySelectorAll("[data-matched-list] > li").length,
+      };
+    }),
+  ]);
+  return { ...raw, pressed };
+}
+
+async function gradePhoneFirstScenarioTap(page: Page): Promise<SignupFirstScenarioReport> {
+  const startedAt = performance.now();
+  await page.evaluate(() => {
+    const sym = Symbol.for("cc.ui.signupSwitch.firstScenarioPointer");
+    const doc = document as unknown as Record<symbol, unknown>;
+    const types: string[] = [];
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.isTrusted) types.push(ev.pointerType);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    doc[sym] = { types, onPointerDown };
+  });
+
+  const control = page.getByRole("button", { name: FIRST_SCENARIO_CONTROL_LABEL, exact: true });
+  let result: Omit<SignupFirstScenarioReport, "elapsedMs">;
+  try {
+    const before = await readSignupFirstTapState(page, control);
+    const { report: effect, pickedLabels } = await recordPickedLabels(page, () =>
+      checkFirstActivationVisibleEffect({
+        control,
+        expectedConsequence: FIRST_SCENARIO_AFTER_MATCH_COUNT,
+        useTouch: true,
+      }),
+    );
+    const after = await readSignupFirstTapState(page, control);
+    const trustedPointerTypes = await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.signupSwitch.firstScenarioPointer");
+      const doc = document as unknown as Record<symbol, { types: string[] } | undefined>;
+      return [...(doc[sym]?.types ?? [])];
+    });
+    const recordedStatusCount = await page
+      .getByRole("status")
+      .filter({ hasText: /\bRecorded:\s*"[^"]+"/ })
+      .count();
+    const noRecordOk = pickedLabels.length === 0 && recordedStatusCount === 0;
+
+    const reasons: string[] = [];
+    if (before.scrollX !== 0 || before.scrollY !== 0) reasons.push("initial-scroll-nonzero");
+    if (before.pressed !== "false") reasons.push("initial-control-already-pressed");
+    if (before.consequenceText !== FIRST_SCENARIO_BEFORE_MATCH_COUNT || before.matchedCount !== 8) {
+      reasons.push("initial-outcome-mismatch");
+    }
+    if (after.scrollX !== 0 || after.scrollY !== 0) reasons.push("scrolled-on-activation");
+    if (after.pressed !== "true") reasons.push("control-not-activated");
+    if (after.consequenceText !== FIRST_SCENARIO_AFTER_MATCH_COUNT || after.matchedCount !== 3) {
+      reasons.push("consequence-text-mismatch");
+    }
+    if (!effect.passed) reasons.push(effect.reason ?? "first-activation-failed");
+    if (!noRecordOk) reasons.push("recorded-during-first-scenario");
+
+    result = {
+      before,
+      after,
+      effect,
+      trustedPointerTypes,
+      noRecordOk,
+      reasons,
+      passed: reasons.length === 0 && effect.passed,
+    };
+  } finally {
+    await page.evaluate(() => {
+      const sym = Symbol.for("cc.ui.signupSwitch.firstScenarioPointer");
+      const doc = document as unknown as Record<symbol, { onPointerDown: (ev: PointerEvent) => void } | undefined>;
+      const entry = doc[sym];
+      if (entry) {
+        document.removeEventListener("pointerdown", entry.onPointerDown, true);
+        delete doc[sym];
+      }
+      const clearBtn = document.getElementById("clear-filters");
+      if (clearBtn instanceof HTMLButtonElement) clearBtn.click();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      window.scrollTo(0, 0);
+    });
+  }
+
+  return {
+    ...result,
+    elapsedMs: Math.round((performance.now() - startedAt) * 10) / 10,
+  };
+}
+
+function formatFirstScenarioDiagnostic(viewportLabel: string, report: SignupFirstScenarioReport): string {
+  const { before, after, effect } = report;
+  const reasonsText = report.reasons.length > 0 ? report.reasons.join(",") : "none";
+  const rect = effect.consequenceRect;
+  const box = rect
+    ? `l=${rect.left},r=${rect.right},t=${rect.top},b=${rect.bottom},w=${rect.width},h=${rect.height}`
+    : "none";
+  return [
+    `[signup-switch-first-activation] ${viewportLabel} | working | verdict=${report.passed ? "PASS" : "FAIL"} | elapsed=${report.elapsedMs}ms | reasons=${reasonsText}`,
+    `  control: label=${JSON.stringify(FIRST_SCENARIO_CONTROL_LABEL)} | pressed=${before.pressed ?? "null"}->${after.pressed ?? "null"} | pointers=${report.trustedPointerTypes.join(",") || "none"}`,
+    `  consequence: expected=${JSON.stringify(FIRST_SCENARIO_AFTER_MATCH_COUNT)} | before=${JSON.stringify(before.consequenceText)} | after=${JSON.stringify(after.consequenceText)} | rect=${box} | helper=${effect.passed ? "PASS" : "FAIL"}(reason=${effect.reason ?? "none"})`,
+    `  scroll: ${before.scrollX},${before.scrollY}->${after.scrollX},${after.scrollY} | noRecord=${report.noRecordOk} | matchedCount=${before.matchedCount}->${after.matchedCount}`,
+  ].join("\n");
+}
+
 describe("invented-signup-switch whole-applet browser grader calibration", () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -853,23 +994,42 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           concurrencyPerViewport: 2,
           caseUrl: (variant) => `${base}/${variant}`,
           caseName: (variant) => variant,
-          grade: (page, variant) =>
-            gradeSignupSwitchApplet(page, singleTargetVariants.has(variant) ? singleTargetGrading : grading, adapter),
+          grade: async (page, variant) => {
+            const vp = page.viewportSize();
+            const firstScenarioTap =
+              variant === "working" && vp?.width === 390 && vp?.height === 844
+                ? await gradePhoneFirstScenarioTap(page)
+                : null;
+            const report = await gradeSignupSwitchApplet(
+              page,
+              singleTargetVariants.has(variant) ? singleTargetGrading : grading,
+              adapter,
+            );
+            return { report, firstScenarioTap };
+          },
         });
 
-        for (const { viewport, results } of guardRequiredScreenRuns(runsByViewport, "signup-switch-applet-grader")) {
+        const checkedRuns = guardRequiredScreenRuns(runsByViewport, "signup-switch-applet-grader");
+
+        for (const { viewport, results } of checkedRuns) {
           console.log(
             [
               `[signup-switch-applet-grader] ${viewport.label}`,
-              ...results.map(({ item, report }) => formatVariantSummary(item, report)),
+              ...results.map(({ item, report }) => formatVariantSummary(item, report.report)),
             ].join("\n"),
           );
+          const firstTap = results.find((entry) => entry.item === "working")?.report.firstScenarioTap;
+          if (firstTap) {
+            console.log(formatFirstScenarioDiagnostic(viewport.label, firstTap));
+          }
+        }
 
-          const working = results.find((entry) => entry.item === "working")?.report;
-          const losing8 = results.find((entry) => entry.item === "losing-option-8")?.report;
-          const inventedMatch = results.find((entry) => entry.item === "invented-paper-form-match")?.report;
-          const staleToggle = results.find((entry) => entry.item === "stale-guarantees-after-toggle")?.report;
-          const wrongPick = results.find((entry) => entry.item === "wrong-pick-option")?.report;
+        for (const { results } of checkedRuns) {
+          const working = results.find((entry) => entry.item === "working")?.report.report;
+          const losing8 = results.find((entry) => entry.item === "losing-option-8")?.report.report;
+          const inventedMatch = results.find((entry) => entry.item === "invented-paper-form-match")?.report.report;
+          const staleToggle = results.find((entry) => entry.item === "stale-guarantees-after-toggle")?.report.report;
+          const wrongPick = results.find((entry) => entry.item === "wrong-pick-option")?.report.report;
 
           expect(working).toBeDefined();
           expect(losing8).toBeDefined();
@@ -970,6 +1130,31 @@ describe("invented-signup-switch whole-applet browser grader calibration", () =>
           expect(wrongPick.choices.steps[0]?.confirmationMatched).toBe(false);
           expect(wrongPick.choices.steps[0]?.ok).toBe(false);
           expect(wrongPick.reasons).toEqual(expectedWrongPickReasons);
+        }
+
+        const phoneFirstScenarioTap =
+          checkedRuns
+            .find(({ viewport }) => viewport.width === 390 && viewport.height === 844)
+            ?.results.find((entry) => entry.item === "working")?.report.firstScenarioTap ?? null;
+
+        expect(phoneFirstScenarioTap).not.toBeNull();
+        if (phoneFirstScenarioTap) {
+          expect(phoneFirstScenarioTap.before.scrollX).toBe(0);
+          expect(phoneFirstScenarioTap.before.scrollY).toBe(0);
+          expect(phoneFirstScenarioTap.before.pressed).toBe("false");
+          expect(phoneFirstScenarioTap.before.consequenceText).toBe(FIRST_SCENARIO_BEFORE_MATCH_COUNT);
+          expect(phoneFirstScenarioTap.before.matchedCount).toBe(8);
+          expect(phoneFirstScenarioTap.trustedPointerTypes).toEqual(["touch"]);
+          expect(phoneFirstScenarioTap.after.scrollX).toBe(0);
+          expect(phoneFirstScenarioTap.after.scrollY).toBe(0);
+          expect(phoneFirstScenarioTap.after.pressed).toBe("true");
+          expect(phoneFirstScenarioTap.after.consequenceText).toBe(FIRST_SCENARIO_AFTER_MATCH_COUNT);
+          expect(phoneFirstScenarioTap.after.matchedCount).toBe(3);
+          expect(phoneFirstScenarioTap.noRecordOk).toBe(true);
+          expect(phoneFirstScenarioTap.effect.reason).toBeNull();
+          expect(phoneFirstScenarioTap.effect.passed).toBe(true);
+          expect(phoneFirstScenarioTap.reasons).toEqual([]);
+          expect(phoneFirstScenarioTap.passed).toBe(true);
         }
       } finally {
         server.stop(true);
