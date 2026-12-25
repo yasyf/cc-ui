@@ -4,6 +4,7 @@
 @source "../../pieces/agent-tree";
 @source "../../pieces/agent-fleet";
 @source "../../pieces/agent-handoff";
+@source "../../pieces/agent-metro-map";
 @source "../../pieces/handoff-relay";
 @source "../../pieces/handoff-swimlanes";
 @source "./";
