@@ -1387,7 +1387,21 @@ export function mountAnswerPick(host, options = {}) {
     if (ev.isComposing || eventOrigins.has(ev)) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
     const localTarget = resolveLocalTarget(ev, path);
-    if (localTarget) eventOrigins.set(ev, { root, target: localTarget });
+    if (!localTarget) return;
+    eventOrigins.set(ev, { root, target: localTarget });
+    if (
+      !ev.defaultPrevented &&
+      ev.repeat &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !ev.altKey &&
+      showList &&
+      showOptionPick &&
+      (ev.key === "Enter" || ev.key === " ")
+    ) {
+      const optInBtn = localTarget.closest('[data-ap-option-pick], [data-ap-action="undo"]');
+      if (optInBtn && root.contains(optInBtn)) ev.preventDefault();
+    }
   }
 
   function handleKeydown(ev) {
@@ -1432,11 +1446,7 @@ export function mountAnswerPick(host, options = {}) {
     }
 
     // Native button activation already fires click on Enter/Space; avoid double-handling
-    if (
-      (source === "pick-button" ||
-        (inOwnRoot && showList && showOptionPick && localTarget.closest('[data-ap-action="undo"]'))) &&
-      (ev.key === "Enter" || ev.key === " ")
-    ) {
+    if (source === "pick-button" && (ev.key === "Enter" || ev.key === " ")) {
       if (ev.repeat) ev.preventDefault();
       return;
     }

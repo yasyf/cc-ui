@@ -8919,6 +8919,138 @@ document.documentElement.dataset.ready = "1";
           picks: [{ id: "solo", label: "Solo plan" }],
           ccPicks: [{ id: "solo", label: "Solo plan" }],
         });
+
+        // Held Enter starting on opt-in Pick or Undo stays single-shot with shortcuts off, on document, or on an outside target
+        type RepeatChoice = { id: string; label: string };
+        type RepeatEnterHandle = {
+          getState: () => { recordState: { status: string; id?: string } };
+          setRecordState: (rs: Record<string, unknown>) => void;
+          destroy: () => void;
+        };
+        type RepeatEnterState = {
+          host: HTMLElement;
+          outsideEl: HTMLElement;
+          handle: RepeatEnterHandle;
+          picks: RepeatChoice[];
+          undos: RepeatChoice[];
+          ccPicks: RepeatChoice[];
+        };
+        for (const mode of ["null", "document", "outside"] as const) {
+          await page.evaluate((targetMode) => {
+            const { mountAnswerPick, initialChoices } = (window as unknown as {
+              __apControls: {
+                mountAnswerPick: (host: Element, opts: Record<string, unknown>) => RepeatEnterHandle;
+                initialChoices: RepeatChoice[];
+              };
+            }).__apControls;
+            const outsideEl = document.createElement("div");
+            outsideEl.id = "repeat-enter-outside";
+            const host = document.createElement("div");
+            host.id = "repeat-enter-host";
+            document.body.append(outsideEl, host);
+            const picks: RepeatChoice[] = [];
+            const undos: RepeatChoice[] = [];
+            const ccPicks: RepeatChoice[] = [];
+            host.addEventListener("cc-pick", (ev) => {
+              ccPicks.push((ev as CustomEvent<RepeatChoice>).detail);
+            });
+            let handle: RepeatEnterHandle | null = null;
+            handle = mountAnswerPick(host, {
+              choices: initialChoices,
+              showOptionPick: true,
+              focusedId: "c-1",
+              shortcutTarget: targetMode === "null" ? null : targetMode === "document" ? document : outsideEl,
+              onPick(choice: RepeatChoice) {
+                picks.push(choice);
+                if (handle) {
+                  handle.setRecordState({
+                    status: "recorded",
+                    id: choice.id,
+                    label: choice.label,
+                    canUndo: true,
+                    canChange: true,
+                  });
+                }
+              },
+              onUndo(recorded: RepeatChoice) {
+                undos.push(recorded);
+                if (handle) handle.setRecordState({ status: "idle" });
+              },
+            });
+            (window as unknown as Record<string, unknown>).__apRepeatEnter = {
+              host,
+              outsideEl,
+              handle,
+              picks,
+              undos,
+              ccPicks,
+            };
+          }, mode);
+
+          const readRepeatState = () =>
+            page.evaluate(() => {
+              const state = (window as unknown as { __apRepeatEnter: RepeatEnterState }).__apRepeatEnter;
+              const rs = state.handle.getState().recordState;
+              const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+              return {
+                outsideIsSeparate: !state.outsideEl.contains(state.host) && !state.host.contains(state.outsideEl),
+                status: rs.status,
+                recordedId: rs.id ?? null,
+                activeInHost: Boolean(active && state.host.contains(active)),
+                activeAction: active?.dataset.apAction ?? null,
+                activeOptionPick: active?.dataset.apOptionPick ?? null,
+                activeTargetId: active?.dataset.apTargetId ?? null,
+                picks: [...state.picks],
+                undos: [...state.undos],
+                ccPicks: [...state.ccPicks],
+              };
+            });
+
+          await page.locator('#repeat-enter-host [data-ap-option-pick][data-ap-target-id="c-2"]').focus();
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
+          expect(await readRepeatState()).toEqual({
+            outsideIsSeparate: true,
+            status: "recorded",
+            recordedId: "c-2",
+            activeInHost: true,
+            activeAction: "undo",
+            activeOptionPick: null,
+            activeTargetId: null,
+            picks: [{ id: "c-2", label: "Beta plan" }],
+            undos: [],
+            ccPicks: [{ id: "c-2", label: "Beta plan" }],
+          });
+
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
+          expect(await readRepeatState()).toEqual({
+            outsideIsSeparate: true,
+            status: "idle",
+            recordedId: null,
+            activeInHost: true,
+            activeAction: null,
+            activeOptionPick: "1",
+            activeTargetId: "c-2",
+            picks: [{ id: "c-2", label: "Beta plan" }],
+            undos: [{ id: "c-2", label: "Beta plan" }],
+            ccPicks: [{ id: "c-2", label: "Beta plan" }],
+          });
+
+          await page.evaluate(() => {
+            const win = window as unknown as { __apRepeatEnter?: RepeatEnterState };
+            const state = win.__apRepeatEnter;
+            if (!state) return;
+            state.handle.destroy();
+            state.host.remove();
+            state.outsideEl.remove();
+            delete win.__apRepeatEnter;
+          });
+        }
         expect(errors).toEqual([]);
       } finally {
         await context.close();
