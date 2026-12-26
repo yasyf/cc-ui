@@ -301,6 +301,7 @@ const STYLES = String.raw`
   touch-action: manipulation;
   transition: border-color 120ms ease, background-color 120ms ease;
   min-width: 0;
+  scroll-margin-bottom: var(--ap-bar-clear, 0px);
 }
 .cc-ap-opt:hover {
   border-color: color-mix(in srgb, var(--ap-accent) 55%, var(--ap-line));
@@ -1396,10 +1397,12 @@ export function mountAnswerPick(host, options = {}) {
 
   function renderBar(focused, seq) {
     const chooserOpen = isChooserOpen(state);
-    barSlot.classList.toggle("is-static", showList && showOptionPick);
+    const isStatic = showList && showOptionPick;
+    barSlot.classList.toggle("is-static", isStatic);
     if (!chooserOpen) {
       barSlot.replaceChildren();
       barSlot.hidden = true;
+      root.style.setProperty("--ap-bar-clear", "0px");
       return;
     }
 
@@ -1471,6 +1474,10 @@ export function mountAnswerPick(host, options = {}) {
     barSlot.replaceChildren();
     barSlot.hidden = false;
     barSlot.append(bar);
+    const barStyle = isStatic ? null : getComputedStyle(barSlot);
+    const barHeight = barStyle && barStyle.position === "sticky" ? bar.getBoundingClientRect().height : 0;
+    const clear = barHeight > 0 ? Math.ceil(barHeight + (parseFloat(barStyle.bottom) || 0) + 8) : 0;
+    root.style.setProperty("--ap-bar-clear", `${clear}px`);
   }
 
   function render(opts = {}) {
