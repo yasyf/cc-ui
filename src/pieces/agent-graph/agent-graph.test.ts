@@ -1675,6 +1675,30 @@ document.documentElement.dataset.fixtureReady = "yes";
           log: [],
         });
 
+        // Pointer Close while an outside control keeps focus closes details without stealing focus
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: "agent:builder" }, false);
+          document
+            .querySelector<HTMLButtonElement>("button[data-graph-detail-close]")!
+            .addEventListener("mousedown", (event) => event.preventDefault(), {
+              capture: true,
+              once: true,
+            });
+        }, SAMPLE_GRAPH_FIXTURE);
+        await page.locator("#before-graph").focus();
+        await page.locator("button[data-graph-detail-close]").click();
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: "before-graph",
+          activeNodeId: null,
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [null],
+        });
+
         await page.locator("#after-graph").focus();
         await page.evaluate(
           ({ base, pruned }: { base: AgentGraphProps; pruned: AgentGraphProps }) => {

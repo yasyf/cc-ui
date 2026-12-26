@@ -156,6 +156,12 @@ function getActiveElement(node: HTMLElement | null): Element | null {
   return typeof document !== "undefined" ? document.activeElement : null;
 }
 
+function isFocusInside(rootEl: HTMLElement | null): boolean {
+  if (!rootEl) return false;
+  const active = getActiveElement(rootEl);
+  return active !== null && rootEl.contains(active);
+}
+
 const FOCUS_INDICATOR_MARGIN_PX = 6;
 
 function isVisibleFocusTarget(el: HTMLElement | null): el is HTMLElement {
@@ -870,12 +876,11 @@ export function AgentGraph(props: AgentGraphProps) {
     } else if (nextSelectedId === null && restoreFocusOnCloseRef.current) {
       restoreFocusOnCloseRef.current = false;
       pendingOpenFocusIdRef.current = null;
-      focusRecoveredTarget(lastSelectedIdRef.current);
+      if (focusBeforeCommit.kind !== "none") {
+        focusRecoveredTarget(lastSelectedIdRef.current);
+      }
     } else if (focusBeforeCommit.kind !== "none" && rootEl) {
-      const currentActive = getActiveElement(rootEl);
-      const focusStillInside =
-        currentActive instanceof HTMLElement && rootEl.contains(currentActive);
-      if (!focusStillInside) {
+      if (!isFocusInside(rootEl)) {
         focusRecoveredTarget(focusBeforeCommit.nodeId ?? lastSelectedIdRef.current);
       }
     }
@@ -955,7 +960,7 @@ export function AgentGraph(props: AgentGraphProps) {
   const closeDetail = () => {
     if (!selectedNode) return;
     pendingOpenFocusIdRef.current = null;
-    restoreFocusOnCloseRef.current = true;
+    restoreFocusOnCloseRef.current = isFocusInside(rootRef.current);
     commitSelectedId(null);
   };
 
