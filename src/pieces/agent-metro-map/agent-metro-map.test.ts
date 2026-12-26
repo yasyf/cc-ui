@@ -640,6 +640,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             });
           }
 
+          const firstUnfocusedShadow = initial.buttons[0]!.unfocusedShadow;
           const thirdUnfocusedShadow = initial.buttons[2]!.unfocusedShadow;
 
           const readMapFocus = () =>
@@ -911,6 +912,139 @@ document.documentElement.dataset.fixtureReady = "yes";
             inViewport: true,
             overflow: false,
           });
+
+          if (viewport.width < 768) {
+            try {
+              for (const phoneVp of [
+                { width: 390, height: 844 },
+                { width: 320, height: 568 },
+              ]) {
+                await page.setViewportSize(phoneVp);
+                for (const forcedColors of ["none", "active"] as const) {
+                  await page.emulateMedia({ forcedColors });
+                  await page.evaluate(() => window.scrollTo(0, 0));
+                  await page.locator("#before-metro").focus();
+                  await page.keyboard.press("Tab");
+                  await page.keyboard.press("Tab");
+                  await page.waitForFunction(() => {
+                    const el = document.querySelector<HTMLButtonElement>('button[data-metro-interchange="1"]');
+                    return Boolean(el && document.activeElement === el && el.matches(":focus-visible"));
+                  });
+
+                  await page.keyboard.press("Enter");
+                  await page.waitForFunction(
+                    () => document.querySelector('[data-slot="metro-detail"]')?.getAttribute("data-interchange-index") === "1",
+                  );
+
+                  const afterEnter = await page.evaluate((unfocusedShadow: string) => {
+                    const trigger = document.querySelector<HTMLButtonElement>('button[data-metro-interchange="1"]')!;
+                    const detail = document.querySelector<HTMLElement>('[data-slot="metro-detail"]')!;
+                    const rect = trigger.getBoundingClientRect();
+                    const style = getComputedStyle(trigger);
+                    const vh = document.documentElement.clientHeight || window.innerHeight;
+                    const vw = document.documentElement.clientWidth || window.innerWidth;
+                    return {
+                      forced: window.matchMedia("(forced-colors: active)").matches,
+                      focused: document.activeElement === trigger,
+                      focusVisible: trigger.matches(":focus-visible"),
+                      expanded: trigger.getAttribute("aria-expanded"),
+                      top: rect.top,
+                      bottom: rect.bottom,
+                      left: rect.left,
+                      right: rect.right,
+                      vh,
+                      vw,
+                      boxShadowChanged: style.boxShadow !== unfocusedShadow && style.boxShadow !== "none",
+                      outlineStyle: style.outlineStyle,
+                      outlineWidth: parseFloat(style.outlineWidth),
+                      outlineOffset: parseFloat(style.outlineOffset),
+                      detailAction: detail.querySelector('[data-slot="metro-detail-action"]')?.textContent?.trim(),
+                    };
+                  }, firstUnfocusedShadow);
+
+                  expect(afterEnter.forced).toBe(forcedColors === "active");
+                  expect(afterEnter.focused).toBe(true);
+                  expect(afterEnter.focusVisible).toBe(true);
+                  expect(afterEnter.expanded).toBe("true");
+                  expect(afterEnter.top).toBeGreaterThanOrEqual(4);
+                  expect(afterEnter.bottom).toBeLessThanOrEqual(afterEnter.vh - 4);
+                  expect(afterEnter.left).toBeGreaterThanOrEqual(0);
+                  expect(afterEnter.right).toBeLessThanOrEqual(afterEnter.vw);
+                  if (forcedColors === "active") {
+                    expect(afterEnter.outlineStyle).toBe("solid");
+                    expect(afterEnter.outlineWidth).toBeGreaterThanOrEqual(2);
+                    expect(afterEnter.outlineOffset).toBeGreaterThanOrEqual(2);
+                  } else {
+                    expect(afterEnter.boxShadowChanged).toBe(true);
+                  }
+                  expect(afterEnter.detailAction).toBe("Researcher handed off");
+
+                  for (let step = 0; step < 4; step += 1) {
+                    await page.keyboard.press("Tab");
+                  }
+                  const reachedDetail = await page.evaluate(() => {
+                    const closeBtn = document.querySelector<HTMLButtonElement>("button[data-metro-detail-close]")!;
+                    const heading = document.querySelector<HTMLElement>('[data-slot="metro-detail-heading"]')!;
+                    const closeRect = closeBtn.getBoundingClientRect();
+                    const headingRect = heading.getBoundingClientRect();
+                    const vh = document.documentElement.clientHeight || window.innerHeight;
+                    return {
+                      focused: document.activeElement === closeBtn,
+                      focusVisible: closeBtn.matches(":focus-visible"),
+                      closeInView: closeRect.top >= -1 && closeRect.bottom <= vh + 1,
+                      headingInView: headingRect.top >= -1 && headingRect.bottom <= vh + 1,
+                    };
+                  });
+                  expect(reachedDetail).toEqual({
+                    focused: true,
+                    focusVisible: true,
+                    closeInView: true,
+                    headingInView: true,
+                  });
+
+                  await page.keyboard.press("Escape");
+                  await page.waitForFunction(() => {
+                    const trigger = document.querySelector<HTMLButtonElement>('button[data-metro-interchange="1"]');
+                    return Boolean(
+                      document.querySelector('[data-slot="metro-detail"]') === null &&
+                        trigger &&
+                        document.activeElement === trigger &&
+                        trigger.matches(":focus-visible"),
+                    );
+                  });
+                }
+              }
+
+              await page.emulateMedia({ forcedColors: "none" });
+              await page.evaluate(() => window.scrollTo(0, 0));
+              await activateControl(page.locator('button[data-metro-interchange="1"]'), true);
+              await page.waitForFunction(
+                () => document.querySelector('[data-slot="metro-detail"]')?.getAttribute("data-interchange-index") === "1",
+              );
+              const afterTap = await page.evaluate(() => {
+                const detail = document.querySelector<HTMLElement>('[data-slot="metro-detail"]')!;
+                const closeBtn = detail.querySelector<HTMLButtonElement>("button[data-metro-detail-close]")!;
+                const detailRect = detail.getBoundingClientRect();
+                const closeRect = closeBtn.getBoundingClientRect();
+                const vh = document.documentElement.clientHeight || window.innerHeight;
+                return {
+                  detailInView: detailRect.top >= -1 && detailRect.bottom <= vh + 1,
+                  closeInView: closeRect.top >= -1 && closeRect.bottom <= vh + 1,
+                  action: detail.querySelector('[data-slot="metro-detail-action"]')?.textContent?.trim(),
+                };
+              });
+              expect(afterTap).toEqual({
+                detailInView: true,
+                closeInView: true,
+                action: "Researcher handed off",
+              });
+              await activateControl(page.locator("button[data-metro-detail-close]"), true);
+              await page.waitForFunction(() => document.querySelector('[data-slot="metro-detail"]') === null);
+            } finally {
+              await page.emulateMedia({ forcedColors: "none" });
+              await page.setViewportSize({ width: viewport.width, height: viewport.height });
+            }
+          }
 
           if (viewport.width >= 768) {
             await page.evaluate((spec: AgentMetroMapProps) => {
