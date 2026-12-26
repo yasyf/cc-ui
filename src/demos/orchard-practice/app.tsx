@@ -129,7 +129,7 @@ type RevealRequest =
   | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
   | { kind: "branch-detail"; workerId: string; focusHide: boolean }
   | { kind: "crew-member"; memberId: string }
-  | { kind: "task-card"; fromKeyboard: boolean }
+  | { kind: "task-card"; fromKeyboard: boolean; collapseOnly?: boolean }
   | { kind: "sequence" }
   | { kind: "t14-replay" }
   | { kind: "stage-top" };
@@ -515,6 +515,15 @@ export function OrchardPracticeApp({
             win.innerHeight - 2
         ) {
           revealRangeInView(builder, trigger);
+        } else if (pendingReveal.collapseOnly) {
+          if (
+            win &&
+            builder &&
+            bRect &&
+            (bRect.top < -1 || bRect.bottom > win.innerHeight + 1)
+          ) {
+            revealRangeInView(builder);
+          }
         } else {
           revealRangeInView(card, trigger);
           if (pendingReveal.fromKeyboard && builder?.matches(":focus")) {
@@ -646,6 +655,13 @@ export function OrchardPracticeApp({
   const handleLaneSelect = React.useCallback((taskId: string, lane: AgentLane) => {
     const fromKeyboard = laneKeyboardClickRef.current;
     laneKeyboardClickRef.current = false;
+    if (taskId === "T-14" && selectedLaneTaskId === "T-14") {
+      if (!taskCardOpen) return;
+      setTaskCardOpen(false);
+      setAnnouncement("Collapsed T-14 completed history.");
+      requestReveal({ kind: "task-card", fromKeyboard: false, collapseOnly: true });
+      return;
+    }
     setSelectedLaneTaskId(taskId);
     setTaskCardOpen(false);
     if (taskId === "T-14") {
@@ -658,7 +674,7 @@ export function OrchardPracticeApp({
         `Selected ${lane.role} lane on separate task T-15 Compare chart libraries (unrelated to T-14 rework).`,
       );
     }
-  }, [requestReveal]);
+  }, [requestReveal, selectedLaneTaskId, taskCardOpen]);
 
   const renderTreeDrilldown = () => {
     if (!treeSelectedId) {
