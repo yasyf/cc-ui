@@ -77,7 +77,7 @@ export function T14AgentMonitorApp({
                 aria-pressed={active}
                 data-snapshot-button={entry.id}
                 onClick={() => setSnapshotId(entry.id)}
-                className="h-auto! min-h-11 min-w-11 shrink! cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere] forced-colors:aria-pressed:underline forced-colors:aria-pressed:decoration-2 forced-colors:aria-pressed:underline-offset-4"
+                className="h-auto! min-h-11 min-w-11 shrink! scroll-my-3 cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere] forced-colors:aria-pressed:underline forced-colors:aria-pressed:decoration-2 forced-colors:aria-pressed:underline-offset-4"
               >
                 {entry.buttonLabel}
               </Button>

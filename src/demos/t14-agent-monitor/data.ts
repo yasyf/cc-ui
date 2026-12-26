@@ -116,7 +116,7 @@ const MODEL_652 = buildAgentMonitorModel({
 });
 
 const CARD_DESCRIPTION =
-  "Open finished steps with tap, Enter, or Space; press Escape to close. Switching snapshots keeps the disclosure open.";
+  "Open finished steps with tap, Enter, or Space. With the steps button focused, press Escape to close. Switching snapshots keeps the disclosure open.";
 
 export const T14_MONITOR_SNAPSHOTS: Readonly<
   Record<T14MonitorSnapshotId, T14MonitorSnapshot>
