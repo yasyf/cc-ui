@@ -9984,7 +9984,7 @@ document.documentElement.dataset.ready = "1";
           }),
         );
 
-        // Measurement-only delayed host paths at 320x568:
+        // Delayed host paths at 320x568:
         // (a) onPick returns before setRecordState(pending) then setRecordState(error)
         // (b) pending during onPick then refusal via update({ recordState })
         const expectDelayedHostDelivery = (snap: LongRefusalSnap) => {
@@ -10059,7 +10059,10 @@ document.documentElement.dataset.ready = "1";
           const immediate = await readLongRefusalSnap();
           await waitRefusalSettled();
           const settled = await readLongRefusalSnap();
-          for (const snap of [immediate, settled]) expectDelayedHostDelivery(snap);
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expectDelayedDelivered(snap, input === "keyboard");
+          }
           return {
             scrollBefore: before.scroll,
             pending: pickDelayedMeasure(pending),
@@ -10068,10 +10071,44 @@ document.documentElement.dataset.ready = "1";
           };
         };
 
+        const assertDelayedHostMoved = async (
+          input: "keyboard" | "pointer",
+          mode: "deferred-pending" | "delayed",
+          refusalVia: "setRecordState" | "update",
+        ) => {
+          await setupLongRefusal(mode);
+          if (input === "keyboard") {
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Enter");
+            await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
+          } else {
+            const target = await positionLin12PointerTarget();
+            expect(target?.hitsButton).toBe(true);
+            if (!target) throw new Error("Missing lin-12 Pick button for moved delayed host path");
+            await page.mouse.click(target.x, target.y);
+          }
+          await page.evaluate(() => window.scrollTo(0, 0));
+          if (mode === "deferred-pending") {
+            await deliverDelayedState("pending");
+            expectDelayedPending(await readLongRefusalSnap());
+          }
+          await deliverDelayedRefusal(refusalVia);
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          for (const snap of [immediate, settled]) expectDelayedMoved(snap, input === "keyboard" ? "lin-1" : null);
+        };
+
         const pendingAfterOnPickKeyboard = await measureDelayedHostPath("keyboard", "deferred-pending", "setRecordState");
         const pendingAfterOnPickPointer = await measureDelayedHostPath("pointer", "deferred-pending", "setRecordState");
         const refusalViaUpdateKeyboard = await measureDelayedHostPath("keyboard", "delayed", "update");
         const refusalViaUpdatePointer = await measureDelayedHostPath("pointer", "delayed", "update");
+        await assertDelayedHostMoved("keyboard", "deferred-pending", "setRecordState");
+        await assertDelayedHostMoved("pointer", "deferred-pending", "setRecordState");
+        await assertDelayedHostMoved("keyboard", "delayed", "update");
+        await assertDelayedHostMoved("pointer", "delayed", "update");
         console.log(
           "[answer-pick delayed-host-paths]",
           JSON.stringify({
@@ -10080,6 +10117,302 @@ document.documentElement.dataset.ready = "1";
             refusalViaUpdate: { keyboard: refusalViaUpdateKeyboard, pointer: refusalViaUpdatePointer },
           }),
         );
+
+        // Reentrant structural update({ choices }) inside render callbacks invalidates in-flight record transitions
+        type ReentrantCancelWin = {
+          __apControls: {
+            handle: { update: (p: Record<string, unknown>) => void; setRecordState: (rs: Record<string, unknown>) => void };
+            manyChoices: Array<{ id: string; label: string }>;
+            logFocus: (choice: { id: string; label: string }) => void;
+          };
+          __apLongRefusal?: { refusedPicks: Array<{ id: string; label: string }> };
+          __apReentrantCancel?: { armPendingUpdate: boolean; updatedOnce: boolean };
+        };
+        const assertReentrantStructuralCancel = async (
+          trigger: "pendingText" | "errorHeading",
+          delivery: "setRecordState" | "update",
+        ) => {
+          await page.evaluate((cbTrigger) => {
+            const win = window as unknown as ReentrantCancelWin;
+            const api = win.__apControls;
+            const refusedPicks: Array<{ id: string; label: string }> = [];
+            const revisedChoices = api.manyChoices.map((c) =>
+              c.id === "lin-12" ? { ...c, label: "Option 12 revised" } : c,
+            );
+            const state = { armPendingUpdate: false, updatedOnce: false };
+            win.__apLongRefusal = { refusedPicks };
+            win.__apReentrantCancel = state;
+            api.handle.update({
+              choices: api.manyChoices,
+              showList: true,
+              showOptionPick: true,
+              showPreview: false,
+              filterable: null,
+              filterFn: undefined,
+              focusedId: "lin-1",
+              recordState: { status: "idle" },
+              onFocus: api.logFocus,
+              copy:
+                cbTrigger === "pendingText"
+                  ? {
+                      pendingText(_id: string, label: string) {
+                        if (state.armPendingUpdate && !state.updatedOnce) {
+                          state.updatedOnce = true;
+                          api.handle.update({ choices: revisedChoices });
+                        }
+                        return `Recording "${label}"...`;
+                      },
+                    }
+                  : {
+                      errorHeading(message: string) {
+                        if (!state.updatedOnce) {
+                          state.updatedOnce = true;
+                          api.handle.update({ choices: revisedChoices });
+                        }
+                        return message;
+                      },
+                    },
+              onPick(choice: { id: string; label: string }) {
+                refusedPicks.push(choice);
+                api.handle.setRecordState({ status: "pending", id: choice.id, label: choice.label });
+              },
+            });
+          }, trigger);
+
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+          await page.keyboard.press("Tab");
+          await page.evaluate(() => {
+            const btn = document.querySelector<HTMLElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            if (!btn) throw new Error("Missing lin-12 Pick button for reentrant structural cancel check");
+            window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
+          });
+          const before = await readLongRefusalSnap();
+          expectBeforeLongRefusal(before);
+          await page.keyboard.press("Enter");
+          const pending = await readLongRefusalSnap();
+          expectDelayedPending(pending);
+          expect({
+            buttonTop: pending.button?.top ?? null,
+            buttonBottom: pending.button?.bottom ?? null,
+          }).toEqual({
+            buttonTop: before.button?.top ?? null,
+            buttonBottom: before.button?.bottom ?? null,
+          });
+          if (trigger === "pendingText") {
+            await page.evaluate(() => {
+              const st = (window as unknown as ReentrantCancelWin).__apReentrantCancel;
+              if (st) st.armPendingUpdate = true;
+            });
+            await deliverDelayedState("pending", delivery);
+            expectDelayedPending(await readLongRefusalSnap());
+          }
+          await deliverDelayedRefusal(delivery);
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          const meta = await page.evaluate(() => ({
+            updatedOnce: Boolean((window as unknown as ReentrantCancelWin).__apReentrantCancel?.updatedOnce),
+            label: document.querySelector('#host [data-ap-choice-id="lin-12"] .cc-ap-opt-label')?.textContent ?? null,
+          }));
+          expect(meta).toEqual({ updatedOnce: true, label: "Option 12 revised" });
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expect({
+              activeTag: snap.activeTag,
+              activeOptionPick: snap.activeOptionPick,
+              activeTargetId: snap.activeTargetId,
+              focusVisible: snap.focusVisible,
+              scrollY: snap.scroll.y,
+              buttonTop: snap.button?.top ?? null,
+              buttonBottom: snap.button?.bottom ?? null,
+              noticeWhollyVisible: snap.noticeWhollyVisible,
+            }).toEqual({
+              activeTag: "BODY",
+              activeOptionPick: null,
+              activeTargetId: null,
+              focusVisible: false,
+              scrollY: before.scroll.y,
+              buttonTop: pending.button?.top ?? null,
+              buttonBottom: pending.button?.bottom ?? null,
+              noticeWhollyVisible: false,
+            });
+          }
+        };
+
+        await assertReentrantStructuralCancel("pendingText", "setRecordState");
+        await assertReentrantStructuralCancel("pendingText", "update");
+        await assertReentrantStructuralCancel("errorHeading", "update");
+        await assertReentrantStructuralCancel("errorHeading", "setRecordState");
+        await page.evaluate(() => {
+          const win = window as unknown as ReentrantCancelWin;
+          win.__apControls.handle.update({ copy: {} });
+          delete win.__apReentrantCancel;
+        });
+
+        // Existing pending-during-onPick + setRecordState route stays no worse than main under render callback re-entry
+        type ReentrantExistingWin = ReentrantCancelWin & {
+          __apReentrantExisting?: { armed: boolean; reentered: boolean };
+        };
+        const assertExistingRouteReentrantSetRecordState = async (
+          scenario: "errorHeading-twice" | "pendingText-error" | "pendingText-pending" | "countText-idle",
+        ) => {
+          await page.evaluate((cbScenario) => {
+            const win = window as unknown as ReentrantExistingWin;
+            const api = win.__apControls;
+            const refusedPicks: Array<{ id: string; label: string }> = [];
+            const st = { armed: cbScenario === "errorHeading-twice", reentered: false };
+            win.__apLongRefusal = { refusedPicks };
+            win.__apReentrantExisting = st;
+            const copy =
+              cbScenario === "errorHeading-twice"
+                ? {
+                    errorHeading(message: string) {
+                      if (st.armed && !st.reentered) {
+                        st.reentered = true;
+                        const err = {
+                          status: "error",
+                          id: "lin-12",
+                          label: "Option 12 plan",
+                          message,
+                          detail: "Retry or focus another choice.",
+                        };
+                        api.handle.setRecordState(err);
+                        api.handle.setRecordState(err);
+                      }
+                      return message;
+                    },
+                  }
+                : cbScenario === "pendingText-error" || cbScenario === "pendingText-pending"
+                  ? {
+                      pendingText(id: string, label: string) {
+                        if (st.armed && !st.reentered) {
+                          st.reentered = true;
+                          api.handle.setRecordState(
+                            cbScenario === "pendingText-error"
+                              ? {
+                                  status: "error",
+                                  id,
+                                  label,
+                                  message: `Caller refused "${label}". Nothing was recorded.`,
+                                  detail: "Retry or focus another choice.",
+                                }
+                              : { status: "pending", id, label },
+                          );
+                        }
+                        return `Recording "${label}"...`;
+                      },
+                    }
+                  : {
+                      countText(shown: number, total: number) {
+                        if (st.armed && !st.reentered) {
+                          st.reentered = true;
+                          api.handle.setRecordState({ status: "idle" });
+                          api.handle.setRecordState({ status: "idle" });
+                        }
+                        return `${shown} of ${total}`;
+                      },
+                    };
+            api.handle.update({
+              choices: api.manyChoices,
+              showList: true,
+              showOptionPick: true,
+              showPreview: false,
+              filterable: cbScenario === "countText-idle" ? true : null,
+              filterFn: undefined,
+              focusedId: "lin-1",
+              recordState: { status: "idle" },
+              onFocus: api.logFocus,
+              copy,
+              onPick(choice: { id: string; label: string }) {
+                refusedPicks.push(choice);
+                api.handle.setRecordState({ status: "pending", id: choice.id, label: choice.label });
+              },
+            });
+          }, scenario);
+
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+          await page.keyboard.press("Tab");
+          await page.evaluate(() => {
+            const btn = document.querySelector<HTMLElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            if (!btn) throw new Error("Missing lin-12 Pick button for existing-route reentrant setRecordState check");
+            window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
+          });
+          expectBeforeLongRefusal(await readLongRefusalSnap());
+          await page.keyboard.press("Enter");
+          expectDelayedPending(await readLongRefusalSnap());
+
+          if (scenario === "countText-idle") {
+            await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
+            await page.evaluate(() => {
+              const win = window as unknown as ReentrantExistingWin;
+              if (win.__apReentrantExisting) win.__apReentrantExisting.armed = true;
+              win.__apControls.handle.setRecordState({ status: "idle" });
+            });
+            const immediate = await readLongRefusalSnap();
+            await waitRefusalSettled();
+            const settled = await readLongRefusalSnap();
+            const reentered = await page.evaluate(() =>
+              Boolean((window as unknown as ReentrantExistingWin).__apReentrantExisting?.reentered),
+            );
+            expect(reentered).toBe(true);
+            for (const snap of [immediate, settled]) {
+              expect({
+                status: snap.status,
+                pendingCount: snap.pendingCount,
+                errorCount: snap.errorCount,
+                activeTag: snap.activeTag,
+                activeChoiceId: snap.activeChoiceId,
+                activeOptionPick: snap.activeOptionPick,
+              }).toEqual({
+                status: "idle",
+                pendingCount: 0,
+                errorCount: 0,
+                activeTag: "BUTTON",
+                activeChoiceId: "lin-1",
+                activeOptionPick: null,
+              });
+            }
+            return;
+          }
+
+          if (scenario === "pendingText-error" || scenario === "pendingText-pending") {
+            await page.evaluate(() => {
+              const st = (window as unknown as ReentrantExistingWin).__apReentrantExisting;
+              if (st) st.armed = true;
+            });
+            await deliverDelayedState("pending", "setRecordState");
+            if (scenario === "pendingText-pending") {
+              expectDelayedPending(await readLongRefusalSnap());
+              await deliverDelayedRefusal("setRecordState");
+            }
+          } else {
+            await deliverDelayedRefusal("setRecordState");
+          }
+
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          const reentered = await page.evaluate(() =>
+            Boolean((window as unknown as ReentrantExistingWin).__apReentrantExisting?.reentered),
+          );
+          expect(reentered).toBe(true);
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expectDelayedDelivered(snap, true);
+          }
+        };
+
+        await assertExistingRouteReentrantSetRecordState("errorHeading-twice");
+        await assertExistingRouteReentrantSetRecordState("pendingText-error");
+        await assertExistingRouteReentrantSetRecordState("pendingText-pending");
+        await assertExistingRouteReentrantSetRecordState("countText-idle");
+        await page.evaluate(() => {
+          const win = window as unknown as ReentrantExistingWin;
+          win.__apControls.handle.update({ copy: {}, filterable: null });
+          delete win.__apReentrantExisting;
+        });
 
         // Scoped status styles: default non-opt-in status cards keep fc424779 defaults
         const scopedStyleCheck = await page.evaluate(() => {

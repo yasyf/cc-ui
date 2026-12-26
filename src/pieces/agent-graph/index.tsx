@@ -519,6 +519,9 @@ function AgentLineSwatch({ index }: { index: number }) {
   );
 }
 
+const EDGE_START_X = 10;
+const EDGE_END_X = 110;
+
 function GraphEdgesSvg({
   agentCount,
   toolCount,
@@ -558,7 +561,7 @@ function GraphEdgesSvg({
             data-tool-id={edge.toolId}
             data-line-pattern={pattern.name}
             data-highlighted={isIncident ? "true" : "false"}
-            d={`M 0 ${y1} C 52 ${y1}, 68 ${y2}, 120 ${y2}`}
+            d={`M ${EDGE_START_X} ${y1} C 54 ${y1}, 66 ${y2}, ${EDGE_END_X} ${y2}`}
             stroke={isIncident ? "var(--foreground)" : "var(--muted-foreground)"}
             strokeWidth={isIncident ? "3" : isDimmed ? "1.25" : "1.75"}
             strokeDasharray={pattern.dashArray}
