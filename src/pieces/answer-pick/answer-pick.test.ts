@@ -9554,6 +9554,9 @@ document.documentElement.dataset.ready = "1";
               ringWhollyVisible: Boolean(
                 active && active === buttonEl && active.matches(":focus-visible") && outlineWidth > 0 && button.whollyVisible,
               ),
+              activeRingWhollyVisible: Boolean(
+                active && active.matches(":focus-visible") && outlineWidth > 0 && measureEl(active, outlineExtent).whollyVisible,
+              ),
               bothWhollyVisible: notice.whollyVisible && button.whollyVisible,
               noticeClearsButton,
             };
@@ -10038,6 +10041,70 @@ document.documentElement.dataset.ready = "1";
             refusalViaUpdate: { keyboard: refusalViaUpdateKeyboard, pointer: refusalViaUpdatePointer },
           }),
         );
+
+        // Natural Tab during pending onto refused lin-12 itself reveals a fitting alert via window scroll
+        for (const [mode, refusalVia] of [
+          ["delayed", "setRecordState"],
+          ["deferred-pending", "setRecordState"],
+          ["delayed", "update"],
+        ] as const) {
+          await setupLongRefusal(mode);
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+          await page.keyboard.press("Tab");
+          await page.evaluate(() => {
+            const btn = document.querySelector<HTMLElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            if (!btn) throw new Error("Missing lin-12 Pick button for same-row Tab refusal check");
+            window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
+          });
+          const before = await readLongRefusalSnap();
+          expectBeforeLongRefusal(before);
+          await page.keyboard.press("Enter");
+          if (mode === "deferred-pending") await deliverDelayedState("pending");
+          const pending = await readLongRefusalSnap();
+          expectDelayedPending(pending);
+          await page.keyboard.press("Tab");
+          const afterTab = await readLongRefusalSnap();
+          expect({
+            activeChoiceId: afterTab.activeChoiceId,
+            activeOptionPick: afterTab.activeOptionPick,
+            activeRingWhollyVisible: afterTab.activeRingWhollyVisible,
+            scrollY: afterTab.scroll.y,
+          }).toEqual({
+            activeChoiceId: "lin-12",
+            activeOptionPick: null,
+            activeRingWhollyVisible: true,
+            scrollY: pending.scroll.y,
+          });
+          await deliverDelayedRefusal(refusalVia);
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expect({
+              activeChoiceId: snap.activeChoiceId,
+              activeOptionPick: snap.activeOptionPick,
+              activeRingWhollyVisible: snap.activeRingWhollyVisible,
+              buttonWhollyVisible: snap.buttonWhollyVisible,
+              noticeWhollyVisible: snap.noticeWhollyVisible,
+              reasonWhollyVisible: snap.reasonWhollyVisible,
+              noticeClearsButton: snap.noticeClearsButton,
+              overflowX: snap.overflowX,
+              scrolledDown: snap.scroll.y > before.scroll.y,
+            }).toEqual({
+              activeChoiceId: "lin-12",
+              activeOptionPick: null,
+              activeRingWhollyVisible: true,
+              buttonWhollyVisible: true,
+              noticeWhollyVisible: true,
+              reasonWhollyVisible: true,
+              noticeClearsButton: true,
+              overflowX: false,
+              scrolledDown: true,
+            });
+          }
+        }
 
         // Reentrant structural update({ choices }) inside render callbacks invalidates in-flight record transitions
         type ReentrantCancelWin = {
