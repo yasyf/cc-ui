@@ -96,10 +96,13 @@ const STYLES = String.raw`
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   padding: 14px 16px;
   border-radius: var(--ap-radius);
   border: 1px solid var(--ap-line);
   background: var(--ap-paper);
+  scroll-margin: 8px;
 }
 .cc-ap-status.is-recorded {
   border-color: color-mix(in srgb, var(--ap-good) 38%, var(--ap-line));
@@ -667,6 +670,68 @@ function pathMatches(ev, path, predicate) {
   return Boolean(rawTarget && predicate(rawTarget));
 }
 
+function getParentElement(node) {
+  if (!node) return null;
+  if (node.parentElement) return node.parentElement;
+  const parent = node.parentNode;
+  return parent && parent.nodeType === 11 && parent.host instanceof Element ? parent.host : null;
+}
+
+function captureScrollPositions(el) {
+  const positions = [{ target: window, x: window.scrollX, y: window.scrollY }];
+  for (let node = getParentElement(el); node; node = getParentElement(node)) {
+    if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) {
+      positions.push({ target: node, x: node.scrollLeft, y: node.scrollTop });
+    }
+  }
+  return positions;
+}
+
+function didScrollChange(positions) {
+  for (let i = 0; i < positions.length; i++) {
+    const p = positions[i];
+    const x = p.target === window ? window.scrollX : p.target.scrollLeft;
+    const y = p.target === window ? window.scrollY : p.target.scrollTop;
+    if (Math.abs(x - p.x) > 1 || Math.abs(y - p.y) > 1) return true;
+  }
+  return false;
+}
+
+function getOutlineExtent(el) {
+  if (!el) return 0;
+  const st = getComputedStyle(el);
+  const width = st.outlineStyle !== "none" ? parseFloat(st.outlineWidth) || 0 : 0;
+  const offset = parseFloat(st.outlineOffset) || 0;
+  return width > 0 ? Math.max(0, width + offset) : 0;
+}
+
+function isVisibleInView(el, pad = 0) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return false;
+  let left = 0;
+  let top = 0;
+  let right = window.innerWidth;
+  let bottom = window.innerHeight;
+  for (let node = getParentElement(el); node; node = getParentElement(node)) {
+    if (node === document.body || node === document.documentElement) continue;
+    const st = getComputedStyle(node);
+    const ox = st.overflowX;
+    const oy = st.overflowY;
+    if (ox === "auto" || ox === "scroll" || ox === "hidden" || ox === "clip") {
+      const cr = node.getBoundingClientRect();
+      left = Math.max(left, cr.left);
+      right = Math.min(right, cr.right);
+    }
+    if (oy === "auto" || oy === "scroll" || oy === "hidden" || oy === "clip") {
+      const cr = node.getBoundingClientRect();
+      top = Math.max(top, cr.top);
+      bottom = Math.min(bottom, cr.bottom);
+    }
+  }
+  return r.left - pad >= left && r.right + pad <= right && r.top - pad >= top && r.bottom + pad <= bottom;
+}
+
 export function mountAnswerPick(host, options = {}) {
   if (!host || !(host instanceof Element)) {
     throw new Error("mountAnswerPick requires a host Element");
@@ -774,7 +839,7 @@ export function mountAnswerPick(host, options = {}) {
     return activeEl === btn;
   }
 
-  function restoreKeyboardOptInFocus(kind, id) {
+  function restoreKeyboardOptInFocus(kind, id, opts = {}) {
     if (destroyed || !showList || !showOptionPick) return;
     let target = null;
     if (kind === "pick" && state.recordState.status === "recorded" && !statusSlot.hidden) {
@@ -792,7 +857,8 @@ export function mountAnswerPick(host, options = {}) {
     const shadowActive = rootNode instanceof ShadowRoot ? rootNode.activeElement : null;
     const docActive = document.activeElement;
     if (shadowActive || (docActive && docActive !== document.body && docActive !== document.documentElement)) return;
-    target.focus();
+    if (opts.preventScroll) target.focus({ preventScroll: true });
+    else target.focus();
   }
 
   function apply(action, focusOpts = {}) {
@@ -824,8 +890,36 @@ export function mountAnswerPick(host, options = {}) {
       state = res.state;
       render();
       if (!destroyed) {
+        const scrollBefore = captureScrollPositions(root);
         dispatchEffect(res.effect);
-        if (focusOpts.restoreKeyboardFocus) restoreKeyboardOptInFocus("pick", choiceId);
+        if (!destroyed) {
+          const hostScrolled = didScrollChange(scrollBefore);
+          if (focusOpts.restoreKeyboardFocus) {
+            restoreKeyboardOptInFocus("pick", choiceId, { preventScroll: state.recordState.status === "error" });
+          }
+          if (state.recordState.status === "error" && !hostScrolled && showList && showOptionPick && !bodySlot.hidden) {
+            const pickBtn = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`);
+            const inlineError =
+              state.recordState.id === choiceId ? bodySlot.querySelector('[data-ap-state="error"]') : null;
+            if (inlineError instanceof HTMLElement && !isVisibleInView(inlineError, 0)) {
+              if (typeof inlineError.scrollIntoView === "function") {
+                inlineError.scrollIntoView({ block: "nearest" });
+              }
+            }
+            if (pickBtn instanceof HTMLElement) {
+              const statusError = statusSlot.hidden ? null : statusSlot.querySelector('[data-ap-state="error"]');
+              if (!(statusError instanceof HTMLElement && isVisibleInView(statusError, 0))) {
+                const rootNode = root.getRootNode ? root.getRootNode() : document;
+                const activeEl = rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement;
+                const outlineExtent =
+                  focusOpts.restoreKeyboardFocus && activeEl === pickBtn ? getOutlineExtent(pickBtn) : 0;
+                if (!isVisibleInView(pickBtn, outlineExtent) && typeof pickBtn.scrollIntoView === "function") {
+                  pickBtn.scrollIntoView({ block: "nearest" });
+                }
+              }
+            }
+          }
+        }
       }
       return;
     }
@@ -881,22 +975,7 @@ export function mountAnswerPick(host, options = {}) {
     noticeSlot.append(banner);
   }
 
-  function renderStatus(seq) {
-    const rs = state.recordState;
-    if (rs.status === "idle") {
-      statusSlot.replaceChildren();
-      statusSlot.hidden = true;
-      return;
-    }
-    let headText = "";
-    if (rs.status === "pending") headText = copy.pendingText(rs.id, rs.label, rs.detail);
-    else if (rs.status === "recorded") headText = copy.recordedHeading(rs.id, rs.label, rs.detail);
-    else if (rs.status === "error") headText = copy.errorHeading(rs.message);
-    if (seq !== renderSeq) return;
-
-    statusSlot.replaceChildren();
-    statusSlot.hidden = false;
-
+  function buildStatusCard(rs, headText) {
     const card = document.createElement("div");
     card.className = `cc-ap-status is-${rs.status}`;
     card.dataset.apState = rs.status;
@@ -922,6 +1001,26 @@ export function mountAnswerPick(host, options = {}) {
       copyCol.append(detail);
     }
     card.append(copyCol);
+    return card;
+  }
+
+  function renderStatus(seq, inlineErrorId) {
+    const rs = state.recordState;
+    if (rs.status === "idle" || inlineErrorId) {
+      statusSlot.replaceChildren();
+      statusSlot.hidden = true;
+      return;
+    }
+    let headText = "";
+    if (rs.status === "pending") headText = copy.pendingText(rs.id, rs.label, rs.detail);
+    else if (rs.status === "recorded") headText = copy.recordedHeading(rs.id, rs.label, rs.detail);
+    else if (rs.status === "error") headText = copy.errorHeading(rs.message);
+    if (seq !== renderSeq) return;
+
+    statusSlot.replaceChildren();
+    statusSlot.hidden = false;
+
+    const card = buildStatusCard(rs, headText);
 
     if (rs.status === "recorded" && (rs.canUndo || rs.canChange)) {
       const actions = document.createElement("div");
@@ -990,7 +1089,7 @@ export function mountAnswerPick(host, options = {}) {
     hintNoteEl.textContent = hintText;
   }
 
-  function renderBody(visible, focused, { focusOption, preserveFocusId } = {}, seq) {
+  function renderBody(visible, focused, { focusOption, preserveFocusId } = {}, seq, inlineErrorId) {
     const chooserOpen = showList && isChooserOpen(state);
     if (!chooserOpen) {
       bodySlot.replaceChildren();
@@ -1028,6 +1127,7 @@ export function mountAnswerPick(host, options = {}) {
       listbox.dataset.apList = "1";
 
       let lastGroup = null;
+      let pendingInlineErrorId = inlineErrorId;
       const total = state.choices.length;
       const showKeyHints = state.digitFocus && allowsDigitFocus(total) && !state.filter.trim();
 
@@ -1143,6 +1243,12 @@ export function mountAnswerPick(host, options = {}) {
           if (seq !== renderSeq) return;
           row.append(optEl, pickBtn);
           listbox.append(row);
+          if (pendingInlineErrorId === choice.id) {
+            const errorHead = copy.errorHeading(state.recordState.message);
+            if (seq !== renderSeq) return;
+            listbox.append(buildStatusCard(state.recordState, errorHead));
+            pendingInlineErrorId = null;
+          }
         } else {
           listbox.append(optEl);
         }
@@ -1298,13 +1404,22 @@ export function mountAnswerPick(host, options = {}) {
     const visible = getVisibleChoices(state, filterFn);
     if (seq !== renderSeq) return;
     const focused = state.focusedId ? visible.find((c) => c.id === state.focusedId) || null : null;
+    const inlineErrorId =
+      showList &&
+      showOptionPick &&
+      isChooserOpen(state) &&
+      state.recordState.status === "error" &&
+      state.recordState.id &&
+      visible.some((c) => c.id === state.recordState.id)
+        ? state.recordState.id
+        : null;
     renderNotice(seq);
     if (seq !== renderSeq) return;
-    renderStatus(seq);
+    renderStatus(seq, inlineErrorId);
     if (seq !== renderSeq) return;
     renderToolbar(visible, seq);
     if (seq !== renderSeq) return;
-    renderBody(visible, focused, opts, seq);
+    renderBody(visible, focused, opts, seq, inlineErrorId);
     if (seq !== renderSeq) return;
     renderBar(focused, seq);
   }
