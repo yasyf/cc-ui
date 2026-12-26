@@ -1724,6 +1724,96 @@ describe("orchard practice standalone demo interactions", () => {
               regionInView: true,
             });
 
+            if (viewport.width === 320) {
+              const waitSel = (sel: string, present = true) =>
+                page.waitForFunction(
+                  ({ s, p }: { s: string; p: boolean }) =>
+                    Boolean(
+                      document
+                        .getElementById("orchard-practice-host")
+                        ?.shadowRoot?.querySelector(s),
+                    ) === p,
+                  { s: sel, p: present },
+                );
+              const step2Sel = '[data-run-id="V1"] button[data-sequence-step="2"]';
+              const outcomeSel = '[data-run-id="V1"] [data-slot="sequence-detail-outcome"]';
+
+              await page.keyboard.press("Enter");
+              await waitSel('button[data-task-history-trigger="T-14"]');
+              expect(
+                (await tabToShadowSelector(page, 'button[data-task-history-trigger="T-14"]', 10))
+                  .reached,
+              ).toBe(true);
+              await page.keyboard.press("Enter");
+              await waitSel('[data-run-id="V1"] button[data-sequence-step="1"]');
+              expect(
+                (
+                  await tabToShadowSelector(
+                    page,
+                    '[data-run-id="V1"] button[data-sequence-step="1"]',
+                    10,
+                  )
+                ).reached,
+              ).toBe(true);
+              await page.keyboard.press("ArrowDown");
+              await page.keyboard.press("Enter");
+              await waitSel(outcomeSel);
+
+              await page.evaluate(() => {
+                window.scrollTo(0, document.documentElement.scrollHeight);
+              });
+              await page.keyboard.press("Escape");
+              await waitSel('[data-run-id="V1"] [data-slot="sequence-detail"]', false);
+
+              expect(
+                await page.evaluate((sel: string) => {
+                  const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+                  const trigger = shadow.querySelector<HTMLButtonElement>(sel)!;
+                  const r = trigger.getBoundingClientRect();
+                  const maxScroll = Math.max(
+                    0,
+                    document.documentElement.scrollHeight - window.innerHeight,
+                  );
+                  return {
+                    atBottom: Math.abs(window.scrollY - maxScroll) <= 2,
+                    focused: shadow.activeElement === trigger,
+                    inView: r.top >= 0 && r.bottom <= window.innerHeight,
+                  };
+                }, step2Sel),
+              ).toEqual({ atBottom: true, focused: true, inView: true });
+
+              await page.keyboard.press("Enter");
+              await waitSel(outcomeSel);
+              expect(
+                await page.evaluate(
+                  ({ tSel, oSel }: { tSel: string; oSel: string }) => {
+                    const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+                    const trigger = shadow.querySelector<HTMLButtonElement>(tSel)!;
+                    const outcome = shadow.querySelector<HTMLElement>(oSel)!;
+                    const t = trigger.getBoundingClientRect();
+                    const o = outcome.getBoundingClientRect();
+                    return {
+                      focused: shadow.activeElement === trigger,
+                      focusVisible: trigger.matches(":focus-visible"),
+                      hasRing: getComputedStyle(trigger).boxShadow !== "none",
+                      triggerInViewWithRing: t.top >= 3 && t.bottom <= window.innerHeight,
+                      outcomeText: outcome.textContent?.trim() ?? "",
+                      outcomeInView:
+                        o.height > 0 && o.top >= 0 && o.bottom <= window.innerHeight,
+                    };
+                  },
+                  { tSel: step2Sel, oSel: outcomeSel },
+                ),
+              ).toEqual({
+                focused: true,
+                focusVisible: true,
+                hasRing: true,
+                triggerInViewWithRing: true,
+                outcomeText: "Failed · 12.4 s",
+                outcomeInView: true,
+              });
+            }
+
             // Step 2: select grid S6 then branch S5 without hiding S6 -> latest pick consistent
             await focusAndEnter(
               page,
