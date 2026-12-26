@@ -9361,7 +9361,7 @@ document.documentElement.dataset.ready = "1";
 
         // Synchronous keyboard, pointer, and host-scroll refusals of lin-12 on the 12-choice list at 320x568
         await page.setViewportSize({ width: 320, height: 568 });
-        const setupLongRefusal = (mode: "inline" | "host-scroll" | "delayed") =>
+        const setupLongRefusal = (mode: "inline" | "host-scroll" | "delayed" | "deferred-pending") =>
           page.evaluate((refusalMode) => {
             const api = (window as unknown as {
               __apControls: {
@@ -9383,6 +9383,7 @@ document.documentElement.dataset.ready = "1";
               onFocus: api.logFocus,
               onPick(choice: { id: string; label: string }) {
                 refusedPicks.push(choice);
+                if (refusalMode === "deferred-pending") return;
                 if (refusalMode === "delayed") {
                   api.handle.setRecordState({
                     status: "pending",
@@ -9412,22 +9413,40 @@ document.documentElement.dataset.ready = "1";
             (window as unknown as Record<string, unknown>).__apLongRefusal = { refusedPicks };
           }, mode);
 
-        const deliverDelayedRefusal = () =>
-          page.evaluate(() => {
-            const win = window as unknown as {
-              __apControls: { handle: { setRecordState: (rs: Record<string, unknown>) => void } };
-              __apLongRefusal: { refusedPicks: Array<{ id: string; label: string }> };
-            };
-            const choice = win.__apLongRefusal.refusedPicks.at(-1);
-            if (!choice) throw new Error("Missing pending pick for delayed refusal");
-            win.__apControls.handle.setRecordState({
-              status: "error",
-              id: choice.id,
-              label: choice.label,
-              message: `Caller refused "${choice.label}". Nothing was recorded.`,
-              detail: "Retry or focus another choice.",
-            });
-          });
+        const deliverDelayedState = (
+          status: "pending" | "error",
+          via: "setRecordState" | "update" = "setRecordState",
+        ) =>
+          page.evaluate(
+            ({ nextStatus, delivery }) => {
+              const win = window as unknown as {
+                __apControls: {
+                  handle: {
+                    setRecordState: (rs: Record<string, unknown>) => void;
+                    update: (p: Record<string, unknown>) => void;
+                  };
+                };
+                __apLongRefusal: { refusedPicks: Array<{ id: string; label: string }> };
+              };
+              const choice = win.__apLongRefusal.refusedPicks.at(-1);
+              if (!choice) throw new Error(`Missing pick for delayed ${nextStatus}`);
+              const recordState =
+                nextStatus === "pending"
+                  ? { status: "pending", id: choice.id, label: choice.label }
+                  : {
+                      status: "error",
+                      id: choice.id,
+                      label: choice.label,
+                      message: `Caller refused "${choice.label}". Nothing was recorded.`,
+                      detail: "Retry or focus another choice.",
+                    };
+              if (delivery === "update") win.__apControls.handle.update({ recordState });
+              else win.__apControls.handle.setRecordState(recordState);
+            },
+            { nextStatus: status, delivery: via },
+          );
+        const deliverDelayedRefusal = (via: "setRecordState" | "update" = "setRecordState") =>
+          deliverDelayedState("error", via);
 
         const positionLin12PointerTarget = () =>
           page.evaluate(() => {
@@ -9883,6 +9902,103 @@ document.documentElement.dataset.ready = "1";
               afterDelivery: pickDelayedMeasure(afterDeliveryPointerDelayed),
               settled: pickDelayedMeasure(settledPointerDelayed),
             },
+          }),
+        );
+
+        // Measurement-only delayed host paths at 320x568:
+        // (a) onPick returns before setRecordState(pending) then setRecordState(error)
+        // (b) pending during onPick then refusal via update({ recordState })
+        const expectDelayedHostDelivery = (snap: LongRefusalSnap) => {
+          expect({
+            status: snap.status,
+            pendingCount: snap.pendingCount,
+            recordedCount: snap.recordedCount,
+            errorCount: snap.errorCount,
+            alertCount: snap.alertCount,
+            noticeInList: snap.noticeInList,
+            noticeRole: snap.noticeRole,
+            noticeLive: snap.noticeLive,
+            noticeHead: snap.noticeHead,
+            noticeDetail: snap.noticeDetail,
+            refusedIds: snap.refusedIds,
+          }).toEqual({
+            status: "error",
+            pendingCount: 0,
+            recordedCount: 0,
+            errorCount: 1,
+            alertCount: 1,
+            noticeInList: true,
+            noticeRole: "alert",
+            noticeLive: "assertive",
+            noticeHead: 'Caller refused "Option 12 plan". Nothing was recorded.',
+            noticeDetail: "Retry or focus another choice.",
+            refusedIds: ["lin-12"],
+          });
+        };
+
+        const measureDelayedHostPath = async (
+          input: "keyboard" | "pointer",
+          mode: "deferred-pending" | "delayed",
+          refusalVia: "setRecordState" | "update",
+        ) => {
+          await setupLongRefusal(mode);
+          let before: LongRefusalSnap;
+          if (input === "keyboard") {
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+            await page.keyboard.press("Tab");
+            before = await readLongRefusalSnap();
+            expectBeforeLongRefusal(before);
+            await page.keyboard.press("Enter");
+          } else {
+            const target = await positionLin12PointerTarget();
+            expect(target?.hitsButton).toBe(true);
+            if (!target) throw new Error("Missing lin-12 Pick button for delayed host path");
+            before = await readLongRefusalSnap();
+            await page.mouse.click(target.x, target.y);
+          }
+          if (mode === "deferred-pending") {
+            const afterOnPick = await readLongRefusalSnap();
+            expect({
+              status: afterOnPick.status,
+              pendingCount: afterOnPick.pendingCount,
+              recordedCount: afterOnPick.recordedCount,
+              errorCount: afterOnPick.errorCount,
+              refusedIds: afterOnPick.refusedIds,
+            }).toEqual({
+              status: "idle",
+              pendingCount: 0,
+              recordedCount: 0,
+              errorCount: 0,
+              refusedIds: ["lin-12"],
+            });
+            await deliverDelayedState("pending");
+          }
+          const pending = await readLongRefusalSnap();
+          expectDelayedPending(pending);
+          await deliverDelayedRefusal(refusalVia);
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          for (const snap of [immediate, settled]) expectDelayedHostDelivery(snap);
+          return {
+            scrollBefore: before.scroll,
+            pending: pickDelayedMeasure(pending),
+            immediate: pickDelayedMeasure(immediate),
+            settled: pickDelayedMeasure(settled),
+          };
+        };
+
+        const pendingAfterOnPickKeyboard = await measureDelayedHostPath("keyboard", "deferred-pending", "setRecordState");
+        const pendingAfterOnPickPointer = await measureDelayedHostPath("pointer", "deferred-pending", "setRecordState");
+        const refusalViaUpdateKeyboard = await measureDelayedHostPath("keyboard", "delayed", "update");
+        const refusalViaUpdatePointer = await measureDelayedHostPath("pointer", "delayed", "update");
+        console.log(
+          "[answer-pick delayed-host-paths]",
+          JSON.stringify({
+            viewport: afterDeliveryKeyDelayed.viewport,
+            pendingAfterOnPick: { keyboard: pendingAfterOnPickKeyboard, pointer: pendingAfterOnPickPointer },
+            refusalViaUpdate: { keyboard: refusalViaUpdateKeyboard, pointer: refusalViaUpdatePointer },
           }),
         );
 
