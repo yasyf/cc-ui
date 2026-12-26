@@ -4,7 +4,6 @@ import {
   formatClockTime,
   formatClockWindow,
   formatDurationSec,
-  formatGapThresholdNote,
   formatTimingSummary,
   type AgentTimingGapRow,
   type AgentTimingRow,
@@ -96,15 +95,6 @@ export const T14_TIMING_SUMMARY: AgentTimingSummary = {
 };
 
 export const T14_SUMMARY_TEXT = formatTimingSummary(T14_TIMING_SUMMARY);
-export const T14_RUN_WINDOW_TEXT = formatClockWindow(
-  T14_RUN_START_SEC,
-  T14_RUN_END_SEC,
-);
-export const T14_RUN_DURATION_TEXT = formatDurationSec(
-  T14_TIMING_SUMMARY.runDurationSec,
-);
-export const T14_STEPS_TOTAL_TEXT = formatDurationSec(T14_STEPS_TOTAL_SEC);
-export const T14_THRESHOLD_NOTE = formatGapThresholdNote(T14_GAP_THRESHOLD_SEC);
 
 const leadGap = T14_GAP_ROWS.reduce<AgentTimingGapRow | undefined>(
   (longest, row) =>
@@ -136,9 +126,4 @@ export const T14_LEAD_GAP_BOUNDS = `${formatClockTime(
 
 export const T14_LEAD_GAP_DURATION = formatDurationSec(
   T14_LEAD_GAP.durationSec,
-);
-
-export const T14_TRAILING_WINDOW_TEXT = formatClockWindow(
-  T14_TRAILING_GAP.startSec,
-  T14_TRAILING_GAP.endSec,
 );
