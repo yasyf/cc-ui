@@ -10039,6 +10039,172 @@ document.documentElement.dataset.ready = "1";
           }),
         );
 
+        // Natural Tab during pending onto the refused row itself reveals a fitting alert without redirecting focus
+        const readSameRowRingMetrics = () =>
+          page.evaluate(() => {
+            const round = (n: number) => Math.round(n * 10) / 10;
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const rowEl = document.querySelector<HTMLButtonElement>('#host [data-ap-choice-id="lin-12"]');
+            const pickEl = document.querySelector<HTMLButtonElement>(
+              '#host [data-ap-option-pick][data-ap-target-id="lin-12"]',
+            );
+            const errEl = document.querySelector<HTMLElement>('#host .cc-ap-list > [data-ap-state="error"]');
+            const active = document.activeElement;
+            const style = rowEl ? getComputedStyle(rowEl) : null;
+            const ow = style && style.outlineStyle !== "none" ? parseFloat(style.outlineWidth) || 0 : 0;
+            const pad =
+              rowEl && active === rowEl && ow > 0 ? Math.max(0, ow + (parseFloat(style?.outlineOffset ?? "0") || 0)) : 0;
+            const r = rowEl?.getBoundingClientRect() ?? null;
+            const p = pickEl?.getBoundingClientRect() ?? null;
+            const e = errEl?.getBoundingClientRect() ?? null;
+            return {
+              rowWithRingTop: r ? round(r.top - pad) : null,
+              pickBottom: p ? round(p.bottom) : null,
+              errHeight: e ? round(e.height) : null,
+              rowRingWhollyVisible: Boolean(
+                rowEl &&
+                  r &&
+                  active === rowEl &&
+                  rowEl.matches(":focus-visible") &&
+                  ow > 0 &&
+                  r.width > 0 &&
+                  r.height > 0 &&
+                  r.left - pad >= 0 &&
+                  r.right + pad <= vw &&
+                  r.top - pad >= 0 &&
+                  r.bottom + pad <= vh,
+              ),
+            };
+          });
+
+        const runSameRowTabRefusal = async (
+          mode: "delayed" | "deferred-pending",
+          refusalVia: "setRecordState" | "update",
+          opts: { scrollDeltaDuringPending?: number; expectReveal?: boolean } = {},
+        ) => {
+          const expectReveal = opts.expectReveal ?? true;
+          await setupLongRefusal(mode);
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+          await page.keyboard.press("Tab");
+          await page.evaluate(() => {
+            const btn = document.querySelector<HTMLElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            if (!btn) throw new Error("Missing lin-12 Pick button for same-row Tab refusal check");
+            window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
+          });
+          const before = await readLongRefusalSnap();
+          expect({
+            activeOptionPick: before.activeOptionPick,
+            activeTargetId: before.activeTargetId,
+            focusVisible: before.focusVisible,
+            buttonWhollyVisible: before.buttonWhollyVisible,
+          }).toEqual({
+            activeOptionPick: "1",
+            activeTargetId: "lin-12",
+            focusVisible: true,
+            buttonWhollyVisible: true,
+          });
+          await page.keyboard.press("Enter");
+          if (mode === "deferred-pending") {
+            await deliverDelayedState("pending");
+          }
+          const pending = await readLongRefusalSnap();
+          expectDelayedPending(pending);
+          await page.keyboard.press("Tab");
+          const afterTab = await readLongRefusalSnap();
+          const tabRow = await readSameRowRingMetrics();
+          expect({
+            activeChoiceId: afterTab.activeChoiceId,
+            activeOptionPick: afterTab.activeOptionPick,
+            focusVisible: afterTab.focusVisible,
+            rowRingWhollyVisible: tabRow.rowRingWhollyVisible,
+            scrollY: afterTab.scroll.y,
+          }).toEqual({
+            activeChoiceId: "lin-12",
+            activeOptionPick: null,
+            focusVisible: true,
+            rowRingWhollyVisible: true,
+            scrollY: pending.scroll.y,
+          });
+          if (opts.scrollDeltaDuringPending) {
+            await page.evaluate((dy) => window.scrollBy(0, dy), opts.scrollDeltaDuringPending);
+          }
+          const beforeRefusal = await readLongRefusalSnap();
+          await deliverDelayedRefusal(refusalVia);
+          const immediate = await readLongRefusalSnap();
+          const immediateRow = await readSameRowRingMetrics();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          const settledRow = await readSameRowRingMetrics();
+          for (const [snap, row] of [
+            [immediate, immediateRow],
+            [settled, settledRow],
+          ] as const) {
+            expectDelayedHostDelivery(snap);
+            expect({
+              activeTag: snap.activeTag,
+              activeChoiceId: snap.activeChoiceId,
+              activeOptionPick: snap.activeOptionPick,
+              activeTargetId: snap.activeTargetId,
+              focusVisible: snap.focusVisible,
+              rowRingWhollyVisible: row.rowRingWhollyVisible,
+              noticeWhollyVisible: snap.noticeWhollyVisible,
+              reasonWhollyVisible: snap.reasonWhollyVisible,
+              overflowX: snap.overflowX,
+            }).toEqual({
+              activeTag: "BUTTON",
+              activeChoiceId: "lin-12",
+              activeOptionPick: null,
+              activeTargetId: null,
+              focusVisible: true,
+              rowRingWhollyVisible: true,
+              noticeWhollyVisible: expectReveal,
+              reasonWhollyVisible: expectReveal,
+              overflowX: false,
+            });
+            if (expectReveal) {
+              expect({
+                buttonWhollyVisible: snap.buttonWhollyVisible,
+                noticeClearsButton: snap.noticeClearsButton,
+                scrolledDown: snap.scroll.y > before.scroll.y,
+              }).toEqual({
+                buttonWhollyVisible: true,
+                noticeClearsButton: true,
+                scrolledDown: true,
+              });
+            } else {
+              expect({
+                scrollY: snap.scroll.y,
+                buttonTop: snap.button?.top ?? null,
+              }).toEqual({
+                scrollY: before.scroll.y + (opts.scrollDeltaDuringPending ?? 0),
+                buttonTop: beforeRefusal.button?.top ?? null,
+              });
+            }
+          }
+          return { settledRow };
+        };
+
+        const lateTab = await runSameRowTabRefusal("delayed", "setRecordState");
+        await runSameRowTabRefusal("deferred-pending", "setRecordState");
+        await runSameRowTabRefusal("delayed", "update");
+        await runSameRowTabRefusal("delayed", "setRecordState", {
+          scrollDeltaDuringPending: -24,
+          expectReveal: false,
+        });
+        const { rowWithRingTop, pickBottom, errHeight } = lateTab.settledRow;
+        if (rowWithRingTop === null || pickBottom === null || errHeight === null) {
+          throw new Error("Missing same-row refusal geometry for no-fit check");
+        }
+        const noFitHeight = Math.ceil(pickBottom - rowWithRingTop + errHeight * 0.5);
+        await page.setViewportSize({ width: 320, height: noFitHeight });
+        try {
+          await runSameRowTabRefusal("delayed", "setRecordState", { expectReveal: false });
+        } finally {
+          await page.setViewportSize({ width: 320, height: 568 });
+        }
+
         // Reentrant structural update({ choices }) inside render callbacks invalidates in-flight record transitions
         type ReentrantCancelWin = {
           __apControls: {
