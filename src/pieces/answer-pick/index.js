@@ -1741,7 +1741,6 @@ export function mountAnswerPick(host, options = {}) {
       (isIgnoredDigitKey || isMatchingDigitKey || isOptionNavKey || isClearIgnoredEscape || isClearFilterEscape)
         ? optionChoiceId
         : null;
-    if (!isClearIgnoredEscape) pendingOptInPick = null;
     render({ focusOption: moveDomFocus || focusAfterInput, preserveFocusId });
     if (res.effect) dispatchEffect(res.effect);
   }
