@@ -1673,6 +1673,158 @@ document.documentElement.dataset.fixtureReady = "yes";
           log: ["agent:builder", null],
         });
 
+        // Measure non-focusing pointer Close when nothing is focused (document.body)
+        const beforeUnfocusedClose = await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+            __takeSelectedLog: () => Array<string | null>;
+            __unfocusedCloseProbe?: {
+              mousedownCount: number;
+              mousedownCancelable: boolean;
+              mousedownDefaultPrevented: boolean;
+              mousedownActiveTag: string | null;
+              mousedownActiveIsBody: boolean;
+            };
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: "agent:builder" }, false);
+          w.__takeSelectedLog();
+          if (
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement !== document.body
+          ) {
+            document.activeElement.blur();
+          }
+          const closeBtn = document.querySelector<HTMLButtonElement>(
+            "button[data-graph-detail-close]",
+          );
+          const probe = {
+            mousedownCount: 0,
+            mousedownCancelable: false,
+            mousedownDefaultPrevented: false,
+            mousedownActiveTag: null as string | null,
+            mousedownActiveIsBody: false,
+          };
+          w.__unfocusedCloseProbe = probe;
+          closeBtn?.addEventListener(
+            "mousedown",
+            (event) => {
+              probe.mousedownCount += 1;
+              probe.mousedownCancelable = event.cancelable;
+              probe.mousedownActiveTag = document.activeElement?.tagName ?? null;
+              probe.mousedownActiveIsBody = document.activeElement === document.body;
+              event.preventDefault();
+              probe.mousedownDefaultPrevented = event.defaultPrevented;
+            },
+            { capture: true, once: true },
+          );
+          const graphRoot = document.querySelector<HTMLElement>('[data-slot="agent-graph"]');
+          const trigger = document.querySelector<HTMLButtonElement>(
+            'button[data-graph-node="agent:builder"]',
+          );
+          const active = document.activeElement;
+          return {
+            detailNodeId:
+              document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") ??
+              null,
+            closePresent: closeBtn !== null,
+            activeTag: active?.tagName ?? null,
+            activeId: active?.id || null,
+            activeSlot: active?.getAttribute("data-slot") ?? null,
+            activeNodeId:
+              active instanceof HTMLElement ? (active.dataset.graphNode ?? null) : null,
+            activeIsBody: active === document.body,
+            activeIsTrigger: Boolean(trigger && active === trigger),
+            activeIsClose: active?.hasAttribute("data-graph-detail-close") ?? false,
+            activeInsideGraph: Boolean(graphRoot && active && graphRoot.contains(active)),
+            triggerNodeId: trigger?.dataset.graphNode ?? null,
+            triggerExpanded: trigger?.getAttribute("aria-expanded") ?? null,
+            triggerControls: trigger?.getAttribute("aria-controls") ?? null,
+            triggerLabel:
+              trigger?.querySelector('[data-slot="graph-node-label"]')?.textContent?.trim() ??
+              null,
+          };
+        }, SAMPLE_GRAPH_FIXTURE);
+        expect(beforeUnfocusedClose.detailNodeId).toBe("agent:builder");
+        expect(beforeUnfocusedClose.closePresent).toBe(true);
+        expect(beforeUnfocusedClose.activeIsBody).toBe(true);
+        expect(beforeUnfocusedClose.activeInsideGraph).toBe(false);
+        expect(beforeUnfocusedClose.triggerNodeId).toBe("agent:builder");
+        expect(beforeUnfocusedClose.triggerExpanded).toBe("true");
+
+        await page.locator("button[data-graph-detail-close]").click();
+        await page.waitForFunction(
+          () => document.querySelector('[data-slot="graph-detail"]') === null,
+        );
+        const afterUnfocusedClose = await page.evaluate(() => {
+          const w = window as unknown as {
+            __takeSelectedLog: () => Array<string | null>;
+            __unfocusedCloseProbe?: {
+              mousedownCount: number;
+              mousedownCancelable: boolean;
+              mousedownDefaultPrevented: boolean;
+              mousedownActiveTag: string | null;
+              mousedownActiveIsBody: boolean;
+            };
+          };
+          const probe = w.__unfocusedCloseProbe ?? {
+            mousedownCount: 0,
+            mousedownCancelable: false,
+            mousedownDefaultPrevented: false,
+            mousedownActiveTag: null,
+            mousedownActiveIsBody: false,
+          };
+          delete w.__unfocusedCloseProbe;
+          const graphRoot = document.querySelector<HTMLElement>('[data-slot="agent-graph"]');
+          const trigger = document.querySelector<HTMLButtonElement>(
+            'button[data-graph-node="agent:builder"]',
+          );
+          const active = document.activeElement;
+          return {
+            detailPresent: document.querySelector('[data-slot="graph-detail"]') !== null,
+            detailNodeId:
+              document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") ??
+              null,
+            announcement:
+              document.querySelector('[data-slot="graph-announcement"]')?.textContent?.trim() ??
+              null,
+            log: w.__takeSelectedLog(),
+            mousedownCount: probe.mousedownCount,
+            mousedownCancelable: probe.mousedownCancelable,
+            mousedownDefaultPrevented: probe.mousedownDefaultPrevented,
+            mousedownActiveTag: probe.mousedownActiveTag,
+            mousedownActiveIsBody: probe.mousedownActiveIsBody,
+            activeTag: active?.tagName ?? null,
+            activeId: active?.id || null,
+            activeSlot: active?.getAttribute("data-slot") ?? null,
+            activeNodeId:
+              active instanceof HTMLElement ? (active.dataset.graphNode ?? null) : null,
+            activeIsBody: active === document.body,
+            activeIsTrigger: Boolean(trigger && active === trigger),
+            activeIsClose: active?.hasAttribute("data-graph-detail-close") ?? false,
+            activeInsideGraph: Boolean(graphRoot && active && graphRoot.contains(active)),
+            activeFocusVisible:
+              active instanceof HTMLElement ? active.matches(":focus-visible") : false,
+            triggerNodeId: trigger?.dataset.graphNode ?? null,
+            triggerExpanded: trigger?.getAttribute("aria-expanded") ?? null,
+            triggerControls: trigger?.getAttribute("aria-controls") ?? null,
+            triggerLabel:
+              trigger?.querySelector('[data-slot="graph-node-label"]')?.textContent?.trim() ??
+              null,
+          };
+        });
+        console.log(
+          "[agent-graph unfocused-pointer-close-probe]",
+          JSON.stringify({ before: beforeUnfocusedClose, after: afterUnfocusedClose }),
+        );
+        expect(afterUnfocusedClose.mousedownCount).toBe(1);
+        expect(afterUnfocusedClose.mousedownDefaultPrevented).toBe(true);
+        expect(afterUnfocusedClose.mousedownActiveIsBody).toBe(true);
+        expect(afterUnfocusedClose.detailPresent).toBe(false);
+        expect(afterUnfocusedClose.detailNodeId).toBeNull();
+        expect(afterUnfocusedClose.triggerExpanded).toBe("false");
+        expect(afterUnfocusedClose.announcement).toBe("Closed details for Builder.");
+        expect(afterUnfocusedClose.log).toEqual([null]);
+
         // Never steal outside focus on controlled open, switch, clear, or removal
         await page.locator("#before-graph").focus();
         await page.evaluate((base: AgentGraphProps) => {
