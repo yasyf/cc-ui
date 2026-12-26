@@ -102,9 +102,6 @@ const ALLOWED_ARG_KEYS = new Set<string>(["name", "value"]);
 const UNSAFE_CONTROL_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/;
 
-const FORCED_COLORS_FOCUS_CLASS =
-  "forced-colors:focus-visible:[outline:2px_solid_Highlight] forced-colors:focus-visible:outline-offset-2 forced-colors:focus-visible:transition-none";
-
 function normalizeOptionalText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const trimmed = value.trim();
@@ -529,7 +526,6 @@ export function AgentSequence(props: AgentSequenceProps) {
                           }
                           className={cn(
                             "h-auto! min-h-11 w-full min-w-0 max-w-full shrink scroll-my-3 cursor-pointer flex-wrap items-center justify-between! gap-x-3 gap-y-1.5 px-3! py-2.5! text-left whitespace-normal! [overflow-wrap:anywhere]",
-                            FORCED_COLORS_FOCUS_CLASS,
                             isOpen
                               ? "rounded-t-lg rounded-b-none"
                               : "rounded-lg",
@@ -602,10 +598,7 @@ export function AgentSequence(props: AgentSequenceProps) {
                               variant="outline"
                               data-sequence-detail-close=""
                               onClick={() => closeAndFocusTrigger(call, index)}
-                              className={cn(
-                                "h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]",
-                                FORCED_COLORS_FOCUS_CLASS,
-                              )}
+                              className="h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]"
                             >
                               Close
                             </Button>
