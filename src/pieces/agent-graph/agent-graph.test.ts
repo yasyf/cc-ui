@@ -382,14 +382,31 @@ const renderControlledSpec = (spec: AgentGraphProps, remount = true) => {
   });
 };
 
+let iframeRoot: ReturnType<typeof createRoot> | null = null;
+const renderInContainer = (container: HTMLElement | null, spec?: AgentGraphProps) => {
+  if (iframeRoot) {
+    flushSync(() => {
+      iframeRoot!.unmount();
+    });
+    iframeRoot = null;
+  }
+  if (!container || !spec) return;
+  iframeRoot = createRoot(container);
+  flushSync(() => {
+    iframeRoot!.render(<AgentGraph {...spec} />);
+  });
+};
+
 renderSpec(DEFAULT_SPEC);
 const w = window as unknown as {
   __renderGraphSpec: typeof renderSpec;
   __renderControlledGraphSpec: typeof renderControlledSpec;
+  __renderGraphInContainer: typeof renderInContainer;
   __takeSelectedLog: () => Array<string | null>;
 };
 w.__renderGraphSpec = renderSpec;
 w.__renderControlledGraphSpec = renderControlledSpec;
+w.__renderGraphInContainer = renderInContainer;
 w.__takeSelectedLog = () => selectedLog.splice(0, selectedLog.length);
 document.documentElement.dataset.fixtureReady = "yes";
 `,
@@ -1675,6 +1692,61 @@ document.documentElement.dataset.fixtureReady = "yes";
           log: [],
         });
 
+        // Pointer Close while an outside control keeps focus closes details without stealing focus
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: "agent:builder" }, false);
+          document
+            .querySelector<HTMLButtonElement>("button[data-graph-detail-close]")!
+            .addEventListener("mousedown", (event) => event.preventDefault(), {
+              capture: true,
+              once: true,
+            });
+        }, SAMPLE_GRAPH_FIXTURE);
+        await page.locator("#before-graph").focus();
+        await page.locator("button[data-graph-detail-close]").click();
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: "before-graph",
+          activeNodeId: null,
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [null],
+        });
+
+        // Pointer Close while nothing is focused (document.body) still returns focus to the trigger
+        const activeIsBodyBeforeClose = await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: "agent:builder" }, false);
+          if (
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement !== document.body
+          ) {
+            document.activeElement.blur();
+          }
+          document
+            .querySelector<HTMLButtonElement>("button[data-graph-detail-close]")!
+            .addEventListener("mousedown", (event) => event.preventDefault(), {
+              capture: true,
+              once: true,
+            });
+          return document.activeElement === document.body;
+        }, SAMPLE_GRAPH_FIXTURE);
+        expect(activeIsBodyBeforeClose).toBe(true);
+        await page.locator("button[data-graph-detail-close]").click();
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeNodeId: "agent:builder",
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [null],
+        });
+
         await page.locator("#after-graph").focus();
         await page.evaluate(
           ({ base, pruned }: { base: AgentGraphProps; pruned: AgentGraphProps }) => {
@@ -1817,6 +1889,83 @@ document.documentElement.dataset.fixtureReady = "yes";
           announcement: "Closed details for Builder.",
           log: [],
         });
+
+        // Parent-rendered same-origin iframe: keyboard Close (Enter) and Escape return focus to trigger
+        const iframeCrossRealm = await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderGraphInContainer: (container: HTMLElement | null, spec?: AgentGraphProps) => void;
+          };
+          const iframe = document.createElement("iframe");
+          iframe.id = "graph-iframe";
+          iframe.style.width = "640px";
+          iframe.style.height = "520px";
+          document.body.appendChild(iframe);
+          const doc = iframe.contentDocument!;
+          const host = doc.createElement("div");
+          doc.body.appendChild(host);
+          w.__renderGraphInContainer(host, base);
+          const trigger = doc.querySelector('button[data-graph-node="agent:builder"]');
+          return trigger !== null && !(trigger instanceof window.HTMLElement);
+        }, SAMPLE_GRAPH_FIXTURE);
+        expect(iframeCrossRealm).toBe(true);
+
+        const readIframeState = () =>
+          page.evaluate(() => {
+            const iframe = document.getElementById("graph-iframe") as HTMLIFrameElement | null;
+            const doc = iframe?.contentDocument ?? null;
+            const active = doc?.activeElement ?? null;
+            return {
+              parentActiveIsIframe: document.activeElement === iframe,
+              detailNodeId:
+                doc?.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") ?? null,
+              activeNodeId: active?.getAttribute("data-graph-node") ?? null,
+              activeIsClose: active?.hasAttribute("data-graph-detail-close") ?? false,
+              announcement:
+                doc?.querySelector('[data-slot="graph-announcement"]')?.textContent?.trim() ?? null,
+            };
+          });
+
+        try {
+          const iframe = page.frameLocator("#graph-iframe");
+          await iframe.locator('button[data-graph-node="agent:builder"]').focus();
+          await page.keyboard.press("Enter");
+          expect(await readIframeState()).toEqual({
+            parentActiveIsIframe: true,
+            detailNodeId: "agent:builder",
+            activeNodeId: null,
+            activeIsClose: true,
+            announcement: `Selected agent Builder: 4 recorded tools (read_file, edit_file, run_tests, grep). Task waiting: ${BUILDER_WAIT_TEXT}`,
+          });
+
+          await page.keyboard.press("Enter");
+          expect(await readIframeState()).toEqual({
+            parentActiveIsIframe: true,
+            detailNodeId: null,
+            activeNodeId: "agent:builder",
+            activeIsClose: false,
+            announcement: "Closed details for Builder.",
+          });
+
+          await page.keyboard.press("Enter");
+          expect((await readIframeState()).activeIsClose).toBe(true);
+
+          await page.keyboard.press("Escape");
+          expect(await readIframeState()).toEqual({
+            parentActiveIsIframe: true,
+            detailNodeId: null,
+            activeNodeId: "agent:builder",
+            activeIsClose: false,
+            announcement: "Closed details for Builder.",
+          });
+        } finally {
+          await page.evaluate(() => {
+            const w = window as unknown as {
+              __renderGraphInContainer: (container: HTMLElement | null, spec?: AgentGraphProps) => void;
+            };
+            w.__renderGraphInContainer(null);
+            document.getElementById("graph-iframe")?.remove();
+          });
+        }
       });
     },
     25_000,

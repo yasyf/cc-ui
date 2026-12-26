@@ -147,13 +147,48 @@ function assertDisplaySafeText(
   }
 }
 
-function getActiveElement(node: HTMLElement | null): Element | null {
+function getActiveElement(node: Element | null): Element | null {
   if (!node) return null;
   const root = node.getRootNode();
   if ("activeElement" in root) {
     return (root as Document | ShadowRoot).activeElement;
   }
   return typeof document !== "undefined" ? document.activeElement : null;
+}
+
+function isNoFocusedControl(active: Element | null): boolean {
+  if (!active) return true;
+  const doc = active.ownerDocument;
+  return active === doc?.body || active === doc?.documentElement;
+}
+
+function shouldRestoreFocusOnClose(rootEl: HTMLElement | null): boolean {
+  if (!rootEl || !rootEl.isConnected) return false;
+  let root: Node = rootEl.getRootNode();
+  let active = getActiveElement(rootEl);
+  let heldOutside = !isNoFocusedControl(active) && !rootEl.contains(active);
+
+  while (true) {
+    const isShadow = "host" in root;
+    const container: Element | null = isShadow
+      ? (root as ShadowRoot).host
+      : "defaultView" in root
+        ? ((root as Document).defaultView?.frameElement ?? null)
+        : null;
+    if (!container) return !heldOutside;
+
+    const nextRoot = container.getRootNode();
+    if (nextRoot === root) return !heldOutside;
+
+    const parentActive = getActiveElement(container);
+    if (parentActive === container) {
+      if (isShadow && !active) heldOutside = true;
+    } else {
+      heldOutside = !isNoFocusedControl(parentActive);
+    }
+    root = nextRoot;
+    active = parentActive;
+  }
 }
 
 const FOCUS_INDICATOR_MARGIN_PX = 6;
@@ -955,7 +990,7 @@ export function AgentGraph(props: AgentGraphProps) {
   const closeDetail = () => {
     if (!selectedNode) return;
     pendingOpenFocusIdRef.current = null;
-    restoreFocusOnCloseRef.current = true;
+    restoreFocusOnCloseRef.current = shouldRestoreFocusOnClose(rootRef.current);
     commitSelectedId(null);
   };
 
