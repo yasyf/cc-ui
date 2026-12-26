@@ -624,6 +624,54 @@ export function validateAgentMonitorProps(props: AgentMonitorProps): void {
   buildAgentMonitorModel(props);
 }
 
+export function AgentMonitorFinishedRow({
+  step,
+}: {
+  step: AgentMonitorResolvedStep;
+}) {
+  return (
+    <li
+      data-slot="monitor-finished-row"
+      data-step-id={step.id}
+      className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0"
+    >
+      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span
+          data-slot="monitor-step-time"
+          className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+        >
+          {formatMonitorClock(step.startedAtSec)}
+        </span>
+        <span
+          data-slot="monitor-step-tool"
+          className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-sm font-semibold text-foreground"
+        >
+          {step.tool}
+        </span>
+      </span>
+      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span
+          data-slot="monitor-step-duration"
+          className={cn(
+            "min-w-0 max-w-full [overflow-wrap:anywhere] text-xs",
+            step.durationSec !== undefined
+              ? "font-mono tabular-nums text-foreground"
+              : "text-muted-foreground",
+          )}
+        >
+          {step.durationText}
+        </span>
+        <AgentStatusBadge
+          status={step.outcome ? OUTCOME_META[step.outcome].status : "idle"}
+          label={step.outcomeLabel}
+          slot="monitor-step-outcome"
+          size="compact"
+        />
+      </span>
+    </li>
+  );
+}
+
 export function AgentMonitor(props: AgentMonitorProps) {
   const { title, description, ariaLabel, className } = props;
   const model = buildAgentMonitorModel(props);
@@ -894,50 +942,7 @@ export function AgentMonitor(props: AgentMonitorProps) {
                     className="m-0 flex min-w-0 list-none flex-col divide-y divide-border p-0"
                   >
                     {model.finishedSteps.map((step) => (
-                      <li
-                        key={step.id}
-                        data-slot="monitor-finished-row"
-                        data-step-id={step.id}
-                        className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0"
-                      >
-                        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span
-                            data-slot="monitor-step-time"
-                            className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
-                          >
-                            {formatMonitorClock(step.startedAtSec)}
-                          </span>
-                          <span
-                            data-slot="monitor-step-tool"
-                            className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-sm font-semibold text-foreground"
-                          >
-                            {step.tool}
-                          </span>
-                        </span>
-                        <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span
-                            data-slot="monitor-step-duration"
-                            className={cn(
-                              "min-w-0 max-w-full [overflow-wrap:anywhere] text-xs",
-                              step.durationSec !== undefined
-                                ? "font-mono tabular-nums text-foreground"
-                                : "text-muted-foreground",
-                            )}
-                          >
-                            {step.durationText}
-                          </span>
-                          <AgentStatusBadge
-                            status={
-                              step.outcome
-                                ? OUTCOME_META[step.outcome].status
-                                : "idle"
-                            }
-                            label={step.outcomeLabel}
-                            slot="monitor-step-outcome"
-                            size="compact"
-                          />
-                        </span>
-                      </li>
+                      <AgentMonitorFinishedRow key={step.id} step={step} />
                     ))}
                   </ol>
 
