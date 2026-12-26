@@ -780,6 +780,7 @@ export function AgentTiming(props: AgentTimingProps) {
   const [uncontrolledId, setUncontrolledId] = React.useState<string | null>(
     () => normalizeSelectionId(defaultSelectedId),
   );
+  const [, setRevealAttempt] = React.useState(0);
   const activeSelectedId = isControlled
     ? normalizeSelectionId(selectedId)
     : uncontrolledId;
@@ -804,10 +805,32 @@ export function AgentTiming(props: AgentTimingProps) {
     const doc = entry.ownerDocument;
     const viewportHeight =
       doc.documentElement?.clientHeight || doc.defaultView?.innerHeight || 0;
-    const entryHeight = entry.getBoundingClientRect().height;
+    const viewportWidth =
+      doc.documentElement?.clientWidth || doc.defaultView?.innerWidth || 0;
+    const entryRect = entry.getBoundingClientRect();
+    const isRectVisible = (rect: DOMRect) =>
+      rect.top >= 0 &&
+      rect.bottom <= viewportHeight &&
+      (viewportWidth <= 0 || (rect.left >= 0 && rect.right <= viewportWidth));
+    const trigger = entry.querySelector<HTMLElement>("button[data-timing-row]");
+    const detail = entry.querySelector<HTMLElement>(
+      '[data-slot="timing-detail"]',
+    );
+    const closeBtn = detail?.querySelector<HTMLElement>(
+      "button[data-timing-detail-close]",
+    );
+    if (
+      viewportHeight > 0 &&
+      isRectVisible(entryRect) &&
+      (!trigger || isRectVisible(trigger.getBoundingClientRect())) &&
+      (!detail || isRectVisible(detail.getBoundingClientRect())) &&
+      (!closeBtn || isRectVisible(closeBtn.getBoundingClientRect()))
+    ) {
+      return;
+    }
     entry.scrollIntoView({
       block:
-        viewportHeight > 0 && entryHeight > viewportHeight - 24
+        viewportHeight > 0 && entryRect.height > viewportHeight - 24
           ? "start"
           : "nearest",
       inline: "nearest",
@@ -834,16 +857,31 @@ export function AgentTiming(props: AgentTimingProps) {
       : activeSelectedId === row.id
         ? null
         : activeSelectedId;
-    pendingRevealIdRef.current =
-      nextOpen && nextId !== activeSelectedId ? nextId : null;
+    const shouldReveal = nextOpen && nextId !== activeSelectedId;
     if (!isControlled) {
+      pendingRevealIdRef.current = shouldReveal ? nextId : null;
       setUncontrolledId(nextId);
+    } else {
+      pendingRevealIdRef.current = shouldReveal && onSelect ? nextId : null;
     }
     if (nextId !== activeSelectedId) {
       const nextRow = nextId
         ? rows.find((entry) => entry.id === nextId) ?? null
         : null;
-      onSelect?.(nextRow);
+      try {
+        onSelect?.(nextRow);
+      } catch (error) {
+        pendingRevealIdRef.current = null;
+        throw error;
+      }
+      if (
+        isControlled &&
+        shouldReveal &&
+        onSelect &&
+        pendingRevealIdRef.current === nextId
+      ) {
+        setRevealAttempt((count) => count + 1);
+      }
     }
   };
 

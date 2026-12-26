@@ -774,10 +774,16 @@ function ControlledTiming({
   );
 }
 
+type RenderMode =
+  | "uncontrolled"
+  | "controlled"
+  | "controlled-no-callback"
+  | "controlled-ignore";
+
 const renderSpec = (
   spec: AgentTimingProps,
   remount = true,
-  mode: "uncontrolled" | "controlled" = "uncontrolled",
+  mode: RenderMode = "uncontrolled",
 ) => {
   if (remount) version += 1;
   flushSync(() => {
@@ -788,6 +794,21 @@ const renderSpec = (
           spec={spec}
           onRecordSelect={(id) => {
             selectedLog.push(id);
+          }}
+        />
+      ) : mode === "controlled-no-callback" ? (
+        <AgentTiming
+          key={version}
+          {...spec}
+          selectedId={spec.selectedId ?? null}
+        />
+      ) : mode === "controlled-ignore" ? (
+        <AgentTiming
+          key={version}
+          {...spec}
+          selectedId={spec.selectedId ?? null}
+          onSelect={(row) => {
+            selectedLog.push(row?.id ?? null);
           }}
         />
       ) : (
@@ -1464,6 +1485,191 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(revealed.noteTop).toBeGreaterThanOrEqual(0);
           expect(revealed.noteBottom).toBeLessThanOrEqual(revealed.vh);
           expect(revealed.detailBottom).toBeLessThanOrEqual(revealed.vh);
+        }
+
+        // Controlled selectedId=null without first-commit acceptance must not scroll on later external selection
+        type TimingHarnessWindow = {
+          __renderTimingSpec: (
+            s: AgentTimingProps,
+            r?: boolean,
+            m?:
+              | "uncontrolled"
+              | "controlled"
+              | "controlled-no-callback"
+              | "controlled-ignore",
+          ) => void;
+          __takeSelectedLog: () => Array<string | null>;
+        };
+        for (const mode of [
+          "controlled-no-callback",
+          "controlled-ignore",
+        ] as const) {
+          await page.evaluate(
+            ({ spec, nextMode }) => {
+              const win = window as unknown as TimingHarnessWindow;
+              win.__renderTimingSpec(
+                { ...spec, selectedId: null },
+                true,
+                nextMode,
+              );
+              win.__takeSelectedLog();
+              window.scrollTo(0, 0);
+            },
+            { spec: SAMPLE_RUN_FIXTURE, nextMode: mode },
+          );
+          await page.locator("#before-timing").focus();
+          await page.keyboard.press("Tab");
+          for (let step = 0; step < 5; step += 1) {
+            await page.keyboard.press("ArrowDown");
+          }
+          await page.waitForFunction(
+            () =>
+              document.activeElement ===
+              document.querySelector('button[data-timing-row="6"]'),
+          );
+          const beforePressScrollY = await page.evaluate(() => window.scrollY);
+          await page.keyboard.press("Enter");
+          const afterIgnored = await page.evaluate(
+            ({ spec, nextMode, targetId }) => {
+              const win = window as unknown as TimingHarnessWindow;
+              const openAfterPress =
+                document.querySelector('[data-slot="timing-detail"]') !== null;
+              const scrollAfterPress = window.scrollY;
+              const logged = win.__takeSelectedLog();
+              win.__renderTimingSpec(
+                { ...spec, selectedId: targetId },
+                false,
+                nextMode,
+              );
+              const detail = document.querySelector<HTMLElement>(
+                '[data-slot="timing-detail"]',
+              );
+              return {
+                openAfterPress,
+                scrollAfterPress,
+                logged,
+                openAfterExternal: detail?.getAttribute("data-row-id") ?? null,
+                detailBottom: detail?.getBoundingClientRect().bottom ?? 0,
+                vh: window.innerHeight,
+                scrollAfterExternal: window.scrollY,
+              };
+            },
+            {
+              spec: SAMPLE_RUN_FIXTURE,
+              nextMode: mode,
+              targetId: SAMPLE_GAP_3_ID,
+            },
+          );
+          expect(afterIgnored.openAfterPress).toBe(false);
+          expect(afterIgnored.scrollAfterPress).toBe(beforePressScrollY);
+          expect(afterIgnored.logged).toEqual(
+            mode === "controlled-ignore" ? [SAMPLE_GAP_3_ID] : [],
+          );
+          expect(afterIgnored.openAfterExternal).toBe(SAMPLE_GAP_3_ID);
+          expect(afterIgnored.detailBottom).toBeGreaterThan(afterIgnored.vh);
+          expect(afterIgnored.scrollAfterExternal).toBe(beforePressScrollY);
+        }
+
+        // Already completely visible row + detail + Close must not scroll even when entry height > viewport - 24 (550 in 568)
+        for (const activation of ["keyboard", "pointer"] as const) {
+          const beforeTall = await page.evaluate(
+            ({ spec, nextActivation }) => {
+              (window as unknown as TimingHarnessWindow).__renderTimingSpec(
+                spec,
+                true,
+                "uncontrolled",
+              );
+              document.getElementById("tall-entry-test-style")?.remove();
+              const entry = document.querySelector<HTMLElement>(
+                '[data-slot="timing-entry"][data-row-id="step:run-1"]',
+              )!;
+              const trigger = entry.querySelector<HTMLButtonElement>(
+                "button[data-timing-row]",
+              )!;
+              const triggerHeight = trigger.getBoundingClientRect().height;
+              const style = document.createElement("style");
+              style.id = "tall-entry-test-style";
+              style.textContent = `[data-slot="timing-entry"][data-row-id="step:run-1"] [data-slot="timing-detail"] { box-sizing: border-box; height: ${Math.round(550 - triggerHeight - 2)}px; }`;
+              document.head.appendChild(style);
+              const docTop =
+                entry.getBoundingClientRect().top + window.scrollY;
+              window.scrollTo(0, Math.max(0, Math.round(docTop - 16)));
+              const rect = trigger.getBoundingClientRect();
+              if (nextActivation === "keyboard") {
+                trigger.focus({ preventScroll: true });
+              }
+              return {
+                scrollY: window.scrollY,
+                entryTop: entry.getBoundingClientRect().top,
+                clickX: rect.left + rect.width / 2,
+                clickY: rect.top + rect.height / 2,
+              };
+            },
+            { spec: SAMPLE_RUN_FIXTURE, nextActivation: activation },
+          );
+          expect(beforeTall.scrollY).toBeGreaterThan(0);
+          expect(beforeTall.entryTop).toBeGreaterThanOrEqual(15);
+          expect(beforeTall.entryTop).toBeLessThanOrEqual(17);
+
+          if (activation === "keyboard") {
+            await page.keyboard.press("Enter");
+          } else {
+            await page.mouse.click(beforeTall.clickX, beforeTall.clickY);
+          }
+
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('[data-slot="timing-detail"]')
+                ?.getAttribute("data-row-id") === "step:run-1",
+          );
+
+          const afterTall = await page.evaluate(() => {
+            const entry = document.querySelector<HTMLElement>(
+              '[data-slot="timing-entry"][data-row-id="step:run-1"]',
+            )!;
+            const trigger = entry.querySelector<HTMLButtonElement>(
+              "button[data-timing-row]",
+            )!;
+            const detail = entry.querySelector<HTMLElement>(
+              '[data-slot="timing-detail"]',
+            )!;
+            const closeBtn = detail.querySelector<HTMLButtonElement>(
+              "button[data-timing-detail-close]",
+            )!;
+            const scrollY = window.scrollY;
+            const vh = window.innerHeight;
+            const entryRect = entry.getBoundingClientRect();
+            const rowRect = trigger.getBoundingClientRect();
+            const detailRect = detail.getBoundingClientRect();
+            const closeRect = closeBtn.getBoundingClientRect();
+            document.getElementById("tall-entry-test-style")?.remove();
+            return {
+              scrollY,
+              vh,
+              entryHeight: entryRect.height,
+              entryTop: entryRect.top,
+              entryBottom: entryRect.bottom,
+              rowTop: rowRect.top,
+              rowBottom: rowRect.bottom,
+              detailTop: detailRect.top,
+              detailBottom: detailRect.bottom,
+              closeTop: closeRect.top,
+              closeBottom: closeRect.bottom,
+            };
+          });
+
+          expect(afterTall.entryHeight).toBeGreaterThan(afterTall.vh - 24);
+          expect(afterTall.entryHeight).toBeLessThanOrEqual(afterTall.vh);
+          expect(afterTall.entryTop).toBeGreaterThanOrEqual(0);
+          expect(afterTall.entryBottom).toBeLessThanOrEqual(afterTall.vh);
+          expect(afterTall.rowTop).toBeGreaterThanOrEqual(0);
+          expect(afterTall.rowBottom).toBeLessThanOrEqual(afterTall.vh);
+          expect(afterTall.detailTop).toBeGreaterThanOrEqual(0);
+          expect(afterTall.detailBottom).toBeLessThanOrEqual(afterTall.vh);
+          expect(afterTall.closeTop).toBeGreaterThanOrEqual(0);
+          expect(afterTall.closeBottom).toBeLessThanOrEqual(afterTall.vh);
+          expect(afterTall.scrollY).toBe(beforeTall.scrollY);
         }
       });
     },
