@@ -113,6 +113,11 @@ const STYLES = String.raw`
   border-color: color-mix(in srgb, var(--ap-bad) 42%, var(--ap-line));
   background: var(--ap-bad-soft);
 }
+.cc-ap-list > .cc-ap-status.is-error {
+  min-width: 0;
+  max-width: 100%;
+  scroll-margin: 8px;
+}
 .cc-ap-status-copy {
   display: grid;
   gap: 2px;
@@ -774,7 +779,7 @@ export function mountAnswerPick(host, options = {}) {
     return activeEl === btn;
   }
 
-  function restoreKeyboardOptInFocus(kind, id) {
+  function restoreKeyboardOptInFocus(kind, id, opts = {}) {
     if (destroyed || !showList || !showOptionPick) return;
     let target = null;
     if (kind === "pick" && state.recordState.status === "recorded" && !statusSlot.hidden) {
@@ -792,7 +797,8 @@ export function mountAnswerPick(host, options = {}) {
     const shadowActive = rootNode instanceof ShadowRoot ? rootNode.activeElement : null;
     const docActive = document.activeElement;
     if (shadowActive || (docActive && docActive !== document.body && docActive !== document.documentElement)) return;
-    target.focus();
+    if (opts.preventScroll) target.focus({ preventScroll: true });
+    else target.focus();
   }
 
   function apply(action, focusOpts = {}) {
@@ -825,7 +831,26 @@ export function mountAnswerPick(host, options = {}) {
       render();
       if (!destroyed) {
         dispatchEffect(res.effect);
-        if (focusOpts.restoreKeyboardFocus) restoreKeyboardOptInFocus("pick", choiceId);
+        if (!destroyed) {
+          const isError = state.recordState.status === "error";
+          if (focusOpts.restoreKeyboardFocus) {
+            restoreKeyboardOptInFocus("pick", choiceId, { preventScroll: isError });
+          }
+          if (isError && showList && showOptionPick && !bodySlot.hidden && state.recordState.id === choiceId) {
+            const inlineError = bodySlot.querySelector('.cc-ap-list > [data-ap-state="error"]');
+            if (inlineError instanceof HTMLElement) {
+              const pickBtn = bodySlot.querySelector(
+                `[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`,
+              );
+              if (pickBtn instanceof HTMLElement && typeof pickBtn.scrollIntoView === "function") {
+                pickBtn.scrollIntoView({ block: "nearest" });
+              }
+              if (typeof inlineError.scrollIntoView === "function") {
+                inlineError.scrollIntoView({ block: "nearest" });
+              }
+            }
+          }
+        }
       }
       return;
     }
@@ -881,22 +906,7 @@ export function mountAnswerPick(host, options = {}) {
     noticeSlot.append(banner);
   }
 
-  function renderStatus(seq) {
-    const rs = state.recordState;
-    if (rs.status === "idle") {
-      statusSlot.replaceChildren();
-      statusSlot.hidden = true;
-      return;
-    }
-    let headText = "";
-    if (rs.status === "pending") headText = copy.pendingText(rs.id, rs.label, rs.detail);
-    else if (rs.status === "recorded") headText = copy.recordedHeading(rs.id, rs.label, rs.detail);
-    else if (rs.status === "error") headText = copy.errorHeading(rs.message);
-    if (seq !== renderSeq) return;
-
-    statusSlot.replaceChildren();
-    statusSlot.hidden = false;
-
+  function buildStatusCard(rs, headText) {
     const card = document.createElement("div");
     card.className = `cc-ap-status is-${rs.status}`;
     card.dataset.apState = rs.status;
@@ -922,6 +932,26 @@ export function mountAnswerPick(host, options = {}) {
       copyCol.append(detail);
     }
     card.append(copyCol);
+    return card;
+  }
+
+  function renderStatus(seq, inlineErrorId) {
+    const rs = state.recordState;
+    if (rs.status === "idle" || inlineErrorId) {
+      statusSlot.replaceChildren();
+      statusSlot.hidden = true;
+      return;
+    }
+    let headText = "";
+    if (rs.status === "pending") headText = copy.pendingText(rs.id, rs.label, rs.detail);
+    else if (rs.status === "recorded") headText = copy.recordedHeading(rs.id, rs.label, rs.detail);
+    else if (rs.status === "error") headText = copy.errorHeading(rs.message);
+    if (seq !== renderSeq) return;
+
+    statusSlot.replaceChildren();
+    statusSlot.hidden = false;
+
+    const card = buildStatusCard(rs, headText);
 
     if (rs.status === "recorded" && (rs.canUndo || rs.canChange)) {
       const actions = document.createElement("div");
@@ -990,7 +1020,7 @@ export function mountAnswerPick(host, options = {}) {
     hintNoteEl.textContent = hintText;
   }
 
-  function renderBody(visible, focused, { focusOption, preserveFocusId } = {}, seq) {
+  function renderBody(visible, focused, { focusOption, preserveFocusId } = {}, seq, inlineErrorId) {
     const chooserOpen = showList && isChooserOpen(state);
     if (!chooserOpen) {
       bodySlot.replaceChildren();
@@ -1028,6 +1058,7 @@ export function mountAnswerPick(host, options = {}) {
       listbox.dataset.apList = "1";
 
       let lastGroup = null;
+      let pendingInlineErrorId = inlineErrorId;
       const total = state.choices.length;
       const showKeyHints = state.digitFocus && allowsDigitFocus(total) && !state.filter.trim();
 
@@ -1143,6 +1174,12 @@ export function mountAnswerPick(host, options = {}) {
           if (seq !== renderSeq) return;
           row.append(optEl, pickBtn);
           listbox.append(row);
+          if (pendingInlineErrorId === choice.id) {
+            const errorHead = copy.errorHeading(state.recordState.message);
+            if (seq !== renderSeq) return;
+            listbox.append(buildStatusCard(state.recordState, errorHead));
+            pendingInlineErrorId = null;
+          }
         } else {
           listbox.append(optEl);
         }
@@ -1298,13 +1335,22 @@ export function mountAnswerPick(host, options = {}) {
     const visible = getVisibleChoices(state, filterFn);
     if (seq !== renderSeq) return;
     const focused = state.focusedId ? visible.find((c) => c.id === state.focusedId) || null : null;
+    const inlineErrorId =
+      showList &&
+      showOptionPick &&
+      isChooserOpen(state) &&
+      state.recordState.status === "error" &&
+      state.recordState.id &&
+      visible.some((c) => c.id === state.recordState.id)
+        ? state.recordState.id
+        : null;
     renderNotice(seq);
     if (seq !== renderSeq) return;
-    renderStatus(seq);
+    renderStatus(seq, inlineErrorId);
     if (seq !== renderSeq) return;
     renderToolbar(visible, seq);
     if (seq !== renderSeq) return;
-    renderBody(visible, focused, opts, seq);
+    renderBody(visible, focused, opts, seq, inlineErrorId);
     if (seq !== renderSeq) return;
     renderBar(focused, seq);
   }
