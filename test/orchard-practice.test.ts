@@ -1357,6 +1357,88 @@ describe("orchard practice standalone demo interactions", () => {
             expect(afterKey.nextStillFocused).toBe(true);
             expect(afterKey.v2InLog).toBe(true);
             expect(afterKey.v2InViewport).toBe(true);
+
+            const waitSel = (sel: string, present = true) =>
+              page.waitForFunction(
+                ({ s, p }: { s: string; p: boolean }) =>
+                  Boolean(
+                    document.getElementById("orchard-practice-host")?.shadowRoot?.querySelector(s),
+                  ) === p,
+                { s: sel, p: present },
+              );
+            const readT14Focus = () =>
+              page.evaluate(() => {
+                const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+                const b = shadow.querySelector<HTMLButtonElement>('button[data-lane-trigger="builder"]')!;
+                const t = shadow.querySelector<HTMLButtonElement>('button[data-task-history-trigger="T-14"]');
+                const br = b.getBoundingClientRect();
+                const tr = t?.getBoundingClientRect();
+                return {
+                  builderFocused: shadow.activeElement === b,
+                  builderFocusVisible: b.matches(":focus-visible"),
+                  builderRingClear: br.top >= 4 && br.bottom <= window.innerHeight - 4,
+                  historyFocused: Boolean(t && shadow.activeElement === t),
+                  historyFocusVisible: Boolean(t?.matches(":focus-visible")),
+                  historyRingClear: Boolean(tr && tr.top >= 4 && tr.bottom <= window.innerHeight - 4),
+                };
+              });
+
+            if (viewport.width === 320) {
+              await reachAndTap("button[data-demo-next]");
+              await waitSel('[data-slot="demo-stage"][data-active-step="t14-lanes-card"]');
+              await reachAndTap('button[data-lane-trigger="builder"]');
+              await waitSel('button[data-task-history-trigger="T-14"]');
+              expect(await readT14Focus()).toMatchObject({
+                builderFocusVisible: false,
+                historyFocused: false,
+                historyRingClear: true,
+              });
+
+              await page.evaluate(() => {
+                document
+                  .getElementById("orchard-practice-host")!
+                  .shadowRoot!.querySelector<HTMLButtonElement>('button[data-lane-trigger="builder"]')!
+                  .focus();
+              });
+              await page.keyboard.press("Escape");
+              await waitSel('[data-piece="agent-task-card"]', false);
+              await page.keyboard.press("Enter");
+              await waitSel('button[data-task-history-trigger="T-14"]');
+              await page.keyboard.press("Escape");
+              await waitSel('[data-piece="agent-task-card"]', false);
+              expect((await readT14Focus()).builderFocusVisible).toBe(true);
+
+              await host.locator('button[data-lane-trigger="builder"]').tap();
+              await waitSel('button[data-task-history-trigger="T-14"]');
+              expect(await readT14Focus()).toMatchObject({
+                builderFocusVisible: false,
+                historyFocused: true,
+                historyFocusVisible: true,
+                historyRingClear: true,
+              });
+            } else {
+              await page.setViewportSize({ width: 390, height: 664 });
+              await reachAndTap("button[data-demo-next]");
+              await waitSel('[data-slot="demo-stage"][data-active-step="t14-lanes-card"]');
+              expect((await tabToShadowSelector(page, 'button[data-lane-trigger="builder"]', 20)).reached).toBe(true);
+              await page.keyboard.press("Enter");
+              await waitSel('button[data-task-history-trigger="T-14"]');
+              const afterOpen = await readT14Focus();
+              expect(afterOpen.builderFocused || afterOpen.historyFocused).toBe(true);
+              expect(afterOpen.builderFocusVisible || afterOpen.historyFocusVisible).toBe(true);
+              expect(afterOpen.historyRingClear).toBe(true);
+              if (afterOpen.builderFocused) {
+                expect(afterOpen.builderRingClear).toBe(true);
+                expect((await tabToShadowSelector(page, 'button[data-task-history-trigger="T-14"]', 10)).reached).toBe(true);
+              }
+              await page.keyboard.press("Enter");
+              await waitSel('[data-slot="task-run"]');
+              expect(await readT14Focus()).toMatchObject({
+                historyFocused: true,
+                historyFocusVisible: true,
+                historyRingClear: true,
+              });
+            }
             expect(errors).toEqual([]);
           } finally {
             await context.close();
@@ -1962,6 +2044,39 @@ describe("orchard practice standalone demo interactions", () => {
                   'button[data-task-history-trigger="T-14"]',
                   regionSel,
                 ),
+              ).toMatchObject(
+                viewport.width === 320
+                  ? {
+                      focusMatches: true,
+                      focusVisible: true,
+                      focusInView: true,
+                      regionInView: true,
+                    }
+                  : {
+                      focusMatches: false,
+                      regionInView: true,
+                    },
+              );
+            }
+
+            if (viewport.width === 320) {
+              await page.keyboard.press("Escape");
+              await waitSel('[data-piece="agent-task-card"]', false);
+              await page
+                .locator("#orchard-practice-host")
+                .locator('[data-slot="demo-announcement"]')
+                .click();
+              await page
+                .locator("#orchard-practice-host")
+                .locator('button[data-lane-trigger="builder"]')
+                .click();
+              await waitSel('button[data-task-history-trigger="T-14"]');
+              expect(
+                await readDestination(
+                  page,
+                  'button[data-task-history-trigger="T-14"]',
+                  'button[data-task-history-trigger="T-14"]',
+                ),
               ).toMatchObject({
                 focusMatches: false,
                 regionInView: true,
@@ -1995,6 +2110,59 @@ describe("orchard practice standalone demo interactions", () => {
               activeLane: "builder",
               historyFocused: false,
             });
+
+            if (viewport.width === 390) {
+              await page.setViewportSize({ width: 390, height: 664 });
+              const t14Span = await page.evaluate(() => {
+                const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+                const b = shadow.querySelector<HTMLElement>('button[data-lane-trigger="builder"]')!;
+                const t = shadow.querySelector<HTMLElement>('button[data-task-history-trigger="T-14"]')!;
+                return t.getBoundingClientRect().bottom - b.getBoundingClientRect().top;
+              });
+              await page.keyboard.press("Escape");
+              await waitSel('[data-piece="agent-task-card"]', false);
+              for (const height of [664, Math.floor(t14Span) + 6, Math.ceil(t14Span) + 8]) {
+                await page.setViewportSize({ width: 390, height });
+                await page.keyboard.press("Enter");
+                await waitSel('button[data-task-history-trigger="T-14"]');
+                const afterOpen = await page.evaluate(() => {
+                  const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+                  const active = shadow.activeElement as HTMLElement | null;
+                  const r = active?.getBoundingClientRect();
+                  return {
+                    onBuilder: Boolean(active?.matches('button[data-lane-trigger="builder"]')),
+                    onHistory: Boolean(active?.matches('button[data-task-history-trigger="T-14"]')),
+                    focusVisible: Boolean(active?.matches(":focus-visible")),
+                    ringClear: Boolean(r && r.top >= 4 && r.bottom <= window.innerHeight - 4),
+                  };
+                });
+                expect(afterOpen.onBuilder || afterOpen.onHistory).toBe(true);
+                expect(afterOpen.focusVisible).toBe(true);
+                expect(afterOpen.ringClear).toBe(true);
+                if (afterOpen.onBuilder) {
+                  expect((await tabToShadowSelector(page, 'button[data-task-history-trigger="T-14"]', 10)).reached).toBe(true);
+                }
+                await page.keyboard.press("Enter");
+                await waitSel('[data-slot="task-run"]');
+                expect(
+                  await page.evaluate(() => {
+                    const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+                    const t = shadow.querySelector<HTMLButtonElement>('button[data-task-history-trigger="T-14"]')!;
+                    const r = t.getBoundingClientRect();
+                    return {
+                      focused: shadow.activeElement === t,
+                      focusVisible: t.matches(":focus-visible"),
+                      ringClear: r.top >= 4 && r.bottom <= window.innerHeight - 4,
+                    };
+                  }),
+                ).toEqual({ focused: true, focusVisible: true, ringClear: true });
+                await page.keyboard.press("Escape");
+                await waitSel('[data-slot="task-run"]', false);
+                await page.keyboard.press("Escape");
+                await waitSel('[data-piece="agent-task-card"]', false);
+              }
+              await page.setViewportSize(viewport);
+            }
 
             // Step 2: select grid S6 then branch S5 without hiding S6 -> latest pick consistent
             await focusAndEnter(

@@ -123,6 +123,7 @@ const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
 
 const REVEAL_PADDING_PX = 12;
+const FOCUS_RING_MARGIN_PX = 4;
 const SHORT_VIEWPORT_HEIGHT_PX = 800;
 
 type RevealRequest =
@@ -136,9 +137,25 @@ type RevealRequest =
 
 type PendingReveal = RevealRequest & { seq: number };
 
+function rangeScrollBounds(
+  topRect: DOMRect,
+  bottomRect: DOMRect,
+  win: Window,
+  edgeMargin: number,
+): { minTop: number; maxTop: number } {
+  return {
+    minTop: Math.max(
+      0,
+      Math.ceil(win.scrollY + bottomRect.bottom + edgeMargin - win.innerHeight),
+    ),
+    maxTop: Math.floor(win.scrollY + topRect.top - edgeMargin),
+  };
+}
+
 function revealRangeInView(
   topEl: HTMLElement,
   bottomEl: HTMLElement = topEl,
+  edgeMargin = 0,
 ): void {
   const win = topEl.ownerDocument.defaultView;
   if (!win) return;
@@ -146,16 +163,25 @@ function revealRangeInView(
   const bottomRect = bottomEl.getBoundingClientRect();
   if (topRect.height <= 0 && bottomRect.height <= 0) return;
   const vh = win.innerHeight;
-  if (topRect.top >= 0 && bottomRect.bottom <= vh) return;
+  if (topRect.top >= edgeMargin && bottomRect.bottom <= vh - edgeMargin) return;
   const span = bottomRect.bottom - topRect.top;
   const pad =
     span <= vh
       ? Math.min(REVEAL_PADDING_PX, Math.max(0, Math.floor((vh - span) / 2)))
       : REVEAL_PADDING_PX;
-  const targetTop = Math.max(
+  let targetTop = Math.max(
     0,
     Math.floor(win.scrollY + topRect.top - pad),
   );
+  const { minTop, maxTop } = rangeScrollBounds(
+    topRect,
+    bottomRect,
+    win,
+    edgeMargin,
+  );
+  if (minTop <= maxTop) {
+    targetTop = Math.min(maxTop, Math.max(minTop, targetTop));
+  }
   win.scrollTo({ top: targetTop, left: win.scrollX, behavior: "instant" });
 }
 
@@ -506,27 +532,28 @@ export function OrchardPracticeApp({
         const builder = q('button[data-lane-trigger="builder"]');
         const win = card.ownerDocument.defaultView;
         const bRect = builder?.getBoundingClientRect();
-        if (
-          win &&
-          builder &&
-          bRect &&
-          bRect.height > 0 &&
-          trigger.getBoundingClientRect().bottom - bRect.top <=
-            win.innerHeight - 2
-        ) {
-          revealRangeInView(builder, trigger);
+        const fitBounds =
+          win && builder && bRect && bRect.height > 0
+            ? rangeScrollBounds(
+                bRect,
+                trigger.getBoundingClientRect(),
+                win,
+                FOCUS_RING_MARGIN_PX,
+              )
+            : null;
+        if (builder && fitBounds && fitBounds.minTop <= fitBounds.maxTop) {
+          revealRangeInView(builder, trigger, FOCUS_RING_MARGIN_PX);
         } else if (pendingReveal.collapseOnly) {
-          if (
-            win &&
-            builder &&
-            bRect &&
-            (bRect.top < -1 || bRect.bottom > win.innerHeight + 1)
-          ) {
-            revealRangeInView(builder);
+          if (builder) {
+            revealRangeInView(builder, builder, FOCUS_RING_MARGIN_PX);
           }
         } else {
-          revealRangeInView(card, trigger);
-          if (pendingReveal.fromKeyboard && builder?.matches(":focus")) {
+          revealRangeInView(card, trigger, FOCUS_RING_MARGIN_PX);
+          if (
+            builder &&
+            (builder.matches(":focus-visible") ||
+              (pendingReveal.fromKeyboard && builder.matches(":focus")))
+          ) {
             trigger.focus({ preventScroll: true });
           }
         }
