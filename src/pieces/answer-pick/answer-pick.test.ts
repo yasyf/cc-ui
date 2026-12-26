@@ -10039,6 +10039,126 @@ document.documentElement.dataset.ready = "1";
           }),
         );
 
+        // Reentrant structural update({ choices }) inside render callbacks invalidates in-flight record transitions
+        type ReentrantCancelWin = {
+          __apControls: {
+            handle: { update: (p: Record<string, unknown>) => void; setRecordState: (rs: Record<string, unknown>) => void };
+            manyChoices: Array<{ id: string; label: string }>;
+            logFocus: (choice: { id: string; label: string }) => void;
+          };
+          __apLongRefusal?: { refusedPicks: Array<{ id: string; label: string }> };
+          __apReentrantCancel?: { armPendingUpdate: boolean; updatedOnce: boolean };
+        };
+        const assertReentrantStructuralCancel = async (
+          trigger: "pendingText" | "errorHeading",
+          delivery: "setRecordState" | "update",
+        ) => {
+          await page.evaluate((cbTrigger) => {
+            const win = window as unknown as ReentrantCancelWin;
+            const api = win.__apControls;
+            const refusedPicks: Array<{ id: string; label: string }> = [];
+            const revisedChoices = api.manyChoices.map((c) =>
+              c.id === "lin-12" ? { ...c, label: "Option 12 revised" } : c,
+            );
+            const state = { armPendingUpdate: false, updatedOnce: false };
+            win.__apLongRefusal = { refusedPicks };
+            win.__apReentrantCancel = state;
+            api.handle.update({
+              choices: api.manyChoices,
+              showList: true,
+              showOptionPick: true,
+              showPreview: false,
+              filterable: null,
+              filterFn: undefined,
+              focusedId: "lin-1",
+              recordState: { status: "idle" },
+              onFocus: api.logFocus,
+              copy:
+                cbTrigger === "pendingText"
+                  ? {
+                      pendingText(_id: string, label: string) {
+                        if (state.armPendingUpdate && !state.updatedOnce) {
+                          state.updatedOnce = true;
+                          api.handle.update({ choices: revisedChoices });
+                        }
+                        return `Recording "${label}"...`;
+                      },
+                    }
+                  : {
+                      errorHeading(message: string) {
+                        if (!state.updatedOnce) {
+                          state.updatedOnce = true;
+                          api.handle.update({ choices: revisedChoices });
+                        }
+                        return message;
+                      },
+                    },
+              onPick(choice: { id: string; label: string }) {
+                refusedPicks.push(choice);
+                api.handle.setRecordState({ status: "pending", id: choice.id, label: choice.label });
+              },
+            });
+          }, trigger);
+
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+          await page.keyboard.press("Tab");
+          await page.evaluate(() => {
+            const btn = document.querySelector<HTMLElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            if (!btn) throw new Error("Missing lin-12 Pick button for reentrant structural cancel check");
+            window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
+          });
+          expectBeforeLongRefusal(await readLongRefusalSnap());
+          await page.keyboard.press("Enter");
+          const pending = await readLongRefusalSnap();
+          expectDelayedPending(pending);
+          if (trigger === "pendingText") {
+            await page.evaluate(() => {
+              const st = (window as unknown as ReentrantCancelWin).__apReentrantCancel;
+              if (st) st.armPendingUpdate = true;
+            });
+            await deliverDelayedState("pending", delivery);
+            expectDelayedPending(await readLongRefusalSnap());
+          }
+          await deliverDelayedRefusal(delivery);
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          const meta = await page.evaluate(() => ({
+            updatedOnce: Boolean((window as unknown as ReentrantCancelWin).__apReentrantCancel?.updatedOnce),
+            label: document.querySelector('#host [data-ap-choice-id="lin-12"] .cc-ap-opt-label')?.textContent ?? null,
+          }));
+          expect(meta).toEqual({ updatedOnce: true, label: "Option 12 revised" });
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expect({
+              activeTag: snap.activeTag,
+              activeOptionPick: snap.activeOptionPick,
+              activeTargetId: snap.activeTargetId,
+              focusVisible: snap.focusVisible,
+              scrollY: snap.scroll.y,
+              noticeWhollyVisible: snap.noticeWhollyVisible,
+            }).toEqual({
+              activeTag: "BODY",
+              activeOptionPick: null,
+              activeTargetId: null,
+              focusVisible: false,
+              scrollY: pending.scroll.y,
+              noticeWhollyVisible: false,
+            });
+          }
+        };
+
+        await assertReentrantStructuralCancel("pendingText", "setRecordState");
+        await assertReentrantStructuralCancel("pendingText", "update");
+        await assertReentrantStructuralCancel("errorHeading", "update");
+        await assertReentrantStructuralCancel("errorHeading", "setRecordState");
+        await page.evaluate(() => {
+          const win = window as unknown as ReentrantCancelWin;
+          win.__apControls.handle.update({ copy: {} });
+          delete win.__apReentrantCancel;
+        });
+
         // Scoped status styles: default non-opt-in status cards keep fc424779 defaults
         const scopedStyleCheck = await page.evaluate(() => {
           const api = (window as unknown as {

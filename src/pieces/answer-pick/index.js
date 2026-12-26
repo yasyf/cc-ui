@@ -827,6 +827,13 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   let pendingOptInPick = null;
+  let pendingOptInSeq = 0;
+  let recordTransitionSeq = 0;
+
+  function cancelPendingOptInPick() {
+    pendingOptInPick = null;
+    pendingOptInSeq += 1;
+  }
 
   function readOptionPickPos(choiceId) {
     const pickBtn = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`);
@@ -899,11 +906,24 @@ export function mountAnswerPick(host, options = {}) {
     if (!delayedRefusal && showList && showOptionPick && (matchingPending || prevState.recordState.status === "pending")) {
       preserveFocusId = readFocusedChoiceId();
     }
-    return { delayedRefusal, continuePending, preserveFocusId };
+    return {
+      delayedRefusal,
+      continuePending,
+      preserveFocusId,
+      cancelSeq: pendingOptInSeq,
+      transitionSeq: ++recordTransitionSeq,
+    };
   }
 
   function finishRecordStateTransition(transition, shouldFocusOption) {
-    if (!transition || destroyed) return;
+    if (
+      !transition ||
+      destroyed ||
+      transition.cancelSeq !== pendingOptInSeq ||
+      transition.transitionSeq !== recordTransitionSeq
+    ) {
+      return;
+    }
     const { delayedRefusal, continuePending, preserveFocusId } = transition;
     if (
       delayedRefusal &&
@@ -949,12 +969,13 @@ export function mountAnswerPick(host, options = {}) {
       }
       const res = reducePick(state, { type: "activate", id: choiceId }, filterFn);
       if (!res.effect) return;
-      pendingOptInPick = null;
+      cancelPendingOptInPick();
+      const pickCancelSeq = pendingOptInSeq;
       state = res.state;
       render();
       if (!destroyed) {
         dispatchEffect(res.effect);
-        if (!destroyed) {
+        if (!destroyed && pendingOptInSeq === pickCancelSeq) {
           if (state.latchedChoiceId === choiceId) {
             trackPendingOptInPick(choiceId, focusOpts.restoreKeyboardFocus, "latched");
           } else if (state.recordState.status === "error") {
@@ -973,7 +994,7 @@ export function mountAnswerPick(host, options = {}) {
     if (action.type === "setRecordState") {
       recordTransition = prepareRecordStateTransition(state, action.recordState);
     } else if (action.type !== "clearIgnoredDigits") {
-      pendingOptInPick = null;
+      cancelPendingOptInPick();
     }
 
     const res = reducePick(state, action, filterFn);
@@ -1826,11 +1847,11 @@ export function mountAnswerPick(host, options = {}) {
       );
       let recordTransition = null;
       if (structuralChange) {
-        pendingOptInPick = null;
+        cancelPendingOptInPick();
       } else if (patch.recordState) {
         recordTransition = prepareRecordStateTransition(state, patch.recordState);
       } else if (pendingOptInPick && !isPendingOptInValid(pendingOptInPick, state)) {
-        pendingOptInPick = null;
+        cancelPendingOptInPick();
       }
       if (patch.recordState) {
         state = reducePick(
@@ -1846,6 +1867,7 @@ export function mountAnswerPick(host, options = {}) {
     },
     destroy() {
       destroyed = true;
+      cancelPendingOptInPick();
       renderSeq += 1;
       mountedRoots.delete(root);
       root.removeEventListener("click", handleClick);
