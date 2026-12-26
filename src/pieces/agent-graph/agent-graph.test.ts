@@ -1065,6 +1065,150 @@ document.documentElement.dataset.fixtureReady = "yes";
           ["reviewer", "dashed", "6 4"],
         ]);
 
+        // Small root font sizes (10px, 11px) keep desktop connector endpoints within 8px and clear of 4px focus rings
+        const assertDashedVisibleEnds = async () => {
+          await page.evaluate(
+            () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+          );
+          const dashedEdges = await page.evaluate(() => {
+            const svg = document.querySelector<SVGSVGElement>('[data-slot="graph-edges-svg"]')!;
+            return Array.from(
+              svg.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"][data-line-pattern="dashed"]'),
+            ).map((p) => {
+              const ctm = p.getScreenCTM()!;
+              const totalUserLen = p.getTotalLength();
+              const samples = 200;
+              const pts: Array<{ s: number; x: number }> = [];
+              let arcLen = 0;
+              let prevX = 0;
+              let prevY = 0;
+              for (let i = 0; i <= samples; i += 1) {
+                const pt = p.getPointAtLength((i / samples) * totalUserLen);
+                const x = ctm.a * pt.x + ctm.c * pt.y + ctm.e;
+                const y = ctm.b * pt.x + ctm.d * pt.y + ctm.f;
+                if (i > 0) arcLen += Math.hypot(x - prevX, y - prevY);
+                pts.push({ s: arcLen, x });
+                prevX = x;
+                prevY = y;
+              }
+              const xAtArc = (targetS: number) => {
+                const clamped = Math.max(0, Math.min(arcLen, targetS));
+                for (let i = 1; i < pts.length; i += 1) {
+                  const b = pts[i]!;
+                  if (b.s >= clamped) {
+                    const a = pts[i - 1]!;
+                    const span = b.s - a.s;
+                    return span > 0 ? a.x + ((clamped - a.s) / span) * (b.x - a.x) : a.x;
+                  }
+                }
+                return pts[pts.length - 1]!.x;
+              };
+              const st = getComputedStyle(p);
+              const dashArray = p.getAttribute("stroke-dasharray") ?? "";
+              const [dash = 0, gap = 0] = dashArray.trim().split(/[\s,]+/).map(Number);
+              const period = dash + gap;
+              const offset = parseFloat(st.strokeDashoffset) || 0;
+              const halfStroke =
+                (parseFloat(st.strokeWidth) || Number(p.getAttribute("stroke-width") ?? 0)) / 2;
+              const startPhase = ((offset % period) + period) % period;
+              const startGap = startPhase < dash ? 0 : period - startPhase;
+              const endPhase = (((arcLen + offset) % period) + period) % period;
+              const endGap = endPhase === 0 ? gap : endPhase <= dash ? 0 : endPhase - dash;
+              const agentRight = document
+                .querySelector<HTMLButtonElement>(`button[data-graph-node="agent:${p.dataset.agentId}"]`)!
+                .getBoundingClientRect().right;
+              const toolLeft = document
+                .querySelector<HTMLButtonElement>(`button[data-graph-node="tool:${p.dataset.toolId}"]`)!
+                .getBoundingClientRect().left;
+              return {
+                pair: `${p.dataset.agentId}->${p.dataset.toolId}`,
+                dashArray,
+                gap,
+                halfStroke,
+                visibleStartReach: xAtArc(startGap) - agentRight - halfStroke,
+                visibleEndReach: toolLeft - xAtArc(arcLen - endGap) - halfStroke,
+              };
+            });
+          });
+          expect(dashedEdges.map((e) => e.pair)).toEqual([
+            "reviewer->read_file",
+            "reviewer->run_tests",
+            "reviewer->grep",
+          ]);
+          for (const edge of dashedEdges) {
+            expect(edge.dashArray).toBe("6 4");
+            expect(edge.gap - 2 * edge.halfStroke).toBeGreaterThanOrEqual(1);
+            expect(edge.visibleStartReach).toBeLessThanOrEqual(8);
+            expect(edge.visibleEndReach).toBeLessThanOrEqual(8);
+            expect(edge.visibleStartReach).toBeGreaterThanOrEqual(5);
+            expect(edge.visibleEndReach).toBeGreaterThanOrEqual(5);
+          }
+        };
+
+        try {
+          for (const rootPx of [10, 11]) {
+            const smallRoot = await page.evaluate((px: number) => {
+              document.documentElement.style.fontSize = `${px}px`;
+              const svg = document.querySelector<SVGSVGElement>('[data-slot="graph-edges-svg"]')!;
+              const svgStyle = getComputedStyle(svg);
+              const edges = Array.from(svg.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"]')).map((p) => {
+                const ctm = p.getScreenCTM()!;
+                const start = p.getPointAtLength(0);
+                const end = p.getPointAtLength(p.getTotalLength());
+                const agentRight = document
+                  .querySelector<HTMLButtonElement>(`button[data-graph-node="agent:${p.dataset.agentId}"]`)!
+                  .getBoundingClientRect().right;
+                const toolLeft = document
+                  .querySelector<HTMLButtonElement>(`button[data-graph-node="tool:${p.dataset.toolId}"]`)!
+                  .getBoundingClientRect().left;
+                const halfStroke =
+                  (parseFloat(getComputedStyle(p).strokeWidth) ||
+                    Number(p.getAttribute("stroke-width") ?? 0)) / 2;
+                return {
+                  highlighted: p.dataset.highlighted === "true",
+                  trackWidth: toolLeft - agentRight,
+                  startInset: ctm.a * start.x + ctm.c * start.y + ctm.e - agentRight,
+                  endInset: toolLeft - (ctm.a * end.x + ctm.c * end.y + ctm.e),
+                  halfStroke,
+                };
+              });
+              return {
+                rootFontSize: parseFloat(getComputedStyle(document.documentElement).fontSize),
+                svgWidth: svg.getBoundingClientRect().width,
+                svgOverflowX: svgStyle.overflowX,
+                svgOverflowY: svgStyle.overflowY,
+                overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+                edges,
+              };
+            }, rootPx);
+
+            expect(smallRoot.rootFontSize).toBe(rootPx);
+            expect(smallRoot.svgOverflowX).toBe("visible");
+            expect(smallRoot.svgOverflowY).toBe("visible");
+            expect(smallRoot.overflow).toBe(false);
+            expect(smallRoot.edges).toHaveLength(7);
+            const highlighted = smallRoot.edges.filter((e) => e.highlighted);
+            expect(highlighted).toHaveLength(2);
+            for (const edge of smallRoot.edges) {
+              expect(Math.abs(edge.trackWidth - 6 * rootPx)).toBeLessThanOrEqual(1);
+              expect(smallRoot.svgWidth).toBeLessThan(edge.trackWidth);
+              expect(edge.startInset).toBeLessThanOrEqual(8);
+              expect(edge.endInset).toBeLessThanOrEqual(8);
+              expect(edge.startInset - edge.halfStroke).toBeGreaterThan(4);
+              expect(edge.endInset - edge.halfStroke).toBeGreaterThan(4);
+            }
+            for (const edge of highlighted) {
+              expect(edge.halfStroke).toBeGreaterThanOrEqual(1.5);
+            }
+            await assertDashedVisibleEnds();
+          }
+        } finally {
+          await page.evaluate(() => {
+            document.documentElement.style.fontSize = "";
+          });
+        }
+        await assertDashedVisibleEnds();
+
         // Distinct separator-containing IDs render as separate desktop edges without React key collisions
         const separatorRendered = await page.evaluate(() => {
           const w = window as unknown as { __renderGraphSpec: (next: AgentGraphProps) => void };
