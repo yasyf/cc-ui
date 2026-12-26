@@ -547,6 +547,30 @@ describe("orchard practice standalone demo interactions", () => {
           const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
           return shadow?.querySelector('[data-piece="agent-task-card"][data-task-id="T-14"]') !== null;
         });
+        expect(
+          await page.evaluate(() => {
+            const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+            const inView = (sel: string) => {
+              const r = shadow.querySelector<HTMLElement>(sel)?.getBoundingClientRect();
+              return Boolean(
+                r && r.height > 0 && r.top >= -1 && r.bottom <= window.innerHeight + 1,
+              );
+            };
+            return {
+              builderInView: inView('button[data-lane-trigger="builder"]'),
+              headingInView: inView('[data-piece="agent-task-card"] [data-slot="card-header"]'),
+              historyTriggerInView: inView('button[data-task-history-trigger="T-14"]'),
+              historyFocused: Boolean(
+                shadow.activeElement?.matches('button[data-task-history-trigger="T-14"]'),
+              ),
+            };
+          }),
+        ).toEqual({
+          builderInView: true,
+          headingInView: true,
+          historyTriggerInView: true,
+          historyFocused: false,
+        });
 
         await tapShadow('button[data-task-history-trigger="T-14"]');
         await page.waitForFunction(() => {
@@ -1724,28 +1748,56 @@ describe("orchard practice standalone demo interactions", () => {
               regionInView: true,
             });
 
+            const waitSel = (sel: string, present = true) =>
+              page.waitForFunction(
+                ({ s, p }: { s: string; p: boolean }) =>
+                  Boolean(
+                    document
+                      .getElementById("orchard-practice-host")
+                      ?.shadowRoot?.querySelector(s),
+                  ) === p,
+                { s: sel, p: present },
+              );
+            const t14FocusSel =
+              viewport.width === 320
+                ? 'button[data-task-history-trigger="T-14"]'
+                : 'button[data-lane-trigger="builder"]';
+            const assertT14KeyboardReveal = async () => {
+              for (const regionSel of [
+                '[data-piece="agent-task-card"] [data-slot="card-header"]',
+                'button[data-task-history-trigger="T-14"]',
+              ]) {
+                expect(
+                  await readDestination(page, t14FocusSel, regionSel),
+                ).toEqual({
+                  focusMatches: true,
+                  focusVisible: true,
+                  focusInView: true,
+                  regionInView: true,
+                });
+              }
+            };
+
+            await page.keyboard.press("Enter");
+            await waitSel('button[data-task-history-trigger="T-14"]');
+            await assertT14KeyboardReveal();
+            if (viewport.width !== 320) {
+              expect(
+                (
+                  await tabToShadowSelector(
+                    page,
+                    'button[data-task-history-trigger="T-14"]',
+                    10,
+                  )
+                ).reached,
+              ).toBe(true);
+            }
+            await page.keyboard.press("Enter");
+            await waitSel('[data-run-id="V1"] button[data-sequence-step="1"]');
+
             if (viewport.width === 320) {
-              const waitSel = (sel: string, present = true) =>
-                page.waitForFunction(
-                  ({ s, p }: { s: string; p: boolean }) =>
-                    Boolean(
-                      document
-                        .getElementById("orchard-practice-host")
-                        ?.shadowRoot?.querySelector(s),
-                    ) === p,
-                  { s: sel, p: present },
-                );
               const step2Sel = '[data-run-id="V1"] button[data-sequence-step="2"]';
               const outcomeSel = '[data-run-id="V1"] [data-slot="sequence-detail-outcome"]';
-
-              await page.keyboard.press("Enter");
-              await waitSel('button[data-task-history-trigger="T-14"]');
-              expect(
-                (await tabToShadowSelector(page, 'button[data-task-history-trigger="T-14"]', 10))
-                  .reached,
-              ).toBe(true);
-              await page.keyboard.press("Enter");
-              await waitSel('[data-run-id="V1"] button[data-sequence-step="1"]');
               expect(
                 (
                   await tabToShadowSelector(
@@ -1811,6 +1863,54 @@ describe("orchard practice standalone demo interactions", () => {
                 triggerInViewWithRing: true,
                 outcomeText: "Failed · 12.4 s",
                 outcomeInView: true,
+              });
+            }
+
+            await focusAndEnter(
+              page,
+              'button[data-lane-trigger="builder"]',
+              'button[data-task-history-trigger="T-14"]',
+              "end",
+            );
+            await waitSel('[data-slot="task-run"]', false);
+            await assertT14KeyboardReveal();
+
+            await page.keyboard.press("Escape");
+            await waitSel('[data-piece="agent-task-card"]', false);
+            expect(
+              await readDestination(
+                page,
+                'button[data-lane-trigger="builder"]',
+                'button[data-lane-trigger="builder"]',
+              ),
+            ).toEqual({
+              focusMatches: true,
+              focusVisible: true,
+              focusInView: true,
+              regionInView: true,
+            });
+
+            await page
+              .locator("#orchard-practice-host")
+              .locator('button[data-lane-trigger="builder"]')
+              .click();
+            await waitSel('button[data-task-history-trigger="T-14"]');
+            for (const regionSel of [
+              '[data-piece="agent-task-card"] [data-slot="card-header"]',
+              'button[data-task-history-trigger="T-14"]',
+              ...(viewport.width === 320
+                ? []
+                : ['button[data-lane-trigger="builder"]']),
+            ]) {
+              expect(
+                await readDestination(
+                  page,
+                  'button[data-task-history-trigger="T-14"]',
+                  regionSel,
+                ),
+              ).toMatchObject({
+                focusMatches: false,
+                regionInView: true,
               });
             }
 
