@@ -9993,17 +9993,37 @@ document.documentElement.dataset.ready = "1";
         };
 
         const assertDelayedHostMoved = async (
-          input: "keyboard" | "pointer",
+          input: "keyboard" | "keyboard-other-pick" | "pointer",
           mode: "deferred-pending" | "delayed",
           refusalVia: "setRecordState" | "update",
         ) => {
           await setupLongRefusal(mode);
-          if (input === "keyboard") {
+          if (input === "keyboard" || input === "keyboard-other-pick") {
             await page.evaluate(() => window.scrollTo(0, 0));
             await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
             await page.keyboard.press("Tab");
             await page.keyboard.press("Enter");
-            await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
+            if (input === "keyboard-other-pick") {
+              let movedSnap = await readLongRefusalSnap();
+              for (let tabs = 0; tabs < 4; tabs++) {
+                await page.keyboard.press("Tab");
+                movedSnap = await readLongRefusalSnap();
+                if (movedSnap.activeOptionPick === "1" && movedSnap.activeTargetId === "lin-1") break;
+              }
+              expect({
+                activeTag: movedSnap.activeTag,
+                activeOptionPick: movedSnap.activeOptionPick,
+                activeTargetId: movedSnap.activeTargetId,
+                focusVisible: movedSnap.focusVisible,
+              }).toEqual({
+                activeTag: "BUTTON",
+                activeOptionPick: "1",
+                activeTargetId: "lin-1",
+                focusVisible: true,
+              });
+            } else {
+              await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
+            }
           } else {
             const target = await positionLin12PointerTarget();
             expect(target?.hitsButton).toBe(true);
@@ -10012,14 +10032,45 @@ document.documentElement.dataset.ready = "1";
           }
           await page.evaluate(() => window.scrollTo(0, 0));
           if (mode === "deferred-pending") {
-            await deliverDelayedState("pending");
-            expectDelayedPending(await readLongRefusalSnap());
+            await deliverDelayedState("pending", refusalVia);
+            const pendingSnap = await readLongRefusalSnap();
+            expectDelayedPending(pendingSnap);
+            if (input === "keyboard-other-pick") {
+              const otherPickDisabled = await page.evaluate(
+                () =>
+                  document.querySelector<HTMLButtonElement>(
+                    '#host [data-ap-option-pick][data-ap-target-id="lin-1"]',
+                  )?.disabled ?? false,
+              );
+              expect({
+                otherPickDisabled,
+                activeTag: pendingSnap.activeTag,
+                activeChoiceId: pendingSnap.activeChoiceId,
+                activeOptionPick: pendingSnap.activeOptionPick,
+                activeTargetId: pendingSnap.activeTargetId,
+                activeDisabled: pendingSnap.activeDisabled,
+                focusVisible: pendingSnap.focusVisible,
+                scrollY: pendingSnap.scroll.y,
+              }).toEqual({
+                otherPickDisabled: true,
+                activeTag: "BUTTON",
+                activeChoiceId: "lin-1",
+                activeOptionPick: null,
+                activeTargetId: null,
+                activeDisabled: false,
+                focusVisible: true,
+                scrollY: 0,
+              });
+            }
           }
           await deliverDelayedRefusal(refusalVia);
           const immediate = await readLongRefusalSnap();
           await waitRefusalSettled();
           const settled = await readLongRefusalSnap();
-          for (const snap of [immediate, settled]) expectDelayedMoved(snap, input === "keyboard" ? "lin-1" : null);
+          for (const snap of [immediate, settled]) {
+            expectDelayedMoved(snap, input === "pointer" ? null : "lin-1");
+            if (input === "keyboard-other-pick") expect(snap.focusVisible).toBe(true);
+          }
         };
 
         const pendingAfterOnPickKeyboard = await measureDelayedHostPath("keyboard", "deferred-pending", "setRecordState");
@@ -10027,6 +10078,8 @@ document.documentElement.dataset.ready = "1";
         const refusalViaUpdateKeyboard = await measureDelayedHostPath("keyboard", "delayed", "update");
         const refusalViaUpdatePointer = await measureDelayedHostPath("pointer", "delayed", "update");
         await assertDelayedHostMoved("keyboard", "deferred-pending", "setRecordState");
+        await assertDelayedHostMoved("keyboard-other-pick", "deferred-pending", "setRecordState");
+        await assertDelayedHostMoved("keyboard-other-pick", "deferred-pending", "update");
         await assertDelayedHostMoved("pointer", "deferred-pending", "setRecordState");
         await assertDelayedHostMoved("keyboard", "delayed", "update");
         await assertDelayedHostMoved("pointer", "delayed", "update");

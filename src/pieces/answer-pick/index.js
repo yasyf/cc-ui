@@ -875,11 +875,12 @@ export function mountAnswerPick(host, options = {}) {
   function readFocusedChoiceId() {
     const rootNode = root.getRootNode ? root.getRootNode() : document;
     const activeEl = rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement;
-    const activeOpt =
+    const activeTarget =
       activeEl instanceof Element && bodySlot.contains(activeEl)
-        ? activeEl.closest("[data-ap-choice-id]")
+        ? activeEl.closest("[data-ap-choice-id], [data-ap-option-pick]")
         : null;
-    return activeOpt instanceof HTMLElement && activeOpt.dataset.apChoiceId ? activeOpt.dataset.apChoiceId : null;
+    if (!(activeTarget instanceof HTMLElement)) return null;
+    return activeTarget.dataset.apChoiceId || activeTarget.dataset.apTargetId || null;
   }
 
   function recordTransitionTarget(recordState) {
