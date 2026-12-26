@@ -1303,6 +1303,86 @@ document.documentElement.dataset.fixtureReady = "yes";
             ?.textContent?.trim(),
         );
         expect(step4Window).toBe("6:26:00 AM–6:26:08.1 AM");
+
+        // Narrow phone path: Tab, ArrowDown x5, Enter on 6:20–6:26 brings open detail and focused row into view without moving focus
+        await page.setViewportSize({ width: 320, height: 568 });
+        for (const mode of ["uncontrolled", "controlled"] as const) {
+          await page.evaluate(
+            ({ spec, nextMode }) => {
+              (
+                window as unknown as {
+                  __renderTimingSpec: (
+                    s: AgentTimingProps,
+                    r?: boolean,
+                    m?: "uncontrolled" | "controlled",
+                  ) => void;
+                }
+              ).__renderTimingSpec(spec, true, nextMode);
+              window.scrollTo(0, 0);
+            },
+            { spec: SAMPLE_RUN_FIXTURE, nextMode: mode },
+          );
+          await page.locator("#before-timing").focus();
+          await page.keyboard.press("Tab");
+          for (let step = 0; step < 5; step += 1) {
+            await page.keyboard.press("ArrowDown");
+          }
+          await page.waitForFunction(
+            () =>
+              document.activeElement ===
+              document.querySelector('button[data-timing-row="6"]'),
+          );
+          const beforeEnterScrollY = await page.evaluate(() => window.scrollY);
+          await page.keyboard.press("Enter");
+          await page.waitForFunction(
+            (expectedId: string) =>
+              document
+                .querySelector('[data-slot="timing-detail"]')
+                ?.getAttribute("data-row-id") === expectedId,
+            SAMPLE_GAP_3_ID,
+          );
+          const revealed = await page.evaluate(() => {
+            const row6 = document.querySelector<HTMLButtonElement>(
+              'button[data-timing-row="6"]',
+            )!;
+            const detail = document.querySelector<HTMLElement>(
+              '[data-slot="timing-detail"]',
+            )!;
+            const closeBtn = detail.querySelector<HTMLButtonElement>(
+              "button[data-timing-detail-close]",
+            )!;
+            const note = detail.querySelector<HTMLElement>(
+              '[data-slot="timing-detail-note"]',
+            )!;
+            const rowRect = row6.getBoundingClientRect();
+            const detailRect = detail.getBoundingClientRect();
+            const closeRect = closeBtn.getBoundingClientRect();
+            const noteRect = note.getBoundingClientRect();
+            return {
+              focusOnRow6: document.activeElement === row6,
+              focusVisible: row6.matches(":focus-visible"),
+              scrollY: window.scrollY,
+              vh: window.innerHeight,
+              rowTop: rowRect.top,
+              rowBottom: rowRect.bottom,
+              detailBottom: detailRect.bottom,
+              closeTop: closeRect.top,
+              closeBottom: closeRect.bottom,
+              noteTop: noteRect.top,
+              noteBottom: noteRect.bottom,
+            };
+          });
+          expect(revealed.focusOnRow6).toBe(true);
+          expect(revealed.focusVisible).toBe(true);
+          expect(revealed.scrollY).toBeGreaterThan(beforeEnterScrollY);
+          expect(revealed.rowTop).toBeGreaterThanOrEqual(4);
+          expect(revealed.rowBottom).toBeLessThanOrEqual(revealed.vh);
+          expect(revealed.closeTop).toBeGreaterThanOrEqual(0);
+          expect(revealed.closeBottom).toBeLessThanOrEqual(revealed.vh);
+          expect(revealed.noteTop).toBeGreaterThanOrEqual(0);
+          expect(revealed.noteBottom).toBeLessThanOrEqual(revealed.vh);
+          expect(revealed.detailBottom).toBeLessThanOrEqual(revealed.vh);
+        }
       });
     },
     25_000,
