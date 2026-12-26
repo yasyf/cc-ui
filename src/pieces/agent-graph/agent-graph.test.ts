@@ -349,6 +349,10 @@ document.documentElement.dataset.fixtureReady = "yes";
           const card = document.querySelector<HTMLElement>('[data-piece="agent-graph"]')!;
           const trigger = document.querySelector<HTMLButtonElement>('button[data-graph-node="agent:builder"]')!;
           const detail = document.querySelector<HTMLElement>('[data-slot="graph-detail"]')!;
+          const headingId = detail.querySelector('[data-slot="graph-detail-heading"]')?.id;
+          if (!headingId) {
+            throw new Error("Expected graph detail heading with a non-empty id");
+          }
           const waitBox = detail.querySelector<HTMLElement>('[data-slot="graph-detail-wait"]')!;
           const closeBtn = detail.querySelector<HTMLButtonElement>("button[data-graph-detail-close]")!;
           const closeRect = closeBtn.getBoundingClientRect();
@@ -358,7 +362,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             detailId: detail.id,
             detailRole: detail.getAttribute("role"),
             labelledBy: detail.getAttribute("aria-labelledby"),
-            headingId: detail.querySelector('[data-slot="graph-detail-heading"]')?.id,
+            headingId,
             related: Array.from(detail.querySelectorAll('[data-slot="graph-detail-related-item"]')).map((el) =>
               el.textContent?.trim(),
             ),
