@@ -10780,6 +10780,329 @@ document.documentElement.dataset.ready = "1";
               true, "lin-9", 0, 0,
             ]);
           }
+
+          // Measurement-only probe: genuine mouse focus (no painted outline) on lin-9 ~2 CSS px above sticky bar
+          const readChoiceClickPoint = (choiceId: string) =>
+            page.evaluate((id) => {
+              const row = document.querySelector<HTMLElement>(`#repeat-click-scroll-host [data-ap-choice-id="${id}"]`);
+              const bar = document.querySelector<HTMLElement>("#repeat-click-scroll-host [data-ap-bar]");
+              if (!row || !bar) return null;
+              const round = (n: number) => Math.round(n * 10) / 10;
+              const r = row.getBoundingClientRect();
+              const b = bar.getBoundingClientRect();
+              const x = round(r.left + r.width / 2);
+              const y = round((r.top + Math.min(r.bottom, b.top)) / 2);
+              const hit = document.elementFromPoint(x, y);
+              return {
+                choiceId: id,
+                x,
+                y,
+                rowTop: round(r.top),
+                rowBottom: round(r.bottom),
+                barTop: round(b.top),
+                hitIsTarget: Boolean(hit && (hit === row || row.contains(hit))),
+              };
+            }, choiceId);
+
+          const readNoRingSnap = () =>
+            page.evaluate(() => {
+              const st = (window as unknown as RepeatClickWin).__apRepeatClick;
+              const root = document.querySelector<HTMLElement>("#repeat-click-scroll-host .cc-ap");
+              const barSlot = document.querySelector<HTMLElement>("#repeat-click-scroll-host .cc-ap-bar-slot");
+              const bar = document.querySelector<HTMLElement>("#repeat-click-scroll-host [data-ap-bar]");
+              const commit = document.querySelector<HTMLButtonElement>("#repeat-click-scroll-host [data-ap-commit]");
+              const row = document.querySelector<HTMLElement>('#repeat-click-scroll-host [data-ap-choice-id="lin-9"]');
+              if (!st || !root || !barSlot || !bar || !commit || !row) {
+                throw new Error("Missing repeat-click mouse-focus fixture");
+              }
+              const round = (n: number) => Math.round(n * 10) / 10;
+              const vw = window.innerWidth;
+              const vh = window.innerHeight;
+              const scrollHeight = document.documentElement.scrollHeight;
+              const maxY = Math.max(0, scrollHeight - vh);
+              const choiceCount = document.querySelectorAll("#repeat-click-scroll-host [data-ap-choice-id]").length;
+              const activeEl = document.activeElement;
+              const activeIsTarget = activeEl === row;
+              const rs = getComputedStyle(row);
+              const bs = getComputedStyle(barSlot);
+              const outlineStyle = rs.outlineStyle;
+              const outlineWidthCss = rs.outlineWidth;
+              const outlineOffsetCss = rs.outlineOffset;
+              const outlineWidthPx = outlineStyle !== "none" ? parseFloat(outlineWidthCss) || 0 : 0;
+              const outlineOffsetPx = parseFloat(outlineOffsetCss) || 0;
+              const paintedRing = outlineStyle !== "none" && outlineWidthPx > 0;
+              const ringExtent = paintedRing ? Math.max(0, outlineWidthPx + outlineOffsetPx) : 0;
+              const r = row.getBoundingClientRect();
+              const b = bar.getBoundingClientRect();
+              const rootRect = root.getBoundingClientRect();
+              const barBottomPx = parseFloat(bs.bottom) || 0;
+              const scrollMarginBottomCss = rs.scrollMarginBottom;
+              const scrollMarginBottomPx = parseFloat(scrollMarginBottomCss) || 0;
+              const x = round(r.left + r.width / 2);
+              const y = round((r.top + Math.min(r.bottom, b.top)) / 2);
+              const hit = document.elementFromPoint(x, y);
+              const hitChoiceEl = hit instanceof Element ? hit.closest("[data-ap-choice-id]") : null;
+              const whollyInViewport =
+                r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= vw && r.top >= 0 && r.bottom <= vh;
+              const clearsBar = r.bottom <= b.top;
+              const pickerState = st.handle.getState() as {
+                focusedId: string | null;
+                recordState?: { status: string };
+              };
+              return {
+                viewport: { width: vw, height: vh },
+                choiceCount,
+                targetId: "lin-9",
+                scroll: {
+                  x: round(window.scrollX),
+                  y: round(window.scrollY),
+                  maxY: round(maxY),
+                  scrollHeight: round(scrollHeight),
+                  remainingBelow: round(maxY - window.scrollY),
+                  atTop: window.scrollY <= 0,
+                  atBottom: window.scrollY >= maxY - 1,
+                },
+                bar: {
+                  position: bs.position,
+                  bottomCss: bs.bottom,
+                  top: round(b.top),
+                  bottom: round(b.bottom),
+                  height: round(b.height),
+                  pickerStickyHeadroom: round(rootRect.bottom - (vh - barBottomPx)),
+                },
+                margin: {
+                  barClearVar: root.style.getPropertyValue("--ap-bar-clear").trim(),
+                  scrollMarginBottom: scrollMarginBottomCss,
+                  scrollMarginBottomPx: round(scrollMarginBottomPx),
+                  rowToBarGap: round(b.top - r.bottom),
+                  marginOverflowPastViewport: round(r.bottom + scrollMarginBottomPx - vh),
+                },
+                row: {
+                  top: round(r.top),
+                  right: round(r.right),
+                  bottom: round(r.bottom),
+                  left: round(r.left),
+                  width: round(r.width),
+                  height: round(r.height),
+                  ringTop: round(r.top - ringExtent),
+                  ringBottom: round(r.bottom + ringExtent),
+                  whollyInViewport,
+                  clearsBar,
+                  fullyVisible: whollyInViewport && clearsBar,
+                },
+                focus: {
+                  activeTag: activeEl?.tagName ?? null,
+                  activeChoiceId: activeEl instanceof HTMLElement ? activeEl.dataset.apChoiceId ?? null : null,
+                  activeIsTarget,
+                  focusVisible: row.matches(":focus-visible"),
+                  outlineStyle,
+                  outlineWidthCss,
+                  outlineWidth: round(outlineWidthPx),
+                  outlineOffsetCss,
+                  outlineOffset: round(outlineOffsetPx),
+                  paintedRing,
+                  ringExtent: round(ringExtent),
+                },
+                selected: {
+                  stateFocusedId: pickerState.focusedId,
+                  ariaSelected: row.getAttribute("aria-selected"),
+                  hasFocusedClass: row.classList.contains("is-focused"),
+                  commitTargetId: commit.dataset.apTargetId ?? null,
+                  recordStatus: pickerState.recordState?.status ?? null,
+                },
+                callbacks: {
+                  focusCount: st.focusCount,
+                  pickCount: st.pickCount,
+                  ccPickCount: st.ccPickCount,
+                },
+                hitTarget: {
+                  x,
+                  y,
+                  hitTag: hit?.tagName ?? null,
+                  hitChoiceId: hitChoiceEl instanceof HTMLElement ? hitChoiceEl.dataset.apChoiceId ?? null : null,
+                  hitIsTarget: Boolean(hit && (hit === row || row.contains(hit))),
+                },
+              };
+            });
+
+          const otherFocusPoint = await readChoiceClickPoint("lin-8");
+          if (otherFocusPoint?.hitIsTarget) {
+            await page.mouse.click(otherFocusPoint.x, otherFocusPoint.y);
+            await waitRefusalSettled();
+          }
+          const afterOtherFocus = await page.evaluate(() => {
+            const st = (window as unknown as RepeatClickWin).__apRepeatClick;
+            const activeEl = document.activeElement;
+            const other = document.querySelector<HTMLElement>('#repeat-click-scroll-host [data-ap-choice-id="lin-8"]');
+            return {
+              activeChoiceId: activeEl instanceof HTMLElement ? activeEl.dataset.apChoiceId ?? null : null,
+              stateFocusedId: st?.handle.getState().focusedId ?? null,
+              focusVisible: Boolean(other?.matches(":focus-visible")),
+            };
+          });
+
+          const targetFocusPoint = await readChoiceClickPoint("lin-9");
+          if (targetFocusPoint?.hitIsTarget) {
+            await page.mouse.click(targetFocusPoint.x, targetFocusPoint.y);
+            await waitRefusalSettled();
+          }
+          await positionRow(-2);
+
+          const beforeNoRing = await readNoRingSnap();
+          const noRingSetupIssues: string[] = [];
+          if (beforeNoRing.viewport.width !== 1280 || beforeNoRing.viewport.height !== 800) {
+            noRingSetupIssues.push(`viewport=${beforeNoRing.viewport.width}x${beforeNoRing.viewport.height}`);
+          }
+          if (beforeNoRing.choiceCount !== 12) {
+            noRingSetupIssues.push(`choiceCount=${beforeNoRing.choiceCount}`);
+          }
+          if (beforeNoRing.bar.position !== "sticky") {
+            noRingSetupIssues.push(`barPosition=${beforeNoRing.bar.position}`);
+          }
+          if (beforeNoRing.bar.top >= 800) {
+            noRingSetupIssues.push(`barTop=${beforeNoRing.bar.top}`);
+          }
+          if (
+            !otherFocusPoint?.hitIsTarget ||
+            afterOtherFocus.activeChoiceId !== "lin-8" ||
+            afterOtherFocus.stateFocusedId !== "lin-8"
+          ) {
+            noRingSetupIssues.push(
+              `otherFocus(hit=${otherFocusPoint?.hitIsTarget ?? false},active=${afterOtherFocus.activeChoiceId},state=${afterOtherFocus.stateFocusedId})`,
+            );
+          }
+          if (!targetFocusPoint?.hitIsTarget) {
+            noRingSetupIssues.push(`targetFocusHit=${targetFocusPoint?.hitIsTarget ?? false}`);
+          }
+          if (
+            !beforeNoRing.focus.activeIsTarget ||
+            beforeNoRing.selected.stateFocusedId !== "lin-9" ||
+            beforeNoRing.selected.ariaSelected !== "true" ||
+            !beforeNoRing.selected.hasFocusedClass ||
+            beforeNoRing.selected.commitTargetId !== "lin-9"
+          ) {
+            noRingSetupIssues.push(
+              `focused(active=${beforeNoRing.focus.activeChoiceId},state=${beforeNoRing.selected.stateFocusedId},aria=${beforeNoRing.selected.ariaSelected},cls=${beforeNoRing.selected.hasFocusedClass},commit=${beforeNoRing.selected.commitTargetId})`,
+            );
+          }
+          if (
+            beforeNoRing.focus.focusVisible ||
+            beforeNoRing.focus.paintedRing ||
+            beforeNoRing.focus.outlineStyle !== "none" ||
+            beforeNoRing.focus.outlineWidth !== 0 ||
+            beforeNoRing.focus.ringExtent !== 0
+          ) {
+            noRingSetupIssues.push(
+              `ring(focusVisible=${beforeNoRing.focus.focusVisible},style=${beforeNoRing.focus.outlineStyle},width=${beforeNoRing.focus.outlineWidthCss},offset=${beforeNoRing.focus.outlineOffsetCss})`,
+            );
+          }
+          if (!beforeNoRing.row.fullyVisible) {
+            noRingSetupIssues.push(
+              `visible(inViewport=${beforeNoRing.row.whollyInViewport},clearsBar=${beforeNoRing.row.clearsBar})`,
+            );
+          }
+          if (beforeNoRing.margin.rowToBarGap < 0.5 || beforeNoRing.margin.rowToBarGap > 3.5) {
+            noRingSetupIssues.push(`rowToBarGap=${beforeNoRing.margin.rowToBarGap}`);
+          }
+          if (beforeNoRing.margin.marginOverflowPastViewport <= 0) {
+            noRingSetupIssues.push(`marginOverflow=${beforeNoRing.margin.marginOverflowPastViewport}`);
+          }
+          if (
+            beforeNoRing.scroll.atTop ||
+            beforeNoRing.scroll.atBottom ||
+            beforeNoRing.scroll.remainingBelow < 20 ||
+            beforeNoRing.bar.pickerStickyHeadroom < 20
+          ) {
+            noRingSetupIssues.push(
+              `scrollRoom(y=${beforeNoRing.scroll.y},maxY=${beforeNoRing.scroll.maxY},remainingBelow=${beforeNoRing.scroll.remainingBelow},stickyHeadroom=${beforeNoRing.bar.pickerStickyHeadroom})`,
+            );
+          }
+          if (!beforeNoRing.hitTarget.hitIsTarget) {
+            noRingSetupIssues.push(
+              `hitTarget(choiceId=${beforeNoRing.hitTarget.hitChoiceId},tag=${beforeNoRing.hitTarget.hitTag})`,
+            );
+          }
+
+          type NoRingSnap = Awaited<ReturnType<typeof readNoRingSnap>>;
+          let immediateNoRing: NoRingSnap | null = null;
+          let settledNoRing: NoRingSnap | null = null;
+          if (beforeNoRing.hitTarget.hitIsTarget) {
+            await page.mouse.click(beforeNoRing.hitTarget.x, beforeNoRing.hitTarget.y);
+            immediateNoRing = await readNoRingSnap();
+            await waitRefusalSettled();
+            settledNoRing = await readNoRingSnap();
+          }
+
+          const round1 = (n: number) => Math.round(n * 10) / 10;
+          const diffNoRing = (after: NoRingSnap | null) =>
+            after
+              ? {
+                  scrollX: round1(after.scroll.x - beforeNoRing.scroll.x),
+                  scrollY: round1(after.scroll.y - beforeNoRing.scroll.y),
+                  rowTop: round1(after.row.top - beforeNoRing.row.top),
+                  rowBottom: round1(after.row.bottom - beforeNoRing.row.bottom),
+                  barTop: round1(after.bar.top - beforeNoRing.bar.top),
+                }
+              : null;
+
+          const immediateDelta = diffNoRing(immediateNoRing);
+          const settledDelta = diffNoRing(settledNoRing);
+          const hasDelta = (d: ReturnType<typeof diffNoRing>) =>
+            Boolean(d && (d.scrollX !== 0 || d.scrollY !== 0 || d.rowTop !== 0 || d.rowBottom !== 0 || d.barTop !== 0));
+          const moved = hasDelta(immediateDelta) || hasDelta(settledDelta);
+          const setupValid = noRingSetupIssues.length === 0;
+          const noRingEvidence = {
+            setupValid,
+            verdict: !setupValid ? "setup-failed" : moved ? "moved" : "no-movement",
+            setupIssues: noRingSetupIssues,
+            mouseFocusSetup: { otherFocusPoint, afterOtherFocus, targetFocusPoint },
+            deltas: { immediate: immediateDelta, settled: settledDelta },
+            before: beforeNoRing,
+            immediate: immediateNoRing,
+            settled: settledNoRing,
+          };
+          console.log("[answer-pick mouse-no-ring-repeat-click]", JSON.stringify(noRingEvidence));
+
+          expect({
+            phase: "setup",
+            setupValid: noRingEvidence.setupValid,
+            setupIssues: noRingEvidence.setupIssues,
+          }).toEqual({
+            phase: "setup",
+            setupValid: true,
+            setupIssues: [],
+          });
+          expect({
+            phase: "measurement",
+            verdict: noRingEvidence.verdict,
+            immediate: immediateDelta,
+            settled: settledDelta,
+            immediateActiveIsTarget: immediateNoRing?.focus.activeIsTarget ?? null,
+            settledActiveIsTarget: settledNoRing?.focus.activeIsTarget ?? null,
+            immediateStateFocusedId: immediateNoRing?.selected.stateFocusedId ?? null,
+            settledStateFocusedId: settledNoRing?.selected.stateFocusedId ?? null,
+            immediateFocusCount: immediateNoRing?.callbacks.focusCount ?? null,
+            settledFocusCount: settledNoRing?.callbacks.focusCount ?? null,
+            immediatePickCount: immediateNoRing?.callbacks.pickCount ?? null,
+            settledPickCount: settledNoRing?.callbacks.pickCount ?? null,
+            immediateCcPickCount: immediateNoRing?.callbacks.ccPickCount ?? null,
+            settledCcPickCount: settledNoRing?.callbacks.ccPickCount ?? null,
+          }).toEqual({
+            phase: "measurement",
+            verdict: "no-movement",
+            immediate: { scrollX: 0, scrollY: 0, rowTop: 0, rowBottom: 0, barTop: 0 },
+            settled: { scrollX: 0, scrollY: 0, rowTop: 0, rowBottom: 0, barTop: 0 },
+            immediateActiveIsTarget: true,
+            settledActiveIsTarget: true,
+            immediateStateFocusedId: "lin-9",
+            settledStateFocusedId: "lin-9",
+            immediateFocusCount: beforeNoRing.callbacks.focusCount,
+            settledFocusCount: beforeNoRing.callbacks.focusCount,
+            immediatePickCount: 0,
+            settledPickCount: 0,
+            immediateCcPickCount: 0,
+            settledCcPickCount: 0,
+          });
         } finally {
           await page.evaluate(() => {
             const win = window as unknown as RepeatClickWin;
