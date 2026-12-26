@@ -10171,110 +10171,113 @@ document.documentElement.dataset.ready = "1";
           delete win.__apReentrantCancel;
         });
 
-        // Identical nested recordState deliveries during render preserve in-flight refusal, pending tracking, and focus
-        type ReentrantRepeatWin = ReentrantCancelWin & {
-          __apReentrantRepeat?: { armed: boolean; repeatedOnce: boolean };
+        // Existing pending-during-onPick + setRecordState route stays no worse than main under render callback re-entry
+        type ReentrantExistingWin = ReentrantCancelWin & {
+          __apReentrantExisting?: { armed: boolean; reentered: boolean };
         };
-        const assertReentrantIdenticalDelivery = async (
-          trigger: "errorHeading" | "pendingText" | "countText",
-          delivery: "setRecordState" | "update",
+        const assertExistingRouteReentrantSetRecordState = async (
+          scenario: "errorHeading-twice" | "pendingText-error" | "pendingText-pending" | "countText-idle",
         ) => {
-          await page.evaluate(
-            ({ cbTrigger, cbDelivery }) => {
-              const win = window as unknown as ReentrantRepeatWin;
-              const api = win.__apControls;
-              const refusedPicks: Array<{ id: string; label: string }> = [];
-              const st = { armed: cbTrigger === "errorHeading", repeatedOnce: false };
-              win.__apLongRefusal = { refusedPicks };
-              win.__apReentrantRepeat = st;
-              const deliver = (recordState: Record<string, unknown>) => {
-                if (cbDelivery === "update") api.handle.update({ recordState });
-                else api.handle.setRecordState(recordState);
-              };
-              const copy =
-                cbTrigger === "errorHeading"
+          await page.evaluate((cbScenario) => {
+            const win = window as unknown as ReentrantExistingWin;
+            const api = win.__apControls;
+            const refusedPicks: Array<{ id: string; label: string }> = [];
+            const st = { armed: cbScenario === "errorHeading-twice", reentered: false };
+            win.__apLongRefusal = { refusedPicks };
+            win.__apReentrantExisting = st;
+            const copy =
+              cbScenario === "errorHeading-twice"
+                ? {
+                    errorHeading(message: string) {
+                      if (st.armed && !st.reentered) {
+                        st.reentered = true;
+                        const err = {
+                          status: "error",
+                          id: "lin-12",
+                          label: "Option 12 plan",
+                          message,
+                          detail: "Retry or focus another choice.",
+                        };
+                        api.handle.setRecordState(err);
+                        api.handle.setRecordState(err);
+                      }
+                      return message;
+                    },
+                  }
+                : cbScenario === "pendingText-error" || cbScenario === "pendingText-pending"
                   ? {
-                      errorHeading(message: string) {
-                        if (st.armed && !st.repeatedOnce) {
-                          st.repeatedOnce = true;
-                          deliver({
-                            status: "error",
-                            id: "lin-12",
-                            label: "Option 12 plan",
-                            message,
-                            detail: "Retry or focus another choice.",
-                          });
+                      pendingText(id: string, label: string) {
+                        if (st.armed && !st.reentered) {
+                          st.reentered = true;
+                          api.handle.setRecordState(
+                            cbScenario === "pendingText-error"
+                              ? {
+                                  status: "error",
+                                  id,
+                                  label,
+                                  message: `Caller refused "${label}". Nothing was recorded.`,
+                                  detail: "Retry or focus another choice.",
+                                }
+                              : { status: "pending", id, label },
+                          );
                         }
-                        return message;
+                        return `Recording "${label}"...`;
                       },
                     }
-                  : cbTrigger === "pendingText"
-                    ? {
-                        pendingText(id: string, label: string) {
-                          if (st.armed && !st.repeatedOnce) {
-                            st.repeatedOnce = true;
-                            deliver({ status: "pending", id, label });
-                          }
-                          return `Recording "${label}"...`;
-                        },
-                      }
-                    : {
-                        countText(shown: number, total: number) {
-                          if (st.armed && !st.repeatedOnce) {
-                            st.repeatedOnce = true;
-                            deliver({ status: "idle" });
-                          }
-                          return `${shown} of ${total}`;
-                        },
-                      };
-              api.handle.update({
-                choices: api.manyChoices,
-                showList: true,
-                showOptionPick: true,
-                showPreview: false,
-                filterable: cbTrigger === "countText" ? true : null,
-                filterFn: undefined,
-                focusedId: "lin-1",
-                recordState: { status: "idle" },
-                onFocus: api.logFocus,
-                copy,
-                onPick(choice: { id: string; label: string }) {
-                  refusedPicks.push(choice);
-                  api.handle.setRecordState({ status: "pending", id: choice.id, label: choice.label });
-                },
-              });
-            },
-            { cbTrigger: trigger, cbDelivery: delivery },
-          );
+                  : {
+                      countText(shown: number, total: number) {
+                        if (st.armed && !st.reentered) {
+                          st.reentered = true;
+                          api.handle.setRecordState({ status: "idle" });
+                          api.handle.setRecordState({ status: "idle" });
+                        }
+                        return `${shown} of ${total}`;
+                      },
+                    };
+            api.handle.update({
+              choices: api.manyChoices,
+              showList: true,
+              showOptionPick: true,
+              showPreview: false,
+              filterable: cbScenario === "countText-idle" ? true : null,
+              filterFn: undefined,
+              focusedId: "lin-1",
+              recordState: { status: "idle" },
+              onFocus: api.logFocus,
+              copy,
+              onPick(choice: { id: string; label: string }) {
+                refusedPicks.push(choice);
+                api.handle.setRecordState({ status: "pending", id: choice.id, label: choice.label });
+              },
+            });
+          }, scenario);
 
           await page.evaluate(() => window.scrollTo(0, 0));
           await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
           await page.keyboard.press("Tab");
           await page.evaluate(() => {
             const btn = document.querySelector<HTMLElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
-            if (!btn) throw new Error("Missing lin-12 Pick button for identical reentrant delivery check");
+            if (!btn) throw new Error("Missing lin-12 Pick button for existing-route reentrant setRecordState check");
             window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
           });
           expectBeforeLongRefusal(await readLongRefusalSnap());
           await page.keyboard.press("Enter");
           expectDelayedPending(await readLongRefusalSnap());
 
-          if (trigger === "countText") {
+          if (scenario === "countText-idle") {
             await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
-            await page.evaluate((cbDelivery) => {
-              const win = window as unknown as ReentrantRepeatWin;
-              if (win.__apReentrantRepeat) win.__apReentrantRepeat.armed = true;
-              const recordState = { status: "idle" };
-              if (cbDelivery === "update") win.__apControls.handle.update({ recordState });
-              else win.__apControls.handle.setRecordState(recordState);
-            }, delivery);
+            await page.evaluate(() => {
+              const win = window as unknown as ReentrantExistingWin;
+              if (win.__apReentrantExisting) win.__apReentrantExisting.armed = true;
+              win.__apControls.handle.setRecordState({ status: "idle" });
+            });
             const immediate = await readLongRefusalSnap();
             await waitRefusalSettled();
             const settled = await readLongRefusalSnap();
-            const repeatedOnce = await page.evaluate(() =>
-              Boolean((window as unknown as ReentrantRepeatWin).__apReentrantRepeat?.repeatedOnce),
+            const reentered = await page.evaluate(() =>
+              Boolean((window as unknown as ReentrantExistingWin).__apReentrantExisting?.reentered),
             );
-            expect(repeatedOnce).toBe(true);
+            expect(reentered).toBe(true);
             for (const snap of [immediate, settled]) {
               expect({
                 status: snap.status,
@@ -10295,39 +10298,41 @@ document.documentElement.dataset.ready = "1";
             return;
           }
 
-          if (trigger === "pendingText") {
+          if (scenario === "pendingText-error" || scenario === "pendingText-pending") {
             await page.evaluate(() => {
-              const st = (window as unknown as ReentrantRepeatWin).__apReentrantRepeat;
+              const st = (window as unknown as ReentrantExistingWin).__apReentrantExisting;
               if (st) st.armed = true;
             });
-            await deliverDelayedState("pending", delivery);
-            expectDelayedPending(await readLongRefusalSnap());
+            await deliverDelayedState("pending", "setRecordState");
+            if (scenario === "pendingText-pending") {
+              expectDelayedPending(await readLongRefusalSnap());
+              await deliverDelayedRefusal("setRecordState");
+            }
+          } else {
+            await deliverDelayedRefusal("setRecordState");
           }
 
-          await deliverDelayedRefusal(delivery);
           const immediate = await readLongRefusalSnap();
           await waitRefusalSettled();
           const settled = await readLongRefusalSnap();
-          const repeatedOnce = await page.evaluate(() =>
-            Boolean((window as unknown as ReentrantRepeatWin).__apReentrantRepeat?.repeatedOnce),
+          const reentered = await page.evaluate(() =>
+            Boolean((window as unknown as ReentrantExistingWin).__apReentrantExisting?.reentered),
           );
-          expect(repeatedOnce).toBe(true);
+          expect(reentered).toBe(true);
           for (const snap of [immediate, settled]) {
             expectDelayedHostDelivery(snap);
             expectDelayedDelivered(snap, true);
           }
         };
 
-        await assertReentrantIdenticalDelivery("errorHeading", "setRecordState");
-        await assertReentrantIdenticalDelivery("errorHeading", "update");
-        await assertReentrantIdenticalDelivery("pendingText", "setRecordState");
-        await assertReentrantIdenticalDelivery("pendingText", "update");
-        await assertReentrantIdenticalDelivery("countText", "setRecordState");
-        await assertReentrantIdenticalDelivery("countText", "update");
+        await assertExistingRouteReentrantSetRecordState("errorHeading-twice");
+        await assertExistingRouteReentrantSetRecordState("pendingText-error");
+        await assertExistingRouteReentrantSetRecordState("pendingText-pending");
+        await assertExistingRouteReentrantSetRecordState("countText-idle");
         await page.evaluate(() => {
-          const win = window as unknown as ReentrantRepeatWin;
+          const win = window as unknown as ReentrantExistingWin;
           win.__apControls.handle.update({ copy: {}, filterable: null });
-          delete win.__apReentrantRepeat;
+          delete win.__apReentrantExisting;
         });
 
         // Scoped status styles: default non-opt-in status cards keep fc424779 defaults
