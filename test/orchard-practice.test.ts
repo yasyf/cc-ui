@@ -547,6 +547,30 @@ describe("orchard practice standalone demo interactions", () => {
           const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
           return shadow?.querySelector('[data-piece="agent-task-card"][data-task-id="T-14"]') !== null;
         });
+        expect(
+          await page.evaluate(() => {
+            const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+            const inView = (sel: string) => {
+              const r = shadow.querySelector<HTMLElement>(sel)?.getBoundingClientRect();
+              return Boolean(
+                r && r.height > 0 && r.top >= -1 && r.bottom <= window.innerHeight + 1,
+              );
+            };
+            return {
+              builderInView: inView('button[data-lane-trigger="builder"]'),
+              headingInView: inView('[data-piece="agent-task-card"] [data-slot="card-header"]'),
+              historyTriggerInView: inView('button[data-task-history-trigger="T-14"]'),
+              historyFocused: Boolean(
+                shadow.activeElement?.matches('button[data-task-history-trigger="T-14"]'),
+              ),
+            };
+          }),
+        ).toEqual({
+          builderInView: true,
+          headingInView: true,
+          historyTriggerInView: true,
+          historyFocused: false,
+        });
 
         await tapShadow('button[data-task-history-trigger="T-14"]');
         await page.waitForFunction(() => {
@@ -1724,28 +1748,60 @@ describe("orchard practice standalone demo interactions", () => {
               regionInView: true,
             });
 
+            const waitSel = (sel: string, present = true) =>
+              page.waitForFunction(
+                ({ s, p }: { s: string; p: boolean }) =>
+                  Boolean(
+                    document
+                      .getElementById("orchard-practice-host")
+                      ?.shadowRoot?.querySelector(s),
+                  ) === p,
+                { s: sel, p: present },
+              );
+            const assertT14KeyboardReveal = async (
+              focusSel: string,
+              regions: readonly string[],
+            ) => {
+              for (const regionSel of regions) {
+                expect(
+                  await readDestination(page, focusSel, regionSel),
+                ).toEqual({
+                  focusMatches: true,
+                  focusVisible: true,
+                  focusInView: true,
+                  regionInView: true,
+                });
+              }
+            };
+
+            await page.keyboard.press("Enter");
+            await waitSel('button[data-task-history-trigger="T-14"]');
+            await assertT14KeyboardReveal(
+              viewport.width === 320
+                ? 'button[data-task-history-trigger="T-14"]'
+                : 'button[data-lane-trigger="builder"]',
+              [
+                '[data-piece="agent-task-card"] [data-slot="card-header"]',
+                'button[data-task-history-trigger="T-14"]',
+              ],
+            );
+            if (viewport.width !== 320) {
+              expect(
+                (
+                  await tabToShadowSelector(
+                    page,
+                    'button[data-task-history-trigger="T-14"]',
+                    10,
+                  )
+                ).reached,
+              ).toBe(true);
+            }
+            await page.keyboard.press("Enter");
+            await waitSel('[data-run-id="V1"] button[data-sequence-step="1"]');
+
             if (viewport.width === 320) {
-              const waitSel = (sel: string, present = true) =>
-                page.waitForFunction(
-                  ({ s, p }: { s: string; p: boolean }) =>
-                    Boolean(
-                      document
-                        .getElementById("orchard-practice-host")
-                        ?.shadowRoot?.querySelector(s),
-                    ) === p,
-                  { s: sel, p: present },
-                );
               const step2Sel = '[data-run-id="V1"] button[data-sequence-step="2"]';
               const outcomeSel = '[data-run-id="V1"] [data-slot="sequence-detail-outcome"]';
-
-              await page.keyboard.press("Enter");
-              await waitSel('button[data-task-history-trigger="T-14"]');
-              expect(
-                (await tabToShadowSelector(page, 'button[data-task-history-trigger="T-14"]', 10))
-                  .reached,
-              ).toBe(true);
-              await page.keyboard.press("Enter");
-              await waitSel('[data-run-id="V1"] button[data-sequence-step="1"]');
               expect(
                 (
                   await tabToShadowSelector(
@@ -1813,6 +1869,132 @@ describe("orchard practice standalone demo interactions", () => {
                 outcomeInView: true,
               });
             }
+
+            await focusAndEnter(
+              page,
+              'button[data-lane-trigger="builder"]',
+              'button[data-task-history-trigger="T-14"]',
+              "end",
+            );
+            await waitSel('[data-slot="task-run"]', false);
+            await assertT14KeyboardReveal(
+              'button[data-lane-trigger="builder"]',
+              viewport.width === 320
+                ? ['button[data-lane-trigger="builder"]']
+                : [
+                    '[data-piece="agent-task-card"] [data-slot="card-header"]',
+                    'button[data-task-history-trigger="T-14"]',
+                  ],
+            );
+
+            const scrollBuilderNearBottom = () =>
+              page.evaluate(() => {
+                const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+                const builder = shadow.querySelector<HTMLButtonElement>(
+                  'button[data-lane-trigger="builder"]',
+                )!;
+                const rect = builder.getBoundingClientRect();
+                const targetY = Math.max(
+                  0,
+                  Math.floor(window.scrollY + rect.bottom - window.innerHeight + 24),
+                );
+                window.scrollTo({ top: targetY, left: window.scrollX, behavior: "instant" });
+                const bAfter = builder.getBoundingClientRect();
+                const trigger = shadow.querySelector<HTMLElement>(
+                  'button[data-task-history-trigger="T-14"]',
+                )!;
+                return {
+                  scrollY: window.scrollY,
+                  builderInView: bAfter.top >= 0 && bAfter.bottom <= window.innerHeight,
+                  triggerBelowView: trigger.getBoundingClientRect().bottom > window.innerHeight,
+                };
+              });
+            const waitFrames = () =>
+              page.evaluate(
+                () =>
+                  new Promise<void>((r) =>
+                    requestAnimationFrame(() => requestAnimationFrame(() => r())),
+                  ),
+              );
+
+            const beforeUnchangedKey = await scrollBuilderNearBottom();
+            expect(beforeUnchangedKey.builderInView).toBe(true);
+            expect(beforeUnchangedKey.triggerBelowView).toBe(true);
+            await page.keyboard.press("Enter");
+            await waitFrames();
+            expect(await page.evaluate(() => window.scrollY)).toBe(
+              beforeUnchangedKey.scrollY,
+            );
+            await assertT14KeyboardReveal('button[data-lane-trigger="builder"]', [
+              'button[data-lane-trigger="builder"]',
+            ]);
+
+            await page.keyboard.press("Escape");
+            await waitSel('[data-piece="agent-task-card"]', false);
+            expect(
+              await readDestination(
+                page,
+                'button[data-lane-trigger="builder"]',
+                'button[data-lane-trigger="builder"]',
+              ),
+            ).toEqual({
+              focusMatches: true,
+              focusVisible: true,
+              focusInView: true,
+              regionInView: true,
+            });
+
+            await page
+              .locator("#orchard-practice-host")
+              .locator('button[data-lane-trigger="builder"]')
+              .click();
+            await waitSel('button[data-task-history-trigger="T-14"]');
+            for (const regionSel of [
+              '[data-piece="agent-task-card"] [data-slot="card-header"]',
+              'button[data-task-history-trigger="T-14"]',
+              ...(viewport.width === 320
+                ? []
+                : ['button[data-lane-trigger="builder"]']),
+            ]) {
+              expect(
+                await readDestination(
+                  page,
+                  'button[data-task-history-trigger="T-14"]',
+                  regionSel,
+                ),
+              ).toMatchObject({
+                focusMatches: false,
+                regionInView: true,
+              });
+            }
+
+            const beforeUnchangedClick = await scrollBuilderNearBottom();
+            expect(beforeUnchangedClick.builderInView).toBe(true);
+            expect(beforeUnchangedClick.triggerBelowView).toBe(true);
+            await page
+              .locator("#orchard-practice-host")
+              .locator('button[data-lane-trigger="builder"]')
+              .click();
+            await waitFrames();
+            expect(
+              await page.evaluate(() => {
+                const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+                return {
+                  scrollY: window.scrollY,
+                  activeLane:
+                    shadow.activeElement?.getAttribute("data-lane-trigger") ?? null,
+                  historyFocused: Boolean(
+                    shadow.activeElement?.matches(
+                      'button[data-task-history-trigger="T-14"]',
+                    ),
+                  ),
+                };
+              }),
+            ).toEqual({
+              scrollY: beforeUnchangedClick.scrollY,
+              activeLane: "builder",
+              historyFocused: false,
+            });
 
             // Step 2: select grid S6 then branch S5 without hiding S6 -> latest pick consistent
             await focusAndEnter(

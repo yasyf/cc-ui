@@ -129,6 +129,7 @@ type RevealRequest =
   | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
   | { kind: "branch-detail"; workerId: string; focusHide: boolean }
   | { kind: "crew-member"; memberId: string }
+  | { kind: "task-card"; fromKeyboard: boolean; collapseOnly?: boolean }
   | { kind: "sequence" }
   | { kind: "t14-replay" }
   | { kind: "stage-top" };
@@ -303,6 +304,7 @@ export function OrchardPracticeApp({
   const lanesWrapRef = React.useRef<HTMLDivElement | null>(null);
   const revealSeqRef = React.useRef<number>(0);
   const replayEventSeqRef = React.useRef<number>(0);
+  const laneKeyboardClickRef = React.useRef<boolean>(false);
   const lastExternalResetRef = React.useRef<number>(resetSignal);
   const lastExternalStepSeqRef = React.useRef<number>(externalStep?.seq ?? 0);
 
@@ -497,6 +499,38 @@ export function OrchardPracticeApp({
           trigger.focus({ preventScroll: true });
         }
       }
+    } else if (pendingReveal.kind === "task-card") {
+      const card = q('[data-piece="agent-task-card"]');
+      const trigger = q("button[data-task-history-trigger]");
+      if (card && trigger) {
+        const builder = q('button[data-lane-trigger="builder"]');
+        const win = card.ownerDocument.defaultView;
+        const bRect = builder?.getBoundingClientRect();
+        if (
+          win &&
+          builder &&
+          bRect &&
+          bRect.height > 0 &&
+          trigger.getBoundingClientRect().bottom - bRect.top <=
+            win.innerHeight - 2
+        ) {
+          revealRangeInView(builder, trigger);
+        } else if (pendingReveal.collapseOnly) {
+          if (
+            win &&
+            builder &&
+            bRect &&
+            (bRect.top < -1 || bRect.bottom > win.innerHeight + 1)
+          ) {
+            revealRangeInView(builder);
+          }
+        } else {
+          revealRangeInView(card, trigger);
+          if (pendingReveal.fromKeyboard && builder?.matches(":focus")) {
+            trigger.focus({ preventScroll: true });
+          }
+        }
+      }
     } else if (pendingReveal.kind === "sequence") {
       const trigger = q('button[data-sequence-step][data-selected="true"]');
       const outcome = q('[data-slot="sequence-detail-outcome"]');
@@ -619,18 +653,28 @@ export function OrchardPracticeApp({
   );
 
   const handleLaneSelect = React.useCallback((taskId: string, lane: AgentLane) => {
+    const fromKeyboard = laneKeyboardClickRef.current;
+    laneKeyboardClickRef.current = false;
+    if (taskId === "T-14" && selectedLaneTaskId === "T-14") {
+      if (!taskCardOpen) return;
+      setTaskCardOpen(false);
+      setAnnouncement("Collapsed T-14 completed history.");
+      requestReveal({ kind: "task-card", fromKeyboard: false, collapseOnly: true });
+      return;
+    }
     setSelectedLaneTaskId(taskId);
     setTaskCardOpen(false);
     if (taskId === "T-14") {
       setAnnouncement(
         `Opened T-14 map labels completed task card as of ${SNAPSHOT_TIME} (${T14_SUMMARY.totalDuration} · ${T14_SUMMARY.totalCost} · ${T14_SUMMARY.reworkCount} rework).`,
       );
+      requestReveal({ kind: "task-card", fromKeyboard });
     } else {
       setAnnouncement(
         `Selected ${lane.role} lane on separate task T-15 Compare chart libraries (unrelated to T-14 rework).`,
       );
     }
-  }, []);
+  }, [requestReveal, selectedLaneTaskId, taskCardOpen]);
 
   const renderTreeDrilldown = () => {
     if (!treeSelectedId) {
@@ -1275,7 +1319,15 @@ export function OrchardPracticeApp({
         ) : null}
 
         {step === "t14-lanes-card" ? (
-          <div ref={lanesWrapRef} onKeyDown={handleLanesKeyDown} className="min-w-0 space-y-3">
+          <div
+            ref={lanesWrapRef}
+            onClickCapture={(e) => {
+              laneKeyboardClickRef.current =
+                e.detail === 0 && !(e.nativeEvent as PointerEvent).pointerType;
+            }}
+            onKeyDown={handleLanesKeyDown}
+            className="min-w-0 space-y-3"
+          >
             <AgentLanes
               key={`lanes-${resetEpoch}`}
               title="Worker lanes · Orchard replay"
