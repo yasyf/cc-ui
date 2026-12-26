@@ -1505,6 +1505,43 @@ export function mountAnswerPick(host, options = {}) {
     renderBar(focused, seq);
   }
 
+  function isChoiceFullyVisible(optEl) {
+    if (!(optEl instanceof HTMLElement)) return false;
+    const rect = optEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const style = getComputedStyle(optEl);
+    const ow = style.outlineStyle !== "none" ? parseFloat(style.outlineWidth) || 0 : 0;
+    const ring = ow > 0 ? Math.max(0, ow + (parseFloat(style.outlineOffset) || 0)) : 4.5;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    if (rect.left - ring < 0 || rect.right + ring > vw || rect.top - ring < 0 || rect.bottom + ring > vh) {
+      return false;
+    }
+    if (!barSlot.hidden && getComputedStyle(barSlot).position === "sticky") {
+      const barRect = (barSlot.querySelector("[data-ap-bar]") || barSlot).getBoundingClientRect();
+      if (barRect.width > 0 && barRect.height > 0 && rect.bottom + ring > barRect.top) return false;
+    }
+    for (let p = optEl.parentElement; p && p !== document.documentElement && p !== document.body; ) {
+      const ps = getComputedStyle(p);
+      const sy =
+        (ps.overflowY === "auto" || ps.overflowY === "scroll" || ps.overflowY === "overlay") &&
+        p.scrollHeight > p.clientHeight;
+      const sx =
+        (ps.overflowX === "auto" || ps.overflowX === "scroll" || ps.overflowX === "overlay") &&
+        p.scrollWidth > p.clientWidth;
+      if (sx || sy) {
+        const pr = p.getBoundingClientRect();
+        const innerLeft = pr.left + p.clientLeft;
+        const innerTop = pr.top + p.clientTop;
+        if (sy && (rect.top - ring < innerTop || rect.bottom + ring > innerTop + p.clientHeight)) return false;
+        if (sx && (rect.left - ring < innerLeft || rect.right + ring > innerLeft + p.clientWidth)) return false;
+      }
+      const rn = !p.parentElement && p.getRootNode ? p.getRootNode() : null;
+      p = p.parentElement || (rn instanceof ShadowRoot ? rn.host : null);
+    }
+    return true;
+  }
+
   function handleClick(ev) {
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
     const origin = eventOrigins.get(ev) || null;
@@ -1551,6 +1588,15 @@ export function mountAnswerPick(host, options = {}) {
     if (optEl && root.contains(optEl)) {
       const id = optEl.dataset.apChoiceId;
       if (id) {
+        if (!destroyed && state.focusedId === id && state.ignoredDigits.length === 0 && isChoiceFullyVisible(optEl)) {
+          cancelPendingOptInPick();
+          const rootNode = root.getRootNode ? root.getRootNode() : document;
+          const activeEl = rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement;
+          if (activeEl !== optEl && optEl instanceof HTMLElement) {
+            optEl.focus({ preventScroll: true });
+          }
+          return;
+        }
         apply({ type: "focus", id }, { focusOption: true });
       }
     }
