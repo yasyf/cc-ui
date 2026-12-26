@@ -127,6 +127,68 @@ const ACTIVE_STATUSES = new Set<AgentStatus>(["working", "running"]);
 const DAY_SEC = 86_400;
 const DISPLAY_SNAP_EPS = 1e-9;
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" && typeof window.document !== "undefined"
+    ? React.useLayoutEffect
+    : React.useEffect;
+
+interface ExactDecimal {
+  ticks: bigint;
+  scale: number;
+}
+
+function parseDecimal(
+  value: number,
+  field = "AgentMonitor number",
+): ExactDecimal {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`${field} must be a finite number`);
+  }
+  if (value === 0) {
+    return { ticks: 0n, scale: 0 };
+  }
+  const raw = String(value);
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(raw);
+  if (!match) {
+    throw new TypeError(`${field} has unsupported numeric format "${raw}"`);
+  }
+  const sign = match[1] ?? "";
+  const intPart = match[2] ?? "0";
+  const fracPart = match[3] ?? "";
+  const exp = match[4] ? Number(match[4]) : 0;
+  const combined = `${intPart}${fracPart}`.replace(/^0+/, "");
+  if (combined.length === 0) {
+    return { ticks: 0n, scale: 0 };
+  }
+  const trimmed = combined.replace(/0+$/, "");
+  const netExp = exp - fracPart.length + (combined.length - trimmed.length);
+  if (netExp >= 0) {
+    return {
+      ticks: BigInt(`${sign}${trimmed}`) * 10n ** BigInt(netExp),
+      scale: 0,
+    };
+  }
+  return {
+    ticks: BigInt(`${sign}${trimmed}`),
+    scale: -netExp,
+  };
+}
+
+function scaleDecimal(value: ExactDecimal, targetScale: number): bigint {
+  return value.scale === targetScale
+    ? value.ticks
+    : value.ticks * 10n ** BigInt(targetScale - value.scale);
+}
+
+function getActiveElement(node: Element | null): Element | null {
+  if (!node) return null;
+  const root = node.getRootNode();
+  if ("activeElement" in root) {
+    return (root as Document | ShadowRoot).activeElement;
+  }
+  return typeof document !== "undefined" ? document.activeElement : null;
+}
+
 const UNSAFE_CONTROL_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/;
 
@@ -190,8 +252,11 @@ export function formatMonitorClock(sec: number): string {
 }
 
 function formatUsd(dollars: number): string {
+  if (dollars > 0 && dollars < 0.000001) {
+    return "<$0.000001";
+  }
   if (dollars > 0 && dollars < 0.01) {
-    return `$${dollars.toFixed(4).replace(/0+$/, "")}`;
+    return `$${dollars.toFixed(6).replace(/\.?0+$/, "")}`;
   }
   return `$${dollars.toFixed(2)}`;
 }
@@ -361,6 +426,10 @@ export function buildAgentMonitorModel(
       );
     }
     const rawSteps: readonly AgentMonitorFinishedStep[] = props.finishedSteps;
+    const effectiveEndDec = parseDecimal(
+      effectiveEndSec,
+      "AgentMonitor effectiveEndSec",
+    );
     const seenIds = new Set<string>();
     for (let index = 0; index < rawSteps.length; index += 1) {
       const step = rawSteps[index];
@@ -402,7 +471,24 @@ export function buildAgentMonitorModel(
             `AgentMonitor finishedStep "${trimmedId}" durationSec must be >= 0`,
           );
         }
-        if (step.startedAtSec + step.durationSec > effectiveEndSec) {
+        const startDec = parseDecimal(
+          step.startedAtSec,
+          `AgentMonitor finishedStep "${trimmedId}" startedAtSec`,
+        );
+        const durationDec = parseDecimal(
+          step.durationSec,
+          `AgentMonitor finishedStep "${trimmedId}" durationSec`,
+        );
+        const boundScale = Math.max(
+          startDec.scale,
+          durationDec.scale,
+          effectiveEndDec.scale,
+        );
+        if (
+          scaleDecimal(startDec, boundScale) +
+            scaleDecimal(durationDec, boundScale) >
+          scaleDecimal(effectiveEndDec, boundScale)
+        ) {
           throw new TypeError(
             `AgentMonitor finishedStep "${trimmedId}" durationSec exceeds run end`,
           );
@@ -427,9 +513,10 @@ export function buildAgentMonitorModel(
       }
 
       const outcome: AgentMonitorStepOutcome | undefined = step.outcome;
-      const outcomeLabel =
-        normalizeOptionalText(step.outcomeLabel) ??
-        (outcome ? OUTCOME_META[outcome].label : NO_OUTCOME_RECORDED_TEXT);
+      const outcomeLabel = outcome
+        ? (normalizeOptionalText(step.outcomeLabel) ??
+          OUTCOME_META[outcome].label)
+        : NO_OUTCOME_RECORDED_TEXT;
 
       finishedSteps.push({
         id: trimmedId,
@@ -480,8 +567,36 @@ export function AgentMonitor(props: AgentMonitorProps) {
   const model = buildAgentMonitorModel(props);
 
   const [open, setOpen] = React.useState(false);
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
   const toggleRef = React.useRef<HTMLButtonElement | null>(null);
+  const emptyStateRef = React.useRef<HTMLParagraphElement | null>(null);
   const hasFinishedSteps = model.finishedSteps.length > 0;
+  const isOpen = hasFinishedSteps && open;
+
+  const focusWasInsideBeforeCommit = (() => {
+    const rootEl = rootRef.current;
+    if (!rootEl) return false;
+    const active = getActiveElement(rootEl);
+    return Boolean(active && rootEl.contains(active));
+  })();
+
+  useIsomorphicLayoutEffect(() => {
+    if (!hasFinishedSteps && open) {
+      setOpen(false);
+    }
+    const rootEl = rootRef.current;
+    if (!focusWasInsideBeforeCommit || !rootEl) return;
+    const currentActive = getActiveElement(rootEl);
+    if (currentActive && rootEl.contains(currentActive)) {
+      return;
+    }
+    const recoveryTarget = hasFinishedSteps
+      ? toggleRef.current
+      : emptyStateRef.current;
+    if (recoveryTarget && getActiveElement(recoveryTarget) !== recoveryTarget) {
+      recoveryTarget.focus({ preventScroll: true });
+    }
+  });
 
   const normalizedTitle = normalizeOptionalText(title);
   const normalizedDescription = normalizeOptionalText(description);
@@ -508,7 +623,7 @@ export function AgentMonitor(props: AgentMonitorProps) {
       event.preventDefault();
       return;
     }
-    if (event.key === "Escape" && open && hasFinishedSteps) {
+    if (event.key === "Escape" && isOpen) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
@@ -526,6 +641,7 @@ export function AgentMonitor(props: AgentMonitorProps) {
       contentClassName="flex min-w-0 flex-col gap-3 px-4 sm:px-6"
     >
       <div
+        ref={rootRef}
         data-slot="agent-monitor"
         onKeyDown={handleKeyDown}
         className="flex min-w-0 flex-col gap-3"
@@ -673,13 +789,15 @@ export function AgentMonitor(props: AgentMonitorProps) {
 
         {!hasFinishedSteps ? (
           <p
+            ref={emptyStateRef}
+            tabIndex={-1}
             data-slot="monitor-finished-empty"
-            className="m-0 min-w-0 [overflow-wrap:anywhere] rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground"
+            className="m-0 min-w-0 scroll-my-3 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground [overflow-wrap:anywhere] focus:[outline:2px_solid_var(--foreground)] focus:outline-offset-2 forced-colors:focus:[outline:2px_solid_Highlight] forced-colors:focus:outline-offset-2"
           >
             {NO_FINISHED_STEPS_TEXT}
           </p>
         ) : (
-          <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
+          <Collapsible open={isOpen} onOpenChange={setOpen} className="min-w-0">
             <div data-slot="monitor-finished" className="min-w-0">
               <CollapsibleTrigger asChild>
                 <Button
@@ -693,11 +811,11 @@ export function AgentMonitor(props: AgentMonitorProps) {
                     data-slot="monitor-toggle-label"
                     className="min-w-0 max-w-full [overflow-wrap:anywhere]"
                   >
-                    {open
+                    {isOpen
                       ? HIDE_FINISHED_STEPS_TEXT
                       : formatShowFinishedLabel(model.finishedSteps.length)}
                   </span>
-                  <AgentChevron open={open} />
+                  <AgentChevron open={isOpen} />
                 </Button>
               </CollapsibleTrigger>
 

@@ -289,6 +289,21 @@ describe("agent-monitor pure model, formatting, and validation", () => {
       dollars: 0,
       text: "$0.00",
     });
+    expect(formatMonitorCost({ dollars: 0.000001 }, false)).toEqual({
+      isReported: true,
+      dollars: 0.000001,
+      text: "$0.000001 reported so far",
+    });
+    expect(formatMonitorCost({ dollars: 0.000001 }, true)).toEqual({
+      isReported: true,
+      dollars: 0.000001,
+      text: "$0.000001",
+    });
+    expect(formatMonitorCost({ dollars: 1e-9 }, true)).toEqual({
+      isReported: true,
+      dollars: 1e-9,
+      text: "<$0.000001",
+    });
 
     const missingActiveModel = buildAgentMonitorModel({
       agent: "Builder",
@@ -305,6 +320,19 @@ describe("agent-monitor pure model, formatting, and validation", () => {
           durationSec: null,
           outcomeLabel: "   ",
         },
+        {
+          id: "m3",
+          tool: "edit_file",
+          startedAtSec: secAt(6, 44),
+          outcomeLabel: "Succeeded",
+        },
+        {
+          id: "m4",
+          tool: "run_tests",
+          startedAtSec: secAt(6, 45),
+          outcome: "failed",
+          outcomeLabel: "Timed out",
+        },
       ],
     });
     expect(missingActiveModel.currentStep).toBeNull();
@@ -318,6 +346,8 @@ describe("agent-monitor pure model, formatting, and validation", () => {
     ).toEqual([
       [NO_DURATION_RECORDED_TEXT, undefined, NO_OUTCOME_RECORDED_TEXT],
       [NO_DURATION_RECORDED_TEXT, undefined, NO_OUTCOME_RECORDED_TEXT],
+      [NO_DURATION_RECORDED_TEXT, undefined, NO_OUTCOME_RECORDED_TEXT],
+      [NO_DURATION_RECORDED_TEXT, "failed", "Timed out"],
     ]);
 
     const missingActiveHtml = renderToStaticMarkup(
@@ -359,6 +389,21 @@ describe("agent-monitor pure model, formatting, and validation", () => {
     expect(() => validateAgentMonitorProps(B2_RUNNING_FIXTURE)).not.toThrow();
     expect(() => validateAgentMonitorProps(B2_ENDED_FIXTURE)).not.toThrow();
 
+    const fractionalModel = buildAgentMonitorModel({
+      agent: "Builder",
+      startedAtSec: 0,
+      snapshotAtSec: 0.3,
+      finishedSteps: [
+        {
+          id: "s1",
+          tool: "read_file",
+          startedAtSec: 0.1,
+          durationSec: 0.2,
+        },
+      ],
+    });
+    expect(fractionalModel.finishedSteps[0]?.durationText).toBe("0.2 s");
+
     const invalidCases: AgentMonitorProps[] = [
       { ...B2_ENDED_FIXTURE, currentStep: { tool: "run_tests", startedAtSec: secAt(6, 44) } },
       { ...B2_ENDED_FIXTURE, status: "working" },
@@ -379,6 +424,19 @@ describe("agent-monitor pure model, formatting, and validation", () => {
       {
         ...B2_RUNNING_FIXTURE,
         finishedSteps: [{ ...B2_INITIAL_STEPS[0]!, durationSec: 241 }],
+      },
+      {
+        agent: "Builder",
+        startedAtSec: 0,
+        snapshotAtSec: 0.3,
+        finishedSteps: [
+          {
+            id: "s1",
+            tool: "read_file",
+            startedAtSec: 0.1,
+            durationSec: 0.200001,
+          },
+        ],
       },
       { ...B2_RUNNING_FIXTURE, cost: { dollars: -0.01 } },
       { ...B2_RUNNING_FIXTURE, agent: "   " },
@@ -969,6 +1027,50 @@ document.documentElement.dataset.fixtureReady = "yes";
         const afterSpaceClose = await readMonitorState(page);
         expect(afterSpaceClose.toggleLabel).toBe("Show 4 finished steps");
         expectClosedDisclosure(afterSpaceClose);
+
+        // Tab + Space opens toggle; clearing finishedSteps recovers focus locally
+        // and resets open so repopulation stays closed and restores toggle focus.
+        await page.locator("#before-monitor").focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Space");
+        await expectToggleNormalFocus("true");
+
+        await renderMonitorSpec(page, EMPTY_STEPS_FIXTURE, false);
+        expect(
+          await page.evaluate(() => {
+            const active = document.activeElement as HTMLElement | null;
+            return {
+              activeIsBody: document.activeElement === document.body,
+              activeSlot: active?.getAttribute("data-slot") ?? null,
+              activeTabIndex: active?.tabIndex ?? null,
+            };
+          }),
+        ).toEqual({
+          activeIsBody: false,
+          activeSlot: "monitor-finished-empty",
+          activeTabIndex: -1,
+        });
+
+        await renderMonitorSpec(page, B2_RUNNING_FIXTURE, false);
+        await expectToggleNormalFocus("false");
+        expectClosedDisclosure(await readMonitorState(page));
+
+        // Clearing while focus is outside resets open without stealing outside focus.
+        await page.keyboard.press("Space");
+        await expectToggleNormalFocus("true");
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe(
+          "after-monitor",
+        );
+        await renderMonitorSpec(page, EMPTY_STEPS_FIXTURE, false);
+        expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe(
+          "after-monitor",
+        );
+        await renderMonitorSpec(page, B2_RUNNING_FIXTURE, false);
+        expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe(
+          "after-monitor",
+        );
+        expectClosedDisclosure(await readMonitorState(page));
 
         // Empty list has no toggle and adds zero tab stops.
         await renderMonitorSpec(page, EMPTY_STEPS_FIXTURE, true);
