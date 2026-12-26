@@ -1065,6 +1065,69 @@ document.documentElement.dataset.fixtureReady = "yes";
           ["reviewer", "dashed", "6 4"],
         ]);
 
+        // Small root font sizes (10px, 11px) keep desktop connector endpoints within 8px and clear of 4px focus rings
+        try {
+          for (const rootPx of [10, 11]) {
+            const smallRoot = await page.evaluate((px: number) => {
+              document.documentElement.style.fontSize = `${px}px`;
+              const svg = document.querySelector<SVGSVGElement>('[data-slot="graph-edges-svg"]')!;
+              const svgStyle = getComputedStyle(svg);
+              const edges = Array.from(svg.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"]')).map((p) => {
+                const ctm = p.getScreenCTM()!;
+                const start = p.getPointAtLength(0);
+                const end = p.getPointAtLength(p.getTotalLength());
+                const agentRight = document
+                  .querySelector<HTMLButtonElement>(`button[data-graph-node="agent:${p.dataset.agentId}"]`)!
+                  .getBoundingClientRect().right;
+                const toolLeft = document
+                  .querySelector<HTMLButtonElement>(`button[data-graph-node="tool:${p.dataset.toolId}"]`)!
+                  .getBoundingClientRect().left;
+                const halfStroke =
+                  (parseFloat(getComputedStyle(p).strokeWidth) ||
+                    Number(p.getAttribute("stroke-width") ?? 0)) / 2;
+                return {
+                  highlighted: p.dataset.highlighted === "true",
+                  trackWidth: toolLeft - agentRight,
+                  startInset: ctm.a * start.x + ctm.c * start.y + ctm.e - agentRight,
+                  endInset: toolLeft - (ctm.a * end.x + ctm.c * end.y + ctm.e),
+                  halfStroke,
+                };
+              });
+              return {
+                rootFontSize: parseFloat(getComputedStyle(document.documentElement).fontSize),
+                svgWidth: svg.getBoundingClientRect().width,
+                svgOverflowX: svgStyle.overflowX,
+                svgOverflowY: svgStyle.overflowY,
+                overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+                edges,
+              };
+            }, rootPx);
+
+            expect(smallRoot.rootFontSize).toBe(rootPx);
+            expect(smallRoot.svgOverflowX).toBe("visible");
+            expect(smallRoot.svgOverflowY).toBe("visible");
+            expect(smallRoot.overflow).toBe(false);
+            expect(smallRoot.edges).toHaveLength(7);
+            const highlighted = smallRoot.edges.filter((e) => e.highlighted);
+            expect(highlighted).toHaveLength(2);
+            for (const edge of smallRoot.edges) {
+              expect(Math.abs(edge.trackWidth - 6 * rootPx)).toBeLessThanOrEqual(1);
+              expect(smallRoot.svgWidth).toBeLessThan(edge.trackWidth);
+              expect(edge.startInset).toBeLessThanOrEqual(8);
+              expect(edge.endInset).toBeLessThanOrEqual(8);
+              expect(edge.startInset - edge.halfStroke).toBeGreaterThan(4);
+              expect(edge.endInset - edge.halfStroke).toBeGreaterThan(4);
+            }
+            for (const edge of highlighted) {
+              expect(edge.halfStroke).toBeGreaterThanOrEqual(1.5);
+            }
+          }
+        } finally {
+          await page.evaluate(() => {
+            document.documentElement.style.fontSize = "";
+          });
+        }
+
         // Distinct separator-containing IDs render as separate desktop edges without React key collisions
         const separatorRendered = await page.evaluate(() => {
           const w = window as unknown as { __renderGraphSpec: (next: AgentGraphProps) => void };
