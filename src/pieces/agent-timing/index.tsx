@@ -141,6 +141,11 @@ const VALID_OUTCOMES = new Set<string>(Object.keys(OUTCOME_META));
 const DAY_SEC = 86_400;
 const DISPLAY_SNAP_EPS = 1e-9;
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" && typeof window.document !== "undefined"
+    ? React.useLayoutEffect
+    : React.useEffect;
+
 interface ExactDecimal {
   ticks: bigint;
   scale: number;
@@ -775,11 +780,62 @@ export function AgentTiming(props: AgentTimingProps) {
   const [uncontrolledId, setUncontrolledId] = React.useState<string | null>(
     () => normalizeSelectionId(defaultSelectedId),
   );
+  const [, setRevealAttempt] = React.useState(0);
   const activeSelectedId = isControlled
     ? normalizeSelectionId(selectedId)
     : uncontrolledId;
   const rowRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const activeEntryRef = React.useRef<HTMLDivElement | null>(null);
+  const pendingRevealIdRef = React.useRef<string | null>(null);
   const instanceId = React.useId();
+
+  useIsomorphicLayoutEffect(() => {
+    const pendingId = pendingRevealIdRef.current;
+    if (pendingId === null) return;
+    pendingRevealIdRef.current = null;
+    const entry = activeEntryRef.current;
+    if (
+      activeSelectedId !== pendingId ||
+      !entry ||
+      entry.dataset.rowId !== pendingId ||
+      typeof entry.scrollIntoView !== "function"
+    ) {
+      return;
+    }
+    const doc = entry.ownerDocument;
+    const viewportHeight =
+      doc.documentElement?.clientHeight || doc.defaultView?.innerHeight || 0;
+    const viewportWidth =
+      doc.documentElement?.clientWidth || doc.defaultView?.innerWidth || 0;
+    const entryRect = entry.getBoundingClientRect();
+    const isRectVisible = (rect: DOMRect) =>
+      rect.top >= 0 &&
+      rect.bottom <= viewportHeight &&
+      (viewportWidth <= 0 || (rect.left >= 0 && rect.right <= viewportWidth));
+    const trigger = entry.querySelector<HTMLElement>("button[data-timing-row]");
+    const detail = entry.querySelector<HTMLElement>(
+      '[data-slot="timing-detail"]',
+    );
+    const closeBtn = detail?.querySelector<HTMLElement>(
+      "button[data-timing-detail-close]",
+    );
+    if (
+      viewportHeight > 0 &&
+      isRectVisible(entryRect) &&
+      (!trigger || isRectVisible(trigger.getBoundingClientRect())) &&
+      (!detail || isRectVisible(detail.getBoundingClientRect())) &&
+      (!closeBtn || isRectVisible(closeBtn.getBoundingClientRect()))
+    ) {
+      return;
+    }
+    entry.scrollIntoView({
+      block:
+        viewportHeight > 0 && entryRect.height > viewportHeight - 24
+          ? "start"
+          : "nearest",
+      inline: "nearest",
+    });
+  });
 
   validateTimingTextProps(props);
   const prepared = prepareTimingData(props);
@@ -801,14 +857,31 @@ export function AgentTiming(props: AgentTimingProps) {
       : activeSelectedId === row.id
         ? null
         : activeSelectedId;
+    const shouldReveal = nextOpen && nextId !== activeSelectedId;
     if (!isControlled) {
+      pendingRevealIdRef.current = shouldReveal ? nextId : null;
       setUncontrolledId(nextId);
+    } else {
+      pendingRevealIdRef.current = shouldReveal && onSelect ? nextId : null;
     }
     if (nextId !== activeSelectedId) {
       const nextRow = nextId
         ? rows.find((entry) => entry.id === nextId) ?? null
         : null;
-      onSelect?.(nextRow);
+      try {
+        onSelect?.(nextRow);
+      } catch (error) {
+        pendingRevealIdRef.current = null;
+        throw error;
+      }
+      if (
+        isControlled &&
+        shouldReveal &&
+        onSelect &&
+        pendingRevealIdRef.current === nextId
+      ) {
+        setRevealAttempt((count) => count + 1);
+      }
     }
   };
 
@@ -920,6 +993,7 @@ export function AgentTiming(props: AgentTimingProps) {
                     onOpenChange={(nextOpen) => commitOpenChange(row, nextOpen)}
                   >
                     <div
+                      ref={isOpen ? activeEntryRef : undefined}
                       data-slot="timing-entry"
                       data-row-kind={row.kind}
                       data-row-id={row.id}
@@ -927,7 +1001,7 @@ export function AgentTiming(props: AgentTimingProps) {
                         handleEntryKeyDown(event, row, index, isOpen)
                       }
                       className={cn(
-                        "min-w-0 rounded-lg border",
+                        "min-w-0 scroll-my-3 rounded-lg border",
                         row.kind === "gap"
                           ? "border-dashed border-border border-l-[3px] border-l-muted-foreground/50 bg-muted/30"
                           : isFailed
