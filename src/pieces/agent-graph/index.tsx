@@ -743,6 +743,7 @@ export function AgentGraph(props: AgentGraphProps) {
   const instanceId = React.useId();
   const detailPanelId = `${instanceId}-graph-detail`;
   const detailHeadingId = `${instanceId}-graph-detail-heading`;
+  const detailLabelId = `${instanceId}-graph-detail-label`;
 
   const setTriggerRef = React.useCallback((nodeId: string, el: HTMLButtonElement | null) => {
     if (el) {
@@ -1181,7 +1182,7 @@ export function AgentGraph(props: AgentGraphProps) {
             ref={detailPanelRef}
             id={detailPanelId}
             role="region"
-            aria-labelledby={detailHeadingId}
+            aria-labelledby={`${detailHeadingId} ${detailLabelId}`}
             data-slot="graph-detail"
             data-node-kind={selectedNode.kind}
             data-node-id={selectedNode.id}
@@ -1222,6 +1223,7 @@ export function AgentGraph(props: AgentGraphProps) {
 
             <div className="min-w-0 space-y-1">
               <p
+                id={detailLabelId}
                 data-slot="graph-detail-label"
                 className={cn(
                   "m-0 min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-semibold text-foreground",

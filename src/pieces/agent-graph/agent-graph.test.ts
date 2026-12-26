@@ -473,8 +473,9 @@ document.documentElement.dataset.fixtureReady = "yes";
           const trigger = document.querySelector<HTMLButtonElement>('button[data-graph-node="agent:builder"]')!;
           const detail = document.querySelector<HTMLElement>('[data-slot="graph-detail"]')!;
           const headingId = detail.querySelector('[data-slot="graph-detail-heading"]')?.id;
-          if (!headingId) {
-            throw new Error("Expected graph detail heading with a non-empty id");
+          const labelId = detail.querySelector('[data-slot="graph-detail-label"]')?.id;
+          if (!headingId || !labelId) {
+            throw new Error("Expected graph detail heading and label with non-empty ids");
           }
           const waitBox = detail.querySelector<HTMLElement>('[data-slot="graph-detail-wait"]')!;
           const closeBtn = detail.querySelector<HTMLButtonElement>("button[data-graph-detail-close]")!;
@@ -486,6 +487,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             detailRole: detail.getAttribute("role"),
             labelledBy: detail.getAttribute("aria-labelledby"),
             headingId,
+            labelId,
             related: Array.from(detail.querySelectorAll('[data-slot="graph-detail-related-item"]')).map((el) =>
               el.textContent?.trim(),
             ),
@@ -507,7 +509,11 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(builderDetail.expanded).toBe("true");
         expect(builderDetail.controls).toBe(builderDetail.detailId);
         expect(builderDetail.detailRole).toBe("region");
-        expect(builderDetail.labelledBy).toBe(builderDetail.headingId);
+        expect(builderDetail.headingId).not.toBe(builderDetail.labelId);
+        expect(builderDetail.labelledBy).toBe(`${builderDetail.headingId} ${builderDetail.labelId}`);
+        const builderRegion = page.getByRole("region", { name: "Agent details Builder", exact: true });
+        expect(await builderRegion.count()).toBe(1);
+        expect(await builderRegion.getAttribute("id")).toBe(builderDetail.detailId);
         expect(builderDetail.related).toEqual(["read_file", "edit_file", "run_tests", "grep"]);
         expect(builderDetail.connectedNodes).toEqual([
           "tool:read_file",
@@ -545,6 +551,9 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(editDetail.hasWait).toBe(false);
         expect(editDetail.text).not.toContain("dec-B");
         expect(editDetail.announcement).toBe("Selected tool edit_file: used by 1 agent (Builder).");
+        const editRegion = page.getByRole("region", { name: "Tool details edit_file", exact: true });
+        expect(await editRegion.count()).toBe(1);
+        expect(await editRegion.getAttribute("data-node-id")).toBe("tool:edit_file");
 
         // Tap Reviewer: 3 tools, no wait
         await activateControl(page.locator('button[data-graph-node="agent:reviewer"]'), true);
@@ -1428,13 +1437,19 @@ document.documentElement.dataset.fixtureReady = "yes";
           const trigger = document.querySelector<HTMLButtonElement>('button[data-graph-node="agent:builder"]')!;
           const detail = document.querySelector<HTMLElement>('[data-slot="graph-detail"]')!;
           const headingId = detail.querySelector('[data-slot="graph-detail-heading"]')?.id ?? "";
+          const labelId = detail.querySelector('[data-slot="graph-detail-label"]')?.id ?? "";
           const highlighted = Array.from(
             document.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"][data-highlighted="true"]'),
           ).map((p) => [p.dataset.linePattern, p.getAttribute("stroke-dasharray")]);
           return {
+            detailId: detail.id,
             controlsMatch: trigger.getAttribute("aria-controls") === detail.id,
             regionRole: detail.getAttribute("role"),
-            labelledByMatch: headingId.length > 0 && detail.getAttribute("aria-labelledby") === headingId,
+            labelledByMatch:
+              headingId.length > 0 &&
+              labelId.length > 0 &&
+              headingId !== labelId &&
+              detail.getAttribute("aria-labelledby") === `${headingId} ${labelId}`,
             announcement: document.querySelector('[data-slot="graph-announcement"]')?.textContent?.trim(),
             highlighted,
           };
@@ -1442,6 +1457,9 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(builderAccessible.controlsMatch).toBe(true);
         expect(builderAccessible.regionRole).toBe("region");
         expect(builderAccessible.labelledByMatch).toBe(true);
+        const builderRegion = page.getByRole("region", { name: "Agent details Builder", exact: true });
+        expect(await builderRegion.count()).toBe(1);
+        expect(await builderRegion.getAttribute("id")).toBe(builderAccessible.detailId);
         expect(builderAccessible.announcement).toContain(BUILDER_WAIT_TEXT);
         expect(builderAccessible.highlighted).toEqual([
           ["dashed", "6 4"],
