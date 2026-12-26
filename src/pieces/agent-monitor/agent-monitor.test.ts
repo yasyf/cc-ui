@@ -439,8 +439,10 @@ document.documentElement.dataset.fixtureReady = "yes";
       const card = document.querySelector<HTMLElement>(
         '[data-piece="agent-monitor"]',
       )!;
-      const toggle = card.querySelector<HTMLButtonElement>(
-        "button[data-monitor-toggle]",
+      const toggle = card.querySelector<HTMLElement>("[data-monitor-toggle]");
+      const toggleStyle = toggle ? getComputedStyle(toggle) : null;
+      const contentEl = card.querySelector<HTMLElement>(
+        '[data-slot="collapsible-content"]',
       );
       const rectOf = (sel: string) => {
         const el = card.querySelector<HTMLElement>(sel);
@@ -508,8 +510,21 @@ document.documentElement.dataset.fixtureReady = "yes";
           card.querySelector('[data-slot="monitor-finished-empty"]')?.textContent?.trim() ?? null,
         toggleLabel:
           toggle?.querySelector('[data-slot="monitor-toggle-label"]')?.textContent?.trim() ?? null,
+        toggleTag: toggle?.tagName ?? null,
+        toggleType: toggle?.getAttribute("type") ?? null,
+        toggleRole: toggle?.getAttribute("role") ?? null,
+        toggleTabIndex: toggle?.getAttribute("tabindex") ?? null,
         toggleExpanded: toggle?.getAttribute("aria-expanded") ?? null,
+        toggleState: toggle?.getAttribute("data-state") ?? null,
+        toggleControls: toggle?.getAttribute("aria-controls") ?? null,
+        contentId: contentEl?.id ?? null,
         toggleSlot: toggle?.getAttribute("data-slot") ?? null,
+        toggleVariant: toggle?.getAttribute("data-variant") ?? null,
+        toggleSize: toggle?.getAttribute("data-size") ?? null,
+        toggleDisplay: toggleStyle?.display ?? null,
+        toggleBorderWidth: toggleStyle ? parseFloat(toggleStyle.borderTopWidth) : 0,
+        toggleRadius: toggleStyle ? parseFloat(toggleStyle.borderTopLeftRadius) : 0,
+        toggleShadow: toggleStyle?.boxShadow ?? null,
         finishedLabelCount: card.querySelectorAll('[aria-label="Finished steps"]').length,
         toggleRect: rectOf("button[data-monitor-toggle]"),
         runClockRect: rectOf('[data-slot="monitor-run-clock"]'),
@@ -589,8 +604,20 @@ document.documentElement.dataset.fixtureReady = "yes";
     expect(state.costLabel).toBe("Cost");
     expect(state.costText).toBe("$0.72 reported so far");
     expect(state.toggleLabel).toBe("Show 3 finished steps");
+    expect(state.toggleTag).toBe("BUTTON");
+    expect(state.toggleType).toBe("button");
+    expect(state.toggleRole).toBeNull();
+    expect(state.toggleTabIndex).toBeNull();
     expect(state.toggleExpanded).toBe("false");
-    expect(state.toggleSlot).toBe("button");
+    expect(state.toggleState).toBe("closed");
+    expect(state.toggleControls).toBeTruthy();
+    expect(state.toggleSlot).toBe("collapsible-trigger");
+    expect(state.toggleVariant).toBe("outline");
+    expect(state.toggleSize).toBe("default");
+    expect(state.toggleDisplay).toBe("inline-flex");
+    expect(state.toggleBorderWidth).toBeGreaterThanOrEqual(1);
+    expect(state.toggleRadius).toBeGreaterThan(0);
+    expect(state.toggleShadow).not.toBe("none");
     expect(state.buttonCount).toBe(1);
     expect(state.svgCount).toBe(1);
     expect(state.rows).toEqual([]);
@@ -618,6 +645,9 @@ document.documentElement.dataset.fixtureReady = "yes";
     expect(opened.overflow).toBe(false);
     expect(opened.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
     expect(opened.toggleExpanded).toBe("true");
+    expect(opened.toggleState).toBe("open");
+    expect(opened.contentId).toBeTruthy();
+    expect(opened.toggleControls).toBe(opened.contentId);
     expect(opened.finishedLabelCount).toBe(1);
     expect(opened.buttonCount).toBe(1);
     expect(opened.rowButtonCount).toBe(0);
@@ -842,6 +872,9 @@ document.documentElement.dataset.fixtureReady = "yes";
         await expectToggleForcedColorsOutline(true);
         const afterEnter = await readMonitorState(page);
         expect(afterEnter.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
+        expect(afterEnter.toggleState).toBe("open");
+        expect(afterEnter.contentId).toBeTruthy();
+        expect(afterEnter.toggleControls).toBe(afterEnter.contentId);
         expect(afterEnter.finishedLabelCount).toBe(1);
         expect(afterEnter.rows).toEqual(B2_INITIAL_ROWS);
         expect(afterEnter.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
