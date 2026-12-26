@@ -189,6 +189,41 @@ function getActiveElement(node: Element | null): Element | null {
   return typeof document !== "undefined" ? document.activeElement : null;
 }
 
+function isPageActiveElement(active: Element | null): boolean {
+  if (!active) return true;
+  const doc = active.ownerDocument;
+  return active === doc?.body || active === doc?.documentElement;
+}
+
+function didFocusFallToPage(rootEl: HTMLElement): boolean {
+  if (!rootEl.isConnected) return false;
+  let root: Node = rootEl.getRootNode();
+  let active = getActiveElement(rootEl);
+  if (!isPageActiveElement(active)) return false;
+
+  while (true) {
+    const isShadow = "host" in root;
+    const container: Element | null = isShadow
+      ? (root as ShadowRoot).host
+      : "defaultView" in root
+        ? ((root as Document).defaultView?.frameElement ?? null)
+        : null;
+    if (!container) return true;
+
+    const nextRoot = container.getRootNode();
+    if (nextRoot === root) return true;
+
+    const parentActive = getActiveElement(container);
+    if (parentActive === container) {
+      if (isShadow && !active) return false;
+    } else if (!isPageActiveElement(parentActive)) {
+      return false;
+    }
+    root = nextRoot;
+    active = parentActive;
+  }
+}
+
 const UNSAFE_CONTROL_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/;
 
@@ -573,11 +608,11 @@ export function AgentMonitor(props: AgentMonitorProps) {
   const hasFinishedSteps = model.finishedSteps.length > 0;
   const isOpen = hasFinishedSteps && open;
 
-  const focusWasInsideBeforeCommit = (() => {
+  const focusedBeforeCommit = (() => {
     const rootEl = rootRef.current;
-    if (!rootEl) return false;
+    if (!rootEl || !rootEl.isConnected) return null;
     const active = getActiveElement(rootEl);
-    return Boolean(active && rootEl.contains(active));
+    return active && rootEl.contains(active) ? active : null;
   })();
 
   useIsomorphicLayoutEffect(() => {
@@ -585,17 +620,18 @@ export function AgentMonitor(props: AgentMonitorProps) {
       setOpen(false);
     }
     const rootEl = rootRef.current;
-    if (!focusWasInsideBeforeCommit || !rootEl) return;
-    const currentActive = getActiveElement(rootEl);
-    if (currentActive && rootEl.contains(currentActive)) {
+    if (
+      !focusedBeforeCommit ||
+      focusedBeforeCommit.isConnected ||
+      !rootEl ||
+      !didFocusFallToPage(rootEl)
+    ) {
       return;
     }
     const recoveryTarget = hasFinishedSteps
       ? toggleRef.current
       : emptyStateRef.current;
-    if (recoveryTarget && getActiveElement(recoveryTarget) !== recoveryTarget) {
-      recoveryTarget.focus({ preventScroll: true });
-    }
+    recoveryTarget?.focus({ preventScroll: true });
   });
 
   const normalizedTitle = normalizeOptionalText(title);

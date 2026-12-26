@@ -474,10 +474,31 @@ const DEFAULT_SPEC: AgentMonitorProps = ${JSON.stringify(B2_RUNNING_FIXTURE)};
 const root = createRoot(document.getElementById("monitor-host")!);
 let version = 0;
 
-const renderSpec = (spec: AgentMonitorProps, remount = true) => {
+type SiblingInputMode = "none" | "idle" | "focus";
+
+function SiblingInput({ mode }: { mode: SiblingInputMode }) {
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  React.useLayoutEffect(() => {
+    if (mode === "focus") inputRef.current?.focus();
+  }, [mode]);
+  return mode === "none" ? null : (
+    <input ref={inputRef} id="sibling-outside-input" type="text" aria-label="Outside input" />
+  );
+}
+
+const renderSpec = (
+  spec: AgentMonitorProps,
+  remount = true,
+  siblingInput: SiblingInputMode = "none",
+) => {
   if (remount) version += 1;
   flushSync(() => {
-    root.render(<AgentMonitor key={version} {...spec} />);
+    root.render(
+      <>
+        <SiblingInput mode={siblingInput} />
+        <AgentMonitor key={version} {...spec} />
+      </>,
+    );
   });
 };
 
@@ -627,22 +648,29 @@ document.documentElement.dataset.fixtureReady = "yes";
     page: Page,
     spec: AgentMonitorProps,
     remount = true,
+    siblingInput: "none" | "idle" | "focus" = "none",
   ) =>
     page.evaluate(
       ({
         next,
         shouldRemount,
+        siblingMode,
       }: {
         next: AgentMonitorProps;
         shouldRemount: boolean;
+        siblingMode: "none" | "idle" | "focus";
       }) => {
         (
           window as unknown as {
-            __renderMonitorSpec: (spec: AgentMonitorProps, remount?: boolean) => void;
+            __renderMonitorSpec: (
+              spec: AgentMonitorProps,
+              remount?: boolean,
+              siblingInput?: "none" | "idle" | "focus",
+            ) => void;
           }
-        ).__renderMonitorSpec(next, shouldRemount);
+        ).__renderMonitorSpec(next, shouldRemount, siblingMode);
       },
-      { next: spec, shouldRemount: remount },
+      { next: spec, shouldRemount: remount, siblingMode: siblingInput },
     );
 
   const holdKey = async (page: Page, key: string) => {
@@ -1069,6 +1097,22 @@ document.documentElement.dataset.fixtureReady = "yes";
         await renderMonitorSpec(page, B2_RUNNING_FIXTURE, false);
         expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe(
           "after-monitor",
+        );
+        expectClosedDisclosure(await readMonitorState(page));
+
+        // Earlier sibling layout effect focusing an outside input as finishedSteps empties keeps focus there.
+        await renderMonitorSpec(page, B2_RUNNING_FIXTURE, false, "idle");
+        await page.locator("#after-monitor").focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Space");
+        await expectToggleNormalFocus("true");
+        await renderMonitorSpec(page, EMPTY_STEPS_FIXTURE, false, "focus");
+        expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe(
+          "sibling-outside-input",
+        );
+        await renderMonitorSpec(page, B2_RUNNING_FIXTURE, false, "idle");
+        expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe(
+          "sibling-outside-input",
         );
         expectClosedDisclosure(await readMonitorState(page));
 
