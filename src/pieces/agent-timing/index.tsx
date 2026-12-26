@@ -264,9 +264,7 @@ export function formatGapLabel(startSec: number, endSec: number): string {
 
 /** Stable interval ID for a gap spanning `[startSec, endSec]`. */
 export function formatGapId(startSec: number, endSec: number): string {
-  const start = startSec === 0 ? 0 : startSec;
-  const end = endSec === 0 ? 0 : endSec;
-  return `gap:${start}:${end}`;
+  return `gap:${startSec}:${endSec}`;
 }
 
 function formatThresholdSec(thresholdSec: number): string {
@@ -371,7 +369,7 @@ function validateTimingData(options: {
       typeof step.durationSec !== "number" ||
       !Number.isFinite(step.durationSec) ||
       step.durationSec < 0 ||
-      step.startSec + step.durationSec > options.runEndSec
+      step.startSec + step.durationSec > options.runEndSec + FLOAT_EPS
     ) {
       throw new TypeError(
         `AgentTiming step "${trimmedId}" durationSec must be >= 0 and fit within runEndSec`,
@@ -464,7 +462,7 @@ export function buildTimingRows(options: {
     const tool = step.tool.trim();
 
     const gapDurationSec = stepStartSec - cursorSec;
-    if (gapDurationSec >= thresholdSec) {
+    if (gapDurationSec > 0 && gapDurationSec + FLOAT_EPS >= thresholdSec) {
       rows.push({
         kind: "gap",
         id: resolveGapId(cursorSec, stepStartSec),
@@ -503,7 +501,7 @@ export function buildTimingRows(options: {
   }
 
   const trailingGapSec = options.runEndSec - cursorSec;
-  if (trailingGapSec >= thresholdSec) {
+  if (trailingGapSec > 0 && trailingGapSec + FLOAT_EPS >= thresholdSec) {
     rows.push({
       kind: "gap",
       id: resolveGapId(cursorSec, options.runEndSec),

@@ -274,6 +274,27 @@ describe("agent-timing pure calculation and formatting", () => {
       ],
     }).filter((row) => row.kind === "gap");
     expect(tinyGaps).toHaveLength(1);
+    expect(
+      buildTimingRows({
+        runStartSec: 0.1,
+        runEndSec: 0.3,
+        gapThresholdSec: 1e-10,
+        steps: [{ id: "fp-end", tool: "read_file", startSec: 0.1, durationSec: 0.2 }],
+      }).map((row) => row.id),
+    ).toEqual(["fp-end"]);
+    const fpStep: AgentTimingStep = { id: "fp-1", tool: "read_file", startSec: 22200.2, durationSec: 0.4 };
+    expect(
+      buildTimingRows({
+        runStartSec: 22200.2,
+        runEndSec: 22260.6,
+        steps: [fpStep, { id: "fp-2", tool: "grep", startSec: 22260.6, durationSec: 0 }],
+      }).flatMap((row) => (row.kind === "gap" ? [row.position] : [])),
+    ).toEqual(["between"]);
+    expect(
+      buildTimingRows({ runStartSec: 22200.2, runEndSec: 22260.6, steps: [fpStep] }).flatMap((row) =>
+        row.kind === "gap" ? [row.position] : [],
+      ),
+    ).toEqual(["trailing"]);
     expect(formatGapThresholdNote(0.0001)).toBe("Gaps >= 0.0001 s shown; no unrecorded activity inferred.");
     expect([formatDurationSec(59.999), formatDurationSec(59.9996), formatDurationSec(0.0001)]).toEqual([
       "59.999 s",
