@@ -83,6 +83,10 @@ export interface AgentGraphProps {
   title?: string;
   description?: string;
   ariaLabel?: string;
+  /**
+   * Designed and verified for modest graphs up to 6 agents, 8 tools, and 16 connections
+   * (no silent truncation for larger inputs; desktop line patterns repeat cyclically beyond 4 agents).
+   */
   agents: readonly AgentGraphAgent[];
   tools: readonly AgentGraphTool[];
   uses: readonly AgentGraphUse[];
@@ -150,6 +154,75 @@ function getActiveElement(node: HTMLElement | null): Element | null {
     return (root as Document | ShadowRoot).activeElement;
   }
   return typeof document !== "undefined" ? document.activeElement : null;
+}
+
+const FOCUS_INDICATOR_MARGIN_PX = 6;
+
+function isVisibleControl(el: HTMLElement | null): el is HTMLElement {
+  if (!el || !el.isConnected) return false;
+  if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
+  if (el.hidden || el.closest("[hidden]")) return false;
+  if (typeof window !== "undefined") {
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return el.getClientRects().length > 0;
+}
+
+function isDetailAndFocusInView(
+  panel: HTMLElement,
+  focusTarget: HTMLElement | null,
+): boolean {
+  const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+  const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+  if (viewportHeight <= 0 || viewportWidth <= 0) return true;
+
+  const panelRect = panel.getBoundingClientRect();
+  const heading = panel.querySelector<HTMLElement>('[data-slot="graph-detail-heading"]');
+  const headingRect = heading?.getBoundingClientRect() ?? null;
+
+  const startVisible =
+    panelRect.top >= 0 &&
+    panelRect.top <= viewportHeight - 44 &&
+    (headingRect === null || (headingRect.top >= 0 && headingRect.bottom <= viewportHeight));
+
+  if (!startVisible) return false;
+  if (!focusTarget) return true;
+
+  const targetRect = focusTarget.getBoundingClientRect();
+  return (
+    targetRect.top >= FOCUS_INDICATOR_MARGIN_PX &&
+    targetRect.bottom <= viewportHeight - FOCUS_INDICATOR_MARGIN_PX &&
+    targetRect.left >= FOCUS_INDICATOR_MARGIN_PX &&
+    targetRect.right <= viewportWidth - FOCUS_INDICATOR_MARGIN_PX
+  );
+}
+
+function scrollDetailIntoView(
+  panel: HTMLElement | null,
+  focusTarget: HTMLElement | null,
+): void {
+  if (!panel || typeof panel.scrollIntoView !== "function") return;
+  if (isDetailAndFocusInView(panel, focusTarget)) return;
+
+  const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+  const panelHeight = panel.getBoundingClientRect().height;
+  panel.scrollIntoView({
+    block: panelHeight > viewportHeight - 24 ? "start" : "nearest",
+    inline: "nearest",
+  });
+
+  if (isDetailAndFocusInView(panel, focusTarget)) return;
+
+  panel.scrollIntoView({ block: "start", inline: "nearest" });
+
+  if (
+    focusTarget &&
+    typeof focusTarget.scrollIntoView === "function" &&
+    !isDetailAndFocusInView(panel, focusTarget)
+  ) {
+    focusTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 }
 
 export function formatAgentNodeId(agentId: string): string {
@@ -264,7 +337,9 @@ export function buildAgentGraphModel(
     if (toolIndex === undefined) {
       throw new TypeError(`AgentGraph use references unknown toolId "${toolId}"`);
     }
-    const edgeKey = JSON.stringify([agentId, toolId]);
+    const agentNode = agents[agentIndex]!;
+    const toolNode = tools[toolIndex]!;
+    const edgeKey = JSON.stringify([agentNode.id, toolNode.id]);
     if (seenEdges.has(edgeKey)) {
       throw new TypeError(`Duplicate AgentGraph use between "${agentId}" and "${toolId}"`);
     }
@@ -281,8 +356,6 @@ export function buildAgentGraphModel(
       assertDisplaySafeText(use.label, `AgentGraph use "${agentId}" -> "${toolId}" label`, false);
     }
 
-    const agentNode = agents[agentIndex]!;
-    const toolNode = tools[toolIndex]!;
     const edgeLabel = normalizeOptionalText(use.label);
 
     agentRelated[agentIndex]!.push({
@@ -302,7 +375,7 @@ export function buildAgentGraphModel(
       edgeLabel,
     });
     uses.push({
-      id: `${agentNode.id}->${toolNode.id}`,
+      id: edgeKey,
       agentId,
       toolId,
       agentNodeId: agentNode.id,
@@ -350,8 +423,8 @@ export function formatGraphSummary(
 ): string {
   const a = model.agents.length;
   const t = model.tools.length;
-  const u = model.uses.length;
-  return `${a} ${a === 1 ? "agent" : "agents"} · ${t} ${t === 1 ? "tool" : "tools"} · ${u} ${u === 1 ? "use" : "uses"}`;
+  const c = model.uses.length;
+  return `${a} ${a === 1 ? "agent" : "agents"} · ${t} ${t === 1 ? "tool" : "tools"} · ${c} ${c === 1 ? "connection" : "connections"}`;
 }
 
 export function formatGraphAnnouncement(
@@ -448,12 +521,12 @@ function GraphEdgesSvg({
             data-slot="graph-edge"
             data-agent-id={edge.agentId}
             data-tool-id={edge.toolId}
-            data-line-pattern={isIncident ? "solid" : pattern.name}
+            data-line-pattern={pattern.name}
             data-highlighted={isIncident ? "true" : "false"}
             d={`M 0 ${y1} C 52 ${y1}, 68 ${y2}, 120 ${y2}`}
             stroke={isIncident ? "var(--foreground)" : "var(--muted-foreground)"}
             strokeWidth={isIncident ? "3" : isDimmed ? "1.25" : "1.75"}
-            strokeDasharray={isIncident ? undefined : isDimmed ? "3 4" : pattern.dashArray}
+            strokeDasharray={pattern.dashArray}
             strokeOpacity={isDimmed ? 0.3 : 0.9}
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
@@ -478,12 +551,18 @@ function GraphNodeButton({
   isSelected: boolean;
   isRelated: boolean;
   detailPanelId: string;
-  onRef: (el: HTMLButtonElement | null) => void;
+  onRef: (nodeId: string, el: HTMLButtonElement | null) => void;
   onToggle: (node: AgentGraphNode) => void;
 }) {
   const isAgent = node.kind === "agent";
   const hasWait = isAgent && node.taskWait !== undefined;
   const relatedNames = node.related.map((entry) => entry.label).join(", ");
+  const handleRef = React.useCallback(
+    (el: HTMLButtonElement | null) => {
+      onRef(node.id, el);
+    },
+    [onRef, node.id],
+  );
 
   return (
     <li
@@ -492,7 +571,7 @@ function GraphNodeButton({
       className="min-w-0 md:flex md:items-center md:py-1.5"
     >
       <Button
-        ref={onRef}
+        ref={handleRef}
         type="button"
         variant="outline"
         data-graph-node={node.id}
@@ -603,11 +682,41 @@ export function AgentGraph(props: AgentGraphProps) {
   const [uncontrolledId, setUncontrolledId] = React.useState<string | null>(() =>
     normalizeSelectionId(defaultSelectedId),
   );
-  const [lastClosedLabel, setLastClosedLabel] = React.useState<string | null>(null);
 
   const activeSelectedId = isControlled ? normalizeSelectionId(selectedId) : uncontrolledId;
   const selectedNode =
     activeSelectedId !== null ? (model.nodeById.get(activeSelectedId) ?? null) : null;
+
+  const [announcementTrack, setAnnouncementTrack] = React.useState<{
+    prevId: string | null;
+    prevLabel: string | null;
+    closedLabel: string | null;
+  }>(() => ({
+    prevId: selectedNode?.id ?? null,
+    prevLabel: selectedNode?.label ?? null,
+    closedLabel: null,
+  }));
+
+  const currentSelectedId = selectedNode?.id ?? null;
+  const currentSelectedLabel = selectedNode?.label ?? null;
+  let closedLabelForRender = announcementTrack.closedLabel;
+  if (
+    currentSelectedId !== announcementTrack.prevId ||
+    currentSelectedLabel !== announcementTrack.prevLabel
+  ) {
+    const nextClosedLabel =
+      currentSelectedId === null
+        ? announcementTrack.prevId !== null
+          ? announcementTrack.prevLabel
+          : announcementTrack.closedLabel
+        : null;
+    closedLabelForRender = nextClosedLabel;
+    setAnnouncementTrack({
+      prevId: currentSelectedId,
+      prevLabel: currentSelectedLabel,
+      closedLabel: nextClosedLabel,
+    });
+  }
 
   const relatedIds = React.useMemo(() => {
     const ids = new Set<string>();
@@ -617,49 +726,170 @@ export function AgentGraph(props: AgentGraphProps) {
     return ids;
   }, [selectedNode]);
 
-  const triggerRefs = React.useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const triggerRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const detailPanelRef = React.useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const lastSelectedIdRef = React.useRef<string | null>(selectedNode?.id ?? null);
-  const wasOpenRef = React.useRef<boolean>(selectedNode !== null);
+  const prevSelectedIdRef = React.useRef<string | null>(selectedNode?.id ?? null);
+  const prevNodeIdsRef = React.useRef<readonly string[]>([]);
+  const pendingOpenFocusIdRef = React.useRef<string | null>(null);
   const restoreFocusOnCloseRef = React.useRef<boolean>(false);
 
   const instanceId = React.useId();
   const detailPanelId = `${instanceId}-graph-detail`;
   const detailHeadingId = `${instanceId}-graph-detail-heading`;
 
-  if (selectedNode !== null) {
-    lastSelectedIdRef.current = selectedNode.id;
-  }
+  const setTriggerRef = React.useCallback((nodeId: string, el: HTMLButtonElement | null) => {
+    if (el) {
+      triggerRefs.current.set(nodeId, el);
+    } else {
+      triggerRefs.current.delete(nodeId);
+    }
+  }, []);
 
-  useIsomorphicLayoutEffect(() => {
-    const isOpen = selectedNode !== null;
-    const justOpened = !wasOpenRef.current && isOpen;
-    const justClosed = wasOpenRef.current && !isOpen;
-    wasOpenRef.current = isOpen;
+  const currentNodeIds = [
+    ...model.agents.map((agent) => agent.id),
+    ...model.tools.map((tool) => tool.id),
+  ];
 
-    if (justOpened) {
-      restoreFocusOnCloseRef.current = false;
-      const panel = detailPanelRef.current;
-      if (!panel || typeof panel.scrollIntoView !== "function") return;
-      const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-      panel.scrollIntoView({
-        block: panel.getBoundingClientRect().height > viewportHeight ? "start" : "nearest",
-        inline: "nearest",
-      });
-      return;
+  const focusBeforeCommit = (() => {
+    const rootEl = rootRef.current;
+    if (!rootEl) return { kind: "none" as const, nodeId: null as string | null };
+    const active = getActiveElement(rootEl);
+    if (!(active instanceof HTMLElement) || !rootEl.contains(active)) {
+      return { kind: "none" as const, nodeId: null as string | null };
+    }
+    if (detailPanelRef.current?.contains(active)) {
+      return {
+        kind: "detail" as const,
+        nodeId: prevSelectedIdRef.current ?? lastSelectedIdRef.current,
+      };
+    }
+    const triggerBtn = active.closest<HTMLButtonElement>("button[data-graph-node]");
+    if (triggerBtn && rootEl.contains(triggerBtn) && triggerBtn.dataset.graphNode) {
+      return { kind: "trigger" as const, nodeId: triggerBtn.dataset.graphNode };
+    }
+    return { kind: "other" as const, nodeId: null as string | null };
+  })();
+
+  const findSurvivingControl = (preferredId: string | null): HTMLElement | null => {
+    if (preferredId) {
+      const exact = triggerRefs.current.get(preferredId) ?? null;
+      if (isVisibleControl(exact)) return exact;
     }
 
-    if (justClosed && restoreFocusOnCloseRef.current) {
-      restoreFocusOnCloseRef.current = false;
-      const triggerId = lastSelectedIdRef.current;
-      const trigger = triggerId ? (triggerRefs.current.get(triggerId) ?? null) : null;
-      if (!trigger) return;
-      if (getActiveElement(trigger) !== trigger) trigger.focus();
-      if (typeof trigger.scrollIntoView === "function") {
-        trigger.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const prevIds = prevNodeIdsRef.current;
+    const preferredIdx = preferredId ? prevIds.indexOf(preferredId) : -1;
+    if (preferredIdx >= 0 && currentNodeIds.length > 0) {
+      for (let offset = 1; offset < prevIds.length; offset += 1) {
+        const forwardId = prevIds[preferredIdx + offset];
+        if (forwardId) {
+          const candidate = triggerRefs.current.get(forwardId) ?? null;
+          if (isVisibleControl(candidate)) return candidate;
+        }
+        const backwardId = prevIds[preferredIdx - offset];
+        if (backwardId) {
+          const candidate = triggerRefs.current.get(backwardId) ?? null;
+          if (isVisibleControl(candidate)) return candidate;
+        }
       }
     }
-  }, [selectedNode?.id ?? null]);
+
+    for (const id of currentNodeIds) {
+      const candidate = triggerRefs.current.get(id) ?? null;
+      if (isVisibleControl(candidate)) return candidate;
+    }
+
+    const rootEl = rootRef.current;
+    if (!rootEl) return null;
+    const controls = rootEl.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    for (const control of controls) {
+      if (isVisibleControl(control)) return control;
+    }
+    return null;
+  };
+
+  useIsomorphicLayoutEffect(() => {
+    for (const [id, el] of triggerRefs.current) {
+      if (!el.isConnected || !model.nodeById.has(id)) {
+        triggerRefs.current.delete(id);
+      }
+    }
+
+    const rootEl = rootRef.current;
+    const prevSelectedId = prevSelectedIdRef.current;
+    const nextSelectedId = selectedNode?.id ?? null;
+
+    if (nextSelectedId !== null) {
+      lastSelectedIdRef.current = nextSelectedId;
+    }
+
+    const focusRecoveredControl = (preferredId: string | null) => {
+      const target = findSurvivingControl(preferredId);
+      if (!target) return;
+      if (getActiveElement(target) !== target) {
+        target.focus({ preventScroll: true });
+      }
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    };
+
+    if (
+      nextSelectedId !== null &&
+      pendingOpenFocusIdRef.current !== null &&
+      pendingOpenFocusIdRef.current === nextSelectedId
+    ) {
+      pendingOpenFocusIdRef.current = null;
+      restoreFocusOnCloseRef.current = false;
+      const closeBtn = closeButtonRef.current;
+      if (closeBtn) {
+        if (getActiveElement(closeBtn) !== closeBtn) {
+          closeBtn.focus({ preventScroll: true });
+        }
+        scrollDetailIntoView(detailPanelRef.current, closeBtn);
+      } else {
+        scrollDetailIntoView(detailPanelRef.current, null);
+      }
+    } else if (nextSelectedId === null && restoreFocusOnCloseRef.current) {
+      restoreFocusOnCloseRef.current = false;
+      pendingOpenFocusIdRef.current = null;
+      focusRecoveredControl(lastSelectedIdRef.current);
+    } else if (focusBeforeCommit.kind !== "none" && rootEl) {
+      const currentActive = getActiveElement(rootEl);
+      const focusStillInside =
+        currentActive instanceof HTMLElement && rootEl.contains(currentActive);
+      if (!focusStillInside) {
+        focusRecoveredControl(focusBeforeCommit.nodeId ?? lastSelectedIdRef.current);
+      } else if (
+        nextSelectedId !== null &&
+        nextSelectedId !== prevSelectedId &&
+        detailPanelRef.current?.contains(currentActive)
+      ) {
+        scrollDetailIntoView(detailPanelRef.current, currentActive);
+      }
+    }
+
+    prevSelectedIdRef.current = nextSelectedId;
+    prevNodeIdsRef.current = currentNodeIds;
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    if (selectedNode === null || typeof window === "undefined") return;
+    const handleResize = () => {
+      const panel = detailPanelRef.current;
+      if (!panel) return;
+      const active = getActiveElement(panel);
+      if (active instanceof HTMLElement && panel.contains(active)) {
+        scrollDetailIntoView(panel, active);
+      }
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [selectedNode !== null]);
 
   const commitSelectedId = (nextId: string | null) => {
     if (!isControlled) setUncontrolledId(nextId);
@@ -670,8 +900,8 @@ export function AgentGraph(props: AgentGraphProps) {
 
   const closeDetail = () => {
     if (!selectedNode) return;
+    pendingOpenFocusIdRef.current = null;
     restoreFocusOnCloseRef.current = true;
-    setLastClosedLabel(selectedNode.label);
     commitSelectedId(null);
   };
 
@@ -680,16 +910,35 @@ export function AgentGraph(props: AgentGraphProps) {
       closeDetail();
       return;
     }
-    setLastClosedLabel(null);
+    restoreFocusOnCloseRef.current = false;
+    pendingOpenFocusIdRef.current = node.id;
     commitSelectedId(node.id);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (
+      event.repeat &&
+      (event.key === "Enter" ||
+        event.key === " " ||
+        event.key === "Spacebar" ||
+        event.key === "Escape")
+    ) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Escape" && selectedNode !== null) {
       event.preventDefault();
       event.stopPropagation();
       closeDetail();
     }
+  };
+
+  const handleBlur = (event: React.FocusEvent<HTMLDivElement>) => {
+    const rootEl = rootRef.current;
+    const next = event.relatedTarget;
+    if (rootEl && next instanceof Node && rootEl.contains(next)) return;
+    pendingOpenFocusIdRef.current = null;
+    restoreFocusOnCloseRef.current = false;
   };
 
   const normalizedTitle = normalizeOptionalText(title);
@@ -708,7 +957,13 @@ export function AgentGraph(props: AgentGraphProps) {
       className={className}
       contentClassName="flex min-w-0 flex-col gap-3 px-4 sm:px-6"
     >
-      <div data-slot="agent-graph" onKeyDown={handleKeyDown} className="flex min-w-0 flex-col gap-3">
+      <div
+        ref={rootRef}
+        data-slot="agent-graph"
+        onKeyDown={handleKeyDown}
+        onBlur={handleBlur}
+        className="flex min-w-0 flex-col gap-3"
+      >
         <div
           data-slot="graph-toolbar"
           className="flex min-w-0 flex-wrap items-center justify-between gap-2"
@@ -737,7 +992,10 @@ export function AgentGraph(props: AgentGraphProps) {
           data-slot="graph-announcement"
           className="m-0 min-w-0 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"
         >
-          {formatGraphAnnouncement(selectedNode, selectedNode === null ? lastClosedLabel : null)}
+          {formatGraphAnnouncement(
+            selectedNode,
+            selectedNode === null ? closedLabelForRender : null,
+          )}
         </p>
 
         {isEmpty ? (
@@ -806,7 +1064,7 @@ export function AgentGraph(props: AgentGraphProps) {
                         isSelected={selectedNode?.id === agent.id}
                         isRelated={relatedIds.has(agent.id)}
                         detailPanelId={detailPanelId}
-                        onRef={(el) => triggerRefs.current.set(agent.id, el)}
+                        onRef={setTriggerRef}
                         onToggle={handleToggleNode}
                       />
                     ))}
@@ -852,7 +1110,7 @@ export function AgentGraph(props: AgentGraphProps) {
                         isSelected={selectedNode?.id === tool.id}
                         isRelated={relatedIds.has(tool.id)}
                         detailPanelId={detailPanelId}
-                        onRef={(el) => triggerRefs.current.set(tool.id, el)}
+                        onRef={setTriggerRef}
                         onToggle={handleToggleNode}
                       />
                     ))}
@@ -906,11 +1164,12 @@ export function AgentGraph(props: AgentGraphProps) {
               </div>
 
               <Button
+                ref={closeButtonRef}
                 type="button"
                 variant="outline"
                 data-graph-detail-close=""
                 onClick={closeDetail}
-                className="h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]"
+                className="h-auto! min-h-11 min-w-11 shrink scroll-my-3 cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]"
               >
                 Close
               </Button>

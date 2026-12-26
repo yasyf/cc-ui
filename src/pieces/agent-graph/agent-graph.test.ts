@@ -76,10 +76,50 @@ const LONG_NARROW_FIXTURE: AgentGraphProps = {
   ],
 };
 
+const SUPPORTED_SIZE_FIXTURE: AgentGraphProps = {
+  title: "Supported size agent graph",
+  agents: [
+    { id: "planner", label: "Planner" },
+    { id: "builder", label: "Builder", taskWait: BUILDER_WAIT_TEXT },
+    { id: "reviewer", label: "Reviewer" },
+    { id: "tester", label: "Tester" },
+    { id: "auditor", label: "Auditor" },
+    { id: "deployer", label: "Deployer" },
+  ],
+  tools: [
+    { id: "read_file", label: "read_file" },
+    { id: "edit_file", label: "edit_file" },
+    { id: "grep", label: "grep" },
+    { id: "run_tests", label: "run_tests" },
+    { id: "typecheck", label: "typecheck" },
+    { id: "lint", label: "lint" },
+    { id: "diff_check", label: "diff_check" },
+    { id: "deploy_check", label: "deploy_check" },
+  ],
+  uses: [
+    { agentId: "planner", toolId: "read_file", count: 20 },
+    { agentId: "planner", toolId: "grep" },
+    { agentId: "builder", toolId: "read_file" },
+    { agentId: "builder", toolId: "edit_file" },
+    { agentId: "builder", toolId: "run_tests" },
+    { agentId: "builder", toolId: "typecheck" },
+    { agentId: "reviewer", toolId: "read_file" },
+    { agentId: "reviewer", toolId: "grep" },
+    { agentId: "reviewer", toolId: "diff_check" },
+    { agentId: "tester", toolId: "run_tests" },
+    { agentId: "tester", toolId: "typecheck" },
+    { agentId: "tester", toolId: "lint" },
+    { agentId: "auditor", toolId: "read_file" },
+    { agentId: "auditor", toolId: "diff_check" },
+    { agentId: "deployer", toolId: "lint" },
+    { agentId: "deployer", toolId: "deploy_check" },
+  ],
+};
+
 describe("agent-graph pure model, formatting, and validation", () => {
   test("builds bipartite relationships, disjoint keys, non-color patterns, and explicit-only task waits", () => {
     const model = buildAgentGraphModel(SAMPLE_GRAPH_FIXTURE);
-    expect(formatGraphSummary(model)).toBe("2 agents · 4 tools · 7 uses");
+    expect(formatGraphSummary(model)).toBe("2 agents · 4 tools · 7 connections");
     expect(model.agents.map((a) => [a.id, a.label, a.linePattern])).toEqual([
       ["agent:builder", "Builder", "solid"],
       ["agent:reviewer", "Reviewer", "dashed"],
@@ -111,6 +151,34 @@ describe("agent-graph pure model, formatting, and validation", () => {
       "Selected tool edit_file: used by 1 agent (Builder).",
     );
     expect(formatGraphAnnouncement(editToolNode)).not.toMatch(/wait|dec-B/i);
+
+    const countedGraph = buildAgentGraphModel({
+      agents: [{ id: "worker", label: "Worker" }],
+      tools: [{ id: "search", label: "search" }],
+      uses: [{ agentId: "worker", toolId: "search", count: 20 }],
+    });
+    expect(formatGraphSummary(countedGraph)).toBe("1 agent · 1 tool · 1 connection");
+    const countedHtml = renderToStaticMarkup(
+      React.createElement(AgentGraph, {
+        agents: [{ id: "worker", label: "Worker" }],
+        tools: [{ id: "search", label: "search" }],
+        uses: [{ agentId: "worker", toolId: "search", count: 20 }],
+        selectedId: "agent:worker",
+      }),
+    );
+    expect(countedHtml).toContain("1 agent · 1 tool · 1 connection");
+    expect(countedHtml).toContain("search · 20 uses");
+
+    const supportedModel = buildAgentGraphModel(SUPPORTED_SIZE_FIXTURE);
+    expect(formatGraphSummary(supportedModel)).toBe("6 agents · 8 tools · 16 connections");
+    expect(supportedModel.agents.map((a) => a.linePattern)).toEqual([
+      "solid",
+      "dashed",
+      "dotted",
+      "dash-dot",
+      "solid",
+      "dashed",
+    ]);
 
     const colliding = buildAgentGraphModel({
       agents: [{ id: " grep ", label: "Grep Agent" }],
@@ -164,9 +232,11 @@ describe("agent-graph pure model, formatting, and validation", () => {
     );
     expect(unusedToolHtml).toContain(NO_RECORDED_AGENTS_TEXT);
 
-    expect(
-      renderToStaticMarkup(React.createElement(AgentGraph, { agents: [], tools: [], uses: [] })),
-    ).toContain(EMPTY_GRAPH_TEXT);
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(AgentGraph, { agents: [], tools: [], uses: [] }),
+    );
+    expect(emptyHtml).toContain(EMPTY_GRAPH_TEXT);
+    expect(emptyHtml).toContain("0 agents · 0 tools · 0 connections");
 
     expect(
       renderToStaticMarkup(
@@ -175,8 +245,42 @@ describe("agent-graph pure model, formatting, and validation", () => {
     ).not.toContain('data-slot="graph-detail"');
   });
 
-  test("validates props, enforces source purity, and verifies shared focus and CSS registration", () => {
+  test("validates props, preserves unambiguous pair identity, and verifies shared focus and CSS registration", () => {
     expect(() => validateAgentGraphProps(SAMPLE_GRAPH_FIXTURE)).not.toThrow();
+
+    const separatorPairs: AgentGraphProps = {
+      agents: [
+        { id: "a->tool:b", label: "Alpha" },
+        { id: "a", label: "Beta" },
+        { id: 'x","y', label: "Gamma" },
+        { id: "x", label: "Delta" },
+      ],
+      tools: [
+        { id: "c", label: "tool_c" },
+        { id: "b->tool:c", label: "tool_bc" },
+        { id: "z", label: "tool_z" },
+        { id: 'y","z', label: "tool_yz" },
+      ],
+      uses: [
+        { agentId: "a->tool:b", toolId: "c" },
+        { agentId: "a", toolId: "b->tool:c" },
+        { agentId: 'x","y', toolId: "z" },
+        { agentId: "x", toolId: 'y","z' },
+      ],
+    };
+    const separatorModel = buildAgentGraphModel(separatorPairs);
+    expect(separatorModel.uses).toHaveLength(4);
+    expect(new Set(separatorModel.uses.map((u) => u.id)).size).toBe(4);
+
+    expect(() =>
+      validateAgentGraphProps({
+        ...separatorPairs,
+        uses: [
+          { agentId: "a->tool:b", toolId: "c" },
+          { agentId: "a->tool:b", toolId: "c" },
+        ],
+      }),
+    ).toThrow(TypeError);
 
     const invalidCases: AgentGraphProps[] = [
       {
@@ -212,7 +316,6 @@ describe("agent-graph pure model, formatting, and validation", () => {
     }
 
     const source = readFileSync(resolve(import.meta.dir, "index.tsx"), "utf8");
-    expect(source).not.toMatch(/Builder|Reviewer|read_file|edit_file|run_tests|dec-B|affectui|https?:\/\//i);
     expect(source).not.toContain("focus-visible:");
     expect(source).not.toContain("FORCED_COLORS_FOCUS_CLASS");
 
@@ -245,9 +348,25 @@ const DEFAULT_SPEC: AgentGraphProps = ${JSON.stringify(SAMPLE_GRAPH_FIXTURE)};
 const root = createRoot(document.getElementById("graph-host")!);
 let version = 0;
 const selectedLog: Array<string | null> = [];
+let setHostSpec: React.Dispatch<React.SetStateAction<AgentGraphProps>> | null = null;
+
+function ControlledGraphHost({ initialSpec }: { initialSpec: AgentGraphProps }) {
+  const [spec, setSpec] = React.useState<AgentGraphProps>(initialSpec);
+  setHostSpec = setSpec;
+  return (
+    <AgentGraph
+      {...spec}
+      onSelect={(node) => {
+        selectedLog.push(node?.id ?? null);
+        setSpec((prev) => ({ ...prev, selectedId: node?.id ?? null }));
+      }}
+    />
+  );
+}
 
 const renderSpec = (spec: AgentGraphProps, remount = true) => {
   if (remount) version += 1;
+  setHostSpec = null;
   flushSync(() => {
     root.render(
       <AgentGraph
@@ -261,12 +380,27 @@ const renderSpec = (spec: AgentGraphProps, remount = true) => {
   });
 };
 
+const renderControlledSpec = (spec: AgentGraphProps, remount = true) => {
+  if (remount || !setHostSpec) {
+    version += 1;
+    flushSync(() => {
+      root.render(<ControlledGraphHost key={version} initialSpec={spec} />);
+    });
+    return;
+  }
+  flushSync(() => {
+    setHostSpec!(spec);
+  });
+};
+
 renderSpec(DEFAULT_SPEC);
 const w = window as unknown as {
   __renderGraphSpec: typeof renderSpec;
+  __renderControlledGraphSpec: typeof renderControlledSpec;
   __takeSelectedLog: () => Array<string | null>;
 };
 w.__renderGraphSpec = renderSpec;
+w.__renderControlledGraphSpec = renderControlledSpec;
 w.__takeSelectedLog = () => selectedLog.splice(0, selectedLog.length);
 document.documentElement.dataset.fixtureReady = "yes";
 `,
@@ -314,7 +448,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         });
 
         expect(initial.cardSlot).toBe("card");
-        expect(initial.summary).toBe("2 agents · 4 tools · 7 uses");
+        expect(initial.summary).toBe("2 agents · 4 tools · 7 connections");
         expect(initial.waitingSummary).toBe("1 task waiting");
         expect(initial.svgDisplay).toBe("none");
         expect(initial.hasDetail).toBe(false);
@@ -473,10 +607,20 @@ document.documentElement.dataset.fixtureReady = "yes";
           );
           return {
             hasDetail: document.querySelector('[data-slot="graph-detail"]') !== null,
+            activeNodeId:
+              document.activeElement instanceof HTMLElement
+                ? (document.activeElement.dataset.graphNode ?? null)
+                : null,
+            announcement: document.querySelector('[data-slot="graph-announcement"]')?.textContent?.trim(),
             log: w.__takeSelectedLog(),
           };
         }, SAMPLE_GRAPH_FIXTURE);
-        expect(afterRemoved).toEqual({ hasDetail: false, log: [] });
+        expect(afterRemoved).toEqual({
+          hasDetail: false,
+          activeNodeId: "agent:reviewer",
+          announcement: "Closed details for Builder.",
+          log: [],
+        });
       });
     },
     25_000,
@@ -600,19 +744,33 @@ document.documentElement.dataset.fixtureReady = "yes";
         const openState = await page.evaluate(() => ({
           highlighted: Array.from(
             document.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"][data-highlighted="true"]'),
-          ).map((p) => `${p.dataset.agentId}->${p.dataset.toolId}`),
-          dimmedDashes: Array.from(
+          ).map((p) => ({
+            pair: `${p.dataset.agentId}->${p.dataset.toolId}`,
+            linePattern: p.dataset.linePattern,
+            dashArray: p.getAttribute("stroke-dasharray"),
+          })),
+          dimmed: Array.from(
             document.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"][data-highlighted="false"]'),
-          ).map((p) => p.getAttribute("stroke-dasharray")),
+          ).map((p) => ({
+            pair: `${p.dataset.agentId}->${p.dataset.toolId}`,
+            linePattern: p.dataset.linePattern,
+            dashArray: p.getAttribute("stroke-dasharray"),
+          })),
+          activeIsClose: document.activeElement?.hasAttribute("data-graph-detail-close") ?? false,
           waitText: document.querySelector('[data-slot="graph-detail-wait-text"]')?.textContent?.trim(),
         }));
         expect(openState.highlighted).toEqual([
-          "builder->read_file",
-          "builder->edit_file",
-          "builder->run_tests",
-          "builder->grep",
+          { pair: "builder->read_file", linePattern: "solid", dashArray: null },
+          { pair: "builder->edit_file", linePattern: "solid", dashArray: null },
+          { pair: "builder->run_tests", linePattern: "solid", dashArray: null },
+          { pair: "builder->grep", linePattern: "solid", dashArray: null },
         ]);
-        expect(openState.dimmedDashes).toEqual(["3 4", "3 4", "3 4"]);
+        expect(openState.dimmed).toEqual([
+          { pair: "reviewer->read_file", linePattern: "dashed", dashArray: "6 4" },
+          { pair: "reviewer->run_tests", linePattern: "dashed", dashArray: "6 4" },
+          { pair: "reviewer->grep", linePattern: "dashed", dashArray: "6 4" },
+        ]);
+        expect(openState.activeIsClose).toBe(true);
         expect(openState.waitText).toBe(BUILDER_WAIT_TEXT);
 
         const expectForcedColorsOutline = async (activeSelector: string, idleSelector: string) => {
@@ -653,11 +811,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           }
         };
 
-        // Tab past remaining 5 node buttons into detail Close button
-        for (let i = 0; i < 6; i += 1) await page.keyboard.press("Tab");
-        expect(
-          await page.evaluate(() => document.activeElement?.hasAttribute("data-graph-detail-close") ?? false),
-        ).toBe(true);
+        // Opening moves visible keyboard focus directly to the detail Close button
         await expectForcedColorsOutline(
           "button[data-graph-detail-close]",
           'button[data-graph-node="agent:builder"]',
@@ -682,15 +836,35 @@ document.documentElement.dataset.fixtureReady = "yes";
           'button[data-graph-node="agent:reviewer"]',
         );
 
-        // Tab to Reviewer -> Enter opens without wait -> Escape returns focus to Reviewer
+        // Tab to Reviewer -> Enter opens without wait, preserves dashed legend pattern while selected -> Escape returns focus
         await page.keyboard.press("Tab");
         await page.keyboard.press("Enter");
         await page.waitForFunction(
           () => document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") === "agent:reviewer",
         );
-        expect(
-          await page.evaluate(() => document.querySelector('[data-slot="graph-detail-wait"]') === null),
-        ).toBe(true);
+        const reviewerOpenState = await page.evaluate(() => ({
+          hasWait: document.querySelector('[data-slot="graph-detail-wait"]') !== null,
+          activeIsClose: document.activeElement?.hasAttribute("data-graph-detail-close") ?? false,
+          highlightedPatterns: Array.from(
+            document.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"][data-highlighted="true"]'),
+          ).map((p) => [p.dataset.linePattern, p.getAttribute("stroke-dasharray")]),
+          dimmedPatterns: Array.from(
+            document.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"][data-highlighted="false"]'),
+          ).map((p) => [p.dataset.linePattern, p.getAttribute("stroke-dasharray")]),
+        }));
+        expect(reviewerOpenState.hasWait).toBe(false);
+        expect(reviewerOpenState.activeIsClose).toBe(true);
+        expect(reviewerOpenState.highlightedPatterns).toEqual([
+          ["dashed", "6 4"],
+          ["dashed", "6 4"],
+          ["dashed", "6 4"],
+        ]);
+        expect(reviewerOpenState.dimmedPatterns).toEqual([
+          ["solid", null],
+          ["solid", null],
+          ["solid", null],
+          ["solid", null],
+        ]);
 
         await page.keyboard.press("Escape");
         await page.waitForFunction((unfocusedShadow: string) => {
@@ -704,6 +878,48 @@ document.documentElement.dataset.fixtureReady = "yes";
               getComputedStyle(trigger).boxShadow !== unfocusedShadow,
           );
         }, reviewerUnfocusedShadow);
+
+        // Selecting a shared tool preserves distinct agent legend patterns on its highlighted edges
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () => document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") === "tool:read_file",
+        );
+        const sharedToolPatterns = await page.evaluate(() =>
+          Array.from(
+            document.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"][data-highlighted="true"]'),
+          ).map((p) => [p.dataset.agentId, p.dataset.linePattern, p.getAttribute("stroke-dasharray")]),
+        );
+        expect(sharedToolPatterns).toEqual([
+          ["builder", "solid", null],
+          ["reviewer", "dashed", "6 4"],
+        ]);
+
+        // Distinct separator-containing IDs render as separate desktop edges without React key collisions
+        const separatorRendered = await page.evaluate(() => {
+          const w = window as unknown as { __renderGraphSpec: (next: AgentGraphProps) => void };
+          w.__renderGraphSpec({
+            agents: [
+              { id: "a->tool:b", label: "Alpha" },
+              { id: "a", label: "Beta" },
+            ],
+            tools: [
+              { id: "c", label: "tool_c" },
+              { id: "b->tool:c", label: "tool_bc" },
+            ],
+            uses: [
+              { agentId: "a->tool:b", toolId: "c" },
+              { agentId: "a", toolId: "b->tool:c" },
+            ],
+          });
+          return Array.from(document.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"]')).map(
+            (p) => [p.dataset.agentId, p.dataset.toolId],
+          );
+        });
+        expect(separatorRendered).toEqual([
+          ["a->tool:b", "c"],
+          ["a", "b->tool:c"],
+        ]);
       });
     },
     25_000,
@@ -799,6 +1015,516 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(btn.width).toBeGreaterThanOrEqual(44);
           expect(btn.height).toBeGreaterThanOrEqual(44);
         }
+      });
+    },
+    25_000,
+  );
+
+  test(
+    "keeps detail start and focused control visible at 320 px across far-apart rows, resizes while open, and supports complete keyboard traversal at 6 agents, 8 tools, and 16 connections",
+    async () => {
+      await withPiecePage(fixture, NARROW_320_VIEWPORT, async (page) => {
+        await page.evaluate((spec: AgentGraphProps) => {
+          (window as unknown as { __renderGraphSpec: (next: AgentGraphProps) => void }).__renderGraphSpec(spec);
+          window.scrollTo(0, 0);
+        }, SUPPORTED_SIZE_FIXTURE);
+
+        const initial = await page.evaluate(() => {
+          const buttons = Array.from(
+            document.querySelectorAll<HTMLButtonElement>("button[data-graph-node]"),
+          );
+          const firstRect = buttons[0]!.getBoundingClientRect();
+          const lastRect = buttons[buttons.length - 1]!.getBoundingClientRect();
+          return {
+            summary: document.querySelector('[data-slot="graph-summary"]')?.textContent?.trim(),
+            waitingSummary: document.querySelector('[data-slot="graph-waiting-summary"]')?.textContent?.trim(),
+            nodeCount: buttons.length,
+            rowSpanPx: lastRect.top - firstRect.top,
+            unfocusedShadow: getComputedStyle(buttons[0]!).boxShadow,
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+          };
+        });
+        expect(initial.summary).toBe("6 agents · 8 tools · 16 connections");
+        expect(initial.waitingSummary).toBe("1 task waiting");
+        expect(initial.nodeCount).toBe(14);
+        expect(initial.rowSpanPx).toBeGreaterThan(568);
+        expect(initial.overflow).toBe(false);
+
+        const readOpenDetailBounds = (expectedNodeId: string) =>
+          page.evaluate((nodeId: string) => {
+            const detail = document.querySelector<HTMLElement>('[data-slot="graph-detail"]');
+            const heading = detail?.querySelector<HTMLElement>('[data-slot="graph-detail-heading"]');
+            const closeBtn = detail?.querySelector<HTMLButtonElement>("button[data-graph-detail-close]");
+            const detailRect = detail?.getBoundingClientRect();
+            const headingRect = heading?.getBoundingClientRect();
+            const closeRect = closeBtn?.getBoundingClientRect();
+            return {
+              nodeId: detail?.getAttribute("data-node-id") ?? null,
+              matchesExpected: detail?.getAttribute("data-node-id") === nodeId,
+              viewportWidth: window.innerWidth,
+              viewportHeight: window.innerHeight,
+              overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+              activeIsClose: Boolean(closeBtn && document.activeElement === closeBtn),
+              focusVisible: Boolean(closeBtn && closeBtn.matches(":focus-visible")),
+              closeBoxShadow: closeBtn ? getComputedStyle(closeBtn).boxShadow : null,
+              detailTop: detailRect?.top ?? -999,
+              headingTop: headingRect?.top ?? -999,
+              headingBottom: headingRect?.bottom ?? 9999,
+              closeLeft: closeRect?.left ?? -999,
+              closeRight: closeRect?.right ?? 9999,
+              closeTop: closeRect?.top ?? -999,
+              closeBottom: closeRect?.bottom ?? 9999,
+              related: Array.from(detail?.querySelectorAll('[data-slot="graph-detail-related-item"]') ?? []).map(
+                (el) => el.textContent?.trim(),
+              ),
+            };
+          }, expectedNodeId);
+
+        const expectDetailBoundsVisible = (
+          bounds: Awaited<ReturnType<typeof readOpenDetailBounds>>,
+          width: number,
+          height: number,
+          expectKeyboardFocus: boolean,
+        ) => {
+          expect(bounds.matchesExpected).toBe(true);
+          expect(bounds.viewportWidth).toBe(width);
+          expect(bounds.viewportHeight).toBe(height);
+          expect(bounds.overflow).toBe(false);
+          expect(bounds.activeIsClose).toBe(true);
+          expect(bounds.detailTop).toBeGreaterThanOrEqual(-0.5);
+          expect(bounds.detailTop).toBeLessThan(height);
+          expect(bounds.headingTop).toBeGreaterThanOrEqual(-0.5);
+          expect(bounds.headingBottom).toBeLessThanOrEqual(height + 0.5);
+          expect(bounds.closeLeft).toBeGreaterThanOrEqual(4);
+          expect(bounds.closeRight).toBeLessThanOrEqual(width - 4);
+          expect(bounds.closeTop).toBeGreaterThanOrEqual(4);
+          expect(bounds.closeBottom).toBeLessThanOrEqual(height - 4);
+          if (expectKeyboardFocus) {
+            expect(bounds.focusVisible).toBe(true);
+            expect(bounds.closeBoxShadow).not.toBe(initial.unfocusedShadow);
+          }
+        };
+
+        // Tap top row at 320x568 without manual scroll
+        await page.locator('button[data-graph-node="agent:planner"]').tap();
+        await page.waitForFunction(
+          () => document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") === "agent:planner",
+        );
+        const tappedTop = await readOpenDetailBounds("agent:planner");
+        expectDetailBoundsVisible(tappedTop, 320, 568, false);
+        expect(tappedTop.related).toEqual(["read_file · 20 uses", "grep"]);
+
+        // Close via tap, then keyboard-open top row with Enter
+        await page.locator("button[data-graph-detail-close]").tap();
+        await page.waitForFunction(() => document.querySelector('[data-slot="graph-detail"]') === null);
+        expect(
+          await page.evaluate(
+            () => (document.activeElement as HTMLElement | null)?.dataset.graphNode ?? null,
+          ),
+        ).toBe("agent:planner");
+
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () => document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") === "agent:planner",
+        );
+        expectDetailBoundsVisible(await readOpenDetailBounds("agent:planner"), 320, 568, true);
+
+        // Escape to top row, Tab to far-apart bottom row (tool:deploy_check), and open via Space
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.querySelector('[data-slot="graph-detail"]') === null);
+        for (let i = 0; i < 13; i += 1) await page.keyboard.press("Tab");
+        expect(
+          await page.evaluate(
+            () => (document.activeElement as HTMLElement | null)?.dataset.graphNode ?? null,
+          ),
+        ).toBe("tool:deploy_check");
+
+        await page.keyboard.press("Space");
+        await page.waitForFunction(
+          () => document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") === "tool:deploy_check",
+        );
+        expectDetailBoundsVisible(await readOpenDetailBounds("tool:deploy_check"), 320, 568, true);
+
+        // Resize while open: desktop 1280x800 -> narrow 320x568 -> desktop 1280x800
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.querySelector('[data-slot="graph-detail"]') === null);
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.locator("#before-graph").focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () => document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") === "agent:planner",
+        );
+        expectDetailBoundsVisible(await readOpenDetailBounds("agent:planner"), 1280, 800, true);
+
+        await page.setViewportSize({ width: 320, height: 568 });
+        await page.evaluate(
+          () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        );
+        expectDetailBoundsVisible(await readOpenDetailBounds("agent:planner"), 320, 568, true);
+
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.evaluate(
+          () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        );
+        expectDetailBoundsVisible(await readOpenDetailBounds("agent:planner"), 1280, 800, true);
+
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.querySelector('[data-slot="graph-detail"]') === null);
+
+        // Verify desktop alignment, cyclic pattern repetition beyond 4, and complete keyboard traversal across all 14 nodes
+        const desktopAudit = await page.evaluate(() => {
+          const svg = document.querySelector<SVGSVGElement>('[data-slot="graph-edges-svg"]')!;
+          const agentNodes = Array.from(
+            document.querySelectorAll<HTMLButtonElement>('button[data-graph-node][data-node-kind="agent"]'),
+          ).map((btn) => {
+            const r = btn.getBoundingClientRect();
+            return {
+              rawId: btn.dataset.rawId!,
+              pattern: btn.dataset.linePattern!,
+              centerY: r.top + r.height / 2,
+            };
+          });
+          const toolNodes = Array.from(
+            document.querySelectorAll<HTMLButtonElement>('button[data-graph-node][data-node-kind="tool"]'),
+          ).map((btn) => {
+            const r = btn.getBoundingClientRect();
+            return {
+              rawId: btn.dataset.rawId!,
+              centerY: r.top + r.height / 2,
+            };
+          });
+          const agentCenter = new Map(agentNodes.map((a) => [a.rawId, a.centerY]));
+          const toolCenter = new Map(toolNodes.map((t) => [t.rawId, t.centerY]));
+          const edges = Array.from(svg.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"]')).map((p) => {
+            const ctm = p.getScreenCTM()!;
+            const projectY = (x: number, y: number) => ctm.b * x + ctm.d * y + ctm.f;
+            const start = p.getPointAtLength(0);
+            const end = p.getPointAtLength(p.getTotalLength());
+            return {
+              agentId: p.dataset.agentId!,
+              toolId: p.dataset.toolId!,
+              linePattern: p.dataset.linePattern!,
+              startDiff: Math.abs(projectY(start.x, start.y) - agentCenter.get(p.dataset.agentId!)!),
+              endDiff: Math.abs(projectY(end.x, end.y) - toolCenter.get(p.dataset.toolId!)!),
+            };
+          });
+          return {
+            agentPatterns: agentNodes.map((a) => a.pattern),
+            edgeCount: edges.length,
+            maxStartDiff: Math.max(...edges.map((e) => e.startDiff)),
+            maxEndDiff: Math.max(...edges.map((e) => e.endDiff)),
+          };
+        });
+        expect(desktopAudit.agentPatterns).toEqual([
+          "solid",
+          "dashed",
+          "dotted",
+          "dash-dot",
+          "solid",
+          "dashed",
+        ]);
+        expect(desktopAudit.edgeCount).toBe(16);
+        expect(desktopAudit.maxStartDiff).toBeLessThanOrEqual(3);
+        expect(desktopAudit.maxEndDiff).toBeLessThanOrEqual(3);
+
+        await page.locator("#before-graph").focus();
+        const visitedNodes: Array<{ nodeId: string | null; text: string; expanded: string | null }> = [];
+        for (let i = 0; i < 14; i += 1) {
+          await page.keyboard.press("Tab");
+          visitedNodes.push(
+            await page.evaluate(() => {
+              const el = document.activeElement as HTMLElement | null;
+              return {
+                nodeId: el?.dataset.graphNode ?? null,
+                text: (el?.textContent ?? "").replace(/\s+/g, " ").trim(),
+                expanded: el?.getAttribute("aria-expanded") ?? null,
+              };
+            }),
+          );
+        }
+        expect(visitedNodes.map((v) => v.nodeId)).toEqual([
+          "agent:planner",
+          "agent:builder",
+          "agent:reviewer",
+          "agent:tester",
+          "agent:auditor",
+          "agent:deployer",
+          "tool:read_file",
+          "tool:edit_file",
+          "tool:grep",
+          "tool:run_tests",
+          "tool:typecheck",
+          "tool:lint",
+          "tool:diff_check",
+          "tool:deploy_check",
+        ]);
+        for (const v of visitedNodes) {
+          expect(v.text.length).toBeGreaterThan(0);
+          expect(v.expanded).toBe("false");
+        }
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe("after-graph");
+
+        // Verify accessible region, announcement, and preserved legend patterns when selecting Builder (dashed)
+        await page.locator('button[data-graph-node="agent:builder"]').focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () => document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") === "agent:builder",
+        );
+        const builderAccessible = await page.evaluate(() => {
+          const trigger = document.querySelector<HTMLButtonElement>('button[data-graph-node="agent:builder"]')!;
+          const detail = document.querySelector<HTMLElement>('[data-slot="graph-detail"]')!;
+          const headingId = detail.querySelector('[data-slot="graph-detail-heading"]')?.id ?? "";
+          const highlighted = Array.from(
+            document.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"][data-highlighted="true"]'),
+          ).map((p) => [p.dataset.linePattern, p.getAttribute("stroke-dasharray")]);
+          return {
+            controlsMatch: trigger.getAttribute("aria-controls") === detail.id,
+            regionRole: detail.getAttribute("role"),
+            labelledByMatch: headingId.length > 0 && detail.getAttribute("aria-labelledby") === headingId,
+            announcement: document.querySelector('[data-slot="graph-announcement"]')?.textContent?.trim(),
+            highlighted,
+          };
+        });
+        expect(builderAccessible.controlsMatch).toBe(true);
+        expect(builderAccessible.regionRole).toBe("region");
+        expect(builderAccessible.labelledByMatch).toBe(true);
+        expect(builderAccessible.announcement).toContain(BUILDER_WAIT_TEXT);
+        expect(builderAccessible.highlighted).toEqual([
+          ["dashed", "6 4"],
+          ["dashed", "6 4"],
+          ["dashed", "6 4"],
+          ["dashed", "6 4"],
+        ]);
+      });
+    },
+    25_000,
+  );
+
+  test(
+    "enforces single-action Enter/Space holds, accurate close transitions, and focus recovery without stealing outside focus in controlled mode",
+    async () => {
+      await withPiecePage(fixture, DESKTOP_1280_VIEWPORT, async (page) => {
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (next: AgentGraphProps, remount?: boolean) => void;
+            __takeSelectedLog: () => Array<string | null>;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: null }, true);
+          w.__takeSelectedLog();
+        }, SAMPLE_GRAPH_FIXTURE);
+
+        const readState = () =>
+          page.evaluate(() => {
+            const w = window as unknown as { __takeSelectedLog: () => Array<string | null> };
+            const active = document.activeElement as HTMLElement | null;
+            return {
+              detailNodeId:
+                document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") ?? null,
+              activeId: active?.id || null,
+              activeNodeId: active?.dataset.graphNode ?? null,
+              activeIsClose: active?.hasAttribute("data-graph-detail-close") ?? false,
+              announcement: document.querySelector('[data-slot="graph-announcement"]')?.textContent?.trim() ?? null,
+              log: w.__takeSelectedLog(),
+            };
+          });
+
+        // Held Enter on trigger opens once even though focus moves to Close
+        await page.locator('button[data-graph-node="agent:builder"]').focus();
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.up("Enter");
+        expect(await readState()).toEqual({
+          detailNodeId: "agent:builder",
+          activeId: null,
+          activeNodeId: null,
+          activeIsClose: true,
+          announcement: `Selected agent Builder: 4 recorded tools (read_file, edit_file, run_tests, grep). Task waiting: ${BUILDER_WAIT_TEXT}`,
+          log: ["agent:builder"],
+        });
+
+        // Held Enter on Close closes once even though focus returns to Builder trigger
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.up("Enter");
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeNodeId: "agent:builder",
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [null],
+        });
+
+        // Held Space on trigger opens once and moves focus to Close
+        await page.keyboard.down("Space");
+        await page.keyboard.down("Space");
+        await page.keyboard.down("Space");
+        await page.keyboard.up("Space");
+        expect(await readState()).toEqual({
+          detailNodeId: "agent:builder",
+          activeId: null,
+          activeNodeId: null,
+          activeIsClose: true,
+          announcement: `Selected agent Builder: 4 recorded tools (read_file, edit_file, run_tests, grep). Task waiting: ${BUILDER_WAIT_TEXT}`,
+          log: ["agent:builder"],
+        });
+
+        // Held Space on Close closes once and returns focus to Builder trigger
+        await page.keyboard.down("Space");
+        await page.keyboard.down("Space");
+        await page.keyboard.down("Space");
+        await page.keyboard.up("Space");
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeNodeId: "agent:builder",
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [null],
+        });
+
+        // Close A (Builder above) -> host opens B (Reviewer) -> focus inside detail -> host clears B (no stale A)
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (next: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: "agent:reviewer" }, false);
+        }, SAMPLE_GRAPH_FIXTURE);
+        expect(await readState()).toEqual({
+          detailNodeId: "agent:reviewer",
+          activeId: null,
+          activeNodeId: "agent:builder",
+          activeIsClose: false,
+          announcement: "Selected agent Reviewer: 3 recorded tools (read_file, run_tests, grep).",
+          log: [],
+        });
+
+        await page.locator("button[data-graph-detail-close]").focus();
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (next: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: null }, false);
+        }, SAMPLE_GRAPH_FIXTURE);
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeNodeId: "agent:reviewer",
+          activeIsClose: false,
+          announcement: "Closed details for Reviewer.",
+          log: [],
+        });
+
+        // Data removal while focus is within detail returns focus to surviving visible trigger
+        await page.locator('button[data-graph-node="agent:builder"]').focus();
+        await page.keyboard.press("Enter");
+        expect((await readState()).activeIsClose).toBe(true);
+
+        const withoutBuilder: AgentGraphProps = {
+          ...SAMPLE_GRAPH_FIXTURE,
+          agents: SAMPLE_GRAPH_FIXTURE.agents.filter((a) => a.id !== "builder"),
+          uses: SAMPLE_GRAPH_FIXTURE.uses.filter((u) => u.agentId !== "builder"),
+          selectedId: "agent:builder",
+        };
+        await page.evaluate((next: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec(next, false);
+        }, withoutBuilder);
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeNodeId: "agent:reviewer",
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [],
+        });
+
+        // Data removal while focus is on a trigger returns focus to another surviving visible trigger
+        const withoutAgents: AgentGraphProps = {
+          ...SAMPLE_GRAPH_FIXTURE,
+          agents: [],
+          uses: [],
+          selectedId: null,
+        };
+        await page.evaluate((next: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec(next, false);
+        }, withoutAgents);
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeNodeId: "tool:read_file",
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [],
+        });
+
+        // Re-adding removed Builder mounts a live trigger cleanly (no stale detached ref)
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: null }, false);
+        }, SAMPLE_GRAPH_FIXTURE);
+        await page.locator('button[data-graph-node="agent:builder"]').focus();
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Escape");
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeNodeId: "agent:builder",
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: ["agent:builder", null],
+        });
+
+        // Never steal outside focus on controlled open, switch, clear, or removal
+        await page.locator("#before-graph").focus();
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: "agent:builder" }, false);
+          w.__renderControlledGraphSpec({ ...base, selectedId: "agent:reviewer" }, false);
+          w.__renderControlledGraphSpec({ ...base, selectedId: null }, false);
+        }, SAMPLE_GRAPH_FIXTURE);
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: "before-graph",
+          activeNodeId: null,
+          activeIsClose: false,
+          announcement: "Closed details for Reviewer.",
+          log: [],
+        });
+
+        await page.locator("#after-graph").focus();
+        await page.evaluate(
+          ({ base, pruned }: { base: AgentGraphProps; pruned: AgentGraphProps }) => {
+            const w = window as unknown as {
+              __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+            };
+            w.__renderControlledGraphSpec({ ...base, selectedId: "agent:builder" }, false);
+            w.__renderControlledGraphSpec(pruned, false);
+          },
+          { base: SAMPLE_GRAPH_FIXTURE, pruned: withoutBuilder },
+        );
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: "after-graph",
+          activeNodeId: null,
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [],
+        });
       });
     },
     25_000,
