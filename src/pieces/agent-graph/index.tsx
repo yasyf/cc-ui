@@ -156,16 +156,39 @@ function getActiveElement(node: Element | null): Element | null {
   return typeof document !== "undefined" ? document.activeElement : null;
 }
 
-function isFocusInside(rootEl: HTMLElement | null): boolean {
+function isNoFocusedControl(active: Element | null): boolean {
+  if (!active) return true;
+  const doc = active.ownerDocument;
+  return active === doc?.body || active === doc?.documentElement;
+}
+
+function shouldRestoreFocusOnClose(rootEl: HTMLElement | null): boolean {
   if (!rootEl || !rootEl.isConnected) return false;
-  const active = getActiveElement(rootEl);
-  if (!active || !rootEl.contains(active)) return false;
-  let frame = rootEl.ownerDocument?.defaultView?.frameElement ?? null;
-  while (frame) {
-    if (getActiveElement(frame) !== frame) return false;
-    frame = frame.ownerDocument?.defaultView?.frameElement ?? null;
+  let root: Node = rootEl.getRootNode();
+  let active = getActiveElement(rootEl);
+  let heldOutside = !isNoFocusedControl(active) && !rootEl.contains(active);
+
+  while (true) {
+    const isShadow = "host" in root;
+    const container: Element | null = isShadow
+      ? (root as ShadowRoot).host
+      : "defaultView" in root
+        ? ((root as Document).defaultView?.frameElement ?? null)
+        : null;
+    if (!container) return !heldOutside;
+
+    const nextRoot = container.getRootNode();
+    if (nextRoot === root) return !heldOutside;
+
+    const parentActive = getActiveElement(container);
+    if (parentActive === container) {
+      if (isShadow && !active) heldOutside = true;
+    } else {
+      heldOutside = !isNoFocusedControl(parentActive);
+    }
+    root = nextRoot;
+    active = parentActive;
   }
-  return true;
 }
 
 const FOCUS_INDICATOR_MARGIN_PX = 6;
@@ -967,7 +990,7 @@ export function AgentGraph(props: AgentGraphProps) {
   const closeDetail = () => {
     if (!selectedNode) return;
     pendingOpenFocusIdRef.current = null;
-    restoreFocusOnCloseRef.current = isFocusInside(rootRef.current);
+    restoreFocusOnCloseRef.current = shouldRestoreFocusOnClose(rootRef.current);
     commitSelectedId(null);
   };
 

@@ -1716,6 +1716,37 @@ document.documentElement.dataset.fixtureReady = "yes";
           log: [null],
         });
 
+        // Pointer Close while nothing is focused (document.body) still returns focus to the trigger
+        const activeIsBodyBeforeClose = await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: "agent:builder" }, false);
+          if (
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement !== document.body
+          ) {
+            document.activeElement.blur();
+          }
+          document
+            .querySelector<HTMLButtonElement>("button[data-graph-detail-close]")!
+            .addEventListener("mousedown", (event) => event.preventDefault(), {
+              capture: true,
+              once: true,
+            });
+          return document.activeElement === document.body;
+        }, SAMPLE_GRAPH_FIXTURE);
+        expect(activeIsBodyBeforeClose).toBe(true);
+        await page.locator("button[data-graph-detail-close]").click();
+        expect(await readState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeNodeId: "agent:builder",
+          activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [null],
+        });
+
         await page.locator("#after-graph").focus();
         await page.evaluate(
           ({ base, pruned }: { base: AgentGraphProps; pruned: AgentGraphProps }) => {
