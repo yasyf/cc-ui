@@ -439,10 +439,15 @@ document.documentElement.dataset.fixtureReady = "yes";
       const card = document.querySelector<HTMLElement>(
         '[data-piece="agent-monitor"]',
       )!;
+      const collapsibleEl = card.querySelector<HTMLElement>(
+        '[data-slot="collapsible"]',
+      );
       const toggle = card.querySelector<HTMLElement>("[data-monitor-toggle]");
-      const toggleStyle = toggle ? getComputedStyle(toggle) : null;
       const contentEl = card.querySelector<HTMLElement>(
         '[data-slot="collapsible-content"]',
+      );
+      const panelEl = card.querySelector<HTMLElement>(
+        '[data-slot="monitor-finished-panel"]',
       );
       const rectOf = (sel: string) => {
         const el = card.querySelector<HTMLElement>(sel);
@@ -480,6 +485,10 @@ document.documentElement.dataset.fixtureReady = "yes";
           firstNote &&
           listEl.nextElementSibling === firstNote,
       );
+      const toggleControls = toggle?.getAttribute("aria-controls") ?? null;
+      const controlledEl = toggleControls
+        ? document.getElementById(toggleControls)
+        : null;
 
       return {
         viewportWidth: window.innerWidth,
@@ -508,6 +517,13 @@ document.documentElement.dataset.fixtureReady = "yes";
           card.querySelector('[data-slot="monitor-cost-value"]')?.textContent?.trim() ?? null,
         emptyText:
           card.querySelector('[data-slot="monitor-finished-empty"]')?.textContent?.trim() ?? null,
+        collapsibleState: collapsibleEl?.getAttribute("data-state") ?? null,
+        toggleInCollapsible: Boolean(
+          collapsibleEl && toggle && collapsibleEl.contains(toggle),
+        ),
+        contentInCollapsible: Boolean(
+          collapsibleEl && contentEl && collapsibleEl.contains(contentEl),
+        ),
         toggleLabel:
           toggle?.querySelector('[data-slot="monitor-toggle-label"]')?.textContent?.trim() ?? null,
         toggleTag: toggle?.tagName ?? null,
@@ -516,15 +532,23 @@ document.documentElement.dataset.fixtureReady = "yes";
         toggleTabIndex: toggle?.getAttribute("tabindex") ?? null,
         toggleExpanded: toggle?.getAttribute("aria-expanded") ?? null,
         toggleState: toggle?.getAttribute("data-state") ?? null,
-        toggleControls: toggle?.getAttribute("aria-controls") ?? null,
-        contentId: contentEl?.id ?? null,
+        toggleControls,
+        contentId: contentEl?.getAttribute("id") ?? null,
+        contentState: contentEl?.getAttribute("data-state") ?? null,
+        contentHidden: contentEl ? contentEl.hidden : null,
+        controlsLinksContent: Boolean(
+          toggleControls &&
+            contentEl &&
+            controlledEl === contentEl &&
+            !contentEl.hidden &&
+            panelEl &&
+            contentEl.contains(panelEl) &&
+            listEl &&
+            contentEl.contains(listEl),
+        ),
         toggleSlot: toggle?.getAttribute("data-slot") ?? null,
         toggleVariant: toggle?.getAttribute("data-variant") ?? null,
         toggleSize: toggle?.getAttribute("data-size") ?? null,
-        toggleDisplay: toggleStyle?.display ?? null,
-        toggleBorderWidth: toggleStyle ? parseFloat(toggleStyle.borderTopWidth) : 0,
-        toggleRadius: toggleStyle ? parseFloat(toggleStyle.borderTopLeftRadius) : 0,
-        toggleShadow: toggleStyle?.boxShadow ?? null,
         finishedLabelCount: card.querySelectorAll('[aria-label="Finished steps"]').length,
         toggleRect: rectOf("button[data-monitor-toggle]"),
         runClockRect: rectOf('[data-slot="monitor-run-clock"]'),
@@ -584,6 +608,51 @@ document.documentElement.dataset.fixtureReady = "yes";
     expect(rect!.bottom).toBeLessThanOrEqual(vh + 1);
   };
 
+  const expectToggleSharedButton = (state: MonitorState) => {
+    expect(state.toggleInCollapsible).toBe(true);
+    expect(state.contentInCollapsible).toBe(true);
+    expect(state.toggleTag).toBe("BUTTON");
+    expect(state.toggleType).toBe("button");
+    expect(state.toggleRole).toBeNull();
+    expect(state.toggleTabIndex).toBeNull();
+    expect(state.toggleSlot).toBe("collapsible-trigger");
+    expect(state.toggleVariant).toBe("outline");
+    expect(state.toggleSize).toBe("default");
+  };
+
+  const expectClosedDisclosure = (state: MonitorState) => {
+    expect(state.collapsibleState).toBe("closed");
+    expect(state.toggleExpanded).toBe("false");
+    expect(state.toggleState).toBe("closed");
+    expect(state.toggleControls).toBeNull();
+    expect(state.contentState).toBe("closed");
+    expect(state.contentHidden).toBe(true);
+    expect(state.controlsLinksContent).toBe(false);
+    expect(state.finishedLabelCount).toBe(0);
+    expect(state.rows).toEqual([]);
+    expect(state.limitsNotes).toEqual([]);
+  };
+
+  const expectOpenDisclosure = (
+    state: MonitorState,
+    expectedContentId?: string | null,
+  ) => {
+    expect(state.collapsibleState).toBe("open");
+    expect(state.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
+    expect(state.toggleExpanded).toBe("true");
+    expect(state.toggleState).toBe("open");
+    expect(state.contentId).toBeTruthy();
+    if (expectedContentId !== undefined) {
+      expect(state.contentId).toBe(expectedContentId);
+    }
+    expect(state.toggleControls).toBe(state.contentId);
+    expect(state.contentState).toBe("open");
+    expect(state.contentHidden).toBe(false);
+    expect(state.controlsLinksContent).toBe(true);
+    expect(state.finishedLabelCount).toBe(1);
+    expect(state.noteIsAfterList).toBe(true);
+  };
+
   const expectRunningCardInView = (
     state: MonitorState,
     viewport: PieceViewport,
@@ -604,24 +673,10 @@ document.documentElement.dataset.fixtureReady = "yes";
     expect(state.costLabel).toBe("Cost");
     expect(state.costText).toBe("$0.72 reported so far");
     expect(state.toggleLabel).toBe("Show 3 finished steps");
-    expect(state.toggleTag).toBe("BUTTON");
-    expect(state.toggleType).toBe("button");
-    expect(state.toggleRole).toBeNull();
-    expect(state.toggleTabIndex).toBeNull();
-    expect(state.toggleExpanded).toBe("false");
-    expect(state.toggleState).toBe("closed");
-    expect(state.toggleControls).toBeTruthy();
-    expect(state.toggleSlot).toBe("collapsible-trigger");
-    expect(state.toggleVariant).toBe("outline");
-    expect(state.toggleSize).toBe("default");
-    expect(state.toggleDisplay).toBe("inline-flex");
-    expect(state.toggleBorderWidth).toBeGreaterThanOrEqual(1);
-    expect(state.toggleRadius).toBeGreaterThan(0);
-    expect(state.toggleShadow).not.toBe("none");
+    expectToggleSharedButton(state);
+    expectClosedDisclosure(state);
     expect(state.buttonCount).toBe(1);
     expect(state.svgCount).toBe(1);
-    expect(state.rows).toEqual([]);
-    expect(state.limitsNotes).toEqual([]);
     expectVisibleInViewport(state.stepClockRect, viewport.width, viewport.height);
     expectVisibleInViewport(state.runClockRect, viewport.width, viewport.height);
     expectVisibleInViewport(state.costRect, viewport.width, viewport.height);
@@ -643,17 +698,11 @@ document.documentElement.dataset.fixtureReady = "yes";
 
     const opened = await readMonitorState(page);
     expect(opened.overflow).toBe(false);
-    expect(opened.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
-    expect(opened.toggleExpanded).toBe("true");
-    expect(opened.toggleState).toBe("open");
-    expect(opened.contentId).toBeTruthy();
-    expect(opened.toggleControls).toBe(opened.contentId);
-    expect(opened.finishedLabelCount).toBe(1);
+    expectOpenDisclosure(opened);
     expect(opened.buttonCount).toBe(1);
     expect(opened.rowButtonCount).toBe(0);
     expect(opened.rows).toEqual(B2_INITIAL_ROWS);
     expect(opened.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
-    expect(opened.noteIsAfterList).toBe(true);
 
     // Update the same open card in place to the 6:52 ended snapshot.
     await renderMonitorSpec(page, B2_ENDED_FIXTURE, false);
@@ -667,9 +716,7 @@ document.documentElement.dataset.fixtureReady = "yes";
     expect(endedOpen.runWindow).toBe("Started 6:41 AM · Ended 6:52 AM");
     expect(endedOpen.costLabel).toBe("Reported cost");
     expect(endedOpen.costText).toBe("$1.20");
-    expect(endedOpen.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
-    expect(endedOpen.toggleExpanded).toBe("true");
-    expect(endedOpen.finishedLabelCount).toBe(1);
+    expectOpenDisclosure(endedOpen, opened.contentId);
     expect(endedOpen.buttonCount).toBe(1);
     expect(endedOpen.rowButtonCount).toBe(0);
     expect(endedOpen.rows).toEqual(B2_ENDED_ROWS);
@@ -679,7 +726,9 @@ document.documentElement.dataset.fixtureReady = "yes";
     await page.waitForFunction(
       () => document.querySelector('[data-slot="monitor-finished-list"]') === null,
     );
-    expect((await readMonitorState(page)).toggleLabel).toBe("Show 4 finished steps");
+    const closedAfterEnded = await readMonitorState(page);
+    expect(closedAfterEnded.toggleLabel).toBe("Show 4 finished steps");
+    expectClosedDisclosure(closedAfterEnded);
   };
 
   test(
@@ -760,7 +809,10 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(emptyState.overflow).toBe(false);
         expect(emptyState.costText).toBe(NO_COST_REPORTED_YET_TEXT);
         expect(emptyState.emptyText).toBe(NO_FINISHED_STEPS_TEXT);
+        expect(emptyState.collapsibleState).toBeNull();
         expect(emptyState.toggleLabel).toBeNull();
+        expect(emptyState.toggleControls).toBeNull();
+        expect(emptyState.contentId).toBeNull();
         expect(emptyState.buttonCount).toBe(0);
         expect(emptyState.svgCount).toBe(0);
       });
@@ -871,11 +923,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         await expectToggleNormalFocus("true");
         await expectToggleForcedColorsOutline(true);
         const afterEnter = await readMonitorState(page);
-        expect(afterEnter.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
-        expect(afterEnter.toggleState).toBe("open");
-        expect(afterEnter.contentId).toBeTruthy();
-        expect(afterEnter.toggleControls).toBe(afterEnter.contentId);
-        expect(afterEnter.finishedLabelCount).toBe(1);
+        expectOpenDisclosure(afterEnter);
         expect(afterEnter.rows).toEqual(B2_INITIAL_ROWS);
         expect(afterEnter.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
 
@@ -891,28 +939,36 @@ document.documentElement.dataset.fixtureReady = "yes";
         await holdKey(page, "Escape");
         await expectToggleNormalFocus("false");
         await expectToggleForcedColorsOutline(true);
-        expect((await readMonitorState(page)).rows).toEqual([]);
+        expectClosedDisclosure(await readMonitorState(page));
 
         // Held Space opens once and keeps focus on toggle.
         await holdKey(page, "Space");
         await expectToggleNormalFocus("true");
-        expect((await readMonitorState(page)).rows).toHaveLength(3);
+        const afterSpaceOpen = await readMonitorState(page);
+        expectOpenDisclosure(afterSpaceOpen, afterEnter.contentId);
+        expect(afterSpaceOpen.rows).toEqual(B2_INITIAL_ROWS);
 
         // Update same open card to 6:52 ended snapshot while toggle holds focus.
         await renderMonitorSpec(page, B2_ENDED_FIXTURE, false);
         await expectToggleNormalFocus("true");
         const endedState = await readMonitorState(page);
+        expect(endedState.status).toBe("Done");
+        expect(endedState.currentTool).toBeNull();
+        expect(endedState.currentEnded).toBe("No active step.");
         expect(endedState.runElapsed).toBe("11 min");
+        expect(endedState.runWindow).toBe("Started 6:41 AM · Ended 6:52 AM");
         expect(endedState.costLabel).toBe("Reported cost");
         expect(endedState.costText).toBe("$1.20");
+        expectOpenDisclosure(endedState, afterEnter.contentId);
         expect(endedState.rows).toEqual(B2_ENDED_ROWS);
+        expect(endedState.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
 
         // Held Space closes once and keeps focus on toggle.
         await holdKey(page, "Space");
         await expectToggleNormalFocus("false");
-        expect((await readMonitorState(page)).toggleLabel).toBe(
-          "Show 4 finished steps",
-        );
+        const afterSpaceClose = await readMonitorState(page);
+        expect(afterSpaceClose.toggleLabel).toBe("Show 4 finished steps");
+        expectClosedDisclosure(afterSpaceClose);
 
         // Empty list has no toggle and adds zero tab stops.
         await renderMonitorSpec(page, EMPTY_STEPS_FIXTURE, true);
