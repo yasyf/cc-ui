@@ -139,6 +139,17 @@ const NARROW_320_VIEWPORT: PieceViewport = {
   hasTouch: true,
 };
 
+function makeDetailRevealSpec(id: string, summary: string): AgentTrailProps {
+  return {
+    title: "Detail reveal trail",
+    snapshotAt: "6:45 AM",
+    steps: [
+      ...SNAPSHOT_645_STEPS.slice(0, 3),
+      { id, tool: "run_check", summary, current: true },
+    ],
+  };
+}
+
 const LONG_NARROW_FIXTURE: AgentTrailProps = {
   title: "Narrow_320_agent_trail_verification_header_000001",
   actor: "Builder_narrow_viewport_actor_identifier_000001",
@@ -1010,6 +1021,228 @@ document.documentElement.dataset.fixtureReady = "yes";
           'button[data-trail-step="4"]',
           'button[data-trail-step="3"]',
         );
+
+        // Host scrollable pane: reveal whole detail + Close inside pane without scrolling page,
+        // skip scrolling when already visible, and prioritize start + Close when too tall for pane
+        const paneFitSpec = makeDetailRevealSpec(
+          "pane-4",
+          "Checked retry path and kept final count.",
+        );
+        const paneTallSpec = makeDetailRevealSpec(
+          "pane-tall-4",
+          "Detailed pane overflow summary entry ".repeat(45).trim(),
+        );
+
+        try {
+          await page.evaluate((spec: AgentTrailProps) => {
+            document.getElementById("trail-pane-test-style")?.remove();
+            const style = document.createElement("style");
+            style.id = "trail-pane-test-style";
+            style.textContent =
+              '#trail-host { height: 320px; overflow-y: auto; border: 1px solid #cbd5e1; padding: 8px; box-sizing: border-box; }\n#trail-host::before { content: ""; display: block; height: 120px; }\n#trail-host::after { content: ""; display: block; height: 300px; }';
+            document.head.appendChild(style);
+            (
+              window as unknown as {
+                __renderTrailSpec: (next: AgentTrailProps) => void;
+              }
+            ).__renderTrailSpec(spec);
+            window.scrollTo(0, 0);
+          }, paneFitSpec);
+
+          const positionInPane = (align: "bottom" | "top") =>
+            page.evaluate((mode: "bottom" | "top") => {
+              const host = document.getElementById("trail-host")!;
+              const btn = host.querySelector<HTMLButtonElement>(
+                'button[data-trail-step="4"]',
+              )!;
+              const hostRect = host.getBoundingClientRect();
+              const paneTop = hostRect.top + host.clientTop;
+              const paneBottom = paneTop + host.clientHeight;
+              const btnRect = btn.getBoundingClientRect();
+              const targetTop =
+                mode === "bottom"
+                  ? paneBottom - btnRect.height - 12
+                  : paneTop + 12;
+              host.scrollTop += btnRect.top - targetTop;
+              btn.focus({ preventScroll: true });
+              return {
+                paneScrollTop: host.scrollTop,
+                windowScrollY: window.scrollY,
+                paneTop,
+                paneBottom,
+              };
+            }, align);
+
+          const readPaneVisibility = () =>
+            page.evaluate(() => {
+              const host = document.getElementById("trail-host")!;
+              const hostRect = host.getBoundingClientRect();
+              const paneTop = hostRect.top + host.clientTop;
+              const paneBottom = paneTop + host.clientHeight;
+              const detail = host.querySelector<HTMLElement>(
+                '[data-slot="trail-detail"]',
+              )!;
+              const activeEntry = detail.closest<HTMLElement>(
+                '[data-slot="trail-entry"]',
+              )!;
+              const trigger = activeEntry.querySelector<HTMLButtonElement>(
+                "button[data-trail-step]",
+              )!;
+              const closeBtn = detail.querySelector<HTMLButtonElement>(
+                "button[data-trail-detail-close]",
+              )!;
+              const readSlot = (slot: string) => {
+                const el = detail.querySelector<HTMLElement>(
+                  `[data-slot="${slot}"]`,
+                );
+                if (!el) return null;
+                const r = el.getBoundingClientRect();
+                return { top: r.top, bottom: r.bottom };
+              };
+              const entryRect = activeEntry.getBoundingClientRect();
+              const tRect = trigger.getBoundingClientRect();
+              const cRect = closeBtn.getBoundingClientRect();
+              const dRect = detail.getBoundingClientRect();
+              return {
+                paneScrollTop: host.scrollTop,
+                windowScrollY: window.scrollY,
+                paneTop,
+                paneBottom,
+                paneClientHeight: host.clientHeight,
+                entryHeight: entryRect.height,
+                triggerTop: tRect.top,
+                triggerBottom: tRect.bottom,
+                closeTop: cRect.top,
+                closeBottom: cRect.bottom,
+                detailBottom: dRect.bottom,
+                stepFact: readSlot("trail-detail-step"),
+                timeFact: readSlot("trail-detail-time"),
+                durationFact: readSlot("trail-detail-duration"),
+                summaryFact: readSlot("trail-detail-summary"),
+                outputFact: readSlot("trail-detail-output"),
+              };
+            });
+
+          const beforePaneFit = await positionInPane("bottom");
+          expect(beforePaneFit.paneTop).toBeGreaterThanOrEqual(0);
+          expect(beforePaneFit.paneBottom).toBeLessThanOrEqual(
+            DESKTOP_1280_VIEWPORT.height,
+          );
+          await page.keyboard.press("Enter");
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('[data-slot="trail-detail"]')
+                ?.getAttribute("data-step-id") === "pane-4",
+          );
+          const afterPaneFit = await readPaneVisibility();
+          expect(afterPaneFit.paneScrollTop).toBeGreaterThan(
+            beforePaneFit.paneScrollTop,
+          );
+          expect(afterPaneFit.windowScrollY).toBe(beforePaneFit.windowScrollY);
+          expect(afterPaneFit.triggerTop).toBeGreaterThanOrEqual(
+            afterPaneFit.paneTop - 0.5,
+          );
+          expect(afterPaneFit.closeTop).toBeGreaterThanOrEqual(
+            afterPaneFit.triggerBottom - 1,
+          );
+          expect(afterPaneFit.closeBottom).toBeLessThanOrEqual(
+            afterPaneFit.paneBottom + 0.5,
+          );
+          expect(afterPaneFit.detailBottom).toBeLessThanOrEqual(
+            afterPaneFit.paneBottom + 0.5,
+          );
+          for (const fact of [
+            afterPaneFit.stepFact,
+            afterPaneFit.timeFact,
+            afterPaneFit.durationFact,
+            afterPaneFit.summaryFact,
+            afterPaneFit.outputFact,
+          ]) {
+            expect(fact).not.toBeNull();
+            expect(fact!.top).toBeGreaterThanOrEqual(afterPaneFit.paneTop - 0.5);
+            expect(fact!.bottom).toBeLessThanOrEqual(
+              afterPaneFit.paneBottom + 0.5,
+            );
+          }
+
+          // Already completely visible inside pane -> no pane or page scroll
+          await page.keyboard.press("Escape");
+          await page.waitForFunction(
+            () => document.querySelector('[data-slot="trail-detail"]') === null,
+          );
+          const beforePaneSteady = await positionInPane("top");
+          await page.keyboard.press("Enter");
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('[data-slot="trail-detail"]')
+                ?.getAttribute("data-step-id") === "pane-4",
+          );
+          const afterPaneSteady = await readPaneVisibility();
+          expect(afterPaneSteady.triggerTop).toBeGreaterThanOrEqual(
+            afterPaneSteady.paneTop - 0.5,
+          );
+          expect(afterPaneSteady.detailBottom).toBeLessThanOrEqual(
+            afterPaneSteady.paneBottom + 0.5,
+          );
+          expect(afterPaneSteady.paneScrollTop).toBe(
+            beforePaneSteady.paneScrollTop,
+          );
+          expect(afterPaneSteady.windowScrollY).toBe(
+            beforePaneSteady.windowScrollY,
+          );
+
+          // Too tall for pane -> prioritize start + Close inside pane without scrolling page
+          await page.evaluate((spec: AgentTrailProps) => {
+            (
+              window as unknown as {
+                __renderTrailSpec: (next: AgentTrailProps) => void;
+              }
+            ).__renderTrailSpec(spec);
+          }, paneTallSpec);
+          const beforePaneTall = await positionInPane("bottom");
+          await page.keyboard.press("Enter");
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('[data-slot="trail-detail"]')
+                ?.getAttribute("data-step-id") === "pane-tall-4",
+          );
+          const afterPaneTall = await readPaneVisibility();
+          expect(afterPaneTall.entryHeight).toBeGreaterThan(
+            afterPaneTall.paneClientHeight,
+          );
+          expect(afterPaneTall.paneScrollTop).toBeGreaterThan(
+            beforePaneTall.paneScrollTop,
+          );
+          expect(afterPaneTall.windowScrollY).toBe(
+            beforePaneTall.windowScrollY,
+          );
+          expect(afterPaneTall.triggerTop).toBeGreaterThanOrEqual(
+            afterPaneTall.paneTop - 0.5,
+          );
+          expect(afterPaneTall.triggerTop).toBeLessThanOrEqual(
+            afterPaneTall.paneTop + 16,
+          );
+          expect(afterPaneTall.closeTop).toBeGreaterThanOrEqual(
+            afterPaneTall.triggerBottom - 1,
+          );
+          expect(afterPaneTall.closeBottom).toBeLessThanOrEqual(
+            afterPaneTall.paneBottom + 0.5,
+          );
+          expect(afterPaneTall.stepFact).not.toBeNull();
+          expect(afterPaneTall.stepFact!.top).toBeGreaterThanOrEqual(
+            afterPaneTall.paneTop - 0.5,
+          );
+          expect(afterPaneTall.stepFact!.bottom).toBeLessThanOrEqual(
+            afterPaneTall.paneBottom + 0.5,
+          );
+        } finally {
+          await page.evaluate(() => {
+            document.getElementById("trail-pane-test-style")?.remove();
+          });
+        }
       });
     },
     25_000,
@@ -1036,16 +1269,34 @@ document.documentElement.dataset.fixtureReady = "yes";
             const trigger = document.querySelector<HTMLButtonElement>(
               'button[data-trail-step="4"]',
             )!;
-            const closeBtn = document.querySelector<HTMLButtonElement>(
+            const detail = document.querySelector<HTMLElement>(
+              '[data-slot="trail-detail"]',
+            )!;
+            const entry = detail.closest<HTMLElement>(
+              '[data-slot="trail-entry"]',
+            )!;
+            const closeBtn = detail.querySelector<HTMLButtonElement>(
               "button[data-trail-detail-close]",
             )!;
+            const readSlot = (slot: string) => {
+              const el = detail.querySelector<HTMLElement>(
+                `[data-slot="${slot}"]`,
+              );
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              return { top: r.top, bottom: r.bottom };
+            };
+            const entryRect = entry.getBoundingClientRect();
             const tRect = trigger.getBoundingClientRect();
             const cRect = closeBtn.getBoundingClientRect();
+            const dRect = detail.getBoundingClientRect();
             return {
               viewportWidth: window.innerWidth,
               viewportHeight: window.innerHeight,
+              scrollY: window.scrollY,
               overflow:
                 document.documentElement.scrollWidth > window.innerWidth + 1,
+              entryHeight: entryRect.height,
               triggerTop: tRect.top,
               triggerBottom: tRect.bottom,
               triggerWidth: tRect.width,
@@ -1054,10 +1305,16 @@ document.documentElement.dataset.fixtureReady = "yes";
               closeBottom: cRect.bottom,
               closeWidth: cRect.width,
               closeHeight: cRect.height,
+              detailBottom: dRect.bottom,
+              stepFact: readSlot("trail-detail-step"),
+              timeFact: readSlot("trail-detail-time"),
+              durationFact: readSlot("trail-detail-duration"),
+              summaryFact: readSlot("trail-detail-summary"),
+              outputFact: readSlot("trail-detail-output"),
             };
           });
 
-        // Tap step 4 when positioned near bottom of 320x568 viewport -> both step & Close visible together
+        // Tap step 4 when positioned near bottom of 320x568 viewport -> step, full detail & Close visible together
         const beforeTap = await positionStepNearBottom();
         expect(beforeTap.bottom).toBeGreaterThan(500);
         await page.locator('button[data-trail-step="4"]').tap();
@@ -1076,12 +1333,19 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(afterTap.triggerBottom).toBeLessThanOrEqual(568.5);
         expect(afterTap.closeTop).toBeGreaterThanOrEqual(afterTap.triggerBottom - 1);
         expect(afterTap.closeBottom).toBeLessThanOrEqual(568.5);
+        expect(afterTap.detailBottom).toBeLessThanOrEqual(568.5);
+        expect(afterTap.stepFact).not.toBeNull();
+        expect(afterTap.stepFact!.top).toBeGreaterThanOrEqual(-0.5);
+        expect(afterTap.stepFact!.bottom).toBeLessThanOrEqual(568.5);
+        expect(afterTap.outputFact).not.toBeNull();
+        expect(afterTap.outputFact!.top).toBeGreaterThanOrEqual(-0.5);
+        expect(afterTap.outputFact!.bottom).toBeLessThanOrEqual(568.5);
         expect(afterTap.triggerWidth).toBeGreaterThanOrEqual(44);
         expect(afterTap.triggerHeight).toBeGreaterThanOrEqual(44);
         expect(afterTap.closeWidth).toBeGreaterThanOrEqual(44);
         expect(afterTap.closeHeight).toBeGreaterThanOrEqual(44);
 
-        // Close via tap, re-position near bottom, open via Enter -> both step & Close visible together
+        // Close via tap, re-position near bottom, open via Enter -> step, full detail & Close visible together
         await page.locator("button[data-trail-detail-close]").tap();
         await page.waitForFunction(
           () => document.querySelector('[data-slot="trail-detail"]') === null,
@@ -1102,6 +1366,120 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(afterEnter.triggerBottom).toBeLessThanOrEqual(568.5);
         expect(afterEnter.closeTop).toBeGreaterThanOrEqual(afterEnter.triggerBottom - 1);
         expect(afterEnter.closeBottom).toBeLessThanOrEqual(568.5);
+        expect(afterEnter.detailBottom).toBeLessThanOrEqual(568.5);
+        expect(afterEnter.stepFact).not.toBeNull();
+        expect(afterEnter.stepFact!.bottom).toBeLessThanOrEqual(568.5);
+        expect(afterEnter.outputFact).not.toBeNull();
+        expect(afterEnter.outputFact!.bottom).toBeLessThanOrEqual(568.5);
+
+        // Step with omitted time/duration + summary: reveals Step/Time/Duration/Summary/Output + Close together,
+        // avoids scrolling when already in view, and prioritizes start + Close when taller than viewport
+        const fullDetailSpec = makeDetailRevealSpec(
+          "detail-4",
+          "Checked three retry paths and kept final counts.",
+        );
+        await page.evaluate((spec: AgentTrailProps) => {
+          (
+            window as unknown as {
+              __renderTrailSpec: (next: AgentTrailProps) => void;
+            }
+          ).__renderTrailSpec(spec);
+        }, fullDetailSpec);
+        await positionStepNearBottom();
+        await page.evaluate(() => {
+          document
+            .querySelector<HTMLButtonElement>('button[data-trail-step="4"]')
+            ?.focus({ preventScroll: true });
+        });
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-slot="trail-detail"]')
+              ?.getAttribute("data-step-id") === "detail-4",
+        );
+        const afterFullDetail = await readStepAndCloseVisibility();
+        expect(afterFullDetail.triggerTop).toBeGreaterThanOrEqual(-0.5);
+        expect(afterFullDetail.closeBottom).toBeLessThanOrEqual(568.5);
+        expect(afterFullDetail.detailBottom).toBeLessThanOrEqual(568.5);
+        for (const fact of [
+          afterFullDetail.stepFact,
+          afterFullDetail.timeFact,
+          afterFullDetail.durationFact,
+          afterFullDetail.summaryFact,
+          afterFullDetail.outputFact,
+        ]) {
+          expect(fact).not.toBeNull();
+          expect(fact!.top).toBeGreaterThanOrEqual(-0.5);
+          expect(fact!.bottom).toBeLessThanOrEqual(568.5);
+        }
+
+        // Already completely visible on page -> no unnecessary scroll
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(
+          () => document.querySelector('[data-slot="trail-detail"]') === null,
+        );
+        const beforeSteadyScrollY = await page.evaluate(() => {
+          const btn = document.querySelector<HTMLButtonElement>(
+            'button[data-trail-step="4"]',
+          )!;
+          const rect = btn.getBoundingClientRect();
+          window.scrollBy(0, rect.top - 24);
+          btn.focus({ preventScroll: true });
+          return window.scrollY;
+        });
+        expect(beforeSteadyScrollY).toBeGreaterThan(0);
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-slot="trail-detail"]')
+              ?.getAttribute("data-step-id") === "detail-4",
+        );
+        const afterSteady = await readStepAndCloseVisibility();
+        expect(afterSteady.triggerTop).toBeGreaterThanOrEqual(-0.5);
+        expect(afterSteady.detailBottom).toBeLessThanOrEqual(568.5);
+        expect(afterSteady.scrollY).toBe(beforeSteadyScrollY);
+
+        // Taller than viewport -> prioritize start + Close
+        const tallDetailSpec = makeDetailRevealSpec(
+          "tall-4",
+          "Tall summary detail line for narrow viewport check. "
+            .repeat(30)
+            .trim(),
+        );
+        await page.evaluate((spec: AgentTrailProps) => {
+          (
+            window as unknown as {
+              __renderTrailSpec: (next: AgentTrailProps) => void;
+            }
+          ).__renderTrailSpec(spec);
+        }, tallDetailSpec);
+        await positionStepNearBottom();
+        await page.evaluate(() => {
+          document
+            .querySelector<HTMLButtonElement>('button[data-trail-step="4"]')
+            ?.focus({ preventScroll: true });
+        });
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () =>
+            document
+              .querySelector('[data-slot="trail-detail"]')
+              ?.getAttribute("data-step-id") === "tall-4",
+        );
+        const afterTall = await readStepAndCloseVisibility();
+        expect(afterTall.entryHeight).toBeGreaterThan(568);
+        expect(afterTall.triggerTop).toBeGreaterThanOrEqual(-0.5);
+        expect(afterTall.triggerTop).toBeLessThanOrEqual(16);
+        expect(afterTall.triggerBottom).toBeLessThanOrEqual(568.5);
+        expect(afterTall.closeTop).toBeGreaterThanOrEqual(
+          afterTall.triggerBottom - 1,
+        );
+        expect(afterTall.closeBottom).toBeLessThanOrEqual(568.5);
+        expect(afterTall.stepFact).not.toBeNull();
+        expect(afterTall.stepFact!.top).toBeGreaterThanOrEqual(-0.5);
+        expect(afterTall.stepFact!.bottom).toBeLessThanOrEqual(568.5);
 
         // Narrow 320px full text-wrap & target-size audit on long unbroken identifiers + laterNote + dashed taskWait
         await page.evaluate((spec: AgentTrailProps) => {

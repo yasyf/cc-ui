@@ -169,49 +169,246 @@ function isFocusHeldOutside(rootEl: HTMLElement | null): boolean {
   return !rootEl.contains(docActive);
 }
 
-function ensureStepAndCloseInView(
+interface VerticalBounds {
+  top: number;
+  fullBottom: number;
+  priorityBottom: number;
+  detailTop: number;
+}
+
+function getParentElement(node: Element): HTMLElement | null {
+  if (node.parentElement) return node.parentElement;
+  const root = node.getRootNode();
+  if (
+    typeof ShadowRoot !== "undefined" &&
+    root instanceof ShadowRoot &&
+    root.host instanceof HTMLElement
+  ) {
+    return root.host;
+  }
+  return null;
+}
+
+function getVerticalScrollPanes(startEl: HTMLElement): HTMLElement[] {
+  const doc = startEl.ownerDocument;
+  const win = doc.defaultView;
+  if (!win) return [];
+  const docScroller = doc.scrollingElement ?? doc.documentElement;
+  const panes: HTMLElement[] = [];
+  let node = getParentElement(startEl);
+  while (node) {
+    if (node !== doc.documentElement && node !== docScroller) {
+      const overflowY = win.getComputedStyle(node).overflowY;
+      if (
+        (overflowY === "auto" ||
+          overflowY === "scroll" ||
+          overflowY === "overlay") &&
+        node.scrollHeight > node.clientHeight + 1
+      ) {
+        panes.push(node);
+      }
+    }
+    node = getParentElement(node);
+  }
+  return panes;
+}
+
+function computeVerticalRevealDelta(
+  bounds: VerticalBounds,
+  frameTop: number,
+  frameBottom: number,
+): number {
+  const frameHeight = frameBottom - frameTop;
+  if (frameHeight <= 0) return 0;
+
+  const { top, fullBottom, priorityBottom, detailTop } = bounds;
+  if (top >= frameTop - 0.5 && fullBottom <= frameBottom + 0.5) {
+    return 0;
+  }
+
+  const fullSpan = fullBottom - top;
+  if (fullSpan <= frameHeight) {
+    const pad = Math.min(
+      VIEWPORT_MARGIN_PX,
+      Math.max(0, Math.floor((frameHeight - fullSpan) / 2)),
+    );
+    if (fullBottom > frameBottom - pad) {
+      return fullBottom - (frameBottom - pad);
+    }
+    if (top < frameTop + pad) {
+      return top - (frameTop + pad);
+    }
+    return 0;
+  }
+
+  const prioritySpan = priorityBottom - top;
+  if (prioritySpan <= frameHeight) {
+    const pad = Math.min(
+      VIEWPORT_MARGIN_PX,
+      Math.max(0, Math.floor((frameHeight - prioritySpan) / 2)),
+    );
+    if (
+      top >= frameTop - 0.5 &&
+      top <= frameTop + pad + 0.5 &&
+      priorityBottom <= frameBottom + 0.5
+    ) {
+      return 0;
+    }
+    return top - (frameTop + pad);
+  }
+
+  const closeSpan = priorityBottom - detailTop;
+  if (closeSpan <= frameHeight) {
+    if (detailTop >= frameTop - 0.5 && priorityBottom <= frameBottom + 0.5) {
+      return 0;
+    }
+    return priorityBottom - frameBottom;
+  }
+
+  if (top >= frameTop - 0.5 && top <= frameTop + VIEWPORT_MARGIN_PX + 0.5) {
+    return 0;
+  }
+  return top - frameTop;
+}
+
+function applyPaneScroll(pane: HTMLElement, deltaY: number): void {
+  if (Math.abs(deltaY) <= 0.5) return;
+  const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  const nextTop = Math.min(
+    maxTop,
+    Math.max(0, Math.round(pane.scrollTop + deltaY)),
+  );
+  if (Math.abs(nextTop - pane.scrollTop) <= 0.5) return;
+  if (typeof pane.scrollTo === "function") {
+    pane.scrollTo({ top: nextTop, behavior: "instant" });
+  } else {
+    pane.scrollTop = nextTop;
+  }
+}
+
+function applyWindowScroll(win: Window, deltaY: number): void {
+  if (Math.abs(deltaY) <= 0.5) return;
+  const nextY = Math.max(0, Math.round(win.scrollY + deltaY));
+  if (Math.abs(nextY - win.scrollY) <= 0.5) return;
+  if (typeof win.scrollTo === "function") {
+    win.scrollTo({ left: win.scrollX, top: nextY, behavior: "instant" });
+  } else {
+    win.scrollBy(0, deltaY);
+  }
+}
+
+function clampBoundsToFrame(
+  bounds: VerticalBounds,
+  frameTop: number,
+  frameBottom: number,
+): VerticalBounds {
+  return {
+    top: Math.min(frameBottom, Math.max(frameTop, bounds.top)),
+    fullBottom: Math.max(frameTop, Math.min(frameBottom, bounds.fullBottom)),
+    priorityBottom: Math.max(
+      frameTop,
+      Math.min(frameBottom, bounds.priorityBottom),
+    ),
+    detailTop: Math.min(frameBottom, Math.max(frameTop, bounds.detailTop)),
+  };
+}
+
+function ensureStepDetailInView(
   triggerEl: HTMLElement | null,
+  detailEl: HTMLElement | null,
   closeEl: HTMLElement | null,
 ): void {
-  if (!triggerEl || !closeEl || typeof window === "undefined") return;
-  const viewportHeight =
-    document.documentElement.clientHeight || window.innerHeight;
+  if (!triggerEl || !detailEl || !closeEl) return;
+  const doc = triggerEl.ownerDocument;
+  const win = doc.defaultView;
+  if (!win) return;
+  const viewportHeight = doc.documentElement?.clientHeight || win.innerHeight;
   if (viewportHeight <= 0) return;
 
-  const readBounds = () => ({
-    top: triggerEl.getBoundingClientRect().top,
-    bottom: closeEl.getBoundingClientRect().bottom,
-  });
+  const entryEl =
+    triggerEl.closest<HTMLElement>('[data-slot="trail-entry"]') ?? triggerEl;
+  const headerEl = closeEl.parentElement;
 
-  const { top, bottom } = readBounds();
-  if (
-    top >= VIEWPORT_MARGIN_PX &&
-    bottom <= viewportHeight - VIEWPORT_MARGIN_PX
-  ) {
-    return;
-  }
+  const readBounds = (): VerticalBounds => {
+    const entryRect = entryEl.getBoundingClientRect();
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const detailRect = detailEl.getBoundingClientRect();
+    const closeRect = closeEl.getBoundingClientRect();
+    const headerBottom = headerEl
+      ? headerEl.getBoundingClientRect().bottom
+      : closeRect.bottom;
+    return {
+      top: Math.min(entryRect.top, triggerRect.top),
+      fullBottom: Math.max(
+        entryRect.bottom,
+        detailRect.bottom,
+        closeRect.bottom,
+      ),
+      priorityBottom: Math.max(
+        triggerRect.bottom,
+        closeRect.bottom,
+        headerBottom,
+      ),
+      detailTop: detailRect.top,
+    };
+  };
 
-  const span = bottom - top;
-  let deltaY = 0;
-  if (span <= viewportHeight - VIEWPORT_MARGIN_PX * 2) {
-    if (bottom > viewportHeight - VIEWPORT_MARGIN_PX) {
-      deltaY = bottom - (viewportHeight - VIEWPORT_MARGIN_PX);
-    } else if (top < VIEWPORT_MARGIN_PX) {
-      deltaY = top - VIEWPORT_MARGIN_PX;
+  const getPaneFrame = (pane: HTMLElement) => {
+    const rect = pane.getBoundingClientRect();
+    const top = rect.top + pane.clientTop;
+    return { top, bottom: top + pane.clientHeight };
+  };
+
+  const panes = getVerticalScrollPanes(entryEl);
+
+  const readClampedBounds = (paneCount: number): VerticalBounds => {
+    let bounds = readBounds();
+    for (let i = 0; i < paneCount; i += 1) {
+      const pane = panes[i];
+      if (!pane) continue;
+      const frame = getPaneFrame(pane);
+      bounds = clampBoundsToFrame(bounds, frame.top, frame.bottom);
     }
-  } else {
-    deltaY = top - VIEWPORT_MARGIN_PX;
+    return bounds;
+  };
+
+  for (let i = 0; i < panes.length; i += 1) {
+    const pane = panes[i];
+    if (!pane) continue;
+    const frame = getPaneFrame(pane);
+    const deltaY = computeVerticalRevealDelta(
+      readClampedBounds(i),
+      frame.top,
+      frame.bottom,
+    );
+    applyPaneScroll(pane, deltaY);
   }
 
-  if (Math.abs(deltaY) > 0.5) {
-    const beforeY = window.scrollY;
-    window.scrollBy(0, deltaY);
-    const after = readBounds();
-    const stillOut =
-      after.top < -0.5 || after.bottom > viewportHeight + 0.5;
-    if (stillOut && Math.abs(window.scrollY - beforeY) < 0.5) {
-      closeEl.scrollIntoView({ block: "nearest", inline: "nearest" });
-      triggerEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const pageDeltaY = computeVerticalRevealDelta(
+    readClampedBounds(panes.length),
+    0,
+    viewportHeight,
+  );
+  applyWindowScroll(win, pageDeltaY);
+
+  if (panes.length > 0) {
+    const clamped = readClampedBounds(panes.length);
+    if (clamped.top < -0.5 || clamped.fullBottom > viewportHeight + 0.5) {
+      for (let i = 0; i < panes.length; i += 1) {
+        const pane = panes[i];
+        if (!pane) continue;
+        const frame = getPaneFrame(pane);
+        const clippedTop = Math.max(0, frame.top);
+        const clippedBottom = Math.min(viewportHeight, frame.bottom);
+        if (clippedBottom > clippedTop) {
+          const deltaY = computeVerticalRevealDelta(
+            readClampedBounds(i),
+            clippedTop,
+            clippedBottom,
+          );
+          applyPaneScroll(pane, deltaY);
+        }
+      }
     }
   }
 }
@@ -475,6 +672,7 @@ export function AgentTrail(props: AgentTrailProps) {
 
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const stepRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+  const detailRefs = React.useRef<Map<string, HTMLDivElement>>(new Map());
   const closeRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const pendingRevealStepIdRef = React.useRef<string | null>(null);
   const restoreFocusStepIdRef = React.useRef<string | null>(null);
@@ -493,8 +691,9 @@ export function AgentTrail(props: AgentTrailProps) {
 
     const openId = activeSelectedStep?.id ?? null;
     if (revealId !== null && openId === revealId) {
-      ensureStepAndCloseInView(
+      ensureStepDetailInView(
         stepRefs.current.get(revealId) ?? null,
+        detailRefs.current.get(revealId) ?? null,
         closeRefs.current.get(revealId) ?? null,
       );
     } else if (restoreId !== null && openId === null) {
@@ -807,6 +1006,13 @@ export function AgentTrail(props: AgentTrailProps) {
 
                         <CollapsibleContent>
                           <div
+                            ref={(el) => {
+                              if (el) {
+                                detailRefs.current.set(step.id, el);
+                              } else {
+                                detailRefs.current.delete(step.id);
+                              }
+                            }}
                             role="region"
                             aria-labelledby={triggerId}
                             data-slot="trail-detail"
