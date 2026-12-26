@@ -213,10 +213,11 @@ export function MultiAgentRun({
             data-multi-agent-run-reset=""
             aria-disabled={!canReset ? "true" : undefined}
             onClick={handleReset}
-            className={cn(
-              "cursor-pointer",
-              !canReset && "cursor-not-allowed opacity-50",
-            )}
+            className={
+              !canReset
+                ? "cursor-not-allowed border-dashed text-muted-foreground hover:bg-background hover:text-muted-foreground forced-colors:aria-disabled:[color:GrayText] forced-colors:aria-disabled:[border-color:GrayText]"
+                : "cursor-pointer"
+            }
           >
             Reset
           </Button>

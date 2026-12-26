@@ -988,10 +988,11 @@ export function OrchardPracticeApp({
               data-demo-back=""
               aria-disabled={isFirstStep ? "true" : undefined}
               onClick={handleBack}
-              className={cn(
-                "cursor-pointer",
-                isFirstStep && "cursor-not-allowed opacity-50",
-              )}
+              className={
+                isFirstStep
+                  ? "cursor-not-allowed border-dashed text-muted-foreground hover:bg-background hover:text-muted-foreground forced-colors:aria-disabled:[color:GrayText] forced-colors:aria-disabled:[border-color:GrayText]"
+                  : "cursor-pointer"
+              }
             >
               Back
             </Button>

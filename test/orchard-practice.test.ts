@@ -1,7 +1,10 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { Browser, Page } from "playwright-core";
+import { OrchardPracticeApp } from "../src/demos/orchard-practice/app.tsx";
 import {
   COORDINATOR_SUMMARY,
   PRACTICE_BANNER_TEXT,
@@ -249,6 +252,25 @@ describe("orchard practice dataset, standalone bundle, and notices", () => {
       expect(appSource).toContain(`../../pieces/${dir}/index.tsx`);
     }
     expect(appSource).not.toMatch(/https?:\/\//);
+  });
+
+  test("keeps unavailable Back at full opacity with shared Button focus classes and legible unavailable styling", () => {
+    const firstHtml = renderToStaticMarkup(React.createElement(OrchardPracticeApp));
+    const backDisabled = firstHtml.match(/<button[^>]*data-demo-back\b[^>]*>/)?.[0] ?? "";
+    expect(backDisabled).toContain('aria-disabled="true"');
+    expect(backDisabled).toContain("forced-colors:focus-visible:[outline:2px_solid_Highlight]");
+    expect(backDisabled).not.toContain("opacity-50");
+    expect(backDisabled).toContain("border-dashed");
+    expect(backDisabled).toContain("text-muted-foreground");
+    expect(backDisabled).toContain("forced-colors:aria-disabled:[color:GrayText]");
+    expect(backDisabled).toContain("forced-colors:aria-disabled:[border-color:GrayText]");
+
+    const replayHtml = renderToStaticMarkup(
+      React.createElement(OrchardPracticeApp, { initialStep: "t14-replay" }),
+    );
+    const backEnabled = replayHtml.match(/<button[^>]*data-demo-back\b[^>]*>/)?.[0] ?? "";
+    expect(backEnabled).not.toContain("aria-disabled");
+    expect(backEnabled).not.toContain("border-dashed");
   });
 });
 

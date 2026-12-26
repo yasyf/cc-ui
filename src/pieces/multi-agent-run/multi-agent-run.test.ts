@@ -446,6 +446,55 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(afterReset.t14Status).toBe("Running");
           if (!viewport.hasTouch) {
             expect(afterReset.resetFocused).toBe(true);
+            await page.emulateMedia({ forcedColors: "active" });
+            try {
+              const forcedReset = await page.evaluate(() => {
+                const card = document.querySelector<HTMLElement>(
+                  '[data-piece="multi-agent-run"]',
+                )!;
+                const resetBtn = document.querySelector<HTMLButtonElement>(
+                  "button[data-multi-agent-run-reset]",
+                )!;
+                const nextBtn = document.querySelector<HTMLButtonElement>(
+                  "button[data-multi-agent-run-next]",
+                )!;
+                const style = getComputedStyle(resetBtn);
+                return {
+                  forced: window.matchMedia("(forced-colors: active)").matches,
+                  active: document.activeElement === resetBtn,
+                  focusVisible: resetBtn.matches(":focus-visible"),
+                  ariaDisabled: resetBtn.getAttribute("aria-disabled"),
+                  opacity: style.opacity,
+                  boxShadow: style.boxShadow,
+                  outlineStyle: style.outlineStyle,
+                  outlineWidth: parseFloat(style.outlineWidth),
+                  outlineOffset: parseFloat(style.outlineOffset),
+                  outlineColor: style.outlineColor,
+                  borderStyle: style.borderTopStyle,
+                  color: style.color,
+                  cardBg: getComputedStyle(card).backgroundColor,
+                  idleOutlineStyle: getComputedStyle(nextBtn).outlineStyle,
+                };
+              });
+              expect(forcedReset.forced).toBe(true);
+              expect(forcedReset.active).toBe(true);
+              expect(forcedReset.focusVisible).toBe(true);
+              expect(forcedReset.ariaDisabled).toBe("true");
+              expect(forcedReset.opacity).toBe("1");
+              expect(forcedReset.boxShadow).toBe("none");
+              expect(forcedReset.outlineStyle).toBe("solid");
+              expect(forcedReset.outlineWidth).toBeGreaterThanOrEqual(2);
+              expect(forcedReset.outlineOffset).toBeGreaterThanOrEqual(2);
+              expect(forcedReset.outlineColor).not.toBe("rgba(0, 0, 0, 0)");
+              expect(forcedReset.outlineColor).not.toBe("transparent");
+              expect(forcedReset.outlineColor).not.toBe(forcedReset.cardBg);
+              expect(forcedReset.borderStyle).toBe("dashed");
+              expect(forcedReset.color).not.toBe("rgba(0, 0, 0, 0)");
+              expect(forcedReset.color).not.toBe(forcedReset.cardBg);
+              expect(forcedReset.idleOutlineStyle).toBe("none");
+            } finally {
+              await page.emulateMedia({ forcedColors: "none" });
+            }
           }
           expect(afterReset.overflow).toBe(false);
 
