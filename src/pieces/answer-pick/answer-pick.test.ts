@@ -10171,6 +10171,165 @@ document.documentElement.dataset.ready = "1";
           delete win.__apReentrantCancel;
         });
 
+        // Identical nested recordState deliveries during render preserve in-flight refusal, pending tracking, and focus
+        type ReentrantRepeatWin = ReentrantCancelWin & {
+          __apReentrantRepeat?: { armed: boolean; repeatedOnce: boolean };
+        };
+        const assertReentrantIdenticalDelivery = async (
+          trigger: "errorHeading" | "pendingText" | "countText",
+          delivery: "setRecordState" | "update",
+        ) => {
+          await page.evaluate(
+            ({ cbTrigger, cbDelivery }) => {
+              const win = window as unknown as ReentrantRepeatWin;
+              const api = win.__apControls;
+              const refusedPicks: Array<{ id: string; label: string }> = [];
+              const st = { armed: cbTrigger === "errorHeading", repeatedOnce: false };
+              win.__apLongRefusal = { refusedPicks };
+              win.__apReentrantRepeat = st;
+              const deliver = (recordState: Record<string, unknown>) => {
+                if (cbDelivery === "update") api.handle.update({ recordState });
+                else api.handle.setRecordState(recordState);
+              };
+              const copy =
+                cbTrigger === "errorHeading"
+                  ? {
+                      errorHeading(message: string) {
+                        if (st.armed && !st.repeatedOnce) {
+                          st.repeatedOnce = true;
+                          deliver({
+                            status: "error",
+                            id: "lin-12",
+                            label: "Option 12 plan",
+                            message,
+                            detail: "Retry or focus another choice.",
+                          });
+                        }
+                        return message;
+                      },
+                    }
+                  : cbTrigger === "pendingText"
+                    ? {
+                        pendingText(id: string, label: string) {
+                          if (st.armed && !st.repeatedOnce) {
+                            st.repeatedOnce = true;
+                            deliver({ status: "pending", id, label });
+                          }
+                          return `Recording "${label}"...`;
+                        },
+                      }
+                    : {
+                        countText(shown: number, total: number) {
+                          if (st.armed && !st.repeatedOnce) {
+                            st.repeatedOnce = true;
+                            deliver({ status: "idle" });
+                          }
+                          return `${shown} of ${total}`;
+                        },
+                      };
+              api.handle.update({
+                choices: api.manyChoices,
+                showList: true,
+                showOptionPick: true,
+                showPreview: false,
+                filterable: cbTrigger === "countText" ? true : null,
+                filterFn: undefined,
+                focusedId: "lin-1",
+                recordState: { status: "idle" },
+                onFocus: api.logFocus,
+                copy,
+                onPick(choice: { id: string; label: string }) {
+                  refusedPicks.push(choice);
+                  api.handle.setRecordState({ status: "pending", id: choice.id, label: choice.label });
+                },
+              });
+            },
+            { cbTrigger: trigger, cbDelivery: delivery },
+          );
+
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+          await page.keyboard.press("Tab");
+          await page.evaluate(() => {
+            const btn = document.querySelector<HTMLElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            if (!btn) throw new Error("Missing lin-12 Pick button for identical reentrant delivery check");
+            window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
+          });
+          expectBeforeLongRefusal(await readLongRefusalSnap());
+          await page.keyboard.press("Enter");
+          expectDelayedPending(await readLongRefusalSnap());
+
+          if (trigger === "countText") {
+            await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
+            await page.evaluate((cbDelivery) => {
+              const win = window as unknown as ReentrantRepeatWin;
+              if (win.__apReentrantRepeat) win.__apReentrantRepeat.armed = true;
+              const recordState = { status: "idle" };
+              if (cbDelivery === "update") win.__apControls.handle.update({ recordState });
+              else win.__apControls.handle.setRecordState(recordState);
+            }, delivery);
+            const immediate = await readLongRefusalSnap();
+            await waitRefusalSettled();
+            const settled = await readLongRefusalSnap();
+            const repeatedOnce = await page.evaluate(() =>
+              Boolean((window as unknown as ReentrantRepeatWin).__apReentrantRepeat?.repeatedOnce),
+            );
+            expect(repeatedOnce).toBe(true);
+            for (const snap of [immediate, settled]) {
+              expect({
+                status: snap.status,
+                pendingCount: snap.pendingCount,
+                errorCount: snap.errorCount,
+                activeTag: snap.activeTag,
+                activeChoiceId: snap.activeChoiceId,
+                activeOptionPick: snap.activeOptionPick,
+              }).toEqual({
+                status: "idle",
+                pendingCount: 0,
+                errorCount: 0,
+                activeTag: "BUTTON",
+                activeChoiceId: "lin-1",
+                activeOptionPick: null,
+              });
+            }
+            return;
+          }
+
+          if (trigger === "pendingText") {
+            await page.evaluate(() => {
+              const st = (window as unknown as ReentrantRepeatWin).__apReentrantRepeat;
+              if (st) st.armed = true;
+            });
+            await deliverDelayedState("pending", delivery);
+            expectDelayedPending(await readLongRefusalSnap());
+          }
+
+          await deliverDelayedRefusal(delivery);
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          const repeatedOnce = await page.evaluate(() =>
+            Boolean((window as unknown as ReentrantRepeatWin).__apReentrantRepeat?.repeatedOnce),
+          );
+          expect(repeatedOnce).toBe(true);
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expectDelayedDelivered(snap, true);
+          }
+        };
+
+        await assertReentrantIdenticalDelivery("errorHeading", "setRecordState");
+        await assertReentrantIdenticalDelivery("errorHeading", "update");
+        await assertReentrantIdenticalDelivery("pendingText", "setRecordState");
+        await assertReentrantIdenticalDelivery("pendingText", "update");
+        await assertReentrantIdenticalDelivery("countText", "setRecordState");
+        await assertReentrantIdenticalDelivery("countText", "update");
+        await page.evaluate(() => {
+          const win = window as unknown as ReentrantRepeatWin;
+          win.__apControls.handle.update({ copy: {}, filterable: null });
+          delete win.__apReentrantRepeat;
+        });
+
         // Scoped status styles: default non-opt-in status cards keep fc424779 defaults
         const scopedStyleCheck = await page.evaluate(() => {
           const api = (window as unknown as {
