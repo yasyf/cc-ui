@@ -7468,58 +7468,58 @@ describe("live updates, events, and sandboxed custom block", () => {
     ],
   };
 
-  test(
-    "narrow 276px and 278px phone story maps keep edge notes and step labels inside horizontal bounds at readable scale",
-    async () => {
-      const nodes = glassStudioNodes;
-      const weekSteps = glassStudioWeekSteps;
-      const chainWeekSteps = [
-        ...weekSteps.slice(0, 3),
-        { from: "bench", to: "kiln", say: "Counts the pieces into the logbook" },
-        { from: "kiln", to: "furnace", say: "Books the next firing for the morning" },
-        ...weekSteps.slice(5, 13),
-        { from: "shelf", to: "kiln", say: "Enters each sale in the kiln logbook" },
-      ];
-      const crackSteps = glassStudioCrackSteps;
-      const wordyArch = glassStudioWordyArch;
-      const chainArch: ArchDoc = {
-        arch: 1,
-        name: "Glass studio line",
-        title: "One line from the furnace to the logbook, with commissions, cracks and the next firing looping back",
-        nodes,
-        edges: [
-          { from: "furnace", to: "bench", label: "gather" },
-          { from: "bench", to: "annealer", label: "hot piece" },
-          { from: "annealer", to: "cutter", label: "cooled" },
-          { from: "cutter", to: "wheel", label: "trimmed" },
-          { from: "wheel", to: "shelf", label: "polished" },
-          { from: "shelf", to: "kiln", label: "sale entry" },
-          { from: "kiln", to: "furnace", label: "next firing", kind: "control" },
-          { from: "shelf", to: "bench", label: "commission", kind: "control" },
-          { from: "cutter", to: "bench", label: "cracked rim", kind: "control" },
-          { from: "wheel", to: "annealer", label: "rewarm", kind: "control" },
-          { from: "furnace", to: "annealer", label: "spare heat" },
-          { from: "bench", to: "kiln", label: "piece count", kind: "async" },
-        ],
-        notes: [
-          { edge: { from: "kiln", to: "furnace" }, text: "Fires again at dawn" },
-          { edge: { from: "shelf", to: "bench" }, text: "Six weeks lead time" },
-          { edge: { from: "cutter", to: "bench" }, text: "One in five cracks" },
-          { edge: { from: "wheel", to: "annealer" }, text: "Hazy lips only" },
-        ],
-        stories: [
-          { id: "week", label: "Commission week", tone: "ok", steps: chainWeekSteps },
-          { id: "crack", label: "Cracked batch", tone: "fail", steps: crackSteps },
-        ],
-      };
+  for (const { outerPad, wantW } of [
+    { outerPad: 41, wantW: 276 },
+    { outerPad: 40, wantW: 278 },
+  ]) {
+    test(
+      `narrow ${wantW}px phone story maps keep edge notes and step labels inside horizontal bounds at readable scale`,
+      async () => {
+        const nodes = glassStudioNodes;
+        const weekSteps = glassStudioWeekSteps;
+        const chainWeekSteps = [
+          ...weekSteps.slice(0, 3),
+          { from: "bench", to: "kiln", say: "Counts the pieces into the logbook" },
+          { from: "kiln", to: "furnace", say: "Books the next firing for the morning" },
+          ...weekSteps.slice(5, 13),
+          { from: "shelf", to: "kiln", say: "Enters each sale in the kiln logbook" },
+        ];
+        const crackSteps = glassStudioCrackSteps;
+        const wordyArch = glassStudioWordyArch;
+        const chainArch: ArchDoc = {
+          arch: 1,
+          name: "Glass studio line",
+          title: "One line from the furnace to the logbook, with commissions, cracks and the next firing looping back",
+          nodes,
+          edges: [
+            { from: "furnace", to: "bench", label: "gather" },
+            { from: "bench", to: "annealer", label: "hot piece" },
+            { from: "annealer", to: "cutter", label: "cooled" },
+            { from: "cutter", to: "wheel", label: "trimmed" },
+            { from: "wheel", to: "shelf", label: "polished" },
+            { from: "shelf", to: "kiln", label: "sale entry" },
+            { from: "kiln", to: "furnace", label: "next firing", kind: "control" },
+            { from: "shelf", to: "bench", label: "commission", kind: "control" },
+            { from: "cutter", to: "bench", label: "cracked rim", kind: "control" },
+            { from: "wheel", to: "annealer", label: "rewarm", kind: "control" },
+            { from: "furnace", to: "annealer", label: "spare heat" },
+            { from: "bench", to: "kiln", label: "piece count", kind: "async" },
+          ],
+          notes: [
+            { edge: { from: "kiln", to: "furnace" }, text: "Fires again at dawn" },
+            { edge: { from: "shelf", to: "bench" }, text: "Six weeks lead time" },
+            { edge: { from: "cutter", to: "bench" }, text: "One in five cracks" },
+            { edge: { from: "wheel", to: "annealer" }, text: "Hazy lips only" },
+          ],
+          stories: [
+            { id: "week", label: "Commission week", tone: "ok", steps: chainWeekSteps },
+            { id: "crack", label: "Cracked batch", tone: "fail", steps: crackSteps },
+          ],
+        };
 
-      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-      try {
-        const page = await context.newPage();
-        for (const { outerPad, wantW } of [
-          { outerPad: 41, wantW: 276 },
-          { outerPad: 40, wantW: 278 },
-        ]) {
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
           for (const arch of [wordyArch, chainArch]) {
             await page.goto(server.url, { waitUntil: "load" });
             await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
@@ -7753,13 +7753,13 @@ describe("live updates, events, and sandboxed custom block", () => {
             expect(res.clippedRoutes).toEqual([]);
             expect(res.clippedPaintedSteps).toEqual([]);
           }
+        } finally {
+          await context.close();
         }
-      } finally {
-        await context.close();
-      }
-    },
-    30_000,
-  );
+      },
+      30_000,
+    );
+  }
 
   for (const { outerPad, wantW } of [
     { outerPad: 41, wantW: 276 },
