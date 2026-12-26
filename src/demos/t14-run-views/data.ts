@@ -16,7 +16,8 @@ function secAt(hours: number, minutes: number, seconds = 0): number {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
-export const SAMPLE_BANNER_TEXT = "Sample data · read-only · nothing is sent";
+export const SAMPLE_BANNER_TEXT =
+  "Invented sample data · read-only · nothing is sent";
 export const T14_RUN_TITLE = "Orchard T-14 Builder run";
 export const T14_RUN_ACTOR = "Builder (B1)";
 export const T14_RUN_START_SEC = secAt(6, 12, 0);

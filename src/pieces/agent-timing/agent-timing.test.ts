@@ -679,7 +679,7 @@ describe("agent-timing pure calculation and formatting", () => {
 
     const html = renderToStaticMarkup(React.createElement(T14RunViewsApp));
     expect(html).toContain('data-piece="agent-timing"');
-    expect(html).toContain("Sample data");
+    expect(html).toContain("Invented sample data");
     expect(html).toContain("read-only");
     expect(html).toContain("Orchard T-14 Builder run");
     expect(html).toContain("6:12–6:31 AM");

@@ -11,20 +11,6 @@
   }
 }
 
-[data-t14-run-views-root] button:focus-visible {
-  outline: 3px solid #71717a;
-  outline-offset: 1px;
-  box-shadow: none;
-  transition: none;
-}
-
-@media (forced-colors: active) {
-  [data-t14-run-views-root] button:focus-visible {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   [data-t14-run-views-root],
   [data-t14-run-views-root] *,
