@@ -447,6 +447,73 @@ describe("agent-monitor pure model, formatting, and validation", () => {
       expect(() => validateAgentMonitorProps(invalid)).toThrow(TypeError);
     }
   });
+
+  test("computes exact elapsed differences across floating-point boundaries for active and ended runs", () => {
+    const activeBoundaryProps: AgentMonitorProps = {
+      agent: "Builder",
+      startedAtSec: 4.1,
+      snapshotAtSec: 64.1,
+      currentStep: { tool: "run_tests", startedAtSec: 4.1 },
+    };
+    const activeBoundary = buildAgentMonitorModel(activeBoundaryProps);
+    expect(activeBoundary.runElapsedSec).toBe(60);
+    expect(activeBoundary.currentStep?.elapsedSec).toBe(60);
+    const activeBoundaryHtml = renderToStaticMarkup(
+      React.createElement(AgentMonitor, activeBoundaryProps),
+    );
+    expect(activeBoundaryHtml).toMatch(
+      /data-slot="monitor-step-elapsed"[^>]*>1 min</,
+    );
+    expect(activeBoundaryHtml).toMatch(
+      /data-slot="monitor-run-elapsed"[^>]*>1 min</,
+    );
+    expect(activeBoundaryHtml).not.toContain("59.999 s");
+
+    const endedBoundaryProps: AgentMonitorProps = {
+      agent: "Builder",
+      status: "done",
+      startedAtSec: 4.1,
+      endedAtSec: 64.1,
+      snapshotAtSec: 70,
+    };
+    const endedBoundary = buildAgentMonitorModel(endedBoundaryProps);
+    expect(endedBoundary.isEnded).toBe(true);
+    expect(endedBoundary.runElapsedSec).toBe(60);
+    expect(endedBoundary.currentStep).toBeNull();
+    const endedBoundaryHtml = renderToStaticMarkup(
+      React.createElement(AgentMonitor, endedBoundaryProps),
+    );
+    expect(endedBoundaryHtml).toMatch(
+      /data-slot="monitor-run-elapsed"[^>]*>1 min</,
+    );
+    expect(endedBoundaryHtml).not.toContain("59.999 s");
+
+    const sixDecimalLarge = buildAgentMonitorModel({
+      agent: "Builder",
+      startedAtSec: 8_388_548.700001,
+      snapshotAtSec: 8_388_608.700001,
+      currentStep: { tool: "run_tests", startedAtSec: 8_388_548.700001 },
+    });
+    expect(sixDecimalLarge.runElapsedSec).toBe(60);
+    expect(sixDecimalLarge.currentStep?.elapsedSec).toBe(60);
+    expect(formatDurationSec(sixDecimalLarge.runElapsedSec)).toBe("1 min");
+    expect(formatDurationSec(sixDecimalLarge.currentStep!.elapsedSec)).toBe(
+      "1 min",
+    );
+
+    const maxRangeBoundary = buildAgentMonitorModel({
+      agent: "Builder",
+      startedAtSec: 9_999_940,
+      snapshotAtSec: 10_000_000,
+      currentStep: { tool: "run_tests", startedAtSec: 9_999_940.000001 },
+    });
+    expect(maxRangeBoundary.runElapsedSec).toBe(60);
+    expect(maxRangeBoundary.currentStep?.elapsedSec).toBe(59.999999);
+    expect(formatDurationSec(maxRangeBoundary.runElapsedSec)).toBe("1 min");
+    expect(formatDurationSec(maxRangeBoundary.currentStep!.elapsedSec)).toBe(
+      "59.999999 s",
+    );
+  });
 });
 
 describe("agent-monitor browser interactions", () => {

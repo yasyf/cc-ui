@@ -180,6 +180,25 @@ function scaleDecimal(value: ExactDecimal, targetScale: number): bigint {
     : value.ticks * 10n ** BigInt(targetScale - value.scale);
 }
 
+function subtractDecimal(end: ExactDecimal, start: ExactDecimal): number {
+  const scale = Math.max(end.scale, start.scale);
+  const diffTicks = scaleDecimal(end, scale) - scaleDecimal(start, scale);
+  if (diffTicks === 0n) return 0;
+  const sign = diffTicks < 0n ? "-" : "";
+  const digits = (diffTicks < 0n ? -diffTicks : diffTicks).toString();
+  if (scale <= 0) {
+    return Number(`${sign}${digits}`);
+  }
+  const padded =
+    digits.length <= scale ? digits.padStart(scale + 1, "0") : digits;
+  const split = padded.length - scale;
+  const intPart = padded.slice(0, split);
+  const fracPart = padded.slice(split).replace(/0+$/, "");
+  return Number(
+    fracPart.length > 0 ? `${sign}${intPart}.${fracPart}` : `${sign}${intPart}`,
+  );
+}
+
 function getActiveElement(node: Element | null): Element | null {
   if (!node) return null;
   const root = node.getRootNode();
@@ -415,7 +434,15 @@ export function buildAgentMonitorModel(
   }
 
   const effectiveEndSec = endedAtSec ?? props.snapshotAtSec;
-  const runElapsedSec = effectiveEndSec - props.startedAtSec;
+  const startedDec = parseDecimal(
+    props.startedAtSec,
+    "AgentMonitor startedAtSec",
+  );
+  const effectiveEndDec = parseDecimal(
+    effectiveEndSec,
+    "AgentMonitor effectiveEndSec",
+  );
+  const runElapsedSec = subtractDecimal(effectiveEndDec, startedDec);
 
   let currentStep: AgentMonitorModel["currentStep"] = null;
   if (props.currentStep !== undefined && props.currentStep !== null) {
@@ -443,10 +470,14 @@ export function buildAgentMonitorModel(
         "AgentMonitor currentStep.startedAtSec must be within [startedAtSec, snapshotAtSec]",
       );
     }
+    const currentStepStartDec = parseDecimal(
+      props.currentStep.startedAtSec,
+      "AgentMonitor currentStep.startedAtSec",
+    );
     currentStep = {
       tool: props.currentStep.tool.trim(),
       startedAtSec: props.currentStep.startedAtSec,
-      elapsedSec: props.snapshotAtSec - props.currentStep.startedAtSec,
+      elapsedSec: subtractDecimal(effectiveEndDec, currentStepStartDec),
     };
   }
 
@@ -461,10 +492,6 @@ export function buildAgentMonitorModel(
       );
     }
     const rawSteps: readonly AgentMonitorFinishedStep[] = props.finishedSteps;
-    const effectiveEndDec = parseDecimal(
-      effectiveEndSec,
-      "AgentMonitor effectiveEndSec",
-    );
     const seenIds = new Set<string>();
     for (let index = 0; index < rawSteps.length; index += 1) {
       const step = rawSteps[index];
