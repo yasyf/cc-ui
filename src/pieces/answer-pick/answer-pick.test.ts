@@ -10610,6 +10610,384 @@ document.documentElement.dataset.ready = "1";
             },
           });
         }
+
+        // Measurement-only probe: real mouse click on already-focused choice clear of sticky Pick bar at 1280x800
+        await page.setViewportSize({ width: 1280, height: 800 });
+        const noopTargetId = "lin-9";
+        type NoopClickWin = {
+          __apControls: {
+            mountAnswerPick: (
+              host: Element,
+              opts: Record<string, unknown>,
+            ) => {
+              getState: () => { focusedId: string | null; recordState: { status: string } };
+              destroy: () => void;
+            };
+            manyChoices: Array<{ id: string; label: string }>;
+          };
+          __apNoopClickScroll?: {
+            wrap: HTMLElement;
+            prevHostHidden: boolean;
+            handle: {
+              getState: () => { focusedId: string | null; recordState: { status: string } };
+              destroy: () => void;
+            };
+            focusLog: Array<{ id: string; label: string }>;
+            pickLog: Array<{ id: string; label: string }>;
+            ccPickLog: Array<{ id: string; label: string }>;
+          };
+        };
+
+        await page.evaluate(() => {
+          const win = window as unknown as NoopClickWin;
+          const mainHost = document.getElementById("host");
+          const prevHostHidden = mainHost ? mainHost.hidden : false;
+          if (mainHost) mainHost.hidden = true;
+          const wrap = document.createElement("div");
+          wrap.id = "noop-click-scroll-wrap";
+          const topSpacer = document.createElement("div");
+          topSpacer.style.height = "300px";
+          const fixtureHost = document.createElement("div");
+          fixtureHost.id = "noop-click-scroll-host";
+          const bottomSpacer = document.createElement("div");
+          bottomSpacer.style.height = "400px";
+          wrap.append(topSpacer, fixtureHost, bottomSpacer);
+          document.body.append(wrap);
+
+          const focusLog: Array<{ id: string; label: string }> = [];
+          const pickLog: Array<{ id: string; label: string }> = [];
+          const ccPickLog: Array<{ id: string; label: string }> = [];
+          fixtureHost.addEventListener("cc-pick", (ev) => {
+            ccPickLog.push((ev as CustomEvent<{ id: string; label: string }>).detail);
+          });
+          const handle = win.__apControls.mountAnswerPick(fixtureHost, {
+            choices: win.__apControls.manyChoices,
+            showList: true,
+            showOptionPick: false,
+            showPreview: false,
+            focusedId: "lin-8",
+            recordState: { status: "idle" },
+            onFocus(choice: { id: string; label: string }) {
+              focusLog.push({ id: choice.id, label: choice.label });
+            },
+            onPick(choice: { id: string; label: string }) {
+              pickLog.push({ id: choice.id, label: choice.label });
+            },
+          });
+          win.__apNoopClickScroll = { wrap, prevHostHidden, handle, focusLog, pickLog, ccPickLog };
+        });
+
+        try {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#noop-click-scroll-host [data-ap-choice-id="lin-8"]').focus();
+          await page.keyboard.press("ArrowDown");
+
+          await page.evaluate(
+            (targetId) =>
+              new Promise<void>((resolveFrame) => {
+                const row = document.querySelector<HTMLElement>(
+                  `#noop-click-scroll-host [data-ap-choice-id="${targetId}"]`,
+                );
+                const bar = document.querySelector<HTMLElement>("#noop-click-scroll-host [data-ap-bar]");
+                if (row && bar) {
+                  for (let i = 0; i < 2; i++) {
+                    const desiredRowBottom = Math.round(bar.getBoundingClientRect().top - 6);
+                    const delta = Math.round(row.getBoundingClientRect().bottom - desiredRowBottom);
+                    if (delta === 0) break;
+                    window.scrollTo(0, window.scrollY + delta);
+                  }
+                }
+                requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()));
+              }),
+            noopTargetId,
+          );
+
+          const readNoopClickSnap = () =>
+            page.evaluate((targetId) => {
+              const win = window as unknown as NoopClickWin;
+              const st = win.__apNoopClickScroll;
+              if (!st) throw new Error("Missing noop-click-scroll fixture");
+              const round = (n: number) => Math.round(n * 10) / 10;
+              const vw = window.innerWidth;
+              const vh = window.innerHeight;
+              const scrollHeight = document.documentElement.scrollHeight;
+              const maxY = Math.max(0, scrollHeight - vh);
+              const root = document.querySelector<HTMLElement>("#noop-click-scroll-host .cc-ap");
+              const barSlot = document.querySelector<HTMLElement>("#noop-click-scroll-host .cc-ap-bar-slot");
+              const bar = document.querySelector<HTMLElement>("#noop-click-scroll-host [data-ap-bar]");
+              const commit = document.querySelector<HTMLButtonElement>("#noop-click-scroll-host [data-ap-commit]");
+              const row = document.querySelector<HTMLElement>(
+                `#noop-click-scroll-host [data-ap-choice-id="${targetId}"]`,
+              );
+              const choiceCount = document.querySelectorAll("#noop-click-scroll-host [data-ap-choice-id]").length;
+              const activeEl = document.activeElement;
+              const activeIsTarget = Boolean(row && activeEl === row);
+              const rowStyle = row ? getComputedStyle(row) : null;
+              const barSlotStyle = barSlot ? getComputedStyle(barSlot) : null;
+              const outlineStyle = rowStyle?.outlineStyle ?? "none";
+              const outlineWidth = outlineStyle === "none" ? 0 : parseFloat(rowStyle?.outlineWidth ?? "0") || 0;
+              const outlineOffset = parseFloat(rowStyle?.outlineOffset ?? "0") || 0;
+              const ringExtent = activeIsTarget && outlineWidth > 0 ? Math.max(0, outlineWidth + outlineOffset) : 0;
+              const rowRect = row ? row.getBoundingClientRect() : null;
+              const barRect = bar ? bar.getBoundingClientRect() : null;
+              const rootRect = root ? root.getBoundingClientRect() : null;
+              const scrollMarginBottomCss = rowStyle?.scrollMarginBottom ?? "";
+              const scrollMarginBottomPx = parseFloat(scrollMarginBottomCss) || 0;
+              const barBottomPx = parseFloat(barSlotStyle?.bottom ?? "0") || 0;
+              const cx = rowRect ? round(rowRect.left + rowRect.width / 2) : null;
+              const cy = rowRect ? round(rowRect.top + rowRect.height / 2) : null;
+              const hit = cx !== null && cy !== null ? document.elementFromPoint(cx, cy) : null;
+              const ringWhollyInViewport = Boolean(
+                rowRect &&
+                  rowRect.width > 0 &&
+                  rowRect.height > 0 &&
+                  rowRect.left - ringExtent >= 0 &&
+                  rowRect.right + ringExtent <= vw &&
+                  rowRect.top - ringExtent >= 0 &&
+                  rowRect.bottom + ringExtent <= vh,
+              );
+              const ringClearsBar = Boolean(rowRect && barRect && rowRect.bottom + ringExtent <= barRect.top);
+              const pickerState = st.handle.getState();
+
+              return {
+                viewport: { width: vw, height: vh },
+                choiceCount,
+                targetId,
+                scroll: {
+                  x: round(window.scrollX),
+                  y: round(window.scrollY),
+                  maxY: round(maxY),
+                  scrollHeight: round(scrollHeight),
+                  remainingBelow: round(maxY - window.scrollY),
+                  atTop: window.scrollY <= 0,
+                  atBottom: window.scrollY >= maxY - 1,
+                },
+                bar: {
+                  position: barSlotStyle?.position ?? null,
+                  bottomCss: barSlotStyle?.bottom ?? null,
+                  top: barRect ? round(barRect.top) : null,
+                  bottom: barRect ? round(barRect.bottom) : null,
+                  height: barRect ? round(barRect.height) : null,
+                  pickerStickyHeadroom: rootRect ? round(rootRect.bottom - (vh - barBottomPx)) : null,
+                },
+                margin: {
+                  barClearVar: root?.style.getPropertyValue("--ap-bar-clear").trim() ?? "",
+                  scrollMarginBottom: scrollMarginBottomCss,
+                  scrollMarginBottomPx: round(scrollMarginBottomPx),
+                  rowToBarGap: rowRect && barRect ? round(barRect.top - rowRect.bottom) : null,
+                  ringToBarGap: rowRect && barRect ? round(barRect.top - (rowRect.bottom + ringExtent)) : null,
+                  marginOverflowPastViewport: rowRect ? round(rowRect.bottom + scrollMarginBottomPx - vh) : null,
+                },
+                row: {
+                  top: rowRect ? round(rowRect.top) : null,
+                  right: rowRect ? round(rowRect.right) : null,
+                  bottom: rowRect ? round(rowRect.bottom) : null,
+                  left: rowRect ? round(rowRect.left) : null,
+                  width: rowRect ? round(rowRect.width) : null,
+                  height: rowRect ? round(rowRect.height) : null,
+                  ringTop: rowRect ? round(rowRect.top - ringExtent) : null,
+                  ringBottom: rowRect ? round(rowRect.bottom + ringExtent) : null,
+                  whollyInViewport: Boolean(
+                    rowRect &&
+                      rowRect.width > 0 &&
+                      rowRect.height > 0 &&
+                      rowRect.left >= 0 &&
+                      rowRect.right <= vw &&
+                      rowRect.top >= 0 &&
+                      rowRect.bottom <= vh,
+                  ),
+                  ringWhollyInViewport,
+                  clearsBar: Boolean(rowRect && barRect && rowRect.bottom <= barRect.top),
+                  ringClearsBar,
+                  whollyVisibleWithRing: ringWhollyInViewport && ringClearsBar,
+                },
+                focus: {
+                  activeTag: activeEl?.tagName ?? null,
+                  activeChoiceId: activeEl instanceof HTMLElement ? activeEl.dataset.apChoiceId ?? null : null,
+                  activeIsTarget,
+                  focusVisible: Boolean(activeIsTarget && row?.matches(":focus-visible") && outlineWidth > 0),
+                  outlineStyle,
+                  outlineWidth: round(outlineWidth),
+                  outlineOffset: round(outlineOffset),
+                  ringExtent: round(ringExtent),
+                },
+                selection: {
+                  stateFocusedId: pickerState.focusedId,
+                  ariaSelected: row?.getAttribute("aria-selected") ?? null,
+                  hasFocusedClass: Boolean(row?.classList.contains("is-focused")),
+                  commitTargetId: commit?.dataset.apTargetId ?? null,
+                  recordStatus: pickerState.recordState.status,
+                  focusCallbackCount: st.focusLog.length,
+                  pickCallbackCount: st.pickLog.length,
+                  ccPickCount: st.ccPickLog.length,
+                },
+                clickPoint:
+                  cx !== null && cy !== null
+                    ? { x: cx, y: cy, hitIsTarget: Boolean(hit && row && (hit === row || row.contains(hit))) }
+                    : null,
+              };
+            }, noopTargetId);
+
+          const beforeNoopClick = await readNoopClickSnap();
+          const setupIssues: string[] = [];
+          if (beforeNoopClick.viewport.width !== 1280 || beforeNoopClick.viewport.height !== 800) {
+            setupIssues.push(`viewport=${beforeNoopClick.viewport.width}x${beforeNoopClick.viewport.height}`);
+          }
+          if (beforeNoopClick.choiceCount !== 12) {
+            setupIssues.push(`choiceCount=${beforeNoopClick.choiceCount}`);
+          }
+          if (beforeNoopClick.bar.position !== "sticky") {
+            setupIssues.push(`barPosition=${beforeNoopClick.bar.position}`);
+          }
+          if (beforeNoopClick.bar.top === null || Math.abs(beforeNoopClick.bar.top - 724) > 6) {
+            setupIssues.push(`barTop=${beforeNoopClick.bar.top}`);
+          }
+          if (beforeNoopClick.margin.scrollMarginBottomPx !== 84) {
+            setupIssues.push(`scrollMarginBottom=${beforeNoopClick.margin.scrollMarginBottom}`);
+          }
+          if (beforeNoopClick.row.bottom === null || Math.abs(beforeNoopClick.row.bottom - 718) > 2) {
+            setupIssues.push(`rowBottom=${beforeNoopClick.row.bottom}`);
+          }
+          if (
+            !beforeNoopClick.focus.activeIsTarget ||
+            !beforeNoopClick.focus.focusVisible ||
+            beforeNoopClick.focus.ringExtent <= 0
+          ) {
+            setupIssues.push(
+              `focus(activeIsTarget=${beforeNoopClick.focus.activeIsTarget},focusVisible=${beforeNoopClick.focus.focusVisible},ringExtent=${beforeNoopClick.focus.ringExtent})`,
+            );
+          }
+          if (
+            beforeNoopClick.selection.stateFocusedId !== noopTargetId ||
+            beforeNoopClick.selection.ariaSelected !== "true" ||
+            beforeNoopClick.selection.commitTargetId !== noopTargetId
+          ) {
+            setupIssues.push(
+              `selection(state=${beforeNoopClick.selection.stateFocusedId},aria=${beforeNoopClick.selection.ariaSelected},commit=${beforeNoopClick.selection.commitTargetId})`,
+            );
+          }
+          if (!beforeNoopClick.row.whollyVisibleWithRing) {
+            setupIssues.push(
+              `visibility(ringInViewport=${beforeNoopClick.row.ringWhollyInViewport},ringClearsBar=${beforeNoopClick.row.ringClearsBar})`,
+            );
+          }
+          if (
+            beforeNoopClick.margin.marginOverflowPastViewport === null ||
+            beforeNoopClick.margin.marginOverflowPastViewport <= 0
+          ) {
+            setupIssues.push(`marginOverflow=${beforeNoopClick.margin.marginOverflowPastViewport}`);
+          }
+          if (
+            beforeNoopClick.scroll.atTop ||
+            beforeNoopClick.scroll.atBottom ||
+            beforeNoopClick.scroll.remainingBelow < 20 ||
+            beforeNoopClick.bar.pickerStickyHeadroom === null ||
+            beforeNoopClick.bar.pickerStickyHeadroom < 20
+          ) {
+            setupIssues.push(
+              `scrollClamp(y=${beforeNoopClick.scroll.y},maxY=${beforeNoopClick.scroll.maxY},stickyHeadroom=${beforeNoopClick.bar.pickerStickyHeadroom})`,
+            );
+          }
+          if (!beforeNoopClick.clickPoint?.hitIsTarget) {
+            setupIssues.push(`clickHit=${beforeNoopClick.clickPoint?.hitIsTarget ?? false}`);
+          }
+
+          let immediateNoopClick: Awaited<ReturnType<typeof readNoopClickSnap>> | null = null;
+          let settledNoopClick: Awaited<ReturnType<typeof readNoopClickSnap>> | null = null;
+          if (beforeNoopClick.clickPoint) {
+            await page.mouse.click(beforeNoopClick.clickPoint.x, beforeNoopClick.clickPoint.y);
+            immediateNoopClick = await readNoopClickSnap();
+            await waitRefusalSettled();
+            settledNoopClick = await readNoopClickSnap();
+          }
+
+          const round1 = (n: number) => Math.round(n * 10) / 10;
+          const readDelta = (after: Awaited<ReturnType<typeof readNoopClickSnap>> | null) =>
+            after
+              ? {
+                  scrollX: round1(after.scroll.x - beforeNoopClick.scroll.x),
+                  scrollY: round1(after.scroll.y - beforeNoopClick.scroll.y),
+                  rowTop:
+                    after.row.top !== null && beforeNoopClick.row.top !== null
+                      ? round1(after.row.top - beforeNoopClick.row.top)
+                      : null,
+                  rowBottom:
+                    after.row.bottom !== null && beforeNoopClick.row.bottom !== null
+                      ? round1(after.row.bottom - beforeNoopClick.row.bottom)
+                      : null,
+                  barTop:
+                    after.bar.top !== null && beforeNoopClick.bar.top !== null
+                      ? round1(after.bar.top - beforeNoopClick.bar.top)
+                      : null,
+                }
+              : null;
+
+          const immediateDelta = readDelta(immediateNoopClick);
+          const settledDelta = readDelta(settledNoopClick);
+          const moved = Boolean(
+            (immediateDelta &&
+              (immediateDelta.scrollX !== 0 ||
+                immediateDelta.scrollY !== 0 ||
+                (immediateDelta.rowTop !== null && immediateDelta.rowTop !== 0) ||
+                (immediateDelta.rowBottom !== null && immediateDelta.rowBottom !== 0))) ||
+              (settledDelta &&
+                (settledDelta.scrollX !== 0 ||
+                  settledDelta.scrollY !== 0 ||
+                  (settledDelta.rowTop !== null && settledDelta.rowTop !== 0) ||
+                  (settledDelta.rowBottom !== null && settledDelta.rowBottom !== 0))),
+          );
+
+          const noopEvidence = {
+            inconclusive: setupIssues.length > 0,
+            verdict: setupIssues.length > 0 ? "inconclusive" : moved ? "moved" : "no-movement",
+            setupIssues,
+            deltas: { immediate: immediateDelta, settled: settledDelta },
+            before: beforeNoopClick,
+            immediate: immediateNoopClick,
+            settled: settledNoopClick,
+          };
+          console.log("[answer-pick noop-click-scroll]", JSON.stringify(noopEvidence));
+
+          expect({ inconclusive: noopEvidence.inconclusive, setupIssues: noopEvidence.setupIssues }).toEqual({
+            inconclusive: false,
+            setupIssues: [],
+          });
+          expect({
+            immediate: immediateDelta,
+            settled: settledDelta,
+            immediateStateFocusedId: immediateNoopClick?.selection.stateFocusedId ?? null,
+            settledStateFocusedId: settledNoopClick?.selection.stateFocusedId ?? null,
+            immediateFocusCallbacks: immediateNoopClick?.selection.focusCallbackCount ?? null,
+            settledFocusCallbacks: settledNoopClick?.selection.focusCallbackCount ?? null,
+            immediatePickCallbacks: immediateNoopClick?.selection.pickCallbackCount ?? null,
+            settledPickCallbacks: settledNoopClick?.selection.pickCallbackCount ?? null,
+            immediateCcPicks: immediateNoopClick?.selection.ccPickCount ?? null,
+            settledCcPicks: settledNoopClick?.selection.ccPickCount ?? null,
+          }).toEqual({
+            immediate: { scrollX: 0, scrollY: 0, rowTop: 0, rowBottom: 0, barTop: 0 },
+            settled: { scrollX: 0, scrollY: 0, rowTop: 0, rowBottom: 0, barTop: 0 },
+            immediateStateFocusedId: noopTargetId,
+            settledStateFocusedId: noopTargetId,
+            immediateFocusCallbacks: beforeNoopClick.selection.focusCallbackCount,
+            settledFocusCallbacks: beforeNoopClick.selection.focusCallbackCount,
+            immediatePickCallbacks: 0,
+            settledPickCallbacks: 0,
+            immediateCcPicks: 0,
+            settledCcPicks: 0,
+          });
+        } finally {
+          await page.evaluate(() => {
+            const win = window as unknown as NoopClickWin;
+            const st = win.__apNoopClickScroll;
+            if (st) {
+              st.handle.destroy();
+              st.wrap.remove();
+              const mainHost = document.getElementById("host");
+              if (mainHost) mainHost.hidden = st.prevHostHidden;
+              delete win.__apNoopClickScroll;
+            }
+          });
+        }
         expect(errors).toEqual([]);
       } finally {
         await context.close();
