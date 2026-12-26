@@ -4,6 +4,10 @@ import { AgentBranches } from "../../pieces/agent-branches/index.tsx";
 import { AgentCrew } from "../../pieces/agent-crew/index.tsx";
 import { AgentGroup } from "../../pieces/agent-group/index.tsx";
 import { AgentLanes, type AgentLane } from "../../pieces/agent-lanes/index.tsx";
+import {
+  AgentSequence,
+  formatSequenceOutcomeLine,
+} from "../../pieces/agent-sequence/index.tsx";
 import { AgentStatusBadge, Badge } from "../../pieces/agent-shared/index.tsx";
 import { AgentTaskCard } from "../../pieces/agent-task-card/index.tsx";
 import {
@@ -33,6 +37,8 @@ import {
   T14_REPLAY_AS_OF,
   T14_SUMMARY,
   T14_TASK_CARD_DATA,
+  T14_V1_SEQUENCE_ACTOR,
+  T14_V1_SEQUENCE_CALLS,
   T15_BRANCH_LANES,
   T15_CREW_LEAD,
   T15_CREW_MEMBERS,
@@ -123,6 +129,7 @@ type RevealRequest =
   | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
   | { kind: "branch-detail"; workerId: string; focusHide: boolean }
   | { kind: "crew-member"; memberId: string }
+  | { kind: "sequence" }
   | { kind: "t14-replay" }
   | { kind: "stage-top" };
 
@@ -444,45 +451,42 @@ export function OrchardPracticeApp({
     if (!pendingReveal) return;
     const stage = stageRef.current;
     if (!stage) return;
-    const actionBar = stage.querySelector<HTMLElement>(
-      '[data-slot="demo-selection-result"]',
-    );
-    if (pendingReveal.kind === "fan-out-detail") {
-      const detail = stage.querySelector<HTMLElement>(
-        '[data-piece="fan-out-grid"] [data-slot="fan-out-detail"]',
+    const q = (sel: string) => stage.querySelector<HTMLElement>(sel);
+    const actionBar = q('[data-slot="demo-selection-result"]');
+    const findByAttr = (prefix: string, attr: string, value: string) =>
+      Array.from(stage.querySelectorAll<HTMLElement>(`${prefix}[${attr}]`)).find(
+        (el) => el.getAttribute(attr) === value,
+      ) ?? null;
+    if (
+      pendingReveal.kind === "fan-out-detail" ||
+      pendingReveal.kind === "branch-detail"
+    ) {
+      const isBranch = pendingReveal.kind === "branch-detail";
+      const scope = isBranch
+        ? '[data-piece="agent-branches"]'
+        : '[data-piece="fan-out-grid"]';
+      const prefix = isBranch ? "branch" : "fan-out";
+      const detail = q(`${scope} [data-slot="${prefix}-detail"]`);
+      const tile = findByAttr(
+        `${scope} button`,
+        `data-${prefix}-id`,
+        pendingReveal.workerId,
       );
-      const tile =
-        Array.from(
-          stage.querySelectorAll<HTMLElement>(
-            '[data-piece="fan-out-grid"] button[data-fan-out-id]',
-          ),
-        ).find(
-          (el) => el.getAttribute("data-fan-out-id") === pendingReveal.workerId,
-        ) ?? null;
       if (detail) {
-        revealDetailInView(detail, tile, actionBar, pendingReveal.focusHide);
-      }
-    } else if (pendingReveal.kind === "branch-detail") {
-      const detail = stage.querySelector<HTMLElement>(
-        '[data-piece="agent-branches"] [data-slot="branch-detail"]',
-      );
-      const tile =
-        Array.from(
-          stage.querySelectorAll<HTMLElement>(
-            '[data-piece="agent-branches"] button[data-branch-id]',
-          ),
-        ).find(
-          (el) => el.getAttribute("data-branch-id") === pendingReveal.workerId,
-        ) ?? null;
-      if (detail) {
-        revealDetailInView(detail, tile, actionBar, pendingReveal.focusHide, true);
+        revealDetailInView(
+          detail,
+          tile,
+          actionBar,
+          pendingReveal.focusHide,
+          isBranch,
+        );
       }
     } else if (pendingReveal.kind === "crew-member") {
-      const member = Array.from(
-        stage.querySelectorAll<HTMLElement>(
-          '[data-piece="agent-crew"] [data-member-id]',
-        ),
-      ).find((el) => el.getAttribute("data-member-id") === pendingReveal.memberId);
+      const member = findByAttr(
+        '[data-piece="agent-crew"] ',
+        "data-member-id",
+        pendingReveal.memberId,
+      );
       if (member) {
         revealRangeInView(member);
         const trigger = member.querySelector<HTMLButtonElement>(
@@ -492,6 +496,12 @@ export function OrchardPracticeApp({
           revealRangeInView(trigger);
           trigger.focus({ preventScroll: true });
         }
+      }
+    } else if (pendingReveal.kind === "sequence") {
+      const trigger = q('button[data-sequence-step][data-selected="true"]');
+      const outcome = q('[data-slot="sequence-detail-outcome"]');
+      if (trigger && outcome) {
+        revealRangeInView(trigger, outcome);
       }
     } else if (pendingReveal.kind === "t14-replay") {
       revealReplayInView(stage);
@@ -1289,6 +1299,26 @@ export function OrchardPracticeApp({
                         : "Collapsed T-14 completed history.",
                     );
                   }}
+                  renderRunDetail={(run) =>
+                    run.id === "V1" ? (
+                      <AgentSequence
+                        title="V1 tool calls"
+                        description="Step 2 (run_tests) failed."
+                        actor={T14_V1_SEQUENCE_ACTOR}
+                        calls={T14_V1_SEQUENCE_CALLS}
+                        onSelect={(call) => {
+                          setAnnouncement(
+                            call
+                              ? `Opened V1 ${call.tool} (${call.at}): ${formatSequenceOutcomeLine(call)}.`
+                              : "Closed V1 call details.",
+                          );
+                          if (call) {
+                            requestReveal({ kind: "sequence" });
+                          }
+                        }}
+                      />
+                    ) : null
+                  }
                 />
               ) : selectedLaneTaskId === "T-15" ? (
                 <div

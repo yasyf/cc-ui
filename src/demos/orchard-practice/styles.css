@@ -9,6 +9,7 @@
 @source "../../pieces/agent-crew";
 @source "../../pieces/multi-agent-run";
 @source "../../pieces/agent-group";
+@source "../../pieces/agent-sequence";
 @source "./";
 
 @media (pointer: coarse), (any-pointer: coarse) {
