@@ -1,0 +1,23 @@
+@import "../../shadcn/styles.css";
+@source "../../shadcn";
+@source "../../pieces/agent-shared";
+@source "../../pieces/agent-timing";
+@source "./";
+
+@media (pointer: coarse), (any-pointer: coarse), (max-width: 639px) {
+  [data-t14-run-views-root] button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-t14-run-views-root],
+  [data-t14-run-views-root] *,
+  [data-t14-run-views-root] *::before,
+  [data-t14-run-views-root] *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
