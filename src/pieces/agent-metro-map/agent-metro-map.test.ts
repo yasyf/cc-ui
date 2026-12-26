@@ -642,6 +642,76 @@ document.documentElement.dataset.fixtureReady = "yes";
 
           const thirdUnfocusedShadow = initial.buttons[2]!.unfocusedShadow;
 
+          const readMapFocus = () =>
+            page.evaluate(() => {
+              const card = document.querySelector<HTMLElement>(
+                '[data-piece="agent-metro-map"]',
+              )!;
+              const map = document.querySelector<HTMLElement>(
+                '[data-slot="metro-map"]',
+              )!;
+              const idle = document.querySelector<HTMLButtonElement>(
+                'button[data-metro-interchange="1"]',
+              )!;
+              const style = getComputedStyle(map);
+              return {
+                forced: window.matchMedia("(forced-colors: active)").matches,
+                role: map.getAttribute("role"),
+                active: document.activeElement === map,
+                focusVisible: map.matches(":focus-visible"),
+                boxShadow: style.boxShadow,
+                outlineStyle: style.outlineStyle,
+                outlineWidth: parseFloat(style.outlineWidth),
+                outlineOffset: parseFloat(style.outlineOffset),
+                outlineColor: style.outlineColor,
+                transitionProperty: style.transitionProperty,
+                cardBg: getComputedStyle(card).backgroundColor,
+                mapBg: style.backgroundColor,
+                idleOutlineStyle: getComputedStyle(idle).outlineStyle,
+              };
+            });
+
+          const tabToInterchange3 = async () => {
+            await page.locator("#before-metro").focus();
+            await page.keyboard.press("Tab");
+            const normalMapFocus = await readMapFocus();
+            expect(normalMapFocus.forced).toBe(false);
+            expect(normalMapFocus.role).toBe("group");
+            expect(normalMapFocus.active).toBe(true);
+            expect(normalMapFocus.focusVisible).toBe(true);
+            expect(normalMapFocus.boxShadow).not.toBe("none");
+            expect(normalMapFocus.outlineStyle).toBe("none");
+
+            await page.emulateMedia({ forcedColors: "active" });
+            try {
+              const forcedMapFocus = await readMapFocus();
+              expect(forcedMapFocus.forced).toBe(true);
+              expect(forcedMapFocus.role).toBe("group");
+              expect(forcedMapFocus.active).toBe(true);
+              expect(forcedMapFocus.focusVisible).toBe(true);
+              expect(forcedMapFocus.boxShadow).toBe("none");
+              expect(forcedMapFocus.outlineStyle).toBe("solid");
+              expect(forcedMapFocus.outlineWidth).toBeGreaterThanOrEqual(2);
+              expect(forcedMapFocus.outlineOffset).toBeGreaterThanOrEqual(2);
+              expect(forcedMapFocus.outlineColor).not.toBe("rgba(0, 0, 0, 0)");
+              expect(forcedMapFocus.outlineColor).not.toBe("transparent");
+              expect(forcedMapFocus.outlineColor).not.toBe(
+                forcedMapFocus.cardBg,
+              );
+              expect(forcedMapFocus.outlineColor).not.toBe(
+                forcedMapFocus.mapBg,
+              );
+              expect(forcedMapFocus.transitionProperty).toBe("none");
+              expect(forcedMapFocus.idleOutlineStyle).toBe("none");
+            } finally {
+              await page.emulateMedia({ forcedColors: "none" });
+            }
+
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Tab");
+          };
+
           // Tap on phone, or click then Tab+Enter on desktop to open interchange 3
           if (viewport.hasTouch) {
             await activateControl(
@@ -688,11 +758,7 @@ document.documentElement.dataset.fixtureReady = "yes";
               () => document.querySelector('[data-slot="metro-detail"]') === null,
             );
 
-            await page.locator("#before-metro").focus();
-            await page.keyboard.press("Tab");
-            await page.keyboard.press("Tab");
-            await page.keyboard.press("Tab");
-            await page.keyboard.press("Tab");
+            await tabToInterchange3();
             await page.waitForFunction((unfocusedShadow: string) => {
               const el = document.querySelector<HTMLButtonElement>(
                 'button[data-metro-interchange="3"]',
@@ -779,11 +845,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             );
 
             // Keyboard Tab+Enter on interchange 3 -> Tab into Close -> Escape returns focus
-            await page.locator("#before-metro").focus();
-            await page.keyboard.press("Tab");
-            await page.keyboard.press("Tab");
-            await page.keyboard.press("Tab");
-            await page.keyboard.press("Tab");
+            await tabToInterchange3();
             await page.keyboard.press("Enter");
             await page.waitForFunction(
               () =>
