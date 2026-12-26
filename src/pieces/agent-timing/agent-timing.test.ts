@@ -22,6 +22,7 @@ import {
   formatGapId,
   formatGapLabel,
   formatGapThresholdNote,
+  formatStepId,
   formatTimingSummary,
   validateAgentTimingProps,
   type AgentTimingProps,
@@ -31,46 +32,46 @@ import {
 const secAt = (hours: number, minutes: number, seconds = 0): number =>
   hours * 3600 + minutes * 60 + seconds;
 
-const BUILDER_B1_RUN_START_SEC = secAt(6, 12, 0);
-const BUILDER_B1_RUN_END_SEC = secAt(6, 31, 0);
+const SAMPLE_RUN_START_SEC = secAt(6, 12, 0);
+const SAMPLE_RUN_END_SEC = secAt(6, 31, 0);
 
-const B1_GAP_1_ID = formatGapId(secAt(6, 12, 0) + 0.1, secAt(6, 15, 0));
-const B1_GAP_2_ID = formatGapId(secAt(6, 15, 0) + 0.8, secAt(6, 19, 50));
-const B1_GAP_3_ID = formatGapId(secAt(6, 19, 50) + 9.6, secAt(6, 26, 0));
-const B1_GAP_4_ID = formatGapId(secAt(6, 26, 0) + 8.1, secAt(6, 28, 0));
-const B1_GAP_5_ID = formatGapId(secAt(6, 28, 0) + 0.3, BUILDER_B1_RUN_END_SEC);
+const SAMPLE_GAP_1_ID = formatGapId(secAt(6, 12, 0) + 0.1, secAt(6, 15, 0));
+const SAMPLE_GAP_2_ID = formatGapId(secAt(6, 15, 0) + 0.8, secAt(6, 19, 50));
+const SAMPLE_GAP_3_ID = formatGapId(secAt(6, 19, 50) + 9.6, secAt(6, 26, 0));
+const SAMPLE_GAP_4_ID = formatGapId(secAt(6, 26, 0) + 8.1, secAt(6, 28, 0));
+const SAMPLE_GAP_5_ID = formatGapId(secAt(6, 28, 0) + 0.3, SAMPLE_RUN_END_SEC);
 
-const BUILDER_B1_STEPS: readonly AgentTimingStep[] = [
+const SAMPLE_RUN_STEPS: readonly AgentTimingStep[] = [
   {
-    id: "b1-1",
+    id: "run-1",
     tool: "read_file",
     startSec: secAt(6, 12, 0),
     durationSec: 0.1,
     outcome: "succeeded",
   },
   {
-    id: "b1-2",
+    id: "run-2",
     tool: "edit_file",
     startSec: secAt(6, 15, 0),
     durationSec: 0.8,
     outcome: "succeeded",
   },
   {
-    id: "b1-3",
+    id: "run-3",
     tool: "run_tests",
     startSec: secAt(6, 19, 50),
     durationSec: 9.6,
     outcome: "succeeded",
   },
   {
-    id: "b1-4",
+    id: "run-4",
     tool: "run_tests",
     startSec: secAt(6, 26, 0),
     durationSec: 8.1,
     outcome: "succeeded",
   },
   {
-    id: "b1-5",
+    id: "run-5",
     tool: "grep",
     startSec: secAt(6, 28, 0),
     durationSec: 0.3,
@@ -78,12 +79,12 @@ const BUILDER_B1_STEPS: readonly AgentTimingStep[] = [
   },
 ];
 
-const BUILDER_B1_FIXTURE: AgentTimingProps = {
-  title: "Builder B1 run timing",
-  actor: "Builder B1",
-  runStartSec: BUILDER_B1_RUN_START_SEC,
-  runEndSec: BUILDER_B1_RUN_END_SEC,
-  steps: BUILDER_B1_STEPS,
+const SAMPLE_RUN_FIXTURE: AgentTimingProps = {
+  title: "Sample worker run timing",
+  actor: "Worker A",
+  runStartSec: SAMPLE_RUN_START_SEC,
+  runEndSec: SAMPLE_RUN_END_SEC,
+  steps: SAMPLE_RUN_STEPS,
 };
 
 const PHONE_390_VIEWPORT: PieceViewport = {
@@ -109,9 +110,9 @@ const NARROW_320_VIEWPORT: PieceViewport = {
 
 const LONG_NARROW_FIXTURE: AgentTimingProps = {
   title: "Narrow_320_agent_timing_verification_header_000001",
-  actor: "Builder_B1_narrow_viewport_actor_identifier_0001",
-  runStartSec: BUILDER_B1_RUN_START_SEC,
-  runEndSec: BUILDER_B1_RUN_END_SEC,
+  actor: "Worker_A_narrow_viewport_actor_identifier_0001",
+  runStartSec: SAMPLE_RUN_START_SEC,
+  runEndSec: SAMPLE_RUN_END_SEC,
   defaultSelectedId: formatGapId(secAt(6, 12, 0) + 0.1, secAt(6, 19, 50)),
   steps: [
     {
@@ -132,33 +133,33 @@ const LONG_NARROW_FIXTURE: AgentTimingProps = {
 };
 
 describe("agent-timing pure calculation and formatting", () => {
-  test("computes Builder B1 chronological rows, 18.9 s step total, and all five gaps >= 60 s including trailing gap", () => {
+  test("computes sample run chronological rows, 18.9 s step total, and all five gaps >= 60 s including trailing gap", () => {
     expect(DEFAULT_GAP_THRESHOLD_SEC).toBe(60);
 
     const rows = buildTimingRows({
-      runStartSec: BUILDER_B1_RUN_START_SEC,
-      runEndSec: BUILDER_B1_RUN_END_SEC,
-      steps: BUILDER_B1_STEPS,
+      runStartSec: SAMPLE_RUN_START_SEC,
+      runEndSec: SAMPLE_RUN_END_SEC,
+      steps: SAMPLE_RUN_STEPS,
     });
 
     expect(rows).toHaveLength(10);
     expect(
       rows.map((row) =>
         row.kind === "step"
-          ? [row.kind, row.id, row.tool, formatClockTime(row.startSec), formatDurationSec(row.durationSec)]
+          ? [row.kind, row.id, row.stepId, row.tool, formatClockTime(row.startSec), formatDurationSec(row.durationSec)]
           : [row.kind, row.id, row.position, row.label, formatDurationSec(row.durationSec)],
       ),
     ).toEqual([
-      ["step", "b1-1", "read_file", "6:12:00 AM", "0.1 s"],
-      ["gap", B1_GAP_1_ID, "between", "6:12–6:15 AM no recorded step", "2m 59.9s"],
-      ["step", "b1-2", "edit_file", "6:15:00 AM", "0.8 s"],
-      ["gap", B1_GAP_2_ID, "between", "6:15–6:20 AM no recorded step", "4m 49.2s"],
-      ["step", "b1-3", "run_tests", "6:19:50 AM", "9.6 s"],
-      ["gap", B1_GAP_3_ID, "between", "6:20–6:26 AM no recorded step", "6m 0.4s"],
-      ["step", "b1-4", "run_tests", "6:26:00 AM", "8.1 s"],
-      ["gap", B1_GAP_4_ID, "between", "6:26–6:28 AM no recorded step", "1m 51.9s"],
-      ["step", "b1-5", "grep", "6:28:00 AM", "0.3 s"],
-      ["gap", B1_GAP_5_ID, "trailing", "6:28–6:31 AM no recorded step", "2m 59.7s"],
+      ["step", "step:run-1", "run-1", "read_file", "6:12:00 AM", "0.1 s"],
+      ["gap", SAMPLE_GAP_1_ID, "between", "6:12–6:15 AM no recorded step", "2m 59.9s"],
+      ["step", "step:run-2", "run-2", "edit_file", "6:15:00 AM", "0.8 s"],
+      ["gap", SAMPLE_GAP_2_ID, "between", "6:15–6:20 AM no recorded step", "4m 49.2s"],
+      ["step", "step:run-3", "run-3", "run_tests", "6:19:50 AM", "9.6 s"],
+      ["gap", SAMPLE_GAP_3_ID, "between", "6:20–6:26 AM no recorded step", "6m 0.4s"],
+      ["step", "step:run-4", "run-4", "run_tests", "6:26:00 AM", "8.1 s"],
+      ["gap", SAMPLE_GAP_4_ID, "between", "6:26–6:28 AM no recorded step", "1m 51.9s"],
+      ["step", "step:run-5", "run-5", "grep", "6:28:00 AM", "0.3 s"],
+      ["gap", SAMPLE_GAP_5_ID, "trailing", "6:28–6:31 AM no recorded step", "2m 59.7s"],
     ]);
 
     const expectedDurations = [0.1, 179.9, 0.8, 289.2, 9.6, 360.4, 8.1, 111.9, 0.3, 179.7];
@@ -180,14 +181,14 @@ describe("agent-timing pure calculation and formatting", () => {
       .filter((row) => row.kind === "step")
       .reduce((acc, row) => acc + row.durationSec, 0);
     expect(stepsTotalSec).toBeCloseTo(18.9, 9);
-    expect(formatClockWindow(BUILDER_B1_RUN_START_SEC, BUILDER_B1_RUN_END_SEC)).toBe(
+    expect(formatClockWindow(SAMPLE_RUN_START_SEC, SAMPLE_RUN_END_SEC)).toBe(
       "6:12–6:31 AM",
     );
     expect(
       formatTimingSummary({
-        runStartSec: BUILDER_B1_RUN_START_SEC,
-        runEndSec: BUILDER_B1_RUN_END_SEC,
-        runDurationSec: BUILDER_B1_RUN_END_SEC - BUILDER_B1_RUN_START_SEC,
+        runStartSec: SAMPLE_RUN_START_SEC,
+        runEndSec: SAMPLE_RUN_END_SEC,
+        runDurationSec: SAMPLE_RUN_END_SEC - SAMPLE_RUN_START_SEC,
         stepCount: 5,
         stepsTotalSec,
         gapCount: 5,
@@ -203,7 +204,7 @@ describe("agent-timing pure calculation and formatting", () => {
     );
   });
 
-  test("handles missing outcomes, AM/PM/multi-day clocks, unrounded thresholds, stable gap ids, selection whitespace, and missing step data", () => {
+  test("handles missing outcomes, AM/PM/multi-day clocks, exact decimal arithmetic, disjoint stable keys, selection whitespace, and missing step data", () => {
     const boundaryRows = buildTimingRows({
       runStartSec: 100,
       runEndSec: 340,
@@ -221,19 +222,26 @@ describe("agent-timing pure calculation and formatting", () => {
       ),
     ).toEqual([
       ["gap", "leading", "1 min"],
-      ["step", "s1", undefined, NO_OUTCOME_RECORDED_TEXT],
-      ["step", "s2", undefined, NO_OUTCOME_RECORDED_TEXT],
+      ["step", "step:s1", undefined, NO_OUTCOME_RECORDED_TEXT],
+      ["step", "step:s2", undefined, NO_OUTCOME_RECORDED_TEXT],
       ["gap", "between", "1 min"],
-      ["step", "s3", undefined, NO_OUTCOME_RECORDED_TEXT],
+      ["step", "step:s3", undefined, NO_OUTCOME_RECORDED_TEXT],
     ]);
     const missingOutcomeHtml = renderToStaticMarkup(
       React.createElement(AgentTiming, {
         runStartSec: 0,
         runEndSec: 10,
-        steps: [{ id: "u1", tool: "read_file", startSec: 0, durationSec: 1 }],
+        steps: [
+          { id: "u1", tool: "read_file", startSec: 0, durationSec: 1 },
+          { id: "u2", tool: "grep", startSec: 2, durationSec: 1, outcomeLabel: "Custom note" },
+          { id: "u3", tool: "edit_file", startSec: 4, durationSec: 1, outcomeLabel: "   " },
+          { id: "u4", tool: "run_tests", startSec: 6, durationSec: 1, outcome: "failed", outcomeLabel: "Timed out" },
+        ],
       }),
     );
     expect(missingOutcomeHtml).toContain(NO_OUTCOME_RECORDED_TEXT);
+    expect(missingOutcomeHtml).toContain("Custom note");
+    expect(missingOutcomeHtml).toContain("Timed out");
     expect(missingOutcomeHtml).not.toContain("Succeeded");
 
     // Noon, midnight, and multi-day instants, windows, and gap labels stay distinct
@@ -250,7 +258,7 @@ describe("agent-timing pure calculation and formatting", () => {
     expect(formatGapLabel(0, secAt(12, 0))).toBe("12:00 AM–12:00 PM no recorded step");
     expect(formatGapLabel(secAt(23, 55), secAt(24, 5))).toBe("11:55 PM–+1d 12:05 AM no recorded step");
 
-    // Unrounded threshold arithmetic and sub-minute duration display
+    // Exact decimal arithmetic without pre-rounding or blanket epsilon
     const subMsGaps = buildTimingRows({
       runStartSec: 0,
       runEndSec: 120,
@@ -274,6 +282,115 @@ describe("agent-timing pure calculation and formatting", () => {
       ],
     }).filter((row) => row.kind === "gap");
     expect(tinyGaps).toHaveLength(1);
+
+    const decimalEndSpec: AgentTimingProps = {
+      runStartSec: 0.1,
+      runEndSec: 0.3,
+      gapThresholdSec: 1e-10,
+      steps: [{ id: "fp-end", tool: "read_file", startSec: 0.1, durationSec: 0.2 }],
+    };
+    expect(buildTimingRows(decimalEndSpec).map((row) => [row.id, row.endSec])).toEqual([
+      ["step:fp-end", 0.3],
+    ]);
+    const decimalEndHtml = renderToStaticMarkup(React.createElement(AgentTiming, decimalEndSpec));
+    expect(decimalEndHtml).toContain('data-row-id="step:fp-end"');
+    expect(decimalEndHtml).not.toContain('data-row-kind="gap"');
+
+    // Exact 0.3 threshold (between, trailing, and sub-threshold) and scale-independent gap IDs
+    const pointThreeStep: AgentTimingStep = {
+      id: "d1",
+      tool: "read_file",
+      startSec: 0.1,
+      durationSec: 0.2,
+    };
+    expect(
+      buildTimingRows({
+        runStartSec: 0,
+        runEndSec: 0.6,
+        gapThresholdSec: 0.3,
+        steps: [pointThreeStep, { id: "d2", tool: "grep", startSec: 0.6, durationSec: 0 }],
+      }).flatMap((row) => (row.kind === "gap" ? [[row.position, row.id, row.durationSec]] : [])),
+    ).toEqual([["between", "gap:0.3:0.6", 0.3]]);
+    expect(
+      buildTimingRows({
+        runStartSec: 0,
+        runEndSec: 0.6,
+        gapThresholdSec: 0.3,
+        steps: [pointThreeStep],
+      }).flatMap((row) => (row.kind === "gap" ? [[row.position, row.id, row.durationSec]] : [])),
+    ).toEqual([["trailing", "gap:0.3:0.6", 0.3]]);
+    expect(
+      buildTimingRows({
+        runStartSec: 0,
+        runEndSec: 0.599999999999,
+        gapThresholdSec: 0.3,
+        steps: [pointThreeStep],
+      }).filter((row) => row.kind === "gap"),
+    ).toEqual([]);
+    expect(
+      buildTimingRows({
+        runStartSec: 0,
+        runEndSec: 0.6,
+        gapThresholdSec: 0.3,
+        steps: [
+          { id: "d0", tool: "grep", startSec: 0, durationSec: 1e-10 },
+          pointThreeStep,
+        ],
+      }).flatMap((row) => (row.kind === "gap" ? [row.id] : [])),
+    ).toEqual(["gap:0.3:0.6"]);
+
+    // 22260.6 - (22200.2 + 0.4) === 60 s exact (between and trailing) without float tails
+    const highStartStep: AgentTimingStep = {
+      id: "hs-1",
+      tool: "read_file",
+      startSec: 22200.2,
+      durationSec: 0.4,
+    };
+    expect(
+      buildTimingRows({
+        runStartSec: 22200.2,
+        runEndSec: 22260.6,
+        steps: [highStartStep, { id: "hs-2", tool: "grep", startSec: 22260.6, durationSec: 0 }],
+      }).flatMap((row) =>
+        row.kind === "gap" ? [[row.position, row.id, row.startSec, row.endSec, row.durationSec]] : [],
+      ),
+    ).toEqual([["between", "gap:22200.6:22260.6", 22200.6, 22260.6, 60]]);
+    expect(
+      buildTimingRows({
+        runStartSec: 22200.2,
+        runEndSec: 22260.6,
+        steps: [highStartStep],
+      }).flatMap((row) => (row.kind === "gap" ? [[row.position, row.id, row.durationSec]] : [])),
+    ).toEqual([["trailing", "gap:22200.6:22260.6", 60]]);
+
+    // 0.7 + 0.1 followed by 0.8 emits no phantom gap at tiny threshold, and exponent notation stays exact
+    expect(
+      buildTimingRows({
+        runStartSec: 0.7,
+        runEndSec: 1,
+        gapThresholdSec: 1e-16,
+        steps: [
+          { id: "adj-1", tool: "read_file", startSec: 0.7, durationSec: 0.1 },
+          { id: "adj-2", tool: "grep", startSec: 0.8, durationSec: 0.1 },
+        ],
+      }).map((row) => [row.kind, row.id]),
+    ).toEqual([
+      ["step", "step:adj-1"],
+      ["step", "step:adj-2"],
+      ["gap", "gap:0.9:1"],
+    ]);
+    expect(
+      buildTimingRows({
+        runStartSec: 0,
+        runEndSec: 2e-7,
+        gapThresholdSec: 1e-10,
+        steps: [
+          { id: "exp-1", tool: "read_file", startSec: 1e-7, durationSec: 2.5e-8 },
+          { id: "exp-2", tool: "grep", startSec: 1.25e-7, durationSec: 0 },
+        ],
+      }).flatMap((row) => (row.kind === "gap" ? [row.id] : [])),
+    ).toEqual([formatGapId(0, 1e-7), formatGapId(1.25e-7, 2e-7)]);
+
     expect(formatGapThresholdNote(0.0001)).toBe("Gaps >= 0.0001 s shown; no unrecorded activity inferred.");
     expect([formatDurationSec(59.999), formatDurationSec(59.9996), formatDurationSec(0.0001)]).toEqual([
       "59.999 s",
@@ -281,38 +398,115 @@ describe("agent-timing pure calculation and formatting", () => {
       "0.1 ms",
     ]);
 
+    // Disjoint stable keys for both row kinds prevent arbitrary host step IDs from colliding or stealing selection
+    expect(formatStepId(" run-1 ")).toBe("step:run-1");
+    expect(formatStepId("gap:101:300")).toBe("step:gap:101:300");
+    const collisionBaseSteps: readonly AgentTimingStep[] = [
+      { id: "s1", tool: "read_file", startSec: 100, durationSec: 1 },
+      { id: "s2", tool: "edit_file", startSec: 300, durationSec: 1 },
+    ];
+    const collidingStep: AgentTimingStep = {
+      id: "gap:101:300",
+      tool: "grep",
+      startSec: 400,
+      durationSec: 1,
+    };
+    const collisionRows = buildTimingRows({
+      runStartSec: 0,
+      runEndSec: 500,
+      steps: [...collisionBaseSteps, collidingStep],
+    });
+    expect(
+      collisionRows.map((row) =>
+        row.kind === "step" ? [row.kind, row.id, row.stepId] : [row.kind, row.id],
+      ),
+    ).toEqual([
+      ["gap", "gap:0:100"],
+      ["step", "step:s1", "s1"],
+      ["gap", "gap:101:300"],
+      ["step", "step:s2", "s2"],
+      ["gap", "gap:301:400"],
+      ["step", "step:gap:101:300", "gap:101:300"],
+      ["gap", "gap:401:500"],
+    ]);
+    for (const selProps of [{ selectedId: "gap:101:300" }, { defaultSelectedId: "gap:101:300" }]) {
+      const gapSelectedHtml = renderToStaticMarkup(
+        React.createElement(AgentTiming, {
+          runStartSec: 0,
+          runEndSec: 500,
+          steps: [...collisionBaseSteps, collidingStep],
+          ...selProps,
+        }),
+      );
+      expect(gapSelectedHtml).toContain('data-slot="timing-detail" data-row-kind="gap" data-row-id="gap:101:300"');
+      expect(gapSelectedHtml).not.toContain('data-slot="timing-detail" data-row-kind="step"');
+
+      const gapAbsentHtml = renderToStaticMarkup(
+        React.createElement(AgentTiming, {
+          runStartSec: 0,
+          runEndSec: 500,
+          steps: [collisionBaseSteps[0]!, collidingStep],
+          ...selProps,
+        }),
+      );
+      expect(gapAbsentHtml).not.toContain('data-slot="timing-detail"');
+    }
+    for (const selProps of [{ selectedId: "step:gap:101:300" }, { defaultSelectedId: "step:gap:101:300" }]) {
+      const stepSelectedHtml = renderToStaticMarkup(
+        React.createElement(AgentTiming, {
+          runStartSec: 0,
+          runEndSec: 500,
+          steps: [...collisionBaseSteps, collidingStep],
+          ...selProps,
+        }),
+      );
+      expect(stepSelectedHtml).toContain('data-slot="timing-detail" data-row-kind="step" data-row-id="step:gap:101:300"');
+
+      const stepAbsentHtml = renderToStaticMarkup(
+        React.createElement(AgentTiming, {
+          runStartSec: 0,
+          runEndSec: 500,
+          steps: collisionBaseSteps,
+          ...selProps,
+        }),
+      );
+      expect(stepAbsentHtml).not.toContain('data-slot="timing-detail"');
+    }
+
     // Stable interval gap identity across earlier insertions and vanished intervals
     const withEarlier = buildTimingRows({
-      runStartSec: BUILDER_B1_RUN_START_SEC,
-      runEndSec: BUILDER_B1_RUN_END_SEC,
-      steps: [{ id: "b1-0", tool: "grep", startSec: secAt(6, 13, 30), durationSec: 1 }, ...BUILDER_B1_STEPS],
+      runStartSec: SAMPLE_RUN_START_SEC,
+      runEndSec: SAMPLE_RUN_END_SEC,
+      steps: [{ id: "run-0", tool: "grep", startSec: secAt(6, 13, 30), durationSec: 1 }, ...SAMPLE_RUN_STEPS],
     });
-    expect(withEarlier.some((row) => row.kind === "gap" && row.id === B1_GAP_3_ID)).toBe(true);
+    expect(withEarlier.some((row) => row.kind === "gap" && row.id === SAMPLE_GAP_3_ID)).toBe(true);
     const vanishedHtml = renderToStaticMarkup(
       React.createElement(AgentTiming, {
-        ...BUILDER_B1_FIXTURE,
-        steps: [...BUILDER_B1_STEPS, { id: "b1-split", tool: "grep", startSec: secAt(6, 22, 0), durationSec: 1 }],
-        selectedId: B1_GAP_3_ID,
+        ...SAMPLE_RUN_FIXTURE,
+        steps: [...SAMPLE_RUN_STEPS, { id: "run-split", tool: "grep", startSec: secAt(6, 22, 0), durationSec: 1 }],
+        selectedId: SAMPLE_GAP_3_ID,
       }),
     );
     expect(vanishedHtml).not.toContain('data-selected="true"');
 
-    // Same id whitespace rule for step.id and controlled/default selection
-    for (const selProps of [{ selectedId: " b1-1 " }, { defaultSelectedId: " b1-1 " }]) {
+    // Outer whitespace trimming on selection keys; bare unprefixed step IDs and blank strings select nothing
+    for (const selProps of [{ selectedId: " step:run-1 " }, { defaultSelectedId: " step:run-1 " }]) {
       const wsHtml = renderToStaticMarkup(
         React.createElement(AgentTiming, {
-          ...BUILDER_B1_FIXTURE,
-          steps: [{ ...BUILDER_B1_STEPS[0]!, id: " b1-1 " }],
+          ...SAMPLE_RUN_FIXTURE,
+          steps: [{ ...SAMPLE_RUN_STEPS[0]!, id: " run-1 " }],
           ...selProps,
         }),
       );
       expect(wsHtml).toContain('data-slot="timing-detail"');
-      expect(wsHtml).toContain('data-row-id="b1-1"');
+      expect(wsHtml).toContain('data-row-id="step:run-1"');
       expect(wsHtml).toContain('data-selected="true"');
     }
-    expect(
-      renderToStaticMarkup(React.createElement(AgentTiming, { ...BUILDER_B1_FIXTURE, selectedId: "   " })),
-    ).not.toContain('data-selected="true"');
+    for (const unselected of ["   ", "run-1"]) {
+      expect(
+        renderToStaticMarkup(React.createElement(AgentTiming, { ...SAMPLE_RUN_FIXTURE, selectedId: unselected })),
+      ).not.toContain('data-selected="true"');
+    }
 
     const overlappingRows = buildTimingRows({
       runStartSec: 0,
@@ -329,26 +523,26 @@ describe("agent-timing pure calculation and formatting", () => {
           : [row.kind, row.position, row.durationSec],
       ),
     ).toEqual([
-      ["step", "o1"],
-      ["step", "o2"],
+      ["step", "step:o1"],
+      ["step", "step:o2"],
       ["gap", "trailing", 70],
     ]);
 
     for (const missingSteps of [undefined, null, [] as AgentTimingStep[]]) {
       expect(
         buildTimingRows({
-          runStartSec: BUILDER_B1_RUN_START_SEC,
-          runEndSec: BUILDER_B1_RUN_END_SEC,
+          runStartSec: SAMPLE_RUN_START_SEC,
+          runEndSec: SAMPLE_RUN_END_SEC,
           steps: missingSteps,
         }),
       ).toEqual([]);
 
       const missingHtml = renderToStaticMarkup(
         React.createElement(AgentTiming, {
-          title: "Builder B1 run timing",
-          actor: "Builder B1",
-          runStartSec: BUILDER_B1_RUN_START_SEC,
-          runEndSec: BUILDER_B1_RUN_END_SEC,
+          title: "Sample worker run timing",
+          actor: "Worker A",
+          runStartSec: SAMPLE_RUN_START_SEC,
+          runEndSec: SAMPLE_RUN_END_SEC,
           steps: missingSteps,
         }),
       );
@@ -360,7 +554,7 @@ describe("agent-timing pure calculation and formatting", () => {
     }
 
     const collapsedHtml = renderToStaticMarkup(
-      React.createElement(AgentTiming, BUILDER_B1_FIXTURE),
+      React.createElement(AgentTiming, SAMPLE_RUN_FIXTURE),
     );
     expect(collapsedHtml).toContain('data-piece="agent-timing"');
     expect(collapsedHtml).toContain("6:20–6:26 AM no recorded step");
@@ -373,45 +567,63 @@ describe("agent-timing pure calculation and formatting", () => {
   });
 
   test("rejects control characters and invalid numeric windows", () => {
-    expect(() => validateAgentTimingProps(BUILDER_B1_FIXTURE)).not.toThrow();
+    expect(() => validateAgentTimingProps(SAMPLE_RUN_FIXTURE)).not.toThrow();
 
     expect(() =>
       validateAgentTimingProps({
-        ...BUILDER_B1_FIXTURE,
-        runEndSec: BUILDER_B1_RUN_START_SEC - 1,
+        ...SAMPLE_RUN_FIXTURE,
+        runEndSec: SAMPLE_RUN_START_SEC - 1,
       }),
     ).toThrow(TypeError);
 
     expect(() =>
       validateAgentTimingProps({
-        ...BUILDER_B1_FIXTURE,
+        ...SAMPLE_RUN_FIXTURE,
         gapThresholdSec: 0,
       }),
     ).toThrow(TypeError);
 
     expect(() =>
       validateAgentTimingProps({
-        ...BUILDER_B1_FIXTURE,
+        ...SAMPLE_RUN_FIXTURE,
         steps: [
-          BUILDER_B1_STEPS[0]!,
-          { ...BUILDER_B1_STEPS[1]!, id: " b1-1 " },
+          SAMPLE_RUN_STEPS[0]!,
+          { ...SAMPLE_RUN_STEPS[1]!, id: " run-1 " },
         ],
       }),
     ).toThrow(TypeError);
 
     expect(() =>
       validateAgentTimingProps({
-        ...BUILDER_B1_FIXTURE,
+        ...SAMPLE_RUN_FIXTURE,
         steps: [
           {
             id: "bad-bounds",
             tool: "grep",
-            startSec: BUILDER_B1_RUN_END_SEC - 1,
+            startSec: SAMPLE_RUN_END_SEC - 1,
             durationSec: 1.0004,
           },
         ],
       }),
     ).toThrow(TypeError);
+
+    expect(() =>
+      validateAgentTimingProps({
+        runStartSec: 0.1,
+        runEndSec: 0.3,
+        steps: [
+          {
+            id: "fp-overflow",
+            tool: "read_file",
+            startSec: 0.1,
+            durationSec: 0.200000000001,
+          },
+        ],
+      }),
+    ).toThrow(TypeError);
+
+    expect(() => formatStepId("   ")).toThrow(TypeError);
+    expect(() => formatGapId(Number.NaN, 1)).toThrow(TypeError);
 
     for (const unsafeText of [
       "\u001b[31mread_file\u001b[0m",
@@ -423,8 +635,8 @@ describe("agent-timing pure calculation and formatting", () => {
     ]) {
       expect(() =>
         validateAgentTimingProps({
-          ...BUILDER_B1_FIXTURE,
-          steps: [{ ...BUILDER_B1_STEPS[0]!, tool: unsafeText }],
+          ...SAMPLE_RUN_FIXTURE,
+          steps: [{ ...SAMPLE_RUN_STEPS[0]!, tool: unsafeText }],
         }),
       ).toThrow(TypeError);
     }
@@ -452,19 +664,70 @@ import {
   type AgentTimingProps,
 } from ${JSON.stringify(resolve(import.meta.dir, "index.tsx"))};
 
-const DEFAULT_SPEC: AgentTimingProps = ${JSON.stringify(BUILDER_B1_FIXTURE)};
+const DEFAULT_SPEC: AgentTimingProps = ${JSON.stringify(SAMPLE_RUN_FIXTURE)};
 const root = createRoot(document.getElementById("timing-host")!);
 let version = 0;
+const selectedLog: Array<string | null> = [];
 
-const renderSpec = (spec: AgentTimingProps, remount = true) => {
+function ControlledTiming({
+  spec,
+  onRecordSelect,
+}: {
+  spec: AgentTimingProps;
+  onRecordSelect: (id: string | null) => void;
+}) {
+  const [selectedId, setSelectedId] = React.useState<string | null>(
+    () => spec.selectedId ?? null,
+  );
+  return (
+    <AgentTiming
+      {...spec}
+      selectedId={selectedId}
+      onSelect={(row) => {
+        const nextId = row?.id ?? null;
+        onRecordSelect(nextId);
+        setSelectedId(nextId);
+      }}
+    />
+  );
+}
+
+const renderSpec = (
+  spec: AgentTimingProps,
+  remount = true,
+  mode: "uncontrolled" | "controlled" = "uncontrolled",
+) => {
   if (remount) version += 1;
   flushSync(() => {
-    root.render(<AgentTiming key={version} {...spec} />);
+    root.render(
+      mode === "controlled" ? (
+        <ControlledTiming
+          key={version}
+          spec={spec}
+          onRecordSelect={(id) => {
+            selectedLog.push(id);
+          }}
+        />
+      ) : (
+        <AgentTiming
+          key={version}
+          {...spec}
+          onSelect={(row) => {
+            selectedLog.push(row?.id ?? null);
+          }}
+        />
+      ),
+    );
   });
 };
 
 renderSpec(DEFAULT_SPEC);
-(window as unknown as { __renderTimingSpec: (spec: AgentTimingProps, remount?: boolean) => void }).__renderTimingSpec = renderSpec;
+const timingWindow = window as unknown as {
+  __renderTimingSpec: typeof renderSpec;
+  __takeSelectedLog: () => Array<string | null>;
+};
+timingWindow.__renderTimingSpec = renderSpec;
+timingWindow.__takeSelectedLog = () => selectedLog.splice(0, selectedLog.length);
 document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
@@ -537,7 +800,7 @@ document.documentElement.dataset.fixtureReady = "yes";
 
         expect(initial.viewportWidth).toBe(390);
         expect(initial.viewportHeight).toBe(844);
-        expect(initial.actor).toBe("Builder B1");
+        expect(initial.actor).toBe("Worker A");
         expect(initial.summary).toBe(
           "5 steps (18.9 s) · 5 gaps · 6:12–6:31 AM (19 min)",
         );
@@ -587,7 +850,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             document
               .querySelector('[data-slot="timing-detail"]')
               ?.getAttribute("data-row-id") === expectedId,
-          B1_GAP_3_ID,
+          SAMPLE_GAP_3_ID,
         );
 
         const gapDetail = await page.evaluate(() => {
@@ -650,7 +913,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             document
               .querySelector('[data-slot="timing-detail"]')
               ?.getAttribute("data-row-id") === expectedId,
-          B1_GAP_5_ID,
+          SAMPLE_GAP_5_ID,
         );
         const trailingDetail = await page.evaluate(() => {
           const detail = document.querySelector<HTMLElement>(
@@ -690,7 +953,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           () =>
             document
               .querySelector('[data-slot="timing-detail"]')
-              ?.getAttribute("data-row-id") === "b1-3",
+              ?.getAttribute("data-row-id") === "step:run-3",
         );
         const stepDetail = await page.evaluate(() => {
           const detail = document.querySelector<HTMLElement>(
@@ -722,25 +985,148 @@ document.documentElement.dataset.fixtureReady = "yes";
         await activateControl(page.locator('button[data-timing-row="6"]'), true);
         await page.waitForFunction(
           (id: string) => document.querySelector('[data-slot="timing-detail"]')?.getAttribute("data-row-id") === id,
-          B1_GAP_3_ID,
+          SAMPLE_GAP_3_ID,
         );
-        const updateInPlace = (spec: AgentTimingProps) =>
-          page.evaluate((next: AgentTimingProps) => {
-            (window as unknown as { __renderTimingSpec: (s: AgentTimingProps, remount?: boolean) => void }).__renderTimingSpec(next, false);
-            return document.querySelector('[data-slot="timing-detail"]')?.getAttribute("data-row-id") ?? null;
-          }, spec);
+        const renderTiming = (
+          spec: AgentTimingProps,
+          remount = false,
+          mode: "uncontrolled" | "controlled" = "uncontrolled",
+        ) =>
+          page.evaluate(
+            ({ next, nextRemount, nextMode }) => {
+              (
+                window as unknown as {
+                  __renderTimingSpec: (
+                    s: AgentTimingProps,
+                    r?: boolean,
+                    m?: "uncontrolled" | "controlled",
+                  ) => void;
+                }
+              ).__renderTimingSpec(next, nextRemount, nextMode);
+              const detail = document.querySelector('[data-slot="timing-detail"]');
+              return detail
+                ? {
+                    kind: detail.getAttribute("data-row-kind"),
+                    id: detail.getAttribute("data-row-id"),
+                  }
+                : null;
+            },
+            { next: spec, nextRemount: remount, nextMode: mode },
+          );
+        const takeSelectedLog = () =>
+          page.evaluate(() =>
+            (
+              window as unknown as {
+                __takeSelectedLog: () => Array<string | null>;
+              }
+            ).__takeSelectedLog(),
+          );
+        await takeSelectedLog();
+
         expect(
-          await updateInPlace({
-            ...BUILDER_B1_FIXTURE,
-            steps: [{ id: "b1-0", tool: "grep", startSec: secAt(6, 13, 30), durationSec: 1 }, ...BUILDER_B1_STEPS],
+          await renderTiming({
+            ...SAMPLE_RUN_FIXTURE,
+            steps: [{ id: "run-0", tool: "grep", startSec: secAt(6, 13, 30), durationSec: 1 }, ...SAMPLE_RUN_STEPS],
           }),
-        ).toBe(B1_GAP_3_ID);
+        ).toEqual({ kind: "gap", id: SAMPLE_GAP_3_ID });
+        expect(await takeSelectedLog()).toEqual([]);
         expect(
-          await updateInPlace({
-            ...BUILDER_B1_FIXTURE,
-            steps: [...BUILDER_B1_STEPS, { id: "b1-split", tool: "grep", startSec: secAt(6, 22, 0), durationSec: 1 }],
+          await renderTiming({
+            ...SAMPLE_RUN_FIXTURE,
+            steps: [...SAMPLE_RUN_STEPS, { id: "run-split", tool: "grep", startSec: secAt(6, 22, 0), durationSec: 1 }],
           }),
         ).toBeNull();
+        expect(await takeSelectedLog()).toEqual([]);
+
+        // Disjoint keys under insertion/removal in both uncontrolled and controlled modes
+        const baseCollisionSteps: readonly AgentTimingStep[] = [
+          { id: "s1", tool: "read_file", startSec: 100, durationSec: 1 },
+          { id: "s2", tool: "edit_file", startSec: 300, durationSec: 1 },
+        ];
+        const collidingStep: AgentTimingStep = {
+          id: "gap:101:300",
+          tool: "grep",
+          startSec: 400,
+          durationSec: 1,
+        };
+        for (const mode of ["uncontrolled", "controlled"] as const) {
+          const baseSpec: AgentTimingProps = {
+            runStartSec: 0,
+            runEndSec: 500,
+            steps: baseCollisionSteps,
+            ...(mode === "controlled" ? { selectedId: null } : {}),
+          };
+          expect(await renderTiming(baseSpec, true, mode)).toBeNull();
+          expect(await takeSelectedLog()).toEqual([]);
+
+          await activateControl(page.locator('button[data-row-id="gap:101:300"]'), true);
+          await page.waitForFunction(() => {
+            const detail = document.querySelector('[data-slot="timing-detail"]');
+            return (
+              detail?.getAttribute("data-row-kind") === "gap" &&
+              detail?.getAttribute("data-row-id") === "gap:101:300"
+            );
+          });
+          expect(await takeSelectedLog()).toEqual(["gap:101:300"]);
+
+          expect(
+            await renderTiming(
+              { runStartSec: 0, runEndSec: 500, steps: [...baseCollisionSteps, collidingStep] },
+              false,
+              mode,
+            ),
+          ).toEqual({ kind: "gap", id: "gap:101:300" });
+          expect(await takeSelectedLog()).toEqual([]);
+
+          expect(
+            await renderTiming(
+              { runStartSec: 0, runEndSec: 500, steps: [baseCollisionSteps[0]!, collidingStep] },
+              false,
+              mode,
+            ),
+          ).toBeNull();
+          expect(await takeSelectedLog()).toEqual([]);
+
+          await activateControl(page.locator('button[data-row-id="step:gap:101:300"]'), true);
+          await page.waitForFunction(() => {
+            const detail = document.querySelector('[data-slot="timing-detail"]');
+            return (
+              detail?.getAttribute("data-row-kind") === "step" &&
+              detail?.getAttribute("data-row-id") === "step:gap:101:300"
+            );
+          });
+          expect(await takeSelectedLog()).toEqual(["step:gap:101:300"]);
+
+          expect(
+            await renderTiming(
+              { runStartSec: 0, runEndSec: 500, steps: [...baseCollisionSteps, collidingStep] },
+              false,
+              mode,
+            ),
+          ).toEqual({ kind: "step", id: "step:gap:101:300" });
+          expect(await takeSelectedLog()).toEqual([]);
+
+          expect(
+            await renderTiming(
+              { runStartSec: 0, runEndSec: 500, steps: baseCollisionSteps },
+              false,
+              mode,
+            ),
+          ).toBeNull();
+          expect(await takeSelectedLog()).toEqual([]);
+
+          await activateControl(page.locator('button[data-row-id="gap:101:300"]'), true);
+          await page.waitForFunction(
+            () =>
+              document.querySelector('[data-slot="timing-detail"]')?.getAttribute("data-row-id") ===
+              "gap:101:300",
+          );
+          await activateControl(page.locator("button[data-timing-detail-close]"), true);
+          await page.waitForFunction(
+            () => document.querySelector('[data-slot="timing-detail"]') === null,
+          );
+          expect(await takeSelectedLog()).toEqual(["gap:101:300", null]);
+        }
       });
     },
     25_000,
@@ -810,7 +1196,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             document
               .querySelector('[data-slot="timing-detail"]')
               ?.getAttribute("data-row-id") === expectedId,
-          B1_GAP_3_ID,
+          SAMPLE_GAP_3_ID,
         );
 
         const expectForcedColorsOutline = async (
@@ -909,7 +1295,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           () =>
             document
               .querySelector('[data-slot="timing-detail"]')
-              ?.getAttribute("data-row-id") === "b1-4",
+              ?.getAttribute("data-row-id") === "step:run-4",
         );
         const step4Window = await page.evaluate(() =>
           document

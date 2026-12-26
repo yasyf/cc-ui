@@ -28,9 +28,13 @@ export type AgentTimingStepOutcome =
 
 /**
  * Recorded step. `startSec` is elapsed seconds from Day 0 midnight (`0` = `12:00:00 AM`,
- * `43200` = `12:00:00 PM`, `86400` = `+1d 12:00:00 AM`). Text fields must be single-line
- * strings without control, bidi, or line/paragraph separator characters; `id` and `tool`
- * are trimmed and non-empty. Omitting `outcome` displays `"No outcome recorded"`.
+ * `43200` = `12:00:00 PM`, `86400` = `+1d 12:00:00 AM`), and `durationSec` is finite `>= 0`;
+ * window and gap bounds are compared as exact recorded decimals without pre-rounding or epsilon.
+ * Text fields must be single-line strings without control, bidi, or line/paragraph separator
+ * characters; `id` and `tool` are trimmed and non-empty. `outcome` is optional: omitting it
+ * displays `"No outcome recorded"` (`NO_OUTCOME_RECORDED_TEXT`) and never infers success.
+ * Optional `outcomeLabel` overrides the displayed outcome text when non-blank after trimming
+ * (badge status still follows `outcome`, or idle when omitted).
  */
 export interface AgentTimingStep {
   id: string;
@@ -43,7 +47,10 @@ export interface AgentTimingStep {
 
 export interface AgentTimingStepRow {
   kind: "step";
+  /** Disjoint stable selection key (`step:<stepId>`), never colliding with `gap:` keys. */
   id: string;
+  /** Trimmed host `step.id`. */
+  stepId: string;
   stepNumber: number;
   tool: string;
   startSec: number;
@@ -57,13 +64,13 @@ export type AgentTimingGapPosition = "leading" | "between" | "trailing";
 
 export interface AgentTimingGapRow {
   kind: "gap";
-  /** Stable interval ID (`gap:<startSec>:<endSec>`, suffixed `:gap` only on step-id collision). */
+  /** Disjoint canonical interval key (`gap:<start>:<end>`), independent of scale or step IDs. */
   id: string;
   startSec: number;
   endSec: number;
   durationSec: number;
   position: AgentTimingGapPosition;
-  /** Rounded minute-window summary; exact bounds are `startSec` and `endSec`. */
+  /** Rounded-minute window summary; exact bounds are `startSec` and `endSec`. */
   label: string;
   afterTool?: string;
   beforeTool?: string;
@@ -85,10 +92,20 @@ export interface AgentTimingSummary {
 /**
  * `AgentTiming` props. `runStartSec`/`runEndSec` are non-negative finite elapsed seconds
  * since Day 0 midnight (`runEndSec >= runStartSec`), and `gapThresholdSec` is finite `> 0`
- * (default `60`), all evaluated without rounding. All display strings forbid control, bidi,
- * and line/paragraph separator characters. `selectedId`/`defaultSelectedId` trim surrounding
- * whitespace like `step.id` (blank -> `null`); gap IDs are stable intervals so adding steps
- * elsewhere keeps an open gap selected and a vanished interval selects no other row.
+ * (default `60`). Bounds, step ends, and threshold comparisons use exact recorded decimal
+ * arithmetic without pre-rounding or epsilon. Display formatting uses rounded-minute summaries
+ * (`formatClockMinute`, `formatClockWindow`, `formatGapLabel`) and up to six decimal places of
+ * precision on clock instants (`formatClockTime`) and sub-minute/threshold readouts.
+ *
+ * Selection uses disjoint stable keys for both row kinds (`step:<trimmed step.id>` via
+ * `formatStepId` and `gap:<canonical start>:<canonical end>` via `formatGapId`), with no
+ * collision-based renaming. Pass `selectedId` for controlled mode or `defaultSelectedId`
+ * (read on mount) for uncontrolled mode; outer whitespace is trimmed and blank strings
+ * normalize to `null`. When the active key matches no rendered row (for example after a step
+ * is removed or a gap vanishes), all rows render collapsed without selecting any other row.
+ * `onSelect` fires only on user-initiated open, close (`null`), or switch actions that change
+ * the active key—never on mount or prop updates.
+ *
  * Validation throws `TypeError` on invalid objects, numeric bounds, non-array `steps`
  * (except `null`/`undefined`), empty/duplicate trimmed `step.id`, empty `step.tool`, invalid
  * `step.outcome`, or unsafe text; unknown extra keys are ignored.
@@ -122,7 +139,76 @@ const OUTCOME_META: Record<
 const VALID_OUTCOMES = new Set<string>(Object.keys(OUTCOME_META));
 
 const DAY_SEC = 86_400;
-const FLOAT_EPS = 1e-9;
+const DISPLAY_SNAP_EPS = 1e-9;
+
+interface ExactDecimal {
+  ticks: bigint;
+  scale: number;
+}
+
+function parseDecimal(
+  value: number,
+  field = "AgentTiming number",
+): ExactDecimal {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`${field} must be a finite number`);
+  }
+  if (value === 0) {
+    return { ticks: 0n, scale: 0 };
+  }
+  const raw = String(value);
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(raw);
+  if (!match) {
+    throw new TypeError(`${field} has unsupported numeric format "${raw}"`);
+  }
+  const sign = match[1] ?? "";
+  const intPart = match[2] ?? "0";
+  const fracPart = match[3] ?? "";
+  const exp = match[4] ? Number(match[4]) : 0;
+  const combined = `${intPart}${fracPart}`.replace(/^0+/, "");
+  if (combined.length === 0) {
+    return { ticks: 0n, scale: 0 };
+  }
+  const trimmed = combined.replace(/0+$/, "");
+  const netExp = exp - fracPart.length + (combined.length - trimmed.length);
+  if (netExp >= 0) {
+    return {
+      ticks: BigInt(`${sign}${trimmed}`) * 10n ** BigInt(netExp),
+      scale: 0,
+    };
+  }
+  return {
+    ticks: BigInt(`${sign}${trimmed}`),
+    scale: -netExp,
+  };
+}
+
+function scaleDecimal(value: ExactDecimal, targetScale: number): bigint {
+  return value.scale === targetScale
+    ? value.ticks
+    : value.ticks * 10n ** BigInt(targetScale - value.scale);
+}
+
+function formatCanonicalTicks(ticks: bigint, scale: number): string {
+  if (ticks === 0n) return "0";
+  const sign = ticks < 0n ? "-" : "";
+  const digits = (ticks < 0n ? -ticks : ticks).toString();
+  if (scale <= 0) {
+    return `${sign}${digits}`;
+  }
+  const padded =
+    digits.length <= scale ? digits.padStart(scale + 1, "0") : digits;
+  const split = padded.length - scale;
+  const intPart = padded.slice(0, split);
+  const fracPart = padded.slice(split).replace(/0+$/, "");
+  return fracPart.length > 0
+    ? `${sign}${intPart}.${fracPart}`
+    : `${sign}${intPart}`;
+}
+
+function ticksToNumber(ticks: bigint, scale: number): number {
+  return Number(formatCanonicalTicks(ticks, scale));
+}
 
 const UNSAFE_CONTROL_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/;
@@ -188,16 +274,17 @@ function assertDisplaySafeText(
   }
 }
 
-/** Rounded-minute clock summary with AM/PM and `+Nd` day prefix for `sec >= 86400`. */
+/** Rounded-minute clock summary (nearest minute) with AM/PM and `+Nd` day prefix for `sec >= 86400`. */
 export function formatClockMinute(sec: number): string {
   const parts = resolveClockMinuteParts(sec);
   return `${formatDayPrefix(parts.dayOffset)}${parts.clock} ${parts.period}`;
 }
 
-/** Exact clock instant from elapsed seconds since Day 0 midnight, with AM/PM and `+Nd` day prefix. */
+/** Clock instant from elapsed seconds since Day 0 midnight, with AM/PM, `+Nd` day prefix, and up to six decimal places of display precision. */
 export function formatClockTime(sec: number): string {
   const nearestInt = Math.round(sec);
-  const snapped = Math.abs(sec - nearestInt) < FLOAT_EPS ? nearestInt : sec;
+  const snapped =
+    Math.abs(sec - nearestInt) < DISPLAY_SNAP_EPS ? nearestInt : sec;
   const wholeSeconds = Math.floor(snapped);
   const frac = snapped - wholeSeconds;
   const dayOffset = Math.floor(wholeSeconds / DAY_SEC);
@@ -208,7 +295,7 @@ export function formatClockTime(sec: number): string {
   const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
   const period = hour24 < 12 ? "AM" : "PM";
   let secPart = String(second).padStart(2, "0");
-  if (frac >= FLOAT_EPS) {
+  if (frac >= DISPLAY_SNAP_EPS) {
     const fixed = frac.toFixed(6).replace(/\.?0+$/, "");
     if (fixed.startsWith("0.")) {
       secPart += fixed.slice(1);
@@ -219,7 +306,7 @@ export function formatClockTime(sec: number): string {
   return `${formatDayPrefix(dayOffset)}${hour12}:${String(minute).padStart(2, "0")}:${secPart} ${period}`;
 }
 
-/** Rounded-minute clock window preserving AM/PM and `+Nd` day offsets across noon, midnight, and days. */
+/** Rounded-minute clock window summary preserving AM/PM and `+Nd` day offsets across noon, midnight, and days. */
 export function formatClockWindow(startSec: number, endSec: number): string {
   const start = resolveClockMinuteParts(startSec);
   const end = resolveClockMinuteParts(endSec);
@@ -234,7 +321,7 @@ export function formatClockWindow(startSec: number, endSec: number): string {
   return `${startPrefix}${start.clock} ${start.period}–${endPrefix}${end.clock} ${end.period}`;
 }
 
-/** Human-readable duration that never rounds sub-60 s values into `1 min` or positive ms values into `0 ms`. */
+/** Human-readable duration (up to six decimal places below 60 s) that never rounds sub-60 s values into `1 min` or positive ms values into `0 ms`. */
 export function formatDurationSec(sec: number): string {
   if (sec > 0 && sec < 0.05) {
     const ms = sec * 1000;
@@ -248,25 +335,31 @@ export function formatDurationSec(sec: number): string {
   }
   const minutes = Math.floor(sec / 60);
   const remSec = sec - minutes * 60;
-  if (remSec < FLOAT_EPS || Math.round(remSec * 10) === 0) {
+  if (remSec < DISPLAY_SNAP_EPS || Math.round(remSec * 10) === 0) {
     return `${minutes} min`;
   }
-  if (60 - remSec < FLOAT_EPS) {
+  if (60 - remSec < DISPLAY_SNAP_EPS) {
     return `${minutes + 1} min`;
   }
   return `${minutes}m ${formatSubMinuteSeconds(remSec)}s`;
 }
 
-/** Rounded-minute summary label for an unrecorded gap; pair with `formatClockTime` for exact bounds. */
+/** Rounded-minute summary label for an unrecorded gap; pair with `formatClockTime` for six-decimal clock bounds. */
 export function formatGapLabel(startSec: number, endSec: number): string {
   return `${formatClockWindow(startSec, endSec)} no recorded step`;
 }
 
-/** Stable interval ID for a gap spanning `[startSec, endSec]`. */
+/** Disjoint stable selection key for a step (`step:<trimmed step.id>`). */
+export function formatStepId(stepId: string): string {
+  assertDisplaySafeText(stepId, "AgentTiming step.id", true);
+  return `step:${stepId.trim()}`;
+}
+
+/** Disjoint canonical interval key for a gap spanning `[startSec, endSec]` (`gap:<start>:<end>`). */
 export function formatGapId(startSec: number, endSec: number): string {
-  const start = startSec === 0 ? 0 : startSec;
-  const end = endSec === 0 ? 0 : endSec;
-  return `gap:${start}:${end}`;
+  const start = parseDecimal(startSec, "AgentTiming gap startSec");
+  const end = parseDecimal(endSec, "AgentTiming gap endSec");
+  return `gap:${formatCanonicalTicks(start.ticks, start.scale)}:${formatCanonicalTicks(end.ticks, end.scale)}`;
 }
 
 function formatThresholdSec(thresholdSec: number): string {
@@ -299,12 +392,29 @@ function formatGapPositionText(row: AgentTimingGapRow): string {
     : "Between recorded steps";
 }
 
-function validateTimingData(options: {
+interface PreparedStep {
+  step: AgentTimingStep;
+  index: number;
+  trimmedId: string;
+  tool: string;
+  startDec: ExactDecimal;
+  durationDec: ExactDecimal;
+}
+
+interface PreparedTimingData {
+  runStartDec: ExactDecimal;
+  runEndDec: ExactDecimal;
+  thresholdDec: ExactDecimal;
+  commonScale: number;
+  steps: PreparedStep[];
+}
+
+function prepareTimingData(options: {
   runStartSec: number;
   runEndSec: number;
   steps?: readonly AgentTimingStep[] | null;
   gapThresholdSec?: number;
-}): void {
+}): PreparedTimingData {
   if (
     typeof options.runStartSec !== "number" ||
     !Number.isFinite(options.runStartSec) ||
@@ -323,18 +433,35 @@ function validateTimingData(options: {
       "AgentTiming runEndSec must be a finite number >= runStartSec",
     );
   }
-  if (options.gapThresholdSec !== undefined) {
-    if (
-      typeof options.gapThresholdSec !== "number" ||
-      !Number.isFinite(options.gapThresholdSec) ||
-      options.gapThresholdSec <= 0
-    ) {
-      throw new TypeError(
-        "AgentTiming gapThresholdSec must be a positive finite number",
-      );
-    }
+  const thresholdSec =
+    options.gapThresholdSec === undefined
+      ? DEFAULT_GAP_THRESHOLD_SEC
+      : options.gapThresholdSec;
+  if (
+    typeof thresholdSec !== "number" ||
+    !Number.isFinite(thresholdSec) ||
+    thresholdSec <= 0
+  ) {
+    throw new TypeError(
+      "AgentTiming gapThresholdSec must be a positive finite number",
+    );
   }
-  if (options.steps === undefined || options.steps === null) return;
+
+  const runStartDec = parseDecimal(
+    options.runStartSec,
+    "AgentTiming runStartSec",
+  );
+  const runEndDec = parseDecimal(options.runEndSec, "AgentTiming runEndSec");
+  const thresholdDec = parseDecimal(thresholdSec, "AgentTiming gapThresholdSec");
+  let commonScale = Math.max(
+    runStartDec.scale,
+    runEndDec.scale,
+    thresholdDec.scale,
+  );
+
+  if (options.steps === undefined || options.steps === null) {
+    return { runStartDec, runEndDec, thresholdDec, commonScale, steps: [] };
+  }
   if (!Array.isArray(options.steps)) {
     throw new TypeError(
       "AgentTiming steps must be an array, null, or undefined",
@@ -342,7 +469,9 @@ function validateTimingData(options: {
   }
 
   const seenIds = new Set<string>();
-  for (const step of options.steps) {
+  const preparedSteps: PreparedStep[] = [];
+  for (let index = 0; index < options.steps.length; index += 1) {
+    const step = options.steps[index];
     if (!step || typeof step !== "object" || Array.isArray(step)) {
       throw new TypeError("Each AgentTiming step must be an object");
     }
@@ -370,8 +499,29 @@ function validateTimingData(options: {
     if (
       typeof step.durationSec !== "number" ||
       !Number.isFinite(step.durationSec) ||
-      step.durationSec < 0 ||
-      step.startSec + step.durationSec > options.runEndSec
+      step.durationSec < 0
+    ) {
+      throw new TypeError(
+        `AgentTiming step "${trimmedId}" durationSec must be >= 0 and fit within runEndSec`,
+      );
+    }
+    const startDec = parseDecimal(
+      step.startSec,
+      `AgentTiming step "${trimmedId}" startSec`,
+    );
+    const durationDec = parseDecimal(
+      step.durationSec,
+      `AgentTiming step "${trimmedId}" durationSec`,
+    );
+    const boundScale = Math.max(
+      startDec.scale,
+      durationDec.scale,
+      runEndDec.scale,
+    );
+    if (
+      scaleDecimal(startDec, boundScale) +
+        scaleDecimal(durationDec, boundScale) >
+      scaleDecimal(runEndDec, boundScale)
     ) {
       throw new TypeError(
         `AgentTiming step "${trimmedId}" durationSec must be >= 0 and fit within runEndSec`,
@@ -392,10 +542,27 @@ function validateTimingData(options: {
         false,
       );
     }
+    commonScale = Math.max(commonScale, startDec.scale, durationDec.scale);
+    preparedSteps.push({
+      step,
+      index,
+      trimmedId,
+      tool: step.tool.trim(),
+      startDec,
+      durationDec,
+    });
   }
+
+  return {
+    runStartDec,
+    runEndDec,
+    thresholdDec,
+    commonScale,
+    steps: preparedSteps,
+  };
 }
 
-export function validateAgentTimingProps(props: AgentTimingProps): void {
+function validateTimingTextProps(props: AgentTimingProps): void {
   if (!props || typeof props !== "object" || Array.isArray(props)) {
     throw new TypeError("AgentTiming requires a props object");
   }
@@ -424,7 +591,115 @@ export function validateAgentTimingProps(props: AgentTimingProps): void {
       false,
     );
   }
-  validateTimingData(props);
+}
+
+export function validateAgentTimingProps(props: AgentTimingProps): void {
+  validateTimingTextProps(props);
+  prepareTimingData(props);
+}
+
+function buildTimingRowsFromPrepared(
+  prepared: PreparedTimingData,
+): AgentTimingRow[] {
+  if (prepared.steps.length === 0) return [];
+
+  const { commonScale } = prepared;
+  const runStartTicks = scaleDecimal(prepared.runStartDec, commonScale);
+  const runEndTicks = scaleDecimal(prepared.runEndDec, commonScale);
+  const thresholdTicks = scaleDecimal(prepared.thresholdDec, commonScale);
+
+  const ordered = prepared.steps
+    .map((entry) => {
+      const startTicks = scaleDecimal(entry.startDec, commonScale);
+      const durationTicks = scaleDecimal(entry.durationDec, commonScale);
+      return {
+        ...entry,
+        startTicks,
+        durationTicks,
+        endTicks: startTicks + durationTicks,
+      };
+    })
+    .sort((a, b) =>
+      a.startTicks < b.startTicks
+        ? -1
+        : a.startTicks > b.startTicks
+          ? 1
+          : a.index - b.index,
+    );
+
+  const formatGapKey = (startTicks: bigint, endTicks: bigint): string =>
+    `gap:${formatCanonicalTicks(startTicks, commonScale)}:${formatCanonicalTicks(endTicks, commonScale)}`;
+
+  const rows: AgentTimingRow[] = [];
+  let cursorTicks = runStartTicks;
+  let previousTool: string | undefined;
+
+  for (let i = 0; i < ordered.length; i += 1) {
+    const entry = ordered[i]!;
+    const gapDurationTicks = entry.startTicks - cursorTicks;
+    if (gapDurationTicks >= thresholdTicks) {
+      const gapStartSec = ticksToNumber(cursorTicks, commonScale);
+      const gapEndSec = ticksToNumber(entry.startTicks, commonScale);
+      const gapDurationSec = ticksToNumber(gapDurationTicks, commonScale);
+      rows.push({
+        kind: "gap",
+        id: formatGapKey(cursorTicks, entry.startTicks),
+        startSec: gapStartSec,
+        endSec: gapEndSec,
+        durationSec: gapDurationSec,
+        position: i === 0 ? "leading" : "between",
+        label: formatGapLabel(gapStartSec, gapEndSec),
+        afterTool: previousTool,
+        beforeTool: entry.tool,
+      });
+    }
+
+    const outcome = entry.step.outcome;
+    const outcomeLabel =
+      normalizeOptionalText(entry.step.outcomeLabel) ??
+      (outcome ? OUTCOME_META[outcome].label : NO_OUTCOME_RECORDED_TEXT);
+    const stepStartSec = ticksToNumber(entry.startTicks, commonScale);
+    const stepEndSec = ticksToNumber(entry.endTicks, commonScale);
+    const stepDurationSec = ticksToNumber(entry.durationTicks, commonScale);
+    rows.push({
+      kind: "step",
+      id: `step:${entry.trimmedId}`,
+      stepId: entry.trimmedId,
+      stepNumber: i + 1,
+      tool: entry.tool,
+      startSec: stepStartSec,
+      endSec: stepEndSec,
+      durationSec: stepDurationSec,
+      outcome,
+      outcomeLabel,
+    });
+
+    if (entry.endTicks > cursorTicks) {
+      cursorTicks = entry.endTicks;
+      previousTool = entry.tool;
+    } else if (previousTool === undefined) {
+      previousTool = entry.tool;
+    }
+  }
+
+  const trailingGapTicks = runEndTicks - cursorTicks;
+  if (trailingGapTicks >= thresholdTicks) {
+    const gapStartSec = ticksToNumber(cursorTicks, commonScale);
+    const gapEndSec = ticksToNumber(runEndTicks, commonScale);
+    const gapDurationSec = ticksToNumber(trailingGapTicks, commonScale);
+    rows.push({
+      kind: "gap",
+      id: formatGapKey(cursorTicks, runEndTicks),
+      startSec: gapStartSec,
+      endSec: gapEndSec,
+      durationSec: gapDurationSec,
+      position: "trailing",
+      label: formatGapLabel(gapStartSec, gapEndSec),
+      afterTool: previousTool,
+    });
+  }
+
+  return rows;
 }
 
 export function buildTimingRows(options: {
@@ -433,119 +708,44 @@ export function buildTimingRows(options: {
   steps?: readonly AgentTimingStep[] | null;
   gapThresholdSec?: number;
 }): AgentTimingRow[] {
-  validateTimingData(options);
-  const steps = options.steps;
-  if (!steps || steps.length === 0) return [];
-
-  const thresholdSec = options.gapThresholdSec ?? DEFAULT_GAP_THRESHOLD_SEC;
-  const ordered = steps
-    .map((step, index) => ({ step, index }))
-    .sort((a, b) => a.step.startSec - b.step.startSec || a.index - b.index);
-
-  const stepIds = new Set(ordered.map(({ step }) => step.id.trim()));
-  const resolveGapId = (startSec: number, endSec: number): string => {
-    let candidate = formatGapId(startSec, endSec);
-    while (stepIds.has(candidate)) {
-      candidate = `${candidate}:gap`;
-    }
-    return candidate;
-  };
-
-  const rows: AgentTimingRow[] = [];
-  let cursorSec = options.runStartSec;
-  let previousTool: string | undefined;
-
-  for (let i = 0; i < ordered.length; i += 1) {
-    const entry = ordered[i]!;
-    const step = entry.step;
-    const stepStartSec = step.startSec;
-    const stepDurationSec = step.durationSec;
-    const stepEndSec = stepStartSec + stepDurationSec;
-    const tool = step.tool.trim();
-
-    const gapDurationSec = stepStartSec - cursorSec;
-    if (gapDurationSec >= thresholdSec) {
-      rows.push({
-        kind: "gap",
-        id: resolveGapId(cursorSec, stepStartSec),
-        startSec: cursorSec,
-        endSec: stepStartSec,
-        durationSec: gapDurationSec,
-        position: i === 0 ? "leading" : "between",
-        label: formatGapLabel(cursorSec, stepStartSec),
-        afterTool: previousTool,
-        beforeTool: tool,
-      });
-    }
-
-    const outcome = step.outcome;
-    const outcomeLabel =
-      normalizeOptionalText(step.outcomeLabel) ??
-      (outcome ? OUTCOME_META[outcome].label : NO_OUTCOME_RECORDED_TEXT);
-    rows.push({
-      kind: "step",
-      id: step.id.trim(),
-      stepNumber: i + 1,
-      tool,
-      startSec: stepStartSec,
-      endSec: stepEndSec,
-      durationSec: stepDurationSec,
-      outcome,
-      outcomeLabel,
-    });
-
-    if (stepEndSec > cursorSec) {
-      cursorSec = stepEndSec;
-      previousTool = tool;
-    } else if (previousTool === undefined) {
-      previousTool = tool;
-    }
-  }
-
-  const trailingGapSec = options.runEndSec - cursorSec;
-  if (trailingGapSec >= thresholdSec) {
-    rows.push({
-      kind: "gap",
-      id: resolveGapId(cursorSec, options.runEndSec),
-      startSec: cursorSec,
-      endSec: options.runEndSec,
-      durationSec: trailingGapSec,
-      position: "trailing",
-      label: formatGapLabel(cursorSec, options.runEndSec),
-      afterTool: previousTool,
-    });
-  }
-
-  return rows;
+  return buildTimingRowsFromPrepared(prepareTimingData(options));
 }
 
-function buildSummaryFromRows(
-  runStartSec: number,
-  runEndSec: number,
-  thresholdSec: number,
+function buildSummaryFromPrepared(
+  prepared: PreparedTimingData,
   rows: readonly AgentTimingRow[],
-  hasSteps: boolean,
 ): AgentTimingSummary {
-  let stepCount = 0;
-  let stepsTotalSec = 0;
+  const { commonScale } = prepared;
+  const runStartTicks = scaleDecimal(prepared.runStartDec, commonScale);
+  const runEndTicks = scaleDecimal(prepared.runEndDec, commonScale);
+  let stepsTotalTicks = 0n;
+  for (const entry of prepared.steps) {
+    stepsTotalTicks += scaleDecimal(entry.durationDec, commonScale);
+  }
   let gapCount = 0;
   for (const row of rows) {
-    if (row.kind === "step") {
-      stepCount += 1;
-      stepsTotalSec += row.durationSec;
-    } else {
+    if (row.kind === "gap") {
       gapCount += 1;
     }
   }
   return {
-    runStartSec,
-    runEndSec,
-    runDurationSec: runEndSec - runStartSec,
-    stepCount,
-    stepsTotalSec,
+    runStartSec: ticksToNumber(
+      prepared.runStartDec.ticks,
+      prepared.runStartDec.scale,
+    ),
+    runEndSec: ticksToNumber(
+      prepared.runEndDec.ticks,
+      prepared.runEndDec.scale,
+    ),
+    runDurationSec: ticksToNumber(runEndTicks - runStartTicks, commonScale),
+    stepCount: prepared.steps.length,
+    stepsTotalSec: ticksToNumber(stepsTotalTicks, commonScale),
     gapCount,
-    thresholdSec,
-    hasSteps,
+    thresholdSec: ticksToNumber(
+      prepared.thresholdDec.ticks,
+      prepared.thresholdDec.scale,
+    ),
+    hasSteps: prepared.steps.length > 0,
   };
 }
 
@@ -565,10 +765,6 @@ export function AgentTiming(props: AgentTimingProps) {
     description,
     ariaLabel,
     actor,
-    runStartSec,
-    runEndSec,
-    steps,
-    gapThresholdSec = DEFAULT_GAP_THRESHOLD_SEC,
     selectedId,
     defaultSelectedId = null,
     onSelect,
@@ -585,19 +781,10 @@ export function AgentTiming(props: AgentTimingProps) {
   const rowRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const instanceId = React.useId();
 
-  validateAgentTimingProps(props);
-
-  const hasSteps = Array.isArray(steps) && steps.length > 0;
-  const rows = hasSteps
-    ? buildTimingRows({ runStartSec, runEndSec, steps, gapThresholdSec })
-    : [];
-  const summary = buildSummaryFromRows(
-    runStartSec,
-    runEndSec,
-    gapThresholdSec,
-    rows,
-    hasSteps,
-  );
+  validateTimingTextProps(props);
+  const prepared = prepareTimingData(props);
+  const rows = buildTimingRowsFromPrepared(prepared);
+  const summary = buildSummaryFromPrepared(prepared, rows);
   rowRefs.current.length = rows.length;
 
   const normalizedTitle = normalizeOptionalText(title);
