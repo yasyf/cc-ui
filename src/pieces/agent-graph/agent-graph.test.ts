@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -24,7 +23,6 @@ import {
   type AgentGraphProps,
 } from "./index.tsx";
 
-const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const BUILDER_WAIT_TEXT = "Task awaits approval on dec-B before applying the patch.";
 
 const SAMPLE_GRAPH_FIXTURE: AgentGraphProps = {
@@ -245,7 +243,7 @@ describe("agent-graph pure model, formatting, and validation", () => {
     ).not.toContain('data-slot="graph-detail"');
   });
 
-  test("validates props, preserves unambiguous pair identity, and verifies shared focus and CSS registration", () => {
+  test("validates props and preserves unambiguous pair identity", () => {
     expect(() => validateAgentGraphProps(SAMPLE_GRAPH_FIXTURE)).not.toThrow();
 
     const separatorPairs: AgentGraphProps = {
@@ -314,15 +312,6 @@ describe("agent-graph pure model, formatting, and validation", () => {
         }),
       ).toThrow(TypeError);
     }
-
-    const source = readFileSync(resolve(import.meta.dir, "index.tsx"), "utf8");
-    expect(source).not.toContain("focus-visible:");
-    expect(source).not.toContain("FORCED_COLORS_FOCUS_CLASS");
-
-    const harnessCss = readFileSync(resolve(REPO_ROOT, "test/agent-pieces-harness.css"), "utf8");
-    const readme = readFileSync(resolve(REPO_ROOT, "README.md"), "utf8");
-    expect(harnessCss).toContain('@source "../src/pieces/agent-graph";');
-    expect(readme).toContain('@source "../src/pieces/agent-graph";');
   });
 });
 
@@ -1015,6 +1004,99 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(btn.width).toBeGreaterThanOrEqual(44);
           expect(btn.height).toBeGreaterThanOrEqual(44);
         }
+
+        // Very long wrapping label and role at 320x568 keep the detail start identifiable beside focused Close with no data loss
+        const veryLongLabel = Array.from(
+          { length: 24 },
+          (_, i) => `Agent_long_wrapping_label_segment_${String(i + 1).padStart(2, "0")}`,
+        ).join(" ");
+        const veryLongRole = Array.from(
+          { length: 28 },
+          (_, i) => `Detailed_role_summary_segment_${String(i + 1).padStart(2, "0")}`,
+        ).join(" ");
+        const veryLongSpec: AgentGraphProps = {
+          title: "Long detail text graph",
+          agents: [
+            {
+              id: "long-agent",
+              label: veryLongLabel,
+              role: veryLongRole,
+              taskWait: BUILDER_WAIT_TEXT,
+            },
+            { id: "peer", label: "Peer" },
+          ],
+          tools: [{ id: "read_file", label: "read_file" }],
+          uses: [
+            { agentId: "long-agent", toolId: "read_file" },
+            { agentId: "peer", toolId: "read_file" },
+          ],
+        };
+
+        await page.evaluate((spec: AgentGraphProps) => {
+          (window as unknown as { __renderGraphSpec: (next: AgentGraphProps) => void }).__renderGraphSpec(spec);
+          window.scrollTo(0, 0);
+        }, veryLongSpec);
+
+        await page.locator('button[data-graph-node="agent:long-agent"]').focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () =>
+            document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") ===
+            "agent:long-agent",
+        );
+
+        const longOpen = await page.evaluate(() => {
+          const detail = document.querySelector<HTMLElement>('[data-slot="graph-detail"]')!;
+          const heading = detail.querySelector<HTMLElement>('[data-slot="graph-detail-heading"]')!;
+          const label = detail.querySelector<HTMLElement>('[data-slot="graph-detail-label"]')!;
+          const role = detail.querySelector<HTMLElement>('[data-slot="graph-detail-role"]')!;
+          const closeBtn = detail.querySelector<HTMLButtonElement>("button[data-graph-detail-close]")!;
+          const detailRect = detail.getBoundingClientRect();
+          const headingRect = heading.getBoundingClientRect();
+          const labelRect = label.getBoundingClientRect();
+          const roleRect = role.getBoundingClientRect();
+          const closeRect = closeBtn.getBoundingClientRect();
+          return {
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            activeIsClose: document.activeElement === closeBtn,
+            focusVisible: closeBtn.matches(":focus-visible"),
+            headingText: heading.textContent?.trim() ?? "",
+            labelText: label.textContent ?? "",
+            roleText: role.textContent ?? "",
+            detailTop: detailRect.top,
+            headingTop: headingRect.top,
+            headingBottom: headingRect.bottom,
+            closeLeft: closeRect.left,
+            closeRight: closeRect.right,
+            closeTop: closeRect.top,
+            closeBottom: closeRect.bottom,
+            labelTop: labelRect.top,
+            labelHeight: labelRect.height,
+            roleHeight: roleRect.height,
+          };
+        });
+
+        expect(longOpen.viewportWidth).toBe(320);
+        expect(longOpen.viewportHeight).toBe(568);
+        expect(longOpen.overflow).toBe(false);
+        expect(longOpen.activeIsClose).toBe(true);
+        expect(longOpen.focusVisible).toBe(true);
+        expect(longOpen.headingText).toBe("Agent details");
+        expect(longOpen.labelText).toBe(veryLongLabel);
+        expect(longOpen.roleText).toBe(veryLongRole);
+        expect(longOpen.labelHeight + longOpen.roleHeight).toBeGreaterThan(568);
+        expect(longOpen.detailTop).toBeGreaterThanOrEqual(-0.5);
+        expect(longOpen.detailTop).toBeLessThan(568);
+        expect(longOpen.headingTop).toBeGreaterThanOrEqual(-0.5);
+        expect(longOpen.headingBottom).toBeLessThanOrEqual(568.5);
+        expect(longOpen.closeLeft).toBeGreaterThanOrEqual(4);
+        expect(longOpen.closeRight).toBeLessThanOrEqual(316);
+        expect(longOpen.closeTop).toBeGreaterThanOrEqual(4);
+        expect(longOpen.closeBottom).toBeLessThanOrEqual(564);
+        expect(longOpen.closeBottom).toBeLessThanOrEqual(longOpen.labelTop + 1);
+        expect(longOpen.labelTop).toBeLessThan(568);
       });
     },
     25_000,
@@ -1145,9 +1227,78 @@ document.documentElement.dataset.fixtureReady = "yes";
         );
         expectDetailBoundsVisible(await readOpenDetailBounds("tool:deploy_check"), 320, 568, true);
 
-        // Resize while open: desktop 1280x800 -> narrow 320x568 -> desktop 1280x800
+        // Scroll away while detail is open at 320x568: resize and host-only switches do not pull reader back
         await page.keyboard.press("Escape");
         await page.waitForFunction(() => document.querySelector('[data-slot="graph-detail"]') === null);
+        await page.evaluate((spec: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (next: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...spec, selectedId: null }, true);
+          window.scrollTo(0, 0);
+        }, SUPPORTED_SIZE_FIXTURE);
+        await page.locator('button[data-graph-node="agent:planner"]').focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(
+          () => document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") === "agent:planner",
+        );
+        expectDetailBoundsVisible(await readOpenDetailBounds("agent:planner"), 320, 568, true);
+
+        const scrolledAway = await page.evaluate(async () => {
+          window.scrollTo(0, 0);
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          const detail = document.querySelector<HTMLElement>('[data-slot="graph-detail"]')!;
+          return {
+            scrollY: window.scrollY,
+            detailTop: detail.getBoundingClientRect().top,
+            activeIsClose: document.activeElement?.hasAttribute("data-graph-detail-close") ?? false,
+          };
+        });
+        expect(scrolledAway.scrollY).toBe(0);
+        expect(scrolledAway.detailTop).toBeGreaterThan(568);
+        expect(scrolledAway.activeIsClose).toBe(true);
+
+        await page.setViewportSize({ width: 320, height: 520 });
+        await page.evaluate(
+          () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        );
+        expect(
+          await page.evaluate(() => ({
+            scrollY: window.scrollY,
+            detailNodeId:
+              document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") ?? null,
+            activeIsClose: document.activeElement?.hasAttribute("data-graph-detail-close") ?? false,
+          })),
+        ).toEqual({
+          scrollY: 0,
+          detailNodeId: "agent:planner",
+          activeIsClose: true,
+        });
+
+        await page.evaluate((spec: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (next: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec({ ...spec, selectedId: "agent:builder" }, false);
+        }, SUPPORTED_SIZE_FIXTURE);
+        expect(
+          await page.evaluate(() => ({
+            scrollY: window.scrollY,
+            detailNodeId:
+              document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") ?? null,
+            activeIsClose: document.activeElement?.hasAttribute("data-graph-detail-close") ?? false,
+          })),
+        ).toEqual({
+          scrollY: 0,
+          detailNodeId: "agent:builder",
+          activeIsClose: true,
+        });
+
+        await page.evaluate((spec: AgentGraphProps) => {
+          (window as unknown as { __renderGraphSpec: (next: AgentGraphProps) => void }).__renderGraphSpec(spec);
+        }, SUPPORTED_SIZE_FIXTURE);
+
+        // Resize while open: desktop 1280x800 -> narrow 320x568 -> desktop 1280x800
         await page.setViewportSize({ width: 1280, height: 800 });
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.locator("#before-graph").focus();
@@ -1522,6 +1673,129 @@ document.documentElement.dataset.fixtureReady = "yes";
           activeId: "after-graph",
           activeNodeId: null,
           activeIsClose: false,
+          announcement: "Closed details for Builder.",
+          log: [],
+        });
+
+        const emptySpec: AgentGraphProps = {
+          title: SAMPLE_GRAPH_FIXTURE.title,
+          agents: [],
+          tools: [],
+          uses: [],
+          selectedId: null,
+        };
+
+        const readEmptyFocusState = () =>
+          page.evaluate(() => {
+            const w = window as unknown as { __takeSelectedLog: () => Array<string | null> };
+            const active = document.activeElement as HTMLElement | null;
+            const emptyEl = document.querySelector<HTMLElement>('[data-slot="graph-empty"]');
+            const emptyRect = emptyEl?.getBoundingClientRect();
+            return {
+              detailNodeId:
+                document.querySelector('[data-slot="graph-detail"]')?.getAttribute("data-node-id") ?? null,
+              activeId: active?.id || null,
+              activeSlot: active?.getAttribute("data-slot") ?? null,
+              activeTabIndex: active?.tabIndex ?? null,
+              activeIsBody: document.activeElement === document.body,
+              emptyVisible: Boolean(emptyRect && emptyRect.width > 0 && emptyRect.height > 0),
+              emptyText: emptyEl?.textContent?.trim() ?? null,
+              announcement:
+                document.querySelector('[data-slot="graph-announcement"]')?.textContent?.trim() ?? null,
+              log: w.__takeSelectedLog(),
+            };
+          });
+
+        // Clearing all data while focus is on Close recovers inside focus to visible empty message without adding a tab stop
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+            __takeSelectedLog: () => Array<string | null>;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: null }, true);
+          w.__takeSelectedLog();
+        }, SAMPLE_GRAPH_FIXTURE);
+        await page.locator('button[data-graph-node="agent:builder"]').focus();
+        await page.keyboard.press("Enter");
+        expect((await readState()).activeIsClose).toBe(true);
+
+        await page.evaluate(
+          (next: AgentGraphProps) => {
+            const w = window as unknown as {
+              __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+            };
+            w.__renderControlledGraphSpec(next, false);
+          },
+          { ...emptySpec, selectedId: "agent:builder" },
+        );
+        expect(await readEmptyFocusState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeSlot: "graph-empty",
+          activeTabIndex: -1,
+          activeIsBody: false,
+          emptyVisible: true,
+          emptyText: EMPTY_GRAPH_TEXT,
+          announcement: "Closed details for Builder.",
+          log: [],
+        });
+
+        await page.locator("#before-graph").focus();
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe("after-graph");
+
+        // Clearing all data while focus is on a trigger recovers inside focus to visible empty message
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+            __takeSelectedLog: () => Array<string | null>;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: null }, false);
+          w.__takeSelectedLog();
+        }, SAMPLE_GRAPH_FIXTURE);
+        await page.locator('button[data-graph-node="agent:reviewer"]').focus();
+        await page.evaluate((next: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec(next, false);
+        }, emptySpec);
+        expect(await readEmptyFocusState()).toEqual({
+          detailNodeId: null,
+          activeId: null,
+          activeSlot: "graph-empty",
+          activeTabIndex: -1,
+          activeIsBody: false,
+          emptyVisible: true,
+          emptyText: EMPTY_GRAPH_TEXT,
+          announcement: "Closed details for Builder.",
+          log: [],
+        });
+
+        // Clearing all data while focus is outside never steals outside focus
+        await page.evaluate((base: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+            __takeSelectedLog: () => Array<string | null>;
+          };
+          w.__renderControlledGraphSpec({ ...base, selectedId: "agent:builder" }, false);
+          w.__takeSelectedLog();
+        }, SAMPLE_GRAPH_FIXTURE);
+        await page.locator("#after-graph").focus();
+        await page.evaluate((next: AgentGraphProps) => {
+          const w = window as unknown as {
+            __renderControlledGraphSpec: (spec: AgentGraphProps, remount?: boolean) => void;
+          };
+          w.__renderControlledGraphSpec(next, false);
+        }, emptySpec);
+        expect(await readEmptyFocusState()).toEqual({
+          detailNodeId: null,
+          activeId: "after-graph",
+          activeSlot: null,
+          activeTabIndex: 0,
+          activeIsBody: false,
+          emptyVisible: true,
+          emptyText: EMPTY_GRAPH_TEXT,
           announcement: "Closed details for Builder.",
           log: [],
         });

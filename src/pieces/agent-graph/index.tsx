@@ -158,7 +158,7 @@ function getActiveElement(node: HTMLElement | null): Element | null {
 
 const FOCUS_INDICATOR_MARGIN_PX = 6;
 
-function isVisibleControl(el: HTMLElement | null): el is HTMLElement {
+function isVisibleFocusTarget(el: HTMLElement | null): el is HTMLElement {
   if (!el || !el.isConnected) return false;
   if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
   if (el.hidden || el.closest("[hidden]")) return false;
@@ -728,6 +728,7 @@ export function AgentGraph(props: AgentGraphProps) {
 
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const triggerRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+  const emptyStateRef = React.useRef<HTMLParagraphElement | null>(null);
   const detailPanelRef = React.useRef<HTMLDivElement | null>(null);
   const closeButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const lastSelectedIdRef = React.useRef<string | null>(selectedNode?.id ?? null);
@@ -735,6 +736,9 @@ export function AgentGraph(props: AgentGraphProps) {
   const prevNodeIdsRef = React.useRef<readonly string[]>([]);
   const pendingOpenFocusIdRef = React.useRef<string | null>(null);
   const restoreFocusOnCloseRef = React.useRef<boolean>(false);
+  const detailInViewRef = React.useRef<boolean>(false);
+  const lastViewportRef = React.useRef<{ width: number; height: number } | null>(null);
+  const lastInViewScrollRef = React.useRef<{ x: number; y: number } | null>(null);
 
   const instanceId = React.useId();
   const detailPanelId = `${instanceId}-graph-detail`;
@@ -747,6 +751,22 @@ export function AgentGraph(props: AgentGraphProps) {
       triggerRefs.current.delete(nodeId);
     }
   }, []);
+
+  const syncDetailVisibility = () => {
+    const panel = detailPanelRef.current;
+    if (!panel || typeof window === "undefined") {
+      detailInViewRef.current = false;
+      lastInViewScrollRef.current = null;
+      return;
+    }
+    const active = getActiveElement(panel);
+    const inView =
+      active instanceof HTMLElement &&
+      panel.contains(active) &&
+      isDetailAndFocusInView(panel, active);
+    detailInViewRef.current = inView;
+    lastInViewScrollRef.current = inView ? { x: window.scrollX, y: window.scrollY } : null;
+  };
 
   const currentNodeIds = [
     ...model.agents.map((agent) => agent.id),
@@ -773,10 +793,10 @@ export function AgentGraph(props: AgentGraphProps) {
     return { kind: "other" as const, nodeId: null as string | null };
   })();
 
-  const findSurvivingControl = (preferredId: string | null): HTMLElement | null => {
+  const findRecoveryTarget = (preferredId: string | null): HTMLElement | null => {
     if (preferredId) {
       const exact = triggerRefs.current.get(preferredId) ?? null;
-      if (isVisibleControl(exact)) return exact;
+      if (isVisibleFocusTarget(exact)) return exact;
     }
 
     const prevIds = prevNodeIdsRef.current;
@@ -786,30 +806,22 @@ export function AgentGraph(props: AgentGraphProps) {
         const forwardId = prevIds[preferredIdx + offset];
         if (forwardId) {
           const candidate = triggerRefs.current.get(forwardId) ?? null;
-          if (isVisibleControl(candidate)) return candidate;
+          if (isVisibleFocusTarget(candidate)) return candidate;
         }
         const backwardId = prevIds[preferredIdx - offset];
         if (backwardId) {
           const candidate = triggerRefs.current.get(backwardId) ?? null;
-          if (isVisibleControl(candidate)) return candidate;
+          if (isVisibleFocusTarget(candidate)) return candidate;
         }
       }
     }
 
     for (const id of currentNodeIds) {
       const candidate = triggerRefs.current.get(id) ?? null;
-      if (isVisibleControl(candidate)) return candidate;
+      if (isVisibleFocusTarget(candidate)) return candidate;
     }
 
-    const rootEl = rootRef.current;
-    if (!rootEl) return null;
-    const controls = rootEl.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    );
-    for (const control of controls) {
-      if (isVisibleControl(control)) return control;
-    }
-    return null;
+    return isVisibleFocusTarget(emptyStateRef.current) ? emptyStateRef.current : null;
   };
 
   useIsomorphicLayoutEffect(() => {
@@ -820,15 +832,14 @@ export function AgentGraph(props: AgentGraphProps) {
     }
 
     const rootEl = rootRef.current;
-    const prevSelectedId = prevSelectedIdRef.current;
     const nextSelectedId = selectedNode?.id ?? null;
 
     if (nextSelectedId !== null) {
       lastSelectedIdRef.current = nextSelectedId;
     }
 
-    const focusRecoveredControl = (preferredId: string | null) => {
-      const target = findSurvivingControl(preferredId);
+    const focusRecoveredTarget = (preferredId: string | null) => {
+      const target = findRecoveryTarget(preferredId);
       if (!target) return;
       if (getActiveElement(target) !== target) {
         target.focus({ preventScroll: true });
@@ -854,22 +865,17 @@ export function AgentGraph(props: AgentGraphProps) {
       } else {
         scrollDetailIntoView(detailPanelRef.current, null);
       }
+      syncDetailVisibility();
     } else if (nextSelectedId === null && restoreFocusOnCloseRef.current) {
       restoreFocusOnCloseRef.current = false;
       pendingOpenFocusIdRef.current = null;
-      focusRecoveredControl(lastSelectedIdRef.current);
+      focusRecoveredTarget(lastSelectedIdRef.current);
     } else if (focusBeforeCommit.kind !== "none" && rootEl) {
       const currentActive = getActiveElement(rootEl);
       const focusStillInside =
         currentActive instanceof HTMLElement && rootEl.contains(currentActive);
       if (!focusStillInside) {
-        focusRecoveredControl(focusBeforeCommit.nodeId ?? lastSelectedIdRef.current);
-      } else if (
-        nextSelectedId !== null &&
-        nextSelectedId !== prevSelectedId &&
-        detailPanelRef.current?.contains(currentActive)
-      ) {
-        scrollDetailIntoView(detailPanelRef.current, currentActive);
+        focusRecoveredTarget(focusBeforeCommit.nodeId ?? lastSelectedIdRef.current);
       }
     }
 
@@ -878,17 +884,64 @@ export function AgentGraph(props: AgentGraphProps) {
   });
 
   useIsomorphicLayoutEffect(() => {
-    if (selectedNode === null || typeof window === "undefined") return;
+    if (selectedNode === null || typeof window === "undefined") {
+      detailInViewRef.current = false;
+      lastViewportRef.current = null;
+      lastInViewScrollRef.current = null;
+      return;
+    }
+
+    lastViewportRef.current = { width: window.innerWidth, height: window.innerHeight };
+    syncDetailVisibility();
+
+    const handleScroll = () => {
+      const lastVp = lastViewportRef.current;
+      if (lastVp && (window.innerWidth !== lastVp.width || window.innerHeight !== lastVp.height)) {
+        return;
+      }
+      syncDetailVisibility();
+    };
+
     const handleResize = () => {
       const panel = detailPanelRef.current;
-      if (!panel) return;
+      lastViewportRef.current = { width: window.innerWidth, height: window.innerHeight };
+      if (!panel || !detailInViewRef.current) return;
+
       const active = getActiveElement(panel);
-      if (active instanceof HTMLElement && panel.contains(active)) {
-        scrollDetailIntoView(panel, active);
+      if (!(active instanceof HTMLElement) || !panel.contains(active)) {
+        detailInViewRef.current = false;
+        lastInViewScrollRef.current = null;
+        return;
       }
+
+      const lastScroll = lastInViewScrollRef.current;
+      if (lastScroll && !isDetailAndFocusInView(panel, active)) {
+        const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+        const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+        const maxScrollY = Math.max(0, document.documentElement.scrollHeight - viewportHeight);
+        const maxScrollX = Math.max(0, document.documentElement.scrollWidth - viewportWidth);
+        const expectedY = Math.min(lastScroll.y, maxScrollY);
+        const expectedX = Math.min(lastScroll.x, maxScrollX);
+        if (
+          Math.abs(window.scrollY - expectedY) > 2 ||
+          Math.abs(window.scrollX - expectedX) > 2
+        ) {
+          detailInViewRef.current = false;
+          lastInViewScrollRef.current = null;
+          return;
+        }
+      }
+
+      scrollDetailIntoView(panel, active);
+      syncDetailVisibility();
     };
+
+    window.addEventListener("scroll", handleScroll, { passive: true, capture: true });
     window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+    return () => {
+      window.removeEventListener("scroll", handleScroll, { capture: true });
+      window.removeEventListener("resize", handleResize);
+    };
   }, [selectedNode !== null]);
 
   const commitSelectedId = (nextId: string | null) => {
@@ -1000,8 +1053,10 @@ export function AgentGraph(props: AgentGraphProps) {
 
         {isEmpty ? (
           <p
+            ref={emptyStateRef}
+            tabIndex={-1}
             data-slot="graph-empty"
-            className="m-0 min-w-0 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-3 text-sm text-muted-foreground [overflow-wrap:anywhere]"
+            className="m-0 min-w-0 scroll-my-3 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-3 text-sm text-muted-foreground [overflow-wrap:anywhere] focus:[outline:2px_solid_var(--foreground)] focus:outline-offset-2 forced-colors:focus:[outline:2px_solid_Highlight] forced-colors:focus:outline-offset-2"
           >
             {EMPTY_GRAPH_TEXT}
           </p>
@@ -1130,38 +1185,28 @@ export function AgentGraph(props: AgentGraphProps) {
             data-slot="graph-detail"
             data-node-kind={selectedNode.kind}
             data-node-id={selectedNode.id}
+            onFocus={syncDetailVisibility}
             className="min-w-0 scroll-my-3 space-y-2.5 rounded-lg border border-border bg-muted/30 p-3.5 text-sm sm:p-4"
           >
-            <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0 max-w-full space-y-1">
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span
-                    id={detailHeadingId}
-                    data-slot="graph-detail-heading"
-                    className={cn(
-                      "min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-semibold text-foreground",
-                      selectedNode.kind === "tool" && "font-mono",
-                    )}
-                  >
-                    {selectedNode.label}
-                  </span>
-                  <Badge
-                    variant={selectedNode.kind === "agent" ? "outline" : "secondary"}
-                    size="compact"
-                    data-slot="graph-detail-kind"
-                  >
-                    {selectedNode.kind === "agent" ? "Agent" : "Tool"}
-                  </Badge>
-                </div>
-                {selectedNode.kind === "agent" && selectedNode.role ? (
-                  <p
-                    data-slot="graph-detail-role"
-                    className="m-0 min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
-                  >
-                    {selectedNode.role}
-                  </p>
-                ) : null}
-              </div>
+            <div
+              data-slot="graph-detail-header"
+              className="flex min-w-0 flex-wrap items-center justify-between gap-2"
+            >
+              <span
+                id={detailHeadingId}
+                data-slot="graph-detail-heading"
+                className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 text-xs font-semibold text-muted-foreground"
+              >
+                <Badge
+                  variant={selectedNode.kind === "agent" ? "outline" : "secondary"}
+                  size="compact"
+                  data-slot="graph-detail-kind"
+                >
+                  {selectedNode.kind === "agent" ? "Agent" : "Tool"}
+                </Badge>
+                {" "}
+                <span>details</span>
+              </span>
 
               <Button
                 ref={closeButtonRef}
@@ -1173,6 +1218,26 @@ export function AgentGraph(props: AgentGraphProps) {
               >
                 Close
               </Button>
+            </div>
+
+            <div className="min-w-0 space-y-1">
+              <p
+                data-slot="graph-detail-label"
+                className={cn(
+                  "m-0 min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-semibold text-foreground",
+                  selectedNode.kind === "tool" && "font-mono",
+                )}
+              >
+                {selectedNode.label}
+              </p>
+              {selectedNode.kind === "agent" && selectedNode.role ? (
+                <p
+                  data-slot="graph-detail-role"
+                  className="m-0 min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                >
+                  {selectedNode.role}
+                </p>
+              ) : null}
             </div>
 
             {selectedNode.kind === "agent" && selectedNode.taskWait ? (
