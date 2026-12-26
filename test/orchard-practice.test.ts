@@ -2079,4 +2079,155 @@ describe("orchard practice standalone demo interactions", () => {
     },
     45_000,
   );
+
+  test(
+    "320x568 normal motion keeps S6 Hide and detail visible after settled S1 then S6",
+    async () => {
+      const server = startDemoServer();
+      const origin = `http://127.0.0.1:${server.port}`;
+      const context = await browser.newContext({
+        viewport: { width: 320, height: 568 },
+        hasTouch: false,
+      });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      const waitForSettledTransitions = () =>
+        page.evaluate(async () => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const raf = () =>
+            new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          await raf();
+          await raf();
+          const running = shadow
+            .getAnimations()
+            .filter((anim) => anim.playState !== "finished" && anim.playState !== "idle");
+          if (running.length > 0) {
+            await Promise.allSettled(running.map((anim) => anim.finished));
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, 250));
+          await raf();
+          await raf();
+        });
+
+      const enterShadow = async (selector: string) => {
+        await page.evaluate((sel: string) => {
+          const btn = document
+            .getElementById("orchard-practice-host")!
+            .shadowRoot!.querySelector<HTMLButtonElement>(sel)!;
+          btn.scrollIntoView({ block: "center", inline: "nearest" });
+          btn.focus();
+        }, selector);
+        await page.keyboard.press("Enter");
+      };
+
+      try {
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+        await page.waitForFunction(
+          () => document.documentElement.dataset.orchardPracticeReady === "yes",
+        );
+
+        await enterShadow('button[data-demo-step="t15-grid-branches"]');
+        await page.waitForFunction(() =>
+          document
+            .getElementById("orchard-practice-host")
+            ?.shadowRoot?.querySelector('[data-slot="demo-stage"]')
+            ?.getAttribute("data-active-step") === "t15-grid-branches",
+        );
+
+        await enterShadow('[data-piece="agent-branches"] button[data-branch-id="S1"]');
+        await page.waitForFunction(() => {
+          const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+          return Boolean(
+            shadow?.querySelector(
+              '[data-piece="agent-branches"] button[data-branch-id="S1"][data-selected="true"]',
+            ) &&
+              shadow.querySelector('[data-slot="branch-detail"]') &&
+              shadow.activeElement?.matches(
+                '[data-piece="agent-branches"] button[data-hide-detail]',
+              ),
+          );
+        });
+        await waitForSettledTransitions();
+
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("ArrowUp");
+        expect(
+          await page.evaluate(
+            () =>
+              document
+                .getElementById("orchard-practice-host")!
+                .shadowRoot!.activeElement?.getAttribute("data-branch-id") ?? null,
+          ),
+        ).toBe("S6");
+
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => {
+          const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+          return Boolean(
+            shadow?.querySelector(
+              '[data-piece="agent-branches"] button[data-branch-id="S6"][data-selected="true"]',
+            ) &&
+              shadow
+                .querySelector('[data-slot="branch-detail-status"]')
+                ?.textContent?.includes("Failed · 3:40 AM") &&
+              shadow.activeElement?.matches(
+                '[data-piece="agent-branches"] button[data-hide-detail]',
+              ),
+          );
+        });
+        await waitForSettledTransitions();
+
+        const settled = await page.evaluate(() => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const inView = (el: HTMLElement | null) => {
+            if (!el) return false;
+            const r = el.getBoundingClientRect();
+            return r.height > 0 && r.top >= -1 && r.bottom <= window.innerHeight + 1;
+          };
+          const transitionProps = (el: HTMLElement) =>
+            getComputedStyle(el)
+              .transitionProperty.split(",")
+              .map((prop) => prop.trim());
+          const s1 = shadow.querySelector<HTMLButtonElement>(
+            '[data-piece="agent-branches"] button[data-branch-id="S1"]',
+          )!;
+          const s6 = shadow.querySelector<HTMLButtonElement>(
+            '[data-piece="agent-branches"] button[data-branch-id="S6"]',
+          )!;
+          const detail = shadow.querySelector<HTMLElement>('[data-slot="branch-detail"]');
+          const hide = detail?.querySelector<HTMLButtonElement>("button[data-hide-detail]") ?? null;
+          return {
+            s1Order: getComputedStyle(s1).order,
+            s6Order: getComputedStyle(s6).order,
+            s1TransitionProps: transitionProps(s1),
+            s6TransitionProps: transitionProps(s6),
+            hideFocused: hide !== null && shadow.activeElement === hide,
+            hideInView: inView(hide),
+            detailInView: inView(detail),
+          };
+        });
+
+        expect(settled.s1Order).toBe("0");
+        expect(settled.s6Order).toBe("1");
+        expect(settled.s1TransitionProps).not.toContain("all");
+        expect(settled.s1TransitionProps).not.toContain("order");
+        expect(settled.s6TransitionProps).not.toContain("all");
+        expect(settled.s6TransitionProps).not.toContain("order");
+        expect(settled.hideFocused).toBe(true);
+        expect(settled.hideInView).toBe(true);
+        expect(settled.detailInView).toBe(true);
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
 });
