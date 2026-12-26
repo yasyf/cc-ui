@@ -151,7 +151,17 @@ export interface AnswerPickHandle {
   setFocus(id: string): void;
   setFilter(query: string): void;
   setChoices(choices: PickChoice[], focusedId?: string | null): void;
+  /**
+   * Update the record state. For opt-in `showOptionPick` delayed refusals when `pending` is delivered after `onPick` returns,
+   * re-entrant `setRecordState` or `update` calls (or throws) from render callbacks such as `copy.pendingText` or `copy.errorHeading`
+   * are not supported and can drop pending tracking, refusal reveal, or keyboard retry focus.
+   */
   setRecordState(recordState: PickRecordState, opts?: { keepChooserOpen?: boolean }): void;
+  /**
+   * Apply a partial update. For opt-in `showOptionPick` delayed refusals delivered via `update({ recordState })`,
+   * re-entrant `setRecordState` or `update` calls from render callbacks (including nested `pending` updates or a callback that throws)
+   * are not supported and can drop pending tracking, refusal reveal, or keyboard retry focus.
+   */
   update(patch: AnswerPickUpdatePatch): void;
   destroy(): void;
 }
