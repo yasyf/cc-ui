@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Orchard T-14 agent-tool graph · 8:00 AM</title>
+    <style>
+      *, *::before, *::after {
+        box-sizing: border-box;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        max-width: 100%;
+        overflow-x: clip;
+        background: #f8faf9;
+        color: #111815;
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 16px 12px 48px;
+      }
+      @media (min-width: 640px) {
+        main {
+          padding: 24px 20px 56px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div id="t14-agent-graph-host"></div>
+    </main>
+    <script type="module">
+      import { mountT14AgentGraph } from "./t14-agent-graph.js";
+
+      const host = document.getElementById("t14-agent-graph-host");
+      if (host) {
+        window.__t14AgentGraph = mountT14AgentGraph(host);
+        document.documentElement.dataset.t14AgentGraphReady = "yes";
+      }
+    </script>
+  </body>
+</html>
