@@ -799,11 +799,15 @@ document.documentElement.dataset.fixtureReady = "yes";
               });
               const start = path.getPointAtLength(0);
               const end = path.getPointAtLength(path.getTotalLength());
+              const strokeWidth =
+                parseFloat(getComputedStyle(path).strokeWidth) ||
+                Number(path.getAttribute("stroke-width") ?? 0);
               return {
                 agentId: path.dataset.agentId!,
                 toolId: path.dataset.toolId!,
                 linePattern: path.dataset.linePattern!,
                 dashArray: path.getAttribute("stroke-dasharray"),
+                strokeWidth,
                 start: project(start.x, start.y),
                 end: project(end.x, end.y),
               };
@@ -848,10 +852,18 @@ document.documentElement.dataset.fixtureReady = "yes";
         }
 
         const agentCenterByRawId = new Map(geometry.agents.map((a) => [a.rawId, a.centerY]));
+        const agentRightByRawId = new Map(geometry.agents.map((a) => [a.rawId, a.right]));
         const toolCenterByRawId = new Map(geometry.tools.map((t) => [t.rawId, t.centerY]));
+        const toolLeftByRawId = new Map(geometry.tools.map((t) => [t.rawId, t.left]));
         for (const p of geometry.paths) {
           expect(Math.abs(p.start.y - agentCenterByRawId.get(p.agentId)!)).toBeLessThanOrEqual(3);
           expect(Math.abs(p.end.y - toolCenterByRawId.get(p.toolId)!)).toBeLessThanOrEqual(3);
+          const startInset = p.start.x - agentRightByRawId.get(p.agentId)!;
+          const endInset = toolLeftByRawId.get(p.toolId)! - p.end.x;
+          expect(startInset).toBeLessThanOrEqual(8);
+          expect(endInset).toBeLessThanOrEqual(8);
+          expect(startInset - p.strokeWidth / 2).toBeGreaterThan(4);
+          expect(endInset - p.strokeWidth / 2).toBeGreaterThan(4);
         }
 
         const builderUnfocusedShadow = geometry.agents[0]!.unfocusedShadow;
@@ -889,6 +901,26 @@ document.documentElement.dataset.fixtureReady = "yes";
             linePattern: p.dataset.linePattern,
             dashArray: p.getAttribute("stroke-dasharray"),
           })),
+          highlightedEndpoints: Array.from(
+            document.querySelectorAll<SVGPathElement>('[data-slot="graph-edge"][data-highlighted="true"]'),
+          ).flatMap((p) => {
+            const ctm = p.getScreenCTM()!;
+            const start = p.getPointAtLength(0);
+            const end = p.getPointAtLength(p.getTotalLength());
+            const agentRight = document
+              .querySelector<HTMLButtonElement>(`button[data-graph-node="agent:${p.dataset.agentId}"]`)!
+              .getBoundingClientRect().right;
+            const toolLeft = document
+              .querySelector<HTMLButtonElement>(`button[data-graph-node="tool:${p.dataset.toolId}"]`)!
+              .getBoundingClientRect().left;
+            const halfStroke =
+              (parseFloat(getComputedStyle(p).strokeWidth) ||
+                Number(p.getAttribute("stroke-width") ?? 0)) / 2;
+            return [
+              { inset: ctm.a * start.x + ctm.c * start.y + ctm.e - agentRight, halfStroke },
+              { inset: toolLeft - (ctm.a * end.x + ctm.c * end.y + ctm.e), halfStroke },
+            ];
+          }),
           activeIsClose: document.activeElement?.hasAttribute("data-graph-detail-close") ?? false,
           waitText: document.querySelector('[data-slot="graph-detail-wait-text"]')?.textContent?.trim(),
         }));
@@ -903,6 +935,11 @@ document.documentElement.dataset.fixtureReady = "yes";
           { pair: "reviewer->run_tests", linePattern: "dashed", dashArray: "6 4" },
           { pair: "reviewer->grep", linePattern: "dashed", dashArray: "6 4" },
         ]);
+        for (const ep of openState.highlightedEndpoints) {
+          expect(ep.halfStroke).toBeGreaterThanOrEqual(1.5);
+          expect(ep.inset).toBeLessThanOrEqual(8);
+          expect(ep.inset - ep.halfStroke).toBeGreaterThan(4);
+        }
         expect(openState.activeIsClose).toBe(true);
         expect(openState.waitText).toBe(BUILDER_WAIT_TEXT);
 
