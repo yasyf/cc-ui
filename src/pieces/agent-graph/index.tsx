@@ -153,32 +153,19 @@ function getActiveElement(node: Element | null): Element | null {
   if ("activeElement" in root) {
     return (root as Document | ShadowRoot).activeElement;
   }
-  return node.ownerDocument?.activeElement ?? null;
-}
-
-function getFocusedElementInside(container: HTMLElement | null): Element | null {
-  if (!container || !container.isConnected) return null;
-  const active = getActiveElement(container);
-  if (!active || !container.contains(active)) return null;
-  let frame = container.ownerDocument?.defaultView?.frameElement ?? null;
-  while (frame) {
-    if (getActiveElement(frame) !== frame) return null;
-    frame = frame.ownerDocument?.defaultView?.frameElement ?? null;
-  }
-  return active;
+  return typeof document !== "undefined" ? document.activeElement : null;
 }
 
 function isFocusInside(rootEl: HTMLElement | null): boolean {
-  return getFocusedElementInside(rootEl) !== null;
-}
-
-function isNodeInside(container: HTMLElement | null, target: EventTarget | null): boolean {
-  if (!container || !target) return false;
-  const nodeCtor = container.ownerDocument?.defaultView?.Node;
-  const isNode = nodeCtor
-    ? target instanceof nodeCtor
-    : typeof Node !== "undefined" && target instanceof Node;
-  return isNode && container.contains(target as Node);
+  if (!rootEl || !rootEl.isConnected) return false;
+  const active = getActiveElement(rootEl);
+  if (!active || !rootEl.contains(active)) return false;
+  let frame = rootEl.ownerDocument?.defaultView?.frameElement ?? null;
+  while (frame) {
+    if (getActiveElement(frame) !== frame) return false;
+    frame = frame.ownerDocument?.defaultView?.frameElement ?? null;
+  }
+  return true;
 }
 
 const FOCUS_INDICATOR_MARGIN_PX = 6;
@@ -187,9 +174,8 @@ function isVisibleFocusTarget(el: HTMLElement | null): el is HTMLElement {
   if (!el || !el.isConnected) return false;
   if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
   if (el.hidden || el.closest("[hidden]")) return false;
-  const view = el.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
-  if (view) {
-    const style = view.getComputedStyle(el);
+  if (typeof window !== "undefined") {
+    const style = window.getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden") return false;
   }
   return el.getClientRects().length > 0;
@@ -197,7 +183,7 @@ function isVisibleFocusTarget(el: HTMLElement | null): el is HTMLElement {
 
 function isDetailAndFocusInView(
   panel: HTMLElement,
-  focusTarget: Element | null,
+  focusTarget: HTMLElement | null,
 ): boolean {
   const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
   const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
@@ -226,7 +212,7 @@ function isDetailAndFocusInView(
 
 function scrollDetailIntoView(
   panel: HTMLElement | null,
-  focusTarget: Element | null,
+  focusTarget: HTMLElement | null,
 ): void {
   if (!panel || typeof panel.scrollIntoView !== "function") return;
   if (isDetailAndFocusInView(panel, focusTarget)) return;
@@ -786,8 +772,11 @@ export function AgentGraph(props: AgentGraphProps) {
       lastInViewScrollRef.current = null;
       return;
     }
-    const active = getFocusedElementInside(panel);
-    const inView = active !== null && isDetailAndFocusInView(panel, active);
+    const active = getActiveElement(panel);
+    const inView =
+      active instanceof HTMLElement &&
+      panel.contains(active) &&
+      isDetailAndFocusInView(panel, active);
     detailInViewRef.current = inView;
     lastInViewScrollRef.current = inView ? { x: window.scrollX, y: window.scrollY } : null;
   };
@@ -799,8 +788,9 @@ export function AgentGraph(props: AgentGraphProps) {
 
   const focusBeforeCommit = (() => {
     const rootEl = rootRef.current;
-    const active = getFocusedElementInside(rootEl);
-    if (!rootEl || !active) {
+    if (!rootEl) return { kind: "none" as const, nodeId: null as string | null };
+    const active = getActiveElement(rootEl);
+    if (!(active instanceof HTMLElement) || !rootEl.contains(active)) {
       return { kind: "none" as const, nodeId: null as string | null };
     }
     if (detailPanelRef.current?.contains(active)) {
@@ -892,11 +882,12 @@ export function AgentGraph(props: AgentGraphProps) {
     } else if (nextSelectedId === null && restoreFocusOnCloseRef.current) {
       restoreFocusOnCloseRef.current = false;
       pendingOpenFocusIdRef.current = null;
-      if (focusBeforeCommit.kind !== "none") {
-        focusRecoveredTarget(lastSelectedIdRef.current);
-      }
+      focusRecoveredTarget(lastSelectedIdRef.current);
     } else if (focusBeforeCommit.kind !== "none" && rootEl) {
-      if (!isFocusInside(rootEl)) {
+      const currentActive = getActiveElement(rootEl);
+      const focusStillInside =
+        currentActive instanceof HTMLElement && rootEl.contains(currentActive);
+      if (!focusStillInside) {
         focusRecoveredTarget(focusBeforeCommit.nodeId ?? lastSelectedIdRef.current);
       }
     }
@@ -929,8 +920,8 @@ export function AgentGraph(props: AgentGraphProps) {
       lastViewportRef.current = { width: window.innerWidth, height: window.innerHeight };
       if (!panel || !detailInViewRef.current) return;
 
-      const active = getFocusedElementInside(panel);
-      if (!active) {
+      const active = getActiveElement(panel);
+      if (!(active instanceof HTMLElement) || !panel.contains(active)) {
         detailInViewRef.current = false;
         lastInViewScrollRef.current = null;
         return;
@@ -1009,7 +1000,9 @@ export function AgentGraph(props: AgentGraphProps) {
   };
 
   const handleBlur = (event: React.FocusEvent<HTMLDivElement>) => {
-    if (isNodeInside(rootRef.current, event.relatedTarget)) return;
+    const rootEl = rootRef.current;
+    const next = event.relatedTarget;
+    if (rootEl && next instanceof Node && rootEl.contains(next)) return;
     pendingOpenFocusIdRef.current = null;
     restoreFocusOnCloseRef.current = false;
   };
