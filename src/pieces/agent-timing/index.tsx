@@ -17,6 +17,7 @@ import {
 export const DEFAULT_GAP_THRESHOLD_SEC = 60;
 export const MISSING_STEPS_TEXT =
   "No recorded step timing data is available for this run.";
+export const NO_OUTCOME_RECORDED_TEXT = "No outcome recorded";
 
 export type AgentTimingStepOutcome =
   | "succeeded"
@@ -25,6 +26,12 @@ export type AgentTimingStepOutcome =
   | "blocked"
   | "stopped";
 
+/**
+ * Recorded step. `startSec` is elapsed seconds from Day 0 midnight (`0` = `12:00:00 AM`,
+ * `43200` = `12:00:00 PM`, `86400` = `+1d 12:00:00 AM`). Text fields must be single-line
+ * strings without control, bidi, or line/paragraph separator characters; `id` and `tool`
+ * are trimmed and non-empty. Omitting `outcome` displays `"No outcome recorded"`.
+ */
 export interface AgentTimingStep {
   id: string;
   tool: string;
@@ -42,7 +49,7 @@ export interface AgentTimingStepRow {
   startSec: number;
   endSec: number;
   durationSec: number;
-  outcome: AgentTimingStepOutcome;
+  outcome?: AgentTimingStepOutcome;
   outcomeLabel: string;
 }
 
@@ -50,11 +57,13 @@ export type AgentTimingGapPosition = "leading" | "between" | "trailing";
 
 export interface AgentTimingGapRow {
   kind: "gap";
+  /** Stable interval ID (`gap:<startSec>:<endSec>`, suffixed `:gap` only on step-id collision). */
   id: string;
   startSec: number;
   endSec: number;
   durationSec: number;
   position: AgentTimingGapPosition;
+  /** Rounded minute-window summary; exact bounds are `startSec` and `endSec`. */
   label: string;
   afterTool?: string;
   beforeTool?: string;
@@ -69,11 +78,21 @@ export interface AgentTimingSummary {
   stepCount: number;
   stepsTotalSec: number;
   gapCount: number;
-  gapsTotalSec: number;
   thresholdSec: number;
   hasSteps: boolean;
 }
 
+/**
+ * `AgentTiming` props. `runStartSec`/`runEndSec` are non-negative finite elapsed seconds
+ * since Day 0 midnight (`runEndSec >= runStartSec`), and `gapThresholdSec` is finite `> 0`
+ * (default `60`), all evaluated without rounding. All display strings forbid control, bidi,
+ * and line/paragraph separator characters. `selectedId`/`defaultSelectedId` trim surrounding
+ * whitespace like `step.id` (blank -> `null`); gap IDs are stable intervals so adding steps
+ * elsewhere keeps an open gap selected and a vanished interval selects no other row.
+ * Validation throws `TypeError` on invalid objects, numeric bounds, non-array `steps`
+ * (except `null`/`undefined`), empty/duplicate trimmed `step.id`, empty `step.tool`, invalid
+ * `step.outcome`, or unsafe text; unknown extra keys are ignored.
+ */
 export interface AgentTimingProps {
   title?: string;
   description?: string;
@@ -102,41 +121,53 @@ const OUTCOME_META: Record<
 
 const VALID_OUTCOMES = new Set<string>(Object.keys(OUTCOME_META));
 
-const ALLOWED_PROP_KEYS = new Set<string>([
-  "title",
-  "description",
-  "ariaLabel",
-  "actor",
-  "runStartSec",
-  "runEndSec",
-  "steps",
-  "gapThresholdSec",
-  "selectedId",
-  "defaultSelectedId",
-  "onSelect",
-  "className",
-]);
-
-const ALLOWED_STEP_KEYS = new Set<string>([
-  "id",
-  "tool",
-  "startSec",
-  "durationSec",
-  "outcome",
-  "outcomeLabel",
-]);
+const DAY_SEC = 86_400;
+const FLOAT_EPS = 1e-9;
 
 const UNSAFE_CONTROL_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/;
-
-function roundSec(value: number): number {
-  return Math.round(value * 1000) / 1000;
-}
 
 function normalizeOptionalText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeSelectionId(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function formatDayPrefix(dayOffset: number): string {
+  return dayOffset === 0 ? "" : `${dayOffset > 0 ? "+" : ""}${dayOffset}d `;
+}
+
+function resolveClockMinuteParts(sec: number) {
+  const totalMinutes = Math.round(sec / 60);
+  const dayOffset = Math.floor(totalMinutes / 1440);
+  const minOfDay = totalMinutes - dayOffset * 1440;
+  const hour24 = Math.floor(minOfDay / 60);
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return {
+    dayOffset,
+    period: hour24 < 12 ? "AM" : "PM",
+    clock: `${hour12}:${String(minOfDay % 60).padStart(2, "0")}`,
+  };
+}
+
+function formatSubMinuteSeconds(sec: number): string {
+  const tenths = Math.round(sec * 10);
+  if (tenths < 600) {
+    return tenths % 10 === 0 ? String(tenths / 10) : (tenths / 10).toFixed(1);
+  }
+  for (const digits of [2, 3, 4, 6]) {
+    const factor = 10 ** digits;
+    if (Math.round(sec * factor) < 60 * factor) {
+      return String(Number(sec.toFixed(digits)));
+    }
+  }
+  return String(Math.floor(sec * 1000) / 1000);
 }
 
 function assertDisplaySafeText(
@@ -157,71 +188,93 @@ function assertDisplaySafeText(
   }
 }
 
+/** Rounded-minute clock summary with AM/PM and `+Nd` day prefix for `sec >= 86400`. */
 export function formatClockMinute(sec: number): string {
-  const totalMinutes = ((Math.round(sec / 60) % 1440) + 1440) % 1440;
-  const hour24 = Math.floor(totalMinutes / 60);
-  const minute = totalMinutes % 60;
-  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
-  return `${hour12}:${String(minute).padStart(2, "0")}`;
+  const parts = resolveClockMinuteParts(sec);
+  return `${formatDayPrefix(parts.dayOffset)}${parts.clock} ${parts.period}`;
 }
 
+/** Exact clock instant from elapsed seconds since Day 0 midnight, with AM/PM and `+Nd` day prefix. */
 export function formatClockTime(sec: number): string {
-  const totalTenths = Math.round(sec * 10);
-  const wrappedTenths = ((totalTenths % 864_000) + 864_000) % 864_000;
-  const wholeSeconds = Math.floor(wrappedTenths / 10);
-  const tenths = wrappedTenths % 10;
-  const hour24 = Math.floor(wholeSeconds / 3600);
-  const minute = Math.floor((wholeSeconds % 3600) / 60);
-  const second = wholeSeconds % 60;
+  const nearestInt = Math.round(sec);
+  const snapped = Math.abs(sec - nearestInt) < FLOAT_EPS ? nearestInt : sec;
+  const wholeSeconds = Math.floor(snapped);
+  const frac = snapped - wholeSeconds;
+  const dayOffset = Math.floor(wholeSeconds / DAY_SEC);
+  const secOfDay = wholeSeconds - dayOffset * DAY_SEC;
+  const hour24 = Math.floor(secOfDay / 3600);
+  const minute = Math.floor((secOfDay % 3600) / 60);
+  const second = secOfDay % 60;
   const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
-  const secPart =
-    String(second).padStart(2, "0") + (tenths > 0 ? `.${tenths}` : "");
-  return `${hour12}:${String(minute).padStart(2, "0")}:${secPart}`;
-}
-
-export function formatClockWindow(startSec: number, endSec: number): string {
-  const startTotalMin = ((Math.round(startSec / 60) % 1440) + 1440) % 1440;
-  const endTotalMin = ((Math.round(endSec / 60) % 1440) + 1440) % 1440;
-  const startPeriod = startTotalMin < 720 ? "AM" : "PM";
-  const endPeriod = endTotalMin < 720 ? "AM" : "PM";
-  const startStr = formatClockMinute(startSec);
-  const endStr = formatClockMinute(endSec);
-  if (startPeriod === endPeriod) {
-    return `${startStr}–${endStr} ${endPeriod}`;
+  const period = hour24 < 12 ? "AM" : "PM";
+  let secPart = String(second).padStart(2, "0");
+  if (frac >= FLOAT_EPS) {
+    const fixed = frac.toFixed(6).replace(/\.?0+$/, "");
+    if (fixed.startsWith("0.")) {
+      secPart += fixed.slice(1);
+    } else if (fixed === "1") {
+      secPart += ".999999";
+    }
   }
-  return `${startStr} ${startPeriod}–${endStr} ${endPeriod}`;
+  return `${formatDayPrefix(dayOffset)}${hour12}:${String(minute).padStart(2, "0")}:${secPart} ${period}`;
 }
 
+/** Rounded-minute clock window preserving AM/PM and `+Nd` day offsets across noon, midnight, and days. */
+export function formatClockWindow(startSec: number, endSec: number): string {
+  const start = resolveClockMinuteParts(startSec);
+  const end = resolveClockMinuteParts(endSec);
+  const startPrefix = formatDayPrefix(start.dayOffset);
+  const endPrefix = formatDayPrefix(end.dayOffset);
+  if (start.dayOffset === end.dayOffset && start.period === end.period) {
+    return `${startPrefix}${start.clock}–${end.clock} ${end.period}`;
+  }
+  if (start.dayOffset === end.dayOffset) {
+    return `${startPrefix}${start.clock} ${start.period}–${end.clock} ${end.period}`;
+  }
+  return `${startPrefix}${start.clock} ${start.period}–${endPrefix}${end.clock} ${end.period}`;
+}
+
+/** Human-readable duration that never rounds sub-60 s values into `1 min` or positive ms values into `0 ms`. */
 export function formatDurationSec(sec: number): string {
   if (sec > 0 && sec < 0.05) {
-    return `${Math.round(sec * 1000)} ms`;
-  }
-  const totalTenths = Math.round(sec * 10);
-  if (totalTenths < 600) {
-    if (totalTenths % 10 === 0) {
-      return `${totalTenths / 10} s`;
+    const ms = sec * 1000;
+    if (ms >= 1) {
+      return `${Math.round(ms)} ms`;
     }
-    return `${(totalTenths / 10).toFixed(1)} s`;
+    return `${Number(ms.toPrecision(3))} ms`;
   }
-  const minutes = Math.floor(totalTenths / 600);
-  const remTenths = totalTenths % 600;
-  if (remTenths === 0) {
+  if (sec < 60) {
+    return `${formatSubMinuteSeconds(sec)} s`;
+  }
+  const minutes = Math.floor(sec / 60);
+  const remSec = sec - minutes * 60;
+  if (remSec < FLOAT_EPS || Math.round(remSec * 10) === 0) {
     return `${minutes} min`;
   }
-  const remStr =
-    remTenths % 10 === 0
-      ? String(remTenths / 10)
-      : (remTenths / 10).toFixed(1);
-  return `${minutes}m ${remStr}s`;
+  if (60 - remSec < FLOAT_EPS) {
+    return `${minutes + 1} min`;
+  }
+  return `${minutes}m ${formatSubMinuteSeconds(remSec)}s`;
 }
 
+/** Rounded-minute summary label for an unrecorded gap; pair with `formatClockTime` for exact bounds. */
 export function formatGapLabel(startSec: number, endSec: number): string {
-  return `${formatClockMinute(startSec)}–${formatClockMinute(endSec)} no recorded step`;
+  return `${formatClockWindow(startSec, endSec)} no recorded step`;
+}
+
+/** Stable interval ID for a gap spanning `[startSec, endSec]`. */
+export function formatGapId(startSec: number, endSec: number): string {
+  const start = startSec === 0 ? 0 : startSec;
+  const end = endSec === 0 ? 0 : endSec;
+  return `gap:${start}:${end}`;
 }
 
 function formatThresholdSec(thresholdSec: number): string {
-  const rounded = roundSec(thresholdSec);
-  return Number.isInteger(rounded) ? `${rounded} s` : `${rounded.toFixed(1)} s`;
+  if (Number.isInteger(thresholdSec)) return `${thresholdSec} s`;
+  if (thresholdSec >= 1e-6) {
+    return `${thresholdSec.toFixed(6).replace(/\.?0+$/, "")} s`;
+  }
+  return `${thresholdSec} s`;
 }
 
 export function formatGapThresholdNote(
@@ -289,17 +342,9 @@ function validateTimingData(options: {
   }
 
   const seenIds = new Set<string>();
-  const roundedEnd = roundSec(options.runEndSec);
   for (const step of options.steps) {
     if (!step || typeof step !== "object" || Array.isArray(step)) {
       throw new TypeError("Each AgentTiming step must be an object");
-    }
-    for (const key of Object.keys(step)) {
-      if (!ALLOWED_STEP_KEYS.has(key)) {
-        throw new TypeError(
-          `AgentTiming step does not accept unsupported field "${key}"`,
-        );
-      }
     }
     assertDisplaySafeText(step.id, "AgentTiming step.id", true);
     const trimmedId = step.id.trim();
@@ -326,7 +371,7 @@ function validateTimingData(options: {
       typeof step.durationSec !== "number" ||
       !Number.isFinite(step.durationSec) ||
       step.durationSec < 0 ||
-      roundSec(step.startSec + step.durationSec) > roundedEnd
+      step.startSec + step.durationSec > options.runEndSec
     ) {
       throw new TypeError(
         `AgentTiming step "${trimmedId}" durationSec must be >= 0 and fit within runEndSec`,
@@ -353,13 +398,6 @@ function validateTimingData(options: {
 export function validateAgentTimingProps(props: AgentTimingProps): void {
   if (!props || typeof props !== "object" || Array.isArray(props)) {
     throw new TypeError("AgentTiming requires a props object");
-  }
-  for (const key of Object.keys(props)) {
-    if (!ALLOWED_PROP_KEYS.has(key)) {
-      throw new TypeError(
-        `AgentTiming does not accept unsupported field "${key}"`,
-      );
-    }
   }
   if (props.title !== undefined) {
     assertDisplaySafeText(props.title, "AgentTiming title", false);
@@ -399,43 +437,37 @@ export function buildTimingRows(options: {
   const steps = options.steps;
   if (!steps || steps.length === 0) return [];
 
-  const thresholdSec = roundSec(
-    options.gapThresholdSec ?? DEFAULT_GAP_THRESHOLD_SEC,
-  );
+  const thresholdSec = options.gapThresholdSec ?? DEFAULT_GAP_THRESHOLD_SEC;
   const ordered = steps
     .map((step, index) => ({ step, index }))
     .sort((a, b) => a.step.startSec - b.step.startSec || a.index - b.index);
 
-  const usedIds = new Set(ordered.map(({ step }) => step.id.trim()));
-  let gapCounter = 0;
-  const nextGapId = (): string => {
-    gapCounter += 1;
-    let candidate = `gap-${gapCounter}`;
-    while (usedIds.has(candidate)) {
-      gapCounter += 1;
-      candidate = `gap-${gapCounter}`;
+  const stepIds = new Set(ordered.map(({ step }) => step.id.trim()));
+  const resolveGapId = (startSec: number, endSec: number): string => {
+    let candidate = formatGapId(startSec, endSec);
+    while (stepIds.has(candidate)) {
+      candidate = `${candidate}:gap`;
     }
-    usedIds.add(candidate);
     return candidate;
   };
 
   const rows: AgentTimingRow[] = [];
-  let cursorSec = roundSec(options.runStartSec);
+  let cursorSec = options.runStartSec;
   let previousTool: string | undefined;
 
   for (let i = 0; i < ordered.length; i += 1) {
     const entry = ordered[i]!;
     const step = entry.step;
-    const stepStartSec = roundSec(step.startSec);
-    const stepDurationSec = roundSec(step.durationSec);
-    const stepEndSec = roundSec(stepStartSec + stepDurationSec);
+    const stepStartSec = step.startSec;
+    const stepDurationSec = step.durationSec;
+    const stepEndSec = stepStartSec + stepDurationSec;
     const tool = step.tool.trim();
 
-    const gapDurationSec = roundSec(stepStartSec - cursorSec);
+    const gapDurationSec = stepStartSec - cursorSec;
     if (gapDurationSec >= thresholdSec) {
       rows.push({
         kind: "gap",
-        id: nextGapId(),
+        id: resolveGapId(cursorSec, stepStartSec),
         startSec: cursorSec,
         endSec: stepStartSec,
         durationSec: gapDurationSec,
@@ -446,9 +478,10 @@ export function buildTimingRows(options: {
       });
     }
 
-    const outcome: AgentTimingStepOutcome = step.outcome ?? "succeeded";
+    const outcome = step.outcome;
     const outcomeLabel =
-      normalizeOptionalText(step.outcomeLabel) ?? OUTCOME_META[outcome].label;
+      normalizeOptionalText(step.outcomeLabel) ??
+      (outcome ? OUTCOME_META[outcome].label : NO_OUTCOME_RECORDED_TEXT);
     rows.push({
       kind: "step",
       id: step.id.trim(),
@@ -469,17 +502,16 @@ export function buildTimingRows(options: {
     }
   }
 
-  const roundedRunEnd = roundSec(options.runEndSec);
-  const trailingGapSec = roundSec(roundedRunEnd - cursorSec);
+  const trailingGapSec = options.runEndSec - cursorSec;
   if (trailingGapSec >= thresholdSec) {
     rows.push({
       kind: "gap",
-      id: nextGapId(),
+      id: resolveGapId(cursorSec, options.runEndSec),
       startSec: cursorSec,
-      endSec: roundedRunEnd,
+      endSec: options.runEndSec,
       durationSec: trailingGapSec,
       position: "trailing",
-      label: formatGapLabel(cursorSec, roundedRunEnd),
+      label: formatGapLabel(cursorSec, options.runEndSec),
       afterTool: previousTool,
     });
   }
@@ -494,67 +526,27 @@ function buildSummaryFromRows(
   rows: readonly AgentTimingRow[],
   hasSteps: boolean,
 ): AgentTimingSummary {
-  const start = roundSec(runStartSec);
-  const end = roundSec(runEndSec);
-  const runDurationSec = roundSec(end - start);
-  if (!hasSteps) {
-    return {
-      runStartSec: start,
-      runEndSec: end,
-      runDurationSec,
-      stepCount: 0,
-      stepsTotalSec: 0,
-      gapCount: 0,
-      gapsTotalSec: 0,
-      thresholdSec,
-      hasSteps: false,
-    };
-  }
   let stepCount = 0;
   let stepsTotalSec = 0;
   let gapCount = 0;
-  let gapsTotalSec = 0;
   for (const row of rows) {
     if (row.kind === "step") {
       stepCount += 1;
       stepsTotalSec += row.durationSec;
     } else {
       gapCount += 1;
-      gapsTotalSec += row.durationSec;
     }
   }
   return {
-    runStartSec: start,
-    runEndSec: end,
-    runDurationSec,
+    runStartSec,
+    runEndSec,
+    runDurationSec: runEndSec - runStartSec,
     stepCount,
-    stepsTotalSec: roundSec(stepsTotalSec),
+    stepsTotalSec,
     gapCount,
-    gapsTotalSec: roundSec(gapsTotalSec),
     thresholdSec,
-    hasSteps: true,
-  };
-}
-
-export function summarizeTiming(options: {
-  runStartSec: number;
-  runEndSec: number;
-  steps?: readonly AgentTimingStep[] | null;
-  gapThresholdSec?: number;
-}): AgentTimingSummary {
-  validateTimingData(options);
-  const thresholdSec = roundSec(
-    options.gapThresholdSec ?? DEFAULT_GAP_THRESHOLD_SEC,
-  );
-  const hasSteps = Array.isArray(options.steps) && options.steps.length > 0;
-  const rows = hasSteps ? buildTimingRows(options) : [];
-  return buildSummaryFromRows(
-    options.runStartSec,
-    options.runEndSec,
-    thresholdSec,
-    rows,
     hasSteps,
-  );
+  };
 }
 
 export function formatTimingSummary(summary: AgentTimingSummary): string {
@@ -585,15 +577,16 @@ export function AgentTiming(props: AgentTimingProps) {
 
   const isControlled = selectedId !== undefined;
   const [uncontrolledId, setUncontrolledId] = React.useState<string | null>(
-    defaultSelectedId,
+    () => normalizeSelectionId(defaultSelectedId),
   );
-  const activeSelectedId = isControlled ? selectedId : uncontrolledId;
+  const activeSelectedId = isControlled
+    ? normalizeSelectionId(selectedId)
+    : uncontrolledId;
   const rowRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const instanceId = React.useId();
 
   validateAgentTimingProps(props);
 
-  const thresholdSec = roundSec(gapThresholdSec);
   const hasSteps = Array.isArray(steps) && steps.length > 0;
   const rows = hasSteps
     ? buildTimingRows({ runStartSec, runEndSec, steps, gapThresholdSec })
@@ -601,7 +594,7 @@ export function AgentTiming(props: AgentTimingProps) {
   const summary = buildSummaryFromRows(
     runStartSec,
     runEndSec,
-    thresholdSec,
+    gapThresholdSec,
     rows,
     hasSteps,
   );
@@ -797,6 +790,12 @@ export function AgentTiming(props: AgentTimingProps) {
                           ) : (
                             <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
                               <span
+                                data-slot="timing-time"
+                                className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                              >
+                                {`${formatClockTime(row.startSec)}–${formatClockTime(row.endSec)}`}
+                              </span>
+                              <span
                                 data-slot="timing-gap-label"
                                 className="min-w-0 max-w-full [overflow-wrap:anywhere] text-sm font-medium text-muted-foreground"
                               >
@@ -819,7 +818,7 @@ export function AgentTiming(props: AgentTimingProps) {
                             </span>
                             <AgentStatusBadge
                               status={
-                                row.kind === "step"
+                                row.kind === "step" && row.outcome
                                   ? OUTCOME_META[row.outcome].status
                                   : "idle"
                               }

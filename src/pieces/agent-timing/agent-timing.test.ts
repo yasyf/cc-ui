@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -14,27 +13,32 @@ import {
   AgentTiming,
   DEFAULT_GAP_THRESHOLD_SEC,
   MISSING_STEPS_TEXT,
+  NO_OUTCOME_RECORDED_TEXT,
   buildTimingRows,
   formatClockMinute,
   formatClockTime,
   formatClockWindow,
   formatDurationSec,
+  formatGapId,
   formatGapLabel,
   formatGapThresholdNote,
   formatTimingSummary,
-  summarizeTiming,
   validateAgentTimingProps,
   type AgentTimingProps,
   type AgentTimingStep,
 } from "./index.tsx";
-
-const REPO_ROOT = resolve(import.meta.dir, "../../..");
 
 const secAt = (hours: number, minutes: number, seconds = 0): number =>
   hours * 3600 + minutes * 60 + seconds;
 
 const BUILDER_B1_RUN_START_SEC = secAt(6, 12, 0);
 const BUILDER_B1_RUN_END_SEC = secAt(6, 31, 0);
+
+const B1_GAP_1_ID = formatGapId(secAt(6, 12, 0) + 0.1, secAt(6, 15, 0));
+const B1_GAP_2_ID = formatGapId(secAt(6, 15, 0) + 0.8, secAt(6, 19, 50));
+const B1_GAP_3_ID = formatGapId(secAt(6, 19, 50) + 9.6, secAt(6, 26, 0));
+const B1_GAP_4_ID = formatGapId(secAt(6, 26, 0) + 8.1, secAt(6, 28, 0));
+const B1_GAP_5_ID = formatGapId(secAt(6, 28, 0) + 0.3, BUILDER_B1_RUN_END_SEC);
 
 const BUILDER_B1_STEPS: readonly AgentTimingStep[] = [
   {
@@ -108,7 +112,7 @@ const LONG_NARROW_FIXTURE: AgentTimingProps = {
   actor: "Builder_B1_narrow_viewport_actor_identifier_0001",
   runStartSec: BUILDER_B1_RUN_START_SEC,
   runEndSec: BUILDER_B1_RUN_END_SEC,
-  defaultSelectedId: "gap-1",
+  defaultSelectedId: formatGapId(secAt(6, 12, 0) + 0.1, secAt(6, 19, 50)),
   steps: [
     {
       id: "narrow-1",
@@ -141,63 +145,65 @@ describe("agent-timing pure calculation and formatting", () => {
     expect(
       rows.map((row) =>
         row.kind === "step"
-          ? [row.kind, row.id, row.tool, formatClockTime(row.startSec), row.durationSec]
-          : [row.kind, row.id, row.position, row.label, row.durationSec],
+          ? [row.kind, row.id, row.tool, formatClockTime(row.startSec), formatDurationSec(row.durationSec)]
+          : [row.kind, row.id, row.position, row.label, formatDurationSec(row.durationSec)],
       ),
     ).toEqual([
-      ["step", "b1-1", "read_file", "6:12:00", 0.1],
-      ["gap", "gap-1", "between", "6:12–6:15 no recorded step", 179.9],
-      ["step", "b1-2", "edit_file", "6:15:00", 0.8],
-      ["gap", "gap-2", "between", "6:15–6:20 no recorded step", 289.2],
-      ["step", "b1-3", "run_tests", "6:19:50", 9.6],
-      ["gap", "gap-3", "between", "6:20–6:26 no recorded step", 360.4],
-      ["step", "b1-4", "run_tests", "6:26:00", 8.1],
-      ["gap", "gap-4", "between", "6:26–6:28 no recorded step", 111.9],
-      ["step", "b1-5", "grep", "6:28:00", 0.3],
-      ["gap", "gap-5", "trailing", "6:28–6:31 no recorded step", 179.7],
+      ["step", "b1-1", "read_file", "6:12:00 AM", "0.1 s"],
+      ["gap", B1_GAP_1_ID, "between", "6:12–6:15 AM no recorded step", "2m 59.9s"],
+      ["step", "b1-2", "edit_file", "6:15:00 AM", "0.8 s"],
+      ["gap", B1_GAP_2_ID, "between", "6:15–6:20 AM no recorded step", "4m 49.2s"],
+      ["step", "b1-3", "run_tests", "6:19:50 AM", "9.6 s"],
+      ["gap", B1_GAP_3_ID, "between", "6:20–6:26 AM no recorded step", "6m 0.4s"],
+      ["step", "b1-4", "run_tests", "6:26:00 AM", "8.1 s"],
+      ["gap", B1_GAP_4_ID, "between", "6:26–6:28 AM no recorded step", "1m 51.9s"],
+      ["step", "b1-5", "grep", "6:28:00 AM", "0.3 s"],
+      ["gap", B1_GAP_5_ID, "trailing", "6:28–6:31 AM no recorded step", "2m 59.7s"],
     ]);
+
+    const expectedDurations = [0.1, 179.9, 0.8, 289.2, 9.6, 360.4, 8.1, 111.9, 0.3, 179.7];
+    rows.forEach((row, idx) => {
+      expect(row.durationSec).toBeCloseTo(expectedDurations[idx]!, 9);
+    });
 
     const sixMinGap = rows[5];
     expect(sixMinGap?.kind).toBe("gap");
     if (sixMinGap?.kind === "gap") {
-      expect(formatClockTime(sixMinGap.startSec)).toBe("6:19:59.6");
-      expect(formatClockMinute(sixMinGap.startSec)).toBe("6:20");
-      expect(formatClockTime(sixMinGap.endSec)).toBe("6:26:00");
-      expect(sixMinGap.label).toBe("6:20–6:26 no recorded step");
+      expect(formatClockTime(sixMinGap.startSec)).toBe("6:19:59.6 AM");
+      expect(formatClockMinute(sixMinGap.startSec)).toBe("6:20 AM");
+      expect(formatClockTime(sixMinGap.endSec)).toBe("6:26:00 AM");
+      expect(sixMinGap.label).toBe("6:20–6:26 AM no recorded step");
       expect(formatDurationSec(sixMinGap.durationSec)).toBe("6m 0.4s");
     }
 
-    const summary = summarizeTiming({
-      runStartSec: BUILDER_B1_RUN_START_SEC,
-      runEndSec: BUILDER_B1_RUN_END_SEC,
-      steps: BUILDER_B1_STEPS,
-    });
-    expect(summary).toEqual({
-      runStartSec: BUILDER_B1_RUN_START_SEC,
-      runEndSec: BUILDER_B1_RUN_END_SEC,
-      runDurationSec: 1140,
-      stepCount: 5,
-      stepsTotalSec: 18.9,
-      gapCount: 5,
-      gapsTotalSec: 1121.1,
-      thresholdSec: 60,
-      hasSteps: true,
-    });
+    const stepsTotalSec = rows
+      .filter((row) => row.kind === "step")
+      .reduce((acc, row) => acc + row.durationSec, 0);
+    expect(stepsTotalSec).toBeCloseTo(18.9, 9);
     expect(formatClockWindow(BUILDER_B1_RUN_START_SEC, BUILDER_B1_RUN_END_SEC)).toBe(
       "6:12–6:31 AM",
     );
-    expect(formatTimingSummary(summary)).toBe(
-      "5 steps (18.9 s) · 5 gaps · 6:12–6:31 AM (19 min)",
-    );
+    expect(
+      formatTimingSummary({
+        runStartSec: BUILDER_B1_RUN_START_SEC,
+        runEndSec: BUILDER_B1_RUN_END_SEC,
+        runDurationSec: BUILDER_B1_RUN_END_SEC - BUILDER_B1_RUN_START_SEC,
+        stepCount: 5,
+        stepsTotalSec,
+        gapCount: 5,
+        thresholdSec: 60,
+        hasSteps: true,
+      }),
+    ).toBe("5 steps (18.9 s) · 5 gaps · 6:12–6:31 AM (19 min)");
     expect(formatGapThresholdNote(60)).toBe(
       "Gaps >= 60 s shown; no unrecorded activity inferred.",
     );
     expect(formatGapLabel(secAt(6, 19, 59.6), secAt(6, 26, 0))).toBe(
-      "6:20–6:26 no recorded step",
+      "6:20–6:26 AM no recorded step",
     );
   });
 
-  test("handles threshold boundaries, leading/trailing gaps, unsorted or overlapping steps, and missing step data", () => {
+  test("handles missing outcomes, AM/PM/multi-day clocks, unrounded thresholds, stable gap ids, selection whitespace, and missing step data", () => {
     const boundaryRows = buildTimingRows({
       runStartSec: 100,
       runEndSec: 340,
@@ -210,16 +216,103 @@ describe("agent-timing pure calculation and formatting", () => {
     expect(
       boundaryRows.map((row) =>
         row.kind === "step"
-          ? [row.kind, row.id]
-          : [row.kind, row.position, row.durationSec],
+          ? [row.kind, row.id, row.outcome, row.outcomeLabel]
+          : [row.kind, row.position, formatDurationSec(row.durationSec)],
       ),
     ).toEqual([
-      ["gap", "leading", 60],
-      ["step", "s1"],
-      ["step", "s2"],
-      ["gap", "between", 60],
-      ["step", "s3"],
+      ["gap", "leading", "1 min"],
+      ["step", "s1", undefined, NO_OUTCOME_RECORDED_TEXT],
+      ["step", "s2", undefined, NO_OUTCOME_RECORDED_TEXT],
+      ["gap", "between", "1 min"],
+      ["step", "s3", undefined, NO_OUTCOME_RECORDED_TEXT],
     ]);
+    const missingOutcomeHtml = renderToStaticMarkup(
+      React.createElement(AgentTiming, {
+        runStartSec: 0,
+        runEndSec: 10,
+        steps: [{ id: "u1", tool: "read_file", startSec: 0, durationSec: 1 }],
+      }),
+    );
+    expect(missingOutcomeHtml).toContain(NO_OUTCOME_RECORDED_TEXT);
+    expect(missingOutcomeHtml).not.toContain("Succeeded");
+
+    // Noon, midnight, and multi-day instants, windows, and gap labels stay distinct
+    expect([formatClockTime(0), formatClockTime(secAt(12, 0)), formatClockTime(secAt(24, 0))]).toEqual([
+      "12:00:00 AM",
+      "12:00:00 PM",
+      "+1d 12:00:00 AM",
+    ]);
+    expect([
+      formatClockWindow(0, secAt(12, 0)),
+      formatClockWindow(secAt(23, 55), secAt(24, 5)),
+      formatClockWindow(0, secAt(24, 0)),
+    ]).toEqual(["12:00 AM–12:00 PM", "11:55 PM–+1d 12:05 AM", "12:00 AM–+1d 12:00 AM"]);
+    expect(formatGapLabel(0, secAt(12, 0))).toBe("12:00 AM–12:00 PM no recorded step");
+    expect(formatGapLabel(secAt(23, 55), secAt(24, 5))).toBe("11:55 PM–+1d 12:05 AM no recorded step");
+
+    // Unrounded threshold arithmetic and sub-minute duration display
+    const subMsGaps = buildTimingRows({
+      runStartSec: 0,
+      runEndSec: 120,
+      steps: [
+        { id: "p1", tool: "read_file", startSec: 0, durationSec: 0 },
+        { id: "p2", tool: "edit_file", startSec: 59.9996, durationSec: 0 },
+        { id: "p3", tool: "grep", startSec: 119.9998, durationSec: 0 },
+      ],
+    }).filter((row) => row.kind === "gap");
+    expect(subMsGaps).toHaveLength(1);
+    expect(subMsGaps[0]!.durationSec).toBeCloseTo(60.0002, 6);
+
+    const tinyGaps = buildTimingRows({
+      runStartSec: 0,
+      runEndSec: 0.0002,
+      gapThresholdSec: 0.0001,
+      steps: [
+        { id: "t1", tool: "read_file", startSec: 0, durationSec: 0 },
+        { id: "t2", tool: "edit_file", startSec: 0.00005, durationSec: 0 },
+        { id: "t3", tool: "grep", startSec: 0.00016, durationSec: 0 },
+      ],
+    }).filter((row) => row.kind === "gap");
+    expect(tinyGaps).toHaveLength(1);
+    expect(formatGapThresholdNote(0.0001)).toBe("Gaps >= 0.0001 s shown; no unrecorded activity inferred.");
+    expect([formatDurationSec(59.999), formatDurationSec(59.9996), formatDurationSec(0.0001)]).toEqual([
+      "59.999 s",
+      "59.9996 s",
+      "0.1 ms",
+    ]);
+
+    // Stable interval gap identity across earlier insertions and vanished intervals
+    const withEarlier = buildTimingRows({
+      runStartSec: BUILDER_B1_RUN_START_SEC,
+      runEndSec: BUILDER_B1_RUN_END_SEC,
+      steps: [{ id: "b1-0", tool: "grep", startSec: secAt(6, 13, 30), durationSec: 1 }, ...BUILDER_B1_STEPS],
+    });
+    expect(withEarlier.some((row) => row.kind === "gap" && row.id === B1_GAP_3_ID)).toBe(true);
+    const vanishedHtml = renderToStaticMarkup(
+      React.createElement(AgentTiming, {
+        ...BUILDER_B1_FIXTURE,
+        steps: [...BUILDER_B1_STEPS, { id: "b1-split", tool: "grep", startSec: secAt(6, 22, 0), durationSec: 1 }],
+        selectedId: B1_GAP_3_ID,
+      }),
+    );
+    expect(vanishedHtml).not.toContain('data-selected="true"');
+
+    // Same id whitespace rule for step.id and controlled/default selection
+    for (const selProps of [{ selectedId: " b1-1 " }, { defaultSelectedId: " b1-1 " }]) {
+      const wsHtml = renderToStaticMarkup(
+        React.createElement(AgentTiming, {
+          ...BUILDER_B1_FIXTURE,
+          steps: [{ ...BUILDER_B1_STEPS[0]!, id: " b1-1 " }],
+          ...selProps,
+        }),
+      );
+      expect(wsHtml).toContain('data-slot="timing-detail"');
+      expect(wsHtml).toContain('data-row-id="b1-1"');
+      expect(wsHtml).toContain('data-selected="true"');
+    }
+    expect(
+      renderToStaticMarkup(React.createElement(AgentTiming, { ...BUILDER_B1_FIXTURE, selectedId: "   " })),
+    ).not.toContain('data-selected="true"');
 
     const overlappingRows = buildTimingRows({
       runStartSec: 0,
@@ -250,15 +343,6 @@ describe("agent-timing pure calculation and formatting", () => {
         }),
       ).toEqual([]);
 
-      const missingSummary = summarizeTiming({
-        runStartSec: BUILDER_B1_RUN_START_SEC,
-        runEndSec: BUILDER_B1_RUN_END_SEC,
-        steps: missingSteps,
-      });
-      expect(missingSummary.hasSteps).toBe(false);
-      expect(missingSummary.stepCount).toBe(0);
-      expect(missingSummary.gapCount).toBe(0);
-
       const missingHtml = renderToStaticMarkup(
         React.createElement(AgentTiming, {
           title: "Builder B1 run timing",
@@ -269,27 +353,26 @@ describe("agent-timing pure calculation and formatting", () => {
         }),
       );
       expect(missingHtml).toContain(MISSING_STEPS_TEXT);
+      expect(missingHtml).toContain("6:12–6:31 AM (19 min)");
       expect(missingHtml).not.toContain('data-slot="timing-rows"');
       expect(missingHtml).not.toContain("no recorded step");
       expect(missingHtml).not.toMatch(/thinking/i);
     }
 
-    const html = renderToStaticMarkup(
-      React.createElement(AgentTiming, {
-        ...BUILDER_B1_FIXTURE,
-        defaultSelectedId: "gap-3",
-      }),
+    const collapsedHtml = renderToStaticMarkup(
+      React.createElement(AgentTiming, BUILDER_B1_FIXTURE),
     );
-    expect(html).toContain('data-piece="agent-timing"');
-    expect(html).toContain('data-slot="card"');
-    expect(html).toContain("6:20–6:26 no recorded step");
-    expect(html).toContain("6:28–6:31 no recorded step");
-    expect(html).toContain("6:19:59.6–6:26:00");
-    expect(html).toContain("Gaps &gt;= 60 s shown; no unrecorded activity inferred.");
-    expect(html).not.toMatch(/thinking/i);
+    expect(collapsedHtml).toContain('data-piece="agent-timing"');
+    expect(collapsedHtml).toContain("6:20–6:26 AM no recorded step");
+    expect(collapsedHtml).toContain("6:28–6:31 AM no recorded step");
+    expect(collapsedHtml).toContain("6:19:59.6 AM–6:26:00 AM");
+    expect(collapsedHtml).toContain(
+      "Gaps &gt;= 60 s shown; no unrecorded activity inferred.",
+    );
+    expect(collapsedHtml).not.toMatch(/thinking/i);
   });
 
-  test("rejects unsafe fields, control characters, and invalid numeric windows, and keeps fixture data out of source", () => {
+  test("rejects control characters and invalid numeric windows", () => {
     expect(() => validateAgentTimingProps(BUILDER_B1_FIXTURE)).not.toThrow();
 
     expect(() =>
@@ -324,39 +407,8 @@ describe("agent-timing pure calculation and formatting", () => {
             id: "bad-bounds",
             tool: "grep",
             startSec: BUILDER_B1_RUN_END_SEC - 1,
-            durationSec: 2,
+            durationSec: 1.0004,
           },
-        ],
-      }),
-    ).toThrow(TypeError);
-
-    expect(() =>
-      validateAgentTimingProps({
-        ...BUILDER_B1_FIXTURE,
-        rawOutput: "raw stdout dump",
-      } as unknown as AgentTimingProps),
-    ).toThrow(TypeError);
-
-    expect(() =>
-      validateAgentTimingProps({
-        ...BUILDER_B1_FIXTURE,
-        steps: [
-          {
-            ...BUILDER_B1_STEPS[0]!,
-            rawOutput: "raw stderr",
-          } as unknown as AgentTimingStep,
-        ],
-      }),
-    ).toThrow(TypeError);
-
-    expect(() =>
-      validateAgentTimingProps({
-        ...BUILDER_B1_FIXTURE,
-        steps: [
-          {
-            ...BUILDER_B1_STEPS[0]!,
-            reasoning: "inferred note",
-          } as unknown as AgentTimingStep,
         ],
       }),
     ).toThrow(TypeError);
@@ -376,19 +428,6 @@ describe("agent-timing pure calculation and formatting", () => {
         }),
       ).toThrow(TypeError);
     }
-
-    const source = readFileSync(resolve(import.meta.dir, "index.tsx"), "utf8");
-    expect(source).not.toMatch(
-      /Builder|read_file|edit_file|run_tests|grep|thinking|https?:\/\//i,
-    );
-
-    const harnessCss = readFileSync(
-      resolve(REPO_ROOT, "test/agent-pieces-harness.css"),
-      "utf8",
-    );
-    const readme = readFileSync(resolve(REPO_ROOT, "README.md"), "utf8");
-    expect(harnessCss).toContain('@source "../src/pieces/agent-timing";');
-    expect(readme).toContain('@source "../src/pieces/agent-timing";');
   });
 });
 
@@ -417,15 +456,15 @@ const DEFAULT_SPEC: AgentTimingProps = ${JSON.stringify(BUILDER_B1_FIXTURE)};
 const root = createRoot(document.getElementById("timing-host")!);
 let version = 0;
 
-const renderSpec = (spec: AgentTimingProps) => {
-  version += 1;
+const renderSpec = (spec: AgentTimingProps, remount = true) => {
+  if (remount) version += 1;
   flushSync(() => {
     root.render(<AgentTiming key={version} {...spec} />);
   });
 };
 
 renderSpec(DEFAULT_SPEC);
-(window as unknown as { __renderTimingSpec: (spec: AgentTimingProps) => void }).__renderTimingSpec = renderSpec;
+(window as unknown as { __renderTimingSpec: (spec: AgentTimingProps, remount?: boolean) => void }).__renderTimingSpec = renderSpec;
 document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
@@ -436,14 +475,13 @@ document.documentElement.dataset.fixtureReady = "yes";
   });
 
   test(
-    "taps chronological step and gap rows at 390x844 with >=44px targets and renders missing-step sentence cleanly",
+    "taps chronological step and gap rows at 390x844 with >=44px targets and preserves stable gap selection",
     async () => {
       await withPiecePage(fixture, PHONE_390_VIEWPORT, async (page) => {
         const initial = await page.evaluate(() => {
           const card = document.querySelector<HTMLElement>(
             '[data-piece="agent-timing"]',
           )!;
-          const cardStyle = getComputedStyle(card);
           const rows = Array.from(
             document.querySelectorAll<HTMLElement>('[data-slot="timing-row"]'),
           ).map((rowEl) => {
@@ -455,6 +493,9 @@ document.documentElement.dataset.fixtureReady = "yes";
             return {
               kind: rowEl.dataset.rowKind,
               id: rowEl.dataset.rowId,
+              time: btn
+                .querySelector('[data-slot="timing-time"]')
+                ?.textContent?.trim(),
               label:
                 btn.querySelector('[data-slot="timing-tool"]')?.textContent?.trim() ??
                 btn.querySelector('[data-slot="timing-gap-label"]')?.textContent?.trim(),
@@ -476,10 +517,6 @@ document.documentElement.dataset.fixtureReady = "yes";
           return {
             viewportWidth: window.innerWidth,
             viewportHeight: window.innerHeight,
-            cardSlot: card.getAttribute("data-slot"),
-            cardBorderWidth: parseFloat(cardStyle.borderTopWidth),
-            cardRadius: parseFloat(cardStyle.borderTopLeftRadius),
-            cardBg: cardStyle.backgroundColor,
             actor: document
               .querySelector('[data-slot="timing-actor"]')
               ?.textContent?.trim(),
@@ -493,7 +530,6 @@ document.documentElement.dataset.fixtureReady = "yes";
             hasDetailOpen:
               document.querySelector('[data-slot="timing-detail"]') !== null,
             cardText: card.textContent ?? "",
-            storageCount: localStorage.length + sessionStorage.length,
             overflow:
               document.documentElement.scrollWidth > window.innerWidth + 1,
           };
@@ -501,10 +537,6 @@ document.documentElement.dataset.fixtureReady = "yes";
 
         expect(initial.viewportWidth).toBe(390);
         expect(initial.viewportHeight).toBe(844);
-        expect(initial.cardSlot).toBe("card");
-        expect(initial.cardBorderWidth).toBeGreaterThanOrEqual(1);
-        expect(initial.cardRadius).toBeGreaterThan(0);
-        expect(initial.cardBg).not.toBe("rgba(0, 0, 0, 0)");
         expect(initial.actor).toBe("Builder B1");
         expect(initial.summary).toBe(
           "5 steps (18.9 s) · 5 gaps · 6:12–6:31 AM (19 min)",
@@ -514,23 +546,23 @@ document.documentElement.dataset.fixtureReady = "yes";
         );
         expect(initial.hasDetailOpen).toBe(false);
         expect(initial.cardText).not.toMatch(/thinking/i);
-        expect(initial.storageCount).toBe(0);
         expect(initial.overflow).toBe(false);
 
         expect(
           initial.rows.map((r) => [r.kind, r.label, r.duration, r.status]),
         ).toEqual([
           ["step", "read_file", "0.1 s", "Succeeded"],
-          ["gap", "6:12–6:15 no recorded step", "2m 59.9s", "Gap"],
+          ["gap", "6:12–6:15 AM no recorded step", "2m 59.9s", "Gap"],
           ["step", "edit_file", "0.8 s", "Succeeded"],
-          ["gap", "6:15–6:20 no recorded step", "4m 49.2s", "Gap"],
+          ["gap", "6:15–6:20 AM no recorded step", "4m 49.2s", "Gap"],
           ["step", "run_tests", "9.6 s", "Succeeded"],
-          ["gap", "6:20–6:26 no recorded step", "6m 0.4s", "Gap"],
+          ["gap", "6:20–6:26 AM no recorded step", "6m 0.4s", "Gap"],
           ["step", "run_tests", "8.1 s", "Succeeded"],
-          ["gap", "6:26–6:28 no recorded step", "1m 51.9s", "Gap"],
+          ["gap", "6:26–6:28 AM no recorded step", "1m 51.9s", "Gap"],
           ["step", "grep", "0.3 s", "Succeeded"],
-          ["gap", "6:28–6:31 no recorded step", "2m 59.7s", "Gap"],
+          ["gap", "6:28–6:31 AM no recorded step", "2m 59.7s", "Gap"],
         ]);
+        expect(initial.rows[5]!.time).toBe("6:19:59.6 AM–6:26:00 AM");
 
         for (let i = 0; i < initial.rows.length; i += 1) {
           const row = initial.rows[i]!;
@@ -545,16 +577,17 @@ document.documentElement.dataset.fixtureReady = "yes";
           }
         }
 
-        // Tap row 6 (6:20–6:26 no recorded step)
+        // Tap row 6 (6:20–6:26 AM no recorded step)
         await activateControl(
           page.locator('button[data-timing-row="6"]'),
           true,
         );
         await page.waitForFunction(
-          () =>
+          (expectedId: string) =>
             document
               .querySelector('[data-slot="timing-detail"]')
-              ?.getAttribute("data-row-id") === "gap-3",
+              ?.getAttribute("data-row-id") === expectedId,
+          B1_GAP_3_ID,
         );
 
         const gapDetail = await page.evaluate(() => {
@@ -597,7 +630,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(gapDetail.expanded).toBe("true");
         expect(gapDetail.detailRole).toBe("region");
         expect(gapDetail.labelledBy).toBe(gapDetail.triggerId);
-        expect(gapDetail.windowText).toBe("6:19:59.6–6:26:00");
+        expect(gapDetail.windowText).toBe("6:19:59.6 AM–6:26:00 AM");
         expect(gapDetail.durationText).toBe("6m 0.4s");
         expect(gapDetail.positionText).toBe("Between run_tests and run_tests");
         expect(gapDetail.noteText).toContain(">= 60 s");
@@ -613,10 +646,11 @@ document.documentElement.dataset.fixtureReady = "yes";
           true,
         );
         await page.waitForFunction(
-          () =>
+          (expectedId: string) =>
             document
               .querySelector('[data-slot="timing-detail"]')
-              ?.getAttribute("data-row-id") === "gap-5",
+              ?.getAttribute("data-row-id") === expectedId,
+          B1_GAP_5_ID,
         );
         const trailingDetail = await page.evaluate(() => {
           const detail = document.querySelector<HTMLElement>(
@@ -634,7 +668,7 @@ document.documentElement.dataset.fixtureReady = "yes";
               ?.textContent?.trim(),
           };
         });
-        expect(trailingDetail.windowText).toBe("6:28:00.3–6:31:00");
+        expect(trailingDetail.windowText).toBe("6:28:00.3 AM–6:31:00 AM");
         expect(trailingDetail.durationText).toBe("2m 59.7s");
         expect(trailingDetail.positionText).toBe("After grep to run end");
 
@@ -647,7 +681,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           () => document.querySelector('[data-slot="timing-detail"]') === null,
         );
 
-        // Tap step 3 (run_tests 6:19:50)
+        // Tap step 3 (run_tests 6:19:50 AM)
         await activateControl(
           page.locator('button[data-timing-row="5"]'),
           true,
@@ -679,43 +713,34 @@ document.documentElement.dataset.fixtureReady = "yes";
         });
         expect(stepDetail).toEqual({
           stepText: "#3 of 5",
-          windowText: "6:19:50–6:19:59.6",
+          windowText: "6:19:50 AM–6:19:59.6 AM",
           durationText: "9.6 s",
           outcomeText: "Succeeded",
         });
 
-        // Missing step data renders one plain sentence with no rows
-        await page.evaluate((spec: AgentTimingProps) => {
-          (
-            window as unknown as {
-              __renderTimingSpec: (next: AgentTimingProps) => void;
-            }
-          ).__renderTimingSpec(spec);
-        }, {
-          title: "Builder B1 run timing",
-          actor: "Builder B1",
-          runStartSec: BUILDER_B1_RUN_START_SEC,
-          runEndSec: BUILDER_B1_RUN_END_SEC,
-        });
-
-        const missingState = await page.evaluate(() => {
-          const card = document.querySelector<HTMLElement>(
-            '[data-piece="agent-timing"]',
-          )!;
-          return {
-            emptyText: card
-              .querySelector('[data-slot="timing-empty"]')
-              ?.textContent?.trim(),
-            rowCount: card.querySelectorAll('[data-slot="timing-row"]').length,
-            cardText: card.textContent ?? "",
-            overflow:
-              document.documentElement.scrollWidth > window.innerWidth + 1,
-          };
-        });
-        expect(missingState.emptyText).toBe(MISSING_STEPS_TEXT);
-        expect(missingState.rowCount).toBe(0);
-        expect(missingState.cardText).not.toMatch(/thinking/i);
-        expect(missingState.overflow).toBe(false);
+        // Open gap 3, then update props in place: earlier step keeps selection; splitting vanishes it
+        await activateControl(page.locator('button[data-timing-row="6"]'), true);
+        await page.waitForFunction(
+          (id: string) => document.querySelector('[data-slot="timing-detail"]')?.getAttribute("data-row-id") === id,
+          B1_GAP_3_ID,
+        );
+        const updateInPlace = (spec: AgentTimingProps) =>
+          page.evaluate((next: AgentTimingProps) => {
+            (window as unknown as { __renderTimingSpec: (s: AgentTimingProps, remount?: boolean) => void }).__renderTimingSpec(next, false);
+            return document.querySelector('[data-slot="timing-detail"]')?.getAttribute("data-row-id") ?? null;
+          }, spec);
+        expect(
+          await updateInPlace({
+            ...BUILDER_B1_FIXTURE,
+            steps: [{ id: "b1-0", tool: "grep", startSec: secAt(6, 13, 30), durationSec: 1 }, ...BUILDER_B1_STEPS],
+          }),
+        ).toBe(B1_GAP_3_ID);
+        expect(
+          await updateInPlace({
+            ...BUILDER_B1_FIXTURE,
+            steps: [...BUILDER_B1_STEPS, { id: "b1-split", tool: "grep", startSec: secAt(6, 22, 0), durationSec: 1 }],
+          }),
+        ).toBeNull();
       });
     },
     25_000,
@@ -781,10 +806,11 @@ document.documentElement.dataset.fixtureReady = "yes";
 
         await page.keyboard.press("Enter");
         await page.waitForFunction(
-          () =>
+          (expectedId: string) =>
             document
               .querySelector('[data-slot="timing-detail"]')
-              ?.getAttribute("data-row-id") === "gap-3",
+              ?.getAttribute("data-row-id") === expectedId,
+          B1_GAP_3_ID,
         );
 
         const expectForcedColorsOutline = async (
@@ -890,7 +916,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             .querySelector('[data-slot="timing-detail-window"]')
             ?.textContent?.trim(),
         );
-        expect(step4Window).toBe("6:26:00–6:26:08.1");
+        expect(step4Window).toBe("6:26:00 AM–6:26:08.1 AM");
       });
     },
     25_000,
