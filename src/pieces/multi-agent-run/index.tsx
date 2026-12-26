@@ -215,7 +215,8 @@ export function MultiAgentRun({
             onClick={handleReset}
             className={cn(
               "cursor-pointer",
-              !canReset && "cursor-not-allowed opacity-50",
+              !canReset &&
+                "cursor-not-allowed opacity-50 forced-colors:aria-disabled:opacity-100 forced-colors:aria-disabled:[color:GrayText] forced-colors:aria-disabled:[border-color:GrayText]",
             )}
           >
             Reset

@@ -133,6 +133,69 @@ async function tabToShadowSelector(
   return { reached: false, focusVisible: false, boxShadow: "none" };
 }
 
+async function assertUnavailableForcedFocus(
+  page: Page,
+  activeSel: string,
+  enabledSel: string,
+  surfaceSel: string,
+): Promise<void> {
+  const normalOpacity = await page.evaluate((sel: string) => {
+    const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+    return getComputedStyle(shadow.querySelector<HTMLButtonElement>(sel)!).opacity;
+  }, activeSel);
+  expect(normalOpacity).toBe("0.5");
+
+  await page.emulateMedia({ forcedColors: "active" });
+  try {
+    const state = await page.evaluate(
+      (args: { activeSel: string; enabledSel: string; surfaceSel: string }) => {
+        const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+        const activeBtn = shadow.querySelector<HTMLButtonElement>(args.activeSel)!;
+        const enabledBtn = shadow.querySelector<HTMLButtonElement>(args.enabledSel)!;
+        const surface = shadow.querySelector<HTMLElement>(args.surfaceSel)!;
+        const style = getComputedStyle(activeBtn);
+        return {
+          forced: window.matchMedia("(forced-colors: active)").matches,
+          active: shadow.activeElement === activeBtn,
+          focusVisible: activeBtn.matches(":focus-visible"),
+          ariaDisabled: activeBtn.getAttribute("aria-disabled"),
+          opacity: style.opacity,
+          boxShadow: style.boxShadow,
+          outlineStyle: style.outlineStyle,
+          outlineWidth: parseFloat(style.outlineWidth),
+          outlineOffset: parseFloat(style.outlineOffset),
+          outlineColor: style.outlineColor,
+          color: style.color,
+          borderColor: style.borderTopColor,
+          enabledColor: getComputedStyle(enabledBtn).color,
+          surfaceBg: getComputedStyle(surface).backgroundColor,
+          idleOutlineStyle: getComputedStyle(enabledBtn).outlineStyle,
+        };
+      },
+      { activeSel, enabledSel, surfaceSel },
+    );
+    expect(state.forced).toBe(true);
+    expect(state.active).toBe(true);
+    expect(state.focusVisible).toBe(true);
+    expect(state.ariaDisabled).toBe("true");
+    expect(state.opacity).toBe("1");
+    expect(state.boxShadow).toBe("none");
+    expect(state.outlineStyle).toBe("solid");
+    expect(state.outlineWidth).toBeGreaterThanOrEqual(2);
+    expect(state.outlineOffset).toBeGreaterThanOrEqual(2);
+    expect(state.outlineColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(state.outlineColor).not.toBe("transparent");
+    expect(state.outlineColor).not.toBe(state.surfaceBg);
+    expect(state.color).not.toBe("rgba(0, 0, 0, 0)");
+    expect(state.color).not.toBe(state.surfaceBg);
+    expect(state.color).not.toBe(state.enabledColor);
+    expect(state.borderColor).toBe(state.color);
+    expect(state.idleOutlineStyle).toBe("none");
+  } finally {
+    await page.emulateMedia({ forcedColors: "none" });
+  }
+}
+
 describe("orchard practice dataset, standalone bundle, and notices", () => {
   test("derives T-14, T-15, and Coordinator totals directly from row arrays", () => {
     const t14 = deriveT14Summary(T14_RUN_ROWS);
@@ -851,6 +914,12 @@ describe("orchard practice standalone demo interactions", () => {
               ?.getAttribute("data-active-step") === "t15-tree-group"
           );
         });
+        await assertUnavailableForcedFocus(
+          page,
+          "button[data-demo-back]",
+          "button[data-demo-next]",
+          '[data-slot="demo-nav"]',
+        );
         await page.keyboard.press("Tab");
         await page.keyboard.press("Enter");
         await page.waitForFunction(() => {
@@ -1007,6 +1076,18 @@ describe("orchard practice standalone demo interactions", () => {
           const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
           return shadow?.querySelector('[data-event-id="v2"]') !== null;
         });
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => {
+          const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+          return shadow?.querySelector('[data-event-id="v2"]') === null;
+        });
+        await assertUnavailableForcedFocus(
+          page,
+          "button[data-multi-agent-run-reset]",
+          "button[data-multi-agent-run-next]",
+          '[data-piece="multi-agent-run"]',
+        );
         expect((await auditLayoutAndTouch(page, false)).overflow).toBe(false);
 
         // 7. Step 5 (AgentLanes + AgentTaskCard): open T-14, expand 5 runs, two Escapes return focus cleanly
