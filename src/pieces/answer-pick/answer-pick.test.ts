@@ -9905,7 +9905,7 @@ document.documentElement.dataset.ready = "1";
           }),
         );
 
-        // Measurement-only delayed host paths at 320x568:
+        // Delayed host paths at 320x568:
         // (a) onPick returns before setRecordState(pending) then setRecordState(error)
         // (b) pending during onPick then refusal via update({ recordState })
         const expectDelayedHostDelivery = (snap: LongRefusalSnap) => {
@@ -9980,7 +9980,10 @@ document.documentElement.dataset.ready = "1";
           const immediate = await readLongRefusalSnap();
           await waitRefusalSettled();
           const settled = await readLongRefusalSnap();
-          for (const snap of [immediate, settled]) expectDelayedHostDelivery(snap);
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expectDelayedDelivered(snap, input === "keyboard");
+          }
           return {
             scrollBefore: before.scroll,
             pending: pickDelayedMeasure(pending),
@@ -9989,10 +9992,44 @@ document.documentElement.dataset.ready = "1";
           };
         };
 
+        const assertDelayedHostMoved = async (
+          input: "keyboard" | "pointer",
+          mode: "deferred-pending" | "delayed",
+          refusalVia: "setRecordState" | "update",
+        ) => {
+          await setupLongRefusal(mode);
+          if (input === "keyboard") {
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Enter");
+            await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
+          } else {
+            const target = await positionLin12PointerTarget();
+            expect(target?.hitsButton).toBe(true);
+            if (!target) throw new Error("Missing lin-12 Pick button for moved delayed host path");
+            await page.mouse.click(target.x, target.y);
+          }
+          await page.evaluate(() => window.scrollTo(0, 0));
+          if (mode === "deferred-pending") {
+            await deliverDelayedState("pending");
+            expectDelayedPending(await readLongRefusalSnap());
+          }
+          await deliverDelayedRefusal(refusalVia);
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          for (const snap of [immediate, settled]) expectDelayedMoved(snap, input === "keyboard" ? "lin-1" : null);
+        };
+
         const pendingAfterOnPickKeyboard = await measureDelayedHostPath("keyboard", "deferred-pending", "setRecordState");
         const pendingAfterOnPickPointer = await measureDelayedHostPath("pointer", "deferred-pending", "setRecordState");
         const refusalViaUpdateKeyboard = await measureDelayedHostPath("keyboard", "delayed", "update");
         const refusalViaUpdatePointer = await measureDelayedHostPath("pointer", "delayed", "update");
+        await assertDelayedHostMoved("keyboard", "deferred-pending", "setRecordState");
+        await assertDelayedHostMoved("pointer", "deferred-pending", "setRecordState");
+        await assertDelayedHostMoved("keyboard", "delayed", "update");
+        await assertDelayedHostMoved("pointer", "delayed", "update");
         console.log(
           "[answer-pick delayed-host-paths]",
           JSON.stringify({
