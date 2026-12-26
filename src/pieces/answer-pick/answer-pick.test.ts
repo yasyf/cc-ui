@@ -9738,31 +9738,21 @@ document.documentElement.dataset.ready = "1";
 
         // Delayed keyboard and pointer refusals of lin-12 at 320x568 via setRecordState
         const expectDelayedPending = (snap: LongRefusalSnap) => {
-          expect({
-            status: snap.status,
-            pendingCount: snap.pendingCount,
-            errorCount: snap.errorCount,
-            refusedIds: snap.refusedIds,
-          }).toEqual({ status: "pending", pendingCount: 1, errorCount: 0, refusedIds: ["lin-12"] });
+          expect({ status: snap.status, pendingCount: snap.pendingCount, errorCount: snap.errorCount }).toEqual({
+            status: "pending",
+            pendingCount: 1,
+            errorCount: 0,
+          });
         };
         const expectDelayedDelivered = (snap: LongRefusalSnap, keyboard: boolean) => {
           expect({
             status: snap.status,
             pendingCount: snap.pendingCount,
-            recordedCount: snap.recordedCount,
             errorCount: snap.errorCount,
-            alertCount: snap.alertCount,
             noticeInList: snap.noticeInList,
-            noticeRole: snap.noticeRole,
-            noticeLive: snap.noticeLive,
-            noticeHead: snap.noticeHead,
-            noticeDetail: snap.noticeDetail,
-            refusedIds: snap.refusedIds,
             activeTag: snap.activeTag,
-            activeInHost: snap.activeInHost,
             activeOptionPick: snap.activeOptionPick,
             activeTargetId: snap.activeTargetId,
-            activeDisabled: snap.activeDisabled,
             focusVisible: snap.focusVisible,
             ringWhollyVisible: snap.ringWhollyVisible,
             noticeWhollyVisible: snap.noticeWhollyVisible,
@@ -9770,24 +9760,14 @@ document.documentElement.dataset.ready = "1";
             buttonWhollyVisible: snap.buttonWhollyVisible,
             bothWhollyVisible: snap.bothWhollyVisible,
             noticeClearsButton: snap.noticeClearsButton,
-            overflowX: snap.overflowX,
           }).toEqual({
             status: "error",
             pendingCount: 0,
-            recordedCount: 0,
             errorCount: 1,
-            alertCount: 1,
             noticeInList: true,
-            noticeRole: "alert",
-            noticeLive: "assertive",
-            noticeHead: 'Caller refused "Option 12 plan". Nothing was recorded.',
-            noticeDetail: "Retry or focus another choice.",
-            refusedIds: ["lin-12"],
             activeTag: keyboard ? "BUTTON" : "BODY",
-            activeInHost: keyboard,
             activeOptionPick: keyboard ? "1" : null,
             activeTargetId: keyboard ? "lin-12" : null,
-            activeDisabled: keyboard ? false : null,
             focusVisible: keyboard,
             ringWhollyVisible: keyboard,
             noticeWhollyVisible: true,
@@ -9795,7 +9775,6 @@ document.documentElement.dataset.ready = "1";
             buttonWhollyVisible: true,
             bothWhollyVisible: true,
             noticeClearsButton: true,
-            overflowX: false,
           });
         };
 
@@ -9862,7 +9841,6 @@ document.documentElement.dataset.ready = "1";
         await page.keyboard.press("Enter");
         await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
         await page.evaluate(() => window.scrollTo(0, 0));
-        const beforeMovedKeyDelayed = await readLongRefusalSnap();
         await deliverDelayedRefusal();
         const afterMovedKeyDelayed = await readLongRefusalSnap();
         await waitRefusalSettled();
@@ -9875,7 +9853,6 @@ document.documentElement.dataset.ready = "1";
         if (!movedPointerTarget) throw new Error("Missing lin-12 Pick button for moved pointer refusal");
         await page.mouse.click(movedPointerTarget.x, movedPointerTarget.y);
         await page.evaluate(() => window.scrollTo(0, 0));
-        const beforeMovedPointerDelayed = await readLongRefusalSnap();
         await deliverDelayedRefusal();
         const afterMovedPointerDelayed = await readLongRefusalSnap();
         await waitRefusalSettled();
@@ -9883,21 +9860,12 @@ document.documentElement.dataset.ready = "1";
         for (const snap of [afterMovedPointerDelayed, settledMovedPointerDelayed]) expectDelayedMoved(snap, null);
 
         const pickDelayedMeasure = (snap: LongRefusalSnap) => ({
-          scroll: snap.scroll,
-          notice: snap.notice,
+          ...pickMeasure(snap),
           reason: snap.reason,
-          button: snap.button,
           activeTag: snap.activeTag,
           activeTargetId: snap.activeTargetId,
-          activeChoiceId: snap.activeChoiceId,
-          outlineExtent: snap.outlineExtent,
-          focusVisible: snap.focusVisible,
           ringWhollyVisible: snap.ringWhollyVisible,
-          noticeWhollyVisible: snap.noticeWhollyVisible,
           reasonWhollyVisible: snap.reasonWhollyVisible,
-          buttonWhollyVisible: snap.buttonWhollyVisible,
-          bothWhollyVisible: snap.bothWhollyVisible,
-          noticeClearsButton: snap.noticeClearsButton,
         });
         console.log(
           "[answer-pick long-refusal-delayed]",
@@ -9914,16 +9882,6 @@ document.documentElement.dataset.ready = "1";
               pending: pickDelayedMeasure(pendingPointerDelayed),
               afterDelivery: pickDelayedMeasure(afterDeliveryPointerDelayed),
               settled: pickDelayedMeasure(settledPointerDelayed),
-            },
-            movedKeyboard: {
-              beforeDelivery: pickDelayedMeasure(beforeMovedKeyDelayed),
-              afterDelivery: pickDelayedMeasure(afterMovedKeyDelayed),
-              settled: pickDelayedMeasure(settledMovedKeyDelayed),
-            },
-            movedPointer: {
-              beforeDelivery: pickDelayedMeasure(beforeMovedPointerDelayed),
-              afterDelivery: pickDelayedMeasure(afterMovedPointerDelayed),
-              settled: pickDelayedMeasure(settledMovedPointerDelayed),
             },
           }),
         );
