@@ -129,6 +129,7 @@ type RevealRequest =
   | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
   | { kind: "branch-detail"; workerId: string; focusHide: boolean }
   | { kind: "crew-member"; memberId: string }
+  | { kind: "task-card" }
   | { kind: "sequence" }
   | { kind: "t14-replay" }
   | { kind: "stage-top" };
@@ -497,6 +498,12 @@ export function OrchardPracticeApp({
           trigger.focus({ preventScroll: true });
         }
       }
+    } else if (pendingReveal.kind === "task-card") {
+      const card = q('[data-piece="agent-task-card"]');
+      const trigger = q("button[data-task-history-trigger]");
+      if (card && trigger) {
+        revealRangeInView(card, trigger);
+      }
     } else if (pendingReveal.kind === "sequence") {
       const trigger = q('button[data-sequence-step][data-selected="true"]');
       const outcome = q('[data-slot="sequence-detail-outcome"]');
@@ -625,12 +632,13 @@ export function OrchardPracticeApp({
       setAnnouncement(
         `Opened T-14 map labels completed task card as of ${SNAPSHOT_TIME} (${T14_SUMMARY.totalDuration} · ${T14_SUMMARY.totalCost} · ${T14_SUMMARY.reworkCount} rework).`,
       );
+      requestReveal({ kind: "task-card" });
     } else {
       setAnnouncement(
         `Selected ${lane.role} lane on separate task T-15 Compare chart libraries (unrelated to T-14 rework).`,
       );
     }
-  }, []);
+  }, [requestReveal]);
 
   const renderTreeDrilldown = () => {
     if (!treeSelectedId) {
