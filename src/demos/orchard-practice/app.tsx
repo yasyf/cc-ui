@@ -130,7 +130,7 @@ type RevealRequest =
   | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
   | { kind: "branch-detail"; workerId: string; focusHide: boolean }
   | { kind: "crew-member"; memberId: string }
-  | { kind: "task-card"; fromKeyboard: boolean; collapseOnly?: boolean }
+  | { kind: "task-card"; fromKeyboard: boolean }
   | { kind: "sequence" }
   | { kind: "t14-replay" }
   | { kind: "stage-top" };
@@ -543,10 +543,6 @@ export function OrchardPracticeApp({
             : null;
         if (builder && fitBounds && fitBounds.minTop <= fitBounds.maxTop) {
           revealRangeInView(builder, trigger, FOCUS_RING_MARGIN_PX);
-        } else if (pendingReveal.collapseOnly) {
-          if (builder) {
-            revealRangeInView(builder, builder, FOCUS_RING_MARGIN_PX);
-          }
         } else {
           revealRangeInView(card, trigger, FOCUS_RING_MARGIN_PX);
           if (
@@ -686,7 +682,7 @@ export function OrchardPracticeApp({
       if (!taskCardOpen) return;
       setTaskCardOpen(false);
       setAnnouncement("Collapsed T-14 completed history.");
-      requestReveal({ kind: "task-card", fromKeyboard: false, collapseOnly: true });
+      requestReveal({ kind: "task-card", fromKeyboard });
       return;
     }
     setSelectedLaneTaskId(taskId);
@@ -1353,7 +1349,7 @@ export function OrchardPracticeApp({
                 e.detail === 0 && !(e.nativeEvent as PointerEvent).pointerType;
             }}
             onKeyDown={handleLanesKeyDown}
-            className="min-w-0 space-y-3"
+            className="min-w-0 space-y-3 [&_[data-piece=agent-lanes]>[data-slot=card-content]]:gap-3 [&_[data-piece=agent-task-card]]:gap-4 [&_[data-piece=agent-task-card]]:py-4 [&_[data-lane-trigger]]:border [&_[data-lane-trigger][data-variant=default]:not(:focus-visible)]:border-transparent"
           >
             <AgentLanes
               key={`lanes-${resetEpoch}`}
