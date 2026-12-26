@@ -28,8 +28,6 @@ import {
   type AgentTrailStep,
 } from "./index.tsx";
 
-const REPO_ROOT = resolve(import.meta.dir, "../../..");
-
 const SNAPSHOT_645_STEPS: readonly AgentTrailStep[] = [
   {
     id: "b2-read",
@@ -233,10 +231,27 @@ describe("agent-trail pure helpers, snapshots, and validation", () => {
     expect(html645Open).toContain('data-slot="trail-detail"');
     expect(html645Open).toContain("Running · 1 min so far");
     expect(html645Open).toContain("#4 of 4 · Current");
-    expect(html645Open).toContain("6:44 AM");
-    expect(html645Open).toContain("6:45 AM");
     expect(html645Open).toContain(OUTPUT_NOT_KEPT_TEXT);
-    expect(html645Open).toContain(RECORDED_STEPS_NOTE_TEXT);
+    expect(html645Open).not.toContain('data-slot="trail-detail-time"');
+    expect(html645Open).not.toContain('data-slot="trail-detail-outcome"');
+    expect(html645Open).not.toContain('data-slot="trail-detail-duration"');
+    expect(html645Open).not.toContain('data-slot="trail-detail-snapshot"');
+    expect(html645Open).not.toContain('data-slot="trail-detail-note"');
+
+    const html645OtherOpen = renderToStaticMarkup(
+      React.createElement(AgentTrail, {
+        ...SNAPSHOT_645_FIXTURE,
+        defaultSelectedId: "b2-read",
+      }),
+    );
+    const otherOpenStep4 =
+      html645OtherOpen.match(/<button\b[^>]*data-trail-step="4"[^>]*>/)?.[0] ??
+      "";
+    const otherOpenStep1 =
+      html645OtherOpen.match(/<button\b[^>]*data-trail-step="1"[^>]*>/)?.[0] ??
+      "";
+    expect(otherOpenStep4).toContain('tabindex="0"');
+    expect(otherOpenStep1).toContain('tabindex="-1"');
 
     const resolved800 = resolveTrailSteps(SNAPSHOT_800_STEPS);
     expect(formatTrailSummary(resolved800)).toBe("4 steps · 4 succeeded");
@@ -282,21 +297,15 @@ describe("agent-trail pure helpers, snapshots, and validation", () => {
           {
             id: "m2",
             tool: "lint",
-            outcomeLabel: "Queued on worker",
-          },
-          {
-            id: "m3",
-            tool: "format",
-            outcomeLabel: "   ",
-          },
+            outcomeLabel: "Succeeded",
+          } as AgentTrailStep,
         ],
       }),
     );
 
-    expect(missingStepHtml).toContain("3 steps · 3 unrecorded");
+    expect(missingStepHtml).toContain("2 steps · 2 unrecorded");
     expect(missingStepHtml).toContain('data-slot="trail-detail"');
     expect(missingStepHtml).toContain(NO_OUTCOME_RECORDED_TEXT);
-    expect(missingStepHtml).toContain("Queued on worker");
     expect(missingStepHtml).toContain(DURATION_NOT_RECORDED_TEXT);
     expect(missingStepHtml).toContain(TIME_NOT_RECORDED_TEXT);
     expect(missingStepHtml).toContain(OUTPUT_NOT_KEPT_TEXT);
@@ -321,7 +330,7 @@ describe("agent-trail pure helpers, snapshots, and validation", () => {
     const absentSelectionHtml = renderToStaticMarkup(
       React.createElement(AgentTrail, {
         ...SNAPSHOT_645_FIXTURE,
-        selectedId: "does-not-exist",
+        defaultSelectedId: "does-not-exist",
       }),
     );
     expect(absentSelectionHtml).not.toContain('data-slot="trail-detail"');
@@ -405,14 +414,6 @@ describe("agent-trail pure helpers, snapshots, and validation", () => {
       /Builder|\bB2\b|\bT-14\b|\bV2\b|dec-B|read_file|run_tests|https?:\/\//i,
     );
     expect(source).not.toMatch(/\bDate\.now\b|\bnew Date\b|\bsetInterval\b/);
-
-    const harnessCss = readFileSync(
-      resolve(REPO_ROOT, "test/agent-pieces-harness.css"),
-      "utf8",
-    );
-    const readme = readFileSync(resolve(REPO_ROOT, "README.md"), "utf8");
-    expect(harnessCss).toContain('@source "../src/pieces/agent-trail";');
-    expect(readme).toContain('@source "../src/pieces/agent-trail";');
   });
 });
 
@@ -442,25 +443,9 @@ const DEFAULT_SPEC: AgentTrailProps = ${JSON.stringify(SNAPSHOT_645_FIXTURE)};
 const root = createRoot(document.getElementById("trail-host")!);
 let version = 0;
 const selectedLog: Array<string | null> = [];
-let setHostSpec: React.Dispatch<React.SetStateAction<AgentTrailProps>> | null = null;
-
-function ControlledTrailHost({ initialSpec }: { initialSpec: AgentTrailProps }) {
-  const [spec, setSpec] = React.useState<AgentTrailProps>(initialSpec);
-  setHostSpec = setSpec;
-  return (
-    <AgentTrail
-      {...spec}
-      onSelect={(step) => {
-        selectedLog.push(step?.id ?? null);
-        setSpec((prev) => ({ ...prev, selectedId: step?.id ?? null }));
-      }}
-    />
-  );
-}
 
 const renderSpec = (spec: AgentTrailProps, remount = true) => {
   if (remount) version += 1;
-  setHostSpec = null;
   flushSync(() => {
     root.render(
       <AgentTrail
@@ -474,27 +459,12 @@ const renderSpec = (spec: AgentTrailProps, remount = true) => {
   });
 };
 
-const renderControlledSpec = (spec: AgentTrailProps, remount = true) => {
-  if (remount || !setHostSpec) {
-    version += 1;
-    flushSync(() => {
-      root.render(<ControlledTrailHost key={version} initialSpec={spec} />);
-    });
-    return;
-  }
-  flushSync(() => {
-    setHostSpec!(spec);
-  });
-};
-
 renderSpec(DEFAULT_SPEC);
 const w = window as unknown as {
   __renderTrailSpec: typeof renderSpec;
-  __renderControlledTrailSpec: typeof renderControlledSpec;
   __takeSelectedLog: () => Array<string | null>;
 };
 w.__renderTrailSpec = renderSpec;
-w.__renderControlledTrailSpec = renderControlledSpec;
 w.__takeSelectedLog = () => selectedLog.splice(0, selectedLog.length);
 document.documentElement.dataset.fixtureReady = "yes";
 `,
@@ -655,24 +625,13 @@ document.documentElement.dataset.fixtureReady = "yes";
             stepFact: detail
               .querySelector('[data-slot="trail-detail-step"]')
               ?.textContent?.trim(),
-            timeFact: detail
-              .querySelector('[data-slot="trail-detail-time"]')
-              ?.textContent?.trim(),
-            outcomeFact: detail
-              .querySelector('[data-slot="trail-detail-outcome"]')
-              ?.textContent?.trim(),
-            durationFact: detail
-              .querySelector('[data-slot="trail-detail-duration"]')
-              ?.textContent?.trim(),
-            snapshotFact: detail
-              .querySelector('[data-slot="trail-detail-snapshot"]')
-              ?.textContent?.trim(),
             outputFact: detail
               .querySelector('[data-slot="trail-detail-output"]')
               ?.textContent?.trim(),
-            note: detail
-              .querySelector('[data-slot="trail-detail-note"]')
-              ?.textContent?.trim(),
+            hasRepeatedFacts:
+              detail.querySelector(
+                '[data-slot="trail-detail-time"], [data-slot="trail-detail-outcome"], [data-slot="trail-detail-duration"], [data-slot="trail-detail-snapshot"], [data-slot="trail-detail-note"]',
+              ) !== null,
             closeSlot: closeBtn.getAttribute("data-slot"),
             closeWidth: closeRect.width,
             closeHeight: closeRect.height,
@@ -685,12 +644,8 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(detail645.labelledByMatch).toBe(true);
         expect(detail645.heading).toBe("Running · 1 min so far");
         expect(detail645.stepFact).toBe("#4 of 4 · Current");
-        expect(detail645.timeFact).toBe("6:44 AM");
-        expect(detail645.outcomeFact).toBe("Running");
-        expect(detail645.durationFact).toBe("1 min so far");
-        expect(detail645.snapshotFact).toBe("6:45 AM");
         expect(detail645.outputFact).toBe(OUTPUT_NOT_KEPT_TEXT);
-        expect(detail645.note).toBe(RECORDED_STEPS_NOTE_TEXT);
+        expect(detail645.hasRepeatedFacts).toBe(false);
         expect(detail645.closeSlot).toBe("button");
         expect(detail645.closeWidth).toBeGreaterThanOrEqual(44);
         expect(detail645.closeHeight).toBeGreaterThanOrEqual(44);
@@ -814,7 +769,7 @@ document.documentElement.dataset.fixtureReady = "yes";
   );
 
   test(
-    "starts roving focus on current step, supports Arrow/Home/End, Escape/Close focus return, forced-colors outlines, no repeat toggles, and controlled updates at 1280x800",
+    "starts roving focus on current step, supports Arrow/Home/End, Escape/Close focus return, forced-colors outlines, and no repeat toggles at 1280x800",
     async () => {
       await withPiecePage(fixture, DESKTOP_1280_VIEWPORT, async (page) => {
         const unfocusedStep4Shadow = await page.evaluate(() => {
@@ -1055,67 +1010,6 @@ document.documentElement.dataset.fixtureReady = "yes";
           'button[data-trail-step="4"]',
           'button[data-trail-step="3"]',
         );
-
-        // Controlled mode: pointer Close with outside focus does not steal focus; removing selected step recovers focus without firing onSelect
-        await page.evaluate((base: AgentTrailProps) => {
-          const w = window as unknown as {
-            __renderControlledTrailSpec: (
-              spec: AgentTrailProps,
-              remount?: boolean,
-            ) => void;
-            __takeSelectedLog: () => Array<string | null>;
-          };
-          w.__renderControlledTrailSpec({ ...base, selectedId: "b2-tests" }, true);
-          w.__takeSelectedLog();
-          document
-            .querySelector<HTMLButtonElement>("button[data-trail-detail-close]")!
-            .addEventListener("mousedown", (event) => event.preventDefault(), {
-              capture: true,
-              once: true,
-            });
-        }, SNAPSHOT_645_FIXTURE);
-        await page.locator("#before-trail").focus();
-        await page.locator("button[data-trail-detail-close]").click();
-        expect(
-          await page.evaluate(() => ({
-            hasDetail:
-              document.querySelector('[data-slot="trail-detail"]') !== null,
-            activeId: document.activeElement?.id ?? null,
-          })),
-        ).toEqual({ hasDetail: false, activeId: "before-trail" });
-        expect(await readLog()).toEqual([null]);
-
-        await page.locator('button[data-trail-step="4"]').focus();
-        await page.keyboard.press("Enter");
-        await page.keyboard.press("Tab");
-        await readLog();
-        await page.evaluate((base: AgentTrailProps) => {
-          (
-            window as unknown as {
-              __renderControlledTrailSpec: (
-                spec: AgentTrailProps,
-                remount?: boolean,
-              ) => void;
-            }
-          ).__renderControlledTrailSpec(
-            {
-              ...base,
-              steps: (base.steps ?? []).slice(0, 3),
-              selectedId: "b2-tests",
-            },
-            false,
-          );
-        }, SNAPSHOT_645_FIXTURE);
-        expect(
-          await page.evaluate(() => ({
-            hasDetail:
-              document.querySelector('[data-slot="trail-detail"]') !== null,
-            activeStep:
-              (document.activeElement as HTMLElement | null)?.dataset.stepId ??
-              null,
-          })),
-        ).toEqual({ hasDetail: false, activeStep: "b2-edit" });
-        expect(await readLog()).toEqual([]);
       });
     },
     25_000,

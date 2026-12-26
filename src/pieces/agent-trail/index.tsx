@@ -33,7 +33,6 @@ export interface AgentTrailStep {
   tool: string;
   at?: string;
   outcome?: AgentTrailStepOutcome;
-  outcomeLabel?: string;
   duration?: string;
   current?: boolean;
   summary?: string;
@@ -78,7 +77,6 @@ export interface AgentTrailProps {
   steps?: readonly AgentTrailStep[] | null;
   laterNote?: string | null;
   taskWait?: AgentTrailTaskWait | null;
-  selectedId?: string | null;
   defaultSelectedId?: string | null;
   onSelect?: (step: AgentTrailResolvedStep | null) => void;
   className?: string;
@@ -96,6 +94,10 @@ const OUTCOME_META: Record<
 };
 
 const VALID_OUTCOMES = new Set<string>(Object.keys(OUTCOME_META));
+
+function isTrailStepOutcome(value: unknown): value is AgentTrailStepOutcome {
+  return typeof value === "string" && VALID_OUTCOMES.has(value);
+}
 
 const UNSAFE_CONTROL_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/;
@@ -151,50 +153,20 @@ function getActiveElement(node: Element | null): Element | null {
   return typeof document !== "undefined" ? document.activeElement : null;
 }
 
-function isNoFocusedControl(active: Element | null): boolean {
-  if (!active) return true;
-  const doc = active.ownerDocument;
-  return active === doc?.body || active === doc?.documentElement;
-}
-
-function shouldRestoreFocusOnClose(rootEl: HTMLElement | null): boolean {
-  if (!rootEl || !rootEl.isConnected) return false;
-  let root: Node = rootEl.getRootNode();
-  let active = getActiveElement(rootEl);
-  let heldOutside = !isNoFocusedControl(active) && !rootEl.contains(active);
-
-  while (true) {
-    const isShadow = "host" in root;
-    const container: Element | null = isShadow
-      ? (root as ShadowRoot).host
-      : "defaultView" in root
-        ? ((root as Document).defaultView?.frameElement ?? null)
-        : null;
-    if (!container) return !heldOutside;
-
-    const nextRoot = container.getRootNode();
-    if (nextRoot === root) return !heldOutside;
-
-    const parentActive = getActiveElement(container);
-    if (parentActive === container) {
-      if (isShadow && !active) heldOutside = true;
-    } else {
-      heldOutside = !isNoFocusedControl(parentActive);
-    }
-    root = nextRoot;
-    active = parentActive;
+function isFocusHeldOutside(rootEl: HTMLElement | null): boolean {
+  if (!rootEl || !rootEl.isConnected) return true;
+  const active = getActiveElement(rootEl);
+  if (active && rootEl.contains(active)) return false;
+  const docActive =
+    typeof document !== "undefined" ? document.activeElement : null;
+  if (
+    !docActive ||
+    docActive === document.body ||
+    docActive === document.documentElement
+  ) {
+    return false;
   }
-}
-
-function isVisibleFocusTarget(el: HTMLElement | null): el is HTMLElement {
-  if (!el || !el.isConnected) return false;
-  if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
-  if (el.hidden || el.closest("[hidden]")) return false;
-  if (typeof window !== "undefined") {
-    const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden") return false;
-  }
-  return el.getClientRects().length > 0;
+  return !rootEl.contains(docActive);
 }
 
 function ensureStepAndCloseInView(
@@ -304,12 +276,13 @@ export function resolveTrailSteps(
     throw new TypeError("AgentTrail steps must be an array, null, or undefined");
   }
 
+  const stepList: readonly AgentTrailStep[] = steps;
   const seenIds = new Set<string>();
   let currentCount = 0;
   const resolved: AgentTrailResolvedStep[] = [];
 
-  for (let index = 0; index < steps.length; index += 1) {
-    const step = steps[index];
+  for (let index = 0; index < stepList.length; index += 1) {
+    const step = stepList[index];
     if (!step || typeof step !== "object" || Array.isArray(step)) {
       throw new TypeError("Each AgentTrail step must be an object");
     }
@@ -328,20 +301,14 @@ export function resolveTrailSteps(
     if (step.at !== undefined) {
       assertDisplaySafeText(step.at, `AgentTrail step "${trimmedId}" at`, false);
     }
-    if (
-      step.outcome !== undefined &&
-      (typeof step.outcome !== "string" || !VALID_OUTCOMES.has(step.outcome))
-    ) {
-      throw new TypeError(
-        `AgentTrail step "${trimmedId}" has invalid outcome "${String(step.outcome)}"`,
-      );
-    }
-    if (step.outcomeLabel !== undefined) {
-      assertDisplaySafeText(
-        step.outcomeLabel,
-        `AgentTrail step "${trimmedId}" outcomeLabel`,
-        false,
-      );
+    let outcome: AgentTrailStepOutcome | undefined;
+    if (step.outcome !== undefined) {
+      if (!isTrailStepOutcome(step.outcome)) {
+        throw new TypeError(
+          `AgentTrail step "${trimmedId}" has invalid outcome "${String(step.outcome)}"`,
+        );
+      }
+      outcome = step.outcome;
     }
     if (step.duration !== undefined) {
       assertDisplaySafeText(
@@ -369,10 +336,9 @@ export function resolveTrailSteps(
       );
     }
 
-    const outcome = step.outcome;
-    const outcomeLabel =
-      normalizeOptionalText(step.outcomeLabel) ??
-      (outcome ? OUTCOME_META[outcome].label : NO_OUTCOME_RECORDED_TEXT);
+    const outcomeLabel = outcome
+      ? OUTCOME_META[outcome].label
+      : NO_OUTCOME_RECORDED_TEXT;
 
     resolved.push({
       id: trimmedId,
@@ -423,9 +389,6 @@ function validateTrailTextAndWaitProps(
   if (props.laterNote !== undefined && props.laterNote !== null) {
     assertDisplaySafeText(props.laterNote, "AgentTrail laterNote", false);
   }
-  if (props.selectedId !== undefined && props.selectedId !== null) {
-    assertDisplaySafeText(props.selectedId, "AgentTrail selectedId", false);
-  }
   if (
     props.defaultSelectedId !== undefined &&
     props.defaultSelectedId !== null
@@ -473,11 +436,12 @@ function resolveDefaultFocusId(
   selectedId: string | null,
 ): string | null {
   if (steps.length === 0) return null;
+  const currentStep = steps.find((step) => step.current);
+  if (currentStep) return currentStep.id;
   if (selectedId !== null && steps.some((step) => step.id === selectedId)) {
     return selectedId;
   }
-  const currentStep = steps.find((step) => step.current);
-  return currentStep ? currentStep.id : steps[0]!.id;
+  return steps[0]!.id;
 }
 
 export function AgentTrail(props: AgentTrailProps) {
@@ -488,7 +452,6 @@ export function AgentTrail(props: AgentTrailProps) {
     actor,
     runId,
     taskId,
-    selectedId,
     defaultSelectedId = null,
     onSelect,
     className,
@@ -498,16 +461,12 @@ export function AgentTrail(props: AgentTrailProps) {
     validateTrailTextAndWaitProps(props);
   const steps = resolveTrailSteps(props.steps);
 
-  const isControlled = selectedId !== undefined;
-  const [uncontrolledId, setUncontrolledId] = React.useState<string | null>(() =>
+  const [selectedId, setSelectedId] = React.useState<string | null>(() =>
     normalizeSelectionId(defaultSelectedId),
   );
-  const activeSelectedId = isControlled
-    ? normalizeSelectionId(selectedId)
-    : uncontrolledId;
   const activeSelectedStep =
-    activeSelectedId !== null
-      ? (steps.find((step) => step.id === activeSelectedId) ?? null)
+    selectedId !== null
+      ? (steps.find((step) => step.id === selectedId) ?? null)
       : null;
 
   const [focusedStepId, setFocusedStepId] = React.useState<string | null>(() =>
@@ -517,10 +476,8 @@ export function AgentTrail(props: AgentTrailProps) {
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const stepRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const closeRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
-  const emptyStateRef = React.useRef<HTMLParagraphElement | null>(null);
   const pendingRevealStepIdRef = React.useRef<string | null>(null);
   const restoreFocusStepIdRef = React.useRef<string | null>(null);
-  const prevStepIdsRef = React.useRef<readonly string[]>([]);
   const instanceId = React.useId();
 
   const resolvedFocusId =
@@ -528,92 +485,21 @@ export function AgentTrail(props: AgentTrailProps) {
       ? focusedStepId
       : resolveDefaultFocusId(steps, activeSelectedStep?.id ?? null);
 
-  const currentStepIds = steps.map((step) => step.id);
-
-  const focusBeforeCommit = (() => {
-    const rootEl = rootRef.current;
-    if (!rootEl) return { inside: false, stepId: null as string | null };
-    const active = getActiveElement(rootEl);
-    if (!(active instanceof HTMLElement) || !rootEl.contains(active)) {
-      return { inside: false, stepId: null as string | null };
-    }
-    const triggerBtn = active.closest<HTMLButtonElement>("button[data-trail-step]");
-    if (triggerBtn && rootEl.contains(triggerBtn) && triggerBtn.dataset.stepId) {
-      return { inside: true, stepId: triggerBtn.dataset.stepId };
-    }
-    const detailEl = active.closest<HTMLElement>('[data-slot="trail-detail"]');
-    if (detailEl && rootEl.contains(detailEl) && detailEl.dataset.stepId) {
-      return { inside: true, stepId: detailEl.dataset.stepId };
-    }
-    return { inside: true, stepId: resolvedFocusId };
-  })();
-
-  const findRecoveryTarget = (preferredId: string | null): HTMLElement | null => {
-    if (preferredId) {
-      const exact = stepRefs.current.get(preferredId) ?? null;
-      if (isVisibleFocusTarget(exact)) return exact;
-    }
-
-    const prevIds = prevStepIdsRef.current;
-    const preferredIdx = preferredId ? prevIds.indexOf(preferredId) : -1;
-    if (preferredIdx >= 0 && currentStepIds.length > 0) {
-      for (let offset = 1; offset < prevIds.length; offset += 1) {
-        const forwardId = prevIds[preferredIdx + offset];
-        if (forwardId) {
-          const candidate = stepRefs.current.get(forwardId) ?? null;
-          if (isVisibleFocusTarget(candidate)) return candidate;
-        }
-        const backwardId = prevIds[preferredIdx - offset];
-        if (backwardId) {
-          const candidate = stepRefs.current.get(backwardId) ?? null;
-          if (isVisibleFocusTarget(candidate)) return candidate;
-        }
-      }
-    }
-
-    for (const id of currentStepIds) {
-      const candidate = stepRefs.current.get(id) ?? null;
-      if (isVisibleFocusTarget(candidate)) return candidate;
-    }
-
-    return isVisibleFocusTarget(emptyStateRef.current)
-      ? emptyStateRef.current
-      : null;
-  };
-
   useIsomorphicLayoutEffect(() => {
-    for (const [id, el] of stepRefs.current) {
-      if (!el.isConnected || !steps.some((step) => step.id === id)) {
-        stepRefs.current.delete(id);
-      }
-    }
-    for (const [id, el] of closeRefs.current) {
-      if (!el.isConnected || !steps.some((step) => step.id === id)) {
-        closeRefs.current.delete(id);
-      }
-    }
+    const revealId = pendingRevealStepIdRef.current;
+    pendingRevealStepIdRef.current = null;
+    const restoreId = restoreFocusStepIdRef.current;
+    restoreFocusStepIdRef.current = null;
 
-    const nextSelectedId = activeSelectedStep?.id ?? null;
-
-    if (
-      nextSelectedId !== null &&
-      pendingRevealStepIdRef.current === nextSelectedId
-    ) {
-      pendingRevealStepIdRef.current = null;
-      restoreFocusStepIdRef.current = null;
+    const openId = activeSelectedStep?.id ?? null;
+    if (revealId !== null && openId === revealId) {
       ensureStepAndCloseInView(
-        stepRefs.current.get(nextSelectedId) ?? null,
-        closeRefs.current.get(nextSelectedId) ?? null,
+        stepRefs.current.get(revealId) ?? null,
+        closeRefs.current.get(revealId) ?? null,
       );
-    } else if (nextSelectedId === null && restoreFocusStepIdRef.current !== null) {
-      const restoreId = restoreFocusStepIdRef.current;
-      restoreFocusStepIdRef.current = null;
-      pendingRevealStepIdRef.current = null;
-      const target = findRecoveryTarget(restoreId);
-      if (target) {
-        if (target.dataset.stepId) {
-          setFocusedStepId(target.dataset.stepId);
-        }
+    } else if (restoreId !== null && openId === null) {
+      const target = stepRefs.current.get(restoreId) ?? null;
+      if (target && target.isConnected) {
         if (getActiveElement(target) !== target) {
           target.focus({ preventScroll: true });
         }
@@ -621,58 +507,33 @@ export function AgentTrail(props: AgentTrailProps) {
           target.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
       }
-    } else if (focusBeforeCommit.inside && rootRef.current) {
-      const currentActive = getActiveElement(rootRef.current);
-      const focusStillInside =
-        currentActive instanceof HTMLElement &&
-        rootRef.current.contains(currentActive);
-      if (!focusStillInside) {
-        const target = findRecoveryTarget(focusBeforeCommit.stepId);
-        if (target) {
-          if (target.dataset.stepId) {
-            setFocusedStepId(target.dataset.stepId);
-          }
-          target.focus({ preventScroll: true });
-        }
-      }
     }
-
-    prevStepIdsRef.current = currentStepIds;
-  });
+  }, [activeSelectedStep?.id]);
 
   const commitOpenChange = (
     step: AgentTrailResolvedStep,
     nextOpen: boolean,
+    restoreFocus = false,
   ) => {
+    const prevId = activeSelectedStep?.id ?? null;
     const nextId = nextOpen
       ? step.id
-      : activeSelectedId === step.id
+      : prevId === step.id
         ? null
-        : activeSelectedId;
-    if (nextOpen) {
-      restoreFocusStepIdRef.current = null;
-      pendingRevealStepIdRef.current = step.id;
-    } else {
-      pendingRevealStepIdRef.current = null;
-    }
-    if (!isControlled) {
-      setUncontrolledId(nextId);
-    }
-    if (nextId !== activeSelectedId) {
-      const nextStep = nextId
-        ? (steps.find((entry) => entry.id === nextId) ?? null)
+        : prevId;
+    if (nextId === prevId) return;
+    pendingRevealStepIdRef.current = nextOpen ? step.id : null;
+    restoreFocusStepIdRef.current =
+      !nextOpen && restoreFocus && !isFocusHeldOutside(rootRef.current)
+        ? step.id
         : null;
-      onSelect?.(nextStep);
-    }
+    setSelectedId(nextId);
+    onSelect?.(nextOpen ? step : null);
   };
 
   const closeStep = (step: AgentTrailResolvedStep) => {
     setFocusedStepId(step.id);
-    pendingRevealStepIdRef.current = null;
-    restoreFocusStepIdRef.current = shouldRestoreFocusOnClose(rootRef.current)
-      ? step.id
-      : null;
-    commitOpenChange(step, false);
+    commitOpenChange(step, false, true);
   };
 
   const handleRootKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
@@ -685,6 +546,12 @@ export function AgentTrail(props: AgentTrailProps) {
     ) {
       event.preventDefault();
       event.stopPropagation();
+      return;
+    }
+    if (event.key === "Escape" && activeSelectedStep !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeStep(activeSelectedStep);
     }
   };
 
@@ -692,17 +559,6 @@ export function AgentTrail(props: AgentTrailProps) {
     event: React.KeyboardEvent<HTMLButtonElement>,
     index: number,
   ) => {
-    if (
-      event.repeat &&
-      (event.key === "Enter" ||
-        event.key === " " ||
-        event.key === "Spacebar" ||
-        event.key === "Escape")
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
     let nextIndex: number | null = null;
     if (event.key === "ArrowDown") {
       nextIndex = Math.min(index + 1, steps.length - 1);
@@ -719,20 +575,6 @@ export function AgentTrail(props: AgentTrailProps) {
     if (!nextStep) return;
     setFocusedStepId(nextStep.id);
     stepRefs.current.get(nextStep.id)?.focus();
-  };
-
-  const handleStepKeyDown = (
-    event: React.KeyboardEvent<HTMLElement>,
-    step: AgentTrailResolvedStep,
-    isOpen: boolean,
-  ) => {
-    if (event.key === "Escape" && isOpen) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) {
-        closeStep(step);
-      }
-    }
   };
 
   const normalizedTitle = normalizeOptionalText(title);
@@ -798,10 +640,8 @@ export function AgentTrail(props: AgentTrailProps) {
 
         {steps.length === 0 ? (
           <p
-            ref={emptyStateRef}
-            tabIndex={-1}
             data-slot="trail-empty"
-            className="m-0 min-w-0 scroll-my-3 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-3 text-sm text-muted-foreground [overflow-wrap:anywhere] focus:[outline:2px_solid_var(--foreground)] focus:outline-offset-2 forced-colors:focus:[outline:2px_solid_Highlight] forced-colors:focus:outline-offset-2"
+            className="m-0 min-w-0 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-3 text-sm text-muted-foreground [overflow-wrap:anywhere]"
           >
             {EMPTY_STEPS_TEXT}
           </p>
@@ -873,9 +713,6 @@ export function AgentTrail(props: AgentTrailProps) {
                         data-slot="trail-entry"
                         data-step-id={step.id}
                         data-current={step.current ? "true" : "false"}
-                        onKeyDown={(event) =>
-                          handleStepKeyDown(event, step, isOpen)
-                        }
                         className={cn(
                           "min-w-0 rounded-lg border bg-card",
                           isFailed
@@ -1019,31 +856,26 @@ export function AgentTrail(props: AgentTrailProps) {
                                     : `#${step.stepNumber} of ${steps.length}`,
                                   mono: true,
                                 },
-                                {
-                                  label: "Time",
-                                  slot: "trail-detail-time",
-                                  value: step.at ?? TIME_NOT_RECORDED_TEXT,
-                                  mono: step.at !== undefined,
-                                },
-                                {
-                                  label: "Outcome",
-                                  slot: "trail-detail-outcome",
-                                  value: step.outcomeLabel,
-                                  mono: false,
-                                },
-                                {
-                                  label: "Duration",
-                                  slot: "trail-detail-duration",
-                                  value:
-                                    step.duration ?? DURATION_NOT_RECORDED_TEXT,
-                                  mono: step.duration !== undefined,
-                                },
-                                {
-                                  label: "Snapshot",
-                                  slot: "trail-detail-snapshot",
-                                  value: snapshotAt,
-                                  mono: true,
-                                },
+                                ...(step.at === undefined
+                                  ? [
+                                      {
+                                        label: "Time",
+                                        slot: "trail-detail-time",
+                                        value: TIME_NOT_RECORDED_TEXT,
+                                        mono: false,
+                                      },
+                                    ]
+                                  : []),
+                                ...(step.duration === undefined
+                                  ? [
+                                      {
+                                        label: "Duration",
+                                        slot: "trail-detail-duration",
+                                        value: DURATION_NOT_RECORDED_TEXT,
+                                        mono: false,
+                                      },
+                                    ]
+                                  : []),
                                 ...(step.summary
                                   ? [
                                       {
@@ -1077,13 +909,6 @@ export function AgentTrail(props: AgentTrailProps) {
                                 </React.Fragment>
                               ))}
                             </dl>
-
-                            <p
-                              data-slot="trail-detail-note"
-                              className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
-                            >
-                              {RECORDED_STEPS_NOTE_TEXT}
-                            </p>
                           </div>
                         </CollapsibleContent>
                       </div>
