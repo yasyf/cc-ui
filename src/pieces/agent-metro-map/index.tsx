@@ -77,7 +77,6 @@ const METRO_STATION_UNIT = 72;
 const METRO_TRANSFER_UNIT = 44;
 const METRO_STATION_MIN_REM = METRO_STATION_UNIT / 16;
 const METRO_TRANSFER_MIN_REM = METRO_TRANSFER_UNIT / 16;
-const FOCUS_INDICATOR_MARGIN_PX = 6;
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" && typeof window.document !== "undefined"
@@ -464,10 +463,10 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
 
   const triggerRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const detailPanelRef = React.useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const lastSelectedIndexRef = React.useRef<number>(-1);
   const wasOpenRef = React.useRef<boolean>(selectedInterchange !== null);
   const restoreFocusOnCloseRef = React.useRef<boolean>(false);
-  const openedByKeyboardRef = React.useRef<boolean>(false);
 
   const instanceId = React.useId();
   const detailPanelId = `${instanceId}-metro-detail`;
@@ -484,63 +483,35 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
 
     if (selectedInterchange !== null) {
       restoreFocusOnCloseRef.current = false;
-      const openedByKeyboard = openedByKeyboardRef.current;
-      openedByKeyboardRef.current = false;
       const panel = detailPanelRef.current;
-      if (!panel || typeof panel.scrollIntoView !== "function") return;
-      const doc = panel.ownerDocument;
-      const win = doc.defaultView ?? window;
-      const viewportHeight =
-        doc.documentElement?.clientHeight || win.innerHeight || 0;
+      if (!panel) return;
       const trigger =
         triggerRefs.current[selectedInterchange.index - 1] ?? null;
-      const panelRect = panel.getBoundingClientRect();
-
-      if (
-        openedByKeyboard &&
+      const shouldFocusClose = Boolean(
         trigger &&
-        getActiveElement(panel) === trigger &&
-        typeof trigger.matches === "function" &&
-        trigger.matches(":focus-visible")
-      ) {
-        const triggerRect = trigger.getBoundingClientRect();
-        const panelMarginBottom =
-          Number.parseFloat(win.getComputedStyle(panel).scrollMarginBottom) || 0;
-        const canRevealPanelWithTrigger =
-          viewportHeight > 0 &&
-          panelRect.height <= viewportHeight &&
-          panelRect.bottom +
-            panelMarginBottom -
-            (triggerRect.top - FOCUS_INDICATOR_MARGIN_PX) <=
-            viewportHeight;
-
-        if (canRevealPanelWithTrigger) {
-          panel.scrollIntoView({ block: "nearest", inline: "nearest" });
-        }
-
-        const nextRect = trigger.getBoundingClientRect();
-        if (
-          (viewportHeight <= 0 ||
-            nextRect.top < FOCUS_INDICATOR_MARGIN_PX ||
-            nextRect.bottom > viewportHeight - FOCUS_INDICATOR_MARGIN_PX) &&
-          typeof trigger.scrollIntoView === "function"
-        ) {
-          trigger.scrollIntoView({ block: "nearest", inline: "nearest" });
-        }
-        return;
+          getActiveElement(panel) === trigger &&
+          typeof trigger.matches === "function" &&
+          trigger.matches(":focus-visible"),
+      );
+      if (typeof panel.scrollIntoView === "function") {
+        const viewportHeight =
+          window.innerHeight || document.documentElement.clientHeight;
+        panel.scrollIntoView({
+          block:
+            panel.getBoundingClientRect().height > viewportHeight
+              ? "start"
+              : "nearest",
+          inline: "nearest",
+        });
       }
-
-      panel.scrollIntoView({
-        block:
-          viewportHeight > 0 && panelRect.height > viewportHeight
-            ? "start"
-            : "nearest",
-        inline: "nearest",
-      });
+      if (shouldFocusClose) {
+        const closeButton = closeButtonRef.current;
+        if (closeButton && getActiveElement(closeButton) !== closeButton) {
+          closeButton.focus({ preventScroll: true });
+        }
+      }
       return;
     }
-
-    openedByKeyboardRef.current = false;
 
     if (justClosed && restoreFocusOnCloseRef.current) {
       restoreFocusOnCloseRef.current = false;
@@ -560,15 +531,11 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
     setSelectedId(null);
   };
 
-  const handleToggleInterchange = (
-    item: AgentMetroInterchange,
-    fromKeyboard: boolean,
-  ) => {
+  const handleToggleInterchange = (item: AgentMetroInterchange) => {
     if (selectedInterchange?.handoff.id === item.handoff.id) {
       closeDetail();
       return;
     }
-    openedByKeyboardRef.current = fromKeyboard;
     setSelectedId(item.handoff.id);
   };
 
@@ -830,9 +797,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                           data-selected={isSelected ? "true" : "false"}
                           aria-expanded={isSelected}
                           aria-controls={isSelected ? detailPanelId : undefined}
-                          onClick={(event) =>
-                            handleToggleInterchange(outgoing, event.detail === 0)
-                          }
+                          onClick={() => handleToggleInterchange(outgoing)}
                           className={cn(
                             "h-auto! min-h-11 w-full min-w-0 max-w-full shrink scroll-my-3 cursor-pointer flex-col items-start! justify-between! gap-1.5 px-3! py-2.5! text-left whitespace-normal! [overflow-wrap:anywhere] md:h-11! md:w-11! md:min-w-11 md:items-center! md:justify-center! md:gap-0 md:rounded-full! md:px-0! md:py-0! md:text-center",
                             isSelected
@@ -951,6 +916,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
 
                   <CollapsibleTrigger asChild>
                     <Button
+                      ref={closeButtonRef}
                       type="button"
                       variant="outline"
                       data-metro-detail-close=""
