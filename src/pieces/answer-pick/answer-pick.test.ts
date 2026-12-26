@@ -1971,6 +1971,99 @@ document.documentElement.dataset.ready = "1";
           expect(d1Layout.tabH).toBeGreaterThanOrEqual(44);
           expect(d1Layout.barPosition).toBe("sticky");
 
+          // Decision 1: real Tab path on default Warehouse cutover keeps focused row above sticky bar and Pick visible
+          if (vp.width === 390 || vp.width === 1440) {
+            const checkVp = vp.width === 390 ? { width: 320, height: 568 } : { width: 1280, height: 800 };
+            await page.setViewportSize(checkVp);
+            await page.goto(`${server.baseUrl}/src/pieces/answer-pick/index.html`, { waitUntil: "load" });
+            await page.waitForFunction(() => document.documentElement.dataset.galleryState === "ready");
+
+            const readCutoverTabGeom = () =>
+              page.evaluate(() => {
+                const active = document.activeElement;
+                const row = document.querySelector<HTMLElement>('[data-ap-choice-id="dual-backfill"]');
+                const barSlot = document.querySelector<HTMLElement>(".cc-ap-bar-slot");
+                const bar = document.querySelector<HTMLElement>("[data-ap-bar]");
+                const commit = document.querySelector<HTMLButtonElement>("[data-ap-commit]");
+                if (!(active instanceof HTMLElement) || !row || !barSlot || !bar || !commit) return null;
+                const rowRect = row.getBoundingClientRect();
+                const barRect = bar.getBoundingClientRect();
+                const commitRect = commit.getBoundingClientRect();
+                const activeStyle = getComputedStyle(active);
+                const outlineWidth =
+                  activeStyle.outlineStyle === "none" ? 0 : parseFloat(activeStyle.outlineWidth) || 0;
+                const outlineOffset = parseFloat(activeStyle.outlineOffset) || 0;
+                const outlineExtent = outlineWidth > 0 ? Math.max(0, outlineWidth + outlineOffset) : 0;
+                const pickPad = active === commit ? outlineExtent : 0;
+                const hit = document.elementFromPoint(
+                  (commitRect.left + commitRect.right) / 2,
+                  (commitRect.top + commitRect.bottom) / 2,
+                );
+                return {
+                  activeChoiceId: active.dataset.apChoiceId ?? null,
+                  activeIsCommit: active === commit,
+                  commitTargetId: commit.dataset.apTargetId ?? null,
+                  barPosition: getComputedStyle(barSlot).position,
+                  focusVisible: active.matches(":focus-visible") && outlineWidth > 0,
+                  rowTop: rowRect.top,
+                  rowBottom: rowRect.bottom,
+                  barTop: barRect.top,
+                  rowClearOfStickyBar: rowRect.top >= 0 && rowRect.bottom <= barRect.top,
+                  pickFullyVisible:
+                    commitRect.width > 0 &&
+                    commitRect.height > 0 &&
+                    commitRect.left - pickPad >= 0 &&
+                    commitRect.right + pickPad <= window.innerWidth &&
+                    commitRect.top - pickPad >= 0 &&
+                    commitRect.bottom + pickPad <= window.innerHeight &&
+                    Boolean(hit && commit.contains(hit)),
+                };
+              });
+
+            const expectCutoverVisible = (
+              geom: NonNullable<Awaited<ReturnType<typeof readCutoverTabGeom>>>,
+              expected: { activeChoiceId: string | null; activeIsCommit: boolean },
+            ) => {
+              expect({
+                activeChoiceId: geom.activeChoiceId,
+                activeIsCommit: geom.activeIsCommit,
+                commitTargetId: geom.commitTargetId,
+                barPosition: geom.barPosition,
+                focusVisible: geom.focusVisible,
+                rowClearOfStickyBar: geom.rowClearOfStickyBar,
+                pickFullyVisible: geom.pickFullyVisible,
+              }).toEqual({
+                ...expected,
+                commitTargetId: "dual-backfill",
+                barPosition: "sticky",
+                focusVisible: true,
+                rowClearOfStickyBar: true,
+                pickFullyVisible: true,
+              });
+              expect(geom.rowTop).toBeGreaterThanOrEqual(0);
+              expect(geom.rowBottom).toBeLessThanOrEqual(geom.barTop);
+            };
+
+            let focusedChoiceGeom: Awaited<ReturnType<typeof readCutoverTabGeom>> = null;
+            for (let step = 0; step < 20; step++) {
+              await page.keyboard.press("Tab");
+              const geom = await readCutoverTabGeom();
+              if (geom?.activeChoiceId === "dual-backfill") {
+                focusedChoiceGeom = geom;
+                break;
+              }
+            }
+            if (!focusedChoiceGeom) throw new Error("expected Tab path to reach dual-backfill");
+            expectCutoverVisible(focusedChoiceGeom, { activeChoiceId: "dual-backfill", activeIsCommit: false });
+
+            await page.keyboard.press("Tab");
+            const pickGeom = await readCutoverTabGeom();
+            if (!pickGeom) throw new Error("expected Tab after dual-backfill to reach Pick");
+            expectCutoverVisible(pickGeom, { activeChoiceId: null, activeIsCommit: true });
+
+            await page.setViewportSize({ width: vp.width, height: vp.height });
+          }
+
           // Decision 2: 10 choices pre-recorded policy + threshold selector
           await page.click('[data-decision-tab="alerting"]');
           const d2Check = await page.evaluate(() => ({
