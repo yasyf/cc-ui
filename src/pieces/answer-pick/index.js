@@ -779,6 +779,13 @@ export function mountAnswerPick(host, options = {}) {
     return activeEl === btn;
   }
 
+  function hasExplicitFocus() {
+    const rootNode = root.getRootNode ? root.getRootNode() : document;
+    const shadowActive = rootNode instanceof ShadowRoot ? rootNode.activeElement : null;
+    const docActive = document.activeElement;
+    return Boolean(shadowActive || (docActive && docActive !== document.body && docActive !== document.documentElement));
+  }
+
   function restoreKeyboardOptInFocus(kind, id, opts = {}) {
     if (destroyed || !showList || !showOptionPick) return;
     let target = null;
@@ -793,12 +800,120 @@ export function mountAnswerPick(host, options = {}) {
       target = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(id)}"]`);
     }
     if (!(target instanceof HTMLButtonElement) || target.disabled) return;
-    const rootNode = root.getRootNode ? root.getRootNode() : document;
-    const shadowActive = rootNode instanceof ShadowRoot ? rootNode.activeElement : null;
-    const docActive = document.activeElement;
-    if (shadowActive || (docActive && docActive !== document.body && docActive !== document.documentElement)) return;
+    if (hasExplicitFocus()) return;
     if (opts.preventScroll) target.focus({ preventScroll: true });
     else target.focus();
+  }
+
+  function revealOptInRefusal(choiceId, restoreKeyboardFocus) {
+    if (destroyed || state.recordState.status !== "error") return;
+    if (restoreKeyboardFocus) {
+      restoreKeyboardOptInFocus("pick", choiceId, { preventScroll: true });
+    }
+    if (showList && showOptionPick && !bodySlot.hidden && state.recordState.id === choiceId) {
+      const inlineError = bodySlot.querySelector('.cc-ap-list > [data-ap-state="error"]');
+      if (inlineError instanceof HTMLElement) {
+        const pickBtn = bodySlot.querySelector(
+          `[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`,
+        );
+        if (pickBtn instanceof HTMLElement && typeof pickBtn.scrollIntoView === "function") {
+          pickBtn.scrollIntoView({ block: "nearest" });
+        }
+        if (typeof inlineError.scrollIntoView === "function") {
+          inlineError.scrollIntoView({ block: "nearest" });
+        }
+      }
+    }
+  }
+
+  let pendingOptInPick = null;
+  const IGNORED_PENDING_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
+
+  function capturePendingAnchor(entry) {
+    const doc = root.ownerDocument || document;
+    const win = doc.defaultView || (typeof window !== "undefined" ? window : null);
+    const pickBtn = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(entry.id)}"]`);
+    const rect = pickBtn instanceof HTMLElement ? pickBtn.getBoundingClientRect() : null;
+    entry.btnRect = rect ? { top: rect.top, left: rect.left } : null;
+    entry.winX = win ? win.scrollX : 0;
+    entry.winY = win ? win.scrollY : 0;
+    entry.scrollers = [];
+    const seen = new Set();
+    for (let node = pickBtn instanceof Element ? pickBtn : root; node; ) {
+      const parent = node.parentNode;
+      node = parent instanceof ShadowRoot ? parent.host : parent;
+      if (!(node instanceof Element) || seen.has(node)) continue;
+      seen.add(node);
+      const st = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(node) : null;
+      if (
+        node === doc.documentElement ||
+        node === doc.body ||
+        (st && /(auto|scroll|overlay)/.test(`${st.overflowX} ${st.overflowY}`)) ||
+        node.scrollTop !== 0 ||
+        node.scrollLeft !== 0
+      ) {
+        entry.scrollers.push({ el: node, left: node.scrollLeft, top: node.scrollTop });
+      }
+    }
+  }
+
+  function clearPendingOptInPick() {
+    if (!pendingOptInPick) return;
+    pendingOptInPick.detach();
+    pendingOptInPick = null;
+  }
+
+  function trackPendingOptInPick(choiceId, restoreKeyboardFocus) {
+    clearPendingOptInPick();
+    if (destroyed || !showList || !showOptionPick || bodySlot.hidden) return;
+    const doc = root.ownerDocument || document;
+    const entry = {
+      id: choiceId,
+      restoreKeyboardFocus: Boolean(restoreKeyboardFocus),
+      moved: false,
+      winX: 0,
+      winY: 0,
+      scrollers: [],
+      btnRect: null,
+      detach() {},
+    };
+    capturePendingAnchor(entry);
+    const markMoved = () => {
+      entry.moved = true;
+      entry.detach();
+    };
+    const onKeydown = (ev) => {
+      if (IGNORED_PENDING_KEYS.has(ev.key) || (ev.repeat && (ev.key === "Enter" || ev.key === " "))) return;
+      markMoved();
+    };
+    let attached = true;
+    entry.detach = () => {
+      if (!attached) return;
+      attached = false;
+      doc.removeEventListener("pointerdown", markMoved, true);
+      doc.removeEventListener("wheel", markMoved, true);
+      doc.removeEventListener("focusin", markMoved, true);
+      doc.removeEventListener("keydown", onKeydown, true);
+    };
+    doc.addEventListener("pointerdown", markMoved, true);
+    doc.addEventListener("wheel", markMoved, { capture: true, passive: true });
+    doc.addEventListener("focusin", markMoved, true);
+    doc.addEventListener("keydown", onKeydown, true);
+    pendingOptInPick = entry;
+  }
+
+  function hasPendingMoved(entry) {
+    if (!entry || entry.moved || hasExplicitFocus()) return true;
+    const doc = root.ownerDocument || document;
+    const win = doc.defaultView || (typeof window !== "undefined" ? window : null);
+    const scrolled =
+      (Boolean(win) && (Math.abs(win.scrollX - entry.winX) > 1 || Math.abs(win.scrollY - entry.winY) > 1)) ||
+      entry.scrollers.some((s) => Math.abs(s.el.scrollLeft - s.left) > 1 || Math.abs(s.el.scrollTop - s.top) > 1);
+    if (!scrolled) return false;
+    const currentBtn = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(entry.id)}"]`);
+    if (!(currentBtn instanceof HTMLElement) || !entry.btnRect) return true;
+    const r = currentBtn.getBoundingClientRect();
+    return Math.abs(r.top - entry.btnRect.top) > 1 || Math.abs(r.left - entry.btnRect.left) > 1;
   }
 
   function apply(action, focusOpts = {}) {
@@ -827,32 +942,60 @@ export function mountAnswerPick(host, options = {}) {
       }
       const res = reducePick(state, { type: "activate", id: choiceId }, filterFn);
       if (!res.effect) return;
+      clearPendingOptInPick();
       state = res.state;
       render();
       if (!destroyed) {
         dispatchEffect(res.effect);
         if (!destroyed) {
-          const isError = state.recordState.status === "error";
-          if (focusOpts.restoreKeyboardFocus) {
-            restoreKeyboardOptInFocus("pick", choiceId, { preventScroll: isError });
-          }
-          if (isError && showList && showOptionPick && !bodySlot.hidden && state.recordState.id === choiceId) {
-            const inlineError = bodySlot.querySelector('.cc-ap-list > [data-ap-state="error"]');
-            if (inlineError instanceof HTMLElement) {
-              const pickBtn = bodySlot.querySelector(
-                `[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`,
-              );
-              if (pickBtn instanceof HTMLElement && typeof pickBtn.scrollIntoView === "function") {
-                pickBtn.scrollIntoView({ block: "nearest" });
-              }
-              if (typeof inlineError.scrollIntoView === "function") {
-                inlineError.scrollIntoView({ block: "nearest" });
-              }
-            }
+          if (state.recordState.status === "error") {
+            revealOptInRefusal(choiceId, focusOpts.restoreKeyboardFocus);
+          } else if (state.recordState.status === "pending" && state.recordState.id === choiceId) {
+            trackPendingOptInPick(choiceId, focusOpts.restoreKeyboardFocus);
+          } else if (focusOpts.restoreKeyboardFocus) {
+            restoreKeyboardOptInFocus("pick", choiceId);
           }
         }
       }
       return;
+    }
+
+    const prevState = state;
+    let delayedRefusal = null;
+    let preserveFocusId = null;
+    if (action.type === "setRecordState") {
+      if (
+        pendingOptInPick &&
+        prevState.recordState.status === "pending" &&
+        prevState.recordState.id === pendingOptInPick.id
+      ) {
+        const nextStatus = action.recordState && action.recordState.status;
+        const nextId = action.recordState && action.recordState.id;
+        if (nextStatus !== "pending" || nextId !== pendingOptInPick.id) {
+          if (!hasPendingMoved(pendingOptInPick) && nextStatus === "error" && (!nextId || nextId === pendingOptInPick.id)) {
+            delayedRefusal = {
+              id: pendingOptInPick.id,
+              restoreKeyboardFocus: pendingOptInPick.restoreKeyboardFocus,
+            };
+          }
+          clearPendingOptInPick();
+        }
+      } else {
+        clearPendingOptInPick();
+      }
+      if (!delayedRefusal && prevState.recordState.status === "pending") {
+        const rootNode = root.getRootNode ? root.getRootNode() : document;
+        const activeEl = rootNode && "activeElement" in rootNode ? rootNode.activeElement : document.activeElement;
+        const activeOpt =
+          activeEl instanceof Element && bodySlot.contains(activeEl)
+            ? activeEl.closest("[data-ap-choice-id]")
+            : null;
+        if (activeOpt instanceof HTMLElement && activeOpt.dataset.apChoiceId) {
+          preserveFocusId = activeOpt.dataset.apChoiceId;
+        }
+      }
+    } else if (action.type !== "clearIgnoredDigits") {
+      clearPendingOptInPick();
     }
 
     const res = reducePick(state, action, filterFn);
@@ -860,7 +1003,24 @@ export function mountAnswerPick(host, options = {}) {
     const shouldFocusOption =
       focusOpts.focusOption ||
       Boolean(res.effect && res.effect.moveDomFocus);
-    render({ focusOption: shouldFocusOption });
+    render({ focusOption: shouldFocusOption, preserveFocusId });
+    if (
+      action.type === "setRecordState" &&
+      pendingOptInPick &&
+      !pendingOptInPick.moved &&
+      state.recordState.status === "pending" &&
+      state.recordState.id === pendingOptInPick.id
+    ) {
+      capturePendingAnchor(pendingOptInPick);
+    }
+    if (
+      delayedRefusal &&
+      !destroyed &&
+      state.recordState.status === "error" &&
+      (!state.recordState.id || state.recordState.id === delayedRefusal.id)
+    ) {
+      revealOptInRefusal(delayedRefusal.id, delayedRefusal.restoreKeyboardFocus);
+    }
     if (res.effect) {
       dispatchEffect(res.effect);
       if (focusOpts.restoreKeyboardFocus && res.effect.type === "undo") {
@@ -1236,9 +1396,7 @@ export function mountAnswerPick(host, options = {}) {
       ? focused
         ? focused.id
         : null
-      : preserveFocusId && focused && focused.id === preserveFocusId
-        ? preserveFocusId
-        : null;
+      : preserveFocusId || null;
     if (focusId) {
       const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(focusId)}"]`);
       if (el instanceof HTMLElement) {
@@ -1704,10 +1862,23 @@ export function mountAnswerPick(host, options = {}) {
           filterFn,
         ).state;
       }
+      if (
+        pendingOptInPick &&
+        (patch.choices ||
+          patch.focusedId ||
+          patch.recordState ||
+          !showList ||
+          !showOptionPick ||
+          state.recordState.status !== "pending" ||
+          state.recordState.id !== pendingOptInPick.id)
+      ) {
+        clearPendingOptInPick();
+      }
       render();
     },
     destroy() {
       destroyed = true;
+      clearPendingOptInPick();
       renderSeq += 1;
       mountedRoots.delete(root);
       root.removeEventListener("click", handleClick);
