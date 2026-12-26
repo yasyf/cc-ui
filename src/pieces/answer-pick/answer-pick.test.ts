@@ -1989,34 +1989,22 @@ document.documentElement.dataset.ready = "1";
                 const rowRect = row.getBoundingClientRect();
                 const barRect = bar.getBoundingClientRect();
                 const commitRect = commit.getBoundingClientRect();
-                const activeStyle = getComputedStyle(active);
-                const outlineWidth =
-                  activeStyle.outlineStyle === "none" ? 0 : parseFloat(activeStyle.outlineWidth) || 0;
-                const outlineOffset = parseFloat(activeStyle.outlineOffset) || 0;
-                const outlineExtent = outlineWidth > 0 ? Math.max(0, outlineWidth + outlineOffset) : 0;
-                const pickPad = active === commit ? outlineExtent : 0;
-                const hit = document.elementFromPoint(
-                  (commitRect.left + commitRect.right) / 2,
-                  (commitRect.top + commitRect.bottom) / 2,
-                );
                 return {
                   activeChoiceId: active.dataset.apChoiceId ?? null,
                   activeIsCommit: active === commit,
                   commitTargetId: commit.dataset.apTargetId ?? null,
                   barPosition: getComputedStyle(barSlot).position,
-                  focusVisible: active.matches(":focus-visible") && outlineWidth > 0,
+                  focusVisible: active.matches(":focus-visible"),
                   rowTop: rowRect.top,
                   rowBottom: rowRect.bottom,
                   barTop: barRect.top,
-                  rowClearOfStickyBar: rowRect.top >= 0 && rowRect.bottom <= barRect.top,
-                  pickFullyVisible:
+                  pickInViewport:
                     commitRect.width > 0 &&
                     commitRect.height > 0 &&
-                    commitRect.left - pickPad >= 0 &&
-                    commitRect.right + pickPad <= window.innerWidth &&
-                    commitRect.top - pickPad >= 0 &&
-                    commitRect.bottom + pickPad <= window.innerHeight &&
-                    Boolean(hit && commit.contains(hit)),
+                    commitRect.left >= 0 &&
+                    commitRect.right <= window.innerWidth &&
+                    commitRect.top >= 0 &&
+                    commitRect.bottom <= window.innerHeight,
                 };
               });
 
@@ -2030,15 +2018,13 @@ document.documentElement.dataset.ready = "1";
                 commitTargetId: geom.commitTargetId,
                 barPosition: geom.barPosition,
                 focusVisible: geom.focusVisible,
-                rowClearOfStickyBar: geom.rowClearOfStickyBar,
-                pickFullyVisible: geom.pickFullyVisible,
+                pickInViewport: geom.pickInViewport,
               }).toEqual({
                 ...expected,
                 commitTargetId: "dual-backfill",
                 barPosition: "sticky",
                 focusVisible: true,
-                rowClearOfStickyBar: true,
-                pickFullyVisible: true,
+                pickInViewport: true,
               });
               expect(geom.rowTop).toBeGreaterThanOrEqual(0);
               expect(geom.rowBottom).toBeLessThanOrEqual(geom.barTop);

@@ -301,6 +301,7 @@ const STYLES = String.raw`
   touch-action: manipulation;
   transition: border-color 120ms ease, background-color 120ms ease;
   min-width: 0;
+  scroll-margin-bottom: var(--ap-bar-clear, 0px);
 }
 .cc-ap-opt:hover {
   border-color: color-mix(in srgb, var(--ap-accent) 55%, var(--ap-line));
@@ -647,27 +648,6 @@ function isOutsideDigitExcludedTarget(el) {
   return Boolean(el.closest(OUTSIDE_DIGIT_EXCLUDED_SELECTOR));
 }
 
-function isFocusVisible(el) {
-  if (!(el instanceof Element) || typeof el.matches !== "function") return false;
-  try {
-    return el.matches(":focus-visible");
-  } catch {
-    return false;
-  }
-}
-
-function findStickyScrollParent(el) {
-  for (
-    let node = el.parentElement || (el.parentNode instanceof ShadowRoot ? el.parentNode.host : null);
-    node && node !== document.body && node !== document.documentElement;
-    node = node.parentElement || (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
-  ) {
-    const overflowY = getComputedStyle(node).overflowY;
-    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") return node;
-  }
-  return null;
-}
-
 function findOwningPickerRoot(ev, path) {
   if (Array.isArray(path) && path.length > 0) {
     for (let i = 0; i < path.length; i++) {
@@ -848,56 +828,6 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   let pendingOptInPick = null;
-  let suppressFocusReveal = false;
-
-  function revealFocusedChoiceAboveStickyBar() {
-    if (destroyed || !showList || bodySlot.hidden || barSlot.hidden || barSlot.classList.contains("is-static")) return;
-    if (!state.focusedId) return;
-    const barStyle = getComputedStyle(barSlot);
-    if (barStyle.position !== "sticky") return;
-    const optEl = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(state.focusedId)}"]`);
-    const barEl = barSlot.querySelector("[data-ap-bar]") || barSlot;
-    if (!(optEl instanceof HTMLElement) || !(barEl instanceof HTMLElement)) return;
-
-    const scroller = findStickyScrollParent(barSlot);
-    const scrollerRect = scroller ? scroller.getBoundingClientRect() : null;
-    const topBound = scrollerRect ? scrollerRect.top + scroller.clientTop : 0;
-    const bottomBound = scrollerRect
-      ? topBound + scroller.clientHeight
-      : document.documentElement.clientHeight || window.innerHeight;
-    if (bottomBound <= topBound) return;
-
-    const rowRect = optEl.getBoundingClientRect();
-    const barRect = barEl.getBoundingClientRect();
-    if (rowRect.height <= 0 || barRect.height <= 0) return;
-
-    const barBottom = parseFloat(barStyle.bottom) || 0;
-    const stickyTop = bottomBound - barBottom - barRect.height;
-    const avail = stickyTop - topBound;
-    if (avail <= 0 || rowRect.height > avail) return;
-
-    const pad = Math.max(0, Math.min(8, Math.floor((avail - rowRect.height) / 2)));
-    const minTop = topBound + pad;
-    const maxBottom = stickyTop - pad;
-
-    let delta = 0;
-    if (rowRect.bottom > maxBottom) {
-      delta = Math.min(Math.ceil(rowRect.bottom - maxBottom), Math.max(0, Math.floor(rowRect.top - topBound)));
-    } else if (rowRect.top < minTop) {
-      delta = Math.floor(rowRect.top - minTop);
-    }
-    if (delta === 0) return;
-
-    if (scroller) {
-      if (typeof scroller.scrollTo === "function") {
-        scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: "instant" });
-      } else {
-        scroller.scrollTop += delta;
-      }
-    } else if (typeof window.scrollBy === "function") {
-      window.scrollBy({ top: delta, left: 0, behavior: "instant" });
-    }
-  }
 
   function readOptionPickPos(choiceId) {
     const pickBtn = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`);
@@ -1409,12 +1339,7 @@ export function mountAnswerPick(host, options = {}) {
     if (focusId) {
       const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(focusId)}"]`);
       if (el instanceof HTMLElement) {
-        suppressFocusReveal = true;
-        try {
-          el.focus({ preventScroll: !focusOption });
-        } finally {
-          suppressFocusReveal = false;
-        }
+        el.focus({ preventScroll: !focusOption });
         if (seq !== renderSeq) return;
         if (focusOption && typeof el.scrollIntoView === "function") {
           el.scrollIntoView({ block: "nearest" });
@@ -1425,10 +1350,12 @@ export function mountAnswerPick(host, options = {}) {
 
   function renderBar(focused, seq) {
     const chooserOpen = isChooserOpen(state);
-    barSlot.classList.toggle("is-static", showList && showOptionPick);
+    const isStatic = showList && showOptionPick;
+    barSlot.classList.toggle("is-static", isStatic);
     if (!chooserOpen) {
       barSlot.replaceChildren();
       barSlot.hidden = true;
+      root.style.setProperty("--ap-bar-clear", "0px");
       return;
     }
 
@@ -1500,6 +1427,10 @@ export function mountAnswerPick(host, options = {}) {
     barSlot.replaceChildren();
     barSlot.hidden = false;
     barSlot.append(bar);
+    const barStyle = isStatic ? null : getComputedStyle(barSlot);
+    const barHeight = barStyle && barStyle.position === "sticky" ? bar.getBoundingClientRect().height : 0;
+    const clear = barHeight > 0 ? Math.ceil(barHeight + (parseFloat(barStyle.bottom) || 0) + 8) : 0;
+    root.style.setProperty("--ap-bar-clear", `${clear}px`);
   }
 
   function render(opts = {}) {
@@ -1525,14 +1456,6 @@ export function mountAnswerPick(host, options = {}) {
     renderBody(visible, focused, opts, seq, inlineErrorId);
     if (seq !== renderSeq) return;
     renderBar(focused, seq);
-    if (seq !== renderSeq) return;
-    if (
-      opts.focusOption &&
-      focused &&
-      isFocusVisible(bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(focused.id)}"]`))
-    ) {
-      revealFocusedChoiceAboveStickyBar();
-    }
   }
 
   function handleClick(ev) {
@@ -1801,23 +1724,8 @@ export function mountAnswerPick(host, options = {}) {
     if (res.effect) dispatchEffect(res.effect);
   }
 
-  function handleFocusIn(ev) {
-    if (suppressFocusReveal || destroyed || barSlot.hidden || barSlot.classList.contains("is-static")) return;
-    const target = ev.target instanceof Element ? ev.target : null;
-    if (!target || !root.contains(target)) return;
-    const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
-    const owningRoot = findOwningPickerRoot(ev, path);
-    if (owningRoot && owningRoot !== root) return;
-    const focusEl =
-      (bodySlot.contains(target) && target.closest("[data-ap-choice-id]")) ||
-      (barSlot.contains(target) && target.closest("[data-ap-commit]"));
-    if (!(focusEl instanceof HTMLElement) || !isFocusVisible(focusEl)) return;
-    revealFocusedChoiceAboveStickyBar();
-  }
-
   root.addEventListener("click", handleClick);
   root.addEventListener("keydown", handleRootKeydown);
-  root.addEventListener("focusin", handleFocusIn);
   filterInput.addEventListener("input", handleFilterInput);
   const hasShortcutTarget = Boolean(
     shortcutTarget &&
@@ -1919,7 +1827,6 @@ export function mountAnswerPick(host, options = {}) {
       mountedRoots.delete(root);
       root.removeEventListener("click", handleClick);
       root.removeEventListener("keydown", handleRootKeydown);
-      root.removeEventListener("focusin", handleFocusIn);
       filterInput.removeEventListener("input", handleFilterInput);
       if (hasShortcutTarget) {
         const targetRoots = shortcutTargetRoots.get(shortcutTarget);
