@@ -10108,10 +10108,18 @@ document.documentElement.dataset.ready = "1";
             if (!btn) throw new Error("Missing lin-12 Pick button for reentrant structural cancel check");
             window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
           });
-          expectBeforeLongRefusal(await readLongRefusalSnap());
+          const before = await readLongRefusalSnap();
+          expectBeforeLongRefusal(before);
           await page.keyboard.press("Enter");
           const pending = await readLongRefusalSnap();
           expectDelayedPending(pending);
+          expect({
+            buttonTop: pending.button?.top ?? null,
+            buttonBottom: pending.button?.bottom ?? null,
+          }).toEqual({
+            buttonTop: before.button?.top ?? null,
+            buttonBottom: before.button?.bottom ?? null,
+          });
           if (trigger === "pendingText") {
             await page.evaluate(() => {
               const st = (window as unknown as ReentrantCancelWin).__apReentrantCancel;
@@ -10137,13 +10145,17 @@ document.documentElement.dataset.ready = "1";
               activeTargetId: snap.activeTargetId,
               focusVisible: snap.focusVisible,
               scrollY: snap.scroll.y,
+              buttonTop: snap.button?.top ?? null,
+              buttonBottom: snap.button?.bottom ?? null,
               noticeWhollyVisible: snap.noticeWhollyVisible,
             }).toEqual({
               activeTag: "BODY",
               activeOptionPick: null,
               activeTargetId: null,
               focusVisible: false,
-              scrollY: pending.scroll.y,
+              scrollY: before.scroll.y,
+              buttonTop: pending.button?.top ?? null,
+              buttonBottom: pending.button?.bottom ?? null,
               noticeWhollyVisible: false,
             });
           }
