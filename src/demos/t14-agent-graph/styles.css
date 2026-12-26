@@ -1,0 +1,23 @@
+@import "../../shadcn/styles.css";
+@source "../../shadcn";
+@source "../../pieces/agent-shared";
+@source "../../pieces/agent-graph";
+@source "./";
+
+@media (pointer: coarse), (any-pointer: coarse), (max-width: 639px) {
+  [data-t14-agent-graph-root] button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-t14-agent-graph-root],
+  [data-t14-agent-graph-root] *,
+  [data-t14-agent-graph-root] *::before,
+  [data-t14-agent-graph-root] *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,7 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { T14AgentGraphApp } from "../../demos/t14-agent-graph/app.tsx";
+import {
+  PRACTICE_BANNER_TEXT,
+  T14_BUILDER_WAIT_TEXT,
+  T14_GRAPH_AGENTS,
+  T14_GRAPH_MODEL,
+  T14_GRAPH_SUMMARY_TEXT,
+  T14_GRAPH_TOOLS,
+  T14_GRAPH_USES,
+} from "../../demos/t14-agent-graph/data.ts";
 import {
   buildPieceFixture,
   withPiecePage,
@@ -312,6 +323,115 @@ describe("agent-graph pure model, formatting, and validation", () => {
         }),
       ).toThrow(TypeError);
     }
+  });
+
+  test("t14-agent-graph demo renders Orchard T-14 snapshot with explicit Builder wait only and served assets under 400000 bytes", () => {
+    expect(T14_GRAPH_AGENTS.map((a) => [a.id, a.label, a.role, a.taskWait])).toEqual([
+      ["builder", "Builder", "Two runs combined", "Waiting on you: dec-B Merge T-14"],
+      ["reviewer", "Reviewer", "First review only", undefined],
+    ]);
+    expect(T14_GRAPH_TOOLS.map((t) => [t.id, t.label])).toEqual([
+      ["read_file", "read_file"],
+      ["edit_file", "edit_file"],
+      ["run_tests", "run_tests"],
+      ["grep", "grep"],
+    ]);
+    expect(T14_GRAPH_USES).toEqual([
+      { agentId: "builder", toolId: "read_file", count: 2 },
+      { agentId: "builder", toolId: "edit_file", count: 2 },
+      { agentId: "builder", toolId: "run_tests", count: 3 },
+      { agentId: "builder", toolId: "grep", count: 2 },
+      { agentId: "reviewer", toolId: "read_file", count: 1 },
+      { agentId: "reviewer", toolId: "run_tests", count: 1 },
+      { agentId: "reviewer", toolId: "grep", count: 1 },
+    ]);
+    expect(T14_GRAPH_MODEL.uses).toHaveLength(7);
+    expect(T14_GRAPH_SUMMARY_TEXT).toBe("2 agents · 4 tools · 7 connections");
+
+    const closedHtml = renderToStaticMarkup(React.createElement(T14AgentGraphApp));
+    expect(closedHtml).toContain('data-piece="agent-graph"');
+    expect(closedHtml).toContain(PRACTICE_BANNER_TEXT);
+    expect(closedHtml).toContain("Practice · invented data · nothing is sent");
+    expect(closedHtml).toContain(
+      "Read-only Orchard T-14 snapshot after second review · 8:00 AM",
+    );
+    expect(closedHtml).toContain("2 agents · 4 tools · 7 connections");
+    expect(closedHtml).toContain("1 task waiting");
+    expect(closedHtml).toContain("not inferred from tool calls");
+    expect(closedHtml).not.toContain('data-slot="graph-detail"');
+    expect(closedHtml).not.toContain("dec-B");
+    expect(closedHtml).not.toContain("Waiting on you");
+
+    const builderHtml = renderToStaticMarkup(
+      React.createElement(T14AgentGraphApp, {
+        initialSelectedId: formatAgentNodeId("builder"),
+      }),
+    );
+    expect(builderHtml).toContain('data-slot="graph-detail-wait"');
+    expect(builderHtml).toContain("bg-amber-50");
+    expect(builderHtml).toContain("text-amber-950");
+    expect(builderHtml).toContain(T14_BUILDER_WAIT_TEXT);
+    expect(builderHtml).toContain(">Waiting on you: dec-B Merge T-14</p>");
+    expect(builderHtml).not.toContain("Waiting on you: Waiting on you:");
+    expect(builderHtml).not.toContain("Task waiting: Task waiting");
+    expect(builderHtml).toContain("read_file · 2 uses");
+    expect(builderHtml).toContain("edit_file · 2 uses");
+    expect(builderHtml).toContain("run_tests · 3 uses");
+    expect(builderHtml).toContain("grep · 2 uses");
+
+    const reviewerHtml = renderToStaticMarkup(
+      React.createElement(T14AgentGraphApp, {
+        initialSelectedId: formatAgentNodeId("reviewer"),
+      }),
+    );
+    expect(reviewerHtml).toContain("read_file · 1 use");
+    expect(reviewerHtml).toContain("run_tests · 1 use");
+    expect(reviewerHtml).toContain("grep · 1 use");
+    expect(reviewerHtml).not.toContain('data-slot="graph-detail-wait"');
+    expect(reviewerHtml).not.toContain("dec-B");
+    expect(reviewerHtml).not.toContain("Waiting on you");
+
+    const editToolHtml = renderToStaticMarkup(
+      React.createElement(T14AgentGraphApp, {
+        initialSelectedId: formatToolNodeId("edit_file"),
+      }),
+    );
+    expect(editToolHtml).toContain("Used by agents (1)");
+    expect(editToolHtml).toContain("Builder · 2 uses");
+    expect(editToolHtml).not.toContain('data-slot="graph-detail-wait"');
+    expect(editToolHtml).not.toContain("dec-B");
+    expect(editToolHtml).not.toContain("Waiting on you");
+
+    const demoSrcDir = resolve(import.meta.dir, "../../demos/t14-agent-graph");
+    const demoOutDir = resolve(import.meta.dir, "../../../demos/t14-agent-graph");
+    const bundlePath = resolve(demoOutDir, "t14-agent-graph.js");
+    const htmlPath = resolve(demoOutDir, "index.html");
+    const noticesPath = resolve(
+      demoOutDir,
+      "t14-agent-graph.THIRD-PARTY-NOTICES.txt",
+    );
+    for (const filePath of [bundlePath, htmlPath, noticesPath]) {
+      expect(existsSync(filePath)).toBe(true);
+    }
+    const totalServedBytes =
+      statSync(bundlePath).size +
+      statSync(htmlPath).size +
+      statSync(noticesPath).size;
+    expect(totalServedBytes).toBeLessThanOrEqual(400_000);
+
+    const bundle = readFileSync(bundlePath, "utf8");
+    const scan = new Bun.Transpiler({ loader: "js" }).scan(bundle);
+    expect(scan.imports).toEqual([]);
+    expect(scan.exports).toContain("mountT14AgentGraph");
+    expect(scan.exports).toContain("mount");
+    expect(/@property\b/.test(bundle)).toBe(false);
+
+    const indexHtml = readFileSync(htmlPath, "utf8");
+    expect(indexHtml).toContain("./t14-agent-graph.js");
+    expect(indexHtml).not.toMatch(/https?:\/\//);
+    expect(readFileSync(noticesPath, "utf8")).toBe(
+      readFileSync(resolve(demoSrcDir, "THIRD-PARTY-NOTICES.txt"), "utf8"),
+    );
   });
 });
 
