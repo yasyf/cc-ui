@@ -779,6 +779,13 @@ export function mountAnswerPick(host, options = {}) {
     return activeEl === btn;
   }
 
+  function hasExplicitFocus() {
+    const rootNode = root.getRootNode ? root.getRootNode() : document;
+    const shadowActive = rootNode instanceof ShadowRoot ? rootNode.activeElement : null;
+    const docActive = document.activeElement;
+    return Boolean(shadowActive || (docActive && docActive !== document.body && docActive !== document.documentElement));
+  }
+
   function restoreKeyboardOptInFocus(kind, id, opts = {}) {
     if (destroyed || !showList || !showOptionPick) return;
     let target = null;
@@ -793,12 +800,58 @@ export function mountAnswerPick(host, options = {}) {
       target = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(id)}"]`);
     }
     if (!(target instanceof HTMLButtonElement) || target.disabled) return;
-    const rootNode = root.getRootNode ? root.getRootNode() : document;
-    const shadowActive = rootNode instanceof ShadowRoot ? rootNode.activeElement : null;
-    const docActive = document.activeElement;
-    if (shadowActive || (docActive && docActive !== document.body && docActive !== document.documentElement)) return;
+    if (hasExplicitFocus()) return;
     if (opts.preventScroll) target.focus({ preventScroll: true });
     else target.focus();
+  }
+
+  function revealOptInRefusal(choiceId, restoreKeyboardFocus) {
+    if (destroyed || state.recordState.status !== "error") return;
+    if (restoreKeyboardFocus) {
+      restoreKeyboardOptInFocus("pick", choiceId, { preventScroll: true });
+    }
+    if (showList && showOptionPick && !bodySlot.hidden && state.recordState.id === choiceId) {
+      const inlineError = bodySlot.querySelector('.cc-ap-list > [data-ap-state="error"]');
+      if (inlineError instanceof HTMLElement) {
+        const pickBtn = bodySlot.querySelector(
+          `[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`,
+        );
+        if (pickBtn instanceof HTMLElement && typeof pickBtn.scrollIntoView === "function") {
+          pickBtn.scrollIntoView({ block: "nearest" });
+        }
+        if (typeof inlineError.scrollIntoView === "function") {
+          inlineError.scrollIntoView({ block: "nearest" });
+        }
+      }
+    }
+  }
+
+  let pendingOptInPick = null;
+
+  function readOptionPickPos(choiceId) {
+    const pickBtn = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`);
+    if (!(pickBtn instanceof HTMLElement)) return null;
+    const rect = pickBtn.getBoundingClientRect();
+    return { top: rect.top, left: rect.left };
+  }
+
+  function trackPendingOptInPick(choiceId, restoreKeyboardFocus) {
+    pendingOptInPick = null;
+    if (destroyed || !showList || !showOptionPick || bodySlot.hidden) return;
+    const pos = readOptionPickPos(choiceId);
+    if (!pos) return;
+    pendingOptInPick = {
+      id: choiceId,
+      restoreKeyboardFocus: Boolean(restoreKeyboardFocus),
+      top: pos.top,
+      left: pos.left,
+    };
+  }
+
+  function hasPendingMoved(entry) {
+    if (!entry || hasExplicitFocus()) return true;
+    const pos = readOptionPickPos(entry.id);
+    return !pos || Math.abs(pos.top - entry.top) > 1 || Math.abs(pos.left - entry.left) > 1;
   }
 
   function apply(action, focusOpts = {}) {
@@ -827,32 +880,64 @@ export function mountAnswerPick(host, options = {}) {
       }
       const res = reducePick(state, { type: "activate", id: choiceId }, filterFn);
       if (!res.effect) return;
+      pendingOptInPick = null;
       state = res.state;
       render();
       if (!destroyed) {
         dispatchEffect(res.effect);
         if (!destroyed) {
-          const isError = state.recordState.status === "error";
-          if (focusOpts.restoreKeyboardFocus) {
-            restoreKeyboardOptInFocus("pick", choiceId, { preventScroll: isError });
-          }
-          if (isError && showList && showOptionPick && !bodySlot.hidden && state.recordState.id === choiceId) {
-            const inlineError = bodySlot.querySelector('.cc-ap-list > [data-ap-state="error"]');
-            if (inlineError instanceof HTMLElement) {
-              const pickBtn = bodySlot.querySelector(
-                `[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`,
-              );
-              if (pickBtn instanceof HTMLElement && typeof pickBtn.scrollIntoView === "function") {
-                pickBtn.scrollIntoView({ block: "nearest" });
-              }
-              if (typeof inlineError.scrollIntoView === "function") {
-                inlineError.scrollIntoView({ block: "nearest" });
-              }
-            }
+          if (state.recordState.status === "error") {
+            revealOptInRefusal(choiceId, focusOpts.restoreKeyboardFocus);
+          } else if (state.recordState.status === "pending" && state.recordState.id === choiceId) {
+            trackPendingOptInPick(choiceId, focusOpts.restoreKeyboardFocus);
+          } else if (focusOpts.restoreKeyboardFocus) {
+            restoreKeyboardOptInFocus("pick", choiceId);
           }
         }
       }
       return;
+    }
+
+    const prevState = state;
+    let delayedRefusal = null;
+    let preserveFocusId = null;
+    if (action.type === "setRecordState") {
+      const matchingPending =
+        showList &&
+        showOptionPick &&
+        pendingOptInPick &&
+        prevState.recordState.status === "pending" &&
+        prevState.recordState.id === pendingOptInPick.id
+          ? pendingOptInPick
+          : null;
+      if (matchingPending) {
+        const nextStatus = action.recordState && action.recordState.status;
+        const nextId = action.recordState && action.recordState.id;
+        if (nextStatus !== "pending" || nextId !== matchingPending.id) {
+          if (!hasPendingMoved(matchingPending) && nextStatus === "error" && nextId === matchingPending.id) {
+            delayedRefusal = {
+              id: matchingPending.id,
+              restoreKeyboardFocus: matchingPending.restoreKeyboardFocus,
+            };
+          }
+          pendingOptInPick = null;
+        }
+        if (!delayedRefusal) {
+          const rootNode = root.getRootNode ? root.getRootNode() : document;
+          const activeEl = rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement;
+          const activeOpt =
+            activeEl instanceof Element && bodySlot.contains(activeEl)
+              ? activeEl.closest("[data-ap-choice-id]")
+              : null;
+          if (activeOpt instanceof HTMLElement && activeOpt.dataset.apChoiceId) {
+            preserveFocusId = activeOpt.dataset.apChoiceId;
+          }
+        }
+      } else {
+        pendingOptInPick = null;
+      }
+    } else if (action.type !== "clearIgnoredDigits") {
+      pendingOptInPick = null;
     }
 
     const res = reducePick(state, action, filterFn);
@@ -861,6 +946,17 @@ export function mountAnswerPick(host, options = {}) {
       focusOpts.focusOption ||
       Boolean(res.effect && res.effect.moveDomFocus);
     render({ focusOption: shouldFocusOption });
+    if (
+      delayedRefusal &&
+      !destroyed &&
+      state.recordState.status === "error" &&
+      state.recordState.id === delayedRefusal.id
+    ) {
+      revealOptInRefusal(delayedRefusal.id, delayedRefusal.restoreKeyboardFocus);
+    } else if (preserveFocusId && !destroyed && !shouldFocusOption && !bodySlot.hidden && !hasExplicitFocus()) {
+      const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(preserveFocusId)}"]`);
+      if (el instanceof HTMLElement) el.focus({ preventScroll: true });
+    }
     if (res.effect) {
       dispatchEffect(res.effect);
       if (focusOpts.restoreKeyboardFocus && res.effect.type === "undo") {
@@ -1703,6 +1799,18 @@ export function mountAnswerPick(host, options = {}) {
           { type: "setRecordState", recordState: patch.recordState, keepChooserOpen: Boolean(patch.keepChooserOpen) },
           filterFn,
         ).state;
+      }
+      if (
+        pendingOptInPick &&
+        (patch.choices ||
+          patch.focusedId ||
+          patch.recordState ||
+          !showList ||
+          !showOptionPick ||
+          state.recordState.status !== "pending" ||
+          state.recordState.id !== pendingOptInPick.id)
+      ) {
+        pendingOptInPick = null;
       }
       render();
     },
