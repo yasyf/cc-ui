@@ -519,8 +519,8 @@ function AgentLineSwatch({ index }: { index: number }) {
   );
 }
 
-const EDGE_START_X = 15;
-const EDGE_END_X = 105;
+const EDGE_START_X = 10;
+const EDGE_END_X = 110;
 
 function GraphEdgesSvg({
   agentCount,
