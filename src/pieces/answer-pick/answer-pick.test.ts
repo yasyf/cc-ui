@@ -9689,6 +9689,203 @@ document.documentElement.dataset.ready = "1";
             },
           }),
         );
+
+        // Scoped status styles: default non-opt-in status cards keep fc424779 defaults
+        const scopedStyleCheck = await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              mountAnswerPick: (host: Element, opts: Record<string, unknown>) => { destroy: () => void };
+              initialChoices: Array<{ id: string; label: string }>;
+            };
+          }).__apControls;
+          const defaultHost = document.createElement("div");
+          document.body.append(defaultHost);
+          const defaultHandle = api.mountAnswerPick(defaultHost, {
+            choices: api.initialChoices,
+            showList: true,
+            showOptionPick: false,
+            showPreview: false,
+            recordState: {
+              status: "error",
+              id: "c-1",
+              label: "Alpha plan",
+              message: "Default host refusal.",
+              detail: "Status slot only.",
+            },
+          });
+          const card = defaultHost.querySelector('[data-ap-state="error"]');
+          const cs = card ? getComputedStyle(card) : null;
+          const styleEl = document.getElementById("cc-answer-pick-styles");
+          const sheet = styleEl instanceof HTMLStyleElement ? styleEl.sheet : null;
+          const statusRule = sheet
+            ? Array.from(sheet.cssRules).find(
+                (r): r is CSSStyleRule => r instanceof CSSStyleRule && r.selectorText === ".cc-ap-status",
+              )
+            : null;
+          const result = {
+            defaultInList: Boolean(card?.closest(".cc-ap-list")),
+            defaultMaxWidth: cs?.getPropertyValue("max-width") ?? null,
+            defaultScrollMargin: cs
+              ? ["top", "right", "bottom", "left"].map((s) => cs.getPropertyValue(`scroll-margin-${s}`))
+              : null,
+            ruleProps: statusRule
+              ? ["min-width", "max-width", "scroll-margin-top"].map((p) => statusRule.style.getPropertyValue(p))
+              : null,
+          };
+          defaultHandle.destroy();
+          defaultHost.remove();
+          return result;
+        });
+        expect(scopedStyleCheck).toEqual({
+          defaultInList: false,
+          defaultMaxWidth: "none",
+          defaultScrollMargin: ["0px", "0px", "0px", "0px"],
+          ruleProps: ["", "", ""],
+        });
+
+        // Bordered scroll container: a Pick focus ring clipped by the inner border/scrollbar scrolls clear
+        await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              mountAnswerPick: (
+                host: Element,
+                opts: Record<string, unknown>,
+              ) => { setRecordState: (rs: Record<string, unknown>) => void; destroy: () => void };
+              manyChoices: Array<{ id: string; label: string }>;
+              logFocus: (choice: { id: string; label: string }) => void;
+            };
+          }).__apControls;
+          const scroller = document.createElement("div");
+          scroller.id = "bordered-refusal-scroller";
+          scroller.style.cssText =
+            "width:296px;height:280px;overflow:auto;border:12px solid #888;padding:12px;box-sizing:border-box;";
+          const host = document.createElement("div");
+          host.id = "bordered-refusal-host";
+          scroller.append(host);
+          document.body.append(scroller);
+          let handle: { setRecordState: (rs: Record<string, unknown>) => void; destroy: () => void } | null = null;
+          handle = api.mountAnswerPick(host, {
+            choices: api.manyChoices,
+            showList: true,
+            showOptionPick: true,
+            showPreview: false,
+            filterable: null,
+            focusedId: "lin-1",
+            recordState: { status: "idle" },
+            onFocus: api.logFocus,
+            onPick(choice: { id: string; label: string }) {
+              handle?.setRecordState({
+                status: "error",
+                id: choice.id,
+                label: choice.label,
+                message: `Caller refused "${choice.label}". Nothing was recorded.`,
+                detail: "Retry or focus another choice.",
+              });
+            },
+          });
+          (window as unknown as Record<string, unknown>).__apBorderedRefusal = { scroller, handle };
+        });
+        await page.locator('#bordered-refusal-host [data-ap-choice-id="lin-6"]').focus();
+        await page.keyboard.press("Tab");
+
+        const readBorderedSnap = (clipTopRing = false) =>
+          page.evaluate((shouldClip) => {
+            const scroller = document.getElementById("bordered-refusal-scroller");
+            const btn =
+              scroller?.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="lin-6"]') ?? null;
+            if (!scroller || !btn) throw new Error("Missing bordered refusal fixture");
+            if (shouldClip) {
+              scroller.scrollIntoView({ block: "center" });
+              const top0 = scroller.getBoundingClientRect().top + scroller.clientTop;
+              scroller.scrollTop += btn.getBoundingClientRect().top - (top0 + 2);
+            }
+            const sr = scroller.getBoundingClientRect();
+            const innerLeft = sr.left + scroller.clientLeft;
+            const innerTop = sr.top + scroller.clientTop;
+            const innerRight = innerLeft + scroller.clientWidth;
+            const innerBottom = innerTop + scroller.clientHeight;
+            const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+            const bst = getComputedStyle(btn);
+            const ow = bst.outlineStyle !== "none" ? parseFloat(bst.outlineWidth) || 0 : 0;
+            const ext = active === btn && ow > 0 ? Math.max(0, ow + (parseFloat(bst.outlineOffset) || 0)) : 0;
+            const br = btn.getBoundingClientRect();
+            const inInner = (el: Element | null, pad = 0) => {
+              if (!el) return false;
+              const r = el.getBoundingClientRect();
+              return (
+                r.width > 0 &&
+                r.height > 0 &&
+                r.left - pad >= innerLeft &&
+                r.right + pad <= innerRight &&
+                r.top - pad >= innerTop &&
+                r.bottom + pad <= innerBottom
+              );
+            };
+            const notice = scroller.querySelector<HTMLElement>('.cc-ap-list > [data-ap-state="error"]');
+            const nst = notice ? getComputedStyle(notice) : null;
+            return {
+              scrollTop: Math.round(scroller.scrollTop * 10) / 10,
+              activeTargetId: active?.dataset.apTargetId ?? null,
+              focusVisible: Boolean(active === btn && btn.matches(":focus-visible") && ow > 0),
+              ringClippedByBorder: br.top >= innerTop && br.top - ext < innerTop && br.top - ext >= sr.top,
+              buttonWithRingInsideScrollport: inInner(btn, ext),
+              noticeInsideScrollport: inInner(notice, 0),
+              inlineStyle: nst
+                ? {
+                    minWidth: nst.getPropertyValue("min-width"),
+                    maxWidth: nst.getPropertyValue("max-width"),
+                    scrollMargin: ["top", "right", "bottom", "left"].map((s) =>
+                      nst.getPropertyValue(`scroll-margin-${s}`),
+                    ),
+                  }
+                : null,
+            };
+          }, clipTopRing);
+
+        const beforeBordered = await readBorderedSnap(true);
+        expect({
+          activeTargetId: beforeBordered.activeTargetId,
+          focusVisible: beforeBordered.focusVisible,
+          ringClippedByBorder: beforeBordered.ringClippedByBorder,
+        }).toEqual({
+          activeTargetId: "lin-6",
+          focusVisible: true,
+          ringClippedByBorder: true,
+        });
+
+        await page.keyboard.press("Enter");
+        const afterBordered = await readBorderedSnap();
+        await waitRefusalSettled();
+        const settledBordered = await readBorderedSnap();
+        await page.evaluate(() => {
+          const st = (window as unknown as {
+            __apBorderedRefusal?: { scroller: HTMLElement; handle: { destroy: () => void } };
+          }).__apBorderedRefusal;
+          st?.handle.destroy();
+          st?.scroller.remove();
+          delete (window as unknown as Record<string, unknown>).__apBorderedRefusal;
+        });
+
+        for (const snap of [afterBordered, settledBordered]) {
+          expect(snap.scrollTop).toBeLessThan(beforeBordered.scrollTop);
+          expect({
+            activeTargetId: snap.activeTargetId,
+            focusVisible: snap.focusVisible,
+            buttonWithRingInsideScrollport: snap.buttonWithRingInsideScrollport,
+            noticeInsideScrollport: snap.noticeInsideScrollport,
+            inlineStyle: snap.inlineStyle,
+          }).toEqual({
+            activeTargetId: "lin-6",
+            focusVisible: true,
+            buttonWithRingInsideScrollport: true,
+            noticeInsideScrollport: true,
+            inlineStyle: {
+              minWidth: "0px",
+              maxWidth: "100%",
+              scrollMargin: ["8px", "8px", "8px", "8px"],
+            },
+          });
+        }
         expect(errors).toEqual([]);
       } finally {
         await context.close();
