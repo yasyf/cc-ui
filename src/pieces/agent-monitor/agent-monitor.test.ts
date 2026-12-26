@@ -10,6 +10,7 @@ import {
   type PieceViewport,
 } from "../../../test/agent-piece-fixture.ts";
 import { activateControl } from "../../../test/applet-browser-helpers.ts";
+import { formatDurationSec } from "../agent-timing/index.tsx";
 import {
   AgentMonitor,
   HIDE_FINISHED_STEPS_TEXT,
@@ -23,7 +24,6 @@ import {
   buildAgentMonitorModel,
   formatMonitorClock,
   formatMonitorCost,
-  formatMonitorDuration,
   formatShowFinishedLabel,
   validateAgentMonitorProps,
   type AgentMonitorFinishedStep,
@@ -133,6 +133,17 @@ const LONG_NARROW_FIXTURE: AgentMonitorProps = {
   ],
 };
 
+const B2_INITIAL_ROWS = [
+  { time: "6:41 AM", tool: "read_file", duration: "0.1 s", outcome: "Succeeded" },
+  { time: "6:42 AM", tool: "grep", duration: "0.4 s", outcome: "Succeeded" },
+  { time: "6:43 AM", tool: "edit_file", duration: "1 s", outcome: "Succeeded" },
+];
+
+const B2_ENDED_ROWS = [
+  ...B2_INITIAL_ROWS,
+  { time: "6:44 AM", tool: "run_tests", duration: "3m 10s", outcome: "Succeeded" },
+];
+
 const NARROW_320_VIEWPORT: PieceViewport = {
   name: "narrow-320",
   width: 320,
@@ -155,7 +166,7 @@ const DESKTOP_1280_VIEWPORT: PieceViewport = {
 };
 
 describe("agent-monitor pure model, formatting, and validation", () => {
-  test("derives distinct run and step elapsed times, oldest-first order, and explicit cost without real clock", () => {
+  test("derives distinct run and step elapsed times, stable oldest-first order, and explicit cost without real clock", () => {
     const running = buildAgentMonitorModel({
       ...B2_RUNNING_FIXTURE,
       // Out-of-order input verifies oldest-first chronological sorting.
@@ -167,13 +178,13 @@ describe("agent-monitor pure model, formatting, and validation", () => {
     });
     expect(running.isEnded).toBe(false);
     expect(running.runElapsedSec).toBe(240);
-    expect(formatMonitorDuration(running.runElapsedSec)).toBe("4 min");
+    expect(formatDurationSec(running.runElapsedSec)).toBe("4 min");
     expect(running.currentStep).toEqual({
       tool: "run_tests",
       startedAtSec: secAt(6, 44),
       elapsedSec: 60,
     });
-    expect(formatMonitorDuration(running.currentStep!.elapsedSec)).toBe("1 min");
+    expect(formatDurationSec(running.currentStep!.elapsedSec)).toBe("1 min");
     expect(running.cost).toEqual({
       isReported: true,
       dollars: 0.72,
@@ -181,19 +192,29 @@ describe("agent-monitor pure model, formatting, and validation", () => {
     });
     expect(running.cost.text).not.toMatch(/final|at least|estimat/i);
     expect(
-      running.finishedSteps.map((s) => [
-        s.tool,
-        formatMonitorClock(s.startedAtSec),
-        s.durationText,
-        s.outcomeLabel,
-      ]),
-    ).toEqual([
-      ["read_file", "6:41 AM", "0.1 s", "Succeeded"],
-      ["grep", "6:42 AM", "0.4 s", "Succeeded"],
-      ["edit_file", "6:43 AM", "1 s", "Succeeded"],
-    ]);
+      running.finishedSteps.map((s) => ({
+        time: formatMonitorClock(s.startedAtSec),
+        tool: s.tool,
+        duration: s.durationText,
+        outcome: s.outcomeLabel,
+      })),
+    ).toEqual(B2_INITIAL_ROWS);
     expect(formatShowFinishedLabel(1)).toBe("Show 1 finished step");
     expect(formatShowFinishedLabel(3)).toBe("Show 3 finished steps");
+
+    const tiedOrder = buildAgentMonitorModel({
+      ...B2_RUNNING_FIXTURE,
+      finishedSteps: [
+        { id: "t-late", tool: "edit_file", startedAtSec: secAt(6, 43) },
+        { id: "t-a", tool: "read_file", startedAtSec: secAt(6, 41) },
+        { id: "t-b", tool: "grep", startedAtSec: secAt(6, 41) },
+      ],
+    });
+    expect(tiedOrder.finishedSteps.map((s) => s.id)).toEqual([
+      "t-a",
+      "t-b",
+      "t-late",
+    ]);
 
     const ended = buildAgentMonitorModel({
       ...B2_ENDED_FIXTURE,
@@ -202,7 +223,7 @@ describe("agent-monitor pure model, formatting, and validation", () => {
     });
     expect(ended.isEnded).toBe(true);
     expect(ended.runElapsedSec).toBe(660);
-    expect(formatMonitorDuration(ended.runElapsedSec)).toBe("11 min");
+    expect(formatDurationSec(ended.runElapsedSec)).toBe("11 min");
     expect(ended.currentStep).toBeNull();
     expect(ended.cost).toEqual({
       isReported: true,
@@ -210,18 +231,24 @@ describe("agent-monitor pure model, formatting, and validation", () => {
       text: "$1.20",
     });
     expect(
-      ended.finishedSteps.map((s) => [
-        s.tool,
-        formatMonitorClock(s.startedAtSec),
-        s.durationText,
-        s.outcomeLabel,
-      ]),
-    ).toEqual([
-      ["read_file", "6:41 AM", "0.1 s", "Succeeded"],
-      ["grep", "6:42 AM", "0.4 s", "Succeeded"],
-      ["edit_file", "6:43 AM", "1 s", "Succeeded"],
-      ["run_tests", "6:44 AM", "3 min 10 s", "Succeeded"],
-    ]);
+      ended.finishedSteps.map((s) => ({
+        time: formatMonitorClock(s.startedAtSec),
+        tool: s.tool,
+        duration: s.durationText,
+        outcome: s.outcomeLabel,
+      })),
+    ).toEqual(B2_ENDED_ROWS);
+
+    const endedAfterHtml = renderToStaticMarkup(
+      React.createElement(AgentMonitor, {
+        ...B2_ENDED_FIXTURE,
+        snapshotAtSec: secAt(7, 0),
+      }),
+    );
+    expect(endedAfterHtml).toContain("Started 6:41 AM · Ended 6:52 AM");
+    expect(endedAfterHtml).toContain("No active step.");
+    expect(endedAfterHtml).not.toContain("Snapshot");
+    expect(endedAfterHtml.match(/6:52 AM/g) ?? []).toHaveLength(1);
 
     expect([
       formatMonitorClock(0),
@@ -229,13 +256,6 @@ describe("agent-monitor pure model, formatting, and validation", () => {
       formatMonitorClock(secAt(12, 0)),
       formatMonitorClock(secAt(24, 0)),
     ]).toEqual(["12:00 AM", "6:44:15 AM", "12:00 PM", "+1d 12:00 AM"]);
-    expect([
-      formatMonitorDuration(0),
-      formatMonitorDuration(0.012),
-      formatMonitorDuration(59.999),
-      formatMonitorDuration(190),
-      formatMonitorDuration(3670),
-    ]).toEqual(["0 s", "12 ms", "59.999 s", "3 min 10 s", "1 h 1 min 10 s"]);
   });
 
   test("handles absent cost, unreported zero placeholders, missing fields, and empty finished list without false success", () => {
@@ -335,20 +355,9 @@ describe("agent-monitor pure model, formatting, and validation", () => {
     expect(endedNoStatusHtml).not.toContain("Succeeded");
   });
 
-  test("validates bounds, decimal step fit, current-step exclusivity after end, and display-safe text", () => {
+  test("validates bounds, current-step exclusivity after end, and display-safe text", () => {
     expect(() => validateAgentMonitorProps(B2_RUNNING_FIXTURE)).not.toThrow();
     expect(() => validateAgentMonitorProps(B2_ENDED_FIXTURE)).not.toThrow();
-    expect(() =>
-      validateAgentMonitorProps({
-        agent: "Builder",
-        startedAtSec: 0.1,
-        snapshotAtSec: 0.3,
-        endedAtSec: 0.3,
-        finishedSteps: [
-          { id: "exact", tool: "read_file", startedAtSec: 0.1, durationSec: 0.2 },
-        ],
-      }),
-    ).not.toThrow();
 
     const invalidCases: AgentMonitorProps[] = [
       { ...B2_ENDED_FIXTURE, currentStep: { tool: "run_tests", startedAtSec: secAt(6, 44) } },
@@ -368,18 +377,8 @@ describe("agent-monitor pure model, formatting, and validation", () => {
         ],
       },
       {
-        agent: "Builder",
-        startedAtSec: 0.1,
-        snapshotAtSec: 0.3,
-        endedAtSec: 0.3,
-        finishedSteps: [
-          {
-            id: "overflow",
-            tool: "read_file",
-            startedAtSec: 0.1,
-            durationSec: 0.200000000001,
-          },
-        ],
+        ...B2_RUNNING_FIXTURE,
+        finishedSteps: [{ ...B2_INITIAL_STEPS[0]!, durationSec: 241 }],
       },
       { ...B2_RUNNING_FIXTURE, cost: { dollars: -0.01 } },
       { ...B2_RUNNING_FIXTURE, agent: "   " },
@@ -465,8 +464,10 @@ document.documentElement.dataset.fixtureReady = "yes";
           row.querySelector('[data-slot="monitor-step-duration"]')?.textContent?.trim() ?? "",
         outcome:
           row.querySelector('[data-slot="monitor-step-outcome"]')?.textContent?.trim() ?? "",
-        buttonCount: row.querySelectorAll("button").length,
       }));
+      const rowButtonCount = card.querySelectorAll(
+        '[data-slot="monitor-finished-row"] button',
+      ).length;
       const limitsNotes = Array.from(
         card.querySelectorAll('[data-slot="monitor-limits-note"]'),
       ).map((el) => el.textContent?.trim() ?? "");
@@ -499,6 +500,8 @@ document.documentElement.dataset.fixtureReady = "yes";
           card.querySelector('[data-slot="monitor-run-elapsed"]')?.textContent?.trim() ?? null,
         runWindow:
           card.querySelector('[data-slot="monitor-run-window"]')?.textContent?.trim() ?? null,
+        costLabel:
+          card.querySelector('[data-slot="monitor-cost"] dt')?.textContent?.trim() ?? null,
         costText:
           card.querySelector('[data-slot="monitor-cost-value"]')?.textContent?.trim() ?? null,
         emptyText:
@@ -507,17 +510,50 @@ document.documentElement.dataset.fixtureReady = "yes";
           toggle?.querySelector('[data-slot="monitor-toggle-label"]')?.textContent?.trim() ?? null,
         toggleExpanded: toggle?.getAttribute("aria-expanded") ?? null,
         toggleSlot: toggle?.getAttribute("data-slot") ?? null,
+        finishedLabelCount: card.querySelectorAll('[aria-label="Finished steps"]').length,
         toggleRect: rectOf("button[data-monitor-toggle]"),
         runClockRect: rectOf('[data-slot="monitor-run-clock"]'),
         stepClockRect: rectOf('[data-slot="monitor-step-clock"]'),
         costRect: rectOf('[data-slot="monitor-cost"]'),
         buttonCount: card.querySelectorAll("button").length,
+        rowButtonCount,
         svgCount: card.querySelectorAll("svg").length,
         rows,
         limitsNotes,
         noteIsAfterList,
       };
     });
+
+  type MonitorState = Awaited<ReturnType<typeof readMonitorState>>;
+
+  const renderMonitorSpec = (
+    page: Page,
+    spec: AgentMonitorProps,
+    remount = true,
+  ) =>
+    page.evaluate(
+      ({
+        next,
+        shouldRemount,
+      }: {
+        next: AgentMonitorProps;
+        shouldRemount: boolean;
+      }) => {
+        (
+          window as unknown as {
+            __renderMonitorSpec: (spec: AgentMonitorProps, remount?: boolean) => void;
+          }
+        ).__renderMonitorSpec(next, shouldRemount);
+      },
+      { next: spec, shouldRemount: remount },
+    );
+
+  const holdKey = async (page: Page, key: string) => {
+    await page.keyboard.down(key);
+    await page.keyboard.down(key);
+    await page.keyboard.down(key);
+    await page.keyboard.up(key);
+  };
 
   const expectVisibleInViewport = (
     rect: { left: number; right: number; top: number; bottom: number; width: number; height: number } | null,
@@ -533,100 +569,97 @@ document.documentElement.dataset.fixtureReady = "yes";
     expect(rect!.bottom).toBeLessThanOrEqual(vh + 1);
   };
 
+  const expectRunningCardInView = (
+    state: MonitorState,
+    viewport: PieceViewport,
+  ) => {
+    expect(state.viewportWidth).toBe(viewport.width);
+    expect(state.viewportHeight).toBe(viewport.height);
+    expect(state.overflow).toBe(false);
+    expect(state.cardSlot).toBe("card");
+    expect(state.agent).toBe("Builder");
+    expect(state.runId).toBe("B2");
+    expect(state.taskId).toBe("T-14");
+    expect(state.status).toBe("Working");
+    expect(state.currentTool).toBe("run_tests");
+    expect(state.stepElapsed).toBe("1 min");
+    expect(state.stepSince).toBe("since 6:44 AM");
+    expect(state.runElapsed).toBe("4 min");
+    expect(state.runWindow).toBe("Started 6:41 AM · Snapshot 6:45 AM");
+    expect(state.costLabel).toBe("Cost");
+    expect(state.costText).toBe("$0.72 reported so far");
+    expect(state.toggleLabel).toBe("Show 3 finished steps");
+    expect(state.toggleExpanded).toBe("false");
+    expect(state.toggleSlot).toBe("button");
+    expect(state.buttonCount).toBe(1);
+    expect(state.svgCount).toBe(1);
+    expect(state.rows).toEqual([]);
+    expect(state.limitsNotes).toEqual([]);
+    expectVisibleInViewport(state.stepClockRect, viewport.width, viewport.height);
+    expectVisibleInViewport(state.runClockRect, viewport.width, viewport.height);
+    expectVisibleInViewport(state.costRect, viewport.width, viewport.height);
+    expectVisibleInViewport(state.toggleRect, viewport.width, viewport.height);
+    expect(state.toggleRect!.width).toBeGreaterThanOrEqual(44);
+    expect(state.toggleRect!.height).toBeGreaterThanOrEqual(44);
+  };
+
+  const expectTouchDisclosureAndEndedUpdate = async (
+    page: Page,
+    viewport: PieceViewport,
+  ) => {
+    expectRunningCardInView(await readMonitorState(page), viewport);
+
+    await activateControl(page.locator("button[data-monitor-toggle]"), true);
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-slot="monitor-finished-row"]').length === 3,
+    );
+
+    const opened = await readMonitorState(page);
+    expect(opened.overflow).toBe(false);
+    expect(opened.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
+    expect(opened.toggleExpanded).toBe("true");
+    expect(opened.finishedLabelCount).toBe(1);
+    expect(opened.buttonCount).toBe(1);
+    expect(opened.rowButtonCount).toBe(0);
+    expect(opened.rows).toEqual(B2_INITIAL_ROWS);
+    expect(opened.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
+    expect(opened.noteIsAfterList).toBe(true);
+
+    // Update the same open card in place to the 6:52 ended snapshot.
+    await renderMonitorSpec(page, B2_ENDED_FIXTURE, false);
+
+    const endedOpen = await readMonitorState(page);
+    expect(endedOpen.overflow).toBe(false);
+    expect(endedOpen.status).toBe("Done");
+    expect(endedOpen.currentTool).toBeNull();
+    expect(endedOpen.currentEnded).toBe("No active step.");
+    expect(endedOpen.runElapsed).toBe("11 min");
+    expect(endedOpen.runWindow).toBe("Started 6:41 AM · Ended 6:52 AM");
+    expect(endedOpen.costLabel).toBe("Reported cost");
+    expect(endedOpen.costText).toBe("$1.20");
+    expect(endedOpen.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
+    expect(endedOpen.toggleExpanded).toBe("true");
+    expect(endedOpen.finishedLabelCount).toBe(1);
+    expect(endedOpen.buttonCount).toBe(1);
+    expect(endedOpen.rowButtonCount).toBe(0);
+    expect(endedOpen.rows).toEqual(B2_ENDED_ROWS);
+    expect(endedOpen.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
+
+    await activateControl(page.locator("button[data-monitor-toggle]"), true);
+    await page.waitForFunction(
+      () => document.querySelector('[data-slot="monitor-finished-list"]') === null,
+    );
+    expect((await readMonitorState(page)).toggleLabel).toBe("Show 4 finished steps");
+  };
+
   test(
     "taps disclosure, updates open card to ended snapshot, and wraps without overflow at 320x568",
     async () => {
       await withPiecePage(fixture, NARROW_320_VIEWPORT, async (page) => {
-        const initial = await readMonitorState(page);
-        expect(initial.viewportWidth).toBe(320);
-        expect(initial.viewportHeight).toBe(568);
-        expect(initial.overflow).toBe(false);
-        expect(initial.cardSlot).toBe("card");
-        expect(initial.agent).toBe("Builder");
-        expect(initial.runId).toBe("B2");
-        expect(initial.taskId).toBe("T-14");
-        expect(initial.status).toBe("Working");
-        expect(initial.currentTool).toBe("run_tests");
-        expect(initial.stepElapsed).toBe("1 min");
-        expect(initial.stepSince).toBe("since 6:44 AM");
-        expect(initial.runElapsed).toBe("4 min");
-        expect(initial.runWindow).toBe("Started 6:41 AM · Snapshot 6:45 AM");
-        expect(initial.costText).toBe("$0.72 reported so far");
-        expect(initial.toggleLabel).toBe("Show 3 finished steps");
-        expect(initial.toggleExpanded).toBe("false");
-        expect(initial.toggleSlot).toBe("button");
-        expect(initial.buttonCount).toBe(1);
-        expect(initial.svgCount).toBe(1);
-        expect(initial.rows).toEqual([]);
-        expect(initial.limitsNotes).toEqual([]);
-
-        expectVisibleInViewport(initial.stepClockRect, 320, 568);
-        expectVisibleInViewport(initial.runClockRect, 320, 568);
-        expectVisibleInViewport(initial.costRect, 320, 568);
-        expectVisibleInViewport(initial.toggleRect, 320, 568);
-        expect(initial.toggleRect!.width).toBeGreaterThanOrEqual(44);
-        expect(initial.toggleRect!.height).toBeGreaterThanOrEqual(44);
-
-        await activateControl(page.locator("button[data-monitor-toggle]"), true);
-        await page.waitForFunction(
-          () => document.querySelectorAll('[data-slot="monitor-finished-row"]').length === 3,
-        );
-
-        const opened = await readMonitorState(page);
-        expect(opened.overflow).toBe(false);
-        expect(opened.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
-        expect(opened.toggleExpanded).toBe("true");
-        expect(opened.buttonCount).toBe(1);
-        expect(opened.rows).toEqual([
-          { time: "6:41 AM", tool: "read_file", duration: "0.1 s", outcome: "Succeeded", buttonCount: 0 },
-          { time: "6:42 AM", tool: "grep", duration: "0.4 s", outcome: "Succeeded", buttonCount: 0 },
-          { time: "6:43 AM", tool: "edit_file", duration: "1 s", outcome: "Succeeded", buttonCount: 0 },
-        ]);
-        expect(opened.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
-        expect(opened.noteIsAfterList).toBe(true);
-
-        // Update the same open card in place to the 6:52 ended snapshot.
-        await page.evaluate((spec: AgentMonitorProps) => {
-          (
-            window as unknown as {
-              __renderMonitorSpec: (next: AgentMonitorProps, remount?: boolean) => void;
-            }
-          ).__renderMonitorSpec(spec, false);
-        }, B2_ENDED_FIXTURE);
-
-        const endedOpen = await readMonitorState(page);
-        expect(endedOpen.overflow).toBe(false);
-        expect(endedOpen.status).toBe("Done");
-        expect(endedOpen.currentTool).toBeNull();
-        expect(endedOpen.currentEnded).toBe("No active step · ended at 6:52 AM");
-        expect(endedOpen.runElapsed).toBe("11 min");
-        expect(endedOpen.runWindow).toBe("Started 6:41 AM · Ended 6:52 AM");
-        expect(endedOpen.costText).toBe("$1.20");
-        expect(endedOpen.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
-        expect(endedOpen.toggleExpanded).toBe("true");
-        expect(endedOpen.buttonCount).toBe(1);
-        expect(endedOpen.rows).toEqual([
-          { time: "6:41 AM", tool: "read_file", duration: "0.1 s", outcome: "Succeeded", buttonCount: 0 },
-          { time: "6:42 AM", tool: "grep", duration: "0.4 s", outcome: "Succeeded", buttonCount: 0 },
-          { time: "6:43 AM", tool: "edit_file", duration: "1 s", outcome: "Succeeded", buttonCount: 0 },
-          { time: "6:44 AM", tool: "run_tests", duration: "3 min 10 s", outcome: "Succeeded", buttonCount: 0 },
-        ]);
-        expect(endedOpen.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
-
-        await activateControl(page.locator("button[data-monitor-toggle]"), true);
-        await page.waitForFunction(
-          () => document.querySelector('[data-slot="monitor-finished-list"]') === null,
-        );
-        expect((await readMonitorState(page)).toggleLabel).toBe("Show 4 finished steps");
+        await expectTouchDisclosureAndEndedUpdate(page, NARROW_320_VIEWPORT);
 
         // Long narrow-320 strings wrap cleanly without clipping or overflow, including missing fields.
-        await page.evaluate((spec: AgentMonitorProps) => {
-          (
-            window as unknown as {
-              __renderMonitorSpec: (next: AgentMonitorProps, remount?: boolean) => void;
-            }
-          ).__renderMonitorSpec(spec, true);
-        }, LONG_NARROW_FIXTURE);
+        await renderMonitorSpec(page, LONG_NARROW_FIXTURE, true);
         await activateControl(page.locator("button[data-monitor-toggle]"), true);
         await page.waitForFunction(
           () => document.querySelectorAll('[data-slot="monitor-finished-row"]').length === 2,
@@ -692,13 +725,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(narrowAudit.btnHeight).toBeGreaterThanOrEqual(44);
 
         // Empty finished list omits the toggle completely.
-        await page.evaluate((spec: AgentMonitorProps) => {
-          (
-            window as unknown as {
-              __renderMonitorSpec: (next: AgentMonitorProps, remount?: boolean) => void;
-            }
-          ).__renderMonitorSpec(spec, true);
-        }, EMPTY_STEPS_FIXTURE);
+        await renderMonitorSpec(page, EMPTY_STEPS_FIXTURE, true);
         const emptyState = await readMonitorState(page);
         expect(emptyState.overflow).toBe(false);
         expect(emptyState.costText).toBe(NO_COST_REPORTED_YET_TEXT);
@@ -715,60 +742,7 @@ document.documentElement.dataset.fixtureReady = "yes";
     "taps disclosure and updates open card to 6:52 ended snapshot at 390x844 with >=44px target",
     async () => {
       await withPiecePage(fixture, PHONE_390_VIEWPORT, async (page) => {
-        const initial = await readMonitorState(page);
-        expect(initial.viewportWidth).toBe(390);
-        expect(initial.viewportHeight).toBe(844);
-        expect(initial.overflow).toBe(false);
-        expect(initial.runElapsed).toBe("4 min");
-        expect(initial.stepElapsed).toBe("1 min");
-        expect(initial.stepSince).toBe("since 6:44 AM");
-        expect(initial.costText).toBe("$0.72 reported so far");
-        expect(initial.toggleLabel).toBe("Show 3 finished steps");
-        expectVisibleInViewport(initial.stepClockRect, 390, 844);
-        expectVisibleInViewport(initial.runClockRect, 390, 844);
-        expectVisibleInViewport(initial.costRect, 390, 844);
-        expectVisibleInViewport(initial.toggleRect, 390, 844);
-        expect(initial.toggleRect!.width).toBeGreaterThanOrEqual(44);
-        expect(initial.toggleRect!.height).toBeGreaterThanOrEqual(44);
-
-        await activateControl(page.locator("button[data-monitor-toggle]"), true);
-        await page.waitForFunction(
-          () => document.querySelectorAll('[data-slot="monitor-finished-row"]').length === 3,
-        );
-        const opened = await readMonitorState(page);
-        expect(opened.overflow).toBe(false);
-        expect(opened.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
-        expect(opened.rows.map((r) => [r.tool, r.time, r.duration, r.outcome])).toEqual([
-          ["read_file", "6:41 AM", "0.1 s", "Succeeded"],
-          ["grep", "6:42 AM", "0.4 s", "Succeeded"],
-          ["edit_file", "6:43 AM", "1 s", "Succeeded"],
-        ]);
-        expect(opened.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
-        expect(opened.buttonCount).toBe(1);
-
-        await page.evaluate((spec: AgentMonitorProps) => {
-          (
-            window as unknown as {
-              __renderMonitorSpec: (next: AgentMonitorProps, remount?: boolean) => void;
-            }
-          ).__renderMonitorSpec(spec, false);
-        }, B2_ENDED_FIXTURE);
-        const endedOpen = await readMonitorState(page);
-        expect(endedOpen.overflow).toBe(false);
-        expect(endedOpen.runElapsed).toBe("11 min");
-        expect(endedOpen.costText).toBe("$1.20");
-        expect(endedOpen.toggleExpanded).toBe("true");
-        expect(endedOpen.rows.map((r) => [r.tool, r.duration, r.outcome])).toEqual([
-          ["read_file", "0.1 s", "Succeeded"],
-          ["grep", "0.4 s", "Succeeded"],
-          ["edit_file", "1 s", "Succeeded"],
-          ["run_tests", "3 min 10 s", "Succeeded"],
-        ]);
-
-        await activateControl(page.locator("button[data-monitor-toggle]"), true);
-        await page.waitForFunction(
-          () => document.querySelector('[data-slot="monitor-finished-list"]') === null,
-        );
+        await expectTouchDisclosureAndEndedUpdate(page, PHONE_390_VIEWPORT);
       });
     },
     25_000,
@@ -778,34 +752,17 @@ document.documentElement.dataset.fixtureReady = "yes";
     "operates disclosure by keyboard with single-action held keys, Escape, no extra tab stops, and visible normal/forced focus at 1280x800",
     async () => {
       await withPiecePage(fixture, DESKTOP_1280_VIEWPORT, async (page) => {
-        const baseline = await page.evaluate(() => {
+        const unfocusedShadow = await page.evaluate(() => {
           const toggle = document.querySelector<HTMLButtonElement>(
             "button[data-monitor-toggle]",
           )!;
-          const rect = toggle.getBoundingClientRect();
-          return {
-            viewportWidth: window.innerWidth,
-            viewportHeight: window.innerHeight,
-            unfocusedShadow: getComputedStyle(toggle).boxShadow,
-            toggleWidth: rect.width,
-            toggleHeight: rect.height,
-            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-          };
+          return getComputedStyle(toggle).boxShadow;
         });
-        expect(baseline.viewportWidth).toBe(1280);
-        expect(baseline.viewportHeight).toBe(800);
-        expect(baseline.toggleWidth).toBeGreaterThanOrEqual(44);
-        expect(baseline.toggleHeight).toBeGreaterThanOrEqual(44);
-        expect(baseline.overflow).toBe(false);
 
-        const initial = await readMonitorState(page);
-        expectVisibleInViewport(initial.stepClockRect, 1280, 800);
-        expectVisibleInViewport(initial.runClockRect, 1280, 800);
-        expectVisibleInViewport(initial.costRect, 1280, 800);
-        expectVisibleInViewport(initial.toggleRect, 1280, 800);
+        expectRunningCardInView(await readMonitorState(page), DESKTOP_1280_VIEWPORT);
 
         const expectToggleNormalFocus = async (expectedExpanded: "true" | "false") => {
-          const state = await page.evaluate((unfocusedShadow: string) => {
+          const state = await page.evaluate((baseShadow: string) => {
             const toggle = document.querySelector<HTMLButtonElement>(
               "button[data-monitor-toggle]",
             )!;
@@ -813,9 +770,9 @@ document.documentElement.dataset.fixtureReady = "yes";
               isFocused: document.activeElement === toggle,
               focusVisible: toggle.matches(":focus-visible"),
               expanded: toggle.getAttribute("aria-expanded"),
-              shadowChanged: getComputedStyle(toggle).boxShadow !== unfocusedShadow,
+              shadowChanged: getComputedStyle(toggle).boxShadow !== baseShadow,
             };
-          }, baseline.unfocusedShadow);
+          }, unfocusedShadow);
           expect(state).toEqual({
             isFocused: true,
             focusVisible: true,
@@ -879,16 +836,14 @@ document.documentElement.dataset.fixtureReady = "yes";
         // Shift+Tab back to toggle; held Enter opens once and keeps focus on toggle.
         await page.keyboard.press("Shift+Tab");
         await expectToggleNormalFocus("false");
-        await page.keyboard.down("Enter");
-        await page.keyboard.down("Enter");
-        await page.keyboard.down("Enter");
-        await page.keyboard.up("Enter");
+        await holdKey(page, "Enter");
 
         await expectToggleNormalFocus("true");
         await expectToggleForcedColorsOutline(true);
         const afterEnter = await readMonitorState(page);
         expect(afterEnter.toggleLabel).toBe(HIDE_FINISHED_STEPS_TEXT);
-        expect(afterEnter.rows).toHaveLength(3);
+        expect(afterEnter.finishedLabelCount).toBe(1);
+        expect(afterEnter.rows).toEqual(B2_INITIAL_ROWS);
         expect(afterEnter.limitsNotes).toEqual([LIMITS_NOTE_TEXT]);
 
         // While open, Tab still goes straight to #after-monitor (no extra tab stops).
@@ -900,61 +855,34 @@ document.documentElement.dataset.fixtureReady = "yes";
         await expectToggleNormalFocus("true");
 
         // Held Escape closes once and keeps focus on toggle.
-        await page.keyboard.down("Escape");
-        await page.keyboard.down("Escape");
-        await page.keyboard.down("Escape");
-        await page.keyboard.up("Escape");
+        await holdKey(page, "Escape");
         await expectToggleNormalFocus("false");
         await expectToggleForcedColorsOutline(true);
         expect((await readMonitorState(page)).rows).toEqual([]);
 
         // Held Space opens once and keeps focus on toggle.
-        await page.keyboard.down("Space");
-        await page.keyboard.down("Space");
-        await page.keyboard.down("Space");
-        await page.keyboard.up("Space");
+        await holdKey(page, "Space");
         await expectToggleNormalFocus("true");
         expect((await readMonitorState(page)).rows).toHaveLength(3);
 
         // Update same open card to 6:52 ended snapshot while toggle holds focus.
-        await page.evaluate((spec: AgentMonitorProps) => {
-          (
-            window as unknown as {
-              __renderMonitorSpec: (next: AgentMonitorProps, remount?: boolean) => void;
-            }
-          ).__renderMonitorSpec(spec, false);
-        }, B2_ENDED_FIXTURE);
+        await renderMonitorSpec(page, B2_ENDED_FIXTURE, false);
         await expectToggleNormalFocus("true");
         const endedState = await readMonitorState(page);
         expect(endedState.runElapsed).toBe("11 min");
+        expect(endedState.costLabel).toBe("Reported cost");
         expect(endedState.costText).toBe("$1.20");
-        expect(endedState.rows).toHaveLength(4);
-        expect(endedState.rows[3]).toEqual({
-          time: "6:44 AM",
-          tool: "run_tests",
-          duration: "3 min 10 s",
-          outcome: "Succeeded",
-          buttonCount: 0,
-        });
+        expect(endedState.rows).toEqual(B2_ENDED_ROWS);
 
         // Held Space closes once and keeps focus on toggle.
-        await page.keyboard.down("Space");
-        await page.keyboard.down("Space");
-        await page.keyboard.down("Space");
-        await page.keyboard.up("Space");
+        await holdKey(page, "Space");
         await expectToggleNormalFocus("false");
         expect((await readMonitorState(page)).toggleLabel).toBe(
           "Show 4 finished steps",
         );
 
         // Empty list has no toggle and adds zero tab stops.
-        await page.evaluate((spec: AgentMonitorProps) => {
-          (
-            window as unknown as {
-              __renderMonitorSpec: (next: AgentMonitorProps, remount?: boolean) => void;
-            }
-          ).__renderMonitorSpec(spec, true);
-        }, EMPTY_STEPS_FIXTURE);
+        await renderMonitorSpec(page, EMPTY_STEPS_FIXTURE, true);
         await page.locator("#before-monitor").focus();
         await page.keyboard.press("Tab");
         expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe(

@@ -14,6 +14,7 @@ import {
   Badge,
   type AgentStatus,
 } from "../agent-shared/index.tsx";
+import { formatDurationSec } from "../agent-timing/index.tsx";
 
 export const NO_CURRENT_STEP_TEXT = "No current step reported.";
 export const NO_FINISHED_STEPS_TEXT = "No finished steps recorded.";
@@ -129,71 +130,6 @@ const DISPLAY_SNAP_EPS = 1e-9;
 const UNSAFE_CONTROL_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/;
 
-interface ExactDecimal {
-  ticks: bigint;
-  scale: number;
-}
-
-function parseDecimal(value: number, field: string): ExactDecimal {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError(`${field} must be a finite number`);
-  }
-  if (value === 0) return { ticks: 0n, scale: 0 };
-  const raw = String(value);
-  const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(raw);
-  if (!match) {
-    throw new TypeError(`${field} has unsupported numeric format "${raw}"`);
-  }
-  const sign = match[1] ?? "";
-  const intPart = match[2] ?? "0";
-  const fracPart = match[3] ?? "";
-  const exp = match[4] ? Number(match[4]) : 0;
-  const combined = `${intPart}${fracPart}`.replace(/^0+/, "");
-  if (combined.length === 0) return { ticks: 0n, scale: 0 };
-  const trimmed = combined.replace(/0+$/, "");
-  const netExp = exp - fracPart.length + (combined.length - trimmed.length);
-  if (netExp >= 0) {
-    return {
-      ticks: BigInt(`${sign}${trimmed}`) * 10n ** BigInt(netExp),
-      scale: 0,
-    };
-  }
-  return {
-    ticks: BigInt(`${sign}${trimmed}`),
-    scale: -netExp,
-  };
-}
-
-function scaleDecimal(value: ExactDecimal, targetScale: number): bigint {
-  return value.scale === targetScale
-    ? value.ticks
-    : value.ticks * 10n ** BigInt(targetScale - value.scale);
-}
-
-function formatCanonicalTicks(ticks: bigint, scale: number): string {
-  if (ticks === 0n) return "0";
-  const sign = ticks < 0n ? "-" : "";
-  const digits = (ticks < 0n ? -ticks : ticks).toString();
-  if (scale <= 0) return `${sign}${digits}`;
-  const padded =
-    digits.length <= scale ? digits.padStart(scale + 1, "0") : digits;
-  const split = padded.length - scale;
-  const intPart = padded.slice(0, split);
-  const fracPart = padded.slice(split).replace(/0+$/, "");
-  return fracPart.length > 0
-    ? `${sign}${intPart}.${fracPart}`
-    : `${sign}${intPart}`;
-}
-
-function ticksToNumber(ticks: bigint, scale: number): number {
-  return Number(formatCanonicalTicks(ticks, scale));
-}
-
-function subtractExact(a: ExactDecimal, b: ExactDecimal): number {
-  const scale = Math.max(a.scale, b.scale);
-  return ticksToNumber(scaleDecimal(a, scale) - scaleDecimal(b, scale), scale);
-}
-
 function normalizeOptionalText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const trimmed = value.trim();
@@ -216,27 +152,6 @@ function assertDisplaySafeText(
   if (required && value.trim().length === 0) {
     throw new TypeError(`${field} must be a non-empty string`);
   }
-}
-
-function formatSubMinuteSeconds(sec: number): string {
-  const tenths = Math.round(sec * 10);
-  if (tenths < 600) {
-    return tenths % 10 === 0 ? String(tenths / 10) : (tenths / 10).toFixed(1);
-  }
-  for (const digits of [2, 3, 4, 6]) {
-    const factor = 10 ** digits;
-    if (Math.round(sec * factor) < 60 * factor) {
-      return String(Number(sec.toFixed(digits)));
-    }
-  }
-  return String(Math.floor(sec * 1000) / 1000);
-}
-
-function formatRemainderSeconds(remSec: number): string {
-  if (remSec < 0.05) {
-    return Number(remSec.toFixed(6)).toString();
-  }
-  return formatSubMinuteSeconds(remSec);
 }
 
 export function formatMonitorClock(sec: number): string {
@@ -272,42 +187,6 @@ export function formatMonitorClock(sec: number): string {
     }
   }
   return `${prefix}${hour12}:${minPart}:${secPart} ${period}`;
-}
-
-export function formatMonitorDuration(sec: number): string {
-  if (typeof sec !== "number" || !Number.isFinite(sec) || sec < 0) {
-    throw new TypeError("AgentMonitor duration must be a non-negative finite number");
-  }
-  if (sec === 0) return "0 s";
-  if (sec < 0.05) {
-    const ms = sec * 1000;
-    return ms >= 1
-      ? `${Math.round(ms)} ms`
-      : `${Number(ms.toPrecision(3))} ms`;
-  }
-  if (sec < 60) {
-    return `${formatSubMinuteSeconds(sec)} s`;
-  }
-  if (sec < 3600 - DISPLAY_SNAP_EPS) {
-    const minutes = Math.floor(sec / 60);
-    const remSec = sec - minutes * 60;
-    if (remSec < DISPLAY_SNAP_EPS) return `${minutes} min`;
-    if (60 - remSec < DISPLAY_SNAP_EPS) return `${minutes + 1} min`;
-    return `${minutes} min ${formatRemainderSeconds(remSec)} s`;
-  }
-  const nearestInt = Math.round(sec);
-  const snapped =
-    Math.abs(sec - nearestInt) < DISPLAY_SNAP_EPS ? nearestInt : sec;
-  const hours = Math.floor(snapped / 3600);
-  const remAfterHours = snapped - hours * 3600;
-  const minutes = Math.floor(remAfterHours / 60);
-  const remSec = remAfterHours - minutes * 60;
-  const parts = [`${hours} h`];
-  if (minutes > 0) parts.push(`${minutes} min`);
-  if (remSec >= DISPLAY_SNAP_EPS) {
-    parts.push(`${formatRemainderSeconds(remSec)} s`);
-  }
-  return parts.join(" ");
 }
 
 function formatUsd(dollars: number): string {
@@ -413,14 +292,7 @@ export function buildAgentMonitorModel(
     );
   }
 
-  const startDec = parseDecimal(props.startedAtSec, "AgentMonitor startedAtSec");
-  const snapshotDec = parseDecimal(
-    props.snapshotAtSec,
-    "AgentMonitor snapshotAtSec",
-  );
-
   let endedAtSec: number | undefined;
-  let endDec: ExactDecimal | undefined;
   if (props.endedAtSec !== undefined && props.endedAtSec !== null) {
     if (
       typeof props.endedAtSec !== "number" ||
@@ -433,7 +305,6 @@ export function buildAgentMonitorModel(
       );
     }
     endedAtSec = props.endedAtSec;
-    endDec = parseDecimal(endedAtSec, "AgentMonitor endedAtSec");
   }
 
   const isEnded = endedAtSec !== undefined;
@@ -444,8 +315,7 @@ export function buildAgentMonitorModel(
   }
 
   const effectiveEndSec = endedAtSec ?? props.snapshotAtSec;
-  const effectiveEndDec = endDec ?? snapshotDec;
-  const runElapsedSec = subtractExact(effectiveEndDec, startDec);
+  const runElapsedSec = effectiveEndSec - props.startedAtSec;
 
   let currentStep: AgentMonitorModel["currentStep"] = null;
   if (props.currentStep !== undefined && props.currentStep !== null) {
@@ -473,24 +343,16 @@ export function buildAgentMonitorModel(
         "AgentMonitor currentStep.startedAtSec must be within [startedAtSec, snapshotAtSec]",
       );
     }
-    const stepStartDec = parseDecimal(
-      props.currentStep.startedAtSec,
-      "AgentMonitor currentStep.startedAtSec",
-    );
     currentStep = {
       tool: props.currentStep.tool.trim(),
       startedAtSec: props.currentStep.startedAtSec,
-      elapsedSec: subtractExact(snapshotDec, stepStartDec),
+      elapsedSec: props.snapshotAtSec - props.currentStep.startedAtSec,
     };
   }
 
   const cost = formatMonitorCost(props.cost, isEnded);
 
-  const preparedFinished: Array<{
-    index: number;
-    startDec: ExactDecimal;
-    row: AgentMonitorResolvedStep;
-  }> = [];
+  const finishedSteps: AgentMonitorResolvedStep[] = [];
 
   if (props.finishedSteps !== undefined && props.finishedSteps !== null) {
     if (!Array.isArray(props.finishedSteps)) {
@@ -498,9 +360,10 @@ export function buildAgentMonitorModel(
         "AgentMonitor finishedSteps must be an array, null, or undefined",
       );
     }
+    const rawSteps: readonly AgentMonitorFinishedStep[] = props.finishedSteps;
     const seenIds = new Set<string>();
-    for (let index = 0; index < props.finishedSteps.length; index += 1) {
-      const step = props.finishedSteps[index];
+    for (let index = 0; index < rawSteps.length; index += 1) {
+      const step = rawSteps[index];
       if (!step || typeof step !== "object" || Array.isArray(step)) {
         throw new TypeError("Each AgentMonitor finished step must be an object");
       }
@@ -527,10 +390,6 @@ export function buildAgentMonitorModel(
           `AgentMonitor finishedStep "${trimmedId}" startedAtSec must be within run bounds`,
         );
       }
-      const stepStartDec = parseDecimal(
-        step.startedAtSec,
-        `AgentMonitor finishedStep "${trimmedId}" startedAtSec`,
-      );
 
       let durationSec: number | undefined;
       if (step.durationSec !== undefined && step.durationSec !== null) {
@@ -543,20 +402,7 @@ export function buildAgentMonitorModel(
             `AgentMonitor finishedStep "${trimmedId}" durationSec must be >= 0`,
           );
         }
-        const durDec = parseDecimal(
-          step.durationSec,
-          `AgentMonitor finishedStep "${trimmedId}" durationSec`,
-        );
-        const boundScale = Math.max(
-          stepStartDec.scale,
-          durDec.scale,
-          effectiveEndDec.scale,
-        );
-        if (
-          scaleDecimal(stepStartDec, boundScale) +
-            scaleDecimal(durDec, boundScale) >
-          scaleDecimal(effectiveEndDec, boundScale)
-        ) {
+        if (step.startedAtSec + step.durationSec > effectiveEndSec) {
           throw new TypeError(
             `AgentMonitor finishedStep "${trimmedId}" durationSec exceeds run end`,
           );
@@ -580,41 +426,27 @@ export function buildAgentMonitorModel(
         );
       }
 
-      const outcome = step.outcome;
+      const outcome: AgentMonitorStepOutcome | undefined = step.outcome;
       const outcomeLabel =
         normalizeOptionalText(step.outcomeLabel) ??
         (outcome ? OUTCOME_META[outcome].label : NO_OUTCOME_RECORDED_TEXT);
 
-      preparedFinished.push({
-        index,
-        startDec: stepStartDec,
-        row: {
-          id: trimmedId,
-          tool: step.tool.trim(),
-          startedAtSec: step.startedAtSec,
-          durationSec,
-          durationText:
-            durationSec !== undefined
-              ? formatMonitorDuration(durationSec)
-              : NO_DURATION_RECORDED_TEXT,
-          outcome,
-          outcomeLabel,
-        },
+      finishedSteps.push({
+        id: trimmedId,
+        tool: step.tool.trim(),
+        startedAtSec: step.startedAtSec,
+        durationSec,
+        durationText:
+          durationSec !== undefined
+            ? formatDurationSec(durationSec)
+            : NO_DURATION_RECORDED_TEXT,
+        outcome,
+        outcomeLabel,
       });
     }
   }
 
-  let sortScale = 0;
-  for (const entry of preparedFinished) {
-    sortScale = Math.max(sortScale, entry.startDec.scale);
-  }
-  preparedFinished.sort((a, b) => {
-    const aTicks = scaleDecimal(a.startDec, sortScale);
-    const bTicks = scaleDecimal(b.startDec, sortScale);
-    if (aTicks < bTicks) return -1;
-    if (aTicks > bTicks) return 1;
-    return a.index - b.index;
-  });
+  finishedSteps.sort((a, b) => a.startedAtSec - b.startedAtSec);
 
   const resolvedStatus: AgentStatus | undefined =
     props.status ?? (isEnded ? undefined : "working");
@@ -635,7 +467,7 @@ export function buildAgentMonitorModel(
     runElapsedSec,
     currentStep,
     cost,
-    finishedSteps: preparedFinished.map((entry) => entry.row),
+    finishedSteps,
   };
 }
 
@@ -651,10 +483,6 @@ export function AgentMonitor(props: AgentMonitorProps) {
   const toggleRef = React.useRef<HTMLButtonElement | null>(null);
   const hasFinishedSteps = model.finishedSteps.length > 0;
 
-  if (!hasFinishedSteps && open) {
-    setOpen(false);
-  }
-
   const normalizedTitle = normalizeOptionalText(title);
   const normalizedDescription = normalizeOptionalText(description);
   const defaultAriaParts = [model.agent];
@@ -666,9 +494,7 @@ export function AgentMonitor(props: AgentMonitorProps) {
     defaultAriaParts.join(" ");
 
   const runWindowText = model.isEnded
-    ? model.snapshotAtSec > model.endedAtSec!
-      ? `Started ${formatMonitorClock(model.startedAtSec)} · Ended ${formatMonitorClock(model.endedAtSec!)} · Snapshot ${formatMonitorClock(model.snapshotAtSec)}`
-      : `Started ${formatMonitorClock(model.startedAtSec)} · Ended ${formatMonitorClock(model.endedAtSec!)}`
+    ? `Started ${formatMonitorClock(model.startedAtSec)} · Ended ${formatMonitorClock(model.endedAtSec!)}`
     : `Started ${formatMonitorClock(model.startedAtSec)} · Snapshot ${formatMonitorClock(model.snapshotAtSec)}`;
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -770,7 +596,7 @@ export function AgentMonitor(props: AgentMonitorProps) {
                   data-slot="monitor-step-elapsed"
                   className="min-w-0 max-w-full [overflow-wrap:anywhere] font-semibold text-foreground"
                 >
-                  {formatMonitorDuration(model.currentStep.elapsedSec)}
+                  {formatDurationSec(model.currentStep.elapsedSec)}
                 </span>
                 <span
                   data-slot="monitor-step-since"
@@ -785,7 +611,7 @@ export function AgentMonitor(props: AgentMonitorProps) {
               data-slot="monitor-current-ended"
               className="m-0 mt-1 min-w-0 [overflow-wrap:anywhere] text-sm text-muted-foreground"
             >
-              {`No active step · ended at ${formatMonitorClock(model.endedAtSec!)}`}
+              No active step.
             </p>
           ) : (
             <p
@@ -813,7 +639,7 @@ export function AgentMonitor(props: AgentMonitorProps) {
                 data-slot="monitor-run-elapsed"
                 className="min-w-0 [overflow-wrap:anywhere] font-mono text-sm font-semibold tabular-nums text-foreground"
               >
-                {formatMonitorDuration(model.runElapsedSec)}
+                {formatDurationSec(model.runElapsedSec)}
               </span>
               <span
                 data-slot="monitor-run-window"
@@ -829,7 +655,7 @@ export function AgentMonitor(props: AgentMonitorProps) {
             className="min-w-0 rounded-lg border border-border bg-card px-3 py-2"
           >
             <dt className="min-w-0 [overflow-wrap:anywhere] text-xs font-medium text-muted-foreground">
-              {model.isEnded ? "Reported cost" : "Cost so far"}
+              {model.isEnded ? "Reported cost" : "Cost"}
             </dt>
             <dd
               data-slot="monitor-cost-value"
@@ -883,7 +709,6 @@ export function AgentMonitor(props: AgentMonitorProps) {
                   className="mt-2 min-w-0 space-y-2 rounded-lg border border-border bg-card p-3"
                 >
                   <ol
-                    aria-label="Finished steps"
                     data-slot="monitor-finished-list"
                     className="m-0 flex min-w-0 list-none flex-col divide-y divide-border p-0"
                   >
