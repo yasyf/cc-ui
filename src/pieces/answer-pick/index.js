@@ -1511,7 +1511,7 @@ export function mountAnswerPick(host, options = {}) {
     if (rect.width <= 0 || rect.height <= 0) return false;
     const style = getComputedStyle(optEl);
     const ow = style.outlineStyle !== "none" ? parseFloat(style.outlineWidth) || 0 : 0;
-    const ring = ow > 0 ? Math.max(0, ow + (parseFloat(style.outlineOffset) || 0)) : 4.5;
+    const ring = ow > 0 ? Math.max(0, ow + (parseFloat(style.outlineOffset) || 0)) : 0;
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = document.documentElement.clientHeight || window.innerHeight;
     if (rect.left - ring < 0 || rect.right + ring > vw || rect.top - ring < 0 || rect.bottom + ring > vh) {

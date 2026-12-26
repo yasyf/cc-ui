@@ -10682,13 +10682,13 @@ document.documentElement.dataset.ready = "1";
               barOffset,
             );
 
-          const readRepeatSnap = () =>
-            page.evaluate(() => {
+          const readRepeatSnap = (choiceId = "lin-9") =>
+            page.evaluate((id) => {
               const st = (window as unknown as RepeatClickWin).__apRepeatClick;
               const barSlot = document.querySelector<HTMLElement>("#repeat-click-scroll-host .cc-ap-bar-slot");
               const bar = document.querySelector<HTMLElement>("#repeat-click-scroll-host [data-ap-bar]");
               const commit = document.querySelector<HTMLButtonElement>("#repeat-click-scroll-host [data-ap-commit]");
-              const row = document.querySelector<HTMLElement>('#repeat-click-scroll-host [data-ap-choice-id="lin-9"]');
+              const row = document.querySelector<HTMLElement>(`#repeat-click-scroll-host [data-ap-choice-id="${id}"]`);
               if (!st || !barSlot || !bar || !commit || !row) throw new Error("Missing repeat-click fixture");
               const round = (n: number) => Math.round(n * 10) / 10;
               const vh = window.innerHeight;
@@ -10710,6 +10710,7 @@ document.documentElement.dataset.ready = "1";
                 barTop: round(b.top),
                 rowTop: round(r.top),
                 rowBottom: round(r.bottom),
+                outlineStyle: rs.outlineStyle,
                 ringExtent: round(ringExtent),
                 marginOverflow: round(r.bottom + (parseFloat(rs.scrollMarginBottom) || 0) - vh),
                 activeIsTarget,
@@ -10723,7 +10724,7 @@ document.documentElement.dataset.ready = "1";
                 cy,
                 hitIsTarget: Boolean(hit && (hit === row || row.contains(hit))),
               };
-            });
+            }, choiceId);
 
           await positionRow(-6);
           const beforeRepeat = await readRepeatSnap();
@@ -10778,6 +10779,56 @@ document.documentElement.dataset.ready = "1";
             expect(revealed.rowBottom + beforeRepeat.ringExtent).toBeLessThanOrEqual(revealed.barTop);
             expect([revealed.activeIsTarget, revealed.stateFocusedId, revealed.pickCount, revealed.ccPickCount]).toEqual([
               true, "lin-9", 0, 0,
+            ]);
+          }
+
+          for (const id of ["lin-8", "lin-9"]) {
+            const target = await readRepeatSnap(id);
+            expect(target.hitIsTarget).toBe(true);
+            await page.mouse.click(target.cx, target.cy);
+          }
+          await positionRow(-2);
+          const beforeMouseRepeat = await readRepeatSnap();
+          expect({
+            barPosition: beforeMouseRepeat.barPosition,
+            activeIsTarget: beforeMouseRepeat.activeIsTarget,
+            outlineStyle: beforeMouseRepeat.outlineStyle,
+            focusVisible: beforeMouseRepeat.focusVisible,
+            ringExtent: beforeMouseRepeat.ringExtent,
+            stateFocusedId: beforeMouseRepeat.stateFocusedId,
+            commitTargetId: beforeMouseRepeat.commitTargetId,
+            hitIsTarget: beforeMouseRepeat.hitIsTarget,
+          }).toEqual({
+            barPosition: "sticky",
+            activeIsTarget: true,
+            outlineStyle: "none",
+            focusVisible: false,
+            ringExtent: 0,
+            stateFocusedId: "lin-9",
+            commitTargetId: "lin-9",
+            hitIsTarget: true,
+          });
+          expect(beforeMouseRepeat.scrollY).toBeGreaterThan(0);
+          expect(beforeMouseRepeat.remainingBelow).toBeGreaterThanOrEqual(20);
+          expect(beforeMouseRepeat.barTop).toBeLessThan(800);
+          expect(beforeMouseRepeat.rowTop).toBeGreaterThanOrEqual(0);
+          expect(beforeMouseRepeat.rowBottom).toBeLessThanOrEqual(beforeMouseRepeat.barTop);
+          expect(beforeMouseRepeat.rowBottom + beforeRepeat.ringExtent).toBeGreaterThan(beforeMouseRepeat.barTop);
+          expect(beforeMouseRepeat.marginOverflow).toBeGreaterThan(0);
+
+          await page.mouse.click(beforeMouseRepeat.cx, beforeMouseRepeat.cy);
+          const immediateMouseRepeat = await readRepeatSnap();
+          await waitRefusalSettled();
+          const settledMouseRepeat = await readRepeatSnap();
+          for (const snap of [immediateMouseRepeat, settledMouseRepeat]) {
+            expect([
+              snap.scrollX, snap.scrollY, snap.rowTop, snap.rowBottom, snap.barTop,
+              snap.activeIsTarget, snap.outlineStyle, snap.focusVisible, snap.stateFocusedId, snap.commitTargetId,
+              snap.focusCount, snap.pickCount, snap.ccPickCount,
+            ]).toEqual([
+              beforeMouseRepeat.scrollX, beforeMouseRepeat.scrollY, beforeMouseRepeat.rowTop, beforeMouseRepeat.rowBottom, beforeMouseRepeat.barTop,
+              true, "none", false, "lin-9", "lin-9",
+              beforeMouseRepeat.focusCount, 0, 0,
             ]);
           }
         } finally {
