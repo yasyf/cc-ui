@@ -99,9 +99,13 @@ export interface AgentGraphProps {
 const UNSAFE_CONTROL_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/;
 
+const DASHED_DASH_PX = 6;
+const DASHED_GAP_PX = 4;
+const DASHED_PERIOD_PX = DASHED_DASH_PX + DASHED_GAP_PX;
+
 const LINE_PATTERNS: readonly { name: AgentGraphLinePattern; dashArray?: string }[] = [
   { name: "solid", dashArray: undefined },
-  { name: "dashed", dashArray: "6 4" },
+  { name: "dashed", dashArray: `${DASHED_DASH_PX} ${DASHED_GAP_PX}` },
   { name: "dotted", dashArray: "2 4" },
   { name: "dash-dot", dashArray: "8 3 2 3" },
 ];
@@ -519,6 +523,29 @@ function AgentLineSwatch({ index }: { index: number }) {
   );
 }
 
+function estimateEdgeArcLengthPx(width: number, dy: number): number {
+  const steps = 32;
+  let sum = 0;
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const u = t * (1 - t);
+    const speed = Math.hypot(width * (1.35 - 2.1 * u), 6 * u * dy);
+    const weight = i === 0 || i === steps ? 1 : i % 2 === 1 ? 4 : 2;
+    sum += weight * speed;
+  }
+  return sum / (3 * steps);
+}
+
+function computeDashedOffsetPx(lengthPx: number): number {
+  if (!Number.isFinite(lengthPx) || lengthPx <= 0) return 0;
+  const remainder = lengthPx % DASHED_PERIOD_PX;
+  const offset =
+    remainder <= DASHED_DASH_PX
+      ? (DASHED_DASH_PX - remainder) / 2
+      : (DASHED_PERIOD_PX + DASHED_DASH_PX - remainder) / 2;
+  return Number(offset.toFixed(2));
+}
+
 function GraphEdgesSvg({
   agentCount,
   toolCount,
@@ -530,10 +557,39 @@ function GraphEdgesSvg({
   uses: readonly AgentGraphResolvedUse[];
   selectedNodeId: string | null;
 }) {
-  if (agentCount === 0 || toolCount === 0) return null;
+  const svgRef = React.useRef<SVGSVGElement | null>(null);
+  const [svgSize, setSvgSize] = React.useState<{ width: number; height: number } | null>(null);
+  const hasEdges = agentCount > 0 && toolCount > 0;
+
+  useIsomorphicLayoutEffect(() => {
+    if (!hasEdges) return;
+    const svg = svgRef.current;
+    if (!svg) return;
+
+    const syncSize = () => {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      setSvgSize((prev) =>
+        prev &&
+        Math.abs(prev.width - rect.width) < 0.05 &&
+        Math.abs(prev.height - rect.height) < 0.05
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
+    };
+
+    syncSize();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncSize);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, [hasEdges]);
+
+  if (!hasEdges) return null;
 
   return (
     <svg
+      ref={svgRef}
       aria-hidden="true"
       data-slot="graph-edges-svg"
       viewBox="0 0 120 1000"
@@ -549,6 +605,12 @@ function GraphEdgesSvg({
           selectedNodeId !== null &&
           (selectedNodeId === edge.agentNodeId || selectedNodeId === edge.toolNodeId);
         const isDimmed = selectedNodeId !== null && !isIncident;
+        const dashOffset =
+          pattern.name === "dashed" && svgSize
+            ? computeDashedOffsetPx(
+                estimateEdgeArcLengthPx(svgSize.width, ((y2 - y1) / 1000) * svgSize.height),
+              )
+            : undefined;
 
         return (
           <path
@@ -562,6 +624,7 @@ function GraphEdgesSvg({
             stroke={isIncident ? "var(--foreground)" : "var(--muted-foreground)"}
             strokeWidth={isIncident ? "3" : isDimmed ? "1.25" : "1.75"}
             strokeDasharray={pattern.dashArray}
+            strokeDashoffset={dashOffset}
             strokeOpacity={isDimmed ? 0.3 : 0.9}
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
