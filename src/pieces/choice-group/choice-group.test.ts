@@ -182,6 +182,13 @@ describe("choice-group static render and shared theme styles", () => {
     expect(shadowCss).toContain(
       ".focus-visible\\:border-ring:focus-visible{border-color:var(--ring)}",
     );
+    expect(shadowCss).toContain(
+      ".focus-visible\\:ring-ring:focus-visible{--tw-ring-color:var(--ring)}",
+    );
+    expect(shadowCss).toContain(
+      ".focus-visible\\:ring-offset-background:focus-visible{--tw-ring-offset-color:var(--background)}",
+    );
+    expect(shadowCss).not.toContain("ring-ring\\/50");
     expect(shadowCss).toMatch(
       /\.dark\\:border-input:where\([^)]*:host\(\.dark\)\s*\*[^)]*:host\(\[data-theme=["']?dark["']?\]\)\s*\*[^)]*\)\{border-color:var\(--input\)\}/,
     );
@@ -256,6 +263,10 @@ describe("choice-group computed dark light-DOM and reduced-motion styles", () =>
     </div>
     <div id="dark-attr" data-theme="dark" style="background: var(--background)">
       <span class="fg-probe" style="color: var(--foreground)"></span>
+      ${markup}
+    </div>
+    <button id="before-light-choice" type="button">Before light choices</button>
+    <div id="light-default" style="background: var(--background)">
       ${markup}
     </div>
   </body>
@@ -360,62 +371,145 @@ describe("choice-group computed dark light-DOM and reduced-motion styles", () =>
           reducedMotion: "no-preference",
           forcedColors: "none",
         });
-        await page.locator("#before-choice").focus();
 
-        const readFocus = (selector: string) =>
-          page.evaluate((sel) => {
-            const container = document.getElementById("dark-class")!;
-            const btn = container.querySelector<HTMLButtonElement>(sel)!;
-            const idle = container.querySelector<HTMLButtonElement>(
-              'button[data-val="overnight"]',
-            )!;
-            const style = getComputedStyle(btn);
-            return {
-              forced: window.matchMedia("(forced-colors: active)").matches,
-              active: document.activeElement === btn,
-              focusVisible: btn.matches(":focus-visible"),
-              pressed: btn.getAttribute("aria-pressed"),
-              boxShadow: style.boxShadow,
-              outlineStyle: style.outlineStyle,
-              outlineWidth: parseFloat(style.outlineWidth),
-              outlineOffset: parseFloat(style.outlineOffset),
-              outlineColor: style.outlineColor,
-              transitionProperty: style.transitionProperty,
-              containerBg: getComputedStyle(container).backgroundColor,
-              idleOutlineStyle: getComputedStyle(idle).outlineStyle,
-            };
-          }, selector);
+        const readFocus = (containerId: string, selector: string) =>
+          page.evaluate(
+            ({ id, sel }) => {
+              const container = document.getElementById(id)!;
+              const btn = container.querySelector<HTMLButtonElement>(sel)!;
+              const idle = container.querySelector<HTMLButtonElement>(
+                'button[data-val="overnight"]',
+              )!;
+              const style = getComputedStyle(btn);
+              const containerBg = getComputedStyle(container).backgroundColor;
+              const ringLayers: Array<{ color: string; spread: number }> = [];
+              if (style.boxShadow !== "none") {
+                for (const layer of style.boxShadow.split(/,(?![^(]*\))/)) {
+                  const match =
+                    /^(.+?)\s+0px\s+0px\s+0px\s+(\d+(?:\.\d+)?)px$/.exec(
+                      layer.trim(),
+                    );
+                  if (!match) continue;
+                  const spread = parseFloat(match[2]!);
+                  if (spread > 0) {
+                    ringLayers.push({ color: match[1]!.trim(), spread });
+                  }
+                }
+              }
+              const canvas = document.createElement("canvas");
+              canvas.width = 1;
+              canvas.height = 1;
+              const ctx = canvas.getContext("2d")!;
+              const sampleOver = (bgColor: string, fgColor?: string) => {
+                ctx.clearRect(0, 0, 1, 1);
+                ctx.fillStyle = bgColor;
+                ctx.fillRect(0, 0, 1, 1);
+                if (fgColor) {
+                  ctx.fillStyle = fgColor;
+                  ctx.fillRect(0, 0, 1, 1);
+                }
+                const d = ctx.getImageData(0, 0, 1, 1).data;
+                return [d[0]!, d[1]!, d[2]!] as const;
+              };
+              const lum = (rgb: readonly [number, number, number]) => {
+                const lin = (c: number) => {
+                  const v = c / 255;
+                  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+                };
+                return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+              };
+              const contrast = (
+                a: readonly [number, number, number],
+                b: readonly [number, number, number],
+              ) => {
+                const [la, lb] = [lum(a), lum(b)];
+                return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+              };
+              const offsetLayer = ringLayers.length >= 2 ? ringLayers[0]! : null;
+              const outerRingLayer = ringLayers[ringLayers.length - 1] ?? null;
+              const bgRgb = sampleOver(containerBg);
+              const btnRgb = sampleOver(containerBg, style.backgroundColor);
+              const offsetRgb = offsetLayer
+                ? sampleOver(containerBg, offsetLayer.color)
+                : null;
+              const ringRgb = outerRingLayer
+                ? sampleOver(containerBg, outerRingLayer.color)
+                : null;
+              return {
+                forced: window.matchMedia("(forced-colors: active)").matches,
+                active: document.activeElement === btn,
+                focusVisible: btn.matches(":focus-visible"),
+                pressed: btn.getAttribute("aria-pressed"),
+                boxShadow: style.boxShadow,
+                ringOffsetWidth: offsetLayer?.spread ?? 0,
+                ringWidth: outerRingLayer
+                  ? outerRingLayer.spread - (offsetLayer?.spread ?? 0)
+                  : 0,
+                ringVsBgContrast: ringRgb ? contrast(ringRgb, bgRgb) : 0,
+                ringVsOffsetContrast:
+                  ringRgb && offsetRgb ? contrast(ringRgb, offsetRgb) : 0,
+                offsetVsBtnContrast: offsetRgb
+                  ? contrast(offsetRgb, btnRgb)
+                  : 0,
+                outlineStyle: style.outlineStyle,
+                outlineWidth: parseFloat(style.outlineWidth),
+                outlineOffset: parseFloat(style.outlineOffset),
+                outlineColor: style.outlineColor,
+                transitionProperty: style.transitionProperty,
+                containerBg,
+                idleOutlineStyle: getComputedStyle(idle).outlineStyle,
+              };
+            },
+            { id: containerId, sel: selector },
+          );
 
-        for (const [selector, pressed] of [
-          ['button[data-val="standard"]', "false"],
-          ['button[data-val="express"]', "true"],
+        for (const [beforeSelector, containerId, checkForced] of [
+          ["#before-choice", "dark-class", true],
+          ["#before-light-choice", "light-default", false],
         ] as const) {
-          await page.keyboard.press("Tab");
-          const normalFocus = await readFocus(selector);
-          expect(normalFocus.forced).toBe(false);
-          expect(normalFocus.active).toBe(true);
-          expect(normalFocus.focusVisible).toBe(true);
-          expect(normalFocus.pressed).toBe(pressed);
-          expect(normalFocus.outlineStyle).toBe("none");
+          await page.locator(beforeSelector).focus();
+          for (const [selector, pressed] of [
+            ['button[data-val="standard"]', "false"],
+            ['button[data-val="express"]', "true"],
+          ] as const) {
+            await page.keyboard.press("Tab");
+            const normalFocus = await readFocus(containerId, selector);
+            expect(normalFocus.forced).toBe(false);
+            expect(normalFocus.active).toBe(true);
+            expect(normalFocus.focusVisible).toBe(true);
+            expect(normalFocus.pressed).toBe(pressed);
+            expect(normalFocus.outlineStyle).toBe("none");
+            expect(normalFocus.ringOffsetWidth).toBeGreaterThanOrEqual(2);
+            expect(normalFocus.ringWidth).toBeGreaterThanOrEqual(2);
+            expect(normalFocus.ringVsBgContrast).toBeGreaterThanOrEqual(3);
+            expect(normalFocus.ringVsOffsetContrast).toBeGreaterThanOrEqual(3);
+            if (pressed === "true") {
+              expect(normalFocus.offsetVsBtnContrast).toBeGreaterThanOrEqual(3);
+            }
 
-          await page.emulateMedia({ forcedColors: "active" });
-          try {
-            const forcedFocus = await readFocus(selector);
-            expect(forcedFocus.forced).toBe(true);
-            expect(forcedFocus.active).toBe(true);
-            expect(forcedFocus.focusVisible).toBe(true);
-            expect(forcedFocus.pressed).toBe(pressed);
-            expect(forcedFocus.boxShadow).toBe("none");
-            expect(forcedFocus.outlineStyle).toBe("solid");
-            expect(forcedFocus.outlineWidth).toBeGreaterThanOrEqual(2);
-            expect(forcedFocus.outlineOffset).toBeGreaterThanOrEqual(2);
-            expect(forcedFocus.outlineColor).not.toBe("rgba(0, 0, 0, 0)");
-            expect(forcedFocus.outlineColor).not.toBe("transparent");
-            expect(forcedFocus.outlineColor).not.toBe(forcedFocus.containerBg);
-            expect(forcedFocus.transitionProperty).toBe("none");
-            expect(forcedFocus.idleOutlineStyle).toBe("none");
-          } finally {
-            await page.emulateMedia({ forcedColors: "none" });
+            if (checkForced) {
+              await page.emulateMedia({ forcedColors: "active" });
+              try {
+                const forcedFocus = await readFocus(containerId, selector);
+                expect(forcedFocus.forced).toBe(true);
+                expect(forcedFocus.active).toBe(true);
+                expect(forcedFocus.focusVisible).toBe(true);
+                expect(forcedFocus.pressed).toBe(pressed);
+                expect(forcedFocus.boxShadow).toBe("none");
+                expect(forcedFocus.outlineStyle).toBe("solid");
+                expect(forcedFocus.outlineWidth).toBeGreaterThanOrEqual(2);
+                expect(forcedFocus.outlineOffset).toBeGreaterThanOrEqual(2);
+                expect(forcedFocus.outlineColor).not.toBe("rgba(0, 0, 0, 0)");
+                expect(forcedFocus.outlineColor).not.toBe("transparent");
+                expect(forcedFocus.outlineColor).not.toBe(
+                  forcedFocus.containerBg,
+                );
+                expect(forcedFocus.transitionProperty).toBe("none");
+                expect(forcedFocus.idleOutlineStyle).toBe("none");
+              } finally {
+                await page.emulateMedia({ forcedColors: "none" });
+              }
+            }
           }
         }
         expect(errors).toEqual([]);
