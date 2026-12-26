@@ -767,6 +767,34 @@ export function mountAnswerPick(host, options = {}) {
     }
   }
 
+  function isKeyboardButtonClick(ev, btn) {
+    if (!showList || !showOptionPick || ev.detail !== 0) return false;
+    const rootNode = root.getRootNode ? root.getRootNode() : document;
+    const activeEl = rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement;
+    return activeEl === btn;
+  }
+
+  function restoreKeyboardOptInFocus(kind, id) {
+    if (destroyed || !showList || !showOptionPick) return;
+    let target = null;
+    if (kind === "pick" && state.recordState.status === "recorded" && !statusSlot.hidden) {
+      target = statusSlot.querySelector('[data-ap-action="undo"]');
+    } else if (
+      ((kind === "pick" && state.recordState.status === "error") ||
+        (kind === "undo" && state.recordState.status === "idle")) &&
+      !bodySlot.hidden &&
+      id
+    ) {
+      target = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(id)}"]`);
+    }
+    if (!(target instanceof HTMLButtonElement) || target.disabled) return;
+    const rootNode = root.getRootNode ? root.getRootNode() : document;
+    const shadowActive = rootNode instanceof ShadowRoot ? rootNode.activeElement : null;
+    const docActive = document.activeElement;
+    if (shadowActive || (docActive && docActive !== document.body && docActive !== document.documentElement)) return;
+    target.focus();
+  }
+
   function apply(action, focusOpts = {}) {
     if (destroyed) return;
     if (action.type === "activate" && action.id !== undefined) {
@@ -797,6 +825,7 @@ export function mountAnswerPick(host, options = {}) {
       render();
       if (!destroyed) {
         dispatchEffect(res.effect);
+        if (focusOpts.restoreKeyboardFocus) restoreKeyboardOptInFocus("pick", choiceId);
       }
       return;
     }
@@ -807,7 +836,12 @@ export function mountAnswerPick(host, options = {}) {
       focusOpts.focusOption ||
       Boolean(res.effect && res.effect.moveDomFocus);
     render({ focusOption: shouldFocusOption });
-    if (res.effect) dispatchEffect(res.effect);
+    if (res.effect) {
+      dispatchEffect(res.effect);
+      if (focusOpts.restoreKeyboardFocus && res.effect.type === "undo") {
+        restoreKeyboardOptInFocus("undo", res.effect.recorded.id);
+      }
+    }
   }
 
   function shouldShowFilter() {
@@ -1295,7 +1329,7 @@ export function mountAnswerPick(host, options = {}) {
     if (optionPickBtn && root.contains(optionPickBtn)) {
       ev.preventDefault();
       const id = optionPickBtn.dataset.apTargetId;
-      if (id) apply({ type: "activate", id });
+      if (id) apply({ type: "activate", id }, { restoreKeyboardFocus: isKeyboardButtonClick(ev, optionPickBtn) });
       return;
     }
 
@@ -1308,7 +1342,7 @@ export function mountAnswerPick(host, options = {}) {
       } else if (act === "dismiss-notice") {
         apply({ type: "clearIgnoredDigits" });
       } else if (act === "undo") {
-        apply({ type: "undo" });
+        apply({ type: "undo" }, { restoreKeyboardFocus: isKeyboardButtonClick(ev, actionBtn) });
       } else if (act === "change") {
         apply({ type: "change" }, { focusOption: true });
       } else if (act === "cancel-change") {
@@ -1353,7 +1387,18 @@ export function mountAnswerPick(host, options = {}) {
     if (ev.isComposing || eventOrigins.has(ev)) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : null;
     const localTarget = resolveLocalTarget(ev, path);
-    if (localTarget) eventOrigins.set(ev, { root, target: localTarget });
+    if (!localTarget) return;
+    eventOrigins.set(ev, { root, target: localTarget });
+    if (
+      !ev.defaultPrevented &&
+      ev.repeat &&
+      showList &&
+      showOptionPick &&
+      (ev.key === "Enter" || ev.key === " ")
+    ) {
+      const optInBtn = localTarget.closest('[data-ap-option-pick], [data-ap-action="undo"]');
+      if (optInBtn && root.contains(optInBtn)) ev.preventDefault();
+    }
   }
 
   function handleKeydown(ev) {

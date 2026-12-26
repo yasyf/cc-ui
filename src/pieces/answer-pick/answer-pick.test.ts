@@ -2134,6 +2134,104 @@ document.documentElement.dataset.ready = "1";
           await page.click("[data-ap-commit]");
           expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("ship-next-train");
 
+          if (vp.width === 390 || vp.width === 1440) {
+            const checkVp = vp.width === 390 ? { width: 320, height: 568 } : { width: 1280, height: 800 };
+            const pickKey = vp.width === 390 ? "Enter" : "Space";
+            const undoKey = vp.width === 390 ? "Space" : "Enter";
+            await page.setViewportSize(checkVp);
+            const readFocusedControl = () =>
+              page.evaluate(() => {
+                const active = document.activeElement;
+                if (!(active instanceof HTMLButtonElement)) return null;
+                const style = getComputedStyle(active);
+                const outlineWidth = style.outlineStyle === "none" ? 0 : parseFloat(style.outlineWidth) || 0;
+                const rect = active.getBoundingClientRect();
+                const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+                return {
+                  action: active.dataset.apAction ?? null,
+                  optionPick: active.dataset.apOptionPick ?? null,
+                  targetId: active.dataset.apTargetId ?? null,
+                  focusVisible: active.matches(":focus-visible") && outlineWidth > 0,
+                  inViewport:
+                    rect.width > 0 &&
+                    rect.height > 0 &&
+                    rect.left >= 0 &&
+                    rect.right <= window.innerWidth &&
+                    rect.top >= 0 &&
+                    rect.bottom <= window.innerHeight,
+                  hitInsideButton: Boolean(hit && active.contains(hit)),
+                };
+              });
+
+            await page.click('[data-ap-action="undo"]');
+            const beforePickCount = Number((await page.textContent("[data-telemetry-count]")) ?? "NaN");
+            await page.locator('[data-ap-choice-id="opt-in-beta"]').focus();
+            await page.keyboard.press("Tab");
+            if (pickKey === "Enter") {
+              await page.keyboard.down("Enter");
+              await page.keyboard.down("Enter");
+              await page.keyboard.up("Enter");
+            } else {
+              await page.keyboard.press(pickKey);
+            }
+            expect(Number((await page.textContent("[data-telemetry-count]")) ?? "NaN") - beforePickCount).toBe(1);
+            expect(await page.locator('[data-ap-state="recorded"]').count()).toBe(1);
+            expect(await page.getAttribute('[data-ap-state="recorded"]', "data-ap-recorded-id")).toBe("opt-in-beta");
+            expect(await readFocusedControl()).toEqual({
+              action: "undo",
+              optionPick: null,
+              targetId: null,
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+
+            await page.keyboard.press(undoKey);
+            expect(await page.locator('[data-ap-state="recorded"]').count()).toBe(0);
+            expect(await readFocusedControl()).toEqual({
+              action: null,
+              optionPick: "1",
+              targetId: "opt-in-beta",
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+            await page.keyboard.press("Tab");
+            expect(await readFocusedControl()).toEqual({
+              action: null,
+              optionPick: "1",
+              targetId: "ship-next-train",
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+
+            await page.click('[data-save-mode="refuse"]');
+            await page.locator('[data-ap-choice-id="opt-in-beta"]').focus();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Tab");
+            await page.keyboard.press(pickKey);
+            expect(await page.isVisible('[data-ap-state="error"]')).toBe(true);
+            expect(await readFocusedControl()).toEqual({
+              action: null,
+              optionPick: "1",
+              targetId: "ship-next-train",
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+            await page.keyboard.press("Tab");
+            expect(await readFocusedControl()).toEqual({
+              action: null,
+              optionPick: "1",
+              targetId: "hold-telemetry",
+              focusVisible: true,
+              inViewport: true,
+              hitInsideButton: true,
+            });
+            await page.setViewportSize({ width: vp.width, height: vp.height });
+          }
+
           const d3Overflow = await page.evaluate(() => ({
             scrollWidth: document.documentElement.scrollWidth,
             innerWidth: window.innerWidth,
@@ -8506,19 +8604,22 @@ document.documentElement.dataset.ready = "1";
 
         // Rendering per-option Pick buttons stays linear in choice count rather than rescanning choices per row
         const linearRenderCalls = await page.evaluate(() => {
-          const { handle, initialChoices } = (window as unknown as {
+          const api = (window as unknown as {
             __apControls: {
               handle: {
                 update: (patch: Record<string, unknown>) => void;
                 setFilter: (q: string) => void;
               };
               initialChoices: Array<{ id: string; label: string }>;
+              manyChoices?: Array<{ id: string; label: string }>;
             };
           }).__apControls;
+          const { handle, initialChoices } = api;
           const manyChoices = Array.from({ length: 12 }, (_, idx) => ({
             id: `lin-${idx + 1}`,
             label: `Option ${idx + 1} plan`,
           }));
+          api.manyChoices = manyChoices;
           let filterCalls = 0;
           handle.update({
             choices: manyChoices,
@@ -8821,6 +8922,596 @@ document.documentElement.dataset.ready = "1";
           picks: [{ id: "solo", label: "Solo plan" }],
           ccPicks: [{ id: "solo", label: "Solo plan" }],
         });
+
+        // Held Enter starting on opt-in Pick or Undo stays single-shot with shortcuts off, on document, or on an outside target
+        type RepeatChoice = { id: string; label: string };
+        type RepeatEnterHandle = {
+          getState: () => { recordState: { status: string; id?: string } };
+          setRecordState: (rs: Record<string, unknown>) => void;
+          destroy: () => void;
+        };
+        type RepeatEnterState = {
+          host: HTMLElement;
+          outsideEl: HTMLElement;
+          handle: RepeatEnterHandle;
+          picks: RepeatChoice[];
+          undos: RepeatChoice[];
+          ccPicks: RepeatChoice[];
+        };
+        type CtrlKeydownRecord = {
+          key: string;
+          ctrlKey: boolean;
+          repeat: boolean;
+          defaultPrevented: boolean;
+          button: string | null;
+          targetId: string | null;
+        };
+        type CtrlClickRecord = {
+          button: string | null;
+          targetId: string | null;
+        };
+        type CtrlSegment = {
+          keydowns: CtrlKeydownRecord[];
+          clicks: CtrlClickRecord[];
+          pickDelta: number;
+          undoDelta: number;
+          ccPickDelta: number;
+          status: string;
+          recordedId: string | null;
+          activeInHost: boolean;
+          activeButton: string | null;
+          activeTargetId: string | null;
+        };
+        type CtrlHoldPhase = {
+          start: "pick" | "undo";
+          startStatus: string;
+          startButton: string | null;
+          initial: CtrlSegment;
+          repeats: CtrlSegment;
+        };
+        type CtrlRepeatProbe = {
+          keydowns: CtrlKeydownRecord[];
+          clicks: CtrlClickRecord[];
+          basePicks: number;
+          baseUndos: number;
+          baseCcPicks: number;
+          onWindowKeydown: (ev: KeyboardEvent) => void;
+          onHostClick: (ev: MouseEvent) => void;
+        };
+        const ctrlRepeatResults: Array<{
+          mode: "null" | "document";
+          fromPick: CtrlHoldPhase;
+          fromUndo: CtrlHoldPhase;
+        }> = [];
+        for (const mode of ["null", "document", "outside"] as const) {
+          await page.evaluate((targetMode) => {
+            const { mountAnswerPick, initialChoices } = (window as unknown as {
+              __apControls: {
+                mountAnswerPick: (host: Element, opts: Record<string, unknown>) => RepeatEnterHandle;
+                initialChoices: RepeatChoice[];
+              };
+            }).__apControls;
+            const outsideEl = document.createElement("div");
+            outsideEl.id = "repeat-enter-outside";
+            const host = document.createElement("div");
+            host.id = "repeat-enter-host";
+            document.body.append(outsideEl, host);
+            const picks: RepeatChoice[] = [];
+            const undos: RepeatChoice[] = [];
+            const ccPicks: RepeatChoice[] = [];
+            host.addEventListener("cc-pick", (ev) => {
+              ccPicks.push((ev as CustomEvent<RepeatChoice>).detail);
+            });
+            let handle: RepeatEnterHandle | null = null;
+            handle = mountAnswerPick(host, {
+              choices: initialChoices,
+              showOptionPick: true,
+              focusedId: "c-1",
+              shortcutTarget: targetMode === "null" ? null : targetMode === "document" ? document : outsideEl,
+              onPick(choice: RepeatChoice) {
+                picks.push(choice);
+                if (handle) {
+                  handle.setRecordState({
+                    status: "recorded",
+                    id: choice.id,
+                    label: choice.label,
+                    canUndo: true,
+                    canChange: true,
+                  });
+                }
+              },
+              onUndo(recorded: RepeatChoice) {
+                undos.push(recorded);
+                if (handle) handle.setRecordState({ status: "idle" });
+              },
+            });
+            (window as unknown as Record<string, unknown>).__apRepeatEnter = {
+              host,
+              outsideEl,
+              handle,
+              picks,
+              undos,
+              ccPicks,
+            };
+          }, mode);
+
+          const readRepeatState = () =>
+            page.evaluate(() => {
+              const state = (window as unknown as { __apRepeatEnter: RepeatEnterState }).__apRepeatEnter;
+              const rs = state.handle.getState().recordState;
+              const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+              return {
+                outsideIsSeparate: !state.outsideEl.contains(state.host) && !state.host.contains(state.outsideEl),
+                status: rs.status,
+                recordedId: rs.id ?? null,
+                activeInHost: Boolean(active && state.host.contains(active)),
+                activeAction: active?.dataset.apAction ?? null,
+                activeOptionPick: active?.dataset.apOptionPick ?? null,
+                activeTargetId: active?.dataset.apTargetId ?? null,
+                picks: [...state.picks],
+                undos: [...state.undos],
+                ccPicks: [...state.ccPicks],
+              };
+            });
+
+          await page.locator('#repeat-enter-host [data-ap-option-pick][data-ap-target-id="c-2"]').focus();
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
+          expect(await readRepeatState()).toEqual({
+            outsideIsSeparate: true,
+            status: "recorded",
+            recordedId: "c-2",
+            activeInHost: true,
+            activeAction: "undo",
+            activeOptionPick: null,
+            activeTargetId: null,
+            picks: [{ id: "c-2", label: "Beta plan" }],
+            undos: [],
+            ccPicks: [{ id: "c-2", label: "Beta plan" }],
+          });
+
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
+          expect(await readRepeatState()).toEqual({
+            outsideIsSeparate: true,
+            status: "idle",
+            recordedId: null,
+            activeInHost: true,
+            activeAction: null,
+            activeOptionPick: "1",
+            activeTargetId: "c-2",
+            picks: [{ id: "c-2", label: "Beta plan" }],
+            undos: [{ id: "c-2", label: "Beta plan" }],
+            ccPicks: [{ id: "c-2", label: "Beta plan" }],
+          });
+
+          if (mode === "null" || mode === "document") {
+            await page.evaluate(() => {
+              const win = window as unknown as {
+                __apRepeatEnter: RepeatEnterState;
+                __apRepeatCtrl?: CtrlRepeatProbe;
+              };
+              const { host, picks, undos, ccPicks } = win.__apRepeatEnter;
+              const classify = (target: EventTarget | null): CtrlClickRecord => {
+                const btn = target instanceof Element ? target.closest("button") : null;
+                if (!btn) return { button: null, targetId: null };
+                if (btn.dataset.apOptionPick === "1") {
+                  return { button: "pick", targetId: btn.dataset.apTargetId ?? null };
+                }
+                if (btn.dataset.apAction === "undo") {
+                  return { button: "undo", targetId: null };
+                }
+                return { button: btn.dataset.apAction ?? "other", targetId: btn.dataset.apTargetId ?? null };
+              };
+              const keydowns: CtrlKeydownRecord[] = [];
+              const clicks: CtrlClickRecord[] = [];
+              const onWindowKeydown = (ev: KeyboardEvent) => {
+                if (ev.key !== "Enter") return;
+                const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+                if (!path.includes(host) && !(ev.target instanceof Element && host.contains(ev.target))) return;
+                const hit = classify(ev.target);
+                keydowns.push({
+                  key: ev.key,
+                  ctrlKey: ev.ctrlKey,
+                  repeat: ev.repeat,
+                  defaultPrevented: ev.defaultPrevented,
+                  button: hit.button,
+                  targetId: hit.targetId,
+                });
+              };
+              const onHostClick = (ev: MouseEvent) => {
+                clicks.push(classify(ev.target));
+              };
+              window.addEventListener("keydown", onWindowKeydown);
+              host.addEventListener("click", onHostClick, true);
+              win.__apRepeatCtrl = {
+                keydowns,
+                clicks,
+                basePicks: picks.length,
+                baseUndos: undos.length,
+                baseCcPicks: ccPicks.length,
+                onWindowKeydown,
+                onHostClick,
+              };
+            });
+
+            const takeCtrlSegment = (): Promise<CtrlSegment> =>
+              page.evaluate(() => {
+                const win = window as unknown as {
+                  __apRepeatEnter: RepeatEnterState;
+                  __apRepeatCtrl: CtrlRepeatProbe;
+                };
+                const { host, handle, picks, undos, ccPicks } = win.__apRepeatEnter;
+                const probe = win.__apRepeatCtrl;
+                const rs = handle.getState().recordState;
+                const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+                const activeButton =
+                  active?.dataset.apOptionPick === "1"
+                    ? "pick"
+                    : active?.dataset.apAction === "undo"
+                      ? "undo"
+                      : active?.dataset.apAction ?? null;
+                const segment: CtrlSegment = {
+                  keydowns: probe.keydowns.splice(0),
+                  clicks: probe.clicks.splice(0),
+                  pickDelta: picks.length - probe.basePicks,
+                  undoDelta: undos.length - probe.baseUndos,
+                  ccPickDelta: ccPicks.length - probe.baseCcPicks,
+                  status: rs.status,
+                  recordedId: rs.id ?? null,
+                  activeInHost: Boolean(active && host.contains(active)),
+                  activeButton,
+                  activeTargetId: active?.dataset.apTargetId ?? null,
+                };
+                probe.basePicks = picks.length;
+                probe.baseUndos = undos.length;
+                probe.baseCcPicks = ccPicks.length;
+                return segment;
+              });
+
+            const runCtrlHold = async (start: "pick" | "undo"): Promise<CtrlHoldPhase> => {
+              const ready = await page.evaluate((startKind) => {
+                const win = window as unknown as {
+                  __apRepeatEnter: RepeatEnterState;
+                  __apRepeatCtrl: CtrlRepeatProbe;
+                };
+                const { host, handle, picks, undos, ccPicks } = win.__apRepeatEnter;
+                const probe = win.__apRepeatCtrl;
+                if (startKind === "pick") {
+                  if (handle.getState().recordState.status !== "idle") {
+                    handle.setRecordState({ status: "idle" });
+                  }
+                  const pickBtn = host.querySelector<HTMLButtonElement>('[data-ap-option-pick][data-ap-target-id="c-2"]');
+                  if (pickBtn && document.activeElement !== pickBtn) pickBtn.focus();
+                } else {
+                  if (handle.getState().recordState.status !== "recorded") {
+                    handle.setRecordState({
+                      status: "recorded",
+                      id: "c-2",
+                      label: "Beta plan",
+                      canUndo: true,
+                      canChange: true,
+                    });
+                  }
+                  const undoBtn = host.querySelector<HTMLButtonElement>('[data-ap-action="undo"]');
+                  if (undoBtn && document.activeElement !== undoBtn) undoBtn.focus();
+                }
+                probe.keydowns.length = 0;
+                probe.clicks.length = 0;
+                probe.basePicks = picks.length;
+                probe.baseUndos = undos.length;
+                probe.baseCcPicks = ccPicks.length;
+                const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+                const startButton =
+                  active?.dataset.apOptionPick === "1"
+                    ? "pick"
+                    : active?.dataset.apAction === "undo"
+                      ? "undo"
+                      : active?.dataset.apAction ?? null;
+                return {
+                  startStatus: handle.getState().recordState.status,
+                  startButton,
+                };
+              }, start);
+
+              await page.keyboard.down("Control");
+              try {
+                await page.keyboard.down("Enter");
+                const initial = await takeCtrlSegment();
+                await page.keyboard.down("Enter");
+                await page.keyboard.down("Enter");
+                await page.keyboard.up("Enter");
+                const repeats = await takeCtrlSegment();
+                return {
+                  start,
+                  startStatus: ready.startStatus,
+                  startButton: ready.startButton,
+                  initial,
+                  repeats,
+                };
+              } finally {
+                await page.keyboard.up("Control");
+              }
+            };
+
+            try {
+              const fromPick = await runCtrlHold("pick");
+              const fromUndo = await runCtrlHold("undo");
+              ctrlRepeatResults.push({ mode, fromPick, fromUndo });
+            } finally {
+              await page.evaluate(() => {
+                const win = window as unknown as {
+                  __apRepeatEnter?: RepeatEnterState;
+                  __apRepeatCtrl?: CtrlRepeatProbe;
+                };
+                const probe = win.__apRepeatCtrl;
+                if (!probe) return;
+                window.removeEventListener("keydown", probe.onWindowKeydown);
+                win.__apRepeatEnter?.host.removeEventListener("click", probe.onHostClick, true);
+                delete win.__apRepeatCtrl;
+              });
+            }
+          }
+
+          await page.evaluate(() => {
+            const win = window as unknown as { __apRepeatEnter?: RepeatEnterState };
+            const state = win.__apRepeatEnter;
+            if (!state) return;
+            state.handle.destroy();
+            state.host.remove();
+            state.outsideEl.remove();
+            delete win.__apRepeatEnter;
+          });
+        }
+
+        console.log("[answer-pick ctrl-enter-repeat]", JSON.stringify(ctrlRepeatResults));
+        for (const entry of ctrlRepeatResults) {
+          for (const phase of [entry.fromPick, entry.fromUndo]) {
+            const isPickStart = phase.start === "pick";
+            expect({
+              startStatus: phase.startStatus,
+              startButton: phase.startButton,
+            }).toEqual({
+              startStatus: isPickStart ? "idle" : "recorded",
+              startButton: phase.start,
+            });
+
+            expect(phase.initial.keydowns).toEqual([
+              {
+                key: "Enter",
+                ctrlKey: true,
+                repeat: false,
+                defaultPrevented: false,
+                button: phase.start,
+                targetId: isPickStart ? "c-2" : null,
+              },
+            ]);
+
+            const clicked = phase.initial.clicks.length > 0;
+            const expectedButtonAfterInitial = clicked ? (isPickStart ? "undo" : "pick") : phase.start;
+            const expectedTargetAfterInitial = expectedButtonAfterInitial === "pick" ? "c-2" : null;
+            const expectedStatusAfterInitial =
+              clicked ? (isPickStart ? "recorded" : "idle") : isPickStart ? "idle" : "recorded";
+            const expectedRecordedAfterInitial = expectedStatusAfterInitial === "recorded" ? "c-2" : null;
+
+            expect({
+              clicks: phase.initial.clicks,
+              pickDelta: phase.initial.pickDelta,
+              undoDelta: phase.initial.undoDelta,
+              ccPickDelta: phase.initial.ccPickDelta,
+              status: phase.initial.status,
+              recordedId: phase.initial.recordedId,
+              activeInHost: phase.initial.activeInHost,
+              activeButton: phase.initial.activeButton,
+              activeTargetId: phase.initial.activeTargetId,
+            }).toEqual({
+              clicks: clicked ? [{ button: phase.start, targetId: isPickStart ? "c-2" : null }] : [],
+              pickDelta: clicked && isPickStart ? 1 : 0,
+              undoDelta: clicked && !isPickStart ? 1 : 0,
+              ccPickDelta: clicked && isPickStart ? 1 : 0,
+              status: expectedStatusAfterInitial,
+              recordedId: expectedRecordedAfterInitial,
+              activeInHost: true,
+              activeButton: expectedButtonAfterInitial,
+              activeTargetId: expectedTargetAfterInitial,
+            });
+
+            expect(phase.repeats).toEqual({
+              keydowns: [
+                {
+                  key: "Enter",
+                  ctrlKey: true,
+                  repeat: true,
+                  defaultPrevented: true,
+                  button: expectedButtonAfterInitial,
+                  targetId: expectedTargetAfterInitial,
+                },
+                {
+                  key: "Enter",
+                  ctrlKey: true,
+                  repeat: true,
+                  defaultPrevented: true,
+                  button: expectedButtonAfterInitial,
+                  targetId: expectedTargetAfterInitial,
+                },
+              ],
+              clicks: [],
+              pickDelta: 0,
+              undoDelta: 0,
+              ccPickDelta: 0,
+              status: expectedStatusAfterInitial,
+              recordedId: expectedRecordedAfterInitial,
+              activeInHost: true,
+              activeButton: expectedButtonAfterInitial,
+              activeTargetId: expectedTargetAfterInitial,
+            });
+          }
+
+          const testedRepeatButtons = Array.from(
+            new Set(
+              [...entry.fromPick.repeats.keydowns, ...entry.fromUndo.repeats.keydowns].map((ev) => ev.button),
+            ),
+          ).sort();
+          expect(testedRepeatButtons).toEqual(["pick", "undo"]);
+        }
+
+        // Synchronous keyboard refusal of lin-12 on the 12-choice list at 320x568 with no host scroll
+        await page.setViewportSize({ width: 320, height: 568 });
+        await page.evaluate(() => {
+          const api = (window as unknown as {
+            __apControls: {
+              handle: { update: (p: Record<string, unknown>) => void; setRecordState: (rs: Record<string, unknown>) => void };
+              manyChoices: Array<{ id: string; label: string }>;
+              logFocus: (choice: { id: string; label: string }) => void;
+            };
+          }).__apControls;
+          const refusedPicks: Array<{ id: string; label: string }> = [];
+          api.handle.update({
+            choices: api.manyChoices,
+            showList: true,
+            showOptionPick: true,
+            showPreview: false,
+            filterable: null,
+            filterFn: undefined,
+            focusedId: "lin-1",
+            recordState: { status: "idle" },
+            onFocus: api.logFocus,
+            onPick(choice: { id: string; label: string }) {
+              refusedPicks.push(choice);
+              api.handle.setRecordState({
+                status: "error",
+                id: choice.id,
+                label: choice.label,
+                message: `Caller refused "${choice.label}". Nothing was recorded.`,
+                detail: "Retry or focus another choice.",
+              });
+            },
+          });
+          (window as unknown as Record<string, unknown>).__apLongRefusal = { refusedPicks };
+        });
+
+        const readLongRefusalSnap = () =>
+          page.evaluate(() => {
+            const win = window as unknown as {
+              __apControls: { handle: { getState: () => { recordState: { status: string } } } };
+              __apLongRefusal: { refusedPicks: Array<{ id: string; label: string }> };
+            };
+            const round = (n: number) => Math.round(n * 10) / 10;
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const measureEl = (el: Element | null) => {
+              if (!el) return { bounds: null, whollyVisible: false };
+              const r = el.getBoundingClientRect();
+              return {
+                bounds: {
+                  top: round(r.top),
+                  right: round(r.right),
+                  bottom: round(r.bottom),
+                  left: round(r.left),
+                  width: round(r.width),
+                  height: round(r.height),
+                },
+                whollyVisible: r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= vw && r.top >= 0 && r.bottom <= vh,
+              };
+            };
+            const host = document.getElementById("host");
+            const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+            const style = active ? getComputedStyle(active) : null;
+            const outlineWidth = style && style.outlineStyle !== "none" ? parseFloat(style.outlineWidth) || 0 : 0;
+            const notice = measureEl(document.querySelector('#host [data-ap-state="error"]'));
+            const button = measureEl(document.querySelector('#host [data-ap-option-pick][data-ap-target-id="lin-12"]'));
+            return {
+              viewport: { width: vw, height: vh },
+              scroll: { x: round(window.scrollX), y: round(window.scrollY) },
+              status: win.__apControls.handle.getState().recordState.status,
+              recordedCount: document.querySelectorAll('#host [data-ap-state="recorded"]').length,
+              refusedIds: win.__apLongRefusal.refusedPicks.map((c) => c.id),
+              activeInHost: Boolean(active && host && host.contains(active)),
+              activeOptionPick: active?.dataset.apOptionPick ?? null,
+              activeTargetId: active?.dataset.apTargetId ?? null,
+              activeDisabled: active?.disabled ?? null,
+              focusVisible: Boolean(active && active.matches(":focus-visible") && outlineWidth > 0),
+              notice: notice.bounds,
+              button: button.bounds,
+              noticeWhollyVisible: notice.whollyVisible,
+              buttonWhollyVisible: button.whollyVisible,
+              bothWhollyVisible: notice.whollyVisible && button.whollyVisible,
+            };
+          });
+
+        await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+        await page.keyboard.press("Tab");
+        const beforeLongRefusal = await readLongRefusalSnap();
+        expect({
+          viewport: beforeLongRefusal.viewport,
+          activeInHost: beforeLongRefusal.activeInHost,
+          activeOptionPick: beforeLongRefusal.activeOptionPick,
+          activeTargetId: beforeLongRefusal.activeTargetId,
+          focusVisible: beforeLongRefusal.focusVisible,
+        }).toEqual({
+          viewport: { width: 320, height: 568 },
+          activeInHost: true,
+          activeOptionPick: "1",
+          activeTargetId: "lin-12",
+          focusVisible: true,
+        });
+
+        await page.keyboard.press("Enter");
+        const afterKeyRefusal = await readLongRefusalSnap();
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolveFrame) => {
+              requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolveFrame, 100)));
+            }),
+        );
+        const settledRefusal = await readLongRefusalSnap();
+
+        const pickMeasure = (snap: Awaited<ReturnType<typeof readLongRefusalSnap>>) => ({
+          scroll: snap.scroll,
+          notice: snap.notice,
+          button: snap.button,
+          focusVisible: snap.focusVisible,
+          noticeWhollyVisible: snap.noticeWhollyVisible,
+          buttonWhollyVisible: snap.buttonWhollyVisible,
+          bothWhollyVisible: snap.bothWhollyVisible,
+        });
+        console.log(
+          "[answer-pick long-refusal]",
+          JSON.stringify({
+            viewport: afterKeyRefusal.viewport,
+            scrollBefore: beforeLongRefusal.scroll,
+            afterKey: pickMeasure(afterKeyRefusal),
+            settled: pickMeasure(settledRefusal),
+          }),
+        );
+
+        for (const snap of [afterKeyRefusal, settledRefusal]) {
+          expect({
+            status: snap.status,
+            recordedCount: snap.recordedCount,
+            refusedIds: snap.refusedIds,
+            hasNotice: Boolean(snap.notice && snap.notice.width > 0 && snap.notice.height > 0),
+            activeInHost: snap.activeInHost,
+            activeOptionPick: snap.activeOptionPick,
+            activeTargetId: snap.activeTargetId,
+            activeDisabled: snap.activeDisabled,
+            focusVisible: snap.focusVisible,
+          }).toEqual({
+            status: "error",
+            recordedCount: 0,
+            refusedIds: ["lin-12"],
+            hasNotice: true,
+            activeInHost: true,
+            activeOptionPick: "1",
+            activeTargetId: "lin-12",
+            activeDisabled: false,
+            focusVisible: true,
+          });
+        }
         expect(errors).toEqual([]);
       } finally {
         await context.close();
