@@ -1,7 +1,21 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { T14RunViewsApp } from "../../demos/t14-run-views/app.tsx";
+import {
+  T14_BUILDER_STEPS,
+  T14_GAP_THRESHOLD_SEC,
+  T14_LEAD_GAP,
+  T14_LEAD_HEADLINE,
+  T14_RUN_END_SEC,
+  T14_RUN_START_SEC,
+  T14_SUMMARY_TEXT,
+  T14_TIMING_ROWS,
+  T14_TIMING_SUMMARY,
+  T14_TRAILING_GAP,
+} from "../../demos/t14-run-views/data.ts";
 import {
   buildPieceFixture,
   withPiecePage,
@@ -640,6 +654,74 @@ describe("agent-timing pure calculation and formatting", () => {
         }),
       ).toThrow(TypeError);
     }
+  });
+
+  test("t14-run-views demo renders Orchard T-14 Builder timing fixture with standalone served assets under 400000 bytes", () => {
+    expect(T14_RUN_START_SEC).toBe(SAMPLE_RUN_START_SEC);
+    expect(T14_RUN_END_SEC).toBe(SAMPLE_RUN_END_SEC);
+    expect(T14_GAP_THRESHOLD_SEC).toBe(60);
+    expect(
+      T14_BUILDER_STEPS.map((s) => [s.tool, s.startSec, s.durationSec, s.outcome]),
+    ).toEqual(
+      SAMPLE_RUN_STEPS.map((s) => [s.tool, s.startSec, s.durationSec, s.outcome]),
+    );
+    expect(T14_TIMING_ROWS).toHaveLength(10);
+    expect(T14_TIMING_SUMMARY.stepCount).toBe(5);
+    expect(T14_TIMING_SUMMARY.stepsTotalSec).toBe(18.9);
+    expect(T14_TIMING_SUMMARY.gapCount).toBe(5);
+    expect(T14_TRAILING_GAP.position).toBe("trailing");
+    expect(T14_TRAILING_GAP.label).toBe("6:28–6:31 AM no recorded step");
+    expect(T14_LEAD_GAP.label).toBe("6:20–6:26 AM no recorded step");
+    expect(T14_LEAD_HEADLINE).toBe("6:20–6:26 no recorded step");
+    expect(T14_SUMMARY_TEXT).toBe(
+      "5 steps (18.9 s) · 5 gaps · 6:12–6:31 AM (19 min)",
+    );
+
+    const html = renderToStaticMarkup(React.createElement(T14RunViewsApp));
+    expect(html).toContain('data-piece="agent-timing"');
+    expect(html).toContain("Invented sample data");
+    expect(html).toContain("read-only");
+    expect(html).toContain("Orchard T-14 Builder run");
+    expect(html).toContain("6:12–6:31 AM");
+    expect(html).toContain("6:20–6:26 no recorded step");
+    expect(html).toContain("6:19:59.6 AM–6:26:00 AM");
+    expect(html).toContain("18.9 s");
+    expect(html).toContain("6:28–6:31 AM no recorded step");
+    expect(html).toContain(
+      "Gaps &gt;= 60 s shown; no unrecorded activity inferred.",
+    );
+    expect(html).not.toMatch(/thinking/i);
+
+    const demoSrcDir = resolve(import.meta.dir, "../../demos/t14-run-views");
+    const demoOutDir = resolve(import.meta.dir, "../../../demos/t14-run-views");
+    const bundlePath = resolve(demoOutDir, "t14-run-views.js");
+    const htmlPath = resolve(demoOutDir, "index.html");
+    const noticesPath = resolve(
+      demoOutDir,
+      "t14-run-views.THIRD-PARTY-NOTICES.txt",
+    );
+    for (const filePath of [bundlePath, htmlPath, noticesPath]) {
+      expect(existsSync(filePath)).toBe(true);
+    }
+    const totalServedBytes =
+      statSync(bundlePath).size +
+      statSync(htmlPath).size +
+      statSync(noticesPath).size;
+    expect(totalServedBytes).toBeLessThanOrEqual(400_000);
+
+    const bundle = readFileSync(bundlePath, "utf8");
+    const scan = new Bun.Transpiler({ loader: "js" }).scan(bundle);
+    expect(scan.imports).toEqual([]);
+    expect(scan.exports).toContain("mountT14RunViews");
+    expect(scan.exports).toContain("mount");
+    expect(/@property\b/.test(bundle)).toBe(false);
+
+    const indexHtml = readFileSync(htmlPath, "utf8");
+    expect(indexHtml).toContain("./t14-run-views.js");
+    expect(indexHtml).not.toMatch(/https?:\/\//);
+    expect(readFileSync(noticesPath, "utf8")).toBe(
+      readFileSync(resolve(demoSrcDir, "THIRD-PARTY-NOTICES.txt"), "utf8"),
+    );
   });
 });
 
