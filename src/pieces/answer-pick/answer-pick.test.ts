@@ -9361,7 +9361,7 @@ document.documentElement.dataset.ready = "1";
 
         // Synchronous keyboard, pointer, and host-scroll refusals of lin-12 on the 12-choice list at 320x568
         await page.setViewportSize({ width: 320, height: 568 });
-        const setupLongRefusal = (mode: "inline" | "host-scroll") =>
+        const setupLongRefusal = (mode: "inline" | "host-scroll" | "delayed") =>
           page.evaluate((refusalMode) => {
             const api = (window as unknown as {
               __apControls: {
@@ -9383,6 +9383,14 @@ document.documentElement.dataset.ready = "1";
               onFocus: api.logFocus,
               onPick(choice: { id: string; label: string }) {
                 refusedPicks.push(choice);
+                if (refusalMode === "delayed") {
+                  api.handle.setRecordState({
+                    status: "pending",
+                    id: choice.id,
+                    label: choice.label,
+                  });
+                  return;
+                }
                 if (refusalMode === "host-scroll") {
                   api.handle.setRecordState({
                     status: "error",
@@ -9404,6 +9412,37 @@ document.documentElement.dataset.ready = "1";
             (window as unknown as Record<string, unknown>).__apLongRefusal = { refusedPicks };
           }, mode);
 
+        const deliverDelayedRefusal = () =>
+          page.evaluate(() => {
+            const win = window as unknown as {
+              __apControls: { handle: { setRecordState: (rs: Record<string, unknown>) => void } };
+              __apLongRefusal: { refusedPicks: Array<{ id: string; label: string }> };
+            };
+            const choice = win.__apLongRefusal.refusedPicks.at(-1);
+            if (!choice) throw new Error("Missing pending pick for delayed refusal");
+            win.__apControls.handle.setRecordState({
+              status: "error",
+              id: choice.id,
+              label: choice.label,
+              message: `Caller refused "${choice.label}". Nothing was recorded.`,
+              detail: "Retry or focus another choice.",
+            });
+          });
+
+        const positionLin12PointerTarget = () =>
+          page.evaluate(() => {
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+            const btn = document.querySelector<HTMLButtonElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            if (!btn) return null;
+            const before = btn.getBoundingClientRect();
+            window.scrollBy(0, before.bottom - window.innerHeight + 6);
+            const r = btn.getBoundingClientRect();
+            const x = r.left + r.width / 2;
+            const y = r.top + r.height / 2;
+            const hit = document.elementFromPoint(x, y);
+            return { x, y, hitsButton: Boolean(hit && btn.contains(hit)) };
+          });
+
         const waitRefusalSettled = () =>
           page.evaluate(
             () =>
@@ -9415,7 +9454,7 @@ document.documentElement.dataset.ready = "1";
         const readLongRefusalSnap = () =>
           page.evaluate(() => {
             const win = window as unknown as {
-              __apControls: { handle: { getState: () => { recordState: { status: string } } } };
+              __apControls: { handle: { getState: () => { recordState: { status: string; id?: string } } } };
               __apLongRefusal: { refusedPicks: Array<{ id: string; label: string }> };
             };
             const round = (n: number) => Math.round(n * 10) / 10;
@@ -9443,70 +9482,99 @@ document.documentElement.dataset.ready = "1";
               };
             };
             const host = document.getElementById("host");
-            const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+            const activeEl = document.activeElement;
+            const active = activeEl instanceof HTMLButtonElement ? activeEl : null;
             const style = active ? getComputedStyle(active) : null;
             const outlineWidth = style && style.outlineStyle !== "none" ? parseFloat(style.outlineWidth) || 0 : 0;
             const outlineOffset = style ? parseFloat(style.outlineOffset) || 0 : 0;
             const outlineExtent = outlineWidth > 0 ? Math.max(0, outlineWidth + outlineOffset) : 0;
+            const pendingEls = document.querySelectorAll('#host [data-ap-state="pending"]');
             const errorEls = document.querySelectorAll('#host [data-ap-state="error"]');
             const alertEls = document.querySelectorAll('#host [role="alert"]');
+            const pendingEl = pendingEls[0] ?? null;
             const noticeEl = errorEls[0] ?? null;
+            const reasonEl = noticeEl?.querySelector(".cc-ap-status-detail") ?? null;
             const buttonEl = document.querySelector('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
             const buttonOutlineExtent = active && active === buttonEl ? outlineExtent : 0;
+            const pendingNotice = measureEl(pendingEl);
             const notice = measureEl(noticeEl);
+            const reason = measureEl(reasonEl);
+            const buttonBox = measureEl(buttonEl);
             const button = measureEl(buttonEl, buttonOutlineExtent);
             const noticeClearsButton = Boolean(
               noticeEl &&
                 buttonEl &&
                 buttonEl.getBoundingClientRect().bottom + buttonOutlineExtent <= noticeEl.getBoundingClientRect().top,
             );
+            const rs = win.__apControls.handle.getState().recordState;
             return {
               viewport: { width: vw, height: vh },
               scroll: { x: round(window.scrollX), y: round(window.scrollY) },
               overflowX: document.documentElement.scrollWidth > vw + 1,
-              status: win.__apControls.handle.getState().recordState.status,
+              status: rs.status,
+              recordStateId: rs.id ?? null,
+              pendingCount: pendingEls.length,
+              pendingHead: pendingEl?.querySelector(".cc-ap-status-head")?.textContent ?? null,
+              pendingNotice: pendingNotice.bounds,
+              pendingNoticeWhollyVisible: pendingNotice.whollyVisible,
               recordedCount: document.querySelectorAll('#host [data-ap-state="recorded"]').length,
               errorCount: errorEls.length,
               alertCount: alertEls.length,
+              noticeInList: Boolean(noticeEl?.closest(".cc-ap-list")),
               noticeRole: noticeEl?.getAttribute("role") ?? null,
               noticeLive: noticeEl?.getAttribute("aria-live") ?? null,
               noticeHead: noticeEl?.querySelector(".cc-ap-status-head")?.textContent ?? null,
-              noticeDetail: noticeEl?.querySelector(".cc-ap-status-detail")?.textContent ?? null,
+              noticeDetail: reasonEl?.textContent ?? null,
               refusedIds: win.__apLongRefusal.refusedPicks.map((c) => c.id),
-              activeInHost: Boolean(active && host && host.contains(active)),
+              activeTag: activeEl?.tagName ?? null,
+              activeInHost: Boolean(activeEl && host && host.contains(activeEl)),
               activeOptionPick: active?.dataset.apOptionPick ?? null,
               activeTargetId: active?.dataset.apTargetId ?? null,
+              activeChoiceId: active?.dataset.apChoiceId ?? null,
+              activeAction: active?.dataset.apAction ?? null,
               activeDisabled: active?.disabled ?? null,
+              buttonDisabled: buttonEl instanceof HTMLButtonElement ? buttonEl.disabled : null,
               focusVisible: Boolean(active && active.matches(":focus-visible") && outlineWidth > 0),
               outlineExtent: round(buttonOutlineExtent),
               notice: notice.bounds,
+              reason: reason.bounds,
               button: button.bounds,
               noticeWhollyVisible: notice.whollyVisible,
+              reasonWhollyVisible: reason.whollyVisible,
+              buttonBoxWhollyVisible: buttonBox.whollyVisible,
               buttonWhollyVisible: button.whollyVisible,
+              ringWhollyVisible: Boolean(
+                active && active === buttonEl && active.matches(":focus-visible") && outlineWidth > 0 && button.whollyVisible,
+              ),
               bothWhollyVisible: notice.whollyVisible && button.whollyVisible,
               noticeClearsButton,
             };
           });
 
+        type LongRefusalSnap = Awaited<ReturnType<typeof readLongRefusalSnap>>;
+        const expectBeforeLongRefusal = (snap: LongRefusalSnap) => {
+          expect({
+            viewport: snap.viewport,
+            activeInHost: snap.activeInHost,
+            activeOptionPick: snap.activeOptionPick,
+            activeTargetId: snap.activeTargetId,
+            focusVisible: snap.focusVisible,
+            buttonWhollyVisible: snap.buttonWhollyVisible,
+          }).toEqual({
+            viewport: { width: 320, height: 568 },
+            activeInHost: true,
+            activeOptionPick: "1",
+            activeTargetId: "lin-12",
+            focusVisible: true,
+            buttonWhollyVisible: true,
+          });
+        };
+
         await setupLongRefusal("inline");
         await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
         await page.keyboard.press("Tab");
         const beforeLongRefusal = await readLongRefusalSnap();
-        expect({
-          viewport: beforeLongRefusal.viewport,
-          activeInHost: beforeLongRefusal.activeInHost,
-          activeOptionPick: beforeLongRefusal.activeOptionPick,
-          activeTargetId: beforeLongRefusal.activeTargetId,
-          focusVisible: beforeLongRefusal.focusVisible,
-          buttonWhollyVisible: beforeLongRefusal.buttonWhollyVisible,
-        }).toEqual({
-          viewport: { width: 320, height: 568 },
-          activeInHost: true,
-          activeOptionPick: "1",
-          activeTargetId: "lin-12",
-          focusVisible: true,
-          buttonWhollyVisible: true,
-        });
+        expectBeforeLongRefusal(beforeLongRefusal);
 
         await page.keyboard.press("Enter");
         const afterKeyRefusal = await readLongRefusalSnap();
@@ -9559,18 +9627,7 @@ document.documentElement.dataset.ready = "1";
 
         // Pointer click on lin-12 Pick positioned near the bottom edge of 320x568 with no host scroll
         await setupLongRefusal("inline");
-        const pointerTarget = await page.evaluate(() => {
-          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-          const btn = document.querySelector<HTMLButtonElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
-          if (!btn) return null;
-          const before = btn.getBoundingClientRect();
-          window.scrollBy(0, before.bottom - window.innerHeight + 6);
-          const r = btn.getBoundingClientRect();
-          const x = r.left + r.width / 2;
-          const y = r.top + r.height / 2;
-          const hit = document.elementFromPoint(x, y);
-          return { x, y, hitsButton: Boolean(hit && btn.contains(hit)) };
-        });
+        const pointerTarget = await positionLin12PointerTarget();
         expect(pointerTarget?.hitsButton).toBe(true);
         if (!pointerTarget) throw new Error("Missing lin-12 Pick button for pointer refusal");
         const beforePointerRefusal = await readLongRefusalSnap();
@@ -9686,6 +9743,106 @@ document.documentElement.dataset.ready = "1";
             hostScroll: {
               after: pickMeasure(afterHostScrollRefusal),
               settled: pickMeasure(settledHostScrollRefusal),
+            },
+          }),
+        );
+
+        // Delayed keyboard and pointer refusals of lin-12 at 320x568 with no host scroll
+        const expectPendingDelayed = (snap: LongRefusalSnap) => {
+          expect({
+            status: snap.status,
+            recordStateId: snap.recordStateId,
+            pendingCount: snap.pendingCount,
+            recordedCount: snap.recordedCount,
+            errorCount: snap.errorCount,
+            alertCount: snap.alertCount,
+            refusedIds: snap.refusedIds,
+          }).toEqual({
+            status: "pending",
+            recordStateId: "lin-12",
+            pendingCount: 1,
+            recordedCount: 0,
+            errorCount: 0,
+            alertCount: 0,
+            refusedIds: ["lin-12"],
+          });
+        };
+
+        const expectDeliveredDelayed = (snap: LongRefusalSnap) => {
+          expect({
+            status: snap.status,
+            recordStateId: snap.recordStateId,
+            pendingCount: snap.pendingCount,
+            recordedCount: snap.recordedCount,
+            errorCount: snap.errorCount,
+            alertCount: snap.alertCount,
+            noticeRole: snap.noticeRole,
+            noticeLive: snap.noticeLive,
+            noticeHead: snap.noticeHead,
+            noticeDetail: snap.noticeDetail,
+            refusedIds: snap.refusedIds,
+          }).toEqual({
+            status: "error",
+            recordStateId: "lin-12",
+            pendingCount: 0,
+            recordedCount: 0,
+            errorCount: 1,
+            alertCount: 1,
+            noticeRole: "alert",
+            noticeLive: "assertive",
+            noticeHead: 'Caller refused "Option 12 plan". Nothing was recorded.',
+            noticeDetail: "Retry or focus another choice.",
+            refusedIds: ["lin-12"],
+          });
+        };
+
+        await setupLongRefusal("delayed");
+        await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+        await page.keyboard.press("Tab");
+        const beforeKeyDelayed = await readLongRefusalSnap();
+        expectBeforeLongRefusal(beforeKeyDelayed);
+        await page.keyboard.press("Enter");
+        const pendingKeyDelayed = await readLongRefusalSnap();
+        expectPendingDelayed(pendingKeyDelayed);
+        await deliverDelayedRefusal();
+        const afterDeliveryKeyDelayed = await readLongRefusalSnap();
+        await waitRefusalSettled();
+        const settledKeyDelayed = await readLongRefusalSnap();
+        for (const snap of [afterDeliveryKeyDelayed, settledKeyDelayed]) {
+          expectDeliveredDelayed(snap);
+        }
+
+        await setupLongRefusal("delayed");
+        const delayedPointerTarget = await positionLin12PointerTarget();
+        expect(delayedPointerTarget?.hitsButton).toBe(true);
+        if (!delayedPointerTarget) throw new Error("Missing lin-12 Pick button for delayed pointer refusal");
+        const beforePointerDelayed = await readLongRefusalSnap();
+        await page.mouse.click(delayedPointerTarget.x, delayedPointerTarget.y);
+        const pendingPointerDelayed = await readLongRefusalSnap();
+        expectPendingDelayed(pendingPointerDelayed);
+        await deliverDelayedRefusal();
+        const afterDeliveryPointerDelayed = await readLongRefusalSnap();
+        await waitRefusalSettled();
+        const settledPointerDelayed = await readLongRefusalSnap();
+        for (const snap of [afterDeliveryPointerDelayed, settledPointerDelayed]) {
+          expectDeliveredDelayed(snap);
+        }
+
+        console.log(
+          "[answer-pick long-refusal-delayed]",
+          JSON.stringify({
+            viewport: pendingKeyDelayed.viewport,
+            keyboard: {
+              scrollBefore: beforeKeyDelayed.scroll,
+              pending: pendingKeyDelayed,
+              afterDelivery: afterDeliveryKeyDelayed,
+              settled: settledKeyDelayed,
+            },
+            pointer: {
+              scrollBefore: beforePointerDelayed.scroll,
+              pending: pendingPointerDelayed,
+              afterDelivery: afterDeliveryPointerDelayed,
+              settled: settledPointerDelayed,
             },
           }),
         );
