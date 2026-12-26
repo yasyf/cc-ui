@@ -28,7 +28,7 @@ Run `bun run build` to produce the seven artifacts in `dist/`:
 | `dist/arch-map.js` | Standalone ECMAScript module bundle for interactive `arch/v1` architecture diagrams | `187,345` bytes (`64,810` gzipped) |
 | `dist/system-map.js` | Standalone ECMAScript module bundle for the underlying system-map renderer | `173,322` bytes (`59,409` gzipped) |
 | `dist/arch-map.schema.json` | Draft 2020-12 schema for `arch/v1` architecture documents | `13,473` bytes |
-| `dist/disclosure-card.js` | Standalone ECMAScript module bundle for the `shadcn/ui` disclosure card with shadow-local compiled Tailwind CSS and zero runtime imports | `289,118` bytes (`92,768` gzipped) |
+| `dist/disclosure-card.js` | Standalone ECMAScript module bundle for the `shadcn/ui` disclosure card with shadow-local compiled Tailwind CSS and zero runtime imports | `289,578` bytes (`92,865` gzipped) |
 | `dist/disclosure-card.THIRD-PARTY-NOTICES.txt` | Third-party copyright and license notices for software bundled or compiled into `dist/disclosure-card.js` | `24,761` bytes |
 
 Gzipped sizes above are measured with GNU `gzip` at level 6 with filename and mtime headers omitted (`-n`):
