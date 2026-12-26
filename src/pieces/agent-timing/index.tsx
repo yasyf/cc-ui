@@ -141,6 +141,11 @@ const VALID_OUTCOMES = new Set<string>(Object.keys(OUTCOME_META));
 const DAY_SEC = 86_400;
 const DISPLAY_SNAP_EPS = 1e-9;
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" && typeof window.document !== "undefined"
+    ? React.useLayoutEffect
+    : React.useEffect;
+
 interface ExactDecimal {
   ticks: bigint;
   scale: number;
@@ -779,7 +784,35 @@ export function AgentTiming(props: AgentTimingProps) {
     ? normalizeSelectionId(selectedId)
     : uncontrolledId;
   const rowRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const activeEntryRef = React.useRef<HTMLDivElement | null>(null);
+  const pendingRevealIdRef = React.useRef<string | null>(null);
   const instanceId = React.useId();
+
+  useIsomorphicLayoutEffect(() => {
+    const pendingId = pendingRevealIdRef.current;
+    if (pendingId === null) return;
+    pendingRevealIdRef.current = null;
+    const entry = activeEntryRef.current;
+    if (
+      activeSelectedId !== pendingId ||
+      !entry ||
+      entry.dataset.rowId !== pendingId ||
+      typeof entry.scrollIntoView !== "function"
+    ) {
+      return;
+    }
+    const doc = entry.ownerDocument;
+    const viewportHeight =
+      doc.documentElement?.clientHeight || doc.defaultView?.innerHeight || 0;
+    const entryHeight = entry.getBoundingClientRect().height;
+    entry.scrollIntoView({
+      block:
+        viewportHeight > 0 && entryHeight > viewportHeight - 24
+          ? "start"
+          : "nearest",
+      inline: "nearest",
+    });
+  });
 
   validateTimingTextProps(props);
   const prepared = prepareTimingData(props);
@@ -801,6 +834,8 @@ export function AgentTiming(props: AgentTimingProps) {
       : activeSelectedId === row.id
         ? null
         : activeSelectedId;
+    pendingRevealIdRef.current =
+      nextOpen && nextId !== activeSelectedId ? nextId : null;
     if (!isControlled) {
       setUncontrolledId(nextId);
     }
@@ -920,6 +955,7 @@ export function AgentTiming(props: AgentTimingProps) {
                     onOpenChange={(nextOpen) => commitOpenChange(row, nextOpen)}
                   >
                     <div
+                      ref={isOpen ? activeEntryRef : undefined}
                       data-slot="timing-entry"
                       data-row-kind={row.kind}
                       data-row-id={row.id}
@@ -927,7 +963,7 @@ export function AgentTiming(props: AgentTimingProps) {
                         handleEntryKeyDown(event, row, index, isOpen)
                       }
                       className={cn(
-                        "min-w-0 rounded-lg border",
+                        "min-w-0 scroll-my-3 rounded-lg border",
                         row.kind === "gap"
                           ? "border-dashed border-border border-l-[3px] border-l-muted-foreground/50 bg-muted/30"
                           : isFailed
