@@ -990,7 +990,8 @@ export function OrchardPracticeApp({
               onClick={handleBack}
               className={cn(
                 "cursor-pointer",
-                isFirstStep && "cursor-not-allowed opacity-50",
+                isFirstStep &&
+                  "cursor-not-allowed opacity-50 forced-colors:aria-disabled:opacity-100 forced-colors:aria-disabled:[color:GrayText] forced-colors:aria-disabled:[border-color:GrayText]",
               )}
             >
               Back
