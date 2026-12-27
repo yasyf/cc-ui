@@ -215,10 +215,10 @@ function revealDetailInView(
   }
 }
 
-function revealReplayInView(container: HTMLElement): void {
-  const win = container.ownerDocument.defaultView;
+function revealReplayInView(wrap: HTMLElement): void {
+  const win = wrap.ownerDocument.defaultView;
   if (!win) return;
-  const card = container.querySelector<HTMLElement>(
+  const card = wrap.querySelector<HTMLElement>(
     '[data-piece="multi-agent-run"]',
   );
   const leads = card?.querySelector<HTMLElement>(
@@ -250,8 +250,8 @@ function revealReplayInView(container: HTMLElement): void {
     ?.focus({ preventScroll: true });
 }
 
-function scrollLogEventIntoView(container: HTMLElement, eventId: string): void {
-  const log = container.querySelector<HTMLElement>(
+function scrollLogEventIntoView(wrap: HTMLElement, eventId: string): void {
+  const log = wrap.querySelector<HTMLElement>(
     '[data-slot="multi-agent-run-log"]',
   );
   if (!log) return;
