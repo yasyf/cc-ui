@@ -125,6 +125,7 @@ const useIsomorphicLayoutEffect =
 const REVEAL_PADDING_PX = 12;
 const FOCUS_RING_MARGIN_PX = 4;
 const SHORT_VIEWPORT_HEIGHT_PX = 800;
+const SELECTION_TITLE_CLASS = "m-0 font-semibold text-foreground";
 
 type RevealRequest =
   | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
@@ -721,7 +722,7 @@ export function OrchardPracticeApp({
           className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-3.5 py-3 text-sm"
         >
           <div className="min-w-0 space-y-0.5">
-            <p className="m-0 font-semibold text-foreground">
+            <p className={SELECTION_TITLE_CLASS}>
               T-15 · S6 Bay C export failed at 3:40 AM
             </p>
             <p className="m-0 text-xs text-muted-foreground">
@@ -749,7 +750,7 @@ export function OrchardPracticeApp({
           className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 px-3.5 py-3 text-sm"
         >
           <div className="min-w-0 space-y-0.5">
-            <p className="m-0 font-semibold text-foreground">
+            <p className={SELECTION_TITLE_CLASS}>
               T-15 · S5 attempt 2 running run_tests since 6:30 AM
             </p>
             <p className="m-0 text-xs text-muted-foreground">
@@ -777,7 +778,7 @@ export function OrchardPracticeApp({
           className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 px-3.5 py-3 text-sm"
         >
           <div className="min-w-0 space-y-0.5">
-            <p className="m-0 font-semibold text-foreground">
+            <p className={SELECTION_TITLE_CLASS}>
               Separate task: T-14 map labels ({T14_SUMMARY.totalDuration} · {T14_SUMMARY.totalCost} ·{" "}
               {T14_SUMMARY.reworkCount} rework)
             </p>
@@ -805,7 +806,7 @@ export function OrchardPracticeApp({
         className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 px-3.5 py-3 text-sm"
       >
         <div className="min-w-0 space-y-0.5">
-          <p className="m-0 font-semibold text-foreground">
+          <p className={SELECTION_TITLE_CLASS}>
             {treeSelectedId === "t-15"
               ? `T-15 Compare chart libraries · ${T15_SUMMARY.recordedRunCount} runs · ${T15_SUMMARY.totalCost}`
               : `Coordinator · ${COORDINATOR_SUMMARY.runCount} runs · ${COORDINATOR_SUMMARY.totalCost}`}
@@ -850,7 +851,7 @@ export function OrchardPracticeApp({
       {activeParallelWorker ? (
         <>
           <div className="min-w-0 space-y-0.5">
-            <p className="m-0 font-semibold text-foreground">
+            <p className={SELECTION_TITLE_CLASS}>
               {`${activeParallelWorker.id} · ${activeParallelWorker.label}`}
             </p>
             <p className="m-0 hidden text-xs text-muted-foreground sm:block">
@@ -1266,7 +1267,7 @@ export function OrchardPracticeApp({
               className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3.5 py-3 text-sm"
             >
               <div className="min-w-0 space-y-0.5">
-                <p className="m-0 font-semibold text-foreground">
+                <p className={SELECTION_TITLE_CLASS}>
                   {activeCrewWorker
                     ? `Inspecting T-15 · ${activeCrewWorker.id} (${activeCrewWorker.label})`
                     : "End of T-15 Compare chart libraries views"}
@@ -1321,7 +1322,7 @@ export function OrchardPracticeApp({
               className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3.5 py-3 text-sm"
             >
               <div className="min-w-0 space-y-0.5">
-                <p className="m-0 font-semibold text-foreground">
+                <p className={SELECTION_TITLE_CLASS}>
                   Next in T-14: {T14_REPLAY_AS_OF} worker lanes &amp; {SNAPSHOT_TIME} completed card
                 </p>
                 <p className="m-0 text-xs text-muted-foreground">
@@ -1402,7 +1403,7 @@ export function OrchardPracticeApp({
                   className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-3.5 text-sm"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <p className="m-0 font-semibold text-foreground">
+                    <p className={SELECTION_TITLE_CLASS}>
                       T-15 Compare chart libraries is a separate task
                     </p>
                     <p className="m-0 text-xs text-muted-foreground">
