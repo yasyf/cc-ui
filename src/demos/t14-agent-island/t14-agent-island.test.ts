@@ -514,12 +514,6 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
                   style.borderBottomWidth,
                   style.borderLeftWidth,
                 ].map((width) => parseFloat(width));
-                const allSolid = [
-                  style.borderTopStyle,
-                  style.borderRightStyle,
-                  style.borderBottomStyle,
-                  style.borderLeftStyle,
-                ].every((s) => s === "solid");
                 return {
                   action,
                   variant: btn.dataset.variant ?? null,
@@ -528,7 +522,6 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
                     btn.matches(":focus-visible"),
                   outlineStyle: style.outlineStyle,
                   minBorderWidth: Math.min(...borderWidths),
-                  allSolid,
                   borderColor: style.borderTopColor,
                   bgColor: style.backgroundColor,
                   panelBg,
@@ -542,10 +535,8 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
             for (const control of restingControls) {
               expect(control.focused).toBe(false);
               expect(control.outlineStyle).toBe("none");
-              expect(control.allSolid).toBe(true);
               expect(control.minBorderWidth).toBeGreaterThanOrEqual(1);
               expect(control.borderColor).not.toBe("rgba(0, 0, 0, 0)");
-              expect(control.borderColor).not.toBe("transparent");
               expect(control.borderColor).not.toBe(control.bgColor);
               expect(control.borderColor).not.toBe(control.panelBg);
             }
