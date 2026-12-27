@@ -292,7 +292,7 @@ export function AgentTaskCard({
                           ) : null}
                         </div>
 
-                        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground">
+                        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-foreground/60">
                           <span
                             data-slot="task-run-window"
                             className="min-w-0 max-w-full [overflow-wrap:anywhere]"
@@ -312,7 +312,7 @@ export function AgentTaskCard({
                       {run.note ? (
                         <p
                           data-slot="task-run-note"
-                          className="min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
+                          className="min-w-0 [overflow-wrap:anywhere] text-xs text-foreground/60"
                         >
                           {run.note}
                         </p>

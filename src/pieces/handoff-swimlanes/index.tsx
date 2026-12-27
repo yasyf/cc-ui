@@ -770,7 +770,7 @@ export function HandoffSwimlanes(props: HandoffSwimlanesProps) {
                   </span>
                   <span
                     data-slot="handoff-step-window"
-                    className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                    className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-foreground/60"
                   >
                     {step.window}
                   </span>
@@ -854,7 +854,7 @@ export function HandoffSwimlanes(props: HandoffSwimlanesProps) {
                         className="min-w-0 max-w-full [overflow-wrap:anywhere] font-medium text-foreground"
                       >
                         {`${prevStep.id} ${isSendBack ? "↩" : "→"} ${step.id}`}
-                        <span className="font-normal text-muted-foreground">
+                        <span className="font-normal text-foreground/60">
                           {` · ${prevLane.label} to ${lane.label}`}
                         </span>
                       </span>
@@ -967,7 +967,7 @@ export function HandoffSwimlanes(props: HandoffSwimlanesProps) {
                 {decision.at ? (
                   <span
                     data-slot="handoff-decision-time"
-                    className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                    className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-foreground/60"
                   >
                     {decision.at}
                   </span>

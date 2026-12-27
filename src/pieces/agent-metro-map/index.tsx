@@ -699,7 +699,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                     </span>
                     <span
                       data-slot="metro-phone-station-window"
-                      className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                      className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-foreground/60"
                     >
                       {step.window}
                     </span>
@@ -746,7 +746,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                       </span>
                       <span
                         data-slot="metro-station-label"
-                        className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs leading-tight text-muted-foreground"
+                        className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs leading-tight text-foreground/60"
                       >
                         {step.label}
                       </span>
@@ -843,7 +843,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                             </span>
                             <span
                               data-slot="metro-interchange-participants"
-                              className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-muted-foreground"
+                              className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-foreground/60"
                             >
                               {`${outgoing.fromLane.label} → ${outgoing.toLane.label}`}
                             </span>
@@ -937,7 +937,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                 ) : (
                   <p
                     data-slot="metro-detail-reason-missing"
-                    className="m-0 min-w-0 [overflow-wrap:anywhere] text-sm text-muted-foreground"
+                    className="m-0 min-w-0 [overflow-wrap:anywhere] text-sm text-foreground/60"
                   >
                     {UNRECORDED_REASON_TEXT}
                   </p>
@@ -948,7 +948,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                   className="m-0 grid min-w-0 grid-cols-1 gap-x-4 gap-y-2 border-t border-border/80 pt-2.5 sm:grid-cols-2"
                 >
                   <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <dt className="text-xs font-medium text-muted-foreground">
+                    <dt className="text-xs font-medium text-foreground/60">
                       Time
                     </dt>{" "}
                     <dd
@@ -960,7 +960,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                   </div>
 
                   <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <dt className="text-xs font-medium text-muted-foreground">
+                    <dt className="text-xs font-medium text-foreground/60">
                       Run cost
                     </dt>{" "}
                     <dd
@@ -974,7 +974,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
 
                 <p
                   data-slot="metro-detail-hint"
-                  className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
+                  className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-foreground/60"
                 >
                   Press Escape to close
                 </p>

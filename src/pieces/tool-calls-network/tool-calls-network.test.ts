@@ -1121,6 +1121,59 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(Math.abs(r.outcomeRight - alignment.headerRects.outcomeRight)).toBeLessThanOrEqual(1);
         }
 
+        const measureStartContrast = (selector: string) =>
+          page.evaluate((sel: string) => {
+            const btn = document.querySelector<HTMLButtonElement>(sel)!;
+            const el = btn.querySelector<HTMLElement>(
+              '[data-slot="network-start"]',
+            )!;
+            const canvas = document.createElement("canvas");
+            canvas.width = 1;
+            canvas.height = 1;
+            const ctx = canvas.getContext("2d")!;
+            const lum = (rgb: readonly [number, number, number]) => {
+              const lin = (c: number) => {
+                const v = c / 255;
+                return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+              };
+              return (
+                0.2126 * lin(rgb[0]) +
+                0.7152 * lin(rgb[1]) +
+                0.0722 * lin(rgb[2])
+              );
+            };
+            const readRgb = (): readonly [number, number, number] => {
+              const d = ctx.getImageData(0, 0, 1, 1).data;
+              return [d[0]!, d[1]!, d[2]!];
+            };
+            const stack: string[] = [];
+            for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+              stack.push(getComputedStyle(n).backgroundColor);
+            }
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, 1, 1);
+            for (let i = stack.length - 1; i >= 0; i -= 1) {
+              ctx.fillStyle = stack[i]!;
+              ctx.fillRect(0, 0, 1, 1);
+            }
+            const bg = readRgb();
+            ctx.fillStyle = getComputedStyle(el).color;
+            ctx.fillRect(0, 0, 1, 1);
+            const fg = readRgb();
+            const la = lum(fg);
+            const lb = lum(bg);
+            return {
+              bg,
+              contrast: (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05),
+            };
+          }, selector);
+
+        const failedClosedStart = await measureStartContrast(
+          'button[data-call-id="v1-tests"]',
+        );
+        expect(Math.min(...failedClosedStart.bg)).toBeLessThan(255);
+        expect(failedClosedStart.contrast).toBeGreaterThanOrEqual(4.5);
+
         const unfocusedShadows = await page.evaluate(() => ({
           sort: getComputedStyle(
             document.querySelector("button[data-network-sort='time']")!,
@@ -1225,6 +1278,58 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(openedByEnter.detailCallId).toBe("b1-tests-1");
         expect(openedByEnter.activeCallId).toBe("b1-tests-1");
 
+        const openRowRing = await page.evaluate(() => {
+          const btn = document.querySelector<HTMLButtonElement>(
+            'button[data-call-id="b1-tests-1"]',
+          )!;
+          const detail = btn
+            .closest('[data-slot="network-entry"]')!
+            .querySelector<HTMLElement>('[data-slot="network-detail"]')!;
+          const btnStyle = getComputedStyle(btn);
+          const detailStyle = getComputedStyle(detail);
+          return {
+            focusVisible: btn.matches(":focus-visible"),
+            shadow: btnStyle.boxShadow,
+            btnPosition: btnStyle.position,
+            btnZ: Number(btnStyle.zIndex),
+            detailPosition: detailStyle.position,
+            detailZ:
+              detailStyle.zIndex === "auto" ? 0 : Number(detailStyle.zIndex),
+          };
+        });
+        expect(openRowRing.focusVisible).toBe(true);
+        expect(openRowRing.shadow).not.toBe("none");
+        expect(openRowRing.btnPosition).not.toBe("static");
+        expect(openRowRing.detailPosition).toBe("static");
+        expect(openRowRing.btnZ).toBeGreaterThan(openRowRing.detailZ);
+
+        await page.emulateMedia({ forcedColors: "active" });
+        try {
+          const stripeClearance = await page.evaluate(() => {
+            const btn = document.querySelector<HTMLButtonElement>(
+              'button[data-call-id="b1-tests-1"]',
+            )!;
+            const entry = btn.closest<HTMLElement>(
+              '[data-slot="network-entry"]',
+            )!;
+            const btnStyle = getComputedStyle(btn);
+            return {
+              entryLeftBorder: parseFloat(
+                getComputedStyle(entry).borderLeftWidth,
+              ),
+              outlineWidth: parseFloat(btnStyle.outlineWidth),
+              outlineOffset: parseFloat(btnStyle.outlineOffset),
+            };
+          });
+          expect(stripeClearance.entryLeftBorder).toBeGreaterThanOrEqual(3);
+          expect(stripeClearance.outlineWidth).toBeGreaterThanOrEqual(2);
+          expect(stripeClearance.outlineOffset).toBeGreaterThan(
+            stripeClearance.entryLeftBorder,
+          );
+        } finally {
+          await page.emulateMedia({ forcedColors: "none" });
+        }
+
         const closeUnfocusedShadow = await page.evaluate(
           () =>
             getComputedStyle(
@@ -1305,6 +1410,11 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect((await readNetworkState(page)).activeCallId).toBe("v1-tests");
         await page.keyboard.press("Enter");
         expect((await readNetworkState(page)).detailCallId).toBe("v1-tests");
+        const failedOpenStart = await measureStartContrast(
+          'button[data-call-id="v1-tests"]',
+        );
+        expect(Math.min(...failedOpenStart.bg)).toBeLessThan(255);
+        expect(failedOpenStart.contrast).toBeGreaterThanOrEqual(4.5);
         await page.keyboard.press("Shift+Tab"); // Failed 1
         expect((await readNetworkState(page)).activeFilter).toBe("failed");
         await page.keyboard.press("Enter");

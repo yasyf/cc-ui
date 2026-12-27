@@ -959,7 +959,7 @@ export function ToolCallsNetwork(props: ToolCallsNetworkProps) {
                               handleTriggerKeyDown(event, index)
                             }
                             className={cn(
-                              "h-auto! min-h-11 min-w-11 w-full max-w-full shrink! scroll-my-3 cursor-pointer flex-wrap items-center justify-start! gap-x-2.5 gap-y-1.5 px-3! py-2.5! text-left whitespace-normal! [overflow-wrap:anywhere] md:grid!",
+                              "relative h-auto! min-h-11 min-w-11 w-full max-w-full shrink! scroll-my-3 cursor-pointer flex-wrap items-center justify-start! gap-x-2.5 gap-y-1.5 px-3! py-2.5! text-left whitespace-normal! [overflow-wrap:anywhere] focus-visible:z-10 forced-colors:focus-visible:outline-offset-4! md:grid!",
                               DESKTOP_GRID_CLASS,
                               isOpen
                                 ? "rounded-t-lg rounded-b-none"
@@ -992,7 +992,7 @@ export function ToolCallsNetwork(props: ToolCallsNetworkProps) {
 
                             <span
                               data-slot="network-start"
-                              className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                              className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-foreground/60"
                             >
                               {call.startedAtLabel}
                             </span>
@@ -1002,7 +1002,7 @@ export function ToolCallsNetwork(props: ToolCallsNetworkProps) {
                               className={cn(
                                 "min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums md:text-right",
                                 call.durationSec === undefined
-                                  ? "text-muted-foreground"
+                                  ? "text-foreground/60"
                                   : "font-medium text-foreground",
                               )}
                             >
