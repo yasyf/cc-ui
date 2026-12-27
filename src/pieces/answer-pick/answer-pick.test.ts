@@ -10238,6 +10238,226 @@ document.documentElement.dataset.ready = "1";
           }
         }
 
+        // Scrolling host clipping the inline notice must not move the window on same-row Tab late refusal
+        type ScrollHostHandle = {
+          getState: () => { recordState: { status: string } };
+          setRecordState: (rs: Record<string, unknown>) => void;
+          update: (p: Record<string, unknown>) => void;
+          destroy: () => void;
+        };
+        type ScrollHostRefusalWin = {
+          __apControls: {
+            mountAnswerPick: (host: Element, opts: Record<string, unknown>) => ScrollHostHandle;
+            manyChoices: Array<{ id: string; label: string }>;
+            logFocus: (choice: { id: string; label: string }) => void;
+          };
+          __apScrollHostRefusal?: {
+            wrap: HTMLElement;
+            panel: HTMLElement;
+            prevHostHidden: boolean;
+            handle: ScrollHostHandle;
+            refusedPicks: Array<{ id: string; label: string }>;
+          };
+        };
+        const readScrollHostSnap = () =>
+          page.evaluate(() => {
+            const st = (window as unknown as ScrollHostRefusalWin).__apScrollHostRefusal;
+            if (!st) throw new Error("Missing scrolling-host refusal fixture");
+            const panel = st.panel;
+            const pr = panel.getBoundingClientRect();
+            const innerTop = pr.top + panel.clientTop;
+            const innerBottom = innerTop + panel.clientHeight;
+            const vh = document.documentElement.clientHeight || window.innerHeight;
+            const maxWindowY = Math.max(0, document.documentElement.scrollHeight - vh);
+            const row = panel.querySelector<HTMLElement>('[data-ap-choice-id="lin-12"]');
+            const pick = panel.querySelector<HTMLElement>('[data-ap-option-pick][data-ap-target-id="lin-12"]');
+            const notice = panel.querySelector<HTMLElement>('.cc-ap-list > [data-ap-state="error"]');
+            const reason = notice?.querySelector<HTMLElement>(".cc-ap-status-detail") ?? null;
+            const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+            const activeStyle = active ? getComputedStyle(active) : null;
+            const ow = activeStyle && activeStyle.outlineStyle !== "none" ? parseFloat(activeStyle.outlineWidth) || 0 : 0;
+            const ringPad = ow > 0 ? Math.max(0, ow + (parseFloat(activeStyle?.outlineOffset ?? "0") || 0)) : 0;
+            const ar = active ? active.getBoundingClientRect() : null;
+            const rr = row ? row.getBoundingClientRect() : null;
+            const pkr = pick ? pick.getBoundingClientRect() : null;
+            const nr = notice ? notice.getBoundingClientRect() : null;
+            const dtr = reason ? reason.getBoundingClientRect() : null;
+            const groupTop = rr && pkr && nr ? Math.min(rr.top - ringPad, pkr.top, nr.top) : null;
+            const groupBottom = rr && pkr && nr ? Math.max(rr.bottom + ringPad, pkr.bottom, nr.bottom) : null;
+            return {
+              status: st.handle.getState().recordState.status,
+              scrollY: Math.round(window.scrollY * 10) / 10,
+              remainingWindowScroll: Math.round((maxWindowY - window.scrollY) * 10) / 10,
+              panelScrollTop: Math.round(panel.scrollTop * 10) / 10,
+              activeChoiceId: active?.dataset.apChoiceId ?? null,
+              activeOptionPick: active?.dataset.apOptionPick ?? null,
+              activeTargetId: active?.dataset.apTargetId ?? null,
+              activeRingVisible: Boolean(
+                active &&
+                  ar &&
+                  active.matches(":focus-visible") &&
+                  ow > 0 &&
+                  ar.top - ringPad >= Math.max(0, innerTop) &&
+                  ar.bottom + ringPad <= Math.min(vh, innerBottom),
+              ),
+              noticeInList: Boolean(notice?.closest(".cc-ap-list")),
+              noticeRole: notice?.getAttribute("role") ?? null,
+              noticeLive: notice?.getAttribute("aria-live") ?? null,
+              noticeClippedByPanel: Boolean(nr && nr.bottom > innerBottom + 1),
+              reasonVisibleInPanel: Boolean(dtr && dtr.top < innerBottom && dtr.bottom > innerTop),
+              unfixedStep: groupBottom !== null ? Math.ceil(groupBottom - vh) : null,
+              groupTopFloor: groupTop !== null ? Math.floor(groupTop) : null,
+            };
+          });
+        const longScrollHostReason =
+          "Refusal reason details that wrap across several narrow lines so the inline error card extends far past both the scrolling panel and the phone viewport bottom without exceeding the space above the focused row.";
+        try {
+          for (const [mode, refusalVia, detail] of [
+            ["delayed", "setRecordState", "Retry or focus another choice."],
+            ["deferred-pending", "setRecordState", "Retry or focus another choice."],
+            ["delayed", "update", "Retry or focus another choice."],
+            ["delayed", "setRecordState", longScrollHostReason],
+            ["deferred-pending", "setRecordState", longScrollHostReason],
+            ["delayed", "update", longScrollHostReason],
+          ] as const) {
+            await page.evaluate((refusalMode) => {
+              const win = window as unknown as ScrollHostRefusalWin;
+              const prev = win.__apScrollHostRefusal;
+              if (prev) {
+                prev.handle.destroy();
+                prev.wrap.remove();
+              }
+              const mainHost = document.getElementById("host");
+              const prevHostHidden = prev ? prev.prevHostHidden : mainHost ? mainHost.hidden : false;
+              if (mainHost) mainHost.hidden = true;
+              const wrap = document.createElement("div");
+              const topSpacer = document.createElement("div");
+              topSpacer.style.height = "82px";
+              const panel = document.createElement("div");
+              panel.id = "scroll-host-same-row-panel";
+              panel.style.cssText =
+                "height:460px;overflow-y:auto;border:1px solid #cbd5e1;padding:8px;box-sizing:border-box;";
+              const pickerHost = document.createElement("div");
+              pickerHost.id = "scroll-host-same-row-picker";
+              const bottomSpacer = document.createElement("div");
+              bottomSpacer.style.height = "600px";
+              panel.append(pickerHost);
+              wrap.append(topSpacer, panel, bottomSpacer);
+              document.body.append(wrap);
+
+              const refusedPicks: Array<{ id: string; label: string }> = [];
+              let handle: ScrollHostHandle | null = null;
+              handle = win.__apControls.mountAnswerPick(pickerHost, {
+                choices: win.__apControls.manyChoices,
+                showList: true,
+                showOptionPick: true,
+                showPreview: false,
+                filterable: null,
+                focusedId: "lin-1",
+                recordState: { status: "idle" },
+                onFocus: win.__apControls.logFocus,
+                onPick(choice: { id: string; label: string }) {
+                  refusedPicks.push(choice);
+                  if (refusalMode === "delayed") {
+                    handle?.setRecordState({ status: "pending", id: choice.id, label: choice.label });
+                  }
+                },
+              });
+              win.__apScrollHostRefusal = { wrap, panel, prevHostHidden, handle, refusedPicks };
+            }, mode);
+
+            await page.locator('#scroll-host-same-row-picker [data-ap-choice-id="lin-12"]').focus();
+            await page.keyboard.press("Tab");
+            await page.evaluate(() => {
+              window.scrollTo(0, 0);
+              const panel = document.getElementById("scroll-host-same-row-panel");
+              const btn = panel?.querySelector<HTMLElement>('[data-ap-option-pick][data-ap-target-id="lin-12"]') ?? null;
+              if (!panel || !btn) throw new Error("Missing scrolling-host lin-12 Pick button");
+              const innerBottom = panel.getBoundingClientRect().top + panel.clientTop + panel.clientHeight;
+              panel.scrollTop += Math.round(btn.getBoundingClientRect().bottom - (innerBottom - 16));
+            });
+
+            const before = await readScrollHostSnap();
+            expect([
+              before.status, before.scrollY, before.activeOptionPick, before.activeTargetId, before.activeRingVisible,
+            ]).toEqual(["idle", 0, "1", "lin-12", true]);
+            expect(before.remainingWindowScroll).toBeGreaterThanOrEqual(400);
+
+            await page.keyboard.press("Enter");
+            if (mode === "deferred-pending") {
+              await page.evaluate(() => {
+                const st = (window as unknown as ScrollHostRefusalWin).__apScrollHostRefusal;
+                const choice = st?.refusedPicks.at(-1);
+                if (!st || !choice) throw new Error("Missing pick for scrolling-host deferred pending");
+                st.handle.setRecordState({ status: "pending", id: choice.id, label: choice.label });
+              });
+            }
+            const pending = await readScrollHostSnap();
+            expect([pending.status, pending.scrollY, pending.panelScrollTop]).toEqual([
+              "pending", 0, before.panelScrollTop,
+            ]);
+
+            await page.keyboard.press("Tab");
+            const afterTab = await readScrollHostSnap();
+            expect([
+              afterTab.activeChoiceId, afterTab.activeOptionPick, afterTab.activeRingVisible,
+              afterTab.scrollY, afterTab.panelScrollTop,
+            ]).toEqual(["lin-12", null, true, 0, before.panelScrollTop]);
+
+            await page.evaluate(
+              ({ delivery, reasonText }) => {
+                const st = (window as unknown as ScrollHostRefusalWin).__apScrollHostRefusal;
+                const choice = st?.refusedPicks.at(-1);
+                if (!st || !choice) throw new Error("Missing pick for scrolling-host refusal");
+                const recordState = {
+                  status: "error",
+                  id: choice.id,
+                  label: choice.label,
+                  message: `Caller refused "${choice.label}". Nothing was recorded.`,
+                  detail: reasonText,
+                };
+                if (delivery === "update") st.handle.update({ recordState });
+                else st.handle.setRecordState(recordState);
+              },
+              { delivery: refusalVia, reasonText: detail },
+            );
+
+            const immediate = await readScrollHostSnap();
+            await waitRefusalSettled();
+            const settled = await readScrollHostSnap();
+            for (const snap of [immediate, settled]) {
+              if (snap.unfixedStep === null || snap.groupTopFloor === null) {
+                throw new Error("Missing scrolling-host refusal bounds");
+              }
+              expect(snap.unfixedStep).toBeGreaterThan(0);
+              expect(snap.unfixedStep).toBeLessThanOrEqual(snap.groupTopFloor);
+              expect([
+                snap.status, snap.scrollY, snap.panelScrollTop,
+                snap.activeChoiceId, snap.activeOptionPick, snap.activeRingVisible,
+                snap.noticeInList, snap.noticeRole, snap.noticeLive,
+                snap.noticeClippedByPanel, snap.reasonVisibleInPanel,
+              ]).toEqual([
+                "error", 0, before.panelScrollTop,
+                "lin-12", null, true,
+                true, "alert", "assertive",
+                true, false,
+              ]);
+            }
+          }
+        } finally {
+          await page.evaluate(() => {
+            const win = window as unknown as ScrollHostRefusalWin;
+            const st = win.__apScrollHostRefusal;
+            if (st) {
+              st.handle.destroy();
+              st.wrap.remove();
+              const mainHost = document.getElementById("host");
+              if (mainHost) mainHost.hidden = st.prevHostHidden;
+              delete win.__apScrollHostRefusal;
+            }
+          });
+        }
+
         // Reentrant structural update({ choices }) inside render callbacks invalidates in-flight record transitions
         type ReentrantCancelWin = {
           __apControls: {

@@ -827,6 +827,32 @@ export function mountAnswerPick(host, options = {}) {
     }
   }
 
+  function isVerticallyClippedByAncestor(el, rect) {
+    if (typeof getComputedStyle !== "function") return false;
+    for (let p = el.parentElement; p && p !== document.documentElement && p !== document.body; ) {
+      const ps = getComputedStyle(p);
+      if (ps.position === "fixed") return true;
+      if (
+        p instanceof HTMLElement &&
+        ps.display !== "inline" &&
+        ps.display !== "contents" &&
+        (ps.overflowY === "auto" ||
+          ps.overflowY === "scroll" ||
+          ps.overflowY === "overlay" ||
+          ps.overflowY === "hidden" ||
+          ps.overflowY === "clip")
+      ) {
+        const pr = p.getBoundingClientRect();
+        const innerTop = pr.top + p.clientTop;
+        const innerBottom = innerTop + p.clientHeight;
+        if (rect.top < innerTop - 0.5 || rect.bottom > innerBottom + 0.5) return true;
+      }
+      const rn = !p.parentElement && p.getRootNode ? p.getRootNode() : null;
+      p = p.parentElement || (rn instanceof ShadowRoot ? rn.host : null);
+    }
+    return false;
+  }
+
   function revealSameRowRefusal(choiceId, rowEl) {
     const vh = (document.documentElement && document.documentElement.clientHeight) || window.innerHeight || 0;
     if (vh <= 0 || typeof window.scrollBy !== "function") return;
@@ -843,7 +869,7 @@ export function mountAnswerPick(host, options = {}) {
     const groupTop = Math.min(rowRect.top - ringPad, pickRect.top, errRect.top);
     const groupBottom = Math.max(rowRect.bottom + ringPad, pickRect.bottom, errRect.bottom);
     const step = Math.ceil(groupBottom - vh);
-    if (step > 0 && step <= Math.floor(groupTop)) {
+    if (step > 0 && step <= Math.floor(groupTop) && !isVerticallyClippedByAncestor(inlineError, errRect)) {
       window.scrollBy(0, step);
     }
   }
