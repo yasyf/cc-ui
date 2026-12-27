@@ -278,6 +278,42 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
             );
             await loc.tap();
           };
+          const tapActionNearBottom = async (
+            selector: string,
+            nextSelector: string,
+          ) => {
+            const loc = host.locator(selector);
+            await loc.evaluate((el) => {
+              window.scrollTo(0, 0);
+              el.scrollIntoView({ block: "nearest", inline: "nearest" });
+            });
+            await loc.tap();
+            const bounds = await page.evaluate((nextSel: string) => {
+              const shadow = document.getElementById("t14-agent-island-host")!
+                .shadowRoot!;
+              const button = shadow
+                .querySelector<HTMLElement>(nextSel)!
+                .getBoundingClientRect();
+              const feedback = shadow
+                .querySelector<HTMLElement>(
+                  '[data-slot="practice-action-feedback"]',
+                )!
+                .getBoundingClientRect();
+              return {
+                vh: window.innerHeight,
+                buttonTop: button.top,
+                buttonBottom: button.bottom,
+                feedbackTop: feedback.top,
+                feedbackBottom: feedback.bottom,
+                feedbackHeight: feedback.height,
+              };
+            }, nextSelector);
+            expect(bounds.buttonTop).toBeGreaterThanOrEqual(0);
+            expect(bounds.buttonBottom).toBeLessThanOrEqual(bounds.vh);
+            expect(bounds.feedbackHeight).toBeGreaterThan(0);
+            expect(bounds.feedbackTop).toBeGreaterThanOrEqual(0);
+            expect(bounds.feedbackBottom).toBeLessThanOrEqual(bounds.vh);
+          };
 
           const initial = await readDemoState(page);
           expect(initial.overflow).toBe(false);
@@ -308,7 +344,10 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
             { action: "stop", label: "Stop" },
           ]);
 
-          await tapShadow('button[data-practice-action="pause"]');
+          await tapActionNearBottom(
+            'button[data-practice-action="pause"]',
+            'button[data-practice-action="resume"]',
+          );
           const paused645 = await readDemoState(page);
           expect(paused645.practiceState).toBe("paused");
           expect(paused645.practiceBadge).toBe("Paused (practice)");
@@ -323,7 +362,10 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
           expect(paused645.statusNodes).toHaveLength(1);
           expect(paused645.statusNodes[0] ?? "").toContain("Paused (practice)");
 
-          await tapShadow('button[data-practice-action="resume"]');
+          await tapActionNearBottom(
+            'button[data-practice-action="resume"]',
+            'button[data-practice-action="pause"]',
+          );
           const resumed645 = await readDemoState(page);
           expect(resumed645.practiceState).toBe("running");
           expect(resumed645.practiceBadge).toBeNull();
@@ -333,7 +375,10 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
           ]);
           expect(resumed645.statusNodes).toHaveLength(1);
 
-          await tapShadow('button[data-practice-action="stop"]');
+          await tapActionNearBottom(
+            'button[data-practice-action="stop"]',
+            'button[data-practice-action="undo-stop"]',
+          );
           const stopped645 = await readDemoState(page);
           expect(stopped645.practiceState).toBe("stopped");
           expect(stopped645.practiceBadge).toBe("Stopped (practice)");
@@ -344,7 +389,10 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
           expect(stopped645.statusNodes).toHaveLength(1);
           expect(stopped645.statusNodes[0] ?? "").toContain("Stopped (practice)");
 
-          await tapShadow('button[data-practice-action="undo-stop"]');
+          await tapActionNearBottom(
+            'button[data-practice-action="undo-stop"]',
+            'button[data-practice-action="stop"]',
+          );
           const undone645 = await readDemoState(page);
           expect(undone645.practiceState).toBe("running");
           expect(undone645.practiceBadge).toBeNull();

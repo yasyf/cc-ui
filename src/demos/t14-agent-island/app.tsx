@@ -48,6 +48,25 @@ function getActiveElement(node: Element | null): Element | null {
   return typeof document !== "undefined" ? document.activeElement : null;
 }
 
+const REVEAL_PADDING_PX = 12;
+
+function revealElementInView(el: HTMLElement | null): void {
+  if (!el || typeof el.scrollIntoView !== "function") return;
+  const doc = el.ownerDocument;
+  const win = doc.defaultView;
+  if (!win) return;
+  const vh = doc.documentElement?.clientHeight || win.innerHeight;
+  if (vh <= 0) return;
+  const rect = el.getBoundingClientRect();
+  if (rect.height <= 0) return;
+  if (rect.top >= 4 && rect.bottom <= vh) return;
+  el.scrollIntoView({
+    block: rect.height > vh - REVEAL_PADDING_PX * 2 ? "start" : "nearest",
+    inline: "nearest",
+    behavior: "instant",
+  });
+}
+
 function ignoreRepeatedActivation(
   event: React.KeyboardEvent<HTMLButtonElement>,
 ): void {
@@ -77,6 +96,7 @@ export function T14AgentIslandApp({
     null,
   );
 
+  const controlsWrapRef = React.useRef<HTMLDivElement | null>(null);
   const pauseButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const stopButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const resetButtonRef = React.useRef<HTMLButtonElement | null>(null);
@@ -105,6 +125,11 @@ export function T14AgentIslandApp({
       targetEl.focus({ preventScroll: true });
     }
   }, [pendingFocus]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (feedback?.location !== "action") return;
+    revealElementInView(controlsWrapRef.current);
+  }, [feedback]);
 
   const handleSelectReading = React.useCallback(
     (nextId: T14IslandReadingId) => {
@@ -178,8 +203,9 @@ export function T14AgentIslandApp({
 
   const islandActions = reading.isRunning ? (
     <div
+      ref={controlsWrapRef}
       data-slot="practice-controls-wrap"
-      className="flex w-full min-w-0 flex-col"
+      className="flex w-full min-w-0 scroll-my-3 flex-col"
     >
       <div
         data-slot="practice-action-buttons"
