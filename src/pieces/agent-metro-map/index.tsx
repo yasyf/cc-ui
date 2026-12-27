@@ -720,10 +720,10 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                   >
                     <div
                       className={cn(
-                        "flex min-w-0 max-w-full flex-col items-center gap-0.5 rounded-md border bg-card px-1.5 py-1 text-center shadow-xs",
+                        "flex min-w-0 max-w-full flex-col items-center gap-0.5 rounded-md border px-1.5 py-1 text-center shadow-xs",
                         isFailed
-                          ? "border-destructive/60 bg-destructive/5"
-                          : "border-border",
+                          ? "border-destructive/60 [background-color:color-mix(in_oklab,var(--destructive)_5%,var(--card))]"
+                          : "border-border bg-card",
                         isHighlighted && "ring-2 ring-primary/60",
                       )}
                     >
@@ -805,7 +805,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
                                 ? "border border-destructive bg-destructive/15! md:border-2 md:bg-destructive! md:text-white!"
                                 : "border border-primary bg-accent/60! md:border-2 md:bg-accent!"
                               : isSendBack
-                                ? "border-destructive/50 bg-destructive/5! hover:bg-destructive/10! md:border-2 md:border-destructive md:bg-card! md:text-destructive md:hover:bg-destructive/10!"
+                                ? "border-destructive/50 bg-destructive/5! hover:bg-destructive/10! md:border-2 md:border-destructive md:bg-card! md:text-destructive md:hover:[background-color:color-mix(in_oklab,var(--destructive)_10%,var(--card))]!"
                                 : undefined,
                           )}
                         >

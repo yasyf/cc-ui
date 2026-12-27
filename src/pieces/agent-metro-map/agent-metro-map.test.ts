@@ -638,6 +638,35 @@ document.documentElement.dataset.fixtureReady = "yes";
               expectScrollable: false,
               minLabelWidth: 10,
             });
+
+            await page.locator('button[data-metro-interchange="3"]').hover();
+            const opaqueSurfaces = await page.evaluate(async () => {
+              await new Promise<void>((r) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => r())),
+              );
+              const btn = document.querySelector<HTMLButtonElement>('button[data-metro-interchange="3"]')!;
+              await Promise.allSettled(btn.getAnimations().map((a) => a.finished));
+              const v1 = document.querySelector<HTMLElement>(
+                '[data-slot="metro-station"][data-step-id="V1"] > div',
+              )!;
+              const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+              const ctx = canvas.getContext("2d")!;
+              const readSurface = (el: HTMLElement) => {
+                const bg = getComputedStyle(el).backgroundColor;
+                ctx.clearRect(0, 0, 1, 1);
+                ctx.fillStyle = "rgba(0, 0, 0, 0)";
+                ctx.fillStyle = bg;
+                ctx.fillRect(0, 0, 1, 1);
+                return { bg, alpha: ctx.getImageData(0, 0, 1, 1).data[3]! };
+              };
+              return { hovered: btn.matches(":hover"), v1: readSurface(v1), btn: readSurface(btn) };
+            });
+            await page.mouse.move(0, 0);
+            expect(opaqueSurfaces.hovered).toBe(true);
+            expect(opaqueSurfaces.v1.alpha).toBe(255);
+            expect(opaqueSurfaces.v1.bg).not.toBe(initial.cardBg);
+            expect(opaqueSurfaces.btn.alpha).toBe(255);
+            expect(opaqueSurfaces.btn.bg).not.toBe(initial.cardBg);
           }
 
           const firstUnfocusedShadow = initial.buttons[0]!.unfocusedShadow;
