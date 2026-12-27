@@ -638,6 +638,65 @@ document.documentElement.dataset.fixtureReady = "yes";
               expectScrollable: false,
               minLabelWidth: 10,
             });
+
+            await page.locator('button[data-metro-interchange="3"]').hover();
+            const sendBackSurfaces = await page.evaluate(async () => {
+              await new Promise<void>((done) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => done())),
+              );
+              const btn = document.querySelector<HTMLButtonElement>(
+                'button[data-metro-interchange="3"]',
+              )!;
+              await Promise.allSettled(btn.getAnimations().map((a) => a.finished));
+              const v1Card = document.querySelector<HTMLElement>(
+                '[data-slot="metro-station"][data-step-id="V1"] > div',
+              )!;
+              const path = document.querySelector<SVGPathElement>(
+                '[data-slot="metro-transfer-path"][data-interchange-index="3"]',
+              )!;
+              const canvas = document.createElement("canvas");
+              canvas.width = 1;
+              canvas.height = 1;
+              const ctx = canvas.getContext("2d")!;
+              const sample = (cssColor: string) => {
+                ctx.clearRect(0, 0, 1, 1);
+                ctx.fillStyle = "rgba(0, 0, 0, 0)";
+                ctx.fillStyle = cssColor;
+                ctx.fillRect(0, 0, 1, 1);
+                const d = ctx.getImageData(0, 0, 1, 1).data;
+                return [d[0]!, d[1]!, d[2]!, d[3]!] as const;
+              };
+              const lum = (rgba: readonly [number, number, number, number]) => {
+                const lin = (c: number) => {
+                  const v = c / 255;
+                  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+                };
+                return 0.2126 * lin(rgba[0]) + 0.7152 * lin(rgba[1]) + 0.0722 * lin(rgba[2]);
+              };
+              const v1Bg = sample(getComputedStyle(v1Card).backgroundColor);
+              const btnStyle = getComputedStyle(btn);
+              const btnBg = sample(btnStyle.backgroundColor);
+              const btnFg = sample(btnStyle.color);
+              const la = lum(btnFg);
+              const lb = lum(btnBg);
+              return {
+                v1Bg,
+                hovered: btn.matches(":hover"),
+                btnBg,
+                btnContrast: (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05),
+                returnCueDash: path.getAttribute("stroke-dasharray"),
+                returnCueGlyph: btn.querySelector('[data-slot="metro-interchange-node"]')?.textContent?.trim(),
+              };
+            });
+            await page.mouse.move(0, 0);
+            expect(sendBackSurfaces.v1Bg[3]).toBe(255);
+            expect(sendBackSurfaces.v1Bg[0]).toBeGreaterThan(sendBackSurfaces.v1Bg[1]);
+            expect(sendBackSurfaces.hovered).toBe(true);
+            expect(sendBackSurfaces.btnBg[3]).toBe(255);
+            expect(sendBackSurfaces.btnBg[0]).toBeGreaterThan(sendBackSurfaces.btnBg[1]);
+            expect(sendBackSurfaces.btnContrast).toBeGreaterThanOrEqual(4.5);
+            expect(sendBackSurfaces.returnCueDash).toBe("6 4");
+            expect(sendBackSurfaces.returnCueGlyph).toBe("3↩");
           }
 
           const firstUnfocusedShadow = initial.buttons[0]!.unfocusedShadow;
