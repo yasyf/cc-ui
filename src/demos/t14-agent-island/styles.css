@@ -1,0 +1,7 @@
+@import "../../shadcn/styles.css";
+@source "../../shadcn";
+@source "../../pieces/agent-shared";
+@source "../../pieces/agent-monitor";
+@source "../../pieces/agent-island";
+@source "./app.tsx";
+@source not "../../pieces/*/*.test.ts";
