@@ -34,6 +34,12 @@ interface PendingFocus {
   seq: number;
 }
 
+type RevealRequest =
+  | { kind: "action" }
+  | { kind: "reading"; readingId: T14IslandReadingId; withFeedback: boolean };
+
+type PendingReveal = RevealRequest & { seq: number };
+
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" && typeof window.document !== "undefined"
     ? React.useLayoutEffect
@@ -46,6 +52,52 @@ function getActiveElement(node: Element | null): Element | null {
     return (root as Document | ShadowRoot).activeElement;
   }
   return typeof document !== "undefined" ? document.activeElement : null;
+}
+
+const REVEAL_PADDING_PX = 12;
+
+function revealElementsInView(
+  elements: readonly (HTMLElement | null | undefined)[],
+): void {
+  let win: Window | null = null;
+  let vh = 0;
+  let top = Number.POSITIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+
+  for (const el of elements) {
+    if (!el) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.height <= 0) continue;
+    if (!win) {
+      const doc = el.ownerDocument;
+      win = doc.defaultView;
+      if (!win || typeof win.scrollTo !== "function") return;
+      vh = doc.documentElement?.clientHeight || win.innerHeight;
+      if (vh <= 0) return;
+    }
+    if (rect.top < top) top = rect.top;
+    if (rect.bottom > bottom) bottom = rect.bottom;
+  }
+
+  if (!win || !Number.isFinite(top) || !Number.isFinite(bottom)) return;
+  if (top >= 0 && bottom <= vh) return;
+
+  const span = bottom - top;
+  const pad =
+    span <= vh
+      ? Math.min(REVEAL_PADDING_PX, Math.max(0, Math.floor((vh - span) / 2)))
+      : REVEAL_PADDING_PX;
+
+  let delta = 0;
+  if (span > vh || top < 0) {
+    delta = Math.floor(top - pad);
+  } else if (bottom > vh) {
+    delta = Math.ceil(bottom + pad - vh);
+  }
+
+  const nextTop = Math.max(0, win.scrollY + delta);
+  if (Math.abs(nextTop - win.scrollY) < 1) return;
+  win.scrollTo({ top: nextTop, left: win.scrollX, behavior: "instant" });
 }
 
 function ignoreRepeatedActivation(
@@ -76,11 +128,20 @@ export function T14AgentIslandApp({
   const [pendingFocus, setPendingFocus] = React.useState<PendingFocus | null>(
     null,
   );
+  const [pendingReveal, setPendingReveal] =
+    React.useState<PendingReveal | null>(null);
 
+  const readingLineRef = React.useRef<HTMLParagraphElement | null>(null);
+  const readingButtonRefs = React.useRef<
+    Partial<Record<T14IslandReadingId, HTMLButtonElement | null>>
+  >({});
+  const readingFeedbackRef = React.useRef<HTMLParagraphElement | null>(null);
+  const controlsWrapRef = React.useRef<HTMLDivElement | null>(null);
   const pauseButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const stopButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const resetButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const focusSeqRef = React.useRef(0);
+  const revealSeqRef = React.useRef(0);
 
   const reading = T14_ISLAND_READINGS[readingId];
 
@@ -92,6 +153,11 @@ export function T14AgentIslandApp({
     },
     [],
   );
+
+  const queueReveal = React.useCallback((target: RevealRequest) => {
+    revealSeqRef.current += 1;
+    setPendingReveal({ ...target, seq: revealSeqRef.current });
+  }, []);
 
   useIsomorphicLayoutEffect(() => {
     if (!pendingFocus) return;
@@ -105,6 +171,19 @@ export function T14AgentIslandApp({
       targetEl.focus({ preventScroll: true });
     }
   }, [pendingFocus]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!pendingReveal) return;
+    if (pendingReveal.kind === "action") {
+      revealElementsInView([controlsWrapRef.current]);
+      return;
+    }
+    revealElementsInView([
+      readingLineRef.current,
+      readingButtonRefs.current[pendingReveal.readingId],
+      pendingReveal.withFeedback ? readingFeedbackRef.current : null,
+    ]);
+  }, [pendingReveal]);
 
   const handleSelectReading = React.useCallback(
     (nextId: T14IslandReadingId) => {
@@ -121,8 +200,13 @@ export function T14AgentIslandApp({
             }
           : null,
       );
+      queueReveal({
+        kind: "reading",
+        readingId: nextId,
+        withFeedback: hadPracticeState,
+      });
     },
-    [practiceState, readingId],
+    [practiceState, queueReveal, readingId],
   );
 
   const handlePauseToggle = React.useCallback(() => {
@@ -141,7 +225,14 @@ export function T14AgentIslandApp({
         text: `Recorded ${reading.snapshotAt} reading unchanged; nothing is sent.`,
       });
     }
-  }, [practiceState, queueFocusRecovery, reading.isRunning, reading.snapshotAt]);
+    queueReveal({ kind: "action" });
+  }, [
+    practiceState,
+    queueFocusRecovery,
+    queueReveal,
+    reading.isRunning,
+    reading.snapshotAt,
+  ]);
 
   const handleStopToggle = React.useCallback(() => {
     if (!reading.isRunning) return;
@@ -159,7 +250,14 @@ export function T14AgentIslandApp({
         text: `Recorded ${reading.snapshotAt} reading unchanged; nothing is sent.`,
       });
     }
-  }, [practiceState, queueFocusRecovery, reading.isRunning, reading.snapshotAt]);
+    queueReveal({ kind: "action" });
+  }, [
+    practiceState,
+    queueFocusRecovery,
+    queueReveal,
+    reading.isRunning,
+    reading.snapshotAt,
+  ]);
 
   const handleReset = React.useCallback(() => {
     queueFocusRecovery("reset", resetButtonRef.current);
@@ -178,6 +276,7 @@ export function T14AgentIslandApp({
 
   const islandActions = reading.isRunning ? (
     <div
+      ref={controlsWrapRef}
       data-slot="practice-controls-wrap"
       className="flex w-full min-w-0 flex-col"
     >
@@ -285,6 +384,7 @@ export function T14AgentIslandApp({
           {T14_ISLAND_TITLE}
         </h1>
         <p
+          ref={readingLineRef}
           data-slot="practice-reading"
           className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
         >
@@ -305,6 +405,9 @@ export function T14AgentIslandApp({
               return (
                 <Button
                   key={entry.id}
+                  ref={(el) => {
+                    readingButtonRefs.current[entry.id] = el;
+                  }}
                   type="button"
                   variant={active ? "default" : "outline"}
                   aria-pressed={active}
@@ -319,6 +422,7 @@ export function T14AgentIslandApp({
             })}
           </div>
           <p
+            ref={readingFeedbackRef}
             role={feedback?.location === "reading" ? "status" : undefined}
             aria-live="polite"
             aria-atomic="true"

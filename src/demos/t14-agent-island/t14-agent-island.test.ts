@@ -278,6 +278,125 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
             );
             await loc.tap();
           };
+          const tapActionNearBottom = async (
+            selector: string,
+            nextSelector: string,
+          ) => {
+            const loc = host.locator(selector);
+            await loc.evaluate((el) => {
+              window.scrollTo(0, 0);
+              el.scrollIntoView({ block: "nearest", inline: "nearest" });
+            });
+            await loc.tap();
+            const bounds = await page.evaluate((nextSel: string) => {
+              const shadow = document.getElementById("t14-agent-island-host")!
+                .shadowRoot!;
+              const button = shadow
+                .querySelector<HTMLElement>(nextSel)!
+                .getBoundingClientRect();
+              const feedback = shadow
+                .querySelector<HTMLElement>(
+                  '[data-slot="practice-action-feedback"]',
+                )!
+                .getBoundingClientRect();
+              return {
+                vh: window.innerHeight,
+                buttonTop: button.top,
+                buttonBottom: button.bottom,
+                feedbackTop: feedback.top,
+                feedbackBottom: feedback.bottom,
+                feedbackHeight: feedback.height,
+              };
+            }, nextSelector);
+            expect(bounds.buttonTop).toBeGreaterThanOrEqual(0);
+            expect(bounds.buttonBottom).toBeLessThanOrEqual(bounds.vh);
+            expect(bounds.feedbackHeight).toBeGreaterThan(0);
+            expect(bounds.feedbackTop).toBeGreaterThanOrEqual(0);
+            expect(bounds.feedbackBottom).toBeLessThanOrEqual(bounds.vh);
+          };
+          const readReadingBounds = (id: string) =>
+            page.evaluate((readingId: string) => {
+              const shadow = document.getElementById("t14-agent-island-host")!
+                .shadowRoot!;
+              const line = shadow
+                .querySelector<HTMLElement>('[data-slot="practice-reading"]')!
+                .getBoundingClientRect();
+              const button = shadow
+                .querySelector<HTMLElement>(
+                  `button[data-reading-button="${readingId}"]`,
+                )!
+                .getBoundingClientRect();
+              const feedback = shadow
+                .querySelector<HTMLElement>(
+                  '[data-slot="practice-reading-feedback"]',
+                )!
+                .getBoundingClientRect();
+              return {
+                scrollY: window.scrollY,
+                vh: window.innerHeight,
+                lineTop: line.top,
+                lineBottom: line.bottom,
+                buttonTop: button.top,
+                buttonBottom: button.bottom,
+                feedbackTop: feedback.top,
+                feedbackBottom: feedback.bottom,
+                feedbackHeight: feedback.height,
+              };
+            }, id);
+          const tapReadingClipped = async (
+            id: string,
+            options: { expectFeedback?: boolean; expectScroll?: boolean } = {},
+          ) => {
+            const { expectFeedback = false, expectScroll = true } = options;
+            const before = await page.evaluate((readingId: string) => {
+              const shadow = document.getElementById("t14-agent-island-host")!
+                .shadowRoot!;
+              const button = shadow.querySelector<HTMLElement>(
+                `button[data-reading-button="${readingId}"]`,
+              )!;
+              const buttonDocTop =
+                button.getBoundingClientRect().top + window.scrollY;
+              window.scrollTo({
+                top: Math.max(0, Math.floor(buttonDocTop - 16)),
+                left: 0,
+                behavior: "instant",
+              });
+              const line = shadow
+                .querySelector<HTMLElement>('[data-slot="practice-reading"]')!
+                .getBoundingClientRect();
+              const btn = button.getBoundingClientRect();
+              return {
+                scrollY: window.scrollY,
+                vh: window.innerHeight,
+                lineTop: line.top,
+                buttonTop: btn.top,
+                buttonBottom: btn.bottom,
+              };
+            }, id);
+            expect(before.lineTop).toBeLessThan(0);
+            expect(before.buttonTop).toBeGreaterThanOrEqual(0);
+            expect(before.buttonBottom).toBeLessThanOrEqual(before.vh);
+
+            await host.locator(`button[data-reading-button="${id}"]`).tap();
+            const after = await readReadingBounds(id);
+
+            if (expectScroll) {
+              expect(after.lineTop).toBeGreaterThanOrEqual(0);
+              expect(after.lineBottom).toBeLessThanOrEqual(after.vh);
+              expect(after.buttonTop).toBeGreaterThanOrEqual(0);
+              expect(after.buttonBottom).toBeLessThanOrEqual(after.vh);
+              expect(after.scrollY).toBeLessThan(before.scrollY);
+              expect(after.scrollY).toBeGreaterThan(0);
+            } else {
+              expect(after.scrollY).toBe(before.scrollY);
+            }
+            if (expectFeedback) {
+              expect(after.feedbackHeight).toBeGreaterThan(0);
+              expect(after.feedbackTop).toBeGreaterThanOrEqual(0);
+              expect(after.feedbackBottom).toBeLessThanOrEqual(after.vh);
+            }
+            return after;
+          };
 
           const initial = await readDemoState(page);
           expect(initial.overflow).toBe(false);
@@ -308,7 +427,10 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
             { action: "stop", label: "Stop" },
           ]);
 
-          await tapShadow('button[data-practice-action="pause"]');
+          await tapActionNearBottom(
+            'button[data-practice-action="pause"]',
+            'button[data-practice-action="resume"]',
+          );
           const paused645 = await readDemoState(page);
           expect(paused645.practiceState).toBe("paused");
           expect(paused645.practiceBadge).toBe("Paused (practice)");
@@ -323,7 +445,10 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
           expect(paused645.statusNodes).toHaveLength(1);
           expect(paused645.statusNodes[0] ?? "").toContain("Paused (practice)");
 
-          await tapShadow('button[data-practice-action="resume"]');
+          await tapActionNearBottom(
+            'button[data-practice-action="resume"]',
+            'button[data-practice-action="pause"]',
+          );
           const resumed645 = await readDemoState(page);
           expect(resumed645.practiceState).toBe("running");
           expect(resumed645.practiceBadge).toBeNull();
@@ -333,7 +458,10 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
           ]);
           expect(resumed645.statusNodes).toHaveLength(1);
 
-          await tapShadow('button[data-practice-action="stop"]');
+          await tapActionNearBottom(
+            'button[data-practice-action="stop"]',
+            'button[data-practice-action="undo-stop"]',
+          );
           const stopped645 = await readDemoState(page);
           expect(stopped645.practiceState).toBe("stopped");
           expect(stopped645.practiceBadge).toBe("Stopped (practice)");
@@ -344,7 +472,10 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
           expect(stopped645.statusNodes).toHaveLength(1);
           expect(stopped645.statusNodes[0] ?? "").toContain("Stopped (practice)");
 
-          await tapShadow('button[data-practice-action="undo-stop"]');
+          await tapActionNearBottom(
+            'button[data-practice-action="undo-stop"]',
+            'button[data-practice-action="stop"]',
+          );
           const undone645 = await readDemoState(page);
           expect(undone645.practiceState).toBe("running");
           expect(undone645.practiceBadge).toBeNull();
@@ -377,9 +508,9 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
             { action: "stop", label: "Stop" },
           ]);
 
-          // Stop on 6:48 then switch to 6:52 ended: stays open, clears practice, no actions, not success.
+          // Stop on 6:48 then switch to 6:52 ended with the reading line clipped above the viewport.
           await tapShadow('button[data-practice-action="stop"]');
-          await tapShadow('button[data-reading-button="652"]');
+          await tapReadingClipped("652", { expectFeedback: true });
           const open652 = await readDemoState(page);
           expect(open652.overflow).toBe(false);
           expect(open652.panelOpen).toBe(true);
@@ -396,6 +527,26 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
             "run_tests",
           ]);
           expect(open652.islandText).not.toContain("Done");
+
+          // Switch back to 6:45 with the reading line clipped above the viewport.
+          await tapReadingClipped("645");
+          const back645 = await readDemoState(page);
+          expect(back645.pressedReadings).toEqual(["645"]);
+          expect(back645.panelOpen).toBe(true);
+
+          // Switching when reading line and button are already visible does not scroll.
+          const beforeVisible648 = await readReadingBounds("648");
+          expect(beforeVisible648.lineTop).toBeGreaterThanOrEqual(0);
+          expect(beforeVisible648.buttonBottom).toBeLessThanOrEqual(
+            beforeVisible648.vh,
+          );
+          await host.locator('button[data-reading-button="648"]').tap();
+          const afterVisible648 = await readReadingBounds("648");
+          expect(afterVisible648.scrollY).toBe(beforeVisible648.scrollY);
+
+          // Tapping the already-selected reading does not scroll even when clipped.
+          await tapReadingClipped("648", { expectScroll: false });
+          expect((await readDemoState(page)).pressedReadings).toEqual(["648"]);
 
           // Reset practice restores 6:45 closed and practice clear.
           await tapShadow("button[data-practice-reset]");
