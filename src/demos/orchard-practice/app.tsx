@@ -123,21 +123,39 @@ const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
 
 const REVEAL_PADDING_PX = 12;
+const FOCUS_RING_MARGIN_PX = 4;
 const SHORT_VIEWPORT_HEIGHT_PX = 800;
 
 type RevealRequest =
   | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
   | { kind: "branch-detail"; workerId: string; focusHide: boolean }
   | { kind: "crew-member"; memberId: string }
+  | { kind: "task-card"; fromKeyboard: boolean }
   | { kind: "sequence" }
   | { kind: "t14-replay" }
   | { kind: "stage-top" };
 
 type PendingReveal = RevealRequest & { seq: number };
 
+function rangeScrollBounds(
+  topRect: DOMRect,
+  bottomRect: DOMRect,
+  win: Window,
+  edgeMargin: number,
+): { minTop: number; maxTop: number } {
+  return {
+    minTop: Math.max(
+      0,
+      Math.ceil(win.scrollY + bottomRect.bottom + edgeMargin - win.innerHeight),
+    ),
+    maxTop: Math.floor(win.scrollY + topRect.top - edgeMargin),
+  };
+}
+
 function revealRangeInView(
   topEl: HTMLElement,
   bottomEl: HTMLElement = topEl,
+  edgeMargin = 0,
 ): void {
   const win = topEl.ownerDocument.defaultView;
   if (!win) return;
@@ -145,16 +163,25 @@ function revealRangeInView(
   const bottomRect = bottomEl.getBoundingClientRect();
   if (topRect.height <= 0 && bottomRect.height <= 0) return;
   const vh = win.innerHeight;
-  if (topRect.top >= 0 && bottomRect.bottom <= vh) return;
+  if (topRect.top >= edgeMargin && bottomRect.bottom <= vh - edgeMargin) return;
   const span = bottomRect.bottom - topRect.top;
   const pad =
     span <= vh
       ? Math.min(REVEAL_PADDING_PX, Math.max(0, Math.floor((vh - span) / 2)))
       : REVEAL_PADDING_PX;
-  const targetTop = Math.max(
+  let targetTop = Math.max(
     0,
     Math.floor(win.scrollY + topRect.top - pad),
   );
+  const { minTop, maxTop } = rangeScrollBounds(
+    topRect,
+    bottomRect,
+    win,
+    edgeMargin,
+  );
+  if (minTop <= maxTop) {
+    targetTop = Math.min(maxTop, Math.max(minTop, targetTop));
+  }
   win.scrollTo({ top: targetTop, left: win.scrollX, behavior: "instant" });
 }
 
@@ -303,6 +330,7 @@ export function OrchardPracticeApp({
   const lanesWrapRef = React.useRef<HTMLDivElement | null>(null);
   const revealSeqRef = React.useRef<number>(0);
   const replayEventSeqRef = React.useRef<number>(0);
+  const laneKeyboardClickRef = React.useRef<boolean>(false);
   const lastExternalResetRef = React.useRef<number>(resetSignal);
   const lastExternalStepSeqRef = React.useRef<number>(externalStep?.seq ?? 0);
 
@@ -497,6 +525,35 @@ export function OrchardPracticeApp({
           trigger.focus({ preventScroll: true });
         }
       }
+    } else if (pendingReveal.kind === "task-card") {
+      const card = q('[data-piece="agent-task-card"]');
+      const trigger = q("button[data-task-history-trigger]");
+      if (card && trigger) {
+        const builder = q('button[data-lane-trigger="builder"]');
+        const win = card.ownerDocument.defaultView;
+        const bRect = builder?.getBoundingClientRect();
+        const fitBounds =
+          win && builder && bRect && bRect.height > 0
+            ? rangeScrollBounds(
+                bRect,
+                trigger.getBoundingClientRect(),
+                win,
+                FOCUS_RING_MARGIN_PX,
+              )
+            : null;
+        if (builder && fitBounds && fitBounds.minTop <= fitBounds.maxTop) {
+          revealRangeInView(builder, trigger, FOCUS_RING_MARGIN_PX);
+        } else {
+          revealRangeInView(card, trigger, FOCUS_RING_MARGIN_PX);
+          if (
+            builder &&
+            (builder.matches(":focus-visible") ||
+              (pendingReveal.fromKeyboard && builder.matches(":focus")))
+          ) {
+            trigger.focus({ preventScroll: true });
+          }
+        }
+      }
     } else if (pendingReveal.kind === "sequence") {
       const trigger = q('button[data-sequence-step][data-selected="true"]');
       const outcome = q('[data-slot="sequence-detail-outcome"]');
@@ -619,18 +676,28 @@ export function OrchardPracticeApp({
   );
 
   const handleLaneSelect = React.useCallback((taskId: string, lane: AgentLane) => {
+    const fromKeyboard = laneKeyboardClickRef.current;
+    laneKeyboardClickRef.current = false;
+    if (taskId === "T-14" && selectedLaneTaskId === "T-14") {
+      if (!taskCardOpen) return;
+      setTaskCardOpen(false);
+      setAnnouncement("Collapsed T-14 completed history.");
+      requestReveal({ kind: "task-card", fromKeyboard });
+      return;
+    }
     setSelectedLaneTaskId(taskId);
     setTaskCardOpen(false);
     if (taskId === "T-14") {
       setAnnouncement(
         `Opened T-14 map labels completed task card as of ${SNAPSHOT_TIME} (${T14_SUMMARY.totalDuration} · ${T14_SUMMARY.totalCost} · ${T14_SUMMARY.reworkCount} rework).`,
       );
+      requestReveal({ kind: "task-card", fromKeyboard });
     } else {
       setAnnouncement(
         `Selected ${lane.role} lane on separate task T-15 Compare chart libraries (unrelated to T-14 rework).`,
       );
     }
-  }, []);
+  }, [requestReveal, selectedLaneTaskId, taskCardOpen]);
 
   const renderTreeDrilldown = () => {
     if (!treeSelectedId) {
@@ -1275,7 +1342,15 @@ export function OrchardPracticeApp({
         ) : null}
 
         {step === "t14-lanes-card" ? (
-          <div ref={lanesWrapRef} onKeyDown={handleLanesKeyDown} className="min-w-0 space-y-3">
+          <div
+            ref={lanesWrapRef}
+            onClickCapture={(e) => {
+              laneKeyboardClickRef.current =
+                e.detail === 0 && !(e.nativeEvent as PointerEvent).pointerType;
+            }}
+            onKeyDown={handleLanesKeyDown}
+            className="min-w-0 space-y-3 [&_[data-piece=agent-lanes]>[data-slot=card-content]]:gap-3 [&_[data-piece=agent-task-card]]:gap-4 [&_[data-piece=agent-task-card]]:py-4 [&_[data-lane-trigger]]:border [&_[data-lane-trigger][data-variant=default]:not(:focus-visible)]:border-transparent"
+          >
             <AgentLanes
               key={`lanes-${resetEpoch}`}
               title="Worker lanes · Orchard replay"
