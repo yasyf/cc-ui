@@ -640,6 +640,7 @@ document.documentElement.dataset.fixtureReady = "yes";
             });
           }
 
+          const firstUnfocusedShadow = initial.buttons[0]!.unfocusedShadow;
           const thirdUnfocusedShadow = initial.buttons[2]!.unfocusedShadow;
 
           const readMapFocus = () =>
@@ -844,7 +845,7 @@ document.documentElement.dataset.fixtureReady = "yes";
                 document.querySelector('[data-slot="metro-detail"]') === null,
             );
 
-            // Keyboard Tab+Enter on interchange 3 -> Tab into Close -> Escape returns focus
+            // Keyboard Tab+Enter on interchange 3 moves focus to Close -> Escape returns focus
             await tabToInterchange3();
             await page.keyboard.press("Enter");
             await page.waitForFunction(
@@ -853,16 +854,33 @@ document.documentElement.dataset.fixtureReady = "yes";
             );
           }
 
-          // Tab past interchange 4 into the detail Close button, then Escape returns focus to interchange 3
-          await page.keyboard.press("Tab");
-          await page.keyboard.press("Tab");
+          // Keyboard open moves focus directly to the detail Close button, then Escape returns focus to interchange 3
           expect(
-            await page.evaluate(
-              () =>
-                document.activeElement?.hasAttribute(
-                  "data-metro-detail-close",
-                ) ?? false,
-            ),
+            await page.evaluate(() => {
+              const closeBtn = document.querySelector<HTMLButtonElement>(
+                "button[data-metro-detail-close]",
+              );
+              const heading = document.querySelector<HTMLElement>(
+                '[data-slot="metro-detail-heading"]',
+              );
+              if (!closeBtn || !heading) return false;
+              const closeRect = closeBtn.getBoundingClientRect();
+              const headingRect = heading.getBoundingClientRect();
+              const vh =
+                document.documentElement.clientHeight || window.innerHeight;
+              const vw =
+                document.documentElement.clientWidth || window.innerWidth;
+              return Boolean(
+                document.activeElement === closeBtn &&
+                  closeBtn.matches(":focus-visible") &&
+                  closeRect.top >= 4 &&
+                  closeRect.bottom <= vh - 4 &&
+                  closeRect.left >= 4 &&
+                  closeRect.right <= vw - 4 &&
+                  headingRect.top >= -1 &&
+                  headingRect.bottom <= vh + 1,
+              );
+            }),
           ).toBe(true);
 
           await page.keyboard.press("Escape");
@@ -911,6 +929,145 @@ document.documentElement.dataset.fixtureReady = "yes";
             inViewport: true,
             overflow: false,
           });
+
+          if (viewport.width < 768) {
+            try {
+              for (const phoneVp of [
+                { width: 390, height: 844 },
+                { width: 320, height: 568 },
+              ]) {
+                await page.setViewportSize(phoneVp);
+                for (const forcedColors of ["none", "active"] as const) {
+                  await page.emulateMedia({ forcedColors });
+                  await page.evaluate(() => window.scrollTo(0, 0));
+                  await page.locator("#before-metro").focus();
+                  await page.keyboard.press("Tab");
+                  await page.keyboard.press("Tab");
+                  await page.waitForFunction(() => {
+                    const el = document.querySelector<HTMLButtonElement>('button[data-metro-interchange="1"]');
+                    return Boolean(el && document.activeElement === el && el.matches(":focus-visible"));
+                  });
+
+                  await page.keyboard.press("Enter");
+                  await page.waitForFunction(
+                    () => document.querySelector('[data-slot="metro-detail"]')?.getAttribute("data-interchange-index") === "1",
+                  );
+
+                  const afterEnter = await page.evaluate((unfocusedShadow: string) => {
+                    const trigger = document.querySelector<HTMLButtonElement>('button[data-metro-interchange="1"]')!;
+                    const detail = document.querySelector<HTMLElement>('[data-slot="metro-detail"]')!;
+                    const heading = detail.querySelector<HTMLElement>('[data-slot="metro-detail-heading"]')!;
+                    const action = detail.querySelector<HTMLElement>('[data-slot="metro-detail-action"]')!;
+                    const reason = detail.querySelector<HTMLElement>(
+                      '[data-slot="metro-detail-reason"], [data-slot="metro-detail-reason-missing"]',
+                    )!;
+                    const closeBtn = detail.querySelector<HTMLButtonElement>("button[data-metro-detail-close]")!;
+                    const detailRect = detail.getBoundingClientRect();
+                    const headingRect = heading.getBoundingClientRect();
+                    const actionRect = action.getBoundingClientRect();
+                    const reasonRect = reason.getBoundingClientRect();
+                    const closeRect = closeBtn.getBoundingClientRect();
+                    const style = getComputedStyle(closeBtn);
+                    const vh = document.documentElement.clientHeight || window.innerHeight;
+                    const vw = document.documentElement.clientWidth || window.innerWidth;
+                    const inView = (rect: DOMRect) =>
+                      rect.width > 0 &&
+                      rect.height > 0 &&
+                      rect.top >= -1 &&
+                      rect.bottom <= vh + 1 &&
+                      rect.left >= -1 &&
+                      rect.right <= vw + 1;
+                    return {
+                      forced: window.matchMedia("(forced-colors: active)").matches,
+                      focused: document.activeElement === closeBtn,
+                      focusVisible: closeBtn.matches(":focus-visible"),
+                      expanded: trigger.getAttribute("aria-expanded"),
+                      closeTop: closeRect.top,
+                      closeBottom: closeRect.bottom,
+                      closeLeft: closeRect.left,
+                      closeRight: closeRect.right,
+                      vh,
+                      vw,
+                      detailInView: inView(detailRect),
+                      headingInView: inView(headingRect),
+                      actionInView: inView(actionRect),
+                      reasonInView: inView(reasonRect),
+                      boxShadowChanged: style.boxShadow !== unfocusedShadow && style.boxShadow !== "none",
+                      outlineStyle: style.outlineStyle,
+                      outlineWidth: parseFloat(style.outlineWidth),
+                      outlineOffset: parseFloat(style.outlineOffset),
+                      detailAction: action.textContent?.trim(),
+                    };
+                  }, firstUnfocusedShadow);
+
+                  expect(afterEnter.forced).toBe(forcedColors === "active");
+                  expect(afterEnter.focused).toBe(true);
+                  expect(afterEnter.focusVisible).toBe(true);
+                  expect(afterEnter.expanded).toBe("true");
+                  expect(afterEnter.closeTop).toBeGreaterThanOrEqual(4);
+                  expect(afterEnter.closeBottom).toBeLessThanOrEqual(afterEnter.vh - 4);
+                  expect(afterEnter.closeLeft).toBeGreaterThanOrEqual(4);
+                  expect(afterEnter.closeRight).toBeLessThanOrEqual(afterEnter.vw - 4);
+                  expect(afterEnter.detailInView).toBe(true);
+                  expect(afterEnter.headingInView).toBe(true);
+                  expect(afterEnter.actionInView).toBe(true);
+                  expect(afterEnter.reasonInView).toBe(true);
+                  if (forcedColors === "active") {
+                    expect(afterEnter.outlineStyle).toBe("solid");
+                    expect(afterEnter.outlineWidth).toBeGreaterThanOrEqual(2);
+                    expect(afterEnter.outlineOffset).toBeGreaterThanOrEqual(2);
+                  } else {
+                    expect(afterEnter.boxShadowChanged).toBe(true);
+                  }
+                  expect(afterEnter.detailAction).toBe("Researcher handed off");
+
+                  await page.keyboard.press(forcedColors === "active" ? "Enter" : "Escape");
+                  await page.waitForFunction(() => {
+                    const trigger = document.querySelector<HTMLButtonElement>('button[data-metro-interchange="1"]');
+                    if (!trigger) return false;
+                    const rect = trigger.getBoundingClientRect();
+                    const vh = document.documentElement.clientHeight || window.innerHeight;
+                    return Boolean(
+                      document.querySelector('[data-slot="metro-detail"]') === null &&
+                        document.activeElement === trigger &&
+                        trigger.matches(":focus-visible") &&
+                        rect.top >= 0 &&
+                        rect.bottom <= vh,
+                    );
+                  });
+                }
+              }
+
+              await page.emulateMedia({ forcedColors: "none" });
+              await page.evaluate(() => window.scrollTo(0, 0));
+              await activateControl(page.locator('button[data-metro-interchange="1"]'), true);
+              await page.waitForFunction(
+                () => document.querySelector('[data-slot="metro-detail"]')?.getAttribute("data-interchange-index") === "1",
+              );
+              const afterTap = await page.evaluate(() => {
+                const detail = document.querySelector<HTMLElement>('[data-slot="metro-detail"]')!;
+                const closeBtn = detail.querySelector<HTMLButtonElement>("button[data-metro-detail-close]")!;
+                const detailRect = detail.getBoundingClientRect();
+                const closeRect = closeBtn.getBoundingClientRect();
+                const vh = document.documentElement.clientHeight || window.innerHeight;
+                return {
+                  detailInView: detailRect.top >= -1 && detailRect.bottom <= vh + 1,
+                  closeInView: closeRect.top >= -1 && closeRect.bottom <= vh + 1,
+                  action: detail.querySelector('[data-slot="metro-detail-action"]')?.textContent?.trim(),
+                };
+              });
+              expect(afterTap).toEqual({
+                detailInView: true,
+                closeInView: true,
+                action: "Researcher handed off",
+              });
+              await activateControl(page.locator("button[data-metro-detail-close]"), true);
+              await page.waitForFunction(() => document.querySelector('[data-slot="metro-detail"]') === null);
+            } finally {
+              await page.emulateMedia({ forcedColors: "none" });
+              await page.setViewportSize({ width: viewport.width, height: viewport.height });
+            }
+          }
 
           if (viewport.width >= 768) {
             await page.evaluate((spec: AgentMetroMapProps) => {

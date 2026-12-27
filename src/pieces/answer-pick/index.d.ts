@@ -151,7 +151,17 @@ export interface AnswerPickHandle {
   setFocus(id: string): void;
   setFilter(query: string): void;
   setChoices(choices: PickChoice[], focusedId?: string | null): void;
+  /**
+   * Update the record state. For opt-in `showOptionPick` record-state transitions on every route (including `pending` delivered during or after `onPick`),
+   * re-entrant `setRecordState` or `update` calls (including structural changes) or throws from render callbacks such as `copy.pendingText` or `copy.errorHeading`
+   * are not supported and can drop pending tracking, refusal reveal, or keyboard focus restoration (leaving focus on `body`).
+   */
   setRecordState(recordState: PickRecordState, opts?: { keepChooserOpen?: boolean }): void;
+  /**
+   * Apply a partial update. For opt-in `showOptionPick` record-state transitions on every route (including `pending` delivered during or after `onPick`),
+   * re-entrant `setRecordState` or `update` calls (including structural or nested `pending` updates) or throws from render callbacks such as `copy.pendingText` or `copy.errorHeading`
+   * are not supported and can drop pending tracking, refusal reveal, or keyboard focus restoration (leaving focus on `body`).
+   */
   update(patch: AnswerPickUpdatePatch): void;
   destroy(): void;
 }

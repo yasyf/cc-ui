@@ -301,6 +301,7 @@ const STYLES = String.raw`
   touch-action: manipulation;
   transition: border-color 120ms ease, background-color 120ms ease;
   min-width: 0;
+  scroll-margin-bottom: var(--ap-bar-clear, 0px);
 }
 .cc-ap-opt:hover {
   border-color: color-mix(in srgb, var(--ap-accent) 55%, var(--ap-line));
@@ -827,6 +828,12 @@ export function mountAnswerPick(host, options = {}) {
   }
 
   let pendingOptInPick = null;
+  let pendingOptInSeq = 0;
+
+  function cancelPendingOptInPick() {
+    pendingOptInPick = null;
+    pendingOptInSeq += 1;
+  }
 
   function readOptionPickPos(choiceId) {
     const pickBtn = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`);
@@ -835,23 +842,105 @@ export function mountAnswerPick(host, options = {}) {
     return { top: rect.top, left: rect.left };
   }
 
-  function trackPendingOptInPick(choiceId, restoreKeyboardFocus) {
+  function trackPendingOptInPick(choiceId, restoreKeyboardFocus, phase = "pending") {
     pendingOptInPick = null;
     if (destroyed || !showList || !showOptionPick || bodySlot.hidden) return;
     const pos = readOptionPickPos(choiceId);
     if (!pos) return;
     pendingOptInPick = {
       id: choiceId,
+      phase,
       restoreKeyboardFocus: Boolean(restoreKeyboardFocus),
       top: pos.top,
       left: pos.left,
     };
   }
 
+  function isPendingOptInValid(entry, curState) {
+    if (!entry || !showList || !showOptionPick) return false;
+    if (entry.phase === "pending") {
+      return curState.recordState.status === "pending" && curState.recordState.id === entry.id;
+    }
+    return entry.phase === "latched" && curState.latchedChoiceId === entry.id;
+  }
+
   function hasPendingMoved(entry) {
     if (!entry || hasExplicitFocus()) return true;
     const pos = readOptionPickPos(entry.id);
     return !pos || Math.abs(pos.top - entry.top) > 1 || Math.abs(pos.left - entry.left) > 1;
+  }
+
+  function readFocusedChoiceId() {
+    const rootNode = root.getRootNode ? root.getRootNode() : document;
+    const activeEl = rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement;
+    const activeTarget =
+      activeEl instanceof Element && bodySlot.contains(activeEl)
+        ? activeEl.closest("[data-ap-choice-id], [data-ap-option-pick]")
+        : null;
+    if (!(activeTarget instanceof HTMLElement)) return null;
+    return activeTarget.dataset.apChoiceId || activeTarget.dataset.apTargetId || null;
+  }
+
+  function prepareRecordStateTransition(prevState, nextRecordState) {
+    let delayedRefusal = null;
+    let continuePending = null;
+    let preserveFocusId = null;
+    const matchingPending = isPendingOptInValid(pendingOptInPick, prevState) ? pendingOptInPick : null;
+    if (matchingPending) {
+      const nextStatus = nextRecordState && nextRecordState.status;
+      const nextId = nextRecordState && nextRecordState.id;
+      if (nextStatus === "pending" && nextId === matchingPending.id) {
+        if (matchingPending.phase === "latched") {
+          if (!hasPendingMoved(matchingPending)) {
+            continuePending = {
+              id: matchingPending.id,
+              restoreKeyboardFocus: matchingPending.restoreKeyboardFocus,
+            };
+          }
+          pendingOptInPick = null;
+        }
+      } else {
+        if (nextStatus === "error" && nextId === matchingPending.id && !hasPendingMoved(matchingPending)) {
+          delayedRefusal = {
+            id: matchingPending.id,
+            restoreKeyboardFocus: matchingPending.restoreKeyboardFocus,
+          };
+        }
+        pendingOptInPick = null;
+      }
+    } else {
+      pendingOptInPick = null;
+    }
+    if (!delayedRefusal && showList && showOptionPick && (matchingPending || prevState.recordState.status === "pending")) {
+      preserveFocusId = readFocusedChoiceId();
+    }
+    return {
+      delayedRefusal,
+      continuePending,
+      preserveFocusId,
+      cancelSeq: pendingOptInSeq,
+    };
+  }
+
+  function finishRecordStateTransition(transition, shouldFocusOption) {
+    if (!transition || destroyed || transition.cancelSeq !== pendingOptInSeq) return;
+    const { delayedRefusal, continuePending, preserveFocusId } = transition;
+    if (
+      delayedRefusal &&
+      state.recordState.status === "error" &&
+      state.recordState.id === delayedRefusal.id
+    ) {
+      revealOptInRefusal(delayedRefusal.id, delayedRefusal.restoreKeyboardFocus);
+    } else if (
+      continuePending &&
+      state.recordState.status === "pending" &&
+      state.recordState.id === continuePending.id
+    ) {
+      trackPendingOptInPick(continuePending.id, continuePending.restoreKeyboardFocus, "pending");
+    } else if (preserveFocusId && !shouldFocusOption && !bodySlot.hidden && !hasExplicitFocus()) {
+      const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(preserveFocusId)}"]`);
+      if (el instanceof HTMLElement) el.focus({ preventScroll: true });
+    }
   }
 
   function apply(action, focusOpts = {}) {
@@ -880,16 +969,19 @@ export function mountAnswerPick(host, options = {}) {
       }
       const res = reducePick(state, { type: "activate", id: choiceId }, filterFn);
       if (!res.effect) return;
-      pendingOptInPick = null;
+      cancelPendingOptInPick();
+      const pickCancelSeq = pendingOptInSeq;
       state = res.state;
       render();
       if (!destroyed) {
         dispatchEffect(res.effect);
-        if (!destroyed) {
-          if (state.recordState.status === "error") {
+        if (!destroyed && pendingOptInSeq === pickCancelSeq) {
+          if (state.latchedChoiceId === choiceId) {
+            trackPendingOptInPick(choiceId, focusOpts.restoreKeyboardFocus, "latched");
+          } else if (state.recordState.status === "error") {
             revealOptInRefusal(choiceId, focusOpts.restoreKeyboardFocus);
           } else if (state.recordState.status === "pending" && state.recordState.id === choiceId) {
-            trackPendingOptInPick(choiceId, focusOpts.restoreKeyboardFocus);
+            trackPendingOptInPick(choiceId, focusOpts.restoreKeyboardFocus, "pending");
           } else if (focusOpts.restoreKeyboardFocus) {
             restoreKeyboardOptInFocus("pick", choiceId);
           }
@@ -898,46 +990,11 @@ export function mountAnswerPick(host, options = {}) {
       return;
     }
 
-    const prevState = state;
-    let delayedRefusal = null;
-    let preserveFocusId = null;
+    let recordTransition = null;
     if (action.type === "setRecordState") {
-      const matchingPending =
-        showList &&
-        showOptionPick &&
-        pendingOptInPick &&
-        prevState.recordState.status === "pending" &&
-        prevState.recordState.id === pendingOptInPick.id
-          ? pendingOptInPick
-          : null;
-      if (matchingPending) {
-        const nextStatus = action.recordState && action.recordState.status;
-        const nextId = action.recordState && action.recordState.id;
-        if (nextStatus !== "pending" || nextId !== matchingPending.id) {
-          if (!hasPendingMoved(matchingPending) && nextStatus === "error" && nextId === matchingPending.id) {
-            delayedRefusal = {
-              id: matchingPending.id,
-              restoreKeyboardFocus: matchingPending.restoreKeyboardFocus,
-            };
-          }
-          pendingOptInPick = null;
-        }
-        if (!delayedRefusal) {
-          const rootNode = root.getRootNode ? root.getRootNode() : document;
-          const activeEl = rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement;
-          const activeOpt =
-            activeEl instanceof Element && bodySlot.contains(activeEl)
-              ? activeEl.closest("[data-ap-choice-id]")
-              : null;
-          if (activeOpt instanceof HTMLElement && activeOpt.dataset.apChoiceId) {
-            preserveFocusId = activeOpt.dataset.apChoiceId;
-          }
-        }
-      } else {
-        pendingOptInPick = null;
-      }
+      recordTransition = prepareRecordStateTransition(state, action.recordState);
     } else if (action.type !== "clearIgnoredDigits") {
-      pendingOptInPick = null;
+      cancelPendingOptInPick();
     }
 
     const res = reducePick(state, action, filterFn);
@@ -946,16 +1003,8 @@ export function mountAnswerPick(host, options = {}) {
       focusOpts.focusOption ||
       Boolean(res.effect && res.effect.moveDomFocus);
     render({ focusOption: shouldFocusOption });
-    if (
-      delayedRefusal &&
-      !destroyed &&
-      state.recordState.status === "error" &&
-      state.recordState.id === delayedRefusal.id
-    ) {
-      revealOptInRefusal(delayedRefusal.id, delayedRefusal.restoreKeyboardFocus);
-    } else if (preserveFocusId && !destroyed && !shouldFocusOption && !bodySlot.hidden && !hasExplicitFocus()) {
-      const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(preserveFocusId)}"]`);
-      if (el instanceof HTMLElement) el.focus({ preventScroll: true });
+    if (recordTransition) {
+      finishRecordStateTransition(recordTransition, shouldFocusOption);
     }
     if (res.effect) {
       dispatchEffect(res.effect);
@@ -1349,10 +1398,12 @@ export function mountAnswerPick(host, options = {}) {
 
   function renderBar(focused, seq) {
     const chooserOpen = isChooserOpen(state);
-    barSlot.classList.toggle("is-static", showList && showOptionPick);
+    const isStatic = showList && showOptionPick;
+    barSlot.classList.toggle("is-static", isStatic);
     if (!chooserOpen) {
       barSlot.replaceChildren();
       barSlot.hidden = true;
+      root.style.setProperty("--ap-bar-clear", "0px");
       return;
     }
 
@@ -1424,6 +1475,10 @@ export function mountAnswerPick(host, options = {}) {
     barSlot.replaceChildren();
     barSlot.hidden = false;
     barSlot.append(bar);
+    const barStyle = isStatic ? null : getComputedStyle(barSlot);
+    const barHeight = barStyle && barStyle.position === "sticky" ? bar.getBoundingClientRect().height : 0;
+    const clear = barHeight > 0 ? Math.ceil(barHeight + (parseFloat(barStyle.bottom) || 0) + 8) : 0;
+    root.style.setProperty("--ap-bar-clear", `${clear}px`);
   }
 
   function render(opts = {}) {
@@ -1449,6 +1504,43 @@ export function mountAnswerPick(host, options = {}) {
     renderBody(visible, focused, opts, seq, inlineErrorId);
     if (seq !== renderSeq) return;
     renderBar(focused, seq);
+  }
+
+  function isChoiceFullyVisible(optEl) {
+    if (!(optEl instanceof HTMLElement)) return false;
+    const rect = optEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const style = getComputedStyle(optEl);
+    const ow = style.outlineStyle !== "none" ? parseFloat(style.outlineWidth) || 0 : 0;
+    const ring = ow > 0 ? Math.max(0, ow + (parseFloat(style.outlineOffset) || 0)) : 0;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    if (rect.left - ring < 0 || rect.right + ring > vw || rect.top - ring < 0 || rect.bottom + ring > vh) {
+      return false;
+    }
+    if (!barSlot.hidden && getComputedStyle(barSlot).position === "sticky") {
+      const barRect = (barSlot.querySelector("[data-ap-bar]") || barSlot).getBoundingClientRect();
+      if (barRect.width > 0 && barRect.height > 0 && rect.bottom + ring > barRect.top) return false;
+    }
+    for (let p = optEl.parentElement; p && p !== document.documentElement && p !== document.body; ) {
+      const ps = getComputedStyle(p);
+      const sy =
+        (ps.overflowY === "auto" || ps.overflowY === "scroll" || ps.overflowY === "overlay") &&
+        p.scrollHeight > p.clientHeight;
+      const sx =
+        (ps.overflowX === "auto" || ps.overflowX === "scroll" || ps.overflowX === "overlay") &&
+        p.scrollWidth > p.clientWidth;
+      if (sx || sy) {
+        const pr = p.getBoundingClientRect();
+        const innerLeft = pr.left + p.clientLeft;
+        const innerTop = pr.top + p.clientTop;
+        if (sy && (rect.top - ring < innerTop || rect.bottom + ring > innerTop + p.clientHeight)) return false;
+        if (sx && (rect.left - ring < innerLeft || rect.right + ring > innerLeft + p.clientWidth)) return false;
+      }
+      const rn = !p.parentElement && p.getRootNode ? p.getRootNode() : null;
+      p = p.parentElement || (rn instanceof ShadowRoot ? rn.host : null);
+    }
+    return true;
   }
 
   function handleClick(ev) {
@@ -1497,6 +1589,15 @@ export function mountAnswerPick(host, options = {}) {
     if (optEl && root.contains(optEl)) {
       const id = optEl.dataset.apChoiceId;
       if (id) {
+        if (!destroyed && state.focusedId === id && state.ignoredDigits.length === 0 && isChoiceFullyVisible(optEl)) {
+          cancelPendingOptInPick();
+          const rootNode = root.getRootNode ? root.getRootNode() : document;
+          const activeEl = rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement;
+          if (activeEl !== optEl && optEl instanceof HTMLElement) {
+            optEl.focus({ preventScroll: true });
+          }
+          return;
+        }
         apply({ type: "focus", id }, { focusOption: true });
       }
     }
@@ -1793,6 +1894,17 @@ export function mountAnswerPick(host, options = {}) {
           }
         }
       }
+      const structuralChange = Boolean(
+        patch.choices || patch.focusedId || filterFnUpdated || !showList || !showOptionPick,
+      );
+      let recordTransition = null;
+      if (structuralChange) {
+        cancelPendingOptInPick();
+      } else if (patch.recordState) {
+        recordTransition = prepareRecordStateTransition(state, patch.recordState);
+      } else if (pendingOptInPick && !isPendingOptInValid(pendingOptInPick, state)) {
+        cancelPendingOptInPick();
+      }
       if (patch.recordState) {
         state = reducePick(
           state,
@@ -1800,22 +1912,14 @@ export function mountAnswerPick(host, options = {}) {
           filterFn,
         ).state;
       }
-      if (
-        pendingOptInPick &&
-        (patch.choices ||
-          patch.focusedId ||
-          patch.recordState ||
-          !showList ||
-          !showOptionPick ||
-          state.recordState.status !== "pending" ||
-          state.recordState.id !== pendingOptInPick.id)
-      ) {
-        pendingOptInPick = null;
-      }
       render();
+      if (recordTransition) {
+        finishRecordStateTransition(recordTransition, false);
+      }
     },
     destroy() {
       destroyed = true;
+      cancelPendingOptInPick();
       renderSeq += 1;
       mountedRoots.delete(root);
       root.removeEventListener("click", handleClick);

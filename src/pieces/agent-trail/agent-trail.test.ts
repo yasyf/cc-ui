@@ -1600,4 +1600,106 @@ document.documentElement.dataset.fixtureReady = "yes";
     },
     25_000,
   );
+
+  test(
+    "keeps step time and duration contrast at least 4.5:1 on current and hovered open steps",
+    async () => {
+      await withPiecePage(fixture, DESKTOP_1280_VIEWPORT, async (page) => {
+        const measureStepContrast = (selector: string) =>
+          page.evaluate((sel: string) => {
+            const btn = document.querySelector<HTMLButtonElement>(sel)!;
+            const canvas = document.createElement("canvas");
+            canvas.width = 1;
+            canvas.height = 1;
+            const ctx = canvas.getContext("2d")!;
+            const lum = (rgb: readonly [number, number, number]) => {
+              const lin = (c: number) => {
+                const v = c / 255;
+                return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+              };
+              return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+            };
+            const readRgb = (): readonly [number, number, number] => {
+              const d = ctx.getImageData(0, 0, 1, 1).data;
+              return [d[0]!, d[1]!, d[2]!];
+            };
+            const measureSlot = (slot: string) => {
+              const el = btn.querySelector<HTMLElement>(`[data-slot="${slot}"]`)!;
+              const stack: string[] = [];
+              for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+                stack.push(getComputedStyle(n).backgroundColor);
+              }
+              ctx.clearRect(0, 0, 1, 1);
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(0, 0, 1, 1);
+              for (let i = stack.length - 1; i >= 0; i -= 1) {
+                ctx.fillStyle = stack[i]!;
+                ctx.fillRect(0, 0, 1, 1);
+              }
+              const bg = readRgb();
+              ctx.fillStyle = getComputedStyle(el).color;
+              ctx.fillRect(0, 0, 1, 1);
+              const fg = readRgb();
+              const [la, lb] = [lum(fg), lum(bg)];
+              return { bg, contrast: (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05) };
+            };
+            return {
+              hovered: btn.matches(":hover"),
+              expanded: btn.getAttribute("aria-expanded"),
+              time: measureSlot("trail-time"),
+              duration: measureSlot("trail-duration"),
+            };
+          }, selector);
+
+        const waitForHoverAccent = (selector: string) =>
+          page.waitForFunction((sel: string) => {
+            const btn = document.querySelector<HTMLButtonElement>(sel);
+            if (!btn || !btn.matches(":hover")) return false;
+            const accent = getComputedStyle(btn).getPropertyValue("--accent").trim();
+            if (!accent) return false;
+            const canvas = document.createElement("canvas");
+            canvas.width = 1;
+            canvas.height = 1;
+            const ctx = canvas.getContext("2d")!;
+            const sample = (color: string) => {
+              ctx.clearRect(0, 0, 1, 1);
+              ctx.fillStyle = color;
+              ctx.fillRect(0, 0, 1, 1);
+              return Array.from(ctx.getImageData(0, 0, 1, 1).data).join(",");
+            };
+            return sample(getComputedStyle(btn).backgroundColor) === sample(accent);
+          }, selector);
+
+        const currentClosed = await measureStepContrast('button[data-trail-step="4"]');
+        expect(currentClosed.hovered).toBe(false);
+        expect(currentClosed.expanded).toBe("false");
+        expect(Math.max(...currentClosed.time.bg)).toBeLessThan(255);
+        expect(currentClosed.time.contrast).toBeGreaterThanOrEqual(4.5);
+        expect(currentClosed.duration.contrast).toBeGreaterThanOrEqual(4.5);
+
+        for (const [stepNum, stepId] of [
+          ["1", "b2-read"],
+          ["4", "b2-tests"],
+        ] as const) {
+          const selector = `button[data-trail-step="${stepNum}"]`;
+          await page.locator(selector).click();
+          await page.waitForFunction(
+            (id: string) =>
+              document.querySelector('[data-slot="trail-detail"]')?.getAttribute("data-step-id") === id,
+            stepId,
+          );
+          await page.locator(selector).hover();
+          await waitForHoverAccent(selector);
+
+          const hoveredOpen = await measureStepContrast(selector);
+          expect(hoveredOpen.hovered).toBe(true);
+          expect(hoveredOpen.expanded).toBe("true");
+          expect(Math.max(...hoveredOpen.time.bg)).toBeLessThan(255);
+          expect(hoveredOpen.time.contrast).toBeGreaterThanOrEqual(4.5);
+          expect(hoveredOpen.duration.contrast).toBeGreaterThanOrEqual(4.5);
+        }
+      });
+    },
+    25_000,
+  );
 });

@@ -976,7 +976,7 @@ export function AgentTrail(props: AgentTrailProps) {
                               {step.at ? (
                                 <span
                                   data-slot="trail-time"
-                                  className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                                  className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-foreground/60"
                                 >
                                   {step.at}
                                 </span>
@@ -994,7 +994,7 @@ export function AgentTrail(props: AgentTrailProps) {
                               {step.duration ? (
                                 <span
                                   data-slot="trail-duration"
-                                  className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                                  className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-foreground/60"
                                 >
                                   {step.duration}
                                 </span>

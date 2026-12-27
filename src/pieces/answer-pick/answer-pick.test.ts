@@ -1971,6 +1971,85 @@ document.documentElement.dataset.ready = "1";
           expect(d1Layout.tabH).toBeGreaterThanOrEqual(44);
           expect(d1Layout.barPosition).toBe("sticky");
 
+          // Decision 1: real Tab path on default Warehouse cutover keeps focused row above sticky bar and Pick visible
+          if (vp.width === 390 || vp.width === 1440) {
+            const checkVp = vp.width === 390 ? { width: 320, height: 568 } : { width: 1280, height: 800 };
+            await page.setViewportSize(checkVp);
+            await page.goto(`${server.baseUrl}/src/pieces/answer-pick/index.html`, { waitUntil: "load" });
+            await page.waitForFunction(() => document.documentElement.dataset.galleryState === "ready");
+
+            const readCutoverTabGeom = () =>
+              page.evaluate(() => {
+                const active = document.activeElement;
+                const row = document.querySelector<HTMLElement>('[data-ap-choice-id="dual-backfill"]');
+                const barSlot = document.querySelector<HTMLElement>(".cc-ap-bar-slot");
+                const bar = document.querySelector<HTMLElement>("[data-ap-bar]");
+                const commit = document.querySelector<HTMLButtonElement>("[data-ap-commit]");
+                if (!(active instanceof HTMLElement) || !row || !barSlot || !bar || !commit) return null;
+                const rowRect = row.getBoundingClientRect();
+                const barRect = bar.getBoundingClientRect();
+                const commitRect = commit.getBoundingClientRect();
+                return {
+                  activeChoiceId: active.dataset.apChoiceId ?? null,
+                  activeIsCommit: active === commit,
+                  commitTargetId: commit.dataset.apTargetId ?? null,
+                  barPosition: getComputedStyle(barSlot).position,
+                  focusVisible: active.matches(":focus-visible"),
+                  rowTop: rowRect.top,
+                  rowBottom: rowRect.bottom,
+                  barTop: barRect.top,
+                  pickInViewport:
+                    commitRect.width > 0 &&
+                    commitRect.height > 0 &&
+                    commitRect.left >= 0 &&
+                    commitRect.right <= window.innerWidth &&
+                    commitRect.top >= 0 &&
+                    commitRect.bottom <= window.innerHeight,
+                };
+              });
+
+            const expectCutoverVisible = (
+              geom: NonNullable<Awaited<ReturnType<typeof readCutoverTabGeom>>>,
+              expected: { activeChoiceId: string | null; activeIsCommit: boolean },
+            ) => {
+              expect({
+                activeChoiceId: geom.activeChoiceId,
+                activeIsCommit: geom.activeIsCommit,
+                commitTargetId: geom.commitTargetId,
+                barPosition: geom.barPosition,
+                focusVisible: geom.focusVisible,
+                pickInViewport: geom.pickInViewport,
+              }).toEqual({
+                ...expected,
+                commitTargetId: "dual-backfill",
+                barPosition: "sticky",
+                focusVisible: true,
+                pickInViewport: true,
+              });
+              expect(geom.rowTop).toBeGreaterThanOrEqual(0);
+              expect(geom.rowBottom).toBeLessThanOrEqual(geom.barTop);
+            };
+
+            let focusedChoiceGeom: Awaited<ReturnType<typeof readCutoverTabGeom>> = null;
+            for (let step = 0; step < 20; step++) {
+              await page.keyboard.press("Tab");
+              const geom = await readCutoverTabGeom();
+              if (geom?.activeChoiceId === "dual-backfill") {
+                focusedChoiceGeom = geom;
+                break;
+              }
+            }
+            if (!focusedChoiceGeom) throw new Error("expected Tab path to reach dual-backfill");
+            expectCutoverVisible(focusedChoiceGeom, { activeChoiceId: "dual-backfill", activeIsCommit: false });
+
+            await page.keyboard.press("Tab");
+            const pickGeom = await readCutoverTabGeom();
+            if (!pickGeom) throw new Error("expected Tab after dual-backfill to reach Pick");
+            expectCutoverVisible(pickGeom, { activeChoiceId: null, activeIsCommit: true });
+
+            await page.setViewportSize({ width: vp.width, height: vp.height });
+          }
+
           // Decision 2: 10 choices pre-recorded policy + threshold selector
           await page.click('[data-decision-tab="alerting"]');
           const d2Check = await page.evaluate(() => ({
@@ -9905,7 +9984,7 @@ document.documentElement.dataset.ready = "1";
           }),
         );
 
-        // Measurement-only delayed host paths at 320x568:
+        // Delayed host paths at 320x568:
         // (a) onPick returns before setRecordState(pending) then setRecordState(error)
         // (b) pending during onPick then refusal via update({ recordState })
         const expectDelayedHostDelivery = (snap: LongRefusalSnap) => {
@@ -9980,7 +10059,10 @@ document.documentElement.dataset.ready = "1";
           const immediate = await readLongRefusalSnap();
           await waitRefusalSettled();
           const settled = await readLongRefusalSnap();
-          for (const snap of [immediate, settled]) expectDelayedHostDelivery(snap);
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expectDelayedDelivered(snap, input === "keyboard");
+          }
           return {
             scrollBefore: before.scroll,
             pending: pickDelayedMeasure(pending),
@@ -9989,10 +10071,97 @@ document.documentElement.dataset.ready = "1";
           };
         };
 
+        const assertDelayedHostMoved = async (
+          input: "keyboard" | "keyboard-other-pick" | "pointer",
+          mode: "deferred-pending" | "delayed",
+          refusalVia: "setRecordState" | "update",
+        ) => {
+          await setupLongRefusal(mode);
+          if (input === "keyboard" || input === "keyboard-other-pick") {
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Enter");
+            if (input === "keyboard-other-pick") {
+              let movedSnap = await readLongRefusalSnap();
+              for (let tabs = 0; tabs < 4; tabs++) {
+                await page.keyboard.press("Tab");
+                movedSnap = await readLongRefusalSnap();
+                if (movedSnap.activeOptionPick === "1" && movedSnap.activeTargetId === "lin-1") break;
+              }
+              expect({
+                activeTag: movedSnap.activeTag,
+                activeOptionPick: movedSnap.activeOptionPick,
+                activeTargetId: movedSnap.activeTargetId,
+                focusVisible: movedSnap.focusVisible,
+              }).toEqual({
+                activeTag: "BUTTON",
+                activeOptionPick: "1",
+                activeTargetId: "lin-1",
+                focusVisible: true,
+              });
+            } else {
+              await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
+            }
+          } else {
+            const target = await positionLin12PointerTarget();
+            expect(target?.hitsButton).toBe(true);
+            if (!target) throw new Error("Missing lin-12 Pick button for moved delayed host path");
+            await page.mouse.click(target.x, target.y);
+          }
+          await page.evaluate(() => window.scrollTo(0, 0));
+          if (mode === "deferred-pending") {
+            await deliverDelayedState("pending", refusalVia);
+            const pendingSnap = await readLongRefusalSnap();
+            expectDelayedPending(pendingSnap);
+            if (input === "keyboard-other-pick") {
+              const otherPickDisabled = await page.evaluate(
+                () =>
+                  document.querySelector<HTMLButtonElement>(
+                    '#host [data-ap-option-pick][data-ap-target-id="lin-1"]',
+                  )?.disabled ?? false,
+              );
+              expect({
+                otherPickDisabled,
+                activeTag: pendingSnap.activeTag,
+                activeChoiceId: pendingSnap.activeChoiceId,
+                activeOptionPick: pendingSnap.activeOptionPick,
+                activeTargetId: pendingSnap.activeTargetId,
+                activeDisabled: pendingSnap.activeDisabled,
+                focusVisible: pendingSnap.focusVisible,
+                scrollY: pendingSnap.scroll.y,
+              }).toEqual({
+                otherPickDisabled: true,
+                activeTag: "BUTTON",
+                activeChoiceId: "lin-1",
+                activeOptionPick: null,
+                activeTargetId: null,
+                activeDisabled: false,
+                focusVisible: true,
+                scrollY: 0,
+              });
+            }
+          }
+          await deliverDelayedRefusal(refusalVia);
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          for (const snap of [immediate, settled]) {
+            expectDelayedMoved(snap, input === "pointer" ? null : "lin-1");
+            if (input === "keyboard-other-pick") expect(snap.focusVisible).toBe(true);
+          }
+        };
+
         const pendingAfterOnPickKeyboard = await measureDelayedHostPath("keyboard", "deferred-pending", "setRecordState");
         const pendingAfterOnPickPointer = await measureDelayedHostPath("pointer", "deferred-pending", "setRecordState");
         const refusalViaUpdateKeyboard = await measureDelayedHostPath("keyboard", "delayed", "update");
         const refusalViaUpdatePointer = await measureDelayedHostPath("pointer", "delayed", "update");
+        await assertDelayedHostMoved("keyboard", "deferred-pending", "setRecordState");
+        await assertDelayedHostMoved("keyboard-other-pick", "deferred-pending", "setRecordState");
+        await assertDelayedHostMoved("keyboard-other-pick", "deferred-pending", "update");
+        await assertDelayedHostMoved("pointer", "deferred-pending", "setRecordState");
+        await assertDelayedHostMoved("keyboard", "delayed", "update");
+        await assertDelayedHostMoved("pointer", "delayed", "update");
         console.log(
           "[answer-pick delayed-host-paths]",
           JSON.stringify({
@@ -10001,6 +10170,302 @@ document.documentElement.dataset.ready = "1";
             refusalViaUpdate: { keyboard: refusalViaUpdateKeyboard, pointer: refusalViaUpdatePointer },
           }),
         );
+
+        // Reentrant structural update({ choices }) inside render callbacks invalidates in-flight record transitions
+        type ReentrantCancelWin = {
+          __apControls: {
+            handle: { update: (p: Record<string, unknown>) => void; setRecordState: (rs: Record<string, unknown>) => void };
+            manyChoices: Array<{ id: string; label: string }>;
+            logFocus: (choice: { id: string; label: string }) => void;
+          };
+          __apLongRefusal?: { refusedPicks: Array<{ id: string; label: string }> };
+          __apReentrantCancel?: { armPendingUpdate: boolean; updatedOnce: boolean };
+        };
+        const assertReentrantStructuralCancel = async (
+          trigger: "pendingText" | "errorHeading",
+          delivery: "setRecordState" | "update",
+        ) => {
+          await page.evaluate((cbTrigger) => {
+            const win = window as unknown as ReentrantCancelWin;
+            const api = win.__apControls;
+            const refusedPicks: Array<{ id: string; label: string }> = [];
+            const revisedChoices = api.manyChoices.map((c) =>
+              c.id === "lin-12" ? { ...c, label: "Option 12 revised" } : c,
+            );
+            const state = { armPendingUpdate: false, updatedOnce: false };
+            win.__apLongRefusal = { refusedPicks };
+            win.__apReentrantCancel = state;
+            api.handle.update({
+              choices: api.manyChoices,
+              showList: true,
+              showOptionPick: true,
+              showPreview: false,
+              filterable: null,
+              filterFn: undefined,
+              focusedId: "lin-1",
+              recordState: { status: "idle" },
+              onFocus: api.logFocus,
+              copy:
+                cbTrigger === "pendingText"
+                  ? {
+                      pendingText(_id: string, label: string) {
+                        if (state.armPendingUpdate && !state.updatedOnce) {
+                          state.updatedOnce = true;
+                          api.handle.update({ choices: revisedChoices });
+                        }
+                        return `Recording "${label}"...`;
+                      },
+                    }
+                  : {
+                      errorHeading(message: string) {
+                        if (!state.updatedOnce) {
+                          state.updatedOnce = true;
+                          api.handle.update({ choices: revisedChoices });
+                        }
+                        return message;
+                      },
+                    },
+              onPick(choice: { id: string; label: string }) {
+                refusedPicks.push(choice);
+                api.handle.setRecordState({ status: "pending", id: choice.id, label: choice.label });
+              },
+            });
+          }, trigger);
+
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+          await page.keyboard.press("Tab");
+          await page.evaluate(() => {
+            const btn = document.querySelector<HTMLElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            if (!btn) throw new Error("Missing lin-12 Pick button for reentrant structural cancel check");
+            window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
+          });
+          const before = await readLongRefusalSnap();
+          expectBeforeLongRefusal(before);
+          await page.keyboard.press("Enter");
+          const pending = await readLongRefusalSnap();
+          expectDelayedPending(pending);
+          expect({
+            buttonTop: pending.button?.top ?? null,
+            buttonBottom: pending.button?.bottom ?? null,
+          }).toEqual({
+            buttonTop: before.button?.top ?? null,
+            buttonBottom: before.button?.bottom ?? null,
+          });
+          if (trigger === "pendingText") {
+            await page.evaluate(() => {
+              const st = (window as unknown as ReentrantCancelWin).__apReentrantCancel;
+              if (st) st.armPendingUpdate = true;
+            });
+            await deliverDelayedState("pending", delivery);
+            expectDelayedPending(await readLongRefusalSnap());
+          }
+          await deliverDelayedRefusal(delivery);
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          const meta = await page.evaluate(() => ({
+            updatedOnce: Boolean((window as unknown as ReentrantCancelWin).__apReentrantCancel?.updatedOnce),
+            label: document.querySelector('#host [data-ap-choice-id="lin-12"] .cc-ap-opt-label')?.textContent ?? null,
+          }));
+          expect(meta).toEqual({ updatedOnce: true, label: "Option 12 revised" });
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expect({
+              activeTag: snap.activeTag,
+              activeOptionPick: snap.activeOptionPick,
+              activeTargetId: snap.activeTargetId,
+              focusVisible: snap.focusVisible,
+              scrollY: snap.scroll.y,
+              buttonTop: snap.button?.top ?? null,
+              buttonBottom: snap.button?.bottom ?? null,
+              noticeWhollyVisible: snap.noticeWhollyVisible,
+            }).toEqual({
+              activeTag: "BODY",
+              activeOptionPick: null,
+              activeTargetId: null,
+              focusVisible: false,
+              scrollY: before.scroll.y,
+              buttonTop: pending.button?.top ?? null,
+              buttonBottom: pending.button?.bottom ?? null,
+              noticeWhollyVisible: false,
+            });
+          }
+        };
+
+        await assertReentrantStructuralCancel("pendingText", "setRecordState");
+        await assertReentrantStructuralCancel("pendingText", "update");
+        await assertReentrantStructuralCancel("errorHeading", "update");
+        await assertReentrantStructuralCancel("errorHeading", "setRecordState");
+        await page.evaluate(() => {
+          const win = window as unknown as ReentrantCancelWin;
+          win.__apControls.handle.update({ copy: {} });
+          delete win.__apReentrantCancel;
+        });
+
+        // Existing pending-during-onPick + setRecordState route stays no worse than main under render callback re-entry
+        type ReentrantExistingWin = ReentrantCancelWin & {
+          __apReentrantExisting?: { armed: boolean; reentered: boolean };
+        };
+        const assertExistingRouteReentrantSetRecordState = async (
+          scenario: "errorHeading-twice" | "pendingText-error" | "pendingText-pending" | "countText-idle",
+        ) => {
+          await page.evaluate((cbScenario) => {
+            const win = window as unknown as ReentrantExistingWin;
+            const api = win.__apControls;
+            const refusedPicks: Array<{ id: string; label: string }> = [];
+            const st = { armed: cbScenario === "errorHeading-twice", reentered: false };
+            win.__apLongRefusal = { refusedPicks };
+            win.__apReentrantExisting = st;
+            const copy =
+              cbScenario === "errorHeading-twice"
+                ? {
+                    errorHeading(message: string) {
+                      if (st.armed && !st.reentered) {
+                        st.reentered = true;
+                        const err = {
+                          status: "error",
+                          id: "lin-12",
+                          label: "Option 12 plan",
+                          message,
+                          detail: "Retry or focus another choice.",
+                        };
+                        api.handle.setRecordState(err);
+                        api.handle.setRecordState(err);
+                      }
+                      return message;
+                    },
+                  }
+                : cbScenario === "pendingText-error" || cbScenario === "pendingText-pending"
+                  ? {
+                      pendingText(id: string, label: string) {
+                        if (st.armed && !st.reentered) {
+                          st.reentered = true;
+                          api.handle.setRecordState(
+                            cbScenario === "pendingText-error"
+                              ? {
+                                  status: "error",
+                                  id,
+                                  label,
+                                  message: `Caller refused "${label}". Nothing was recorded.`,
+                                  detail: "Retry or focus another choice.",
+                                }
+                              : { status: "pending", id, label },
+                          );
+                        }
+                        return `Recording "${label}"...`;
+                      },
+                    }
+                  : {
+                      countText(shown: number, total: number) {
+                        if (st.armed && !st.reentered) {
+                          st.reentered = true;
+                          api.handle.setRecordState({ status: "idle" });
+                          api.handle.setRecordState({ status: "idle" });
+                        }
+                        return `${shown} of ${total}`;
+                      },
+                    };
+            api.handle.update({
+              choices: api.manyChoices,
+              showList: true,
+              showOptionPick: true,
+              showPreview: false,
+              filterable: cbScenario === "countText-idle" ? true : null,
+              filterFn: undefined,
+              focusedId: "lin-1",
+              recordState: { status: "idle" },
+              onFocus: api.logFocus,
+              copy,
+              onPick(choice: { id: string; label: string }) {
+                refusedPicks.push(choice);
+                api.handle.setRecordState({ status: "pending", id: choice.id, label: choice.label });
+              },
+            });
+          }, scenario);
+
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#host [data-ap-choice-id="lin-12"]').focus();
+          await page.keyboard.press("Tab");
+          await page.evaluate(() => {
+            const btn = document.querySelector<HTMLElement>('#host [data-ap-option-pick][data-ap-target-id="lin-12"]');
+            if (!btn) throw new Error("Missing lin-12 Pick button for existing-route reentrant setRecordState check");
+            window.scrollBy(0, btn.getBoundingClientRect().bottom - window.innerHeight + 8);
+          });
+          expectBeforeLongRefusal(await readLongRefusalSnap());
+          await page.keyboard.press("Enter");
+          expectDelayedPending(await readLongRefusalSnap());
+
+          if (scenario === "countText-idle") {
+            await page.locator('#host [data-ap-choice-id="lin-1"]').focus();
+            await page.evaluate(() => {
+              const win = window as unknown as ReentrantExistingWin;
+              if (win.__apReentrantExisting) win.__apReentrantExisting.armed = true;
+              win.__apControls.handle.setRecordState({ status: "idle" });
+            });
+            const immediate = await readLongRefusalSnap();
+            await waitRefusalSettled();
+            const settled = await readLongRefusalSnap();
+            const reentered = await page.evaluate(() =>
+              Boolean((window as unknown as ReentrantExistingWin).__apReentrantExisting?.reentered),
+            );
+            expect(reentered).toBe(true);
+            for (const snap of [immediate, settled]) {
+              expect({
+                status: snap.status,
+                pendingCount: snap.pendingCount,
+                errorCount: snap.errorCount,
+                activeTag: snap.activeTag,
+                activeChoiceId: snap.activeChoiceId,
+                activeOptionPick: snap.activeOptionPick,
+              }).toEqual({
+                status: "idle",
+                pendingCount: 0,
+                errorCount: 0,
+                activeTag: "BUTTON",
+                activeChoiceId: "lin-1",
+                activeOptionPick: null,
+              });
+            }
+            return;
+          }
+
+          if (scenario === "pendingText-error" || scenario === "pendingText-pending") {
+            await page.evaluate(() => {
+              const st = (window as unknown as ReentrantExistingWin).__apReentrantExisting;
+              if (st) st.armed = true;
+            });
+            await deliverDelayedState("pending", "setRecordState");
+            if (scenario === "pendingText-pending") {
+              expectDelayedPending(await readLongRefusalSnap());
+              await deliverDelayedRefusal("setRecordState");
+            }
+          } else {
+            await deliverDelayedRefusal("setRecordState");
+          }
+
+          const immediate = await readLongRefusalSnap();
+          await waitRefusalSettled();
+          const settled = await readLongRefusalSnap();
+          const reentered = await page.evaluate(() =>
+            Boolean((window as unknown as ReentrantExistingWin).__apReentrantExisting?.reentered),
+          );
+          expect(reentered).toBe(true);
+          for (const snap of [immediate, settled]) {
+            expectDelayedHostDelivery(snap);
+            expectDelayedDelivered(snap, true);
+          }
+        };
+
+        await assertExistingRouteReentrantSetRecordState("errorHeading-twice");
+        await assertExistingRouteReentrantSetRecordState("pendingText-error");
+        await assertExistingRouteReentrantSetRecordState("pendingText-pending");
+        await assertExistingRouteReentrantSetRecordState("countText-idle");
+        await page.evaluate(() => {
+          const win = window as unknown as ReentrantExistingWin;
+          win.__apControls.handle.update({ copy: {}, filterable: null });
+          delete win.__apReentrantExisting;
+        });
 
         // Scoped status styles: default non-opt-in status cards keep fc424779 defaults
         const scopedStyleCheck = await page.evaluate(() => {
@@ -10196,6 +10661,240 @@ document.documentElement.dataset.ready = "1";
               maxWidth: "100%",
               scrollMargin: ["8px", "8px", "8px", "8px"],
             },
+          });
+        }
+
+        // Repeat click on an already-focused, fully visible choice (including ring) must not scroll; obscured ring/row still reveals
+        await page.setViewportSize({ width: 1280, height: 800 });
+        type RepeatHandle = { getState: () => { focusedId: string | null }; destroy: () => void };
+        type RepeatClickWin = {
+          __apControls: {
+            mountAnswerPick: (host: Element, opts: Record<string, unknown>) => RepeatHandle;
+            manyChoices: Array<{ id: string; label: string }>;
+          };
+          __apRepeatClick?: {
+            wrap: HTMLElement;
+            prevHostHidden: boolean;
+            handle: RepeatHandle;
+            focusCount: number;
+            pickCount: number;
+            ccPickCount: number;
+          };
+        };
+
+        await page.evaluate(() => {
+          const win = window as unknown as RepeatClickWin;
+          const mainHost = document.getElementById("host");
+          const prevHostHidden = mainHost ? mainHost.hidden : false;
+          if (mainHost) mainHost.hidden = true;
+          const wrap = document.createElement("div");
+          const topSpacer = document.createElement("div");
+          topSpacer.style.height = "300px";
+          const fixtureHost = document.createElement("div");
+          fixtureHost.id = "repeat-click-scroll-host";
+          const bottomSpacer = document.createElement("div");
+          bottomSpacer.style.height = "400px";
+          wrap.append(topSpacer, fixtureHost, bottomSpacer);
+          document.body.append(wrap);
+
+          const st = { wrap, prevHostHidden, handle: null as unknown as RepeatHandle, focusCount: 0, pickCount: 0, ccPickCount: 0 };
+          fixtureHost.addEventListener("cc-pick", () => { st.ccPickCount += 1; });
+          st.handle = win.__apControls.mountAnswerPick(fixtureHost, {
+            choices: win.__apControls.manyChoices,
+            showList: true,
+            showOptionPick: false,
+            showPreview: false,
+            focusedId: "lin-8",
+            recordState: { status: "idle" },
+            onFocus: () => { st.focusCount += 1; },
+            onPick: () => { st.pickCount += 1; },
+          });
+          win.__apRepeatClick = st;
+        });
+
+        try {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.locator('#repeat-click-scroll-host [data-ap-choice-id="lin-8"]').focus();
+          await page.keyboard.press("ArrowDown");
+
+          const positionRow = (barOffset: number) =>
+            page.evaluate(
+              (offset) =>
+                new Promise<void>((resolveFrame) => {
+                  const row = document.querySelector<HTMLElement>('#repeat-click-scroll-host [data-ap-choice-id="lin-9"]');
+                  const bar = document.querySelector<HTMLElement>("#repeat-click-scroll-host [data-ap-bar]");
+                  if (row && bar) {
+                    for (let i = 0; i < 2; i++) {
+                      const delta = Math.round(row.getBoundingClientRect().bottom - Math.round(bar.getBoundingClientRect().top + offset));
+                      if (delta === 0) break;
+                      window.scrollTo(0, window.scrollY + delta);
+                    }
+                  }
+                  requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()));
+                }),
+              barOffset,
+            );
+
+          const readRepeatSnap = (choiceId = "lin-9") =>
+            page.evaluate((id) => {
+              const st = (window as unknown as RepeatClickWin).__apRepeatClick;
+              const barSlot = document.querySelector<HTMLElement>("#repeat-click-scroll-host .cc-ap-bar-slot");
+              const bar = document.querySelector<HTMLElement>("#repeat-click-scroll-host [data-ap-bar]");
+              const commit = document.querySelector<HTMLButtonElement>("#repeat-click-scroll-host [data-ap-commit]");
+              const row = document.querySelector<HTMLElement>(`#repeat-click-scroll-host [data-ap-choice-id="${id}"]`);
+              if (!st || !barSlot || !bar || !commit || !row) throw new Error("Missing repeat-click fixture");
+              const round = (n: number) => Math.round(n * 10) / 10;
+              const vh = window.innerHeight;
+              const maxY = Math.max(0, document.documentElement.scrollHeight - vh);
+              const r = row.getBoundingClientRect();
+              const b = bar.getBoundingClientRect();
+              const rs = getComputedStyle(row);
+              const ow = rs.outlineStyle !== "none" ? parseFloat(rs.outlineWidth) || 0 : 0;
+              const activeIsTarget = document.activeElement === row;
+              const ringExtent = activeIsTarget && ow > 0 ? Math.max(0, ow + (parseFloat(rs.outlineOffset) || 0)) : 0;
+              const cx = round(r.left + r.width / 2);
+              const cy = round((r.top + Math.min(r.bottom, b.top)) / 2);
+              const hit = document.elementFromPoint(cx, cy);
+              return {
+                scrollX: round(window.scrollX),
+                scrollY: round(window.scrollY),
+                remainingBelow: round(maxY - window.scrollY),
+                barPosition: getComputedStyle(barSlot).position,
+                barTop: round(b.top),
+                rowTop: round(r.top),
+                rowBottom: round(r.bottom),
+                outlineStyle: rs.outlineStyle,
+                ringExtent: round(ringExtent),
+                marginOverflow: round(r.bottom + (parseFloat(rs.scrollMarginBottom) || 0) - vh),
+                activeIsTarget,
+                focusVisible: Boolean(activeIsTarget && row.matches(":focus-visible") && ow > 0),
+                stateFocusedId: st.handle.getState().focusedId,
+                commitTargetId: commit.dataset.apTargetId ?? null,
+                focusCount: st.focusCount,
+                pickCount: st.pickCount,
+                ccPickCount: st.ccPickCount,
+                cx,
+                cy,
+                hitIsTarget: Boolean(hit && (hit === row || row.contains(hit))),
+              };
+            }, choiceId);
+
+          await positionRow(-6);
+          const beforeRepeat = await readRepeatSnap();
+          expect({
+            barPosition: beforeRepeat.barPosition,
+            activeIsTarget: beforeRepeat.activeIsTarget,
+            focusVisible: beforeRepeat.focusVisible,
+            stateFocusedId: beforeRepeat.stateFocusedId,
+            commitTargetId: beforeRepeat.commitTargetId,
+            hitIsTarget: beforeRepeat.hitIsTarget,
+          }).toEqual({
+            barPosition: "sticky",
+            activeIsTarget: true,
+            focusVisible: true,
+            stateFocusedId: "lin-9",
+            commitTargetId: "lin-9",
+            hitIsTarget: true,
+          });
+          expect(beforeRepeat.scrollY).toBeGreaterThan(0);
+          expect(beforeRepeat.remainingBelow).toBeGreaterThanOrEqual(20);
+          expect(beforeRepeat.barTop).toBeLessThan(800);
+          expect(beforeRepeat.ringExtent).toBeGreaterThan(0);
+          expect(beforeRepeat.rowTop - beforeRepeat.ringExtent).toBeGreaterThanOrEqual(0);
+          expect(beforeRepeat.rowBottom + beforeRepeat.ringExtent).toBeLessThanOrEqual(beforeRepeat.barTop);
+          expect(beforeRepeat.marginOverflow).toBeGreaterThan(0);
+
+          await page.mouse.click(beforeRepeat.cx, beforeRepeat.cy);
+          const immediateRepeat = await readRepeatSnap();
+          await waitRefusalSettled();
+          const settledRepeat = await readRepeatSnap();
+          for (const snap of [immediateRepeat, settledRepeat]) {
+            expect([
+              snap.scrollX, snap.scrollY, snap.rowTop, snap.rowBottom, snap.barTop,
+              snap.activeIsTarget, snap.stateFocusedId, snap.commitTargetId,
+              snap.focusCount, snap.pickCount, snap.ccPickCount,
+            ]).toEqual([
+              beforeRepeat.scrollX, beforeRepeat.scrollY, beforeRepeat.rowTop, beforeRepeat.rowBottom, beforeRepeat.barTop,
+              true, "lin-9", "lin-9", beforeRepeat.focusCount, 0, 0,
+            ]);
+          }
+
+          for (const offset of [-1, 8]) {
+            await positionRow(offset);
+            const obscured = await readRepeatSnap();
+            expect(obscured.hitIsTarget).toBe(true);
+            expect(obscured.rowBottom + beforeRepeat.ringExtent).toBeGreaterThan(obscured.barTop);
+            await page.mouse.click(obscured.cx, obscured.cy);
+            await waitRefusalSettled();
+            const revealed = await readRepeatSnap();
+            expect(revealed.scrollY).toBeGreaterThan(obscured.scrollY);
+            expect(revealed.rowTop - beforeRepeat.ringExtent).toBeGreaterThanOrEqual(0);
+            expect(revealed.rowBottom + beforeRepeat.ringExtent).toBeLessThanOrEqual(revealed.barTop);
+            expect([revealed.activeIsTarget, revealed.stateFocusedId, revealed.pickCount, revealed.ccPickCount]).toEqual([
+              true, "lin-9", 0, 0,
+            ]);
+          }
+
+          for (const id of ["lin-8", "lin-9"]) {
+            const target = await readRepeatSnap(id);
+            expect(target.hitIsTarget).toBe(true);
+            await page.mouse.click(target.cx, target.cy);
+          }
+          await positionRow(-2);
+          const beforeMouseRepeat = await readRepeatSnap();
+          expect({
+            barPosition: beforeMouseRepeat.barPosition,
+            activeIsTarget: beforeMouseRepeat.activeIsTarget,
+            outlineStyle: beforeMouseRepeat.outlineStyle,
+            focusVisible: beforeMouseRepeat.focusVisible,
+            ringExtent: beforeMouseRepeat.ringExtent,
+            stateFocusedId: beforeMouseRepeat.stateFocusedId,
+            commitTargetId: beforeMouseRepeat.commitTargetId,
+            hitIsTarget: beforeMouseRepeat.hitIsTarget,
+          }).toEqual({
+            barPosition: "sticky",
+            activeIsTarget: true,
+            outlineStyle: "none",
+            focusVisible: false,
+            ringExtent: 0,
+            stateFocusedId: "lin-9",
+            commitTargetId: "lin-9",
+            hitIsTarget: true,
+          });
+          expect(beforeMouseRepeat.scrollY).toBeGreaterThan(0);
+          expect(beforeMouseRepeat.remainingBelow).toBeGreaterThanOrEqual(20);
+          expect(beforeMouseRepeat.barTop).toBeLessThan(800);
+          expect(beforeMouseRepeat.rowTop).toBeGreaterThanOrEqual(0);
+          expect(beforeMouseRepeat.rowBottom).toBeLessThanOrEqual(beforeMouseRepeat.barTop);
+          expect(beforeMouseRepeat.rowBottom + beforeRepeat.ringExtent).toBeGreaterThan(beforeMouseRepeat.barTop);
+          expect(beforeMouseRepeat.marginOverflow).toBeGreaterThan(0);
+
+          await page.mouse.click(beforeMouseRepeat.cx, beforeMouseRepeat.cy);
+          const immediateMouseRepeat = await readRepeatSnap();
+          await waitRefusalSettled();
+          const settledMouseRepeat = await readRepeatSnap();
+          for (const snap of [immediateMouseRepeat, settledMouseRepeat]) {
+            expect([
+              snap.scrollX, snap.scrollY, snap.rowTop, snap.rowBottom, snap.barTop,
+              snap.activeIsTarget, snap.outlineStyle, snap.focusVisible, snap.stateFocusedId, snap.commitTargetId,
+              snap.focusCount, snap.pickCount, snap.ccPickCount,
+            ]).toEqual([
+              beforeMouseRepeat.scrollX, beforeMouseRepeat.scrollY, beforeMouseRepeat.rowTop, beforeMouseRepeat.rowBottom, beforeMouseRepeat.barTop,
+              true, "none", false, "lin-9", "lin-9",
+              beforeMouseRepeat.focusCount, 0, 0,
+            ]);
+          }
+        } finally {
+          await page.evaluate(() => {
+            const win = window as unknown as RepeatClickWin;
+            const st = win.__apRepeatClick;
+            if (st) {
+              st.handle.destroy();
+              st.wrap.remove();
+              const mainHost = document.getElementById("host");
+              if (mainHost) mainHost.hidden = st.prevHostHidden;
+              delete win.__apRepeatClick;
+            }
           });
         }
         expect(errors).toEqual([]);
