@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Page } from "playwright-core";
 import * as React from "react";
@@ -10,6 +11,17 @@ import {
   type PieceViewport,
 } from "../../../test/agent-piece-fixture.ts";
 import { activateControl } from "../../../test/applet-browser-helpers.ts";
+import { T14ToolCallsApp } from "../../demos/t14-tool-calls/app.tsx";
+import {
+  PRACTICE_BANNER_TEXT,
+  T14_BUILDER_B1_CALLS,
+  T14_REVIEWER_V1_CALLS,
+  T14_TOOL_CALLS,
+  T14_TOOL_CALLS_MODEL,
+  T14_TOOL_CALLS_SCOPE_LABEL,
+  T14_TOOL_CALLS_SNAPSHOT_LINE,
+  T14_TOOL_CALLS_TITLE,
+} from "../../demos/t14-tool-calls/data.ts";
 import {
   DEFAULT_TITLE_TEXT,
   EMPTY_CALLS_TEXT,
@@ -551,6 +563,112 @@ describe("tool-calls-network pure model, sorting, filtering, and validation", ()
         ],
       } as ToolCallsNetworkProps),
     ).not.toThrow();
+  });
+
+  test("t14-tool-calls demo renders Orchard T-14 first build and first review calls with standalone served assets under 400000 bytes", () => {
+    expect(T14_TOOL_CALLS_SCOPE_LABEL).toBe("First build and first review only");
+    expect(T14_BUILDER_B1_CALLS).toHaveLength(5);
+    expect(T14_REVIEWER_V1_CALLS).toHaveLength(3);
+    expect(T14_TOOL_CALLS).toHaveLength(8);
+    expect(
+      Array.from(new Set(T14_TOOL_CALLS.map((call) => call.runLabel))),
+    ).toEqual(["Builder B1", "Reviewer V1"]);
+    expect(T14_TOOL_CALLS_MODEL.summary).toEqual({
+      total: 8,
+      failed: 1,
+      unknownOutcome: 0,
+      missingDuration: 0,
+    });
+
+    const byLongest = sortToolCalls(T14_TOOL_CALLS_MODEL.calls, "longest");
+    expect(byLongest[0]).toMatchObject({
+      id: "v1-run-tests",
+      runLabel: "Reviewer V1",
+      tool: "run_tests",
+      durationLabel: "12.4 s",
+      outcomeLabel: "Failed",
+      isFailed: true,
+    });
+    expect(
+      filterToolCalls(byLongest, "failed").map((call) => call.id),
+    ).toEqual(["v1-run-tests"]);
+
+    const closedHtml = renderToStaticMarkup(React.createElement(T14ToolCallsApp));
+    expect(closedHtml).toContain('data-t14-tool-calls-app=""');
+    expect(closedHtml).toContain('data-piece="tool-calls-network"');
+    expect(closedHtml).toContain('data-demo-reset=""');
+    expect(closedHtml).toContain(PRACTICE_BANNER_TEXT);
+    expect(closedHtml).toContain(T14_TOOL_CALLS_TITLE);
+    expect(closedHtml).toContain(T14_TOOL_CALLS_SNAPSHOT_LINE);
+    expect(closedHtml).toContain("Reset practice");
+    expect(closedHtml).toContain("First build and first review only");
+    expect(closedHtml).toContain("Showing 8 of 8 calls");
+    expect(closedHtml).toContain("All 8");
+    expect(closedHtml).toContain("Failed 1");
+    expect(closedHtml).toContain("Time order");
+    expect(closedHtml).toContain("Longest first");
+    expect(closedHtml).not.toContain('data-slot="network-detail"');
+    expect(closedHtml).not.toContain("[removed by ccu]");
+    expect(closedHtml).not.toMatch(/\b(B2|V2)\b/);
+    expect(closedHtml).not.toMatch(/\bretry\b|\brerun\b/i);
+
+    const failedOpenHtml = renderToStaticMarkup(
+      React.createElement(T14ToolCallsApp, {
+        initialSort: "longest",
+        initialFilter: "failed",
+        initialSelectedId: "v1-run-tests",
+      }),
+    );
+    expect(failedOpenHtml).toContain("Showing 1 of 8 calls");
+    expect(failedOpenHtml).toContain('data-slot="network-detail"');
+    expect(failedOpenHtml).toContain('data-row-index="1" data-call-id="v1-run-tests"');
+    expect(failedOpenHtml).toContain("run_tests · Reviewer V1 · 6:33:00 AM");
+    expect(failedOpenHtml).toContain("Cleaned arguments");
+    expect(failedOpenHtml).toContain("map label 390");
+    expect(failedOpenHtml).toContain("[removed by ccu]");
+    expect(failedOpenHtml).toContain(OUTPUT_NOT_KEPT_TEXT);
+    expect(failedOpenHtml).toContain("Close");
+
+    const openNoArgsHtml = renderToStaticMarkup(
+      React.createElement(T14ToolCallsApp, {
+        initialSelectedId: "b1-run-tests-1",
+      }),
+    );
+    expect(openNoArgsHtml).toContain('data-slot="network-detail"');
+    expect(openNoArgsHtml).toContain('data-slot="network-detail-args-empty"');
+    expect(openNoArgsHtml).toContain(NO_ARGUMENTS_TEXT);
+    expect(openNoArgsHtml).toContain(OUTPUT_NOT_KEPT_TEXT);
+
+    const demoSrcDir = resolve(import.meta.dir, "../../demos/t14-tool-calls");
+    const demoOutDir = resolve(import.meta.dir, "../../../demos/t14-tool-calls");
+    const bundlePath = resolve(demoOutDir, "t14-tool-calls.js");
+    const htmlPath = resolve(demoOutDir, "index.html");
+    const noticesPath = resolve(
+      demoOutDir,
+      "t14-tool-calls.THIRD-PARTY-NOTICES.txt",
+    );
+    for (const filePath of [bundlePath, htmlPath, noticesPath]) {
+      expect(existsSync(filePath)).toBe(true);
+    }
+    const totalServedBytes =
+      statSync(bundlePath).size +
+      statSync(htmlPath).size +
+      statSync(noticesPath).size;
+    expect(totalServedBytes).toBeLessThanOrEqual(400_000);
+
+    const bundle = readFileSync(bundlePath, "utf8");
+    const scan = new Bun.Transpiler({ loader: "js" }).scan(bundle);
+    expect(scan.imports).toEqual([]);
+    expect(scan.exports).toContain("mountT14ToolCalls");
+    expect(scan.exports).toContain("mount");
+    expect(/@property\b/.test(bundle)).toBe(false);
+
+    const indexHtml = readFileSync(htmlPath, "utf8");
+    expect(indexHtml).toContain("./t14-tool-calls.js");
+    expect(indexHtml).not.toMatch(/https?:\/\//);
+    expect(readFileSync(noticesPath, "utf8")).toBe(
+      readFileSync(resolve(demoSrcDir, "THIRD-PARTY-NOTICES.txt"), "utf8"),
+    );
   });
 });
 
