@@ -782,7 +782,7 @@ export function HandoffSwimlanes(props: HandoffSwimlanesProps) {
                     className={cn(
                       "m-0 min-w-0 [overflow-wrap:anywhere] text-xs",
                       step.status === "failed"
-                        ? "font-medium text-destructive"
+                        ? "font-medium text-foreground"
                         : "text-muted-foreground",
                     )}
                   >
@@ -864,7 +864,7 @@ export function HandoffSwimlanes(props: HandoffSwimlanesProps) {
                           className={cn(
                             "min-w-0 max-w-full [overflow-wrap:anywhere]",
                             isSendBack
-                              ? "text-destructive"
+                              ? "text-foreground"
                               : "text-muted-foreground",
                           )}
                         >
