@@ -14,7 +14,7 @@ export const PRACTICE_BANNER_TEXT = "Practice · invented data · nothing is sen
 export const T14_WATERFALL_TITLE = "Orchard T-14 Reviewer V1 trace waterfall";
 export const T14_WATERFALL_CARD_TITLE = "Reviewer V1 trace waterfall";
 export const T14_WATERFALL_CARD_DESCRIPTION =
-  "Switch Call time or Full run to compare bars. Open any call row with tap, Enter, or Space (Arrow keys move rows); press Close or Escape to collapse.";
+  "Switch Call time or Full run to compare bars. Tap, Enter, or Space opens a call row (Arrow keys move). Use Close, or press Escape on the open row.";
 export const T14_WATERFALL_ACTOR = "Reviewer";
 export const T14_WATERFALL_RUN_ID = "V1";
 export const T14_WATERFALL_TASK_ID = "T-14";
