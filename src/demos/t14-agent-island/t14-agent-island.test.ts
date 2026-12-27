@@ -495,6 +495,61 @@ describe("t14-agent-island readings, bundle, and practice transitions", () => {
             expect(forced.focusVisible).toBe(true);
             expect(forced.outlineStyle).toBe("solid");
             expect(forced.outlineWidth).toBeGreaterThanOrEqual(2);
+
+            // Reopen paused panel with focus kept on pill; resting Resume (default) and Stop (destructive) show borders.
+            await page.keyboard.press("Enter");
+            const restingControls = await page.evaluate(() => {
+              const shadow = document.getElementById("t14-agent-island-host")!.shadowRoot!;
+              const panelBg = getComputedStyle(
+                shadow.querySelector<HTMLElement>('[data-slot="island-panel"]')!,
+              ).backgroundColor;
+              return (["resume", "stop"] as const).map((action) => {
+                const btn = shadow.querySelector<HTMLButtonElement>(
+                  `button[data-practice-action="${action}"]`,
+                )!;
+                const style = getComputedStyle(btn);
+                const borderWidths = [
+                  style.borderTopWidth,
+                  style.borderRightWidth,
+                  style.borderBottomWidth,
+                  style.borderLeftWidth,
+                ].map((width) => parseFloat(width));
+                const allSolid = [
+                  style.borderTopStyle,
+                  style.borderRightStyle,
+                  style.borderBottomStyle,
+                  style.borderLeftStyle,
+                ].every((s) => s === "solid");
+                return {
+                  action,
+                  variant: btn.dataset.variant ?? null,
+                  focused:
+                    shadow.activeElement === btn ||
+                    btn.matches(":focus-visible"),
+                  outlineStyle: style.outlineStyle,
+                  minBorderWidth: Math.min(...borderWidths),
+                  allSolid,
+                  borderColor: style.borderTopColor,
+                  bgColor: style.backgroundColor,
+                  panelBg,
+                };
+              });
+            });
+            expect(restingControls.map((c) => [c.action, c.variant])).toEqual([
+              ["resume", "default"],
+              ["stop", "destructive"],
+            ]);
+            for (const control of restingControls) {
+              expect(control.focused).toBe(false);
+              expect(control.outlineStyle).toBe("none");
+              expect(control.allSolid).toBe(true);
+              expect(control.minBorderWidth).toBeGreaterThanOrEqual(1);
+              expect(control.borderColor).not.toBe("rgba(0, 0, 0, 0)");
+              expect(control.borderColor).not.toBe("transparent");
+              expect(control.borderColor).not.toBe(control.bgColor);
+              expect(control.borderColor).not.toBe(control.panelBg);
+            }
+            await page.keyboard.press("Escape");
           } finally {
             await page.emulateMedia({ forcedColors: "none" });
           }
