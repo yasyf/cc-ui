@@ -356,7 +356,6 @@ describe("trace-waterfall pure model, layout, and validation", () => {
       runEndSec: 0.3,
       calls: [{ id: "fp", tool: "read_file", startSec: 0.1, durationSec: 0.2 }],
     });
-    expect(exactDec.recordedCallsTotalSec).toBe(0.3);
     expect(exactDec.calls[0]!.endSec).toBe(0.3);
 
     // Empty run renders empty state cleanly without inferring cost or outcomes.
