@@ -501,7 +501,7 @@ export function HandoffPracticeApp({
               data-handoff-view-button="relay"
               aria-pressed={handoffView === "relay"}
               onClick={() => setHandoffView("relay")}
-              className="h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]"
+              className="h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere] forced-colors:aria-pressed:underline forced-colors:aria-pressed:decoration-2 forced-colors:aria-pressed:underline-offset-4"
             >
               Relay
             </Button>
@@ -511,7 +511,7 @@ export function HandoffPracticeApp({
               data-handoff-view-button="map"
               aria-pressed={handoffView === "map"}
               onClick={() => setHandoffView("map")}
-              className="h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]"
+              className="h-auto! min-h-11 min-w-11 shrink cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere] forced-colors:aria-pressed:underline forced-colors:aria-pressed:decoration-2 forced-colors:aria-pressed:underline-offset-4"
             >
               Metro map
             </Button>
