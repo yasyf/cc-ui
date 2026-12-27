@@ -463,6 +463,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
 
   const triggerRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const detailPanelRef = React.useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const lastSelectedIndexRef = React.useRef<number>(-1);
   const wasOpenRef = React.useRef<boolean>(selectedInterchange !== null);
   const restoreFocusOnCloseRef = React.useRef<boolean>(false);
@@ -480,19 +481,35 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
     const justClosed = wasOpenRef.current && !isOpen;
     wasOpenRef.current = isOpen;
 
-    if (isOpen) {
+    if (selectedInterchange !== null) {
       restoreFocusOnCloseRef.current = false;
       const panel = detailPanelRef.current;
-      if (!panel || typeof panel.scrollIntoView !== "function") return;
-      const viewportHeight =
-        window.innerHeight || document.documentElement.clientHeight;
-      panel.scrollIntoView({
-        block:
-          panel.getBoundingClientRect().height > viewportHeight
-            ? "start"
-            : "nearest",
-        inline: "nearest",
-      });
+      if (!panel) return;
+      const trigger =
+        triggerRefs.current[selectedInterchange.index - 1] ?? null;
+      const shouldFocusClose = Boolean(
+        trigger &&
+          getActiveElement(panel) === trigger &&
+          typeof trigger.matches === "function" &&
+          trigger.matches(":focus-visible"),
+      );
+      if (typeof panel.scrollIntoView === "function") {
+        const viewportHeight =
+          window.innerHeight || document.documentElement.clientHeight;
+        panel.scrollIntoView({
+          block:
+            panel.getBoundingClientRect().height > viewportHeight
+              ? "start"
+              : "nearest",
+          inline: "nearest",
+        });
+      }
+      if (shouldFocusClose) {
+        const closeButton = closeButtonRef.current;
+        if (closeButton && getActiveElement(closeButton) !== closeButton) {
+          closeButton.focus({ preventScroll: true });
+        }
+      }
       return;
     }
 
@@ -899,6 +916,7 @@ export function AgentMetroMap(props: AgentMetroMapProps) {
 
                   <CollapsibleTrigger asChild>
                     <Button
+                      ref={closeButtonRef}
                       type="button"
                       variant="outline"
                       data-metro-detail-close=""
