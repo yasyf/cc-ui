@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Page } from "playwright-core";
 import * as React from "react";
@@ -10,6 +11,18 @@ import {
   type PieceViewport,
 } from "../../../test/agent-piece-fixture.ts";
 import { activateControl } from "../../../test/applet-browser-helpers.ts";
+import { T14ToolCallsApp } from "../../demos/t14-tool-calls/app.tsx";
+import {
+  PRACTICE_BANNER_TEXT,
+  T14_BUILDER_B1_CALLS,
+  T14_REVIEWER_V1_CALLS,
+  T14_TOOL_CALLS,
+  T14_TOOL_CALLS_DESCRIPTION,
+  T14_TOOL_CALLS_MODEL,
+  T14_TOOL_CALLS_SCOPE_LABEL,
+  T14_TOOL_CALLS_SNAPSHOT_LINE,
+  T14_TOOL_CALLS_TITLE,
+} from "../../demos/t14-tool-calls/data.ts";
 import {
   DEFAULT_TITLE_TEXT,
   EMPTY_CALLS_TEXT,
@@ -551,6 +564,67 @@ describe("tool-calls-network pure model, sorting, filtering, and validation", ()
         ],
       } as ToolCallsNetworkProps),
     ).not.toThrow();
+  });
+
+  test("t14-tool-calls demo renders Orchard T-14 first build and first review calls with standalone served assets under 400000 bytes", () => {
+    expect(T14_TOOL_CALLS_SCOPE_LABEL).toBe("First build and first review only");
+    expect(T14_BUILDER_B1_CALLS).toHaveLength(5);
+    expect(T14_REVIEWER_V1_CALLS).toHaveLength(3);
+    expect(T14_TOOL_CALLS).toHaveLength(8);
+    expect(
+      Array.from(new Set(T14_TOOL_CALLS.map((call) => call.runLabel))),
+    ).toEqual(["Builder B1", "Reviewer V1"]);
+    expect(T14_TOOL_CALLS_MODEL.summary).toEqual({
+      total: 8,
+      failed: 1,
+      unknownOutcome: 0,
+      missingDuration: 0,
+    });
+
+    const html = renderToStaticMarkup(React.createElement(T14ToolCallsApp));
+    expect(html).toContain('data-t14-tool-calls-app=""');
+    expect(html).toContain('data-piece="tool-calls-network"');
+    expect(html).toContain('data-demo-reset=""');
+    expect(html).toContain(PRACTICE_BANNER_TEXT);
+    expect(html).toContain(T14_TOOL_CALLS_TITLE);
+    expect(html).toContain(T14_TOOL_CALLS_SNAPSHOT_LINE);
+    expect(html).toContain("Call starts: Builder B1 6:12–6:28 AM");
+    expect(html).toContain("Reviewer V1 6:32–6:39 AM");
+    expect(html).toContain(T14_TOOL_CALLS_DESCRIPTION);
+    expect(html).toContain("Reset practice");
+    expect(html).toContain("First build and first review only");
+    expect(html).not.toMatch(/\b(B2|V2)\b/);
+
+    const demoSrcDir = resolve(import.meta.dir, "../../demos/t14-tool-calls");
+    const demoOutDir = resolve(import.meta.dir, "../../../demos/t14-tool-calls");
+    const bundlePath = resolve(demoOutDir, "t14-tool-calls.js");
+    const htmlPath = resolve(demoOutDir, "index.html");
+    const noticesPath = resolve(
+      demoOutDir,
+      "t14-tool-calls.THIRD-PARTY-NOTICES.txt",
+    );
+    for (const filePath of [bundlePath, htmlPath, noticesPath]) {
+      expect(existsSync(filePath)).toBe(true);
+    }
+    const totalServedBytes =
+      statSync(bundlePath).size +
+      statSync(htmlPath).size +
+      statSync(noticesPath).size;
+    expect(totalServedBytes).toBeLessThanOrEqual(400_000);
+
+    const bundle = readFileSync(bundlePath, "utf8");
+    const scan = new Bun.Transpiler({ loader: "js" }).scan(bundle);
+    expect(scan.imports).toEqual([]);
+    expect(scan.exports).toContain("mountT14ToolCalls");
+    expect(scan.exports).toContain("mount");
+    expect(/@property\b/.test(bundle)).toBe(false);
+
+    const indexHtml = readFileSync(htmlPath, "utf8");
+    expect(indexHtml).toContain("./t14-tool-calls.js");
+    expect(indexHtml).not.toMatch(/https?:\/\//);
+    expect(readFileSync(noticesPath, "utf8")).toBe(
+      readFileSync(resolve(demoSrcDir, "THIRD-PARTY-NOTICES.txt"), "utf8"),
+    );
   });
 });
 
@@ -1121,6 +1195,59 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(Math.abs(r.outcomeRight - alignment.headerRects.outcomeRight)).toBeLessThanOrEqual(1);
         }
 
+        const measureStartContrast = (selector: string) =>
+          page.evaluate((sel: string) => {
+            const btn = document.querySelector<HTMLButtonElement>(sel)!;
+            const el = btn.querySelector<HTMLElement>(
+              '[data-slot="network-start"]',
+            )!;
+            const canvas = document.createElement("canvas");
+            canvas.width = 1;
+            canvas.height = 1;
+            const ctx = canvas.getContext("2d")!;
+            const lum = (rgb: readonly [number, number, number]) => {
+              const lin = (c: number) => {
+                const v = c / 255;
+                return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+              };
+              return (
+                0.2126 * lin(rgb[0]) +
+                0.7152 * lin(rgb[1]) +
+                0.0722 * lin(rgb[2])
+              );
+            };
+            const readRgb = (): readonly [number, number, number] => {
+              const d = ctx.getImageData(0, 0, 1, 1).data;
+              return [d[0]!, d[1]!, d[2]!];
+            };
+            const stack: string[] = [];
+            for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+              stack.push(getComputedStyle(n).backgroundColor);
+            }
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, 1, 1);
+            for (let i = stack.length - 1; i >= 0; i -= 1) {
+              ctx.fillStyle = stack[i]!;
+              ctx.fillRect(0, 0, 1, 1);
+            }
+            const bg = readRgb();
+            ctx.fillStyle = getComputedStyle(el).color;
+            ctx.fillRect(0, 0, 1, 1);
+            const fg = readRgb();
+            const la = lum(fg);
+            const lb = lum(bg);
+            return {
+              bg,
+              contrast: (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05),
+            };
+          }, selector);
+
+        const failedClosedStart = await measureStartContrast(
+          'button[data-call-id="v1-tests"]',
+        );
+        expect(Math.min(...failedClosedStart.bg)).toBeLessThan(255);
+        expect(failedClosedStart.contrast).toBeGreaterThanOrEqual(4.5);
+
         const unfocusedShadows = await page.evaluate(() => ({
           sort: getComputedStyle(
             document.querySelector("button[data-network-sort='time']")!,
@@ -1225,6 +1352,58 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(openedByEnter.detailCallId).toBe("b1-tests-1");
         expect(openedByEnter.activeCallId).toBe("b1-tests-1");
 
+        const openRowRing = await page.evaluate(() => {
+          const btn = document.querySelector<HTMLButtonElement>(
+            'button[data-call-id="b1-tests-1"]',
+          )!;
+          const detail = btn
+            .closest('[data-slot="network-entry"]')!
+            .querySelector<HTMLElement>('[data-slot="network-detail"]')!;
+          const btnStyle = getComputedStyle(btn);
+          const detailStyle = getComputedStyle(detail);
+          return {
+            focusVisible: btn.matches(":focus-visible"),
+            shadow: btnStyle.boxShadow,
+            btnPosition: btnStyle.position,
+            btnZ: Number(btnStyle.zIndex),
+            detailPosition: detailStyle.position,
+            detailZ:
+              detailStyle.zIndex === "auto" ? 0 : Number(detailStyle.zIndex),
+          };
+        });
+        expect(openRowRing.focusVisible).toBe(true);
+        expect(openRowRing.shadow).not.toBe("none");
+        expect(openRowRing.btnPosition).not.toBe("static");
+        expect(openRowRing.detailPosition).toBe("static");
+        expect(openRowRing.btnZ).toBeGreaterThan(openRowRing.detailZ);
+
+        await page.emulateMedia({ forcedColors: "active" });
+        try {
+          const stripeClearance = await page.evaluate(() => {
+            const btn = document.querySelector<HTMLButtonElement>(
+              'button[data-call-id="b1-tests-1"]',
+            )!;
+            const entry = btn.closest<HTMLElement>(
+              '[data-slot="network-entry"]',
+            )!;
+            const btnStyle = getComputedStyle(btn);
+            return {
+              entryLeftBorder: parseFloat(
+                getComputedStyle(entry).borderLeftWidth,
+              ),
+              outlineWidth: parseFloat(btnStyle.outlineWidth),
+              outlineOffset: parseFloat(btnStyle.outlineOffset),
+            };
+          });
+          expect(stripeClearance.entryLeftBorder).toBeGreaterThanOrEqual(3);
+          expect(stripeClearance.outlineWidth).toBeGreaterThanOrEqual(2);
+          expect(stripeClearance.outlineOffset).toBeGreaterThan(
+            stripeClearance.entryLeftBorder,
+          );
+        } finally {
+          await page.emulateMedia({ forcedColors: "none" });
+        }
+
         const closeUnfocusedShadow = await page.evaluate(
           () =>
             getComputedStyle(
@@ -1305,6 +1484,11 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect((await readNetworkState(page)).activeCallId).toBe("v1-tests");
         await page.keyboard.press("Enter");
         expect((await readNetworkState(page)).detailCallId).toBe("v1-tests");
+        const failedOpenStart = await measureStartContrast(
+          'button[data-call-id="v1-tests"]',
+        );
+        expect(Math.min(...failedOpenStart.bg)).toBeLessThan(255);
+        expect(failedOpenStart.contrast).toBeGreaterThanOrEqual(4.5);
         await page.keyboard.press("Shift+Tab"); // Failed 1
         expect((await readNetworkState(page)).activeFilter).toBe("failed");
         await page.keyboard.press("Enter");

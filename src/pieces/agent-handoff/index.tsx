@@ -267,14 +267,14 @@ export function AgentHandoff(props: AgentHandoffProps) {
                 {participants ? (
                   <span
                     data-slot="agent-handoff-participants"
-                    className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-muted-foreground"
+                    className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-foreground/60"
                   >
                     {participants}
                   </span>
                 ) : null}
               </span>
 
-              <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-foreground/60">
                 <span data-slot="agent-handoff-cue">
                   {isOpen ? "Hide" : "Inspect"}
                 </span>
