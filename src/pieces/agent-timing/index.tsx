@@ -1037,7 +1037,7 @@ export function AgentTiming(props: AgentTimingProps) {
                             <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
                               <span
                                 data-slot="timing-time"
-                                className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                                className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-foreground/60"
                               >
                                 {formatClockTime(row.startSec)}
                               </span>

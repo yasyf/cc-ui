@@ -827,6 +827,53 @@ export function mountAnswerPick(host, options = {}) {
     }
   }
 
+  function isVerticallyClippedByAncestor(el, rect) {
+    if (typeof getComputedStyle !== "function") return false;
+    for (let p = el.parentElement; p && p !== document.documentElement && p !== document.body; ) {
+      const ps = getComputedStyle(p);
+      if (ps.position === "fixed") return true;
+      if (
+        p instanceof HTMLElement &&
+        ps.display !== "inline" &&
+        ps.display !== "contents" &&
+        (ps.overflowY === "auto" ||
+          ps.overflowY === "scroll" ||
+          ps.overflowY === "overlay" ||
+          ps.overflowY === "hidden" ||
+          ps.overflowY === "clip")
+      ) {
+        const pr = p.getBoundingClientRect();
+        const innerTop = pr.top + p.clientTop;
+        const innerBottom = innerTop + p.clientHeight;
+        if (rect.top < innerTop - 0.5 || rect.bottom > innerBottom + 0.5) return true;
+      }
+      const rn = !p.parentElement && p.getRootNode ? p.getRootNode() : null;
+      p = p.parentElement || (rn instanceof ShadowRoot ? rn.host : null);
+    }
+    return false;
+  }
+
+  function revealSameRowRefusal(choiceId, rowEl) {
+    const vh = (document.documentElement && document.documentElement.clientHeight) || window.innerHeight || 0;
+    if (vh <= 0 || typeof window.scrollBy !== "function") return;
+    const pickBtn = bodySlot.querySelector(`[data-ap-option-pick][data-ap-target-id="${CSS.escape(choiceId)}"]`);
+    const inlineError = bodySlot.querySelector('.cc-ap-list > [data-ap-state="error"]');
+    if (!(pickBtn instanceof HTMLElement) || !(inlineError instanceof HTMLElement)) return;
+    const rowRect = rowEl.getBoundingClientRect();
+    const pickRect = pickBtn.getBoundingClientRect();
+    const errRect = inlineError.getBoundingClientRect();
+    if (rowRect.height <= 0 || pickRect.height <= 0 || errRect.height <= 0) return;
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(rowEl) : null;
+    const outlineWidth = style && style.outlineStyle !== "none" ? parseFloat(style.outlineWidth) || 0 : 0;
+    const ringPad = outlineWidth > 0 ? Math.max(0, outlineWidth + (parseFloat(style.outlineOffset) || 0)) : 0;
+    const groupTop = Math.min(rowRect.top - ringPad, pickRect.top, errRect.top);
+    const groupBottom = Math.max(rowRect.bottom + ringPad, pickRect.bottom, errRect.bottom);
+    const step = Math.ceil(groupBottom - vh);
+    if (step > 0 && step <= Math.floor(groupTop) && !isVerticallyClippedByAncestor(inlineError, errRect)) {
+      window.scrollBy(0, step);
+    }
+  }
+
   let pendingOptInPick = null;
   let pendingOptInSeq = 0;
 
@@ -864,10 +911,14 @@ export function mountAnswerPick(host, options = {}) {
     return entry.phase === "latched" && curState.latchedChoiceId === entry.id;
   }
 
-  function hasPendingMoved(entry) {
-    if (!entry || hasExplicitFocus()) return true;
+  function hasPendingPosMoved(entry) {
+    if (!entry) return true;
     const pos = readOptionPickPos(entry.id);
     return !pos || Math.abs(pos.top - entry.top) > 1 || Math.abs(pos.left - entry.left) > 1;
+  }
+
+  function hasPendingMoved(entry) {
+    return hasExplicitFocus() || hasPendingPosMoved(entry);
   }
 
   function readFocusedChoiceId() {
@@ -883,6 +934,7 @@ export function mountAnswerPick(host, options = {}) {
 
   function prepareRecordStateTransition(prevState, nextRecordState) {
     let delayedRefusal = null;
+    let revealSameRow = false;
     let continuePending = null;
     let preserveFocusId = null;
     const matchingPending = isPendingOptInValid(pendingOptInPick, prevState) ? pendingOptInPick : null;
@@ -900,11 +952,15 @@ export function mountAnswerPick(host, options = {}) {
           pendingOptInPick = null;
         }
       } else {
-        if (nextStatus === "error" && nextId === matchingPending.id && !hasPendingMoved(matchingPending)) {
-          delayedRefusal = {
-            id: matchingPending.id,
-            restoreKeyboardFocus: matchingPending.restoreKeyboardFocus,
-          };
+        if (nextStatus === "error" && nextId === matchingPending.id && !hasPendingPosMoved(matchingPending)) {
+          if (!hasExplicitFocus()) {
+            delayedRefusal = {
+              id: matchingPending.id,
+              restoreKeyboardFocus: matchingPending.restoreKeyboardFocus,
+            };
+          } else {
+            revealSameRow = true;
+          }
         }
         pendingOptInPick = null;
       }
@@ -916,6 +972,7 @@ export function mountAnswerPick(host, options = {}) {
     }
     return {
       delayedRefusal,
+      revealSameRow: revealSameRow && preserveFocusId === matchingPending.id,
       continuePending,
       preserveFocusId,
       cancelSeq: pendingOptInSeq,
@@ -924,7 +981,7 @@ export function mountAnswerPick(host, options = {}) {
 
   function finishRecordStateTransition(transition, shouldFocusOption) {
     if (!transition || destroyed || transition.cancelSeq !== pendingOptInSeq) return;
-    const { delayedRefusal, continuePending, preserveFocusId } = transition;
+    const { delayedRefusal, revealSameRow, continuePending, preserveFocusId } = transition;
     if (
       delayedRefusal &&
       state.recordState.status === "error" &&
@@ -939,7 +996,17 @@ export function mountAnswerPick(host, options = {}) {
       trackPendingOptInPick(continuePending.id, continuePending.restoreKeyboardFocus, "pending");
     } else if (preserveFocusId && !shouldFocusOption && !bodySlot.hidden && !hasExplicitFocus()) {
       const el = bodySlot.querySelector(`[data-ap-choice-id="${CSS.escape(preserveFocusId)}"]`);
-      if (el instanceof HTMLElement) el.focus({ preventScroll: true });
+      if (el instanceof HTMLElement) {
+        el.focus({ preventScroll: true });
+        if (
+          revealSameRow &&
+          state.recordState.status === "error" &&
+          state.recordState.id === preserveFocusId &&
+          readFocusedChoiceId() === preserveFocusId
+        ) {
+          revealSameRowRefusal(preserveFocusId, el);
+        }
+      }
     }
   }
 

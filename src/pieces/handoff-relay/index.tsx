@@ -802,7 +802,7 @@ export function HandoffRelay(props: HandoffRelayProps) {
                       />
                       <span
                         data-slot="handoff-relay-decision-route"
-                        className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-muted-foreground"
+                        className="min-w-0 max-w-full [overflow-wrap:anywhere] text-xs font-normal text-foreground/60"
                       >
                         {`After ${stage.fromStep.id} (${stage.fromLane.label})`}
                       </span>
@@ -810,7 +810,7 @@ export function HandoffRelay(props: HandoffRelayProps) {
                     {stage.at ? (
                       <span
                         data-slot="handoff-relay-stage-time"
-                        className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-muted-foreground"
+                        className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono text-xs tabular-nums text-foreground/60"
                       >
                         {stage.at}
                       </span>
