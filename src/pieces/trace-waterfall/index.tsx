@@ -57,7 +57,9 @@ export interface TraceWaterfallBarGeometry {
   displayLeftPct: number;
   displayWidthPct: number;
   isMinWidthExaggerated: boolean;
+  isLeftShifted: boolean;
   sharePct: number;
+  shareText: string;
   unplottedReason?: string;
 }
 
@@ -263,21 +265,19 @@ function isTraceWaterfallScale(value: unknown): value is TraceWaterfallScale {
   return typeof value === "string" && VALID_SCALES.has(value);
 }
 
-function formatExactSecondsNumber(sec: number): string {
-  const dec = parseDecimal(sec, "TraceWaterfall durationSec");
-  if (dec.scale <= 6) {
-    return formatCanonicalTicks(dec.ticks, dec.scale);
-  }
-  const rounded = Number(sec.toFixed(6));
-  if (rounded === 0 && sec > 0) {
-    return String(sec);
-  }
-  return String(rounded);
+function roundTicksToSixPlaces(dec: ExactDecimal): bigint {
+  const shift = dec.scale - 6;
+  const divisor = 10n ** BigInt(shift);
+  const quotient = dec.ticks / divisor;
+  const remainder = dec.ticks % divisor;
+  return remainder * 2n >= divisor ? quotient + 1n : quotient;
 }
 
 /**
- * Formats an exact duration in seconds without rounding sub-minute decimals like `0.04 s`
- * or `12.64 s`. Multi-minute durations format as `N min` when exact or `Nm Xs` otherwise.
+ * Formats a non-negative duration in seconds. Values with up to six decimal places
+ * format exactly (`0.04 s`, `12.64 s`, `8 min`, `7m 47.36s`); finer values round to
+ * six decimal places and prefix `~` (or `<0.000001 s` below `0.0000005 s`) so
+ * approximations are marked explicitly.
  */
 export function formatWaterfallDuration(sec: number): string {
   if (typeof sec !== "number" || !Number.isFinite(sec) || sec < 0) {
@@ -286,24 +286,37 @@ export function formatWaterfallDuration(sec: number): string {
     );
   }
   if (sec === 0) return "0 s";
-  if (sec < 60) {
-    return `${formatExactSecondsNumber(sec)} s`;
-  }
   const dec = parseDecimal(sec, "TraceWaterfall durationSec");
-  const minuteUnit = 60n * 10n ** BigInt(dec.scale);
-  const minutes = dec.ticks / minuteUnit;
-  const remTicks = dec.ticks % minuteUnit;
-  if (remTicks === 0n) {
-    return `${minutes.toString()} min`;
+  const isRounded = dec.scale > 6;
+  const scale = isRounded ? 6 : dec.scale;
+  const ticks = isRounded ? roundTicksToSixPlaces(dec) : dec.ticks;
+  if (isRounded && ticks === 0n) {
+    return "<0.000001 s";
   }
-  const remSec = ticksToNumber(remTicks, dec.scale);
-  return `${minutes.toString()}m ${formatExactSecondsNumber(remSec)}s`;
+  const prefix = isRounded ? "~" : "";
+  const minuteUnit = 60n * 10n ** BigInt(scale);
+  if (ticks < minuteUnit) {
+    return `${prefix}${formatCanonicalTicks(ticks, scale)} s`;
+  }
+  const minutes = ticks / minuteUnit;
+  const remTicks = ticks % minuteUnit;
+  if (remTicks === 0n) {
+    return `${prefix}${minutes.toString()} min`;
+  }
+  return `${prefix}${minutes.toString()}m ${formatCanonicalTicks(remTicks, scale)}s`;
 }
 
-function formatPercent(pct: number): string {
-  if (pct <= 0) return "0%";
-  if (pct < 0.01) return "<0.01%";
-  return `${Number(pct.toFixed(2))}%`;
+function formatSharePercent(durationTicks: bigint, denomTicks: bigint): string {
+  if (durationTicks <= 0n || denomTicks <= 0n) return "0%";
+  const scaled = durationTicks * 10_000n;
+  if (scaled < denomTicks) return "<0.01%";
+  const hundredths = scaled / denomTicks;
+  const remainder = scaled % denomTicks;
+  if (remainder === 0n) {
+    return `${formatCanonicalTicks(hundredths, 2)}%`;
+  }
+  const rounded = remainder * 2n >= denomTicks ? hundredths + 1n : hundredths;
+  return `~${formatCanonicalTicks(rounded, 2)}%`;
 }
 
 function buildUnplottedBar(reason: string): TraceWaterfallBarGeometry {
@@ -315,16 +328,21 @@ function buildUnplottedBar(reason: string): TraceWaterfallBarGeometry {
     displayLeftPct: 0,
     displayWidthPct: 0,
     isMinWidthExaggerated: false,
+    isLeftShifted: false,
     sharePct: 0,
+    shareText: "0%",
     unplottedReason: reason,
   };
 }
 
 function buildPlottedBar(
-  offsetRatio: number,
-  widthRatio: number,
+  offsetTicks: bigint,
+  durationTicks: bigint,
+  denomTicks: bigint,
   isZeroDuration: boolean,
 ): TraceWaterfallBarGeometry {
+  const offsetRatio =
+    denomTicks > 0n ? Number(offsetTicks) / Number(denomTicks) : 0;
   const rawLeftPct = Math.max(0, Math.min(100, offsetRatio * 100));
   if (isZeroDuration) {
     return {
@@ -335,11 +353,18 @@ function buildPlottedBar(
       displayLeftPct: rawLeftPct,
       displayWidthPct: 0,
       isMinWidthExaggerated: false,
+      isLeftShifted: false,
       sharePct: 0,
+      shareText: "0%",
     };
   }
+  const widthRatio =
+    denomTicks > 0n ? Number(durationTicks) / Number(denomTicks) : 0;
   const rawWidthPct = Math.max(0, Math.min(100, widthRatio * 100));
-  const isMinWidthExaggerated = rawWidthPct < MIN_BAR_WIDTH_PCT;
+  const isMinWidthExaggerated =
+    denomTicks > 0n
+      ? durationTicks * 200n < denomTicks * 3n
+      : rawWidthPct < MIN_BAR_WIDTH_PCT;
   const displayWidthPct = isMinWidthExaggerated
     ? MIN_BAR_WIDTH_PCT
     : Math.min(100, rawWidthPct);
@@ -347,6 +372,10 @@ function buildPlottedBar(
     0,
     Math.min(rawLeftPct, 100 - displayWidthPct),
   );
+  const isLeftShifted =
+    isMinWidthExaggerated &&
+    denomTicks > 0n &&
+    offsetTicks * 200n > denomTicks * 197n;
   return {
     plotted: true,
     isZeroDuration: false,
@@ -355,7 +384,9 @@ function buildPlottedBar(
     displayLeftPct,
     displayWidthPct,
     isMinWidthExaggerated,
+    isLeftShifted,
     sharePct: rawWidthPct,
+    shareText: formatSharePercent(durationTicks, denomTicks),
   };
 }
 
@@ -401,6 +432,7 @@ function formatLeadSentence(options: {
   missingDurationCount: number;
   recordedCallsTotalSec: number;
   runDurationSec: number;
+  hasRoundedCallDuration: boolean;
 }): string {
   const {
     calls,
@@ -409,6 +441,7 @@ function formatLeadSentence(options: {
     missingDurationCount,
     recordedCallsTotalSec,
     runDurationSec,
+    hasRoundedCallDuration,
   } = options;
   const runDurText = formatWaterfallDuration(runDurationSec);
 
@@ -429,13 +462,18 @@ function formatLeadSentence(options: {
       : `Slowest calls (tied): ${slowestCalls.map((c) => c.tool).join(", ")} (${firstSlowest.durationText} each)`;
 
   const totalText = formatWaterfallDuration(recordedCallsTotalSec);
+  const summedBeforeRounding = timedCallCount > 1 && hasRoundedCallDuration;
   if (missingDurationCount === 0) {
-    return `${slowestPart} · ${totalText} of calls in ${runDurText}`;
+    const sumNote = summedBeforeRounding ? " (summed before rounding)" : "";
+    return `${slowestPart} · ${totalText} of calls${sumNote} in ${runDurText}`;
   }
   const timedLabel =
     timedCallCount === 1 ? "1 timed call" : `${timedCallCount} timed calls`;
   const missingLabel = `${missingDurationCount} missing duration`;
-  return `${slowestPart} · ${totalText} across ${timedLabel} (${missingLabel}) in ${runDurText}`;
+  const detailNote = summedBeforeRounding
+    ? `summed before rounding, ${missingLabel}`
+    : missingLabel;
+  return `${slowestPart} · ${totalText} across ${timedLabel} (${detailNote}) in ${runDurText}`;
 }
 
 export function formatWaterfallAxisNote(
@@ -471,7 +509,8 @@ export function formatWaterfallAxisNote(
     exaggeratedCount === 1
       ? `1 tiny bar under ${MIN_BAR_WIDTH_PCT}% width is`
       : `${exaggeratedCount} tiny bars under ${MIN_BAR_WIDTH_PCT}% width are`;
-  return `${baseNote} ${barSubject} widened to ${MIN_BAR_WIDTH_PCT}% minimum for visibility; read printed durations for exact values.`;
+  const markerNoun = exaggeratedCount === 1 ? "dashed marker" : "dashed markers";
+  return `${baseNote} ${barSubject} widened to ${MIN_BAR_WIDTH_PCT}% minimum for visibility (${markerNoun}); edges may shift and apparent overlaps may be artificial—read printed times and durations.`;
 }
 
 export function buildTraceWaterfallModel(
@@ -737,6 +776,7 @@ export function buildTraceWaterfallModel(
   let missingDurationCount = 0;
   let missingStartCount = 0;
   let maxDurationTicks: bigint | null = null;
+  let hasRoundedCallDuration = false;
 
   for (const entry of scaledCalls) {
     if (entry.startTicks === undefined) {
@@ -747,6 +787,9 @@ export function buildTraceWaterfallModel(
     } else {
       timedCallCount += 1;
       recordedCallsTotalTicks += entry.durationTicks;
+      if (entry.durationDec && entry.durationDec.scale > 6) {
+        hasRoundedCallDuration = true;
+      }
       if (maxDurationTicks === null || entry.durationTicks > maxDurationTicks) {
         maxDurationTicks = entry.durationTicks;
       }
@@ -819,32 +862,18 @@ export function buildTraceWaterfallModel(
       } else {
         const isZeroDuration = entry.durationTicks === 0n;
         const callOffsetTicks = mapToClusterOffset(entry.startTicks);
-        const callOffsetRatio =
-          activeSpanTicks > 0n
-            ? Number(callOffsetTicks) / Number(activeSpanTicks)
-            : 0;
-        const callWidthRatio =
-          activeSpanTicks > 0n
-            ? Number(entry.durationTicks) / Number(activeSpanTicks)
-            : 0;
         callTimeBar = buildPlottedBar(
-          callOffsetRatio,
-          callWidthRatio,
+          callOffsetTicks,
+          entry.durationTicks,
+          activeSpanTicks,
           isZeroDuration,
         );
 
         const runOffsetTicks = entry.startTicks - runStartTicks;
-        const runOffsetRatio =
-          runDurationTicks > 0n
-            ? Number(runOffsetTicks) / Number(runDurationTicks)
-            : 0;
-        const runWidthRatio =
-          runDurationTicks > 0n
-            ? Number(entry.durationTicks) / Number(runDurationTicks)
-            : 0;
         fullRunBar = buildPlottedBar(
-          runOffsetRatio,
-          runWidthRatio,
+          runOffsetTicks,
+          entry.durationTicks,
+          runDurationTicks,
           isZeroDuration,
         );
       }
@@ -893,6 +922,7 @@ export function buildTraceWaterfallModel(
     missingDurationCount,
     recordedCallsTotalSec,
     runDurationSec,
+    hasRoundedCallDuration,
   });
 
   return {
@@ -1209,6 +1239,17 @@ function getBarColorClass(
   outcome: TraceWaterfallCallOutcome | undefined,
   isExaggerated: boolean,
 ): string {
+  if (isExaggerated) {
+    const marker =
+      outcome === "failed"
+        ? "bg-destructive/15 border-destructive"
+        : outcome === "succeeded"
+          ? "bg-primary/15 border-primary"
+          : outcome === "running"
+            ? "bg-foreground/15 border-foreground"
+            : "bg-foreground/10 border-foreground/80";
+    return `${marker} border-dashed forced-colors:[background:Canvas] forced-colors:[border-color:CanvasText]`;
+  }
   const base =
     outcome === "failed"
       ? "bg-destructive border-destructive"
@@ -1217,9 +1258,7 @@ function getBarColorClass(
         : outcome === "running"
           ? "bg-foreground/80 border-foreground"
           : "bg-foreground/55 border-foreground/70";
-  return isExaggerated
-    ? `${base} border-dashed forced-colors:[background:CanvasText]`
-    : `${base} forced-colors:[background:CanvasText]`;
+  return `${base} forced-colors:[background:CanvasText]`;
 }
 
 export function TraceWaterfall(props: TraceWaterfallProps) {
@@ -1667,52 +1706,69 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
                             </span>
 
                             {bar.plotted ? (
-                              <span
-                                aria-hidden="true"
-                                data-slot="waterfall-track"
-                                data-scale={activeScale}
-                                className="relative block h-3 w-full min-w-0 rounded-sm border border-border bg-muted/60"
-                              >
-                                {bar.isZeroDuration ? (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  data-slot="waterfall-track"
+                                  data-scale={activeScale}
+                                  className="relative block h-3 w-full min-w-0 rounded-sm border border-border bg-muted/60"
+                                >
+                                  {bar.isZeroDuration ? (
+                                    <span
+                                      data-slot="waterfall-bar-zero"
+                                      data-zero-duration="true"
+                                      data-raw-left-pct={String(bar.rawLeftPct)}
+                                      style={{
+                                        left: `clamp(0px, ${bar.displayLeftPct}%, calc(100% - 2px))`,
+                                      }}
+                                      className="absolute inset-y-0 w-0.5 bg-foreground forced-colors:[background:CanvasText]"
+                                    />
+                                  ) : (
+                                    <span
+                                      data-slot="waterfall-bar"
+                                      data-min-width-exaggerated={
+                                        bar.isMinWidthExaggerated
+                                          ? "true"
+                                          : "false"
+                                      }
+                                      data-left-shifted={
+                                        bar.isLeftShifted ? "true" : "false"
+                                      }
+                                      data-raw-left-pct={String(bar.rawLeftPct)}
+                                      data-raw-width-pct={String(
+                                        bar.rawWidthPct,
+                                      )}
+                                      data-display-left-pct={String(
+                                        bar.displayLeftPct,
+                                      )}
+                                      data-display-width-pct={String(
+                                        bar.displayWidthPct,
+                                      )}
+                                      style={{
+                                        left: `${bar.displayLeftPct}%`,
+                                        width: `${bar.displayWidthPct}%`,
+                                      }}
+                                      className={cn(
+                                        "absolute inset-y-0 rounded-xs border",
+                                        getBarColorClass(
+                                          call.outcome,
+                                          bar.isMinWidthExaggerated,
+                                        ),
+                                      )}
+                                    />
+                                  )}
+                                </span>
+                                {bar.isMinWidthExaggerated ? (
                                   <span
-                                    data-slot="waterfall-bar-zero"
-                                    data-zero-duration="true"
-                                    data-raw-left-pct={String(bar.rawLeftPct)}
-                                    style={{
-                                      left: `clamp(0px, ${bar.displayLeftPct}%, calc(100% - 2px))`,
-                                    }}
-                                    className="absolute inset-y-0 w-0.5 bg-foreground forced-colors:[background:CanvasText]"
-                                  />
-                                ) : (
-                                  <span
-                                    data-slot="waterfall-bar"
-                                    data-min-width-exaggerated={
-                                      bar.isMinWidthExaggerated
-                                        ? "true"
-                                        : "false"
-                                    }
-                                    data-raw-left-pct={String(bar.rawLeftPct)}
-                                    data-raw-width-pct={String(bar.rawWidthPct)}
-                                    data-display-left-pct={String(
-                                      bar.displayLeftPct,
-                                    )}
-                                    data-display-width-pct={String(
-                                      bar.displayWidthPct,
-                                    )}
-                                    style={{
-                                      left: `${bar.displayLeftPct}%`,
-                                      width: `${bar.displayWidthPct}%`,
-                                    }}
-                                    className={cn(
-                                      "absolute inset-y-0 rounded-xs border",
-                                      getBarColorClass(
-                                        call.outcome,
-                                        bar.isMinWidthExaggerated,
-                                      ),
-                                    )}
-                                  />
-                                )}
-                              </span>
+                                    data-slot="waterfall-bar-widened"
+                                    className="block w-full min-w-0 [overflow-wrap:anywhere] text-xs font-normal text-foreground/75"
+                                  >
+                                    {bar.isLeftShifted
+                                      ? `Widened marker (${MIN_BAR_WIDTH_PCT}% min, shifted left to fit): edges may shift; apparent overlaps may be artificial.`
+                                      : `Widened marker (${MIN_BAR_WIDTH_PCT}% min): edges may shift; apparent overlaps may be artificial.`}
+                                  </span>
+                                ) : null}
+                              </>
                             ) : (
                               <span
                                 data-slot="waterfall-unplotted"
@@ -1821,7 +1877,7 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
                                 data-slot="waterfall-detail-bar-note"
                                 className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-foreground/75"
                               >
-                                {`Bar width on ${scaleLabel} is widened to ${MIN_BAR_WIDTH_PCT}% minimum for visibility (exact share: ${formatPercent(bar.sharePct)} of ${axisDenomText}).`}
+                                {`Bar width on ${scaleLabel} is widened to ${MIN_BAR_WIDTH_PCT}% minimum for visibility${bar.isLeftShifted ? " and shifted left to fit" : ""} (share: ${bar.shareText} of ${axisDenomText}); edges may shift and apparent overlaps may be artificial.`}
                               </p>
                             ) : null}
                           </div>

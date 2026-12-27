@@ -178,6 +178,8 @@ describe("trace-waterfall pure model, layout, and validation", () => {
     );
     expect(readCall!.callTimeBar.displayWidthPct).toBe(MIN_BAR_WIDTH_PCT);
     expect(readCall!.callTimeBar.isMinWidthExaggerated).toBe(true);
+    expect(readCall!.callTimeBar.isLeftShifted).toBe(false);
+    expect(readCall!.callTimeBar.shareText).toBe("~0.32%");
 
     expect(testsCall!.callTimeBar.rawLeftPct).toBeCloseTo(
       (0.04 / 12.64) * 100,
@@ -205,6 +207,8 @@ describe("trace-waterfall pure model, layout, and validation", () => {
     expect(readCall!.fullRunBar.rawWidthPct).toBeCloseTo((0.04 / 480) * 100, 6);
     expect(readCall!.fullRunBar.displayWidthPct).toBe(MIN_BAR_WIDTH_PCT);
     expect(readCall!.fullRunBar.isMinWidthExaggerated).toBe(true);
+    expect(readCall!.fullRunBar.isLeftShifted).toBe(false);
+    expect(readCall!.fullRunBar.shareText).toBe("<0.01%");
 
     expect(testsCall!.fullRunBar.rawLeftPct).toBeCloseTo(12.5, 6);
     expect(testsCall!.fullRunBar.rawWidthPct).toBeCloseTo(
@@ -217,6 +221,8 @@ describe("trace-waterfall pure model, layout, and validation", () => {
     expect(grepCall!.fullRunBar.rawWidthPct).toBeCloseTo((0.2 / 480) * 100, 6);
     expect(grepCall!.fullRunBar.displayWidthPct).toBe(MIN_BAR_WIDTH_PCT);
     expect(grepCall!.fullRunBar.isMinWidthExaggerated).toBe(true);
+    expect(grepCall!.fullRunBar.isLeftShifted).toBe(false);
+    expect(grepCall!.fullRunBar.shareText).toBe("~0.04%");
     expect(model.fullRunExaggeratedCount).toBe(2);
 
     const callTimeNote = formatWaterfallAxisNote(model, "call-time");
@@ -225,6 +231,9 @@ describe("trace-waterfall pure model, layout, and validation", () => {
     expect(callTimeNote).toContain(
       `1 tiny bar under ${MIN_BAR_WIDTH_PCT}% width is widened to ${MIN_BAR_WIDTH_PCT}% minimum`,
     );
+    expect(callTimeNote).toContain("edges may shift");
+    expect(callTimeNote).toContain("apparent overlaps may be artificial");
+    expect(callTimeNote.toLowerCase()).not.toContain("exact");
 
     const fullRunNote = formatWaterfallAxisNote(model, "full-run");
     expect(fullRunNote).toContain("actual run clock");
@@ -232,6 +241,9 @@ describe("trace-waterfall pure model, layout, and validation", () => {
     expect(fullRunNote).toContain(
       `2 tiny bars under ${MIN_BAR_WIDTH_PCT}% width are widened to ${MIN_BAR_WIDTH_PCT}% minimum`,
     );
+    expect(fullRunNote).toContain("edges may shift");
+    expect(fullRunNote).toContain("apparent overlaps may be artificial");
+    expect(fullRunNote.toLowerCase()).not.toContain("exact");
   });
 
   test("preserves overlapping call geometry while omitting idle gaps on Call time axis", () => {
@@ -356,6 +368,7 @@ describe("trace-waterfall pure model, layout, and validation", () => {
       runEndSec: 0.3,
       calls: [{ id: "fp", tool: "read_file", startSec: 0.1, durationSec: 0.2 }],
     });
+    expect(exactDec.recordedCallsTotalSec).toBe(0.2);
     expect(exactDec.calls[0]!.endSec).toBe(0.3);
 
     // Empty run renders empty state cleanly without inferring cost or outcomes.
@@ -389,6 +402,147 @@ describe("trace-waterfall pure model, layout, and validation", () => {
     );
     expect(trimmedSelectedHtml).toContain(
       'data-slot="waterfall-detail" data-call-id="v1-tests"',
+    );
+  });
+
+  test("discloses shifted widened markers on both scales, removes false exactness on rounded shares, and reconciles rounded durations with totals", () => {
+    const tailSpec: TraceWaterfallProps = {
+      runStartSec: 0,
+      runEndSec: 100,
+      selectedId: "tail",
+      calls: [
+        {
+          id: "main",
+          tool: "run_tests",
+          startSec: 0,
+          durationSec: 99.9,
+          outcome: "succeeded",
+        },
+        {
+          id: "tail",
+          tool: "read_file",
+          startSec: 99.9,
+          durationSec: 0.1,
+          outcome: "succeeded",
+        },
+      ],
+    };
+    const tailModel = buildTraceWaterfallModel(tailSpec);
+    expect(tailModel.hasOverlap).toBe(false);
+    expect(tailModel.callTimeExaggeratedCount).toBe(1);
+    expect(tailModel.fullRunExaggeratedCount).toBe(1);
+
+    const tailCall = tailModel.calls[1]!;
+    for (const bar of [tailCall.callTimeBar, tailCall.fullRunBar]) {
+      expect(bar.rawLeftPct).toBeCloseTo(99.9, 6);
+      expect(bar.rawWidthPct).toBeCloseTo(0.1, 6);
+      expect(bar.displayLeftPct).toBe(98.5);
+      expect(bar.displayWidthPct).toBe(MIN_BAR_WIDTH_PCT);
+      expect(bar.isMinWidthExaggerated).toBe(true);
+      expect(bar.isLeftShifted).toBe(true);
+      expect(bar.shareText).toBe("0.1%");
+    }
+
+    for (const scale of ["call-time", "full-run"] as const) {
+      const html = renderToStaticMarkup(
+        React.createElement(TraceWaterfall, { ...tailSpec, scale }),
+      );
+      expect(html).toContain(
+        'data-min-width-exaggerated="true" data-left-shifted="true"',
+      );
+      expect(html).toContain(
+        'data-display-left-pct="98.5" data-display-width-pct="1.5"',
+      );
+      expect(html).toContain("border-dashed");
+      expect(html).toContain("forced-colors:[background:Canvas]");
+      expect(html).toContain(
+        "Widened marker (1.5% min, shifted left to fit): edges may shift; apparent overlaps may be artificial.",
+      );
+      expect(html).toContain(
+        "shifted left to fit (share: 0.1% of 1m 40s); edges may shift and apparent overlaps may be artificial.",
+      );
+      expect(html.toLowerCase()).not.toContain("exact");
+    }
+
+    const v1ReadCallTimeHtml = renderToStaticMarkup(
+      React.createElement(TraceWaterfall, {
+        ...V1_FIXTURE,
+        scale: "call-time",
+        selectedId: "v1-read",
+      }),
+    );
+    expect(v1ReadCallTimeHtml).toContain(
+      "Widened marker (1.5% min): edges may shift; apparent overlaps may be artificial.",
+    );
+    expect(v1ReadCallTimeHtml).toContain(
+      "(share: ~0.32% of 12.64 s); edges may shift and apparent overlaps may be artificial.",
+    );
+    expect(v1ReadCallTimeHtml.toLowerCase()).not.toContain("exact");
+
+    const v1ReadFullRunHtml = renderToStaticMarkup(
+      React.createElement(TraceWaterfall, {
+        ...V1_FIXTURE,
+        scale: "full-run",
+        selectedId: "v1-read",
+      }),
+    );
+    expect(v1ReadFullRunHtml).toContain("(share: &lt;0.01% of 8 min)");
+    expect(v1ReadFullRunHtml.toLowerCase()).not.toContain("exact");
+
+    // Six-place duration rounding marks approximations explicitly and reconciles summed totals.
+    expect(formatWaterfallDuration(0.000001)).toBe("0.000001 s");
+    expect(formatWaterfallDuration(0.0000006)).toBe("~0.000001 s");
+    expect(formatWaterfallDuration(0.0000012)).toBe("~0.000001 s");
+    expect(formatWaterfallDuration(0.0000004)).toBe("<0.000001 s");
+    expect(formatWaterfallDuration(59.9999996)).toBe("~1 min");
+    expect(formatWaterfallDuration(60.0000006)).toBe("~1m 0.000001s");
+
+    const roundedTwo = buildTraceWaterfallModel({
+      runStartSec: 0,
+      runEndSec: 1,
+      calls: [
+        {
+          id: "r1",
+          tool: "call_a",
+          startSec: 0,
+          durationSec: 0.0000006,
+          outcome: "succeeded",
+        },
+        {
+          id: "r2",
+          tool: "call_b",
+          startSec: 0.5,
+          durationSec: 0.0000006,
+          outcome: "succeeded",
+        },
+      ],
+    });
+    expect(roundedTwo.recordedCallsTotalSec).toBe(0.0000012);
+    expect(roundedTwo.calls.map((c) => c.durationText)).toEqual([
+      "~0.000001 s",
+      "~0.000001 s",
+    ]);
+    expect(roundedTwo.leadText).toBe(
+      "Slowest calls (tied): call_a, call_b (~0.000001 s each) · ~0.000001 s of calls (summed before rounding) in 1 s",
+    );
+    expect(formatWaterfallAxisNote(roundedTwo, "call-time")).toContain(
+      "omits ~0.999999 s of idle gaps",
+    );
+
+    const roundedFive = buildTraceWaterfallModel({
+      runStartSec: 0,
+      runEndSec: 1,
+      calls: [0, 0.1, 0.2, 0.3, 0.4].map((startSec, idx) => ({
+        id: `f${idx}`,
+        tool: `t${idx}`,
+        startSec,
+        durationSec: 0.0000006,
+        outcome: "succeeded" as const,
+      })),
+    });
+    expect(roundedFive.recordedCallsTotalSec).toBe(0.000003);
+    expect(roundedFive.leadText).toContain(
+      "0.000003 s of calls (summed before rounding) in 1 s",
     );
   });
 
@@ -637,6 +791,10 @@ document.documentElement.dataset.fixtureReady = "yes";
                 .querySelector('[data-slot="waterfall-outcome"]')
                 ?.textContent?.trim(),
               exaggerated: bar?.dataset.minWidthExaggerated ?? null,
+              widenedNote:
+                btn
+                  .querySelector('[data-slot="waterfall-bar-widened"]')
+                  ?.textContent?.trim() ?? null,
               width: r.width,
               height: r.height,
             };
@@ -690,11 +848,20 @@ document.documentElement.dataset.fixtureReady = "yes";
             r.duration,
             r.outcome,
             r.exaggerated,
+            r.widenedNote,
           ]),
         ).toEqual([
-          ["v1-read", "read_file", "6:32:00 AM", "0.04 s", "Succeeded", "true"],
-          ["v1-tests", "run_tests", "6:33:00 AM", "12.4 s", "Failed", "false"],
-          ["v1-grep", "grep", "6:39:00 AM", "0.2 s", "Succeeded", "false"],
+          [
+            "v1-read",
+            "read_file",
+            "6:32:00 AM",
+            "0.04 s",
+            "Succeeded",
+            "true",
+            "Widened marker (1.5% min): edges may shift; apparent overlaps may be artificial.",
+          ],
+          ["v1-tests", "run_tests", "6:33:00 AM", "12.4 s", "Failed", "false", null],
+          ["v1-grep", "grep", "6:39:00 AM", "0.2 s", "Succeeded", "false", null],
         ]);
 
         const audit320Initial = await runNarrowAudit(page);
@@ -856,6 +1023,12 @@ document.documentElement.dataset.fixtureReady = "yes";
           "$0.66 for the entire run (not per call)",
         );
         expect(readDetail390.barNote).toContain("widened to 1.5% minimum");
+        expect(readDetail390.barNote).toContain("(share: <0.01% of 8 min)");
+        expect(readDetail390.barNote).toContain("edges may shift");
+        expect(readDetail390.barNote).toContain(
+          "apparent overlaps may be artificial",
+        );
+        expect(readDetail390.barNote?.toLowerCase()).not.toContain("exact");
 
         const audit390 = await runNarrowAudit(page);
         expect(audit390.overflow).toBe(false);
