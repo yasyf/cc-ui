@@ -429,6 +429,7 @@ describe("trace-waterfall pure model, layout, and validation", () => {
     };
     const tailModel = buildTraceWaterfallModel(tailSpec);
     expect(tailModel.hasOverlap).toBe(false);
+    expect(tailModel.omittedGapSec).toBe(0);
     expect(tailModel.callTimeExaggeratedCount).toBe(1);
     expect(tailModel.fullRunExaggeratedCount).toBe(1);
 
@@ -461,6 +462,11 @@ describe("trace-waterfall pure model, layout, and validation", () => {
       expect(html).toContain(
         "shifted left to fit (share: 0.1% of 1m 40s); edges may shift and apparent overlaps may be artificial.",
       );
+      if (scale === "call-time") {
+        expect(html).toContain("(no idle gaps omitted)");
+        expect(html).toContain(">1m 40s active call time</span>");
+        expect(html).not.toContain("(gaps omitted)");
+      }
       expect(html.toLowerCase()).not.toContain("exact");
     }
 
@@ -471,6 +477,9 @@ describe("trace-waterfall pure model, layout, and validation", () => {
         selectedId: "v1-read",
       }),
     );
+    expect(v1ReadCallTimeHtml).toContain("omits 7m 47.36s of idle gaps");
+    expect(v1ReadCallTimeHtml).toContain(">12.64 s active call time</span>");
+    expect(v1ReadCallTimeHtml).not.toContain("(gaps omitted)");
     expect(v1ReadCallTimeHtml).toContain(
       "Widened marker (1.5% min): edges may shift; apparent overlaps may be artificial.",
     );

@@ -1460,7 +1460,7 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
   const scaleLabel = activeScale === "call-time" ? "Call time" : "Full run";
   const axisSpanLabel =
     activeScale === "call-time"
-      ? `${formatWaterfallDuration(model.activeSpanSec)} active call time (gaps omitted)`
+      ? `${formatWaterfallDuration(model.activeSpanSec)} active call time`
       : `${formatClockTime(model.runEndSec)} (${formatWaterfallDuration(model.runDurationSec)})`;
   const axisStartLabel =
     activeScale === "call-time" ? "0 s" : formatClockTime(model.runStartSec);
