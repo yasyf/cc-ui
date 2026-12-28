@@ -22,6 +22,11 @@
       "types": "./dist/types/disclosure-card.d.ts",
       "default": "./dist/disclosure-card.js"
     },
+    "./shadcn": {
+      "types": "./dist/types/shadcn.d.ts",
+      "default": "./dist/shadcn.js"
+    },
+    "./shadcn/styles.css": "./src/shadcn/styles.css",
     "./answer-pick": {
       "types": "./src/pieces/answer-pick/index.d.ts",
       "default": "./src/pieces/answer-pick/index.js"
@@ -43,17 +48,29 @@
   },
   "dependencies": {
     "ajv": "^8.17.1",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.2.2",
     "mermaid": "^12.4.1",
-    "playwright-core": "^1.52.0"
+    "playwright-core": "^1.52.0",
+    "radix-ui": "^1.4.3"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.2.0",
     "@types/bun": "^1.2.0",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
-    "class-variance-authority": "^0.7.1",
-    "cn": "^0.2.2",
-    "radix-ui": "^1.4.3",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "tailwindcss": "^4.2.0",
