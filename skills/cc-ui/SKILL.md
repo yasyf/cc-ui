@@ -1,6 +1,6 @@
 ---
 name: cc-ui
-description: Answer with a cc-ui page, a typed JSON document of tables, charts, diagrams and options, whenever a draft reply would carry a markdown table, several headed or bolded sections, more than five bullets, or numbers to line up, even unasked. Stay in chat for a yes/no, one fact, command, URL or regex.
+description: If a draft reply would carry a markdown table, several headed or bolded sections, more than five bullets, or numbers to line up, use a cc-ui page (tables, charts, diagrams, options), even unasked. Not for a yes/no, one fact, command, URL or regex.
 ---
 
 # cc-ui pages
