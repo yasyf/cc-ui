@@ -6,10 +6,31 @@ const root = resolve(import.meta.dir, "..");
 const distDir = resolve(root, "dist");
 mkdirSync(distDir, { recursive: true });
 
-const bundles: Array<{ entry: string; out: string; define?: Record<string, string> }> = [
+const bundles: Array<{
+  entry: string;
+  out: string;
+  define?: Record<string, string>;
+  external?: string[];
+}> = [
   { entry: "src/index.ts", out: "cc-page.js" },
   { entry: "src/arch-map.js", out: "arch-map.js" },
   { entry: "src/system-map.js", out: "system-map.js" },
+  {
+    entry: "src/shadcn/index.ts",
+    out: "shadcn.js",
+    define: {
+      "process.env.NODE_ENV": JSON.stringify("production"),
+    },
+    external: [
+      "react",
+      "react-dom",
+      "react/jsx-runtime",
+      "react/jsx-dev-runtime",
+      "class-variance-authority",
+      "cn",
+      "radix-ui",
+    ],
+  },
 ];
 
 const twCli = resolve(root, "node_modules/.bin/tailwindcss");
@@ -79,7 +100,7 @@ bundles.push({
   },
 });
 
-for (const { entry, out, define } of bundles) {
+for (const { entry, out, define, external } of bundles) {
   const built = await Bun.build({
     entrypoints: [resolve(root, entry)],
     outdir: distDir,
@@ -88,6 +109,7 @@ for (const { entry, out, define } of bundles) {
     format: "esm",
     minify: true,
     define,
+    external,
   });
 
   if (!built.success) {
@@ -114,7 +136,7 @@ const typesDir = resolve(distDir, "types");
 rmSync(typesDir, { recursive: true, force: true });
 const tsc = Bun.spawnSync(["tsc", "-p", resolve(root, "tsconfig.build.json")], { cwd: root, stdout: "inherit", stderr: "inherit" });
 if (tsc.exitCode !== 0) process.exit(tsc.exitCode ?? 1);
-for (const declaration of ["arch-map.d.ts", "system-map.d.ts", "disclosure-card.d.ts"]) {
+for (const declaration of ["arch-map.d.ts", "system-map.d.ts", "disclosure-card.d.ts", "shadcn.d.ts"]) {
   copyFileSync(resolve(root, "src", declaration), resolve(typesDir, declaration));
 }
 console.log("dist/types: declarations emitted");
