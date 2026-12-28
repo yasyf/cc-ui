@@ -15,73 +15,11 @@ Questions that sound conversational often have page-shaped answers. "Why is it b
 
 Chat is the answer when the whole reply fits in a line or one short paragraph: one fact, one command, a yes/no, a URL, or one cause and its effect. A page there wastes the reader's time. An explanation that needs sections ("what it's for", "why it failed", "what to do") is a page, however conversational the question.
 
-<examples>
-<example label="page">
-"where's the search v2 rollout at?" with six services' rollout percentages and error rates pasted.
-A glance strip with the overall state, a table of services toned by health, and the next two steps: the reader sees at once which service holds the rollout.
-</example>
-<example label="prose">
-"is the 2.3 tag cut yet?" with `git tag` output showing `v2.3.0`.
-"Yes, v2.3.0 is tagged." One line answers it; a page would bury it.
-</example>
-<example label="page">
-"how does token refresh work between the app, the gateway and the auth service?"
-A sequence or flow diagram of who calls whom and when the token rotates, with a callout on the failure path. The answer is a picture.
-</example>
-<example label="prose">
-"why a partial index on `orders(status)` instead of a full one? just explain"
-One paragraph: most rows are `closed`, and the queries only read open ones, so the partial index is a fraction of the size.
-</example>
-</examples>
+For worked page-or-prose calls on borderline questions, read `references/examples.md`.
 
-## Choosing kinds
+## Writing the page
 
-Pick the kind whose shape matches the content, and combine several kinds on one page when the question has several parts (state, cause, plan).
-
-| Content | Kinds |
-| --- | --- |
-| Headline state and what happens next | page `glance` |
-| Items with states (PRs, tenants, fixes, packages, tests) | `table` (with toned cells or rows), `status` with `items` (one card), or `tasks` checklist |
-| Numbers across items or over time | `chart`, plus a `table` for exact values |
-| Before against after (cost, latency, a design change) | `before_after`, `chart`, `compare` |
-| Two to four designs or tools to choose between | `options` with `recommended`, `compare` |
-| How a system, process tree or request flow works | `diagram` |
-| Ordered steps, a how-to, or a try-it guide | `path` with inline `steps` (numbered, optional `image` per step), `progress` for stage completion |
-| Dated events, incident log, or rollout history | `timeline` with inline `events`, or `story` with `beats` for narrative arcs |
-| A cause, risk or warning the reader must not miss | `callout`, `risk` |
-| A schema, command or snippet | `code` |
-| A pull request | `change` |
-| A demo recording or screenshot | `video`, `image` |
-
-Use `text` only for short connective prose between other blocks. A page made of one long `text` block is a markdown reply in disguise.
-
-## Fields
-
-A page is `{ "title", "summary"?, "glance"?, "blocks": [...] }`. Every block takes `kind`, plus optional `id`, `title`, `text`, `fold` (collapsed), `group` (blocks sharing a group become tabs) and `tab` (short tab label inside a group). Only the fields below are allowed; an extra field or an unlisted enum value fails validation.
-
-| Kind | Fields (`?` optional) |
-| --- | --- |
-| page `glance` | `tone`: plain, info, good, warn or bad; `status`; `next`; `changed?`; `why?` |
-| `text` | `text` (markdown) |
-| `callout` | `text`; `tone?`: plain, info, good, warn or bad |
-| `risk` | `text`; `tone?`: warn or bad |
-| `status` | `state`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped; `text` — or `items`: [{ `label?`, `state`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped, `text` }] for a multi-item status card |
-| `table` | `columns`: [string]; `rows`: each row is `[cell]` or `{ cells: [cell], tone? }`, each cell a string or `{ text, tone? }`, with `tone`: plain, info, good, warn or bad |
-| `chart` | `chartType?`: bar, line or area; `data`: [{ `x`: string or number, `y`: number, `series?` }]; `xLabel?`; `yLabel?`; `caption?` |
-| `before_after` | `before`; `after` (strings or `{ src, alt, caption?, label? }`); `caption?` |
-| `compare` | `options`: [{ `title`, `points?`: [string], `consequence?`, `code?`, `language?`, `recommended?`: boolean }] |
-| `options` | `options`: [{ `label` (at most 30 characters), `detail?`, `cost?` }]; `recommended?` (a label). Choices to pick between; ordered steps go in `path`, checklist items in `tasks` |
-| `path` | `steps`: [{ `label`, `text?`, `state?`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped, `image?`: { `src`, `alt`, `caption?` } }] for numbered steps/how-to (or `items`/`orders` with a host `scope`) |
-| `tasks` | `tasks`: [{ `title`, `state`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped, `role?`, `detail?`, `href?` }] for an inline checklist (or `scope`/`items` for a host-fed timeline) |
-| `progress` | `steps`: [{ `label`, `state?`: todo, pending, working, waiting, blocked, failed, done, skipped or stopped, `done?`, `total?`, `text?` }] for inline stage bars (or `scope`/`items` for host-fed progress) |
-| `timeline` | `events`: [{ `at` (date, timestamp, or label), `text`, `kind?`, `detail?`, `tone?`: plain, info, good, warn or bad, `url?` }]; `limit?` (or `scope`/`items` for host-fed moments) |
-| `story` | `beats`: [{ `label`, `text` }], or `happened` and `matters` |
-| `diagram` | `source` (`format?`: mermaid or dot), or `arch` (`arch: 1` system map); `caption?` |
-| `code` | `source`; `language?`; `caption?` |
-| `video` | `src`; `poster?`; `caption?`; `chapters?`: [{ `at` seconds, `label` }] |
-| `image` | `src`; `alt`; `caption?` |
-
-`change` (a full PR card), `diagram` with an `arch` map, `diff`, `run`, `custom` (sandboxed HTML, CSS and JS) and the host-fed kinds `cards` and `live` (plus host-bound `tasks`, `progress`, `path`, `timeline`) have richer shapes: read their examples and the host row shapes in this plugin's `README.md` (two directories above this skill) before using one.
+Before writing a page, read `references/blocks.md`: which kinds fit which content, and the exact fields each kind allows. Validation rejects any field or enum value not listed there.
 
 The title names the outcome ("Search v2 rollout: 2 services held at 10%"), not the topic. Every fact the user's question turns on appears on the page, with numbers in tables or charts rather than sentences.
 
