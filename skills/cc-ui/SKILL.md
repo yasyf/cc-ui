@@ -1,6 +1,6 @@
 ---
 name: cc-ui
-description: Answer with a cc-ui page, a typed JSON document of tables, charts, diagrams, options, comparisons and status blocks that renders as a polished interactive page, whenever your draft reply would carry a markdown table, several headed or bolded sections, more than five bullets, or numbers to line up, even in an ordinary back-and-forth where nobody asked for a page. That covers the status of several PRs, tasks, tests or fixes; a plan against what landed; an incident's cause, what changed and its fixes; design options with tradeoffs; why a system is built the way it is and how its parts fit; costs, benchmarks, CI timings or eval results; a review of a large change; an on-call or week summary; and a setup guide with its demo video. Stay in chat when the whole reply fits in a line or one short paragraph: a yes/no, one fact, command, URL or regex, or one cause and its effect.
+description: Answer with a cc-ui page, a typed JSON document of tables, charts, diagrams and options, whenever a draft reply would carry a markdown table, several headed or bolded sections, more than five bullets, or numbers to line up, even unasked. Stay in chat for a yes/no, one fact, command, URL or regex.
 ---
 
 # cc-ui pages
@@ -10,6 +10,8 @@ A cc-ui page turns a reply that would be a wall of markdown into something the u
 ## When a page is the answer
 
 The reply has structure the reader must scan: several items with states, numbers to compare, a sequence to follow, options to weigh, a system to picture. If your draft would carry a markdown table, more than five bullets, two or more headings or bolded section labels, or numbers the reader has to line up, it is a page. A page is quick to write; reach for it in an ordinary back-and-forth, not only for big reports.
+
+That covers the status of several PRs, tasks, tests or fixes; a plan against what landed; an incident's cause, what changed and its fixes; design options with tradeoffs; why a system is built the way it is and how its parts fit; costs, benchmarks, CI timings or eval results; a review of a large change; an on-call or week summary; and a setup guide with its demo video.
 
 Questions that sound conversational often have page-shaped answers. "Why is it built this way?", "what changed?", "how does X work?" and "is this better?" are pages when the answer involves several components, events or numbers: draw the system, line up the events against the metric, chart the comparison.
 
