@@ -24,6 +24,14 @@ const h = React.createElement;
 
 describe("cc-ui/shadcn reusable React and style entries", () => {
   test("renders Button, Card, and Collapsible from cc-ui/shadcn and compiles cc-ui/shadcn/styles.css for light and shadow hosts", () => {
+    const standaloneButtonHtml = renderToStaticMarkup(h(Button, { type: "button" }, "Approve"));
+    expect(standaloneButtonHtml).toMatch(/^<button\b[^>]*>Approve<\/button>$/);
+    expect(standaloneButtonHtml).toContain('data-slot="button"');
+    expect(standaloneButtonHtml).toContain('data-variant="default"');
+    expect(standaloneButtonHtml).toContain('data-size="default"');
+    expect(standaloneButtonHtml).toContain('type="button"');
+    expect(standaloneButtonHtml).toContain("bg-primary");
+
     const html = renderToStaticMarkup(
       h(Collapsible, { defaultOpen: true },
         h(Card, null,
@@ -42,10 +50,24 @@ describe("cc-ui/shadcn reusable React and style entries", () => {
       ),
     );
 
-    for (const slot of ["collapsible", "card", "card-header", "card-title", "card-description", "card-action", "button", "collapsible-content", "card-content", "card-footer"]) {
+    for (const slot of ["collapsible", "card", "card-header", "card-title", "card-description", "card-action", "collapsible-trigger", "collapsible-content", "card-content", "card-footer"]) {
       expect(html).toContain(`data-slot="${slot}"`);
     }
-    expect(html).toContain('data-variant="outline"');
+    const triggerMatch = html.match(/<button\b([^>]*)>Hide<\/button>/);
+    expect(triggerMatch).not.toBeNull();
+    expect(html.match(/<button\b/g)?.length).toBe(1);
+    const triggerAttrs = triggerMatch?.[1] ?? "";
+    expect(triggerAttrs).toContain('data-slot="collapsible-trigger"');
+    expect(triggerAttrs).toContain('data-variant="outline"');
+    expect(triggerAttrs).toContain('data-size="sm"');
+    expect(triggerAttrs).toContain('type="button"');
+    expect(triggerAttrs).toContain('aria-expanded="true"');
+    expect(triggerAttrs).toContain('data-state="open"');
+    const controlsId = triggerAttrs.match(/aria-controls="([^"]+)"/)?.[1];
+    expect(controlsId).toBeTruthy();
+    const contentTag = html.match(/<div\b[^>]*data-slot="collapsible-content"[^>]*>/)?.[0] ?? "";
+    expect(contentTag).toContain(`id="${controlsId}"`);
+    expect(contentTag).toContain('data-state="open"');
     expect(html).toContain("bg-primary");
 
     const scan = new Bun.Transpiler({ loader: "js" }).scan(readFileSync(resolve(REPO_ROOT, "dist/shadcn.js"), "utf8"));
