@@ -1,5 +1,6 @@
 import type {
   AnswerPick,
+  ArchDoc,
   CardRenderer,
   CcPageEventDetail,
   CompletionChunk,
@@ -30,8 +31,21 @@ import {
 interface ArchMountEntry {
   host: HTMLElement;
   handle: ArchHandle;
+  doc: ArchDoc;
   digest: string;
   ready: boolean;
+}
+
+interface PendingArchOp {
+  host: HTMLElement;
+  doc: ArchDoc;
+  digest: string;
+}
+
+function yieldToInput(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 interface CustomFrameEntry {
@@ -85,6 +99,9 @@ export class CcPage extends HTMLElement {
   #storySteps = new Map<string, number>();
   #groupTabs = new Map<string, number>();
   #archMounts = new Map<string, ArchMountEntry>();
+  #pendingArchOps = new Map<string, PendingArchOp>();
+  #archSyncSeq = 0;
+  #archFlushActive = false;
   #runSteps = new Map<string, LoadedRunSteps>();
   #stepLoadTokens = new Map<string, number>();
   #liveRuns = new Set<string>();
@@ -312,12 +329,18 @@ export class CcPage extends HTMLElement {
   }
 
   #clearArchMounts(): void {
+    this.#archSyncSeq += 1;
+    this.#pendingArchOps.clear();
+    this.#archFlushActive = false;
     for (const entry of this.#archMounts.values()) entry.handle.destroy();
     this.#archMounts.clear();
   }
 
   #syncArchMounts(slots: ArchMountSlot[]): void {
     const active = new Set(slots.map((s) => s.key));
+    for (const key of this.#pendingArchOps.keys()) {
+      if (!active.has(key)) this.#pendingArchOps.delete(key);
+    }
     for (const [key, entry] of this.#archMounts) {
       if (!active.has(key)) {
         entry.handle.destroy();
@@ -327,27 +350,106 @@ export class CcPage extends HTMLElement {
     for (const { key, doc } of slots) {
       const host = this.#root.querySelector<HTMLElement>(`[data-cc-arch-key="${CSS.escape(key)}"]`);
       if (!host) continue;
-      const digest = JSON.stringify(doc);
       const existing = this.#archMounts.get(key);
       if (existing && existing.host === host) {
-        host.dataset.archState = existing.ready ? "ready" : "loading";
-        if (existing.digest !== digest) {
-          existing.digest = digest;
-          existing.handle.update(doc);
+        if (existing.doc === doc) {
+          this.#pendingArchOps.delete(key);
+          host.dataset.archState = existing.ready ? "ready" : "loading";
+          continue;
         }
+        const digest = JSON.stringify(doc);
+        if (existing.digest === digest) {
+          existing.doc = doc;
+          this.#pendingArchOps.delete(key);
+          host.dataset.archState = existing.ready ? "ready" : "loading";
+          continue;
+        }
+        existing.ready = false;
+        host.dataset.archState = "loading";
+        this.#pendingArchOps.set(key, { host, doc, digest });
         continue;
       }
-      if (existing) existing.handle.destroy();
+      if (existing) {
+        existing.handle.destroy();
+        this.#archMounts.delete(key);
+      }
+      const pending = this.#pendingArchOps.get(key);
+      if (pending && pending.host === host && pending.doc === doc) {
+        host.dataset.archState = "loading";
+        continue;
+      }
+      const digest = JSON.stringify(doc);
       host.dataset.archState = "loading";
-      const handle = mountArch(host, doc, { compact: false });
-      const entry: ArchMountEntry = { host, handle, digest, ready: false };
-      this.#archMounts.set(key, entry);
-      void handle.ready.then(() => {
-        if (this.#archMounts.get(key)?.handle === handle) {
-          entry.ready = true;
-          host.dataset.archState = "ready";
+      this.#pendingArchOps.set(key, { host, doc, digest });
+    }
+    if (this.#pendingArchOps.size > 0 && this.isConnected) {
+      this.#scheduleArchFlush();
+    }
+  }
+
+  #scheduleArchFlush(): void {
+    if (this.#archFlushActive) return;
+    this.#archFlushActive = true;
+    const seq = this.#archSyncSeq;
+    void this.#flushArchMounts(seq);
+  }
+
+  async #flushArchMounts(seq: number): Promise<void> {
+    try {
+      while (this.#pendingArchOps.size > 0) {
+        await yieldToInput();
+        if (seq !== this.#archSyncSeq || !this.isConnected) return;
+        const next = this.#pendingArchOps.entries().next();
+        if (next.done) break;
+        const [key, op] = next.value;
+        this.#pendingArchOps.delete(key);
+        if (!op.host.isConnected || !this.#root.contains(op.host)) continue;
+        const existing = this.#archMounts.get(key);
+        if (existing && existing.host === op.host) {
+          if (existing.digest === op.digest) {
+            existing.doc = op.doc;
+            op.host.dataset.archState = existing.ready ? "ready" : "loading";
+            continue;
+          }
+          existing.doc = op.doc;
+          existing.digest = op.digest;
+          existing.ready = false;
+          op.host.dataset.archState = "loading";
+          existing.handle.update(op.doc);
+          const handle = existing.handle;
+          void handle.ready.then(() => {
+            if (
+              seq === this.#archSyncSeq &&
+              this.#archMounts.get(key)?.handle === handle &&
+              !this.#pendingArchOps.has(key)
+            ) {
+              existing.ready = true;
+              op.host.dataset.archState = "ready";
+            }
+          });
+          continue;
         }
-      });
+        if (existing) existing.handle.destroy();
+        op.host.dataset.archState = "loading";
+        const handle = mountArch(op.host, op.doc, { compact: false });
+        const entry: ArchMountEntry = { host: op.host, handle, doc: op.doc, digest: op.digest, ready: false };
+        this.#archMounts.set(key, entry);
+        void handle.ready.then(() => {
+          if (
+            seq === this.#archSyncSeq &&
+            this.#archMounts.get(key)?.handle === handle &&
+            !this.#pendingArchOps.has(key)
+          ) {
+            entry.ready = true;
+            op.host.dataset.archState = "ready";
+          }
+        });
+      }
+    } finally {
+      if (seq === this.#archSyncSeq) this.#archFlushActive = false;
+      if (seq === this.#archSyncSeq && this.#pendingArchOps.size > 0 && this.isConnected) {
+        this.#scheduleArchFlush();
+      }
     }
   }
 
