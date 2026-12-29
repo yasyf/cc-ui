@@ -1828,3 +1828,98 @@ test("buildFlowSvgMarkup renders Mermaid flowcharts and DOT graphs with invisibl
   expect(bundle).not.toMatch(/\bimport\s*\(/);
   expect(bundle).not.toMatch(/https?:\/\/(cdn\.|unpkg\.com|esm\.sh|cdn\.jsdelivr\.net)/);
 });
+
+test("buildFlowSvgMarkup routes skip-row branches clear of intervening boxes and keeps two-way flows ordered with separate visible labels", () => {
+  type Box = { x: number; y: number; w: number; h: number };
+  const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const viewBoxOf = (svg: string) => {
+    const m = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
+    return m ? { w: +m[1]!, h: +m[2]! } : null;
+  };
+  const shiftOf = (svg: string) => {
+    const m = svg.match(/transform="translate\(([\d.-]+),([\d.-]+)\)"/);
+    return m ? { dx: +m[1]!, dy: +m[2]! } : { dx: 0, dy: 0 };
+  };
+  const nodeBox = (svg: string, id: string): Box | null => {
+    const { dx, dy } = shiftOf(svg);
+    const rm = svg.match(new RegExp(`data-node-id="${id}"><rect x="([\\d.-]+)" y="([\\d.-]+)" width="([\\d.]+)" height="([\\d.]+)"`));
+    if (rm) return { x: +rm[1]! + dx, y: +rm[2]! + dy, w: +rm[3]!, h: +rm[4]! };
+    const pm = svg.match(new RegExp(`data-node-id="${id}"><polygon points="([^"]+)"`));
+    if (!pm) return null;
+    const pts = pm[1]!.trim().split(/\s+/).map((p) => p.split(",").map(Number));
+    const xs = pts.map((p) => p[0]! + dx);
+    const ys = pts.map((p) => p[1]! + dy);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  };
+  const edgeInfo = (svg: string, from: string, to: string) => {
+    const { dx, dy } = shiftOf(svg);
+    const em = svg.match(new RegExp(`data-from="${from}" data-to="${to}"><path d="([^"]+)"[\\s\\S]*?</g>`));
+    if (!em) return null;
+    const dm = em[1]!.match(/^M ([\d.-]+) ([\d.-]+) C ([\d.-]+) ([\d.-]+), ([\d.-]+) ([\d.-]+), ([\d.-]+) ([\d.-]+)$/);
+    const rm = em[0].match(/<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)"/);
+    const tm = em[0].match(/<text[^>]*>([^<]+)<\/text>/);
+    return {
+      d: em[1]!,
+      start: dm ? { x: +dm[1]! + dx, y: +dm[2]! + dy } : null,
+      c1: dm ? { x: +dm[3]! + dx, y: +dm[4]! + dy } : null,
+      end: dm ? { x: +dm[7]! + dx, y: +dm[8]! + dy } : null,
+      pill: rm ? { x: +rm[1]! + dx, y: +rm[2]! + dy, w: +rm[3]!, h: +rm[4]! } : null,
+      label: tm?.[1] ?? "",
+    };
+  };
+
+  const skipFlow = [
+    "flowchart TD",
+    "  start([Reading arrives from the outer harbour buoy]) --> ok{Within the seasonal range?}",
+    "  ok -->|yes, file it| file[(Tide almanac)]",
+    "  ok -->|no, hold it| hold[[Review tray for the harbour master]]",
+    "  hold -. checked by hand .-> file",
+    "  file ==> post((Posted))",
+  ].join("\n");
+  const skipSvg = buildFlowSvgMarkup("mermaid", skipFlow) ?? "";
+  const skipVb = viewBoxOf(skipSvg)!;
+  const startB = nodeBox(skipSvg, "start")!;
+  const okB = nodeBox(skipSvg, "ok")!;
+  const holdB = nodeBox(skipSvg, "hold")!;
+  const fileB = nodeBox(skipSvg, "file")!;
+  const postB = nodeBox(skipSvg, "post")!;
+  expect(startB.y < okB.y && okB.y < holdB.y && holdB.y < fileB.y && fileB.y < postB.y).toBe(true);
+
+  const yesEdge = edgeInfo(skipSvg, "ok", "file")!;
+  const noEdge = edgeInfo(skipSvg, "ok", "hold")!;
+  const handEdge = edgeInfo(skipSvg, "hold", "file")!;
+  expect([yesEdge.label, noEdge.label, handEdge.label]).toEqual(["yes, file it", "no, hold it", "checked by hand"]);
+  expect(yesEdge.c1!.x).toBeGreaterThan(holdB.x + holdB.w);
+  expect(yesEdge.pill!.x).toBeGreaterThan(holdB.x + holdB.w);
+  for (const pill of [yesEdge.pill!, noEdge.pill!, handEdge.pill!]) {
+    expect(pill.x >= 0 && pill.y >= 0 && pill.x + pill.w <= skipVb.w && pill.y + pill.h <= skipVb.h).toBe(true);
+    for (const box of [startB, okB, holdB, fileB, postB]) expect(overlaps(pill, box)).toBe(false);
+  }
+  expect(overlaps(yesEdge.pill!, noEdge.pill!)).toBe(false);
+  expect(overlaps(yesEdge.pill!, handEdge.pill!)).toBe(false);
+
+  const twoWayFlow = [
+    "flowchart LR",
+    "  buoy[Harbour buoy] -->|hourly| queue[Report queue] --> almanac[(Tide almanac)]",
+    "  queue -.->|retry a missed hour| buoy",
+  ].join("\n");
+  const twoWaySvg = buildFlowSvgMarkup("mermaid", twoWayFlow) ?? "";
+  const twoWayVb = viewBoxOf(twoWaySvg)!;
+  const buoyB = nodeBox(twoWaySvg, "buoy")!;
+  const queueB = nodeBox(twoWaySvg, "queue")!;
+  const almanacB = nodeBox(twoWaySvg, "almanac")!;
+  expect(buoyB.x + buoyB.w < queueB.x && queueB.x + queueB.w < almanacB.x).toBe(true);
+
+  const fwdEdge = edgeInfo(twoWaySvg, "buoy", "queue")!;
+  const revEdge = edgeInfo(twoWaySvg, "queue", "buoy")!;
+  expect([fwdEdge.label, revEdge.label]).toEqual(["hourly", "retry a missed hour"]);
+  expect(revEdge.d).not.toBe(fwdEdge.d);
+  expect(fwdEdge.start!.x).toBeLessThan(fwdEdge.end!.x);
+  expect(revEdge.start!.x).toBeGreaterThan(revEdge.end!.x);
+  expect(revEdge.pill!.y).toBeGreaterThan(Math.max(buoyB.y + buoyB.h, queueB.y + queueB.h));
+  expect(overlaps(fwdEdge.pill!, revEdge.pill!)).toBe(false);
+  for (const pill of [fwdEdge.pill!, revEdge.pill!]) {
+    expect(pill.x >= 0 && pill.y >= 0 && pill.x + pill.w <= twoWayVb.w && pill.y + pill.h <= twoWayVb.h).toBe(true);
+    for (const box of [buoyB, queueB, almanacB]) expect(overlaps(pill, box)).toBe(false);
+  }
+});

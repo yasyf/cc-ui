@@ -541,18 +541,36 @@ function layoutFlowMarkup(
       inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
     }
   }
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const dagAdj = new Map<string, string[]>(nodes.map((n) => [n.id, []]));
+  const dagInDeg = new Map(nodes.map((n) => [n.id, 0]));
+  const breakCycles = (u: string) => {
+    visiting.add(u);
+    for (const v of adj.get(u) || []) {
+      if (v === u || visiting.has(v)) continue;
+      dagAdj.get(u)!.push(v);
+      dagInDeg.set(v, (dagInDeg.get(v) || 0) + 1);
+      if (!visited.has(v)) breakCycles(v);
+    }
+    visiting.delete(u);
+    visited.add(u);
+  };
+  for (const n of nodes) if (!inDeg.get(n.id) && !visited.has(n.id)) breakCycles(n.id);
+  for (const n of nodes) if (!visited.has(n.id)) breakCycles(n.id);
+
   const layer = new Map<string, number>();
-  const queue = nodes.filter((n) => !inDeg.get(n.id)).map((n) => n.id);
-  if (!queue.length && nodes.length) queue.push(nodes[0]!.id);
+  const queue = nodes.filter((n) => !dagInDeg.get(n.id)).map((n) => n.id);
   queue.forEach((id) => layer.set(id, 0));
+  const remIn = new Map(dagInDeg);
   while (queue.length) {
     const cur = queue.shift()!;
-    const nxtL = (layer.get(cur) || 0) + 1;
-    for (const nxt of adj.get(cur) || []) {
-      if (!layer.has(nxt) || (layer.get(nxt)! < nxtL && nxtL < nodes.length)) {
-        layer.set(nxt, nxtL);
-        queue.push(nxt);
-      }
+    const nxtL = (layer.get(cur) ?? 0) + 1;
+    for (const nxt of dagAdj.get(cur) || []) {
+      if ((layer.get(nxt) ?? 0) < nxtL) layer.set(nxt, nxtL);
+      const left = (remIn.get(nxt) ?? 1) - 1;
+      remIn.set(nxt, left);
+      if (left === 0) queue.push(nxt);
     }
   }
   const gIdx = new Map((groups ?? []).map((g, i) => [g.id, i]));
@@ -575,6 +593,10 @@ function layoutFlowMarkup(
       lines,
     });
   }
+  const pillWidthOf = (raw: string) => {
+    const lbl = truncFlow(raw.replace(/\n+/g, " "), 26);
+    return lbl ? Math.max(32, lbl.length * 6.8 + 12) : 0;
+  };
   const hasGroups = Boolean(groups?.length && nodes.some((n) => n.group && gIdx.has(n.group)));
   const gapMain = vertical ? 54 : 84;
   const gapCross = 26;
@@ -604,7 +626,21 @@ function layoutFlowMarkup(
       );
       cPos += vertical ? m.w : m.h;
     });
-    mainPos += mSize + gapMain;
+    let nextGap = gapMain;
+    if (!vertical && li + 1 < keys.length) {
+      const kNext = keys[li + 1]!;
+      let maxLbl = 0;
+      for (const e of edges) {
+        if (e.invisible || !e.label) continue;
+        const la = layer.get(e.from);
+        const lb = layer.get(e.to);
+        if (la != null && lb != null && la < lb && ((la === k && lb === kNext) || (la === kNext && lb === k))) {
+          maxLbl = Math.max(maxLbl, pillWidthOf(e.label));
+        }
+      }
+      if (maxLbl > 0) nextGap = Math.max(gapMain, Math.ceil(maxLbl + 24));
+    }
+    mainPos += mSize + nextGap;
   });
 
   const gBoxes: Array<{ g: FlowGroup; x: number; y: number; w: number; h: number }> = [];
@@ -640,7 +676,200 @@ function layoutFlowMarkup(
       }
     }
   }
-  const allRects = [...pos.values(), ...gBoxes];
+
+  const pairCounts = new Map<string, number>();
+  const pairSeen = new Map<string, number>();
+  for (const e of edges) {
+    if (e.invisible || !pos.has(e.from) || !pos.has(e.to)) continue;
+    const pk = `${e.from}\0${e.to}`;
+    pairCounts.set(pk, (pairCounts.get(pk) ?? 0) + 1);
+  }
+
+  const edgeParts: string[] = [];
+  const extraRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+  let rightCursor = -Infinity;
+  let leftCursor = Infinity;
+  let bottomCursor = -Infinity;
+  let topCursor = Infinity;
+  const allPosEntries = Array.from(pos.entries());
+
+  for (const e of edges) {
+    if (e.invisible) continue;
+    const a = pos.get(e.from);
+    const b = pos.get(e.to);
+    if (!a || !b) continue;
+    const lbl = truncFlow(e.label.replace(/\n+/g, " "), 26);
+    const pillW = lbl ? Math.max(32, lbl.length * 6.8 + 12) : 0;
+    const halfPill = pillW / 2;
+    const la = layer.get(e.from) ?? 0;
+    const lb = layer.get(e.to) ?? 0;
+    const pk = `${e.from}\0${e.to}`;
+    const pIdx = pairSeen.get(pk) ?? 0;
+    pairSeen.set(pk, pIdx + 1);
+    const pCount = pairCounts.get(pk) ?? 1;
+    const pOff = pCount > 1 ? (pIdx - (pCount - 1) / 2) * 20 : 0;
+
+    let d: string;
+    let lx: number;
+    let ly: number;
+    if (e.from === e.to) {
+      d = `M ${a.x + a.w / 2} ${a.y} C ${a.x + a.w / 2 - 22} ${a.y - 26}, ${a.x + a.w / 2 + 22} ${a.y - 26}, ${a.x + a.w / 2 + 6} ${a.y}`;
+      lx = a.x + a.w / 2;
+      ly = a.y - 18;
+      extraRects.push({ x: lx - 22, y: a.y - 26, w: 44, h: 26 });
+    } else if (la > lb) {
+      if (!vertical) {
+        const x1 = a.x + a.w / 2;
+        const y1 = a.y + a.h;
+        const x2 = b.x + b.w / 2;
+        const y2 = b.y + b.h;
+        const spanX0 = Math.min(a.x, b.x) - 8;
+        const spanX1 = Math.max(a.x + a.w, b.x + b.w) + 8;
+        let maxY = Math.max(y1, y2);
+        for (const [, o] of allPosEntries) {
+          if (o.x + o.w > spanX0 && o.x < spanX1) maxY = Math.max(maxY, o.y + o.h);
+        }
+        const targetY = Math.max(maxY + 34, bottomCursor + 26);
+        bottomCursor = targetY;
+        const cy = (targetY - (y1 + y2) / 8) / 0.75;
+        d = `M ${x1} ${y1} C ${x1} ${cy}, ${x2} ${cy}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2;
+        ly = targetY;
+        extraRects.push({ x: Math.min(x1, x2), y: targetY - 6, w: Math.abs(x2 - x1), h: 14 });
+      } else {
+        const x1 = a.x;
+        const y1 = a.y + a.h / 2;
+        const x2 = b.x;
+        const y2 = b.y + b.h / 2;
+        const spanY0 = Math.min(a.y, b.y) - 8;
+        const spanY1 = Math.max(a.y + a.h, b.y + b.h) + 8;
+        let minX = Math.min(x1, x2);
+        for (const [, o] of allPosEntries) {
+          if (o.y + o.h > spanY0 && o.y < spanY1) minX = Math.min(minX, o.x);
+        }
+        const pad = Math.max(18, halfPill);
+        const targetX = Math.min(minX - 16 - pad, leftCursor - 14 - pad);
+        leftCursor = targetX - pad;
+        const cx = (targetX - (x1 + x2) / 8) / 0.75;
+        d = `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`;
+        lx = targetX;
+        ly = (y1 + y2) / 2;
+        extraRects.push({ x: targetX - 6, y: Math.min(y1, y2), w: 12, h: Math.abs(y2 - y1) });
+      }
+    } else if (la === lb) {
+      if (!vertical) {
+        const down = b.y >= a.y;
+        const x1 = a.x + a.w / 2 + pOff;
+        const y1 = down ? a.y + a.h : a.y;
+        const x2 = b.x + b.w / 2 + pOff;
+        const y2 = down ? b.y : b.y + b.h;
+        const my = (y1 + y2) / 2;
+        d = `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2;
+        ly = my - 4;
+      } else {
+        const fwd = b.x >= a.x;
+        const x1 = fwd ? a.x + a.w : a.x;
+        const y1 = a.y + a.h / 2 + pOff;
+        const x2 = fwd ? b.x : b.x + b.w;
+        const y2 = b.y + b.h / 2 + pOff;
+        const mx = (x1 + x2) / 2;
+        d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+        lx = mx;
+        ly = (y1 + y2) / 2 - 6;
+      }
+    } else if (!vertical) {
+      const fwd = b.x >= a.x;
+      const x1 = fwd ? a.x + a.w : a.x;
+      const y1 = a.y + a.h / 2 + pOff;
+      const x2 = fwd ? b.x : b.x + b.w;
+      const y2 = b.y + b.h / 2 + pOff;
+      const blocked =
+        lb - la > 1 &&
+        allPosEntries.some(
+          ([oid, o]) =>
+            oid !== e.from &&
+            oid !== e.to &&
+            o.x + o.w > Math.min(x1, x2) - 4 &&
+            o.x < Math.max(x1, x2) + 4 &&
+            o.y - 16 < Math.max(y1, y2) &&
+            o.y + o.h + 16 > Math.min(y1, y2),
+        );
+      if (blocked) {
+        const sx = a.x + a.w / 2;
+        const sy = a.y;
+        const ex = b.x + b.w / 2;
+        const ey = b.y;
+        const spanX0 = Math.min(a.x, b.x) - 8;
+        const spanX1 = Math.max(a.x + a.w, b.x + b.w) + 8;
+        let minY = Math.min(sy, ey);
+        for (const [, o] of allPosEntries) {
+          if (o.x + o.w > spanX0 && o.x < spanX1) minY = Math.min(minY, o.y);
+        }
+        const targetY = Math.min(minY - 30, topCursor - 26);
+        topCursor = targetY;
+        const cy = (targetY - (sy + ey) / 8) / 0.75;
+        d = `M ${sx} ${sy} C ${sx} ${cy}, ${ex} ${cy}, ${ex} ${ey}`;
+        lx = (sx + ex) / 2;
+        ly = targetY;
+        extraRects.push({ x: Math.min(sx, ex), y: targetY - 6, w: Math.abs(ex - sx), h: 14 });
+      } else {
+        const mx = (x1 + x2) / 2;
+        d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+        lx = mx;
+        ly = (y1 + y2) / 2 - 6;
+      }
+    } else {
+      const down = b.y >= a.y;
+      const x1 = a.x + a.w / 2 + pOff;
+      const y1 = down ? a.y + a.h : a.y;
+      const x2 = b.x + b.w / 2 + pOff;
+      const y2 = down ? b.y : b.y + b.h;
+      const clearX = Math.max(16, halfPill);
+      const blocked =
+        lb - la > 1 &&
+        allPosEntries.some(
+          ([oid, o]) =>
+            oid !== e.from &&
+            oid !== e.to &&
+            o.y + o.h > Math.min(y1, y2) - 4 &&
+            o.y < Math.max(y1, y2) + 4 &&
+            o.x - clearX < Math.max(x1, x2) &&
+            o.x + o.w + clearX > Math.min(x1, x2),
+        );
+      if (blocked) {
+        const sx = a.x + a.w;
+        const sy = a.y + a.h / 2;
+        const ex = b.x + b.w;
+        const ey = b.y + b.h / 2;
+        const spanY0 = Math.min(a.y, b.y) - 8;
+        const spanY1 = Math.max(a.y + a.h, b.y + b.h) + 8;
+        let maxX = Math.max(sx, ex);
+        for (const [, o] of allPosEntries) {
+          if (o.y + o.h > spanY0 && o.y < spanY1) maxX = Math.max(maxX, o.x + o.w);
+        }
+        const pad = Math.max(18, halfPill);
+        const targetX = Math.max(maxX + 16 + pad, rightCursor + 14 + pad);
+        rightCursor = targetX + pad;
+        const cx = (targetX - (sx + ex) / 8) / 0.75;
+        d = `M ${sx} ${sy} C ${cx} ${sy}, ${cx} ${ey}, ${ex} ${ey}`;
+        lx = targetX;
+        ly = (sy + ey) / 2;
+        extraRects.push({ x: targetX - 6, y: Math.min(sy, ey), w: 12, h: Math.abs(ey - sy) });
+      } else {
+        const my = (y1 + y2) / 2;
+        d = `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2;
+        ly = my - 4;
+      }
+    }
+    if (lbl) extraRects.push({ x: lx - halfPill, y: ly - 10, w: pillW, h: 16 });
+    edgeParts.push(
+      `<g class="cc-flow-edge" data-from="${esc(e.from)}" data-to="${esc(e.to)}"><path d="${d}" fill="none" stroke="var(--cc-muted,#66706a)" stroke-width="${e.thick ? 2.5 : 1.6}"${e.dashed ? ' stroke-dasharray="5 4"' : ""}${e.directed !== false ? ` marker-end="url(#${markerId})"` : ""}${e.bidir ? ` marker-start="url(#${startId})"` : ""}/>${lbl ? `<rect x="${lx - halfPill}" y="${ly - 10}" width="${pillW}" height="16" rx="4" fill="var(--cc-paper,#fff)"/><text x="${lx}" y="${ly + 2}" text-anchor="middle" font-size="11" fill="var(--cc-muted,#66706a)">${esc(lbl)}</text>` : ""}</g>`,
+    );
+  }
+
+  const allRects = [...pos.values(), ...gBoxes, ...extraRects];
   const shiftX = Math.max(0, 18 - Math.min(18, ...allRects.map((r) => r.x)));
   const shiftY = Math.max(0, 18 - Math.min(18, ...allRects.map((r) => r.y)));
   const width = Math.max(200, Math.ceil(Math.max(0, ...allRects.map((r) => r.x + r.w)) + shiftX + 18));
@@ -650,45 +879,6 @@ function layoutFlowMarkup(
     ({ g, x, y, w, h }) =>
       `<g data-group-id="${esc(g.id)}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="var(--cc-panel,#f3f5f1)" fill-opacity="0.7" stroke="var(--cc-line,#dfe4de)" stroke-width="1.3"/><text x="${x + 12}" y="${y + 17}" font-size="12" font-weight="600" fill="var(--cc-muted,#66706a)">${esc(g.label)}</text></g>`,
   );
-  for (const e of edges) {
-    if (e.invisible) continue;
-    const a = pos.get(e.from);
-    const b = pos.get(e.to);
-    if (!a || !b) continue;
-    let d: string;
-    let lx: number;
-    let ly: number;
-    if (e.from === e.to) {
-      d = `M ${a.x + a.w / 2} ${a.y} C ${a.x + a.w / 2 - 22} ${a.y - 26}, ${a.x + a.w / 2 + 22} ${a.y - 26}, ${a.x + a.w / 2 + 6} ${a.y}`;
-      lx = a.x + a.w / 2;
-      ly = a.y - 18;
-    } else if (!vertical) {
-      const fwd = b.x >= a.x;
-      const x1 = fwd ? a.x + a.w : a.x;
-      const y1 = a.y + a.h / 2;
-      const x2 = fwd ? b.x : b.x + b.w;
-      const y2 = b.y + b.h / 2;
-      const mx = (x1 + x2) / 2;
-      d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
-      lx = mx;
-      ly = (y1 + y2) / 2 - 6;
-    } else {
-      const down = b.y >= a.y;
-      const x1 = a.x + a.w / 2;
-      const y1 = down ? a.y + a.h : a.y;
-      const x2 = b.x + b.w / 2;
-      const y2 = down ? b.y : b.y + b.h;
-      const my = (y1 + y2) / 2;
-      d = `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
-      lx = (x1 + x2) / 2;
-      ly = my - 4;
-    }
-    const lbl = truncFlow(e.label.replace(/\n+/g, " "), 26);
-    const pillW = Math.max(32, lbl.length * 6.8 + 12);
-    parts.push(
-      `<g class="cc-flow-edge" data-from="${esc(e.from)}" data-to="${esc(e.to)}"><path d="${d}" fill="none" stroke="var(--cc-muted,#66706a)" stroke-width="${e.thick ? 2.5 : 1.6}"${e.dashed ? ' stroke-dasharray="5 4"' : ""}${e.directed !== false ? ` marker-end="url(#${markerId})"` : ""}${e.bidir ? ` marker-start="url(#${startId})"` : ""}/>${lbl ? `<rect x="${lx - pillW / 2}" y="${ly - 10}" width="${pillW}" height="16" rx="4" fill="var(--cc-paper,#fff)"/><text x="${lx}" y="${ly + 2}" text-anchor="middle" font-size="11" fill="var(--cc-muted,#66706a)">${esc(lbl)}</text>` : ""}</g>`,
-    );
-  }
   for (const n of nodes) {
     const p = pos.get(n.id);
     const m = meta.get(n.id);
@@ -703,6 +893,7 @@ function layoutFlowMarkup(
       `<g data-node-id="${esc(n.id)}">${shape}<text x="${cx}" y="${y0}" text-anchor="middle" font-size="13.5" font-weight="600" fill="var(--cc-ink,#1d2420)">${m.lines.map((ln, li) => `<tspan x="${cx}" dy="${li === 0 ? 0 : 17}">${esc(ln)}</tspan>`).join("")}</text></g>`,
     );
   }
+  parts.push(...edgeParts);
   return { width, height, inner: `<g${shiftX || shiftY ? ` transform="translate(${shiftX},${shiftY})"` : ""}>${parts.join("")}</g>` };
 }
 
