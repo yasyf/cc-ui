@@ -1789,6 +1789,7 @@ describe("live updates, events, and sandboxed custom block", () => {
             kind: "diagram",
             id: "flow",
             title: "Flow",
+            caption: "Five stages",
             source: "flowchart LR\n  a[Ingest] --> b[Validate] --> c[Batch] --> d[Flush] --> e[Archive]",
           },
           { kind: "diagram", id: "dot", format: "dot", source: "digraph { a -> b }", caption: "Two steps" },
@@ -1812,7 +1813,9 @@ describe("live updates, events, and sandboxed custom block", () => {
         const flowBox = flowFig.querySelector<HTMLElement>("[data-cc-scroll-box]");
         const builtIn = {
           flowSvg: Boolean(flowFig.querySelector("svg.cc-flow-svg")),
+          flowLabel: flowFig.querySelector("svg.cc-flow-svg")?.getAttribute("aria-label") ?? "",
           dotSvg: Boolean(dotFig.querySelector("svg.cc-flow-svg")),
+          dotLabel: dotFig.querySelector("svg.cc-flow-svg")?.getAttribute("aria-label") ?? "",
           dotCaption: dotFig.querySelector("figcaption")?.textContent ?? "",
           seqFallback: seqFig.querySelector(".cc-code-lang")?.textContent ?? "",
           seqHasSvg: Boolean(seqFig.querySelector("svg")),
@@ -1843,7 +1846,9 @@ describe("live updates, events, and sandboxed custom block", () => {
 
       expect(res.builtIn).toEqual({
         flowSvg: true,
+        flowLabel: "Flow",
         dotSvg: true,
+        dotLabel: "Two steps",
         dotCaption: "Two steps",
         seqFallback: "mermaid",
         seqHasSvg: false,

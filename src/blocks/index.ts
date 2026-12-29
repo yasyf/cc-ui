@@ -180,7 +180,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
         return `<figure class="cc-visual">${mountArchSlot(state, `${key}:${index}`, block.arch)}${cap}</figure>`;
       }
       const format = block.format ?? "mermaid";
-      state.visualMounts?.push({ key, format, source: block.source ?? "" });
+      state.visualMounts?.push({ key, format, source: block.source ?? "", ...(block.title ? { title: block.title } : {}) });
       return `<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(block.source ?? "", format)}${cap}</figure>`;
     }
     case "chart": {

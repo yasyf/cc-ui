@@ -482,12 +482,12 @@ export class CcPage extends HTMLElement {
     const seq = ++this.#visualRenderSeq;
     if (!slots.length) return;
     const hostRenderer = this.#visualRenderer;
-    for (const { key, format, source } of slots) {
+    for (const { key, format, source, title } of slots) {
       const fig = this.#root.querySelector<HTMLElement>(`[data-cc-visual-key="${CSS.escape(key)}"]`);
       if (!fig) continue;
       const finish = (handled: boolean) => {
         if (!fig.isConnected || this.#visualRenderSeq !== seq) return;
-        if (!handled) renderFlowVisual(fig, format, source);
+        if (!handled) renderFlowVisual(fig, format, source, title);
         this.#enhanceVisual(fig);
         fig.dataset.ccVisualState = "ready";
       };

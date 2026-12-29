@@ -1803,6 +1803,15 @@ test("buildFlowSvgMarkup renders Mermaid flowcharts and DOT graphs with invisibl
   expect(dotInline).toContain('data-node-id="a"');
   expect(dotInline).toContain('data-node-id="b"');
   expect(dotInline).toContain('data-from="a" data-to="b"');
+  expect(dotInline).toContain('aria-label="dot diagram"');
+  expect(buildFlowSvgMarkup("dot", "digraph { a -> b }", "Two steps")).toContain('aria-label="Two steps"');
+  expect(
+    buildFlowSvgMarkup(
+      "mermaid",
+      'flowchart LR\n  subgraph S1["Stage one"]\n    a --> b\n  end\n  subgraph S2["Stage two"]\n    c --> d\n  end',
+      "Release phases",
+    ),
+  ).toContain('aria-label="Release phases"');
   const dotRich =
     buildFlowSvgMarkup(
       "dot",

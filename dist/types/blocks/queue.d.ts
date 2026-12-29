@@ -11,6 +11,7 @@ export interface VisualMountSlot {
     key: string;
     format: string;
     source: string;
+    title?: string;
 }
 export interface PrMountTargets {
     archMounts: ArchMountSlot[];

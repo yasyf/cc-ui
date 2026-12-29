@@ -39,6 +39,7 @@ export interface VisualMountSlot {
   key: string;
   format: string;
   source: string;
+  title?: string;
 }
 
 export interface PrMountTargets {
@@ -273,7 +274,7 @@ function renderPrDiagrams(pr: PrRow, mounts: PrMountTargets | undefined, keyPref
         return `<div class="cc-pr-diagram">${head}<figure class="cc-visual"><div class="cc-arch-host" data-key="arch-host-${esc(diagKey)}" data-preserve data-cc-arch-key="${esc(diagKey)}"></div>${cap}</figure></div>`;
       }
       const format = d.format ?? "mermaid";
-      mounts?.visualMounts?.push({ key: diagKey, format, source: d.source ?? "" });
+      mounts?.visualMounts?.push({ key: diagKey, format, source: d.source ?? "", ...(d.title ? { title: d.title } : {}) });
       return `<div class="cc-pr-diagram">${head}<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(diagKey)}">${renderCodeHtml(d.source ?? "", format)}${cap}</figure></div>`;
     })
     .join("");

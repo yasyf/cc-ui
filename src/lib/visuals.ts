@@ -706,12 +706,13 @@ function layoutFlowMarkup(
   return { width, height, inner: `<g${shiftX || shiftY ? ` transform="translate(${shiftX},${shiftY})"` : ""}>${parts.join("")}</g>` };
 }
 
-export function buildFlowSvgMarkup(format: "mermaid" | "dot", source: string): string | null {
+export function buildFlowSvgMarkup(format: "mermaid" | "dot", source: string, label?: string): string | null {
   const parsed = parseFlowDiagram(format, source);
   if (!parsed) return null;
   const uid = ++flowSvgSeq;
   const markerId = `cc-arr-${uid}`;
   const startId = `cc-arrs-${uid}`;
+  const authoredLabel = label?.replace(/\s+/g, " ").trim();
   const defs = `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--cc-muted,#66706a)"/></marker><marker id="${startId}" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 10 1 L 0 5 L 10 9 z" fill="var(--cc-muted,#66706a)"/></marker></defs>`;
   if (parsed.groups) {
     const panels = parsed.groups.map((g) => ({ title: g.title, ...layoutFlowMarkup(g.nodes, g.edges, parsed.direction, undefined, markerId, startId) }));
@@ -723,19 +724,22 @@ export function buildFlowSvgMarkup(format: "mermaid" | "dot", source: string): s
       return box;
     });
     const height = Math.max(100, y - 10);
-    return `<svg xmlns="${SVG_NS}" class="cc-flow-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(panels.map((p) => p.title).join(" / "))}">${defs}${rows.join("")}</svg>`;
+    const ariaLabel = authoredLabel || panels.map((p) => p.title).join(" / ");
+    return `<svg xmlns="${SVG_NS}" class="cc-flow-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(ariaLabel)}">${defs}${rows.join("")}</svg>`;
   }
   const laid = layoutFlowMarkup(parsed.nodes, parsed.edges, parsed.direction, parsed.inlineGroups, markerId, startId);
-  return `<svg xmlns="${SVG_NS}" class="cc-flow-svg" width="${laid.width}" height="${laid.height}" viewBox="0 0 ${laid.width} ${laid.height}" role="img" aria-label="${format} diagram">${defs}${laid.inner}</svg>`;
+  const ariaLabel = authoredLabel || `${format} diagram`;
+  return `<svg xmlns="${SVG_NS}" class="cc-flow-svg" width="${laid.width}" height="${laid.height}" viewBox="0 0 ${laid.width} ${laid.height}" role="img" aria-label="${esc(ariaLabel)}">${defs}${laid.inner}</svg>`;
 }
 
-export function renderFlowVisual(host: HTMLElement, kind: string, source: string): boolean {
+export function renderFlowVisual(host: HTMLElement, kind: string, source: string, label?: string): boolean {
   if (kind !== "mermaid" && kind !== "dot") return false;
-  const markup = buildFlowSvgMarkup(kind, source);
+  const caption = host.querySelector(":scope > figcaption");
+  const accessibleName = label?.replace(/\s+/g, " ").trim() || caption?.textContent?.replace(/\s+/g, " ").trim() || undefined;
+  const markup = buildFlowSvgMarkup(kind, source, accessibleName);
   if (!markup || typeof DOMParser === "undefined") return false;
   const svg = new DOMParser().parseFromString(markup, "image/svg+xml").documentElement;
   if (!svg || svg.tagName.toLowerCase() !== "svg" || Boolean(svg.querySelector("parsererror"))) return false;
-  const caption = host.querySelector(":scope > figcaption");
   for (const child of Array.from(host.childNodes)) if (child !== caption) child.remove();
   const imported = host.ownerDocument.importNode(svg, true);
   if (caption) host.insertBefore(imported, caption);
