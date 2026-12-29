@@ -113,12 +113,23 @@ main{padding:20px;max-width:1280px;margin:0 auto}
 </body>
 </html>`;
 
-export async function launchChromium(): Promise<Browser> {
-  return chromium.launch({
+const browserScale = new WeakMap<Browser, number>();
+
+export async function launchChromium(options?: { scale?: number }): Promise<Browser> {
+  const scale = options?.scale;
+  const args = ["--disable-gpu", "--no-first-run", "--no-sandbox"];
+  if (scale != null && Number.isFinite(scale) && scale > 0) {
+    args.push(`--force-device-scale-factor=${scale}`);
+  }
+  const browser = await chromium.launch({
     executablePath: findChrome(),
     headless: true,
-    args: ["--disable-gpu", "--no-first-run", "--no-sandbox"],
+    args,
   });
+  if (scale != null && Number.isFinite(scale) && scale > 0) {
+    browserScale.set(browser, scale);
+  }
+  return browser;
 }
 
 function isWithinRoot(target: string, rootDir: string): boolean {
@@ -337,6 +348,30 @@ function tabOutputPathFor(baseOutPath: string, groupName: string, tabLabel: stri
   return `${stem}--tab-${slugPart(groupName, "group")}-${slugPart(tabLabel, `tab-${idx + 1}`)}.png`;
 }
 
+async function waitForFramesToPaint(page: Page): Promise<void> {
+  const twoRafs = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  await page.mainFrame().evaluate(twoRafs);
+  const childFrames = page.frames().filter((f) => f !== page.mainFrame() && !f.isDetached());
+  if (!childFrames.length) return;
+  const prev = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+  try {
+    for (const frame of childFrames) {
+      if (frame.isDetached()) continue;
+      const el = await frame.frameElement();
+      try {
+        const box = await el.boundingBox();
+        if (!box || box.width === 0 || box.height === 0) continue;
+        await el.scrollIntoViewIfNeeded();
+      } finally {
+        await el.dispose();
+      }
+      await frame.evaluate(twoRafs);
+    }
+  } finally {
+    await page.evaluate(({ x, y }) => window.scrollTo(x, y), prev);
+  }
+}
+
 async function waitForPageSettled(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     const el = document.querySelector<HTMLElement>("cc-page");
@@ -354,11 +389,7 @@ async function waitForPageSettled(page: Page): Promise<void> {
     return true;
   });
   await page.evaluate(() => document.fonts.ready);
-  await Promise.all(
-    page.frames().map((f) =>
-      f.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))),
-    ),
-  );
+  await waitForFramesToPaint(page);
 }
 
 async function waitForImagesLoaded(page: Page): Promise<void> {
@@ -368,11 +399,7 @@ async function waitForImagesLoaded(page: Page): Promise<void> {
     const imgs = Array.from(root.querySelectorAll<HTMLImageElement>("img"));
     return imgs.every((img) => img.getBoundingClientRect().width === 0 || img.complete);
   });
-  await Promise.all(
-    page.frames().map((f) =>
-      f.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))),
-    ),
-  );
+  await waitForFramesToPaint(page);
 }
 
 export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
@@ -389,8 +416,10 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
   }
 
   const assetServer = startAssetServer(bundlePath, options.baseDir, options.assetsRoot);
-  const ownedBrowser = !options.browser;
-  const browser = options.browser ?? (await launchChromium());
+  const hasCustom = options.doc.blocks.some((b) => b.kind === "custom");
+  const reuseBrowser = Boolean(options.browser && (!hasCustom || browserScale.get(options.browser) === scale));
+  const ownedBrowser = !reuseBrowser;
+  const browser = reuseBrowser ? options.browser! : await launchChromium({ scale });
   const audits: WidthAudit[] = [];
 
   try {

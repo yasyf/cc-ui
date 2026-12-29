@@ -33,7 +33,7 @@ describe("render gate at 1280px and 390px", () => {
   let browser: Browser;
 
   beforeAll(async () => {
-    browser = await getBrowser();
+    browser = await getBrowser(2);
   }, 45_000);
 
   const assertDistinctRenderWidths = <TAudit extends { readonly width: number }>(
@@ -941,6 +941,115 @@ describe("render gate at 1280px and 390px", () => {
       }
     },
     45_000,
+  );
+
+  test(
+    "cc-ui shot --scale 2 paints an offscreen sandboxed custom frame below arch at real 2x DPR",
+    async () => {
+      const scratch = mkdtempSync(join(tmpdir(), "cc-ui-offscreen-dpr2-"));
+      try {
+        const docPath = join(scratch, "doc.json");
+        const outPng = join(scratch, "shot.png");
+        const archDoc = shop as ArchDoc;
+        const doc: PageDoc = {
+          title: "Offscreen Custom Frame at 2x Scale",
+          blocks: [
+            { kind: "diagram", id: "arch-top", title: "Primary topology", arch: archDoc },
+            { kind: "diagram", id: "arch-mid", title: "Secondary topology", arch: archDoc },
+            {
+              kind: "custom",
+              id: "offscreen-dpr2",
+              title: "Below-the-fold high-DPI canvas",
+              height: 140,
+              html: '<canvas id="c" style="display:block;width:600px;height:120px"></canvas>',
+              code: [
+                "kit.live(() => {",
+                "  requestAnimationFrame(() => {",
+                "    const dpr = window.devicePixelRatio;",
+                '    const c = document.getElementById("c");',
+                "    c.width = Math.round(600 * dpr);",
+                "    c.height = Math.round(120 * dpr);",
+                '    const ctx = c.getContext("2d");',
+                "    for (let x = 0; x < c.width; x++) {",
+                '      ctx.fillStyle = window.origin === "null" && dpr === 2',
+                '        ? (x % 2 === 0 ? "#e03131" : "#1971c2")',
+                '        : "#ffd43b";',
+                "      ctx.fillRect(x, 0, 1, c.height);",
+                "    }",
+                "  });",
+                "});",
+              ].join("\n"),
+            },
+          ],
+        };
+        writeFileSync(docPath, JSON.stringify(doc));
+
+        const cli = resolve(import.meta.dir, "..", "bin", "cc-ui.ts");
+        const proc = Bun.spawnSync(["bun", cli, "shot", docPath, "--width", "1280", "--scale", "2", "--out", outPng]);
+        if (proc.exitCode !== 0) {
+          throw new Error(`cc-ui shot failed (${proc.exitCode}): ${proc.stderr.toString()} ${proc.stdout.toString()}`);
+        }
+        const payload = JSON.parse(proc.stdout.toString()) as {
+          passed: boolean;
+          audits: Array<{ faults: string[]; overflow: boolean; height: number }>;
+        };
+        expect(payload.passed).toBe(true);
+        expect(payload.audits[0]?.faults).toEqual([]);
+        expect(payload.audits[0]?.overflow).toBe(false);
+        expect(payload.audits[0]?.height).toBeGreaterThan(1000);
+
+        const context = await browser.newContext();
+        try {
+          const page = await context.newPage();
+          const pngUrl = `data:image/png;base64,${readFileSync(outPng).toString("base64")}`;
+          const inspected = await page.evaluate(async (src) => {
+            const img = new Image();
+            img.src = src;
+            await img.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            const ctx = canvas.getContext("2d")!;
+            ctx.drawImage(img, 0, 0);
+            const { data, width, height } = ctx.getImageData(0, 1800, img.naturalWidth, img.naturalHeight - 1800);
+            const isRed = (i: number) => data[i]! > 200 && data[i + 1]! < 80 && data[i + 2]! < 80;
+            const isBlue = (i: number) => data[i]! < 80 && data[i + 2]! > 160;
+            let bestSpan = 0;
+            let bestFlips = 0;
+            for (let y = 0; y < height; y++) {
+              let minX = width;
+              let maxX = -1;
+              let flips = 0;
+              const row = y * width * 4;
+              for (let x = 0; x < width; x++) {
+                const i = row + x * 4;
+                const r = isRed(i);
+                const b = isBlue(i);
+                if (r || b) {
+                  if (x < minX) minX = x;
+                  if (x > maxX) maxX = x;
+                  if (x + 1 < width && ((r && isBlue(i + 4)) || (b && isRed(i + 4)))) flips++;
+                }
+              }
+              if (flips > bestFlips) {
+                bestFlips = flips;
+                bestSpan = maxX - minX + 1;
+              }
+            }
+            return { width: img.naturalWidth, height: img.naturalHeight, bestSpan, bestFlips };
+          }, pngUrl);
+          expect(inspected.width).toBe(2560);
+          expect(inspected.height).toBeGreaterThan(2000);
+          expect(inspected.bestSpan).toBeGreaterThanOrEqual(1150);
+          expect(inspected.bestFlips).toBeGreaterThanOrEqual(1000);
+        } finally {
+          await context.close();
+        }
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+    30_000,
   );
 });
 
