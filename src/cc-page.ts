@@ -864,6 +864,7 @@ export class CcPage extends HTMLElement {
         if (e.target === dialog) dialog.close();
       });
       dialog.addEventListener("close", () => {
+        if (dialog.open) return;
         dialog.replaceChildren();
         const returnTo = this.#lightboxReturnFocus;
         this.#lightboxReturnFocus = null;
@@ -925,7 +926,7 @@ export class CcPage extends HTMLElement {
       fig.append(cap);
     }
     dialog.replaceChildren(closeBtn, fig);
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
   }
 
   #openVisualLightbox(hostFig: HTMLElement, svg: SVGSVGElement, trigger?: HTMLElement): void {
@@ -985,7 +986,7 @@ export class CcPage extends HTMLElement {
       fig.append(cap);
     }
     dialog.replaceChildren(closeBtn, fig);
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
   }
 
   #handleTimeUpdate(event: Event): void {
