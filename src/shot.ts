@@ -113,23 +113,17 @@ main{padding:20px;max-width:1280px;margin:0 auto}
 </body>
 </html>`;
 
-const browserScale = new WeakMap<Browser, number>();
-
 export async function launchChromium(options?: { scale?: number }): Promise<Browser> {
   const scale = options?.scale;
   const args = ["--disable-gpu", "--no-first-run", "--no-sandbox"];
   if (scale != null && Number.isFinite(scale) && scale > 0) {
     args.push(`--force-device-scale-factor=${scale}`);
   }
-  const browser = await chromium.launch({
+  return chromium.launch({
     executablePath: findChrome(),
     headless: true,
     args,
   });
-  if (scale != null && Number.isFinite(scale) && scale > 0) {
-    browserScale.set(browser, scale);
-  }
-  return browser;
 }
 
 function isWithinRoot(target: string, rootDir: string): boolean {
@@ -416,10 +410,8 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
   }
 
   const assetServer = startAssetServer(bundlePath, options.baseDir, options.assetsRoot);
-  const hasCustom = options.doc.blocks.some((b) => b.kind === "custom");
-  const reuseBrowser = Boolean(options.browser && (!hasCustom || browserScale.get(options.browser) === scale));
-  const ownedBrowser = !reuseBrowser;
-  const browser = reuseBrowser ? options.browser! : await launchChromium({ scale });
+  const ownedBrowser = !options.browser;
+  const browser = options.browser ?? (await launchChromium({ scale }));
   const audits: WidthAudit[] = [];
 
   try {
