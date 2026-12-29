@@ -24,7 +24,7 @@ import { renderCalloutBlock, renderCompareBlock, renderRiskBlock, renderStoryBlo
 import { renderLiveBlock } from "../src/blocks/queue.ts";
 import { renderTasksBlock } from "../src/blocks/tasks.ts";
 import { clock } from "../src/lib/dom.ts";
-import { renderChartSvg } from "../src/lib/visuals.ts";
+import { buildFlowSvgMarkup, renderChartSvg } from "../src/lib/visuals.ts";
 import type { ArchDoc, PageDoc, SubjectRow, TaskRow } from "../src/types.ts";
 import { getBrowser } from "./browser.ts";
 import shop from "./fixtures/arch-shop.json";
@@ -1708,4 +1708,114 @@ test("code block renders its language, source, and caption together", () => {
     "const retries = 3;",
   );
   expect(figure).toContain("<figcaption>Retry cap for replica reads.</figcaption>");
+});
+
+test("buildFlowSvgMarkup renders Mermaid flowcharts and DOT graphs with invisible edges, forward subgraphs, wrapping, labels, fallbacks, and self-contained dist", () => {
+  const rectOf = (markup: string, id: string) => {
+    const m = markup.match(new RegExp(`data-node-id="${id}"><rect x="([\\d.]+)" y="([\\d.]+)" width="([\\d.]+)" height="([\\d.]+)"`));
+    return m ? { x: +m[1]!, y: +m[2]!, w: +m[3]!, h: +m[4]! } : null;
+  };
+
+  const flowSrc = [
+    "flowchart TD",
+    "  %% Synthetic flowchart forms",
+    '  client(["Browser (v2)<br/>client"]):::live;',
+    '  subgraph backend["Backend cluster"]',
+    '    gw["API [edge]"]:::live',
+    '    dec{"Quota ok?"}',
+    '    db[("Store (NVMe)")]',
+    '    audit[["Audit log"]]',
+    "  end",
+    "  client -- HTTPS --> gw; gw --> dec",
+    "  dec -->|Yes| db & audit",
+    "  dec -. 1.5s retry .-> retry([Retry queue])",
+    "  db ==>|flush| sink((Archive))",
+    "  classDef live fill:#eef",
+  ].join("\n");
+  const svg = buildFlowSvgMarkup("mermaid", flowSrc) ?? "";
+  expect(svg).toContain('data-group-id="backend"');
+  expect(svg).toContain("Backend cluster");
+  expect(svg).toContain("Browser (v2)");
+  expect(svg).toContain("API [edge]");
+  expect(svg).toContain("Quota ok?");
+  expect(svg).toContain("1.5s retry");
+  expect(svg).toContain("HTTPS");
+  expect(svg).toContain("Archive");
+  expect(svg).toContain("<polygon");
+  expect(buildFlowSvgMarkup("mermaid", "flowchart TD\n  A --> --> [")).toBeNull();
+  expect(buildFlowSvgMarkup("mermaid", "sequenceDiagram\n  Alice->>Bob: Hello")).toBeNull();
+
+  const flat = buildFlowSvgMarkup("mermaid", "flowchart LR\n  first[Collect] ~~~ second[Sort] ~~~ third[Archive]") ?? "";
+  expect(flat).toContain("cc-flow-svg");
+  expect(flat).not.toContain('class="cc-flow-edge');
+  const r1 = rectOf(flat, "first");
+  const r2 = rectOf(flat, "second");
+  const r3 = rectOf(flat, "third");
+  expect(Boolean(r1 && r2 && r3 && r1.x + r1.w < r2.x && r2.x + r2.w < r3.x)).toBe(true);
+
+  const grouped =
+    buildFlowSvgMarkup(
+      "mermaid",
+      'flowchart TD\n  subgraph S1["Stage one"]\n    a[Draft] ~~~ b[Check]\n  end\n  subgraph S2["Stage two"]\n    c[Pack]\n  end\n  S1 ~~~ S2',
+    ) ?? "";
+  expect(grouped).toContain("cc-flow-group-title");
+  expect(grouped).toContain("Stage one");
+  expect(grouped).toContain("Stage two");
+  expect(grouped).not.toContain('class="cc-flow-edge');
+  const ra = rectOf(grouped, "a");
+  const rb = rectOf(grouped, "b");
+  expect(Boolean(ra && rb && ra.y + ra.h < rb.y)).toBe(true);
+
+  const linkFirst =
+    buildFlowSvgMarkup(
+      "mermaid",
+      'flowchart LR\n  Before ~~~ After\n  subgraph Before["Before (today)"]\n    b1[Ingest] --> b2[Check]\n  end\n  subgraph After["After (next)"]\n    a1[Ingest] --> a2[Fast check]\n  end',
+    ) ?? "";
+  expect(linkFirst.match(/cc-flow-group-title/g)?.length).toBe(2);
+  expect(linkFirst).toContain("Before (today)");
+  expect(linkFirst).toContain("After (next)");
+  expect(linkFirst).not.toContain('data-node-id="Before"');
+  expect(linkFirst).not.toContain('data-node-id="After"');
+
+  const inline =
+    buildFlowSvgMarkup(
+      "mermaid",
+      'flowchart LR\n  lead[Start]\n  subgraph G["Workers"]\n    w1[First] ~~~ w2[Second]\n  end\n  lead ~~~ G',
+    ) ?? "";
+  expect(inline).toContain('data-group-id="G"');
+  expect(inline).not.toContain('class="cc-flow-edge');
+  const rl = rectOf(inline, "lead");
+  const rw1 = rectOf(inline, "w1");
+  const rw2 = rectOf(inline, "w2");
+  expect(Boolean(rl && rw1 && rw2 && rl.x + rl.w < rw1.x && rw1.x + rw1.w < rw2.x)).toBe(true);
+  expect(buildFlowSvgMarkup("mermaid", "flowchart TD\n  A ~~~ ~~~ [")).toBeNull();
+
+  const wrapped = buildFlowSvgMarkup("mermaid", "flowchart LR\n  a[Collect every blue ticket] --> b[Sort]") ?? "";
+  expect(wrapped).toContain("Collect every blue");
+  expect(wrapped).toContain(">ticket</tspan>");
+  expect(wrapped).toContain(">Sort</tspan>");
+  expect(wrapped).not.toContain("…");
+  const wrA = rectOf(wrapped, "a");
+  const wrB = rectOf(wrapped, "b");
+  expect(Boolean(wrA && wrB && wrA.x + wrA.w < wrB.x && wrA.h >= 56)).toBe(true);
+
+  const dotInline = buildFlowSvgMarkup("dot", "digraph { a -> b }") ?? "";
+  expect(dotInline).toContain('data-node-id="a"');
+  expect(dotInline).toContain('data-node-id="b"');
+  expect(dotInline).toContain('data-from="a" data-to="b"');
+  const dotRich =
+    buildFlowSvgMarkup(
+      "dot",
+      'digraph G {\n  rankdir=TB;\n  a [label="Ingest\\nAPI"];\n  b [label="Store", shape=cylinder];\n  a -> b [label="append", style=dashed];\n}',
+    ) ?? "";
+  expect(dotRich).toContain("Ingest");
+  expect(dotRich).toContain("API");
+  expect(dotRich).toContain("append");
+  expect(dotRich).toContain('stroke-dasharray="5 4"');
+  expect(dotRich).toContain("<ellipse");
+  expect(buildFlowSvgMarkup("dot", "digraph { a -> }")).toBeNull();
+
+  const bundle = readFileSync(resolve(import.meta.dir, "..", "dist", "cc-page.js"), "utf8");
+  expect(bundle).not.toMatch(/\bimport\s*\(/);
+  expect(bundle).not.toMatch(/https?:\/\/(cdn\.|unpkg\.com|esm\.sh|cdn\.jsdelivr\.net)/);
 });

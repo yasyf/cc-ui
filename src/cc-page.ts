@@ -15,6 +15,7 @@ import { mount as mountArch, type ArchHandle } from "./arch-map.js";
 import { hashKey, patch, safeHref, safeMediaSrc } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
+import { renderFlowVisual } from "./lib/visuals.ts";
 import {
   blockKeyOf,
   renderPageHtml,
@@ -79,6 +80,7 @@ export class CcPage extends HTMLElement {
   #now: number | null = null;
   #cardRenderer: CardRenderer | null = null;
   #visualRenderer: VisualRenderer | null = null;
+  #visualRenderSeq = 0;
   #loadSteps: RunStepsLoader | null = null;
   #storySteps = new Map<string, number>();
   #groupTabs = new Map<string, number>();
@@ -127,6 +129,7 @@ export class CcPage extends HTMLElement {
 
   disconnectedCallback(): void {
     window.removeEventListener("message", this.#onMessage);
+    this.#visualRenderSeq += 1;
     this.#clearArchMounts();
     this.#scrollObserver?.disconnect();
     this.#scrollObserver = null;
@@ -228,6 +231,7 @@ export class CcPage extends HTMLElement {
 
   #render(): void {
     if (!this.#doc) {
+      this.#visualRenderSeq += 1;
       this.#clearArchMounts();
       this.#clearCardHosts();
       this.#liveRuns.clear();
@@ -259,7 +263,7 @@ export class CcPage extends HTMLElement {
     this.#syncCardHosts(hostedCards);
     this.#syncArchMounts(archMounts);
     this.#syncCustomFrames();
-    if (this.#visualRenderer) this.#applyVisualRenderer(visualMounts);
+    this.#applyVisualRenderer(visualMounts);
     this.dataset.ccState = "ready";
   }
 
@@ -467,25 +471,45 @@ export class CcPage extends HTMLElement {
     this.#sizeVisualSvg(svg, track);
     this.#bindScrollBox(box, track);
     requestAnimationFrame(() => {
-      if (box && track) this.#updateScrollBox(box, track);
+      if (box && track && svg.isConnected) {
+        this.#sizeVisualSvg(svg, track);
+        this.#updateScrollBox(box, track);
+      }
     });
   }
 
   #applyVisualRenderer(slots: VisualMountSlot[]): void {
-    const renderer = this.#visualRenderer;
-    if (!renderer) return;
+    const seq = ++this.#visualRenderSeq;
+    if (!slots.length) return;
+    const hostRenderer = this.#visualRenderer;
     for (const { key, format, source } of slots) {
       const fig = this.#root.querySelector<HTMLElement>(`[data-cc-visual-key="${CSS.escape(key)}"]`);
       if (!fig) continue;
+      const finish = (handled: boolean) => {
+        if (!fig.isConnected || this.#visualRenderSeq !== seq) return;
+        if (!handled) renderFlowVisual(fig, format, source);
+        this.#enhanceVisual(fig);
+        fig.dataset.ccVisualState = "ready";
+      };
+      if (!hostRenderer) {
+        finish(false);
+        continue;
+      }
       fig.dataset.ccVisualState = "loading";
-      Promise.resolve(renderer(fig, format, source))
-        .then(() => {
-          if (fig.isConnected) this.#enhanceVisual(fig);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (fig.isConnected) fig.dataset.ccVisualState = "ready";
-        });
+      let result: Promise<boolean> | boolean;
+      try {
+        result = hostRenderer(fig, format, source);
+      } catch {
+        finish(false);
+        continue;
+      }
+      if (result && typeof (result as Promise<boolean>).then === "function") {
+        void (result as Promise<boolean>)
+          .then((handled) => finish(Boolean(handled)))
+          .catch(() => finish(false));
+      } else {
+        finish(Boolean(result));
+      }
     }
   }
 

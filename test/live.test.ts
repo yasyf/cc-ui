@@ -1775,9 +1775,9 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
-    "visualRenderer draws every source diagram with its format and source, and leaves arch diagrams to arch-map",
+    "built-in flowchart/DOT rendering draws without visualRenderer, pans wide flows, preserves fallbacks and explicit hooks, and leaves arch to arch-map",
     async () => {
-      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const page = await context.newPage();
       await page.goto(server.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
@@ -1785,35 +1785,84 @@ describe("live updates, events, and sandboxed custom block", () => {
       const doc: PageDoc = {
         title: "Host Diagram Test",
         blocks: [
-          { kind: "diagram", id: "flow", title: "Flow", source: "flowchart LR\n  A --> B" },
+          {
+            kind: "diagram",
+            id: "flow",
+            title: "Flow",
+            source: "flowchart LR\n  a[Ingest] --> b[Validate] --> c[Batch] --> d[Flush] --> e[Archive]",
+          },
           { kind: "diagram", id: "dot", format: "dot", source: "digraph { a -> b }", caption: "Two steps" },
+          { kind: "diagram", id: "seq", format: "mermaid", source: "sequenceDiagram\n  Alice->>Bob: Ping" },
           { kind: "diagram", id: "arch", arch: shop as ArchDoc },
         ],
       };
 
-      const res = await page.evaluate((d) => {
+      const res = await page.evaluate(async (d) => {
         const el = document.querySelector("cc-page") as HTMLElement & {
           doc: unknown;
           visualRenderer: ((host: HTMLElement, kind: string, source: string) => boolean) | null;
         };
         el.doc = d;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const root = el.shadowRoot!;
-        const fallback = Array.from(root.querySelectorAll<HTMLElement>("figure[data-cc-visual-key] .cc-code-lang")).map((n) => n.textContent);
+        const flowFig = root.querySelector<HTMLElement>('[data-cc-visual-key="flow"]')!;
+        const dotFig = root.querySelector<HTMLElement>('[data-cc-visual-key="dot"]')!;
+        const seqFig = root.querySelector<HTMLElement>('[data-cc-visual-key="seq"]')!;
+        const flowTrack = flowFig.querySelector<HTMLElement>("[data-cc-scroll-track]");
+        const flowBox = flowFig.querySelector<HTMLElement>("[data-cc-scroll-box]");
+        const builtIn = {
+          flowSvg: Boolean(flowFig.querySelector("svg.cc-flow-svg")),
+          dotSvg: Boolean(dotFig.querySelector("svg.cc-flow-svg")),
+          dotCaption: dotFig.querySelector("figcaption")?.textContent ?? "",
+          seqFallback: seqFig.querySelector(".cc-code-lang")?.textContent ?? "",
+          seqHasSvg: Boolean(seqFig.querySelector("svg")),
+          archHosts: root.querySelectorAll("[data-cc-arch-key]").length,
+          panScrollable: Boolean(flowTrack && flowTrack.scrollWidth > flowTrack.clientWidth),
+          panHint: flowBox?.dataset.scrollRight ?? "",
+          pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        };
+
+        el.visualRenderer = (host, kind) => {
+          if (kind !== "mermaid") return false;
+          host.replaceChildren(Object.assign(document.createElement("div"), { className: "host-partial", textContent: kind }));
+          return true;
+        };
+        const partial = {
+          flowHost: Boolean(root.querySelector('[data-cc-visual-key="flow"] .host-partial')),
+          dotBuiltIn: Boolean(root.querySelector('[data-cc-visual-key="dot"] svg.cc-flow-svg')),
+        };
+
         const calls: Array<{ key: string; kind: string; source: string }> = [];
         el.visualRenderer = (host, kind, source) => {
           calls.push({ key: host.dataset.ccVisualKey ?? "", kind, source });
           host.replaceChildren(Object.assign(document.createElement("div"), { className: "host-drawn", textContent: kind }));
           return true;
         };
-        return { fallback, calls, drawn: root.querySelectorAll(".host-drawn").length };
+        return { builtIn, partial, calls, drawn: root.querySelectorAll(".host-drawn").length };
       }, doc);
 
-      expect(res.fallback).toEqual(["mermaid", "dot"]);
+      expect(res.builtIn).toEqual({
+        flowSvg: true,
+        dotSvg: true,
+        dotCaption: "Two steps",
+        seqFallback: "mermaid",
+        seqHasSvg: false,
+        archHosts: 1,
+        panScrollable: true,
+        panHint: "1",
+        pageOverflow: false,
+      });
+      expect(res.partial).toEqual({ flowHost: true, dotBuiltIn: true });
       expect(res.calls).toEqual([
-        { key: "flow", kind: "mermaid", source: "flowchart LR\n  A --> B" },
+        {
+          key: "flow",
+          kind: "mermaid",
+          source: "flowchart LR\n  a[Ingest] --> b[Validate] --> c[Batch] --> d[Flush] --> e[Archive]",
+        },
         { key: "dot", kind: "dot", source: "digraph { a -> b }" },
+        { key: "seq", kind: "mermaid", source: "sequenceDiagram\n  Alice->>Bob: Ping" },
       ]);
-      expect(res.drawn).toBe(2);
+      expect(res.drawn).toBe(3);
       await context.close();
     },
     20_000,
