@@ -109,7 +109,10 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
 
   switch (block.kind) {
     case "text":
-      return renderTextBlock(block);
+      return renderTextBlock(
+        block,
+        state.visualMounts ? { mounts: state.visualMounts, keyPrefix: `${key}:${index}` } : undefined,
+      );
     case "story":
       return renderStoryBlock(block, key, state.storySteps.get(key) ?? 0);
     case "callout":
@@ -175,13 +178,18 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     case "image":
       return renderImageBlock(block, `${key}:${index}`);
     case "diagram": {
-      const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
+      const capText = block.caption?.trim() ?? "";
+      const cap = capText ? `<figcaption>${inline(capText)}</figcaption>` : "";
       if (block.arch) {
         return `<figure class="cc-visual">${mountArchSlot(state, `${key}:${index}`, block.arch)}${cap}</figure>`;
       }
+      const source = block.source ?? "";
+      if (!source.trim()) {
+        return cap ? `<figure class="cc-visual">${cap}</figure>` : "";
+      }
       const format = block.format ?? "mermaid";
-      state.visualMounts?.push({ key, format, source: block.source ?? "", ...(block.title ? { title: block.title } : {}) });
-      return `<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(block.source ?? "", format)}${cap}</figure>`;
+      state.visualMounts?.push({ key, format, source, ...(block.title ? { title: block.title } : {}) });
+      return `<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(source, format)}${cap}</figure>`;
     }
     case "chart": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
@@ -241,6 +249,7 @@ function renderCard(block: Block, key: string, index: number, state: RenderState
   const heading = !bare && !suppressTitle && block.title ? `<h2 class="cc-block-title">${esc(block.title)}</h2>` : "";
   const intro = !bare && hasIntro ? `<p class="cc-block-intro">${inline(block.text!)}</p>` : "";
   const content = `${heading}${intro}${inner}`;
+  if (block.kind === "diagram" && !content) return "";
   if (bare) return `<div class="cc-tab-inner" data-key="${esc(key)}" data-cc-block="${kind}">${content}</div>`;
   return `<section class="cc-block kind-${kind}" data-key="${esc(key)}" data-cc-block="${kind}">${content}</section>`;
 }

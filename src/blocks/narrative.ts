@@ -12,11 +12,12 @@ import type {
 } from "../types.ts";
 import { esc, statusTone } from "../lib/dom.ts";
 import { inline, prose, renderTable } from "../lib/prose.ts";
+import type { ProseVisuals } from "../lib/prose.ts";
 import { renderCodeHtml } from "../lib/visuals.ts";
 import { renderImageFigure } from "./media.ts";
 
-export function renderTextBlock(block: TextBlock): string {
-  return `<div class="cc-prose">${prose(block.text)}</div>`;
+export function renderTextBlock(block: TextBlock, visuals?: ProseVisuals): string {
+  return `<div class="cc-prose">${prose(block.text, visuals)}</div>`;
 }
 
 export function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep: number): string {
