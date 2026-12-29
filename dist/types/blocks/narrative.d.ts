@@ -1,5 +1,6 @@
 import type { BeforeAfterBlock, CalloutBlock, CompareBlock, OptionsBlock, RiskBlock, StatusBlock, StoryBlock, TableBlock, TextBlock } from "../types.ts";
-export declare function renderTextBlock(block: TextBlock): string;
+import type { ProseVisuals } from "../lib/prose.ts";
+export declare function renderTextBlock(block: TextBlock, visuals?: ProseVisuals): string;
 export declare function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep: number): string;
 export declare function renderCalloutBlock(block: CalloutBlock): string;
 export declare function renderRiskBlock(block: RiskBlock): string;

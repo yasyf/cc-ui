@@ -22,8 +22,11 @@ import type {
 } from "../types.ts";
 import { clock, counted, esc, hashKey, safeHref, statusTone } from "../lib/dom.ts";
 import { inline, prose, renderLink } from "../lib/prose.ts";
+import type { VisualMountSlot } from "../lib/prose.ts";
 import { renderCodeHtml } from "../lib/visuals.ts";
 import { renderImageFigure, renderVideoFigure } from "./media.ts";
+
+export type { VisualMountSlot };
 
 export interface HostedCardSlot {
   slotName: string;
@@ -33,13 +36,6 @@ export interface HostedCardSlot {
 export interface ArchMountSlot {
   key: string;
   doc: ArchDoc;
-}
-
-export interface VisualMountSlot {
-  key: string;
-  format: string;
-  source: string;
-  title?: string;
 }
 
 export interface PrMountTargets {
@@ -268,16 +264,23 @@ function renderPrDiagrams(pr: PrRow, mounts: PrMountTargets | undefined, keyPref
     .map((d, i) => {
       const diagKey = `${keyPrefix}-diag-${i}`;
       const head = d.title ? `<span class="cc-eyebrow">${esc(d.title)}</span>` : "";
-      const cap = d.caption ? `<figcaption>${inline(d.caption)}</figcaption>` : "";
+      const capText = d.caption?.trim() ?? "";
+      const cap = capText ? `<figcaption>${inline(capText)}</figcaption>` : "";
       if (d.arch) {
         mounts?.archMounts.push({ key: diagKey, doc: d.arch });
         return `<div class="cc-pr-diagram">${head}<figure class="cc-visual"><div class="cc-arch-host" data-key="arch-host-${esc(diagKey)}" data-preserve data-cc-arch-key="${esc(diagKey)}"></div>${cap}</figure></div>`;
       }
+      const source = d.source ?? "";
+      if (!source.trim()) {
+        return head || cap ? `<div class="cc-pr-diagram">${head}${cap ? `<figure class="cc-visual">${cap}</figure>` : ""}</div>` : "";
+      }
       const format = d.format ?? "mermaid";
-      mounts?.visualMounts?.push({ key: diagKey, format, source: d.source ?? "", ...(d.title ? { title: d.title } : {}) });
-      return `<div class="cc-pr-diagram">${head}<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(diagKey)}">${renderCodeHtml(d.source ?? "", format)}${cap}</figure></div>`;
+      mounts?.visualMounts?.push({ key: diagKey, format, source, ...(d.title ? { title: d.title } : {}) });
+      return `<div class="cc-pr-diagram">${head}<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(diagKey)}">${renderCodeHtml(source, format)}${cap}</figure></div>`;
     })
+    .filter(Boolean)
     .join("");
+  if (!items) return "";
   return `<section class="cc-pr-diagrams" data-pr-section="diagrams">${items}</section>`;
 }
 
@@ -293,27 +296,30 @@ const PR_SECTION_ORDER: ReadonlyArray<readonly [keyof Omit<PrSections, "body">, 
   ["staging", "Staging"],
 ];
 
-function renderPrSections(pr: PrRow): string {
+function renderPrSections(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr"): string {
   const s = pr.sections;
   if (!s) return "";
+  const visualMounts = mounts?.visualMounts;
   const blocks: string[] = [];
   for (const [field, label] of PR_SECTION_ORDER) {
     const val = s[field];
     if (!val || !val.trim()) continue;
     const toneCls = field === "stored_data" ? " highlight-warn" : field === "staging" ? " highlight-good" : "";
+    const proseHtml = prose(val, visualMounts ? { mounts: visualMounts, keyPrefix: `${keyPrefix}-sec-${field}` } : undefined);
     blocks.push(
-      `<div class="cc-pr-section${toneCls}" data-pr-body="${esc(field)}"><span class="cc-eyebrow">${esc(label)}</span><div class="cc-prose">${prose(val)}</div></div>`,
+      `<div class="cc-pr-section${toneCls}" data-pr-body="${esc(field)}"><span class="cc-eyebrow">${esc(label)}</span><div class="cc-prose">${proseHtml}</div></div>`,
     );
   }
   const rawBody = s.body?.trim();
   if (rawBody) {
+    const bodyHtml = prose(rawBody, visualMounts ? { mounts: visualMounts, keyPrefix: `${keyPrefix}-sec-body` } : undefined);
     if (blocks.length) {
       blocks.push(
-        `<details class="cc-fold-inline cc-pr-raw-body" data-key="pr-body-${esc(pr.id)}"><summary>Full description</summary><div class="cc-prose">${prose(rawBody)}</div></details>`,
+        `<details class="cc-fold-inline cc-pr-raw-body" data-key="pr-body-${esc(pr.id)}"><summary>Full description</summary><div class="cc-prose">${bodyHtml}</div></details>`,
       );
     } else {
       blocks.push(
-        `<div class="cc-pr-section" data-pr-body="body"><span class="cc-eyebrow">Description</span><div class="cc-prose">${prose(rawBody)}</div></div>`,
+        `<div class="cc-pr-section" data-pr-body="body"><span class="cc-eyebrow">Description</span><div class="cc-prose">${bodyHtml}</div></div>`,
       );
     }
   }
@@ -482,7 +488,7 @@ export function renderPrCard(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr
 
   const mediaHtml = renderPrMedia(pr, `${keyPrefix}-${pr.id}`);
   const diagramsHtml = renderPrDiagrams(pr, mounts, `${keyPrefix}-${pr.id}`);
-  const sectionsHtml = renderPrSections(pr);
+  const sectionsHtml = renderPrSections(pr, mounts, `${keyPrefix}-${pr.id}`);
   const stackHtml = renderPrStack(pr);
 
   const filesFold =
