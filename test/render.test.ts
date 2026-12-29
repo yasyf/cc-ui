@@ -972,8 +972,8 @@ describe("render gate at 1280px and 390px", () => {
                 '    const ctx = c.getContext("2d");',
                 "    for (let x = 0; x < c.width; x++) {",
                 '      ctx.fillStyle = window.origin === "null" && dpr === 2',
-                '        ? (x % 2 === 0 ? "#1b8a5a" : "#1971c2")',
-                '        : "#e03131";',
+                '        ? (x % 2 === 0 ? "#e03131" : "#1971c2")',
+                '        : "#ffd43b";',
                 "      ctx.fillRect(x, 0, 1, c.height);",
                 "    }",
                 "  });",
@@ -1012,8 +1012,8 @@ describe("render gate at 1280px and 390px", () => {
             const ctx = canvas.getContext("2d")!;
             ctx.drawImage(img, 0, 0);
             const { data, width, height } = ctx.getImageData(0, 1800, img.naturalWidth, img.naturalHeight - 1800);
-            const isGreen = (i: number) => data[i]! < 80 && data[i + 1]! > 120 && data[i + 2]! < 120;
-            const isBlue = (i: number) => data[i]! < 80 && data[i + 1]! < 140 && data[i + 2]! > 160;
+            const isRed = (i: number) => data[i]! > 200 && data[i + 1]! < 80 && data[i + 2]! < 80;
+            const isBlue = (i: number) => data[i]! < 80 && data[i + 2]! > 160;
             let bestSpan = 0;
             let bestFlips = 0;
             for (let y = 0; y < height; y++) {
@@ -1023,17 +1023,17 @@ describe("render gate at 1280px and 390px", () => {
               const row = y * width * 4;
               for (let x = 0; x < width; x++) {
                 const i = row + x * 4;
-                const g = isGreen(i);
+                const r = isRed(i);
                 const b = isBlue(i);
-                if (g || b) {
+                if (r || b) {
                   if (x < minX) minX = x;
                   if (x > maxX) maxX = x;
-                  if (x + 1 < width && ((g && isBlue(i + 4)) || (b && isGreen(i + 4)))) flips++;
+                  if (x + 1 < width && ((r && isBlue(i + 4)) || (b && isRed(i + 4)))) flips++;
                 }
               }
-              if (maxX - minX + 1 > bestSpan) {
-                bestSpan = maxX - minX + 1;
+              if (flips > bestFlips) {
                 bestFlips = flips;
+                bestSpan = maxX - minX + 1;
               }
             }
             return { width: img.naturalWidth, height: img.naturalHeight, bestSpan, bestFlips };
