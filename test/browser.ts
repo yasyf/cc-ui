@@ -8,7 +8,7 @@ let shared: Promise<Browser> | null = null;
 
 export function getBrowser(): Promise<Browser> {
   if (!shared) {
-    shared = launchChromium().catch((err) => {
+    shared = launchChromium({ scale: 2 }).catch((err) => {
       shared = null;
       throw err;
     });

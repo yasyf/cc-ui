@@ -113,12 +113,23 @@ main{padding:20px;max-width:1280px;margin:0 auto}
 </body>
 </html>`;
 
-export async function launchChromium(): Promise<Browser> {
-  return chromium.launch({
+const browserScale = new WeakMap<Browser, number>();
+
+export async function launchChromium(options?: { scale?: number }): Promise<Browser> {
+  const scale = options?.scale;
+  const args = ["--disable-gpu", "--no-first-run", "--no-sandbox"];
+  if (scale != null && Number.isFinite(scale) && scale > 0) {
+    args.push(`--force-device-scale-factor=${scale}`);
+  }
+  const browser = await chromium.launch({
     executablePath: findChrome(),
     headless: true,
-    args: ["--disable-gpu", "--no-first-run", "--no-sandbox"],
+    args,
   });
+  if (scale != null && Number.isFinite(scale) && scale > 0) {
+    browserScale.set(browser, scale);
+  }
+  return browser;
 }
 
 function isWithinRoot(target: string, rootDir: string): boolean {
@@ -249,14 +260,19 @@ export function startAssetServer(
   return { url: `http://127.0.0.1:${server.port}${entryPath}`, stop: () => server.stop(true) };
 }
 
-export async function auditRenderedPage(page: Page, width: number, runtimeErrors: string[]): Promise<WidthAudit> {
+export async function auditRenderedPage(
+  page: Page,
+  width: number,
+  runtimeErrors: string[],
+  expectedScale?: number,
+): Promise<WidthAudit> {
   const result = await page.evaluate(() => {
     const faults: string[] = [];
     const el = document.querySelector<HTMLElement>("cc-page");
-    if (!el) return { overflow: true, scrollWidth: 0, innerWidth: window.innerWidth, height: 0, faults: ["missing <cc-page>"] };
+    if (!el) return { overflow: true, scrollWidth: 0, innerWidth: window.innerWidth, height: 0, devicePixelRatio: window.devicePixelRatio, faults: ["missing <cc-page>"] };
     if (el.dataset.ccState !== "ready") faults.push(`cc-page state is ${el.dataset.ccState ?? "unset"}`);
     const root = el.shadowRoot;
-    if (!root) return { overflow: true, scrollWidth: 0, innerWidth: window.innerWidth, height: 0, faults: ["missing shadowRoot"] };
+    if (!root) return { overflow: true, scrollWidth: 0, innerWidth: window.innerWidth, height: 0, devicePixelRatio: window.devicePixelRatio, faults: ["missing shadowRoot"] };
     const mount = root.querySelector<HTMLElement>(".cc-mount");
     if (!mount || !mount.innerText.trim()) faults.push("rendered page is blank");
     const blocks = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-block], .cc-tabs, .cc-fold"));
@@ -297,9 +313,38 @@ export async function auditRenderedPage(page: Page, width: number, runtimeErrors
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth: window.innerWidth,
       height: Math.ceil(document.documentElement.scrollHeight),
+      devicePixelRatio: window.devicePixelRatio,
       faults,
     };
   });
+
+  const scaleFaults: string[] = [];
+  if (expectedScale != null) {
+    if (Math.abs(result.devicePixelRatio - expectedScale) > 0.01) {
+      scaleFaults.push(`page devicePixelRatio=${result.devicePixelRatio} != expected scale ${expectedScale}`);
+    }
+    for (const frame of page.frames()) {
+      if (frame === page.mainFrame() || frame.isDetached()) continue;
+      const frameEl = await frame.frameElement().catch(() => null);
+      if (!frameEl) continue;
+      let info: { id: string; visible: boolean } | null = null;
+      try {
+        info = await frameEl.evaluate((node) => {
+          if (!(node instanceof Element)) return null;
+          const id = node.getAttribute("data-cc-frame");
+          const r = node.getBoundingClientRect();
+          return id ? { id, visible: r.width > 0 && r.height > 0 } : null;
+        });
+      } finally {
+        await frameEl.dispose();
+      }
+      if (!info || !info.visible) continue;
+      const frameDpr = await frame.evaluate(() => window.devicePixelRatio);
+      if (Math.abs(frameDpr - expectedScale) > 0.01) {
+        scaleFaults.push(`custom frame ${info.id} devicePixelRatio=${frameDpr} != expected scale ${expectedScale}`);
+      }
+    }
+  }
 
   return {
     width,
@@ -307,7 +352,7 @@ export async function auditRenderedPage(page: Page, width: number, runtimeErrors
     overflow: result.overflow,
     scrollWidth: result.scrollWidth,
     innerWidth: result.innerWidth,
-    faults: [...result.faults, ...runtimeErrors],
+    faults: [...result.faults, ...scaleFaults, ...runtimeErrors],
   };
 }
 
@@ -337,12 +382,63 @@ function tabOutputPathFor(baseOutPath: string, groupName: string, tabLabel: stri
   return `${stem}--tab-${slugPart(groupName, "group")}-${slugPart(tabLabel, `tab-${idx + 1}`)}.png`;
 }
 
+const waitAnimationFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+const waitTwoAnimationFrames = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+
+async function withScrollRestored(page: Page, fn: (markScrolled: () => void) => Promise<void>): Promise<void> {
+  const prev = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+  let scrolled = false;
+  try {
+    await fn(() => {
+      scrolled = true;
+    });
+  } finally {
+    if (scrolled) {
+      await page.evaluate(({ x, y }) => window.scrollTo({ left: x, top: y, behavior: "instant" }), prev);
+    }
+  }
+}
+
+async function waitForFramesToPaint(page: Page): Promise<void> {
+  await page.mainFrame().evaluate(waitTwoAnimationFrames);
+  const childFrames = page.frames().filter((f) => f !== page.mainFrame() && !f.isDetached());
+  if (!childFrames.length) return;
+
+  await withScrollRestored(page, async (markScrolled) => {
+    for (const frame of childFrames) {
+      if (frame.isDetached()) continue;
+      const frameEl = await frame.frameElement().catch(() => null);
+      if (!frameEl) continue;
+      let status: "hidden" | "visible" | "scrolled";
+      try {
+        status = await frameEl.evaluate((node) => {
+          if (!(node instanceof Element)) return "hidden" as const;
+          const r = node.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return "hidden" as const;
+          if (r.bottom > 1 && r.top < window.innerHeight - 1 && r.right > 1 && r.left < window.innerWidth - 1) {
+            return "visible" as const;
+          }
+          node.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+          return "scrolled" as const;
+        });
+      } finally {
+        await frameEl.dispose();
+      }
+      if (status === "hidden") continue;
+      if (status === "scrolled") {
+        markScrolled();
+        await page.mainFrame().evaluate(waitAnimationFrame);
+      }
+      await frame.evaluate(waitTwoAnimationFrames);
+    }
+  });
+  await page.mainFrame().evaluate(waitAnimationFrame);
+}
+
 async function waitForPageSettled(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     const el = document.querySelector<HTMLElement>("cc-page");
     if (!el || el.dataset.ccState !== "ready" || !el.shadowRoot) return false;
-    const frames = Array.from(el.shadowRoot.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"));
-    if (!frames.every((f) => f.dataset.kitState === "ready" || f.dataset.kitState === "failed")) return false;
     const arches = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
     if (!arches.every((a) => a.getBoundingClientRect().width === 0 || a.dataset.archState === "ready")) return false;
     const visuals = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-visual-state]"));
@@ -353,12 +449,41 @@ async function waitForPageSettled(page: Page): Promise<void> {
     }
     return true;
   });
+
+  const pendingIds = await page.evaluate(() => {
+    const root = document.querySelector<HTMLElement>("cc-page")?.shadowRoot;
+    if (!root) return [];
+    return Array.from(root.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"))
+      .filter((f) => f.dataset.kitState !== "ready" && f.dataset.kitState !== "failed")
+      .map((f) => f.dataset.ccFrame ?? "")
+      .filter(Boolean);
+  });
+  if (pendingIds.length) {
+    await withScrollRestored(page, async (markScrolled) => {
+      for (const id of pendingIds) {
+        const didScroll = await page.evaluate((frameId) => {
+          const f = document.querySelector<HTMLElement>("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>(
+            `iframe[data-cc-frame="${CSS.escape(frameId)}"]`,
+          );
+          if (!f) return false;
+          const r = f.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0 || (r.bottom > 1 && r.top < window.innerHeight - 1)) return false;
+          f.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+          return true;
+        }, id);
+        if (didScroll) markScrolled();
+        await page.waitForFunction((frameId) => {
+          const f = document.querySelector<HTMLElement>("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>(
+            `iframe[data-cc-frame="${CSS.escape(frameId)}"]`,
+          );
+          return !f || f.dataset.kitState === "ready" || f.dataset.kitState === "failed";
+        }, id);
+      }
+    });
+  }
+
   await page.evaluate(() => document.fonts.ready);
-  await Promise.all(
-    page.frames().map((f) =>
-      f.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))),
-    ),
-  );
+  await waitForFramesToPaint(page);
 }
 
 async function waitForImagesLoaded(page: Page): Promise<void> {
@@ -368,11 +493,7 @@ async function waitForImagesLoaded(page: Page): Promise<void> {
     const imgs = Array.from(root.querySelectorAll<HTMLImageElement>("img"));
     return imgs.every((img) => img.getBoundingClientRect().width === 0 || img.complete);
   });
-  await Promise.all(
-    page.frames().map((f) =>
-      f.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))),
-    ),
-  );
+  await waitForFramesToPaint(page);
 }
 
 export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
@@ -389,8 +510,10 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
   }
 
   const assetServer = startAssetServer(bundlePath, options.baseDir, options.assetsRoot);
-  const ownedBrowser = !options.browser;
-  const browser = options.browser ?? (await launchChromium());
+  const hasCustom = options.doc.blocks.some((b) => b.kind === "custom");
+  const reuseBrowser = Boolean(options.browser && (!hasCustom || browserScale.get(options.browser) === scale));
+  const ownedBrowser = !reuseBrowser;
+  const browser = reuseBrowser ? options.browser! : await launchChromium({ scale });
   const audits: WidthAudit[] = [];
 
   try {
@@ -430,7 +553,7 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
 
       await waitForPageSettled(page);
 
-      const audit = await auditRenderedPage(page, width, runtimeErrors);
+      const audit = await auditRenderedPage(page, width, runtimeErrors, scale);
       const outPath = outputPathFor(options.out, widths, width);
       if (outPath) {
         if (audit.height > viewportHeight) {
@@ -474,7 +597,7 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
             { groupKey: group.groupKey, idx: tab.idx },
           );
           await waitForPageSettled(page);
-          const tabAudit = await auditRenderedPage(page, width, runtimeErrors.slice(errStart));
+          const tabAudit = await auditRenderedPage(page, width, runtimeErrors.slice(errStart), scale);
           for (const fault of tabAudit.faults) {
             audit.faults.push(`[tab ${group.groupName} / ${tab.label}] ${fault}`);
           }

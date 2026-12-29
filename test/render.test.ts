@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { inflateSync } from "node:zlib";
 import type { Browser } from "playwright-core";
 import {
   BLOCK_EXAMPLES,
@@ -941,6 +942,230 @@ describe("render gate at 1280px and 390px", () => {
       }
     },
     45_000,
+  );
+
+  const decodePng = (buf: Buffer): { width: number; height: number; bpp: number; pixels: Uint8Array } => {
+    expect(buf.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    let width = 0;
+    let height = 0;
+    let bpp = 0;
+    const idat: Buffer[] = [];
+    for (let pos = 8; pos + 12 <= buf.length; ) {
+      const len = buf.readUInt32BE(pos);
+      const type = buf.subarray(pos + 4, pos + 8).toString("ascii");
+      const data = buf.subarray(pos + 8, pos + 8 + len);
+      if (type === "IHDR") {
+        width = data.readUInt32BE(0);
+        height = data.readUInt32BE(4);
+        const bitDepth = data[8];
+        const colorType = data[9];
+        if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
+          throw new Error(`Unsupported PNG format: bitDepth=${bitDepth} colorType=${colorType}`);
+        }
+        bpp = colorType === 6 ? 4 : 3;
+      } else if (type === "IDAT") {
+        idat.push(data);
+      } else if (type === "IEND") {
+        break;
+      }
+      pos += 12 + len;
+    }
+    const raw = inflateSync(Buffer.concat(idat));
+    const stride = width * bpp;
+    const pixels = new Uint8Array(height * stride);
+    for (let y = 0; y < height; y++) {
+      const filter = raw[y * (stride + 1)]!;
+      const srcRow = y * (stride + 1) + 1;
+      const dstRow = y * stride;
+      for (let x = 0; x < stride; x++) {
+        const val = raw[srcRow + x]!;
+        const a = x >= bpp ? pixels[dstRow + x - bpp]! : 0;
+        const b = y > 0 ? pixels[dstRow - stride + x]! : 0;
+        const c = x >= bpp && y > 0 ? pixels[dstRow - stride + x - bpp]! : 0;
+        let recon = val;
+        if (filter === 1) recon = (val + a) & 0xff;
+        else if (filter === 2) recon = (val + b) & 0xff;
+        else if (filter === 3) recon = (val + ((a + b) >> 1)) & 0xff;
+        else if (filter === 4) {
+          const p = a + b - c;
+          const pa = Math.abs(p - a);
+          const pb = Math.abs(p - b);
+          const pc = Math.abs(p - c);
+          const pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+          recon = (val + pr) & 0xff;
+        }
+        pixels[dstRow + x] = recon;
+      }
+    }
+    return { width, height, bpp, pixels };
+  };
+
+  test(
+    "shot paints an offscreen sandboxed custom frame pushed below arch diagrams",
+    async () => {
+      const scratch = mkdtempSync(join(tmpdir(), "cc-ui-offscreen-"));
+      try {
+        const outDir = join(scratch, "shots");
+        const archDoc = shop as ArchDoc;
+        const doc: PageDoc = {
+          title: "Offscreen Sandboxed Frame Paint",
+          blocks: [
+            { kind: "diagram", id: "arch-top", title: "Primary topology", arch: archDoc },
+            { kind: "diagram", id: "arch-mid", title: "Secondary topology", arch: archDoc },
+            {
+              kind: "custom",
+              id: "offscreen-paint",
+              title: "Below-the-fold canvas",
+              height: 160,
+              html: '<canvas id="c" style="display:block;width:100%;height:140px"></canvas>',
+              code: [
+                "kit.live(() => {",
+                "  requestAnimationFrame(() => {",
+                '    const c = document.getElementById("c");',
+                "    const r = c.getBoundingClientRect();",
+                "    const dpr = window.devicePixelRatio || 1;",
+                "    c.width = Math.max(1, Math.round(r.width * dpr));",
+                "    c.height = Math.max(1, Math.round(r.height * dpr));",
+                '    const ctx = c.getContext("2d");',
+                '    ctx.fillStyle = "#e03131";',
+                "    ctx.fillRect(0, 0, c.width, c.height);",
+                "  });",
+                "});",
+              ].join("\n"),
+            },
+          ],
+        };
+
+        const res = await shotDocument({
+          doc,
+          widths: [1280, 390],
+          scale: 2,
+          out: outDir,
+          browser,
+        });
+        expect(res.valid).toBe(true);
+        expect(res.passed).toBe(true);
+        for (const audit of assertDistinctRenderWidths(res.audits, "offscreen-custom")) {
+          expect(audit.faults).toEqual([]);
+          expect(audit.overflow).toBe(false);
+          expect(audit.height).toBeGreaterThan(1000);
+        }
+
+        const countRedBelow = (pngPath: string, startY: number): number => {
+          const png = decodePng(readFileSync(pngPath));
+          let count = 0;
+          for (let y = startY; y < png.height; y++) {
+            const row = y * png.width * png.bpp;
+            for (let x = 0; x < png.width; x++) {
+              const i = row + x * png.bpp;
+              if (png.pixels[i]! > 200 && png.pixels[i + 1]! < 80 && png.pixels[i + 2]! < 80) count++;
+            }
+          }
+          return count;
+        };
+
+        expect(countRedBelow(join(outDir, "desktop-1280.png"), 900 * 2)).toBeGreaterThan(50_000);
+        expect(countRedBelow(join(outDir, "mobile-390.png"), 844 * 2)).toBeGreaterThan(10_000);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "cc-ui shot --scale 2 gives an isolated custom frame real devicePixelRatio 2",
+    async () => {
+      const scratch = mkdtempSync(join(tmpdir(), "cc-ui-dpr2-"));
+      try {
+        const docPath = join(scratch, "doc.json");
+        const outPng = join(scratch, "scale2.png");
+        const doc: PageDoc = {
+          title: "Sandboxed Frame Scale Check",
+          blocks: [
+            {
+              kind: "custom",
+              id: "dpr-check",
+              title: "High-DPI canvas",
+              height: 120,
+              html: '<canvas id="c" style="display:block;width:1000px;height:80px"></canvas>',
+              code: [
+                "kit.live(() => {",
+                '  if (window.origin !== "null") throw new Error("expected opaque sandbox origin, got " + window.origin);',
+                "  const dpr = window.devicePixelRatio;",
+                '  if (dpr !== 2) throw new Error("expected devicePixelRatio 2, got " + dpr);',
+                '  if (!window.matchMedia("(min-resolution: 2dppx)").matches) throw new Error("expected 2dppx media query");',
+                '  const c = document.getElementById("c");',
+                "  c.width = 1000 * dpr;",
+                "  c.height = 80 * dpr;",
+                '  const ctx = c.getContext("2d");',
+                "  for (let x = 0; x < c.width; x++) {",
+                '    ctx.fillStyle = x % 2 === 0 ? "#e03131" : "#1971c2";',
+                "    ctx.fillRect(x, 0, 1, c.height);",
+                "  }",
+                "});",
+              ].join("\n"),
+            },
+          ],
+        };
+        writeFileSync(docPath, JSON.stringify(doc));
+
+        const cli = resolve(import.meta.dir, "..", "bin", "cc-ui.ts");
+        const proc = Bun.spawnSync(["bun", cli, "shot", docPath, "--width", "1280", "--scale", "2", "--out", outPng]);
+        if (proc.exitCode !== 0) {
+          throw new Error(`cc-ui shot failed (${proc.exitCode}): ${proc.stderr.toString()} ${proc.stdout.toString()}`);
+        }
+        const payload = JSON.parse(proc.stdout.toString()) as {
+          passed: boolean;
+          audits: Array<{ faults: string[]; overflow: boolean }>;
+        };
+        expect(payload.passed).toBe(true);
+        expect(payload.audits[0]?.faults).toEqual([]);
+        expect(payload.audits[0]?.overflow).toBe(false);
+
+        const png = decodePng(readFileSync(outPng));
+        expect(png.width).toBe(2560);
+
+        const isRed = (i: number) => png.pixels[i]! > 200 && png.pixels[i + 1]! < 80 && png.pixels[i + 2]! < 80;
+        const isBlue = (i: number) => png.pixels[i + 2]! > 160 && png.pixels[i]! < 80;
+
+        const stripeRows: number[] = [];
+        for (let y = 0; y < png.height; y++) {
+          const row = y * png.width * png.bpp;
+          let hits = 0;
+          for (let x = 0; x < png.width; x += 8) {
+            const i = row + x * png.bpp;
+            if (isRed(i) || isBlue(i)) hits++;
+          }
+          if (hits > 100) stripeRows.push(y);
+        }
+        expect(stripeRows.length).toBeGreaterThan(100);
+
+        const midY = stripeRows[Math.floor(stripeRows.length / 2)]!;
+        const row = midY * png.width * png.bpp;
+        let minX = png.width;
+        let maxX = -1;
+        let transitions = 0;
+        for (let x = 0; x < png.width; x++) {
+          const i = row + x * png.bpp;
+          const r = isRed(i);
+          const b = isBlue(i);
+          if (r || b) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+          }
+          if (x + 1 < png.width) {
+            const j = i + png.bpp;
+            if ((r && isBlue(j)) || (b && isRed(j))) transitions++;
+          }
+        }
+        expect(maxX - minX + 1).toBeGreaterThanOrEqual(1950);
+        expect(transitions).toBeGreaterThanOrEqual(1800);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
+    30_000,
   );
 });
 
