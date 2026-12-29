@@ -8498,4 +8498,146 @@ describe("live updates, events, and sandboxed custom block", () => {
     },
     20_000,
   );
+
+  test(
+    "two arch diagrams with repeated story step labels keep answer buttons responsive, render all labels, and cancel stale teardown",
+    async () => {
+      const makeHarbor = (name: string, title: string): ArchDoc => ({
+        arch: 1,
+        name,
+        title,
+        nodes: [
+          { id: "dock", kind: "actor", name: "Dock Clerk", role: "Logs morning ferry tickets" },
+          { id: "gate", kind: "service", name: "Pier Gate", role: "Checks boarding pass order" },
+          { id: "ferry", kind: "worker", name: "Bay Ferry", role: "Carries bikes across channel" },
+          { id: "bell", kind: "service", name: "Signal Bell", role: "Rings departure warning chime" },
+          { id: "ledger", kind: "store", medium: "disk", name: "Trip Ledger", role: "Saves sailed crossing counts" },
+          { id: "cove", kind: "actor", name: "Cove Keeper", role: "Opens arrival slip on shore" },
+        ],
+        edges: [
+          { from: "dock", to: "gate", label: "check ticket" },
+          { from: "gate", to: "ferry", label: "board slip" },
+          { from: "gate", to: "bell", label: "ring bell" },
+          { from: "ferry", to: "ledger", label: "save log" },
+          { from: "ferry", to: "cove", label: "dock boat" },
+          { from: "bell", to: "cove", label: "send chime", kind: "async" },
+        ],
+        stories: [
+          {
+            id: "morning-run",
+            label: "Morning crossing",
+            tone: "ok",
+            steps: [
+              { from: "dock", to: "gate", say: "Check boarding pass" },
+              { from: "gate", to: "ferry", say: "Load commuter bikes" },
+              { from: "gate", to: "ferry", say: "Check boarding pass" },
+              { from: "ferry", to: "ledger", say: "Record trip count" },
+              { from: "ferry", to: "cove", say: "Clear arrival slip" },
+              { from: "ferry", to: "ledger", say: "Record trip count" },
+            ],
+          },
+          {
+            id: "fog-hold",
+            label: "Fog hold",
+            tone: "pending",
+            steps: [
+              { from: "dock", to: "gate", say: "Check boarding pass" },
+              { from: "gate", to: "bell", say: "Ring fog chime", mark: "stop" },
+              { from: "bell", to: "cove", say: "Hold arrival slip" },
+            ],
+          },
+        ],
+        start: { story: "morning-run" },
+      });
+
+      const doc: PageDoc = {
+        title: "Harbor Schedule Choice",
+        blocks: [
+          {
+            kind: "options",
+            id: "pick",
+            title: "Choose crossing plan",
+            card: "card-harbor",
+            options: [
+              { label: "Keep twin piers", detail: "Runs both ferries on ten-minute headway" },
+              { label: "Hold one slip", detail: "Saves fuel during low tide" },
+            ],
+            recommended: "Keep twin piers",
+          },
+          { kind: "diagram", id: "arch-west", title: "West pier", arch: makeHarbor("WestPier", "West pier morning ferry path") },
+          { kind: "diagram", id: "arch-east", title: "East pier", arch: makeHarbor("EastPier", "East pier backup ferry path") },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+        const tap = await page.evaluate((d) => {
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            doc: unknown;
+            rows: unknown;
+            now: number;
+          };
+          const picked: Array<{ card: string; label: string }> = [];
+          el.addEventListener("cc-answer", (ev) => picked.push((ev as CustomEvent).detail));
+          const t0 = performance.now();
+          el.doc = d;
+          el.rows = { all: { tasks: [] } };
+          el.now = 1_700_000_000_000;
+          const openMs = performance.now() - t0;
+          const btn = el.shadowRoot!.querySelector<HTMLButtonElement>('button[data-cc-answer="card-harbor"]')!;
+          btn.click();
+          return { openMs, picked };
+        }, doc);
+
+        expect(tap.openMs).toBeLessThan(500);
+        expect(tap.picked).toEqual([{ card: "card-harbor", label: "Keep twin piers" }]);
+
+        await page.waitForFunction(() => {
+          const root = document.querySelector("cc-page")?.shadowRoot;
+          if (!root) return false;
+          const hosts = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+          return hosts.length === 2 && hosts.every((h) => h.dataset.archState === "ready");
+        });
+
+        const settled = await page.evaluate(() => {
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            updateRows: (scope: string, patch: unknown) => void;
+          };
+          const root = el.shadowRoot!;
+          const hosts = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+          const archesBefore = hosts.map((h) => h.querySelector(".arch"));
+          el.updateRows("all", { tasks: [{ id: "t-harbor", title: "Log tide", role: "Clerk", state: "working" }] });
+          const preserved = hosts.every((h, i) => h.querySelector(".arch") === archesBefore[i] && h.dataset.archState === "ready");
+          const stepCounts = hosts.map((h) => h.querySelectorAll(".overview .pathlayer > .step text:not(.t-paper)").length);
+          const readoutCounts = hosts.map((h) => h.querySelectorAll(".smap-readout > ol > li").length);
+          const chip = hosts[0]!.querySelector<HTMLButtonElement>('.smap-chip[data-s="fog-hold"]')!;
+          chip.click();
+          const fogSteps = hosts[0]!.querySelectorAll(".smap-readout > ol > li").length;
+          return { preserved, stepCounts, readoutCounts, fogSteps };
+        });
+
+        expect(settled.preserved).toBe(true);
+        expect(settled.stepCounts.every((n) => n >= 4)).toBe(true);
+        expect(settled.readoutCounts).toEqual([6, 6]);
+        expect(settled.fogSteps).toBe(3);
+
+        const afterStaleTeardown = await page.evaluate(async (d) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.doc = null;
+          el.doc = d;
+          el.doc = null;
+          await new Promise((r) => setTimeout(r, 30));
+          return el.shadowRoot!.querySelectorAll("[data-cc-arch-key], .arch").length;
+        }, doc);
+        expect(afterStaleTeardown).toBe(0);
+      } finally {
+        await context.close();
+      }
+    },
+    20_000,
+  );
 });
