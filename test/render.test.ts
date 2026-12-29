@@ -34,7 +34,7 @@ describe("render gate at 1280px and 390px", () => {
   let browser: Browser;
 
   beforeAll(async () => {
-    browser = await getBrowser();
+    browser = await getBrowser(2);
   }, 45_000);
 
   const assertDistinctRenderWidths = <TAudit extends { readonly width: number }>(
