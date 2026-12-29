@@ -1874,6 +1874,150 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
+    "Mermaid, DOT, and chart visuals reuse the photo lightbox control, enlarge readably at 390px and 1280px, close on Escape, and keep shortcuts suppressed while open",
+    async () => {
+      const doc: PageDoc = {
+        title: "Enlargeable Visuals Test",
+        blocks: [
+          {
+            kind: "options",
+            id: "pick",
+            card: "dec-visual-zoom",
+            options: [{ label: "Ship" }, { label: "Hold" }],
+          },
+          {
+            kind: "diagram",
+            id: "flow-zoom",
+            title: "Harbour relay",
+            caption: "Hourly retry loop.",
+            source:
+              "flowchart LR\n  buoy[Harbour buoy] -->|hourly| queue[Report queue] --> almanac[(Tide almanac)]\n  queue -.->|retry a missed hour| buoy",
+          },
+          {
+            kind: "diagram",
+            id: "dot-zoom",
+            format: "dot",
+            source: 'digraph G { a [label="Ingest"]; b [label="Archive"]; a -> b [label="flush"]; }',
+            caption: "Two-step archive path.",
+          },
+          {
+            kind: "chart",
+            id: "chart-zoom",
+            title: "Stage timing",
+            chartType: "bar",
+            data: [
+              { x: "Read", y: 12 },
+              { x: "Verify", y: 28 },
+              { x: "Write", y: 19 },
+            ],
+            caption: "Median milliseconds per stage.",
+          },
+          {
+            kind: "diagram",
+            id: "seq-fallback",
+            format: "mermaid",
+            source: "sequenceDiagram\n  Client->>Server: Ping",
+          },
+        ],
+      };
+
+      for (const [width, height] of [
+        [390, 844],
+        [1280, 900],
+      ] as const) {
+        const context = await browser.newContext({ viewport: { width, height } });
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const w = window as unknown as { zoomAnswers: unknown[] };
+          w.zoomAnswers = [];
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.addEventListener("cc-answer", (e) => w.zoomAnswers.push((e as CustomEvent).detail));
+          el.doc = d;
+        }, doc);
+        await page.evaluate(
+          () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        );
+
+        const nonZoom = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          return {
+            seqTrigger: Boolean(root.querySelector('[data-cc-visual-key="seq-fallback"] .cc-image-trigger')),
+          };
+        });
+        expect(nonZoom.seqTrigger).toBe(false);
+
+        for (const spec of [
+          { key: "flow-zoom", expectedLabel: "Inspect diagram: Harbour relay", expectedCaption: "Hourly retry loop.", minNatW: 600 },
+          { key: "dot-zoom", expectedLabel: "Inspect diagram: Two-step archive path.", expectedCaption: "Two-step archive path.", minNatW: 350 },
+          { key: "chart-zoom", expectedLabel: "Inspect chart: Median milliseconds per stage.", expectedCaption: "Median milliseconds per stage.", minNatW: 560 },
+        ]) {
+          const before = await page.evaluate((key) => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const fig = root.querySelector<HTMLElement>(`[data-cc-visual-key="${key}"]`)!;
+            const trigger = fig.querySelector<HTMLButtonElement>("button.cc-image-trigger[data-cc-zoom-visual]")!;
+            const svg = trigger.querySelector<SVGSVGElement>("svg")!;
+            const inlineW = svg.getBoundingClientRect().width;
+            const ariaLabel = trigger.getAttribute("aria-label") ?? "";
+            trigger.click();
+            const dialog = root.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!;
+            const lbSvg = dialog.querySelector<SVGSVGElement>(".cc-lightbox-stage svg")!;
+            const stage = dialog.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+            const ids = Array.from(root.querySelectorAll("[id]")).map((n) => n.id);
+            return {
+              ariaLabel,
+              inlineW,
+              opened: dialog.open,
+              enlargedW: lbSvg.getBoundingClientRect().width,
+              caption: dialog.querySelector(".cc-lightbox-caption")?.textContent ?? "",
+              duplicateIds: ids.length - new Set(ids).size,
+              dialogFits: dialog.getBoundingClientRect().right <= window.innerWidth + 1,
+              stageScrollable: stage.scrollWidth > stage.clientWidth,
+              pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            };
+          }, spec.key);
+
+          expect(before.ariaLabel).toBe(spec.expectedLabel);
+          expect(before.opened).toBe(true);
+          expect(before.caption).toBe(spec.expectedCaption);
+          expect(before.duplicateIds).toBe(0);
+          expect(before.dialogFits).toBe(true);
+          expect(before.pageOverflow).toBe(false);
+          expect(before.enlargedW).toBeGreaterThanOrEqual(spec.minNatW - 1);
+          if (width === 390) {
+            expect(before.enlargedW).toBeGreaterThan(before.inlineW);
+            expect(before.stageScrollable).toBe(true);
+          } else if (spec.key !== "chart-zoom") {
+            expect(before.enlargedW).toBeGreaterThan(before.inlineW);
+          }
+
+          await page.keyboard.press("1");
+          const duringOpen = await page.evaluate(() => (window as unknown as { zoomAnswers: unknown[] }).zoomAnswers.length);
+          expect(duringOpen).toBe(0);
+
+          if (spec.key === "dot-zoom") {
+            await page.evaluate(() => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>(".cc-lightbox-close")!.click();
+            });
+          } else {
+            await page.keyboard.press("Escape");
+          }
+
+          const closed = await page.evaluate(() => !document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!.open);
+          expect(closed).toBe(true);
+        }
+
+        await page.keyboard.press("1");
+        const afterClose = await page.evaluate(() => (window as unknown as { zoomAnswers: unknown[] }).zoomAnswers.length);
+        expect(afterClose).toBe(1);
+        await context.close();
+      }
+    },
+    30_000,
+  );
+
+  test(
     "visualRenderer draws source diagrams nested inside change PR cards and leaves arch diagrams to arch-map",
     async () => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
