@@ -260,19 +260,14 @@ export function startAssetServer(
   return { url: `http://127.0.0.1:${server.port}${entryPath}`, stop: () => server.stop(true) };
 }
 
-export async function auditRenderedPage(
-  page: Page,
-  width: number,
-  runtimeErrors: string[],
-  expectedScale?: number,
-): Promise<WidthAudit> {
+export async function auditRenderedPage(page: Page, width: number, runtimeErrors: string[]): Promise<WidthAudit> {
   const result = await page.evaluate(() => {
     const faults: string[] = [];
     const el = document.querySelector<HTMLElement>("cc-page");
-    if (!el) return { overflow: true, scrollWidth: 0, innerWidth: window.innerWidth, height: 0, devicePixelRatio: window.devicePixelRatio, faults: ["missing <cc-page>"] };
+    if (!el) return { overflow: true, scrollWidth: 0, innerWidth: window.innerWidth, height: 0, faults: ["missing <cc-page>"] };
     if (el.dataset.ccState !== "ready") faults.push(`cc-page state is ${el.dataset.ccState ?? "unset"}`);
     const root = el.shadowRoot;
-    if (!root) return { overflow: true, scrollWidth: 0, innerWidth: window.innerWidth, height: 0, devicePixelRatio: window.devicePixelRatio, faults: ["missing shadowRoot"] };
+    if (!root) return { overflow: true, scrollWidth: 0, innerWidth: window.innerWidth, height: 0, faults: ["missing shadowRoot"] };
     const mount = root.querySelector<HTMLElement>(".cc-mount");
     if (!mount || !mount.innerText.trim()) faults.push("rendered page is blank");
     const blocks = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-block], .cc-tabs, .cc-fold"));
@@ -313,38 +308,9 @@ export async function auditRenderedPage(
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth: window.innerWidth,
       height: Math.ceil(document.documentElement.scrollHeight),
-      devicePixelRatio: window.devicePixelRatio,
       faults,
     };
   });
-
-  const scaleFaults: string[] = [];
-  if (expectedScale != null) {
-    if (Math.abs(result.devicePixelRatio - expectedScale) > 0.01) {
-      scaleFaults.push(`page devicePixelRatio=${result.devicePixelRatio} != expected scale ${expectedScale}`);
-    }
-    for (const frame of page.frames()) {
-      if (frame === page.mainFrame() || frame.isDetached()) continue;
-      const frameEl = await frame.frameElement().catch(() => null);
-      if (!frameEl) continue;
-      let info: { id: string; visible: boolean } | null = null;
-      try {
-        info = await frameEl.evaluate((node) => {
-          if (!(node instanceof Element)) return null;
-          const id = node.getAttribute("data-cc-frame");
-          const r = node.getBoundingClientRect();
-          return id ? { id, visible: r.width > 0 && r.height > 0 } : null;
-        });
-      } finally {
-        await frameEl.dispose();
-      }
-      if (!info || !info.visible) continue;
-      const frameDpr = await frame.evaluate(() => window.devicePixelRatio);
-      if (Math.abs(frameDpr - expectedScale) > 0.01) {
-        scaleFaults.push(`custom frame ${info.id} devicePixelRatio=${frameDpr} != expected scale ${expectedScale}`);
-      }
-    }
-  }
 
   return {
     width,
@@ -352,7 +318,7 @@ export async function auditRenderedPage(
     overflow: result.overflow,
     scrollWidth: result.scrollWidth,
     innerWidth: result.innerWidth,
-    faults: [...result.faults, ...scaleFaults, ...runtimeErrors],
+    faults: [...result.faults, ...runtimeErrors],
   };
 }
 
@@ -382,63 +348,36 @@ function tabOutputPathFor(baseOutPath: string, groupName: string, tabLabel: stri
   return `${stem}--tab-${slugPart(groupName, "group")}-${slugPart(tabLabel, `tab-${idx + 1}`)}.png`;
 }
 
-const waitAnimationFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
-const waitTwoAnimationFrames = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-
-async function withScrollRestored(page: Page, fn: (markScrolled: () => void) => Promise<void>): Promise<void> {
-  const prev = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
-  let scrolled = false;
-  try {
-    await fn(() => {
-      scrolled = true;
-    });
-  } finally {
-    if (scrolled) {
-      await page.evaluate(({ x, y }) => window.scrollTo({ left: x, top: y, behavior: "instant" }), prev);
-    }
-  }
-}
-
 async function waitForFramesToPaint(page: Page): Promise<void> {
-  await page.mainFrame().evaluate(waitTwoAnimationFrames);
+  const twoRafs = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  await page.mainFrame().evaluate(twoRafs);
   const childFrames = page.frames().filter((f) => f !== page.mainFrame() && !f.isDetached());
   if (!childFrames.length) return;
-
-  await withScrollRestored(page, async (markScrolled) => {
+  const prev = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+  try {
     for (const frame of childFrames) {
       if (frame.isDetached()) continue;
-      const frameEl = await frame.frameElement().catch(() => null);
-      if (!frameEl) continue;
-      let status: "hidden" | "visible" | "scrolled";
+      const el = await frame.frameElement();
       try {
-        status = await frameEl.evaluate((node) => {
-          if (!(node instanceof Element)) return "hidden" as const;
-          const r = node.getBoundingClientRect();
-          if (r.width === 0 || r.height === 0) return "hidden" as const;
-          if (r.bottom > 1 && r.top < window.innerHeight - 1 && r.right > 1 && r.left < window.innerWidth - 1) {
-            return "visible" as const;
-          }
-          node.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-          return "scrolled" as const;
-        });
+        const box = await el.boundingBox();
+        if (!box || box.width === 0 || box.height === 0) continue;
+        await el.scrollIntoViewIfNeeded();
       } finally {
-        await frameEl.dispose();
+        await el.dispose();
       }
-      if (status === "hidden") continue;
-      if (status === "scrolled") {
-        markScrolled();
-        await page.mainFrame().evaluate(waitAnimationFrame);
-      }
-      await frame.evaluate(waitTwoAnimationFrames);
+      await frame.evaluate(twoRafs);
     }
-  });
-  await page.mainFrame().evaluate(waitAnimationFrame);
+  } finally {
+    await page.evaluate(({ x, y }) => window.scrollTo(x, y), prev);
+  }
 }
 
 async function waitForPageSettled(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     const el = document.querySelector<HTMLElement>("cc-page");
     if (!el || el.dataset.ccState !== "ready" || !el.shadowRoot) return false;
+    const frames = Array.from(el.shadowRoot.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"));
+    if (!frames.every((f) => f.dataset.kitState === "ready" || f.dataset.kitState === "failed")) return false;
     const arches = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
     if (!arches.every((a) => a.getBoundingClientRect().width === 0 || a.dataset.archState === "ready")) return false;
     const visuals = Array.from(el.shadowRoot.querySelectorAll<HTMLElement>("[data-cc-visual-state]"));
@@ -449,39 +388,6 @@ async function waitForPageSettled(page: Page): Promise<void> {
     }
     return true;
   });
-
-  const pendingIds = await page.evaluate(() => {
-    const root = document.querySelector<HTMLElement>("cc-page")?.shadowRoot;
-    if (!root) return [];
-    return Array.from(root.querySelectorAll<HTMLIFrameElement>("iframe[data-cc-frame]"))
-      .filter((f) => f.dataset.kitState !== "ready" && f.dataset.kitState !== "failed")
-      .map((f) => f.dataset.ccFrame ?? "")
-      .filter(Boolean);
-  });
-  if (pendingIds.length) {
-    await withScrollRestored(page, async (markScrolled) => {
-      for (const id of pendingIds) {
-        const didScroll = await page.evaluate((frameId) => {
-          const f = document.querySelector<HTMLElement>("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>(
-            `iframe[data-cc-frame="${CSS.escape(frameId)}"]`,
-          );
-          if (!f) return false;
-          const r = f.getBoundingClientRect();
-          if (r.width === 0 || r.height === 0 || (r.bottom > 1 && r.top < window.innerHeight - 1)) return false;
-          f.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-          return true;
-        }, id);
-        if (didScroll) markScrolled();
-        await page.waitForFunction((frameId) => {
-          const f = document.querySelector<HTMLElement>("cc-page")?.shadowRoot?.querySelector<HTMLIFrameElement>(
-            `iframe[data-cc-frame="${CSS.escape(frameId)}"]`,
-          );
-          return !f || f.dataset.kitState === "ready" || f.dataset.kitState === "failed";
-        }, id);
-      }
-    });
-  }
-
   await page.evaluate(() => document.fonts.ready);
   await waitForFramesToPaint(page);
 }
@@ -553,7 +459,7 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
 
       await waitForPageSettled(page);
 
-      const audit = await auditRenderedPage(page, width, runtimeErrors, scale);
+      const audit = await auditRenderedPage(page, width, runtimeErrors);
       const outPath = outputPathFor(options.out, widths, width);
       if (outPath) {
         if (audit.height > viewportHeight) {
@@ -597,7 +503,7 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
             { groupKey: group.groupKey, idx: tab.idx },
           );
           await waitForPageSettled(page);
-          const tabAudit = await auditRenderedPage(page, width, runtimeErrors.slice(errStart), scale);
+          const tabAudit = await auditRenderedPage(page, width, runtimeErrors.slice(errStart));
           for (const fault of tabAudit.faults) {
             audit.faults.push(`[tab ${group.groupName} / ${tab.label}] ${fault}`);
           }
