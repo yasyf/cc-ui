@@ -842,7 +842,8 @@ export function ToolActivity(props: ToolActivityProps) {
   const previewDay =
     previewDayIndex >= 0 ? model.days[previewDayIndex]! : null;
   const isPreviewing = previewDay !== null;
-  const activeDay = previewDay ?? selectedDay;
+  const activeDay = selectedDay;
+  const summaryDay = previewDay ?? selectedDay;
 
   const visibleCalls = activeDay
     ? filterDayCalls(activeDay.calls, filterMode)
@@ -862,9 +863,7 @@ export function ToolActivity(props: ToolActivityProps) {
   );
 
   const activeOpenId =
-    !isPreviewing &&
-    openCallId !== null &&
-    visibleCalls.some((c) => c.id === openCallId)
+    openCallId !== null && visibleCalls.some((c) => c.id === openCallId)
       ? openCallId
       : null;
 
@@ -1113,10 +1112,10 @@ export function ToolActivity(props: ToolActivityProps) {
     ? `${model.spanLabel} · ${model.summary.totalDays} ${model.summary.totalDays === 1 ? "day" : "days"}${model.summary.emptyDays > 0 ? ` (${model.summary.emptyDays} empty)` : ""}`
     : null;
 
-  const selectedSummaryText = activeDay
-    ? activeDay.isEmpty
-      ? `${isPreviewing ? "Preview: " : ""}${activeDay.fullDateLabel} · 0 calls (empty day)`
-      : `${isPreviewing ? "Preview: " : ""}${activeDay.fullDateLabel} · ${activeDay.callCount} ${activeDay.callCount === 1 ? "call" : "calls"} across ${activeDay.runCount} ${activeDay.runCount === 1 ? "run" : "runs"}${activeDay.failedCount > 0 ? ` (${activeDay.failedCount} failed)` : ""}`
+  const selectedSummaryText = summaryDay
+    ? summaryDay.isEmpty
+      ? `${isPreviewing ? "Preview · " : ""}${summaryDay.fullDateLabel} · 0 calls (empty day)${isPreviewing ? " · Click to select" : ""}`
+      : `${isPreviewing ? "Preview · " : ""}${summaryDay.fullDateLabel} · ${summaryDay.callCount} ${summaryDay.callCount === 1 ? "call" : "calls"} across ${summaryDay.runCount} ${summaryDay.runCount === 1 ? "run" : "runs"}${summaryDay.failedCount > 0 ? ` (${summaryDay.failedCount} failed)` : ""}${isPreviewing ? " · Click to select" : ""}`
     : EMPTY_ACTIVITY_TEXT;
 
   const alignDesktopDays = dayCount > 0 && dayCount <= 10;
@@ -1134,7 +1133,6 @@ export function ToolActivity(props: ToolActivityProps) {
         data-slot="tool-activity"
         data-selected-date={selectedDay?.date ?? ""}
         data-preview-date={previewDay?.date ?? ""}
-        data-inspected-date={activeDay?.date ?? ""}
         className="flex min-w-0 flex-col gap-3"
       >
         <div
@@ -1461,9 +1459,9 @@ export function ToolActivity(props: ToolActivityProps) {
 
               <div
                 data-slot="activity-stepper"
-                className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-0.5"
+                className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-0.5 sm:flex-nowrap"
               >
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -1507,7 +1505,11 @@ export function ToolActivity(props: ToolActivityProps) {
                 <p
                   aria-live="polite"
                   data-slot="activity-selected-summary"
-                  className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs font-medium text-foreground"
+                  data-previewing={isPreviewing ? "true" : "false"}
+                  className={cn(
+                    "m-0 min-w-0 basis-full [overflow-wrap:anywhere] text-xs leading-4 font-medium sm:basis-auto sm:flex-1 sm:text-right",
+                    isPreviewing ? "text-muted-foreground" : "text-foreground",
+                  )}
                 >
                   {selectedSummaryText}
                 </p>
@@ -1520,7 +1522,6 @@ export function ToolActivity(props: ToolActivityProps) {
                 aria-labelledby={dayHeadingId}
                 data-slot="activity-day-panel"
                 data-day-date={activeDay.date}
-                data-previewing={isPreviewing ? "true" : "false"}
                 className="flex min-w-0 flex-col gap-3 rounded-lg border bg-background p-3 sm:p-4"
               >
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -1535,14 +1536,6 @@ export function ToolActivity(props: ToolActivityProps) {
                     <span className="min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground">
                       ({model.dateBasis})
                     </span>
-                    {isPreviewing ? (
-                      <Badge
-                        variant="outline"
-                        data-slot="activity-preview-badge"
-                      >
-                        Preview · click dot to select
-                      </Badge>
-                    ) : null}
                   </div>
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     {activeDay.isEmpty ? (
