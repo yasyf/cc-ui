@@ -528,13 +528,15 @@ export function HandoffRequest(props: HandoffRequestProps) {
       model.agentLabel,
       model.humanLabel,
     );
-    return `${initial.statusLabel}: ${initial.ownerLabel}. ${model.reason}`;
+    return `${initial.statusLabel}: ${initial.ownerLabel}.`;
   });
   const [pendingFocus, setPendingFocus] = React.useState<{
     target: PendingFocusTarget;
     seq: number;
   } | null>(null);
 
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const heldButtonKeyRef = React.useRef<string | null>(null);
   const localSeqRef = React.useRef<number>(0);
   const focusSeqRef = React.useRef<number>(0);
   const detailsRegionRef = React.useRef<HTMLDivElement | null>(null);
@@ -546,6 +548,26 @@ export function HandoffRequest(props: HandoffRequestProps) {
   const scheduleFocus = React.useCallback((target: PendingFocusTarget) => {
     focusSeqRef.current += 1;
     setPendingFocus({ target, seq: focusSeqRef.current });
+  }, []);
+
+  React.useEffect(() => {
+    const win = rootRef.current?.ownerDocument?.defaultView;
+    if (!win) return;
+    const handleWindowKeyUp = (event: KeyboardEvent) => {
+      const normalized = event.key === "Spacebar" ? " " : event.key;
+      if (heldButtonKeyRef.current === normalized) {
+        heldButtonKeyRef.current = null;
+      }
+    };
+    const handleWindowBlur = () => {
+      heldButtonKeyRef.current = null;
+    };
+    win.addEventListener("keyup", handleWindowKeyUp, true);
+    win.addEventListener("blur", handleWindowBlur);
+    return () => {
+      win.removeEventListener("keyup", handleWindowKeyUp, true);
+      win.removeEventListener("blur", handleWindowBlur);
+    };
   }, []);
 
   useIsomorphicLayoutEffect(() => {
@@ -570,6 +592,48 @@ export function HandoffRequest(props: HandoffRequestProps) {
   );
   const cleanedReplyDraft = sanitizeUserDraft(replyDraft);
   const canSendReply = cleanedReplyDraft.length > 0;
+  const conversationMessageCount = messages.filter(
+    (msg) => msg.role !== "system",
+  ).length;
+
+  const handleRootKeyDownCapture = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    const normalizedKey = event.key === "Spacebar" ? " " : event.key;
+    const target = event.target instanceof Element ? event.target : null;
+    const isButtonTarget = Boolean(target?.closest("button"));
+
+    if (normalizedKey === "Escape" && event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (normalizedKey === "Enter" || normalizedKey === " ") {
+      if (event.repeat) {
+        if (isButtonTarget || heldButtonKeyRef.current === normalizedKey) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+
+      if (isButtonTarget) {
+        heldButtonKeyRef.current = normalizedKey;
+      } else if (heldButtonKeyRef.current === normalizedKey) {
+        heldButtonKeyRef.current = null;
+      }
+    }
+  };
+
+  const handleRootKeyUpCapture = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    const normalizedKey = event.key === "Spacebar" ? " " : event.key;
+    if (heldButtonKeyRef.current === normalizedKey) {
+      heldButtonKeyRef.current = null;
+    }
+  };
 
   const handleTakeOver = () => {
     const previousState = controlState;
@@ -608,17 +672,17 @@ export function HandoffRequest(props: HandoffRequestProps) {
       timestamp: "Local reply",
       isLocal: true,
     };
-    const nextTotal = messages.length + 1;
+    const nextConversationCount = conversationMessageCount + 1;
     setMessages((prev) => [...prev, nextMessage]);
     setHumanRepliesSent((count) => count + 1);
     setReplyDraft("");
     setLiveStatus(
-      `Reply sent by ${model.humanLabel}. ${formatMessageCount(nextTotal)} in conversation.`,
+      `Reply sent by ${model.humanLabel}. ${formatMessageCount(nextConversationCount)} in conversation.`,
     );
     scheduleFocus("reply-input");
     onReplySend?.({
       message: nextMessage,
-      totalMessages: nextTotal,
+      totalMessages: nextConversationCount,
     });
   };
 
@@ -670,10 +734,6 @@ export function HandoffRequest(props: HandoffRequestProps) {
     }
   };
 
-  const conversationMessageCount = messages.filter(
-    (msg) => msg.role !== "system",
-  ).length;
-
   return (
     <AgentPieceCard
       piece="handoff-request"
@@ -684,6 +744,9 @@ export function HandoffRequest(props: HandoffRequestProps) {
       contentClassName="flex min-w-0 flex-col gap-4 px-4 sm:px-6"
     >
       <div
+        ref={rootRef}
+        onKeyDownCapture={handleRootKeyDownCapture}
+        onKeyUpCapture={handleRootKeyUpCapture}
         data-slot="handoff-request"
         data-control-state={controlState}
         data-message-count={String(conversationMessageCount)}
@@ -692,80 +755,223 @@ export function HandoffRequest(props: HandoffRequestProps) {
         data-takeover-count={String(takeOverCount)}
         className="flex min-w-0 flex-col gap-4"
       >
-        {/* Control ownership summary bar */}
+        {/* Control ownership & takeover/hand-back controls above transcript */}
         <section
           aria-label="Control ownership"
           data-slot="handoff-control-bar"
-          className="flex min-w-0 flex-col gap-2 rounded-lg border bg-muted/35 p-3"
+          className="flex min-w-0 flex-col gap-3 rounded-lg border bg-muted/35 p-3"
         >
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "size-2.5 shrink-0 rounded-full",
-                  getControlDotClass(controlState),
-                )}
-              />
-              <Badge
-                variant="outline"
-                data-slot="handoff-control-badge"
-                className={cn(
-                  "font-semibold",
-                  getControlBadgeClass(controlState),
-                )}
+          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-2.5 shrink-0 rounded-full",
+                    getControlDotClass(controlState),
+                  )}
+                />
+                <Badge
+                  variant="outline"
+                  data-slot="handoff-control-badge"
+                  className={cn(
+                    "font-semibold",
+                    getControlBadgeClass(controlState),
+                  )}
+                >
+                  {ownerSummary.statusLabel}
+                </Badge>
+                <AgentStatusBadge
+                  status={ownerSummary.agentStatus}
+                  label={ownerSummary.agentBadgeLabel}
+                  slot="handoff-agent-status"
+                />
+                {model.requestedAt ? (
+                  <span
+                    data-slot="handoff-requested-at"
+                    className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                  >
+                    Requested {model.requestedAt}
+                  </span>
+                ) : null}
+              </div>
+
+              <p
+                data-slot="handoff-owner-text"
+                className="m-0 min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]"
               >
-                {ownerSummary.statusLabel}
-              </Badge>
-              <AgentStatusBadge
-                status={ownerSummary.agentStatus}
-                label={ownerSummary.agentBadgeLabel}
-                slot="handoff-agent-status"
-              />
+                Who has control:{" "}
+                <span data-slot="handoff-owner-value">
+                  {ownerSummary.ownerLabel}
+                </span>
+              </p>
+
+              {model.threadLabel || model.requesterLabel ? (
+                <div
+                  data-slot="handoff-meta-row"
+                  className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
+                >
+                  {model.threadLabel ? (
+                    <Badge
+                      variant="secondary"
+                      size="compact"
+                      data-slot="handoff-thread-label"
+                    >
+                      {model.threadLabel}
+                    </Badge>
+                  ) : null}
+                  {model.requesterLabel ? (
+                    <Badge
+                      variant="outline"
+                      size="compact"
+                      data-slot="handoff-requester-label"
+                    >
+                      Requester: {model.requesterLabel}
+                    </Badge>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
-            {model.requestedAt ? (
-              <span
-                data-slot="handoff-requested-at"
-                className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+
+            {controlState === "awaiting-human" ? (
+              <div
+                aria-label="Handoff controls"
+                data-slot="handoff-actions"
+                className="flex min-w-0 flex-col gap-2 sm:shrink sm:items-end"
               >
-                Requested {model.requestedAt}
-              </span>
+                <div
+                  data-slot="handoff-awaiting-panel"
+                  className="flex min-w-0 flex-wrap items-center gap-2"
+                >
+                  <Button
+                    ref={takeOverButtonRef}
+                    type="button"
+                    variant="default"
+                    data-handoff-action="take-over"
+                    onClick={handleTakeOver}
+                    className={CONTROL_BUTTON_CLASS}
+                  >
+                    {model.takeOverLabel}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {controlState === "handed-back" ? (
+              <div
+                aria-label="Handoff controls"
+                data-slot="handoff-actions"
+                className="flex min-w-0 flex-col gap-2 sm:shrink sm:items-end"
+              >
+                <div
+                  data-slot="handoff-handed-back-panel"
+                  className="flex min-w-0 flex-wrap items-center gap-2"
+                >
+                  <Button
+                    ref={takeOverButtonRef}
+                    type="button"
+                    variant="outline"
+                    data-handoff-action="take-over"
+                    onClick={handleTakeOver}
+                    className={CONTROL_BUTTON_CLASS}
+                  >
+                    {model.takeOverAgainLabel}
+                  </Button>
+                </div>
+              </div>
             ) : null}
           </div>
 
-          <p
-            data-slot="handoff-owner-text"
-            className="m-0 min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]"
-          >
-            Who has control:{" "}
-            <span data-slot="handoff-owner-value">
-              {ownerSummary.ownerLabel}
-            </span>
-          </p>
-
-          {model.threadLabel || model.requesterLabel ? (
-            <div
-              data-slot="handoff-meta-row"
-              className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
+          {controlState === "handed-back" ? (
+            <p
+              data-slot="handoff-summary-note"
+              className="m-0 min-w-0 border-t pt-2.5 text-xs text-muted-foreground [overflow-wrap:anywhere]"
             >
-              {model.threadLabel ? (
-                <Badge
-                  variant="secondary"
-                  size="compact"
-                  data-slot="handoff-thread-label"
-                >
-                  {model.threadLabel}
-                </Badge>
-              ) : null}
-              {model.requesterLabel ? (
-                <Badge
-                  variant="outline"
-                  size="compact"
-                  data-slot="handoff-requester-label"
-                >
-                  Requester: {model.requesterLabel}
-                </Badge>
-              ) : null}
+              {humanRepliesSent === 0
+                ? "No human replies added during takeover."
+                : humanRepliesSent === 1
+                  ? "1 human reply added during takeover."
+                  : `${humanRepliesSent} human replies added during takeover.`}
+              {lastHandBackNote ? ` Hand-back note: ${lastHandBackNote}` : ""}
+            </p>
+          ) : null}
+
+          {controlState === "human-in-control" ? (
+            <div
+              aria-label="Handoff controls"
+              data-slot="handoff-actions"
+              className="flex min-w-0 flex-col gap-3 rounded-md border bg-card p-3"
+            >
+              <div
+                data-slot="handoff-human-workspace"
+                className="flex min-w-0 flex-col gap-3"
+              >
+                <p className="m-0 min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]">
+                  {model.humanLabel} has control · {model.agentLabel} is paused
+                </p>
+
+                {model.allowReply ? (
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <label
+                      htmlFor={replyInputId}
+                      className="text-xs font-medium text-foreground [overflow-wrap:anywhere]"
+                    >
+                      Reply in conversation (optional)
+                    </label>
+                    <Textarea
+                      id={replyInputId}
+                      ref={replyInputRef}
+                      data-slot="handoff-reply-input"
+                      value={replyDraft}
+                      onChange={(event) => setReplyDraft(event.target.value)}
+                      placeholder="Write a local reply to add to the conversation thread..."
+                      className="min-h-20 w-full min-w-0 bg-background text-sm"
+                    />
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        data-handoff-action="send-reply"
+                        disabled={!canSendReply}
+                        onClick={handleSendReply}
+                        className={CONTROL_BUTTON_CLASS}
+                      >
+                        {model.sendReplyLabel}
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="flex min-w-0 flex-col gap-2 border-t pt-3">
+                  <label
+                    htmlFor={noteInputId}
+                    className="text-xs font-medium text-foreground [overflow-wrap:anywhere]"
+                  >
+                    Hand-back note for {model.agentLabel} (optional)
+                  </label>
+                  <Input
+                    id={noteInputId}
+                    type="text"
+                    data-slot="handoff-note-input"
+                    value={noteDraft}
+                    onChange={(event) => setNoteDraft(event.target.value)}
+                    placeholder={`Guidance for ${model.agentLabel} when resuming...`}
+                    className="h-auto! min-h-11 w-full min-w-0 bg-background py-2 text-sm"
+                  />
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Button
+                      ref={handBackButtonRef}
+                      type="button"
+                      variant="default"
+                      data-handoff-action="hand-back"
+                      onClick={handleHandBack}
+                      className={CONTROL_BUTTON_CLASS}
+                    >
+                      {model.handBackLabel}
+                    </Button>
+                  </div>
+                </div>
+              </div>
             </div>
           ) : null}
         </section>
@@ -926,149 +1132,6 @@ export function HandoffRequest(props: HandoffRequestProps) {
               ))}
             </ol>
           )}
-        </section>
-
-        {/* Action & takeover/hand-back workspace */}
-        <section
-          aria-label="Handoff controls"
-          data-slot="handoff-actions"
-          className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-3"
-        >
-          {controlState === "awaiting-human" ? (
-            <div
-              data-slot="handoff-awaiting-panel"
-              className="flex min-w-0 flex-col gap-3"
-            >
-              <p className="m-0 min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                Take over locally to handle this conversation while{" "}
-                <strong className="font-medium text-foreground">
-                  {model.agentLabel}
-                </strong>{" "}
-                stays paused.
-              </p>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Button
-                  ref={takeOverButtonRef}
-                  type="button"
-                  variant="default"
-                  data-handoff-action="take-over"
-                  onClick={handleTakeOver}
-                  className={CONTROL_BUTTON_CLASS}
-                >
-                  {model.takeOverLabel}
-                </Button>
-              </div>
-            </div>
-          ) : null}
-
-          {controlState === "human-in-control" ? (
-            <div
-              data-slot="handoff-human-workspace"
-              className="flex min-w-0 flex-col gap-3"
-            >
-              <p className="m-0 min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]">
-                {model.humanLabel} has control · {model.agentLabel} is paused
-              </p>
-
-              {model.allowReply ? (
-                <div className="flex min-w-0 flex-col gap-2">
-                  <label
-                    htmlFor={replyInputId}
-                    className="text-xs font-medium text-foreground [overflow-wrap:anywhere]"
-                  >
-                    Reply in conversation (optional)
-                  </label>
-                  <Textarea
-                    id={replyInputId}
-                    ref={replyInputRef}
-                    data-slot="handoff-reply-input"
-                    value={replyDraft}
-                    onChange={(event) => setReplyDraft(event.target.value)}
-                    placeholder="Write a local reply to add to the conversation thread..."
-                    className="min-h-20 w-full min-w-0 bg-background text-sm"
-                  />
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      data-handoff-action="send-reply"
-                      disabled={!canSendReply}
-                      onClick={handleSendReply}
-                      className={CONTROL_BUTTON_CLASS}
-                    >
-                      {model.sendReplyLabel}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="flex min-w-0 flex-col gap-2 border-t pt-3">
-                <label
-                  htmlFor={noteInputId}
-                  className="text-xs font-medium text-foreground [overflow-wrap:anywhere]"
-                >
-                  Hand-back note for {model.agentLabel} (optional)
-                </label>
-                <Input
-                  id={noteInputId}
-                  type="text"
-                  data-slot="handoff-note-input"
-                  value={noteDraft}
-                  onChange={(event) => setNoteDraft(event.target.value)}
-                  placeholder={`Guidance for ${model.agentLabel} when resuming...`}
-                  className="h-auto! min-h-11 w-full min-w-0 bg-background py-2 text-sm"
-                />
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <Button
-                    ref={handBackButtonRef}
-                    type="button"
-                    variant="default"
-                    data-handoff-action="hand-back"
-                    onClick={handleHandBack}
-                    className={CONTROL_BUTTON_CLASS}
-                  >
-                    {model.handBackLabel}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          ) : null}
-
-          {controlState === "handed-back" ? (
-            <div
-              data-slot="handoff-handed-back-panel"
-              className="flex min-w-0 flex-col gap-2.5"
-            >
-              <p className="m-0 min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]">
-                Control handed back to {model.agentLabel}.
-              </p>
-              <p
-                data-slot="handoff-summary-note"
-                className="m-0 min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
-              >
-                {humanRepliesSent === 0
-                  ? "No human replies added during takeover."
-                  : humanRepliesSent === 1
-                    ? "1 human reply added during takeover."
-                    : `${humanRepliesSent} human replies added during takeover.`}
-                {lastHandBackNote
-                  ? ` Hand-back note: ${lastHandBackNote}`
-                  : ""}
-              </p>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Button
-                  ref={takeOverButtonRef}
-                  type="button"
-                  variant="outline"
-                  data-handoff-action="take-over"
-                  onClick={handleTakeOver}
-                  className={CONTROL_BUTTON_CLASS}
-                >
-                  {model.takeOverAgainLabel}
-                </Button>
-              </div>
-            </div>
-          ) : null}
         </section>
 
         {/* Polite status announcement */}

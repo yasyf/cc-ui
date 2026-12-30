@@ -1,9 +1,6 @@
 import * as React from "react";
 import { Badge } from "../../pieces/agent-shared/index.tsx";
-import {
-  HandoffRequest,
-  type HandoffControlState,
-} from "../../pieces/handoff-request/index.tsx";
+import { HandoffRequest } from "../../pieces/handoff-request/index.tsx";
 import { Button } from "../../shadcn/ui/button.tsx";
 import {
   PRACTICE_BANNER_TEXT,
@@ -21,13 +18,7 @@ import {
   T14_HANDOFF_TRIGGER_LABEL,
 } from "./data.ts";
 
-export interface T14HandoffRequestAppProps {
-  initialControlState?: HandoffControlState;
-}
-
-export function T14HandoffRequestApp({
-  initialControlState = "awaiting-human",
-}: T14HandoffRequestAppProps) {
+export function T14HandoffRequestApp() {
   const [resetCount, setResetCount] = React.useState(0);
   const [resetNote, setResetNote] = React.useState("");
   const resetButtonRef = React.useRef<HTMLButtonElement | null>(null);
@@ -103,7 +94,6 @@ export function T14HandoffRequestApp({
         reason={T14_HANDOFF_REASON}
         details={T14_HANDOFF_DETAILS}
         messages={T14_HANDOFF_MESSAGES}
-        defaultControlState={initialControlState}
       />
     </div>
   );

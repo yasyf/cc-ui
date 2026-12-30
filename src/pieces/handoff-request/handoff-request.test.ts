@@ -407,13 +407,19 @@ document.documentElement.dataset.fixtureReady = "yes";
     });
 
   test(
-    "supports 1280 keyboard takeover, reply, hand-back, take-over-again, details Escape focus return, and allowReply=false focus",
+    "supports 1280 keyboard takeover, held Enter across focus transfers, multiline typing, reply count agreement, hand-back, details Escape, and allowReply=false focus",
     async () => {
       await withPiecePage(fixture, DESKTOP_1280_VIEWPORT, async (page) => {
         const initial = await page.evaluate(() => {
           const root = document.querySelector<HTMLElement>(
             '[data-slot="handoff-request"]',
           )!;
+          const takeOverRect = root
+            .querySelector<HTMLElement>('button[data-handoff-action="take-over"]')!
+            .getBoundingClientRect();
+          const conversationRect = root
+            .querySelector<HTMLElement>('[data-slot="handoff-conversation"]')!
+            .getBoundingClientRect();
           return {
             controlState: root.getAttribute("data-control-state"),
             messageCount: root.getAttribute("data-message-count"),
@@ -426,6 +432,13 @@ document.documentElement.dataset.fixtureReady = "yes";
             reasonText: root
               .querySelector('[data-slot="handoff-reason-text"]')
               ?.textContent?.trim(),
+            liveStatus: root
+              .querySelector('[data-slot="handoff-live-status"]')
+              ?.textContent?.trim(),
+            takeOverTop: takeOverRect.top,
+            takeOverBottom: takeOverRect.bottom,
+            conversationTop: conversationRect.top,
+            innerHeight: window.innerHeight,
           };
         });
         expect(initial.controlState).toBe("awaiting-human");
@@ -435,6 +448,15 @@ document.documentElement.dataset.fixtureReady = "yes";
         );
         expect(initial.controlBadge).toBe("Awaiting human");
         expect(initial.reasonText).toBe(T14_HANDOFF_REASON);
+        expect(initial.liveStatus).toBe(
+          `Awaiting human: Paused · waiting for ${T14_HANDOFF_HUMAN_LABEL}.`,
+        );
+        expect(initial.liveStatus ?? "").not.toContain(T14_HANDOFF_REASON);
+        expect(initial.takeOverBottom).toBeLessThanOrEqual(
+          initial.conversationTop,
+        );
+        expect(initial.takeOverTop).toBeGreaterThanOrEqual(0);
+        expect(initial.takeOverBottom).toBeLessThanOrEqual(initial.innerHeight);
 
         // Open details with keyboard Enter, then close with Escape -> focus remains on trigger.
         const detailsTrigger = page.locator(
@@ -452,19 +474,27 @@ document.documentElement.dataset.fixtureReady = "yes";
         );
         expect(activeAfterEsc).toBe("handoff-details-trigger");
 
-        // Activate Take over conversation via keyboard Space -> moves focus directly to reply input.
+        // Held Enter on Take over conversation (initial press + 4 repeats) -> one takeover, clean reply input.
         const takeOverBtn = page.locator(
           'button[data-handoff-action="take-over"]',
         );
         await takeOverBtn.focus();
-        await page.keyboard.press("Space");
+        for (let i = 0; i < 5; i++) {
+          await page.keyboard.down("Enter");
+        }
+        await page.keyboard.up("Enter");
 
         const afterTakeOver = await page.evaluate(() => {
           const root = document.querySelector<HTMLElement>(
             '[data-slot="handoff-request"]',
           )!;
+          const replyEl = root.querySelector<HTMLTextAreaElement>(
+            'textarea[data-slot="handoff-reply-input"]',
+          );
           return {
             controlState: root.getAttribute("data-control-state"),
+            takeOverCount: root.getAttribute("data-takeover-count"),
+            totalEntryCount: root.getAttribute("data-total-entry-count"),
             ownerValue: root
               .querySelector('[data-slot="handoff-owner-value"]')
               ?.textContent?.trim(),
@@ -472,6 +502,7 @@ document.documentElement.dataset.fixtureReady = "yes";
               .querySelector('[data-slot="handoff-control-badge"]')
               ?.textContent?.trim(),
             activeSlot: document.activeElement?.getAttribute("data-slot"),
+            replyValue: replyEl?.value ?? null,
             liveStatus: root
               .querySelector('[data-slot="handoff-live-status"]')
               ?.textContent?.trim(),
@@ -486,11 +517,14 @@ document.documentElement.dataset.fixtureReady = "yes";
           };
         });
         expect(afterTakeOver.controlState).toBe("human-in-control");
+        expect(afterTakeOver.takeOverCount).toBe("1");
+        expect(afterTakeOver.totalEntryCount).toBe("5");
         expect(afterTakeOver.ownerValue).toBe(
           `${T14_HANDOFF_HUMAN_LABEL} in control`,
         );
         expect(afterTakeOver.controlBadge).toBe("Human in control");
         expect(afterTakeOver.activeSlot).toBe("handoff-reply-input");
+        expect(afterTakeOver.replyValue).toBe("");
         expect(afterTakeOver.sendDisabled).toBe(true);
         expect(afterTakeOver.liveStatus ?? "").toContain("Human in control:");
         expect(afterTakeOver.controlLog).toHaveLength(1);
@@ -498,10 +532,20 @@ document.documentElement.dataset.fixtureReady = "yes";
           "human-in-control",
         );
 
-        // Type reply and activate Send reply via keyboard -> appends human message and keeps focus on reply input.
-        await page.keyboard.type(
-          "Approved 15-minute supervised flush on Valve C-3.",
+        // Normal multiline typing in reply textarea still works after key release.
+        await page.keyboard.type("Approved 15-minute supervised flush.");
+        await page.keyboard.press("Enter");
+        await page.keyboard.type("Keep heaters on riser C-3.");
+        const multilineDraft = await page.evaluate(
+          () =>
+            document.querySelector<HTMLTextAreaElement>(
+              'textarea[data-slot="handoff-reply-input"]',
+            )?.value ?? "",
         );
+        expect(multilineDraft).toBe(
+          "Approved 15-minute supervised flush.\nKeep heaters on riser C-3.",
+        );
+
         await page.keyboard.press("Tab");
         const activeOnSend = await page.evaluate(() =>
           document.activeElement?.getAttribute("data-handoff-action"),
@@ -520,7 +564,13 @@ document.documentElement.dataset.fixtureReady = "yes";
           ).map((el) => el.textContent ?? "");
           return {
             messageCount: root.getAttribute("data-message-count"),
+            messageCountBadge: root
+              .querySelector('[data-slot="handoff-message-count"]')
+              ?.textContent?.trim(),
             humanReplyCount: root.getAttribute("data-human-reply-count"),
+            liveStatus: root
+              .querySelector('[data-slot="handoff-live-status"]')
+              ?.textContent?.trim(),
             activeSlot: document.activeElement?.getAttribute("data-slot"),
             humanMessages,
             replyLog: (
@@ -529,14 +579,20 @@ document.documentElement.dataset.fixtureReady = "yes";
           };
         });
         expect(afterReply.messageCount).toBe("5");
+        expect(afterReply.messageCountBadge).toBe("5 messages");
         expect(afterReply.humanReplyCount).toBe("1");
+        expect(afterReply.liveStatus ?? "").toContain(
+          "5 messages in conversation.",
+        );
         expect(afterReply.activeSlot).toBe("handoff-reply-input");
         expect(afterReply.humanMessages[0] ?? "").toContain(
-          "Approved 15-minute supervised flush on Valve C-3.",
+          "Approved 15-minute supervised flush. Keep heaters on riser C-3.",
         );
         expect(afterReply.replyLog).toHaveLength(1);
+        expect(afterReply.replyLog[0]?.totalMessages).toBe(5);
 
-        // Enter optional hand-back guidance and activate Hand back to agent -> moves focus to Take over again.
+        // Enter optional hand-back guidance, then hold Enter on Hand back (initial press + 4 repeats):
+        // must stay handed back with one takeover, no false transcript events, and focus on Take over again.
         const noteInput = page.locator('input[data-slot="handoff-note-input"]');
         await noteInput.focus();
         await page.keyboard.type("Verify pressure returns to 32 PSI after flush.");
@@ -545,7 +601,10 @@ document.documentElement.dataset.fixtureReady = "yes";
           document.activeElement?.getAttribute("data-handoff-action"),
         );
         expect(activeOnHandBack).toBe("hand-back");
-        await page.keyboard.press("Enter");
+        for (let i = 0; i < 5; i++) {
+          await page.keyboard.down("Enter");
+        }
+        await page.keyboard.up("Enter");
 
         const afterHandBack = await page.evaluate(() => {
           const root = document.querySelector<HTMLElement>(
@@ -553,6 +612,11 @@ document.documentElement.dataset.fixtureReady = "yes";
           )!;
           return {
             controlState: root.getAttribute("data-control-state"),
+            takeOverCount: root.getAttribute("data-takeover-count"),
+            totalEntryCount: root.getAttribute("data-total-entry-count"),
+            hasReplyInput:
+              root.querySelector('textarea[data-slot="handoff-reply-input"]') !==
+              null,
             ownerValue: root
               .querySelector('[data-slot="handoff-owner-value"]')
               ?.textContent?.trim(),
@@ -572,6 +636,9 @@ document.documentElement.dataset.fixtureReady = "yes";
           };
         });
         expect(afterHandBack.controlState).toBe("handed-back");
+        expect(afterHandBack.takeOverCount).toBe("1");
+        expect(afterHandBack.totalEntryCount).toBe("7");
+        expect(afterHandBack.hasReplyInput).toBe(false);
         expect(afterHandBack.ownerValue).toBe(
           `${T14_HANDOFF_AGENT_LABEL} resumed`,
         );
@@ -589,28 +656,50 @@ document.documentElement.dataset.fixtureReady = "yes";
           "Verify pressure returns to 32 PSI after flush.",
         );
 
-        // Press Enter on focused "Take over again" -> returns to human-in-control with focus on reply input.
+        // Fresh Enter on focused "Take over again" -> returns to human-in-control with clean reply input.
         await page.keyboard.press("Enter");
         const afterRetake = await page.evaluate(() => ({
           controlState: document
             .querySelector('[data-slot="handoff-request"]')
             ?.getAttribute("data-control-state"),
+          takeOverCount: document
+            .querySelector('[data-slot="handoff-request"]')
+            ?.getAttribute("data-takeover-count"),
+          replyValue:
+            document.querySelector<HTMLTextAreaElement>(
+              'textarea[data-slot="handoff-reply-input"]',
+            )?.value ?? null,
           activeSlot: document.activeElement?.getAttribute("data-slot"),
         }));
         expect(afterRetake.controlState).toBe("human-in-control");
+        expect(afterRetake.takeOverCount).toBe("2");
+        expect(afterRetake.replyValue).toBe("");
         expect(afterRetake.activeSlot).toBe("handoff-reply-input");
 
-        // When allowReply=false, Take over focuses the Hand back button directly.
+        // When allowReply=false, held Enter on Take over focuses Hand back without immediately handing back.
         await renderHandoffSpec(page, { ...DEMO_FIXTURE, allowReply: false });
         const noReplyTakeOver = page.locator(
           'button[data-handoff-action="take-over"]',
         );
         await noReplyTakeOver.focus();
-        await page.keyboard.press("Enter");
-        const focusedNoReply = await page.evaluate(() =>
-          document.activeElement?.getAttribute("data-handoff-action"),
-        );
-        expect(focusedNoReply).toBe("hand-back");
+        for (let i = 0; i < 5; i++) {
+          await page.keyboard.down("Enter");
+        }
+        await page.keyboard.up("Enter");
+        const focusedNoReply = await page.evaluate(() => ({
+          controlState: document
+            .querySelector('[data-slot="handoff-request"]')
+            ?.getAttribute("data-control-state"),
+          takeOverCount: document
+            .querySelector('[data-slot="handoff-request"]')
+            ?.getAttribute("data-takeover-count"),
+          activeAction: document.activeElement?.getAttribute(
+            "data-handoff-action",
+          ),
+        }));
+        expect(focusedNoReply.controlState).toBe("human-in-control");
+        expect(focusedNoReply.takeOverCount).toBe("1");
+        expect(focusedNoReply.activeAction).toBe("hand-back");
 
         const metrics = await measureControlsAndOverflow(page);
         expect(metrics.overflow).toBe(false);
@@ -759,6 +848,15 @@ describe("t14-handoff-request standalone Shadow DOM demo checks (320, 390, 1280)
                   '[data-slot="handoff-request"]',
                 )!;
                 const active = shadow.activeElement;
+                const takeOverEl = root.querySelector<HTMLElement>(
+                  'button[data-handoff-action="take-over"]',
+                );
+                const conversationEl = root.querySelector<HTMLElement>(
+                  '[data-slot="handoff-conversation"]',
+                );
+                const replyEl = root.querySelector<HTMLTextAreaElement>(
+                  'textarea[data-slot="handoff-reply-input"]',
+                );
                 return {
                   overflow:
                     document.documentElement.scrollWidth >
@@ -770,7 +868,13 @@ describe("t14-handoff-request standalone Shadow DOM demo checks (320, 390, 1280)
                       ?.textContent?.trim() ?? "",
                   controlState: root.getAttribute("data-control-state"),
                   messageCount: root.getAttribute("data-message-count"),
+                  totalEntryCount: root.getAttribute("data-total-entry-count"),
+                  takeOverCount: root.getAttribute("data-takeover-count"),
                   humanReplyCount: root.getAttribute("data-human-reply-count"),
+                  messageCountBadge:
+                    root
+                      .querySelector('[data-slot="handoff-message-count"]')
+                      ?.textContent?.trim() ?? "",
                   ownerValue:
                     root
                       .querySelector('[data-slot="handoff-owner-value"]')
@@ -779,6 +883,21 @@ describe("t14-handoff-request standalone Shadow DOM demo checks (320, 390, 1280)
                     root
                       .querySelector('[data-slot="handoff-reason-text"]')
                       ?.textContent?.trim() ?? "",
+                  liveStatus:
+                    root
+                      .querySelector('[data-slot="handoff-live-status"]')
+                      ?.textContent?.trim() ?? "",
+                  replyValue: replyEl ? replyEl.value : null,
+                  takeOverTop: takeOverEl
+                    ? takeOverEl.getBoundingClientRect().top
+                    : null,
+                  takeOverBottom: takeOverEl
+                    ? takeOverEl.getBoundingClientRect().bottom
+                    : null,
+                  conversationTop: conversationEl
+                    ? conversationEl.getBoundingClientRect().top
+                    : null,
+                  innerHeight: window.innerHeight,
                   activeSlot: active?.getAttribute("data-slot") ?? null,
                   activeAction:
                     active?.getAttribute("data-handoff-action") ?? null,
@@ -804,6 +923,19 @@ describe("t14-handoff-request standalone Shadow DOM demo checks (320, 390, 1280)
               `Paused · waiting for ${T14_HANDOFF_HUMAN_LABEL}`,
             );
             expect(first.reasonText).toBe(T14_HANDOFF_REASON);
+            expect(first.liveStatus).toBe(
+              `Awaiting human: Paused · waiting for ${T14_HANDOFF_HUMAN_LABEL}.`,
+            );
+            expect(first.liveStatus).not.toContain(T14_HANDOFF_REASON);
+            expect(first.takeOverBottom!).toBeLessThanOrEqual(
+              first.conversationTop!,
+            );
+            if (vp.width >= 1280) {
+              expect(first.takeOverTop!).toBeGreaterThanOrEqual(0);
+              expect(first.takeOverBottom!).toBeLessThanOrEqual(
+                first.innerHeight,
+              );
+            }
 
             // Shadow DOM Escape regression on Handoff details collapsible.
             await page.evaluate(() => {
@@ -844,7 +976,8 @@ describe("t14-handoff-request standalone Shadow DOM demo checks (320, 390, 1280)
             expect(afterDetailsEsc.expanded).toBe("false");
             expect(afterDetailsEsc.activeSlot).toBe("handoff-details-trigger");
 
-            // Take over locally -> focus moves directly to reply input inside ShadowRoot.
+            // Held Enter on Take over (initial press + 4 repeats) inside Shadow DOM:
+            // one takeover, clean reply textarea, focus directly on reply input.
             await page.evaluate(() => {
               const shadow = document.getElementById(
                 "t14-handoff-request-host",
@@ -853,10 +986,18 @@ describe("t14-handoff-request standalone Shadow DOM demo checks (320, 390, 1280)
                 .querySelector<HTMLButtonElement>(
                   'button[data-handoff-action="take-over"]',
                 )!
-                .click();
+                .focus();
             });
+            for (let i = 0; i < 5; i++) {
+              await page.keyboard.down("Enter");
+            }
+            await page.keyboard.up("Enter");
+
             const takenOver = await readShadowState();
             expect(takenOver.controlState).toBe("human-in-control");
+            expect(takenOver.takeOverCount).toBe("1");
+            expect(takenOver.totalEntryCount).toBe("5");
+            expect(takenOver.replyValue).toBe("");
             expect(takenOver.ownerValue).toBe(
               `${T14_HANDOFF_HUMAN_LABEL} in control`,
             );
@@ -865,9 +1006,15 @@ describe("t14-handoff-request standalone Shadow DOM demo checks (320, 390, 1280)
             expect(takenOver.minControl.width).toBeGreaterThanOrEqual(44);
             expect(takenOver.minControl.height).toBeGreaterThanOrEqual(44);
 
-            // Type reply into focused Shadow DOM textarea and click Send reply.
+            // Type multiline reply into focused Shadow DOM textarea and click Send reply.
             await page.keyboard.type(
               "Proceed with the 15-minute supervised flush now.",
+            );
+            await page.keyboard.press("Enter");
+            await page.keyboard.type("Confirm pressure returns to 32 PSI.");
+            const demoMultiline = await readShadowState();
+            expect(demoMultiline.replyValue).toBe(
+              "Proceed with the 15-minute supervised flush now.\nConfirm pressure returns to 32 PSI.",
             );
             await page.evaluate(() => {
               const shadow = document.getElementById(
@@ -881,11 +1028,14 @@ describe("t14-handoff-request standalone Shadow DOM demo checks (320, 390, 1280)
             });
             const replied = await readShadowState();
             expect(replied.messageCount).toBe("5");
+            expect(replied.messageCountBadge).toBe("5 messages");
             expect(replied.humanReplyCount).toBe("1");
+            expect(replied.liveStatus).toContain("5 messages in conversation.");
             expect(replied.activeSlot).toBe("handoff-reply-input");
             expect(replied.overflow).toBe(false);
 
-            // Add hand-back guidance and click Hand back to agent.
+            // Add hand-back guidance, then hold Enter on Hand back (initial press + 4 repeats):
+            // stays handed back, one takeover, no false transcript events, clean reply.
             await page.evaluate(() => {
               const shadow = document.getElementById(
                 "t14-handoff-request-host",
@@ -905,10 +1055,18 @@ describe("t14-handoff-request standalone Shadow DOM demo checks (320, 390, 1280)
                 .querySelector<HTMLButtonElement>(
                   'button[data-handoff-action="hand-back"]',
                 )!
-                .click();
+                .focus();
             });
+            for (let i = 0; i < 5; i++) {
+              await page.keyboard.down("Enter");
+            }
+            await page.keyboard.up("Enter");
+
             const handedBack = await readShadowState();
             expect(handedBack.controlState).toBe("handed-back");
+            expect(handedBack.takeOverCount).toBe("1");
+            expect(handedBack.totalEntryCount).toBe("7");
+            expect(handedBack.replyValue).toBeNull();
             expect(handedBack.ownerValue).toBe(
               `${T14_HANDOFF_AGENT_LABEL} resumed`,
             );
