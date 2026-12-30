@@ -277,6 +277,7 @@ window.__renderRunningNow = (props, opts = {}) => {
 };
 
 window.__renderRunningNow(${JSON.stringify(SAMPLE_PROPS)});
+document.documentElement.dataset.fixtureReady = "yes";
 `;
 
     fixture = await buildPieceFixture({
