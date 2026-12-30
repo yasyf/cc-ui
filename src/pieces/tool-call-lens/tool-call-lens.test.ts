@@ -999,6 +999,9 @@ document.documentElement.dataset.fixtureReady = "yes";
           ).toBeGreaterThan(300);
 
           // 4. V1 preset: tap outside selection preserves V1 window (never collapses to one instant).
+          // Separate the V1 tap from the instant CDP touch brush above so Chromium's
+          // post-gesture tap recognizer does not suppress the synthesized click.
+          await page.waitForTimeout(300);
           await activateControl(
             page.locator('button[data-lens-preset="v1-review"]'),
             true,
