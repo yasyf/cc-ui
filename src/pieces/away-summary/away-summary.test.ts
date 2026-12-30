@@ -286,6 +286,7 @@ describe("away-summary browser interaction and narrow-layout checks", () => {
     const pieceIndex = resolve(import.meta.dir, "index.tsx");
     const harnessCode = `
       import * as React from "react";
+      import { flushSync } from "react-dom";
       import { createRoot } from "react-dom/client";
       import { AwaySummary } from ${JSON.stringify(pieceIndex)};
 
@@ -360,7 +361,11 @@ describe("away-summary browser interaction and narrow-layout checks", () => {
         );
       }
 
-      createRoot(document.getElementById("piece-host")).render(<Harness />);
+      const root = createRoot(document.getElementById("piece-host")!);
+      flushSync(() => {
+        root.render(<Harness />);
+      });
+      document.documentElement.dataset.fixtureReady = "yes";
     `;
 
     fixture = await buildPieceFixture({
