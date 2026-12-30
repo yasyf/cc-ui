@@ -14,7 +14,6 @@ import {
   T14_ACTIVITY_DESCRIPTION,
   T14_ACTIVITY_END_DATE,
   T14_ACTIVITY_SCOPE_LABEL,
-  T14_ACTIVITY_SNAPSHOT_LINE,
   T14_ACTIVITY_START_DATE,
   T14_ACTIVITY_TITLE,
 } from "./data.ts";
@@ -68,12 +67,6 @@ export function T14ToolActivityApp({
             Reset practice
           </Button>
         </div>
-        <p
-          data-slot="practice-snapshot"
-          className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
-        >
-          {T14_ACTIVITY_SNAPSHOT_LINE}
-        </p>
       </header>
 
       <ToolActivity

@@ -21,7 +21,6 @@ import {
   T14_ACTIVITY_END_DATE,
   T14_ACTIVITY_MODEL,
   T14_ACTIVITY_SCOPE_LABEL,
-  T14_ACTIVITY_SNAPSHOT_LINE,
   T14_ACTIVITY_START_DATE,
   T14_ACTIVITY_TITLE,
 } from "../../demos/t14-tool-activity/data.ts";
@@ -37,6 +36,7 @@ import {
   ToolActivity,
   UNKNOWN_OUTCOME_TEXT,
   buildToolActivityModel,
+  computeYAxisScale,
   filterDayCalls,
   formatActivityShowingCount,
   formatCalendarSpan,
@@ -163,6 +163,24 @@ describe("tool-activity pure model, date basis, empty days, and validation", () 
     expect(formatCalendarSpan("2025-12-29", "2026-01-04")).toBe(
       "Dec 29, 2025 – Jan 4, 2026",
     );
+
+    // Y-axis scale aligns ticks honestly to plotted values including odd maxima.
+    expect(computeYAxisScale(0).ticks.map((t) => t.value)).toEqual([1, 0]);
+    expect(computeYAxisScale(1).ticks.map((t) => t.value)).toEqual([1, 0]);
+    expect(computeYAxisScale(2).ticks.map((t) => t.value)).toEqual([2, 1, 0]);
+    expect(computeYAxisScale(5)).toEqual({
+      topValue: 6,
+      ticks: [
+        { value: 6, yPct: 14 },
+        { value: 3, yPct: 50 },
+        { value: 0, yPct: 86 },
+      ],
+    });
+    expect(computeYAxisScale(3).ticks).toEqual([
+      { value: 4, yPct: 14 },
+      { value: 2, yPct: 50 },
+      { value: 0, yPct: 86 },
+    ]);
 
     // Explicit all-empty span preserves honest empty days.
     const allEmpty = buildToolActivityModel({
@@ -307,7 +325,7 @@ describe("tool-activity pure model, date basis, empty days, and validation", () 
     expect(html).toContain('data-piece="tool-activity"');
     expect(html).toContain(PRACTICE_BANNER_TEXT);
     expect(html).toContain(T14_ACTIVITY_TITLE);
-    expect(html).toContain(T14_ACTIVITY_SNAPSHOT_LINE);
+    expect(html).toContain("Date basis: UTC calendar day");
 
     const demoSrcDir = resolve(import.meta.dir, "../../demos/t14-tool-activity");
     const demoOutDir = resolve(
@@ -390,6 +408,7 @@ const renderSpec = (spec: ToolActivityProps, remount = true) => {
 (window as unknown as Record<string, unknown>).__renderActivitySpec = renderSpec;
 (window as unknown as Record<string, unknown>).__dayLog = dayLog;
 renderSpec(DEFAULT_SPEC, false);
+document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
   });
@@ -434,6 +453,8 @@ renderSpec(DEFAULT_SPEC, false);
       ).map((el) => el.textContent?.trim() ?? "");
       return {
         selectedDate: root.getAttribute("data-selected-date"),
+        previewDate: root.getAttribute("data-preview-date"),
+        inspectedDate: root.getAttribute("data-inspected-date"),
         heading,
         emptyDay,
         runs,
@@ -452,12 +473,13 @@ renderSpec(DEFAULT_SPEC, false);
     });
 
   test(
-    "supports desktop hover on chart dots, keyboard roving day/row navigation, cross-run inspection, and column alignment at 1280x800",
+    "supports desktop preview-only chart hover, realistic pointer travel & wheel scroll, aligned Y-axis ticks, keyboard roving navigation, and column alignment at 1280x800",
     async () => {
       await withPiecePage(fixture, DESKTOP_1280_VIEWPORT, async (page) => {
         const initial = await readActivityState(page);
         expect(initial.overflow).toBe(false);
         expect(initial.selectedDate).toBe("2026-05-09");
+        expect(initial.inspectedDate).toBe("2026-05-09");
         expect(initial.rows).toHaveLength(5);
         expect(initial.runs).toEqual([
           "Builder B2 · 2",
@@ -465,7 +487,7 @@ renderSpec(DEFAULT_SPEC, false);
           "Reviewer V1 · 1 (1 failed)",
         ]);
 
-        // Verify desktop column alignment across header and rows.
+        // Verify desktop column alignment AND Y-axis tick alignment to plotted gridlines & dots (max=5 -> 6/3/0).
         const alignment = await page.evaluate(() => {
           const card = document.querySelector<HTMLElement>(
             '[data-piece="tool-activity"]',
@@ -476,6 +498,18 @@ renderSpec(DEFAULT_SPEC, false);
           const row = card.querySelector<HTMLElement>(
             '[data-slot="activity-call-trigger"]',
           )!;
+          const centerY = (el: Element) => {
+            const r = el.getBoundingClientRect();
+            return r.top + r.height / 2;
+          };
+          const tick6 = card.querySelector('[data-y-tick="6"]')!;
+          const tick3 = card.querySelector('[data-y-tick="3"]')!;
+          const tick0 = card.querySelector('[data-y-tick="0"]')!;
+          const grid6 = card.querySelector('[data-y-grid="6"]')!;
+          const grid3 = card.querySelector('[data-y-grid="3"]')!;
+          const grid0 = card.querySelector('[data-y-grid="0"]')!;
+          const may5Marker = card.querySelector('[data-marker-date="2026-05-05"]')!; // 3 calls
+          const may6Marker = card.querySelector('[data-marker-date="2026-05-06"]')!; // 0 calls
           return {
             toolDelta: Math.abs(
               header
@@ -501,22 +535,101 @@ renderSpec(DEFAULT_SPEC, false);
                   .querySelector('[data-slot="activity-cell-duration"]')!
                   .getBoundingClientRect().right,
             ),
+            tick6Delta: Math.abs(centerY(tick6) - centerY(grid6)),
+            tick3Delta: Math.abs(centerY(tick3) - centerY(grid3)),
+            tick0Delta: Math.abs(centerY(tick0) - centerY(grid0)),
+            may5ToTick3Delta: Math.abs(centerY(may5Marker) - centerY(tick3)),
+            may6ToTick0Delta: Math.abs(centerY(may6Marker) - centerY(tick0)),
           };
         });
         expect(alignment.toolDelta).toBeLessThanOrEqual(2);
         expect(alignment.runDelta).toBeLessThanOrEqual(2);
         expect(alignment.durationDelta).toBeLessThanOrEqual(2);
+        expect(alignment.tick6Delta).toBeLessThanOrEqual(2);
+        expect(alignment.tick3Delta).toBeLessThanOrEqual(2);
+        expect(alignment.tick0Delta).toBeLessThanOrEqual(2);
+        expect(alignment.may5ToTick3Delta).toBeLessThanOrEqual(2);
+        expect(alignment.may6ToTick0Delta).toBeLessThanOrEqual(2);
 
-        // Mouse hover on honest empty day dot on the activity chart updates inspected day.
+        // Open May 9 failure call first.
+        await page.click('[data-activity-call="v1-tests-320-fail"]');
+        expect((await readActivityState(page)).openCallId).toBe(
+          "v1-tests-320-fail",
+        );
+
+        // Hover May 6 empty day dot on chart: previews only, committed selection remains May 9.
         await page.hover('[data-activity-plot-dot="2026-05-06"]');
-        const emptyHovered = await readActivityState(page);
-        expect(emptyHovered.selectedDate).toBe("2026-05-06");
-        expect(emptyHovered.emptyDay).toBe(
+        const emptyPreview = await readActivityState(page);
+        expect(emptyPreview.selectedDate).toBe("2026-05-09");
+        expect(emptyPreview.previewDate).toBe("2026-05-06");
+        expect(emptyPreview.inspectedDate).toBe("2026-05-06");
+        expect(emptyPreview.emptyDay).toBe(
           formatEmptyDayText("May 6, 2026", "UTC calendar day"),
         );
 
-        // Mouse hover on May 7 multi-run day dot inspects its calls and stays open when clicking a call below.
-        await page.hover('[data-activity-plot-dot="2026-05-07"]');
+        // Moving pointer off the chart reverts preview cleanly and keeps May 9 + open failure call intact.
+        await page.hover('[data-slot="activity-day-heading"]');
+        const afterLeave = await readActivityState(page);
+        expect(afterLeave.selectedDate).toBe("2026-05-09");
+        expect(afterLeave.previewDate).toBe("");
+        expect(afterLeave.inspectedDate).toBe("2026-05-09");
+        expect(afterLeave.openCallId).toBe("v1-tests-320-fail");
+
+        // Wheel scroll through chart keeps selected May 9 and open failure intact.
+        const chartBox = await page
+          .locator('[data-activity-plot-dot="2026-05-06"]')
+          .boundingBox();
+        expect(chartBox).not.toBeNull();
+        await page.mouse.move(
+          chartBox!.x + chartBox!.width / 2,
+          chartBox!.y + chartBox!.height / 2,
+        );
+        await page.mouse.wheel(0, 180);
+        await page.mouse.wheel(0, -180);
+        const afterWheel = await readActivityState(page);
+        expect(afterWheel.selectedDate).toBe("2026-05-09");
+        expect(afterWheel.previewDate).toBe("");
+        expect(afterWheel.openCallId).toBe("v1-tests-320-fail");
+
+        // Click May 4 on chart, then travel diagonally across May 5 chart + day-strip to calls: stays on May 4.
+        await page.click('[data-activity-plot-dot="2026-05-04"]');
+        expect((await readActivityState(page)).selectedDate).toBe("2026-05-04");
+        const may5PlotBox = await page
+          .locator('[data-activity-plot-dot="2026-05-05"]')
+          .boundingBox();
+        const may5BtnBox = await page
+          .locator('[data-activity-day="2026-05-05"]')
+          .boundingBox();
+        const firstCallBox = await page
+          .locator('[data-activity-call="b1-read-map"]')
+          .boundingBox();
+        await page.mouse.move(
+          may5PlotBox!.x + may5PlotBox!.width / 2,
+          may5PlotBox!.y + may5PlotBox!.height - 4,
+          { steps: 4 },
+        );
+        await page.mouse.move(
+          may5BtnBox!.x + may5BtnBox!.width / 2,
+          may5BtnBox!.y + may5BtnBox!.height / 2,
+          { steps: 4 },
+        );
+        // Hovering May 5 day-strip button must NOT select or preview May 5.
+        const onDayStripHover = await readActivityState(page);
+        expect(onDayStripHover.selectedDate).toBe("2026-05-04");
+        expect(onDayStripHover.previewDate).toBe("");
+        expect(onDayStripHover.inspectedDate).toBe("2026-05-04");
+
+        await page.mouse.move(
+          firstCallBox!.x + firstCallBox!.width / 2,
+          firstCallBox!.y + firstCallBox!.height / 2,
+          { steps: 4 },
+        );
+        const atCalls = await readActivityState(page);
+        expect(atCalls.selectedDate).toBe("2026-05-04");
+        expect(atCalls.inspectedDate).toBe("2026-05-04");
+
+        // Explicit click on May 7 plot dot selects May 7 and allows inspecting its redacted failure call.
+        await page.click('[data-activity-plot-dot="2026-05-07"]');
         const may7 = await readActivityState(page);
         expect(may7.selectedDate).toBe("2026-05-07");
         expect(may7.rows.map((r) => r.id)).toEqual([
@@ -759,11 +872,16 @@ describe("t14-tool-activity standalone demo browser checks (320, 390, 1280)", ()
                   },
                   { width: Infinity, height: Infinity },
                 );
+                const plotRect = shadow
+                  .querySelector('[data-slot="activity-plot"]')!
+                  .getBoundingClientRect();
                 return {
                   overflow:
                     document.documentElement.scrollWidth >
                     window.innerWidth + 1,
                   minControl,
+                  plotTop: plotRect.top,
+                  plotBottom: plotRect.bottom,
                   dateBasis:
                     shadow
                       .querySelector('[data-slot="activity-date-basis"]')
@@ -787,6 +905,7 @@ describe("t14-tool-activity standalone demo browser checks (320, 390, 1280)", ()
             expect(first.overflow).toBe(false);
             expect(first.minControl.width).toBeGreaterThanOrEqual(44);
             expect(first.minControl.height).toBeGreaterThanOrEqual(44);
+            expect(first.plotTop).toBeLessThan(vp.height);
             expect(first.dateBasis).toBe("Date basis: UTC calendar day");
             expect(first.selectedDate).toBe("2026-05-09");
             expect(first.rowCount).toBe(5);

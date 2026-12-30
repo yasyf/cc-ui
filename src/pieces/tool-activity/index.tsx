@@ -202,45 +202,14 @@ interface ParsedIsoDate {
   dayNumber: number;
 }
 
-interface ExactDecimal {
-  ticks: bigint;
-  scale: number;
+export interface ToolActivityYAxisTick {
+  value: number;
+  yPct: number;
 }
 
-function parseDecimal(value: number, field: string): ExactDecimal {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError(`${field} must be a finite number`);
-  }
-  const normalized = Object.is(value, -0) ? "0" : String(value);
-  const match = /^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(
-    normalized,
-  );
-  if (!match) {
-    throw new TypeError(`${field} must be a finite decimal number`);
-  }
-  const sign = match[1] === "-" ? -1n : 1n;
-  const intPart = match[2] ?? "0";
-  const fracPart = match[3] ?? "";
-  const exp = match[4] ? Number.parseInt(match[4], 10) : 0;
-  let digits = `${intPart}${fracPart}`.replace(/^0+/, "") || "0";
-  let scale = fracPart.length - exp;
-  if (scale < 0) {
-    digits += "0".repeat(-scale);
-    scale = 0;
-  }
-  return {
-    ticks: digits === "0" ? 0n : sign * BigInt(digits),
-    scale,
-  };
-}
-
-function compareExactNumbers(a: number, b: number): number {
-  const da = parseDecimal(a, "ToolActivity number");
-  const db = parseDecimal(b, "ToolActivity number");
-  const scale = Math.max(da.scale, db.scale);
-  const ta = da.ticks * 10n ** BigInt(scale - da.scale);
-  const tb = db.ticks * 10n ** BigInt(scale - db.scale);
-  return ta < tb ? -1 : ta > tb ? 1 : 0;
+export interface ToolActivityYAxisScale {
+  topValue: number;
+  ticks: readonly ToolActivityYAxisTick[];
 }
 
 function assertSingleLineText(value: unknown, field: string): string {
@@ -391,21 +360,22 @@ function buildDayAriaLabel(day: {
   return `${day.fullDateLabel}: ${day.callCount} ${callNoun} across ${day.runCount} ${runNoun}${failSuffix}`;
 }
 
-function computeYAxisTicks(maxCalls: number): {
-  topValue: number;
-  ticks: readonly number[];
-} {
-  if (maxCalls <= 0) {
-    return { topValue: 1, ticks: [1, 0] };
-  }
-  if (maxCalls === 1) {
-    return { topValue: 1, ticks: [1, 0] };
-  }
-  const mid = Math.ceil(maxCalls / 2);
-  if (mid === maxCalls || mid === 0) {
-    return { topValue: maxCalls, ticks: [maxCalls, 0] };
-  }
-  return { topValue: maxCalls, ticks: [maxCalls, mid, 0] };
+export function computeYAxisScale(maxCalls: number): ToolActivityYAxisScale {
+  const topValue =
+    maxCalls <= 1
+      ? 1
+      : maxCalls % 2 === 0
+        ? maxCalls
+        : maxCalls + 1;
+  const values =
+    topValue === 1 ? [1, 0] : [topValue, topValue / 2, 0];
+  return {
+    topValue,
+    ticks: values.map((value) => ({
+      value,
+      yPct: PLOT_BOTTOM - (value / topValue) * PLOT_HEIGHT,
+    })),
+  };
 }
 
 function validateAndBuild(props: ToolActivityProps): ToolActivityModel {
@@ -722,7 +692,7 @@ function validateAndBuild(props: ToolActivityProps): ToolActivityModel {
       const aTime = a.call.startedAtSec;
       const bTime = b.call.startedAtSec;
       if (aTime !== undefined && bTime !== undefined) {
-        const cmp = compareExactNumbers(aTime, bTime);
+        const cmp = aTime - bTime;
         if (cmp !== 0) return cmp;
       } else if (aTime !== undefined) {
         return -1;
@@ -847,6 +817,7 @@ export function ToolActivity(props: ToolActivityProps) {
   const [selectedDate, setSelectedDate] = React.useState<string | null>(
     () => model.defaultSelectedDate,
   );
+  const [hoveredDate, setHoveredDate] = React.useState<string | null>(null);
   const [focusedDayDate, setFocusedDayDate] = React.useState<string | null>(
     () => model.defaultSelectedDate,
   );
@@ -858,11 +829,20 @@ export function ToolActivity(props: ToolActivityProps) {
       ? selectedDate
       : model.defaultSelectedDate;
 
-  const activeDayIndex = model.days.findIndex(
+  const selectedDayIndex = model.days.findIndex(
     (d) => d.date === resolvedSelectedDate,
   );
-  const activeDay =
-    activeDayIndex >= 0 ? model.days[activeDayIndex]! : null;
+  const selectedDay =
+    selectedDayIndex >= 0 ? model.days[selectedDayIndex]! : null;
+
+  const previewDayIndex =
+    hoveredDate !== null && hoveredDate !== resolvedSelectedDate
+      ? model.days.findIndex((d) => d.date === hoveredDate)
+      : -1;
+  const previewDay =
+    previewDayIndex >= 0 ? model.days[previewDayIndex]! : null;
+  const isPreviewing = previewDay !== null;
+  const activeDay = previewDay ?? selectedDay;
 
   const visibleCalls = activeDay
     ? filterDayCalls(activeDay.calls, filterMode)
@@ -870,7 +850,7 @@ export function ToolActivity(props: ToolActivityProps) {
 
   const initialCallId =
     defaultSelectedCallId &&
-    activeDay?.calls.some((c) => c.id === defaultSelectedCallId.trim())
+    selectedDay?.calls.some((c) => c.id === defaultSelectedCallId.trim())
       ? defaultSelectedCallId.trim()
       : null;
 
@@ -882,7 +862,9 @@ export function ToolActivity(props: ToolActivityProps) {
   );
 
   const activeOpenId =
-    openCallId !== null && visibleCalls.some((c) => c.id === openCallId)
+    !isPreviewing &&
+    openCallId !== null &&
+    visibleCalls.some((c) => c.id === openCallId)
       ? openCallId
       : null;
 
@@ -901,6 +883,20 @@ export function ToolActivity(props: ToolActivityProps) {
   const rowRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const activeEntryRef = React.useRef<HTMLDivElement | null>(null);
   const pendingRevealCallIdRef = React.useRef<string | null>(null);
+  const suppressHoverUntilMoveRef = React.useRef(false);
+  const lastMousePosRef = React.useRef<{ x: number; y: number } | null>(null);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleWheel = () => {
+      suppressHoverUntilMoveRef.current = true;
+      setHoveredDate(null);
+    };
+    window.addEventListener("wheel", handleWheel, { passive: true });
+    return () => {
+      window.removeEventListener("wheel", handleWheel);
+    };
+  }, []);
 
   useIsomorphicLayoutEffect(() => {
     const revealId = pendingRevealCallIdRef.current;
@@ -915,6 +911,27 @@ export function ToolActivity(props: ToolActivityProps) {
     entry.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 
+  const handlePlotDotHover = (
+    event: React.PointerEvent<HTMLDivElement>,
+    date: string,
+    isMove: boolean,
+  ) => {
+    if (event.pointerType !== "mouse") return;
+    const prev = lastMousePosRef.current;
+    const moved =
+      prev === null || prev.x !== event.clientX || prev.y !== event.clientY;
+    if (isMove) {
+      if (!moved) return;
+      lastMousePosRef.current = { x: event.clientX, y: event.clientY };
+      suppressHoverUntilMoveRef.current = false;
+    } else if (suppressHoverUntilMoveRef.current) {
+      return;
+    } else {
+      lastMousePosRef.current = { x: event.clientX, y: event.clientY };
+    }
+    setHoveredDate(date);
+  };
+
   const selectDay = (
     nextDate: string,
     opts?: { moveFocusToDay?: boolean; fromStepper?: "prev" | "next" },
@@ -922,6 +939,7 @@ export function ToolActivity(props: ToolActivityProps) {
     const nextIdx = model.days.findIndex((d) => d.date === nextDate);
     if (nextIdx < 0) return;
     const nextDay = model.days[nextIdx]!;
+    setHoveredDate(null);
     setFocusedDayDate(nextDay.date);
     if (opts?.moveFocusToDay) {
       dayButtonRefs.current.get(nextDay.date)?.focus();
@@ -934,7 +952,7 @@ export function ToolActivity(props: ToolActivityProps) {
     if (nextDay.date === resolvedSelectedDate) return;
     pendingRevealCallIdRef.current = null;
     setSelectedDate(nextDay.date);
-    if (activeOpenId !== null) {
+    if (openCallId !== null) {
       setOpenCallId(null);
       onCallSelect?.(null);
     }
@@ -1058,13 +1076,11 @@ export function ToolActivity(props: ToolActivityProps) {
     }
   };
 
-  const { topValue: yTop, ticks: yTicks } = computeYAxisTicks(
-    model.summary.maxCallsPerDay,
-  );
+  const yScale = computeYAxisScale(model.summary.maxCallsPerDay);
   const dayCount = model.days.length;
   const chartPoints = model.days.map((day, idx) => {
     const xPct = dayCount > 0 ? ((idx + 0.5) / dayCount) * 100 : 50;
-    const ratio = yTop > 0 ? day.callCount / yTop : 0;
+    const ratio = yScale.topValue > 0 ? day.callCount / yScale.topValue : 0;
     const yPct = PLOT_BOTTOM - ratio * PLOT_HEIGHT;
     return {
       day,
@@ -1083,8 +1099,10 @@ export function ToolActivity(props: ToolActivityProps) {
       ? `${chartPoints[0]!.xSvg.toFixed(2)},${PLOT_BOTTOM} ${polylinePoints} ${chartPoints[chartPoints.length - 1]!.xSvg.toFixed(2)},${PLOT_BOTTOM}`
       : "";
 
-  const activePoint =
-    activeDayIndex >= 0 ? chartPoints[activeDayIndex] ?? null : null;
+  const selectedPoint =
+    selectedDayIndex >= 0 ? chartPoints[selectedDayIndex] ?? null : null;
+  const previewPoint =
+    previewDayIndex >= 0 ? chartPoints[previewDayIndex] ?? null : null;
 
   const dayHeadingId = `${instanceId}-day-heading`;
   const unknownNote = activeDay
@@ -1097,8 +1115,8 @@ export function ToolActivity(props: ToolActivityProps) {
 
   const selectedSummaryText = activeDay
     ? activeDay.isEmpty
-      ? `${activeDay.fullDateLabel} · 0 calls (empty day)`
-      : `${activeDay.fullDateLabel} · ${activeDay.callCount} ${activeDay.callCount === 1 ? "call" : "calls"} across ${activeDay.runCount} ${activeDay.runCount === 1 ? "run" : "runs"}${activeDay.failedCount > 0 ? ` (${activeDay.failedCount} failed)` : ""}`
+      ? `${isPreviewing ? "Preview: " : ""}${activeDay.fullDateLabel} · 0 calls (empty day)`
+      : `${isPreviewing ? "Preview: " : ""}${activeDay.fullDateLabel} · ${activeDay.callCount} ${activeDay.callCount === 1 ? "call" : "calls"} across ${activeDay.runCount} ${activeDay.runCount === 1 ? "run" : "runs"}${activeDay.failedCount > 0 ? ` (${activeDay.failedCount} failed)` : ""}`
     : EMPTY_ACTIVITY_TEXT;
 
   const alignDesktopDays = dayCount > 0 && dayCount <= 10;
@@ -1114,7 +1132,9 @@ export function ToolActivity(props: ToolActivityProps) {
     >
       <div
         data-slot="tool-activity"
-        data-selected-date={activeDay?.date ?? ""}
+        data-selected-date={selectedDay?.date ?? ""}
+        data-preview-date={previewDay?.date ?? ""}
+        data-inspected-date={activeDay?.date ?? ""}
         className="flex min-w-0 flex-col gap-3"
       >
         <div
@@ -1206,14 +1226,30 @@ export function ToolActivity(props: ToolActivityProps) {
                 <div
                   aria-hidden="true"
                   data-slot="activity-y-axis"
-                  className="flex w-7 shrink-0 flex-col justify-between py-2 text-right text-[11px] leading-none tabular-nums text-muted-foreground"
+                  className="relative h-32 w-7 shrink-0 border-y border-transparent text-right text-[11px] leading-none tabular-nums text-muted-foreground sm:h-36"
                 >
-                  {yTicks.map((tick) => (
-                    <span key={tick}>{tick}</span>
+                  {yScale.ticks.map((tick) => (
+                    <span
+                      key={tick.value}
+                      data-slot="activity-y-tick"
+                      data-y-tick={String(tick.value)}
+                      style={{ top: `${tick.yPct}%` }}
+                      className="absolute right-1.5 -translate-y-1/2"
+                    >
+                      {tick.value}
+                    </span>
                   ))}
                 </div>
 
-                <div className="relative h-32 min-w-0 flex-1 rounded-md border bg-background/80 px-2 sm:h-36">
+                <div
+                  data-slot="activity-plot-canvas"
+                  onPointerLeave={() => setHoveredDate(null)}
+                  onWheel={() => {
+                    suppressHoverUntilMoveRef.current = true;
+                    setHoveredDate(null);
+                  }}
+                  className="relative h-32 min-w-0 flex-1 rounded-md border bg-background/80 px-2 sm:h-36"
+                >
                   <div className="relative h-full w-full">
                     <svg
                       aria-hidden="true"
@@ -1221,37 +1257,25 @@ export function ToolActivity(props: ToolActivityProps) {
                       preserveAspectRatio="none"
                       className="pointer-events-none absolute inset-0 h-full w-full"
                     >
-                      <line
-                        x1="0"
-                        y1={PLOT_TOP}
-                        x2="1000"
-                        y2={PLOT_TOP}
-                        stroke="currentColor"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                        className="text-border"
-                      />
-                      <line
-                        x1="0"
-                        y1={(PLOT_TOP + PLOT_BOTTOM) / 2}
-                        x2="1000"
-                        y2={(PLOT_TOP + PLOT_BOTTOM) / 2}
-                        stroke="currentColor"
-                        strokeWidth="1"
-                        strokeDasharray="3 3"
-                        vectorEffect="non-scaling-stroke"
-                        className="text-border/80"
-                      />
-                      <line
-                        x1="0"
-                        y1={PLOT_BOTTOM}
-                        x2="1000"
-                        y2={PLOT_BOTTOM}
-                        stroke="currentColor"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                        className="text-border"
-                      />
+                      {yScale.ticks.map((tick) => {
+                        const isMid =
+                          tick.value !== 0 && tick.value !== yScale.topValue;
+                        return (
+                          <line
+                            key={tick.value}
+                            data-y-grid={String(tick.value)}
+                            x1="0"
+                            y1={tick.yPct}
+                            x2="1000"
+                            y2={tick.yPct}
+                            stroke="currentColor"
+                            strokeWidth="1"
+                            strokeDasharray={isMid ? "3 3" : undefined}
+                            vectorEffect="non-scaling-stroke"
+                            className={isMid ? "text-border/80" : "text-border"}
+                          />
+                        );
+                      })}
                       {chartPoints.length > 1 ? (
                         <>
                           <polygon
@@ -1271,11 +1295,11 @@ export function ToolActivity(props: ToolActivityProps) {
                           />
                         </>
                       ) : null}
-                      {activePoint ? (
+                      {selectedPoint ? (
                         <line
-                          x1={activePoint.xSvg}
+                          x1={selectedPoint.xSvg}
                           y1={PLOT_TOP}
-                          x2={activePoint.xSvg}
+                          x2={selectedPoint.xSvg}
                           y2={PLOT_BOTTOM}
                           stroke="currentColor"
                           strokeWidth="1.5"
@@ -1284,10 +1308,25 @@ export function ToolActivity(props: ToolActivityProps) {
                           className="text-primary/60"
                         />
                       ) : null}
+                      {previewPoint ? (
+                        <line
+                          x1={previewPoint.xSvg}
+                          y1={PLOT_TOP}
+                          x2={previewPoint.xSvg}
+                          y2={PLOT_BOTTOM}
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeDasharray="2 2"
+                          vectorEffect="non-scaling-stroke"
+                          className="text-muted-foreground/70"
+                        />
+                      ) : null}
                     </svg>
 
                     {chartPoints.map(({ day, yPct }, idx) => {
-                      const isSelected = day.date === activeDay?.date;
+                      const isSelected = day.date === selectedDay?.date;
+                      const isHovered = day.date === previewDay?.date;
+                      const isHighlighted = isSelected || isHovered;
                       const colWidthPct = 100 / dayCount;
                       const colLeftPct = (idx / dayCount) * 100;
                       return (
@@ -1297,11 +1336,13 @@ export function ToolActivity(props: ToolActivityProps) {
                           data-slot="activity-plot-dot"
                           data-activity-plot-dot={day.date}
                           data-selected={isSelected ? "true" : "false"}
-                          onPointerEnter={(event) => {
-                            if (event.pointerType === "mouse") {
-                              selectDay(day.date);
-                            }
-                          }}
+                          data-preview={isHovered ? "true" : "false"}
+                          onPointerEnter={(event) =>
+                            handlePlotDotHover(event, day.date, false)
+                          }
+                          onPointerMove={(event) =>
+                            handlePlotDotHover(event, day.date, true)
+                          }
                           onClick={() => selectDay(day.date)}
                           style={{
                             left: `${colLeftPct}%`,
@@ -1310,6 +1351,8 @@ export function ToolActivity(props: ToolActivityProps) {
                           className="absolute inset-y-0 cursor-pointer"
                         >
                           <span
+                            data-slot="activity-plot-marker"
+                            data-marker-date={day.date}
                             style={{
                               left: "50%",
                               top: `${yPct}%`,
@@ -1317,14 +1360,14 @@ export function ToolActivity(props: ToolActivityProps) {
                             className={cn(
                               "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform",
                               day.isEmpty
-                                ? isSelected
+                                ? isHighlighted
                                   ? "size-3.5 border-2 border-dashed border-primary bg-background ring-2 ring-primary/35 forced-colors:border-[Highlight]"
                                   : "size-2.5 border-[1.5px] border-dashed border-muted-foreground bg-background"
                                 : day.failedCount > 0
-                                  ? isSelected
+                                  ? isHighlighted
                                     ? "size-3.5 border-2 border-background bg-destructive ring-2 ring-destructive/45 forced-colors:border-[Highlight]"
                                     : "size-3 border-[1.5px] border-background bg-destructive"
-                                  : isSelected
+                                  : isHighlighted
                                     ? "size-3.5 border-2 border-background bg-primary ring-2 ring-primary/35 forced-colors:border-[Highlight]"
                                     : "size-2.5 border-[1.5px] border-background bg-primary/85",
                             )}
@@ -1354,7 +1397,7 @@ export function ToolActivity(props: ToolActivityProps) {
                 )}
               >
                 {model.days.map((day, idx) => {
-                  const isSelected = day.date === activeDay?.date;
+                  const isSelected = day.date === selectedDay?.date;
                   const isTabStop = day.date === resolvedFocusedDayDate;
                   return (
                     <Button
@@ -1372,11 +1415,6 @@ export function ToolActivity(props: ToolActivityProps) {
                       aria-pressed={isSelected}
                       aria-label={day.ariaLabel}
                       tabIndex={isTabStop ? 0 : -1}
-                      onPointerEnter={(event) => {
-                        if (event.pointerType === "mouse") {
-                          selectDay(day.date);
-                        }
-                      }}
                       onFocus={() => selectDay(day.date)}
                       onClick={() => selectDay(day.date)}
                       onKeyDown={(event) => handleDayKeyDown(event, idx)}
@@ -1431,10 +1469,10 @@ export function ToolActivity(props: ToolActivityProps) {
                     variant="outline"
                     data-slot="activity-prev-day"
                     data-activity-step="prev"
-                    disabled={activeDayIndex <= 0}
+                    disabled={selectedDayIndex <= 0}
                     onClick={() => {
-                      if (activeDayIndex > 0) {
-                        selectDay(model.days[activeDayIndex - 1]!.date, {
+                      if (selectedDayIndex > 0) {
+                        selectDay(model.days[selectedDayIndex - 1]!.date, {
                           fromStepper: "prev",
                         });
                       }
@@ -1449,11 +1487,14 @@ export function ToolActivity(props: ToolActivityProps) {
                     data-slot="activity-next-day"
                     data-activity-step="next"
                     disabled={
-                      activeDayIndex < 0 || activeDayIndex >= dayCount - 1
+                      selectedDayIndex < 0 || selectedDayIndex >= dayCount - 1
                     }
                     onClick={() => {
-                      if (activeDayIndex >= 0 && activeDayIndex < dayCount - 1) {
-                        selectDay(model.days[activeDayIndex + 1]!.date, {
+                      if (
+                        selectedDayIndex >= 0 &&
+                        selectedDayIndex < dayCount - 1
+                      ) {
+                        selectDay(model.days[selectedDayIndex + 1]!.date, {
                           fromStepper: "next",
                         });
                       }
@@ -1479,6 +1520,7 @@ export function ToolActivity(props: ToolActivityProps) {
                 aria-labelledby={dayHeadingId}
                 data-slot="activity-day-panel"
                 data-day-date={activeDay.date}
+                data-previewing={isPreviewing ? "true" : "false"}
                 className="flex min-w-0 flex-col gap-3 rounded-lg border bg-background p-3 sm:p-4"
               >
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -1493,6 +1535,14 @@ export function ToolActivity(props: ToolActivityProps) {
                     <span className="min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground">
                       ({model.dateBasis})
                     </span>
+                    {isPreviewing ? (
+                      <Badge
+                        variant="outline"
+                        data-slot="activity-preview-badge"
+                      >
+                        Preview · click dot to select
+                      </Badge>
+                    ) : null}
                   </div>
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     {activeDay.isEmpty ? (

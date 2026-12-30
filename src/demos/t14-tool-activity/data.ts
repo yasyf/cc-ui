@@ -17,10 +17,8 @@ export const T14_ACTIVITY_DATE_BASIS = "UTC calendar day";
 export const T14_ACTIVITY_START_DATE = "2026-05-04";
 export const T14_ACTIVITY_END_DATE = "2026-05-12";
 export const T14_ACTIVITY_DEFAULT_DATE = "2026-05-09";
-export const T14_ACTIVITY_SNAPSHOT_LINE =
-  "Recorded span: May 4 – May 12, 2026 (UTC calendar day) · 18 invented calls across 4 runs (2 empty days, 2 failed, 2 unknown outcomes)";
 export const T14_ACTIVITY_DESCRIPTION =
-  "Hover, focus, or tap a day dot (or use Arrow keys and Previous/Next day) to inspect that day’s tool calls across runs.";
+  "Tap, hover, or focus a day dot to inspect its calls.";
 
 export const T14_ACTIVITY_CALLS: readonly ToolActivityCall[] = [
   {
