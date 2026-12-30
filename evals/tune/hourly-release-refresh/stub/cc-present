@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ -n "${CC_PRESENT_STUB_LOG:-}" ]; then
-  printf '%s\n' "$*" >> "$CC_PRESENT_STUB_LOG"
-fi
-
 cmd="${1:-}"
 shift || true
 
@@ -12,7 +8,6 @@ case "$cmd" in
   show)
     file=""
     session_arg=""
-    has_new=0
     has_replace=0
     while [ "$#" -gt 0 ]; do
       case "$1" in
@@ -31,7 +26,6 @@ case "$cmd" in
           shift
           ;;
         --new)
-          has_new=1
           shift
           ;;
         --replace)
@@ -55,39 +49,19 @@ case "$cmd" in
     fi
 
     session="${session_arg:-${CC_PRESENT_SESSION_ID:-default}}"
-    if [ "${CC_PRESENT_STUB_REFUSE_FIRST_WITHOUT_NEW:-0}" = "1" ] && [ "$has_new" -eq 0 ]; then
-      marker="${CC_PRESENT_STUB_STATE_DIR:-/tmp}/stub-created-${session}"
-      if [ ! -f "$marker" ]; then
-        echo "error: this window's open artifact belongs to session other-session; pass --new to start a fresh artifact for ${session}" >&2
-        exit 1
-      fi
-    fi
-
-    if [ -n "${CC_PRESENT_STUB_STATE_DIR:-}" ]; then
-      mkdir -p "$CC_PRESENT_STUB_STATE_DIR"
-      touch "${CC_PRESENT_STUB_STATE_DIR}/stub-created-${session}"
-    fi
-
     slug="$(basename "$file")"
     slug="${slug%.page.json}"
     slug="${slug%.json}"
 
     hash_input="$session"
     if [ "$has_replace" -eq 1 ]; then
-      nonce_file="${CC_PRESENT_STUB_STATE_DIR:-/tmp}/stub-replace-nonce"
-      n=0
-      if [ -f "$nonce_file" ]; then n="$(cat "$nonce_file")"; fi
-      n=$((n + 1))
-      printf '%s' "$n" > "$nonce_file"
-      hash_input="${session}#replace#${n}"
+      hash_input="${session}#replace#${RANDOM}"
     fi
 
     hash="$(printf '%s' "$hash_input" | cksum | awk '{printf "%08x", $1}')"
     echo "session: ${session}"
     echo "url: http://127.0.0.1:41230/p/${slug}--${hash}"
-    if [ "${CC_PRESENT_STUB_NO_TAILNET:-0}" != "1" ]; then
-      echo "tailnet: http://workstation.tail0000.ts.net:41231/p/${slug}--${hash}"
-    fi
+    echo "tailnet: http://workstation.tail0000.ts.net:41231/p/${slug}--${hash}"
     echo "channel: inactive"
     ;;
   update-block)
