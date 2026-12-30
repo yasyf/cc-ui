@@ -14,7 +14,7 @@ export const PRACTICE_BANNER_TEXT = "Practice · invented data · nothing is sen
 export const T14_BLOCKED_TITLE = "Orchard blocked-on-you waits";
 export const T14_BLOCKED_CARD_TITLE = "Waiting stretches";
 export const T14_BLOCKED_DESCRIPTION =
-  "Advance the supplied snapshot clock to watch unanswered waits grow while answered waits stay fixed, or answer a waiting item locally to fix its wait and mark when work resumed.";
+  "Advance the supplied snapshot clock or answer a waiting item locally to see how long work waited and when it resumed.";
 export const T14_WINDOW_START_SEC = secAt(6, 0);
 export const T14_INITIAL_SNAPSHOT_AT_SEC = secAt(8, 0);
 

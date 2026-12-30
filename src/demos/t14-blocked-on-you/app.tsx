@@ -60,9 +60,6 @@ export function T14BlockedOnYouApp({
             : item,
         ),
       );
-      setDemoNotice(
-        `Answered ${stretch.title} locally at ${formatWaitClock(snapshotAtSec)}: ${choice}.`,
-      );
     },
     [snapshotAtSec],
   );
@@ -133,7 +130,6 @@ export function T14BlockedOnYouApp({
           {advancedSec > 0
             ? ` (+${formatWaitDuration(advancedSec)} advanced)`
             : " (initial 8:00 AM Orchard snapshot)"}
-          {" · local practice only, no live clock or storage."}
         </p>
 
         <div

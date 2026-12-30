@@ -18,6 +18,10 @@ import {
   T14_INITIAL_STRETCHES,
 } from "../../demos/t14-blocked-on-you/data.ts";
 import {
+  formatAwayClock,
+  formatAwayDuration,
+} from "../away-summary/index.tsx";
+import {
   BlockedOnYou,
   DEFAULT_BLOCKED_ON_YOU_TITLE,
   EMPTY_STRETCHES_TITLE,
@@ -178,6 +182,11 @@ describe("blocked-on-you pure model, growth vs fixed math, and validation", () =
     expect(formatWaitingBadgeText(2, 4)).toBe("2 waiting now");
     expect(formatWaitClock(secAt(25, 5, 30))).toBe("+1d 1:05:30 AM");
     expect(formatWaitDuration(secAt(1, 15))).toBe("1 h 15 min");
+    for (const sample of [0, 45, 900, secAt(1, 15), secAt(25, 5, 30)]) {
+      expect(formatWaitClock(sample)).toBe(formatAwayClock(sample));
+      expect(formatWaitDuration(sample)).toBe(formatAwayDuration(sample));
+    }
+    expect(WAIT_RULE_TEXT).toContain("bars scale to the wider window");
   });
 
   test("validates props strictly and ignores unknown extra keys", () => {
@@ -625,6 +634,12 @@ describe("standalone t14-blocked-on-you demo assets and browser tests", () => {
               durations[el.dataset.stretchDuration!] =
                 el.textContent?.trim() ?? "";
             }
+            const fixedBarWidth =
+              shadow
+                .querySelector<HTMLElement>(
+                  'li[data-stretch-id="t14-b1-palette"] [data-slot="wait-stretch-bar"]',
+                )
+                ?.getBoundingClientRect().width ?? 0;
             return {
               overflow:
                 document.documentElement.scrollWidth > window.innerWidth + 1,
@@ -634,6 +649,22 @@ describe("standalone t14-blocked-on-you demo assets and browser tests", () => {
                 shadow
                   .querySelector('[data-slot="practice-banner"]')
                   ?.textContent?.trim() ?? null,
+              snapshotLine:
+                shadow
+                  .querySelector('[data-slot="practice-snapshot"]')
+                  ?.textContent?.trim() ?? null,
+              ruleNote:
+                shadow
+                  .querySelector('[data-slot="wait-rule-note"]')
+                  ?.textContent?.trim() ?? null,
+              practiceStatus:
+                shadow
+                  .querySelector('[data-slot="practice-live-status"]')
+                  ?.textContent?.trim() ?? "",
+              pieceStatus:
+                shadow
+                  .querySelector('[data-slot="wait-live-status"]')
+                  ?.textContent?.trim() ?? "",
               activeBadge:
                 shadow
                   .querySelector('[data-slot="wait-active-badge"]')
@@ -642,6 +673,7 @@ describe("standalone t14-blocked-on-you demo assets and browser tests", () => {
                 shadow
                   .querySelector('[data-slot="wait-total-duration"]')
                   ?.textContent?.trim() ?? null,
+              fixedBarWidth,
               durations,
             };
           });
@@ -651,6 +683,8 @@ describe("standalone t14-blocked-on-you demo assets and browser tests", () => {
         expect(first.storageCount).toBe(0);
         expect(first.undersizedCount).toBe(0);
         expect(first.banner).toBe(PRACTICE_BANNER_TEXT);
+        expect(first.snapshotLine).not.toContain("no live clock");
+        expect(first.ruleNote).toBe(WAIT_RULE_TEXT);
         expect(first.activeBadge).toBe("2 waiting now");
         expect(first.durations["t14-v1-wrap"]).toBe("45 min waiting");
         expect(first.durations["t15-s6-export"]).toBe("18 min waiting");
@@ -673,9 +707,12 @@ describe("standalone t14-blocked-on-you demo assets and browser tests", () => {
         expect(after10m.durations["t15-s6-export"]).toBe("28 min waiting");
         expect(after10m.durations["t14-b1-palette"]).toBe("15 min waited");
         expect(after10m.durations["t15-s2-axis"]).toBe("7 min waited");
+        expect(after10m.practiceStatus).toBe(
+          "Advanced supplied snapshot by +10 min to 8:10 AM.",
+        );
         expect(after10m.overflow).toBe(false);
 
-        // Answer t14-v1-wrap locally at 8:10 AM -> fixes at 55 min
+        // Answer t14-v1-wrap locally at 8:10 AM -> fixes at 55 min with single piece status announcement
         await page.evaluate(() => {
           const shadow = document.getElementById(
             "t14-blocked-on-you-host",
@@ -699,6 +736,12 @@ describe("standalone t14-blocked-on-you demo assets and browser tests", () => {
         const afterAnswer1 = await readDemo();
         expect(afterAnswer1.activeBadge).toBe("1 waiting now");
         expect(afterAnswer1.durations["t14-v1-wrap"]).toBe("55 min waited");
+        expect(afterAnswer1.pieceStatus).toBe(
+          "Answered Pick 390 px map label fallback with Wrap label under pin. Wait fixed at 55 min.",
+        );
+        expect(afterAnswer1.practiceStatus).toBe(
+          "Advanced supplied snapshot by +10 min to 8:10 AM.",
+        );
 
         // Advance +30 min -> answered t14-v1-wrap stays fixed at 55 min, open t15-s6-export grows to 58 min
         await page.evaluate(() => {
@@ -715,7 +758,7 @@ describe("standalone t14-blocked-on-you demo assets and browser tests", () => {
         expect(after30m.durations["t14-v1-wrap"]).toBe("55 min waited");
         expect(after30m.durations["t15-s6-export"]).toBe("58 min waiting");
 
-        // Answer remaining stretch t15-s6-export at 8:40 AM -> All answered, +1 h keeps total wait fixed
+        // Answer remaining stretch t15-s6-export at 8:40 AM -> All answered, +1 h keeps total wait fixed while bars scale to wider window
         await page.evaluate(() => {
           const shadow = document.getElementById(
             "t14-blocked-on-you-host",
@@ -752,11 +795,17 @@ describe("standalone t14-blocked-on-you demo assets and browser tests", () => {
         expect(afterAllAnswered.durations["t15-s6-export"]).toBe(
           "58 min waited",
         );
+        expect(afterAllAnswered.durations["t14-b1-palette"]).toBe(
+          "15 min waited",
+        );
+        expect(afterAllAnswered.fixedBarWidth).toBeLessThan(
+          first.fixedBarWidth,
+        );
         expect(afterAllAnswered.totalWait).toContain("2 h 15 min");
         expect(afterAllAnswered.totalWait).toContain("(fixed)");
         expect(afterAllAnswered.overflow).toBe(false);
 
-        // Reset practice -> back to initial 8:00 AM state
+        // Reset practice -> back to initial 8:00 AM state with reset announcement
         await page.evaluate(() => {
           const shadow = document.getElementById(
             "t14-blocked-on-you-host",
@@ -769,6 +818,9 @@ describe("standalone t14-blocked-on-you demo assets and browser tests", () => {
         expect(afterReset.activeBadge).toBe("2 waiting now");
         expect(afterReset.durations["t14-v1-wrap"]).toBe("45 min waiting");
         expect(afterReset.durations["t15-s6-export"]).toBe("18 min waiting");
+        expect(afterReset.practiceStatus).toBe(
+          "Reset practice snapshot to 8:00 AM.",
+        );
         expect(afterReset.storageCount).toBe(0);
         expect(afterReset.overflow).toBe(false);
 
