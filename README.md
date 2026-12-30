@@ -309,7 +309,7 @@ bun run bin/cc-ui.ts validate page.json
 
 ## Document shape and vocabulary
 
-Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` adds a top status strip (`{ tone, status, changed?, next, why? }`), `scope` binds live data blocks to the rows under that key, any non-empty string the host picks (rows under `all` reach every block), `fold` collapses a block behind a `<details>` disclosure, `group` merges matching blocks into one tabbed card (with optional `tab` setting a compact tab label), markdown links accept `https:`, `#/` routes, and local/relative file paths, and `{target|words}` creates inline subject links emitted through `cc-open`.
+Every document has `{ title, summary?, glance?, blocks[] }`. Optional `glance` adds a top status strip (`{ tone, status, changed?, next, why? }`), `scope` binds live data blocks to the rows under that key, any non-empty string the host picks (rows under `all` reach every block), `fold` collapses a block behind a `<details>` disclosure, `group` merges matching blocks into one tabbed card (with optional `tab` setting a compact tab label), markdown links accept `https:`, `#/` routes, and local/relative file paths, and `{target|words}` creates inline subject links emitted through `cc-open`. When authoring for the `ccu` dashboard, omit `glance.why` and omit `fold`, `group`, and intro `text` on `custom` blocks (all remain supported in standalone `<cc-page>`, and `fold`/`group`/intro `text` remain supported on other block kinds).
 
 ### Block kinds
 
