@@ -238,6 +238,15 @@ function assertNonNegativeInteger(value: unknown, field: string): number {
   return Object.is(value, -0) ? 0 : value;
 }
 
+function getRootActiveElement(el: HTMLElement | null): Element | null {
+  if (!el) return null;
+  const root = el.getRootNode();
+  if (root instanceof Document || root instanceof ShadowRoot) {
+    return root.activeElement;
+  }
+  return el.ownerDocument.activeElement;
+}
+
 function isOutsideElement(
   root: HTMLElement | null,
   node: Node | null,
@@ -246,6 +255,51 @@ function isOutsideElement(
   if (root.contains(node)) return false;
   const doc = root.ownerDocument;
   return node !== doc.body && node !== doc.documentElement;
+}
+
+export function formatRecapHeaderCount(
+  kind: AgentRecapCardKind,
+  remaining: number,
+  total: number,
+): string {
+  const acted = Math.max(0, total - remaining);
+  if (kind === "done") {
+    if (total === 0) return "Done: 0 total";
+    return acted > 0
+      ? `Done: ${total} total (${acted} acted)`
+      : `Done: ${total} total`;
+  }
+  const label = AGENT_RECAP_SECTION_LABELS[kind];
+  if (total === 0) return `${label}: 0 total`;
+  return `${label}: ${remaining} remaining (${total} total)`;
+}
+
+export function formatRecapSectionCount(params: {
+  kind: AgentRecapCardKind;
+  shown: number;
+  shownRemaining: number;
+  total: number;
+  filtered: boolean;
+}): string {
+  const { kind, shown, shownRemaining, total, filtered } = params;
+  const shownActed = Math.max(0, shown - shownRemaining);
+  if (kind === "done") {
+    if (!filtered) {
+      return shownActed > 0
+        ? `${total} total (${shownActed} acted)`
+        : `${total} total`;
+    }
+    if (shown === 0) return `0 shown (${total} total)`;
+    return shownActed > 0
+      ? `${shown} shown (${shownActed} acted, ${total} total)`
+      : `${shown} shown (${total} total)`;
+  }
+  if (!filtered) {
+    if (total === 0) return "0 total";
+    return `${shownRemaining} remaining / ${total} total`;
+  }
+  if (shown === 0) return `0 shown (${total} total)`;
+  return `${shownRemaining} remaining of ${shown} shown (${total} total)`;
 }
 
 export function computeRecapYAxisScale(
@@ -956,7 +1010,7 @@ export function AgentRecap(props: AgentRecapProps) {
     }
     event.preventDefault();
     const cardEl = cardRefs.current.get(cardId) ?? null;
-    const activeEl = cardEl?.ownerDocument.activeElement ?? null;
+    const activeEl = getRootActiveElement(cardEl);
     setOpenDetailsByCardId((prev) => ({ ...prev, [cardId]: false }));
     if (!isOutsideElement(cardEl, activeEl)) {
       detailTriggerRefs.current.get(cardId)?.focus();
@@ -975,16 +1029,21 @@ export function AgentRecap(props: AgentRecapProps) {
     return acc;
   }, 0);
 
-  const remainingByKind = (kind: AgentRecapCardKind): number =>
-    model.cardsByKind[kind].reduce((acc, card) => {
+  const countRemaining = (cards: readonly AgentRecapResolvedCard[]): number =>
+    cards.reduce((acc, card) => {
       const actedId = actedByCardId[card.id];
       const isActed =
         actedId !== undefined && card.actions.some((a) => a.id === actedId);
       return isActed ? acc : acc + 1;
     }, 0);
 
-  const needsAttentionRemaining = remainingByKind("needs-attention");
-  const failedRemaining = remainingByKind("failed");
+  const needsAttentionRemaining = countRemaining(
+    model.cardsByKind["needs-attention"],
+  );
+  const failedRemaining = countRemaining(model.cardsByKind.failed);
+  const doneRemaining = countRemaining(model.cardsByKind.done);
+  const needsAttentionTotal = model.summary.needsAttentionCards;
+  const failedTotal = model.summary.failedCards;
   const doneTotal = model.summary.doneCards;
 
   const visibleCardsByKind = (
@@ -1034,16 +1093,20 @@ export function AgentRecap(props: AgentRecapProps) {
               needsAttentionRemaining > 0 ? ATTENTION_BADGE_CLASS : undefined
             }
           >
-            {needsAttentionRemaining} needs attention
+            {formatRecapHeaderCount(
+              "needs-attention",
+              needsAttentionRemaining,
+              needsAttentionTotal,
+            )}
           </Badge>
           <Badge
             variant={failedRemaining > 0 ? "destructive" : "outline"}
             data-slot="recap-failed-count"
           >
-            {failedRemaining} failed
+            {formatRecapHeaderCount("failed", failedRemaining, failedTotal)}
           </Badge>
           <Badge variant="secondary" data-slot="recap-done-count">
-            {doneTotal} done
+            {formatRecapHeaderCount("done", doneRemaining, doneTotal)}
           </Badge>
           {actedCount > 0 ? (
             <Badge variant="default" data-slot="recap-acted-count">
@@ -1498,7 +1561,9 @@ export function AgentRecap(props: AgentRecapProps) {
           >
             {AGENT_RECAP_KIND_ORDER.map((kind) => {
               const sectionCards = visibleCardsByKind(kind);
+              const shownRemaining = countRemaining(sectionCards);
               const totalInKind = model.cardsByKind[kind].length;
+              const isFiltered = Boolean(filterBySelectedBucket && selectedBucket);
               const sectionHeadingId = `${instanceId}-section-${kind}`;
               const kindBadge = cardKindBadge(kind);
 
@@ -1523,9 +1588,13 @@ export function AgentRecap(props: AgentRecapProps) {
                       data-slot="recap-section-count"
                       className={kindBadge.className}
                     >
-                      {filterBySelectedBucket && selectedBucket
-                        ? `${sectionCards.length} of ${totalInKind}`
-                        : String(sectionCards.length)}
+                      {formatRecapSectionCount({
+                        kind,
+                        shown: sectionCards.length,
+                        shownRemaining,
+                        total: totalInKind,
+                        filtered: isFiltered,
+                      })}
                     </Badge>
                   </div>
 

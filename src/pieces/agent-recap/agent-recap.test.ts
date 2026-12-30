@@ -35,6 +35,8 @@ import {
   buildAgentRecapModel,
   computeRecapYAxisScale,
   formatBucketBreakdown,
+  formatRecapHeaderCount,
+  formatRecapSectionCount,
   validateAgentRecapProps,
   type AgentRecapProps,
 } from "./index.tsx";
@@ -162,6 +164,35 @@ describe("agent-recap model, honest time basis, quiet slots, and validation", ()
     expect(model.cardsByKind.failed).toHaveLength(2);
     expect(model.cardsByKind.done).toHaveLength(3);
     expect(T14_RECAP_MODEL.summary.totalCards).toBe(7);
+
+    // Explicit remaining vs total formatting helpers stay consistent across states.
+    expect(formatRecapHeaderCount("needs-attention", 2, 2)).toBe(
+      "Needs attention: 2 remaining (2 total)",
+    );
+    expect(formatRecapHeaderCount("needs-attention", 1, 2)).toBe(
+      "Needs attention: 1 remaining (2 total)",
+    );
+    expect(formatRecapHeaderCount("done", 2, 3)).toBe(
+      "Done: 3 total (1 acted)",
+    );
+    expect(
+      formatRecapSectionCount({
+        kind: "needs-attention",
+        shown: 2,
+        shownRemaining: 1,
+        total: 2,
+        filtered: false,
+      }),
+    ).toBe("1 remaining / 2 total");
+    expect(
+      formatRecapSectionCount({
+        kind: "needs-attention",
+        shown: 1,
+        shownRemaining: 0,
+        total: 2,
+        filtered: true,
+      }),
+    ).toBe("0 remaining of 1 shown (2 total)");
   });
 
   test("SSR renders honest time basis, ordered sections, missing timestamp note, and empty states", () => {
@@ -359,6 +390,7 @@ const renderSpec = (spec: AgentRecapProps, remount = true) => {
 (window as unknown as { __renderRecapSpec: typeof renderSpec }).__renderRecapSpec =
   renderSpec;
 renderSpec(DEFAULT_SPEC, false);
+document.documentElement.dataset.fixtureReady = "yes";
 `,
     });
   }, 30_000);
@@ -499,6 +531,11 @@ renderSpec(DEFAULT_SPEC, false);
             needsAttnBadge: root
               .querySelector('[data-slot="recap-needs-attention-count"]')
               ?.textContent?.trim(),
+            needsAttnSectionCount: root
+              .querySelector(
+                '[data-recap-section="needs-attention"] [data-slot="recap-section-count"]',
+              )
+              ?.textContent?.trim(),
             actedBadge: root
               .querySelector('[data-slot="recap-acted-count"]')
               ?.textContent?.trim(),
@@ -513,13 +550,46 @@ renderSpec(DEFAULT_SPEC, false);
         });
         expect(afterAct.cardActed).toBe("true");
         expect(afterAct.outcomeText).toContain("Approved in recap");
-        expect(afterAct.needsAttnBadge).toBe("1 needs attention");
+        expect(afterAct.needsAttnBadge).toBe(
+          "Needs attention: 1 remaining (2 total)",
+        );
+        expect(afterAct.needsAttnSectionCount).toBe("1 remaining / 2 total");
         expect(afterAct.actedBadge).toBe("1 acted");
         expect(afterAct.focusedUndo).toBe("attn-frost-gate");
         expect(afterAct.liveText).toContain("Approved in recap");
         expect(afterAct.actionLog).toHaveLength(1);
 
-        // Press Space on focused Undo button -> restores actions and returns focus to Approve.
+        // Filter to 01:00 while attn-frost-gate is acted -> section distinguishes 0 remaining of 1 shown (2 total).
+        await page.locator('button[data-slot="recap-bucket-filter"]').click();
+        const filteredActed = await page.evaluate(() => {
+          const root = document.querySelector<HTMLElement>(
+            '[data-slot="agent-recap"]',
+          )!;
+          return {
+            header: root
+              .querySelector('[data-slot="recap-needs-attention-count"]')
+              ?.textContent?.trim(),
+            section: root
+              .querySelector(
+                '[data-recap-section="needs-attention"] [data-slot="recap-section-count"]',
+              )
+              ?.textContent?.trim(),
+            failedSection: root
+              .querySelector(
+                '[data-recap-section="failed"] [data-slot="recap-section-count"]',
+              )
+              ?.textContent?.trim(),
+          };
+        });
+        expect(filteredActed.header).toBe(
+          "Needs attention: 1 remaining (2 total)",
+        );
+        expect(filteredActed.section).toBe("0 remaining of 1 shown (2 total)");
+        expect(filteredActed.failedSection).toBe("0 shown (2 total)");
+
+        // Clear filter and Undo via Space on focused Undo button -> restores both header & section counts and returns focus to Approve.
+        await page.locator('button[data-slot="recap-bucket-filter"]').click();
+        await page.locator('button[data-recap-undo="attn-frost-gate"]').focus();
         await page.keyboard.press("Space");
         const afterUndo = await page.evaluate(() => {
           const root = document.querySelector<HTMLElement>(
@@ -533,6 +603,11 @@ renderSpec(DEFAULT_SPEC, false);
             needsAttnBadge: root
               .querySelector('[data-slot="recap-needs-attention-count"]')
               ?.textContent?.trim(),
+            needsAttnSectionCount: root
+              .querySelector(
+                '[data-recap-section="needs-attention"] [data-slot="recap-section-count"]',
+              )
+              ?.textContent?.trim(),
             focusedAction:
               document.activeElement?.getAttribute("data-recap-action") ?? null,
             actionLogLength: (window as unknown as { __actionLog: unknown[] })
@@ -540,7 +615,10 @@ renderSpec(DEFAULT_SPEC, false);
           };
         });
         expect(afterUndo.cardActed).toBe("false");
-        expect(afterUndo.needsAttnBadge).toBe("2 needs attention");
+        expect(afterUndo.needsAttnBadge).toBe(
+          "Needs attention: 2 remaining (2 total)",
+        );
+        expect(afterUndo.needsAttnSectionCount).toBe("2 remaining / 2 total");
         expect(afterUndo.focusedAction).toBe("approve");
         expect(afterUndo.actionLogLength).toBe(2);
       });
@@ -719,14 +797,54 @@ describe("t14-agent-recap standalone demo browser checks (320, 390, 1280)", () =
             ]);
             expect(first.cardCount).toBe(7);
 
-            // Act in place on a Needs attention card and a Failed card.
+            // Shadow DOM regression: open frost-gate Details, Tab to Approve cutover, press Escape -> closes and focuses Details.
+            await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "t14-agent-recap-host",
+              )!.shadowRoot!;
+              const detailsBtn = shadow.querySelector<HTMLButtonElement>(
+                'button[data-recap-details="attn-frost-gate"]',
+              )!;
+              detailsBtn.focus();
+              detailsBtn.click();
+            });
+            await page.keyboard.press("Tab");
+            const focusedBeforeEsc = await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "t14-agent-recap-host",
+              )!.shadowRoot!;
+              return (
+                shadow.activeElement?.getAttribute("data-recap-action") ?? null
+              );
+            });
+            expect(focusedBeforeEsc).toBe("approve");
+
+            await page.keyboard.press("Escape");
+            const afterShadowEsc = await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "t14-agent-recap-host",
+              )!.shadowRoot!;
+              const detailsBtn = shadow.querySelector<HTMLButtonElement>(
+                'button[data-recap-details="attn-frost-gate"]',
+              )!;
+              return {
+                expanded: detailsBtn.getAttribute("aria-expanded"),
+                activeDetails:
+                  shadow.activeElement?.getAttribute("data-recap-details") ??
+                  null,
+              };
+            });
+            expect(afterShadowEsc.expanded).toBe("false");
+            expect(afterShadowEsc.activeDetails).toBe("attn-frost-gate");
+
+            // Act in place on Drop old key (Needs attention) and Retry (Failed); verify header and section counts agree.
             await page.evaluate(() => {
               const shadow = document.getElementById(
                 "t14-agent-recap-host",
               )!.shadowRoot!;
               shadow
                 .querySelector<HTMLButtonElement>(
-                  'button[data-recap-card="attn-frost-gate"][data-recap-action="approve"]',
+                  'button[data-recap-card="attn-crate-schema"][data-recap-action="drop-old-key"]',
                 )!
                 .click();
               shadow
@@ -735,8 +853,30 @@ describe("t14-agent-recap standalone demo browser checks (320, 390, 1280)", () =
                 )!
                 .click();
             });
-            const acted = await readDemo();
+            const acted = await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "t14-agent-recap-host",
+              )!.shadowRoot!;
+              const root = shadow.querySelector('[data-slot="agent-recap"]')!;
+              return {
+                actedCount: root.getAttribute("data-acted-count"),
+                needsAttnHeader: shadow
+                  .querySelector('[data-slot="recap-needs-attention-count"]')
+                  ?.textContent?.trim(),
+                needsAttnSection: shadow
+                  .querySelector(
+                    '[data-recap-section="needs-attention"] [data-slot="recap-section-count"]',
+                  )
+                  ?.textContent?.trim(),
+                overflow:
+                  document.documentElement.scrollWidth > window.innerWidth + 1,
+              };
+            });
             expect(acted.actedCount).toBe("2");
+            expect(acted.needsAttnHeader).toBe(
+              "Needs attention: 1 remaining (2 total)",
+            );
+            expect(acted.needsAttnSection).toBe("1 remaining / 2 total");
             expect(acted.overflow).toBe(false);
 
             // Click Reset practice -> restores clean initial state.
