@@ -660,6 +660,7 @@ export function AgentFinder(props: AgentFinderProps) {
     | { kind: "preview-close" }
     | null
   >(null);
+  const pendingCloseFocusCallIdRef = React.useRef<string | null>(null);
 
   const stepsHeadingId = React.useId();
   const callsHeadingId = React.useId();
@@ -733,6 +734,19 @@ export function AgentFinder(props: AgentFinderProps) {
     }
   });
 
+  React.useEffect(() => {
+    if (effectivePreviewOpen) return;
+    const callId = pendingCloseFocusCallIdRef.current;
+    if (!callId) return;
+    pendingCloseFocusCallIdRef.current = null;
+    if (!hasFocusOutsideContainer(rootRef.current)) {
+      const btn = callButtonRefs.current.get(callId);
+      if (btn?.isConnected) {
+        btn.focus({ preventScroll: true });
+      }
+    }
+  }, [effectivePreviewOpen]);
+
   const rememberCallForStep = (stepId: string, callId: string | null) => {
     if (callId) {
       lastCallByStepRef.current.set(stepId, callId);
@@ -757,6 +771,7 @@ export function AgentFinder(props: AgentFinderProps) {
     },
   ) => {
     lastCallClickRef.current = { id: "", count: 0 };
+    pendingCloseFocusCallIdRef.current = null;
     const nextCall = resolveCallForStep(step);
     const stepChanged = activeStep?.id !== step.id;
     const callChanged = selectedCall?.id !== (nextCall?.id ?? null);
@@ -822,6 +837,7 @@ export function AgentFinder(props: AgentFinderProps) {
   const openPreviewForCall = (call: AgentFinderResolvedCall) => {
     if (!activeStep) return;
     lastCallClickRef.current = { id: "", count: 0 };
+    pendingCloseFocusCallIdRef.current = null;
     const callChanged = selectedCall?.id !== call.id;
     setSelectedCallId(call.id);
     rememberCallForStep(activeStep.id, call.id);
@@ -840,6 +856,10 @@ export function AgentFinder(props: AgentFinderProps) {
     if (!effectivePreviewOpen) return;
     lastCallClickRef.current = { id: "", count: 0 };
     const closingCall = selectedCall;
+    pendingCloseFocusCallIdRef.current =
+      closingCall && !hasFocusOutsideContainer(rootRef.current)
+        ? closingCall.id
+        : null;
     setPreviewOpen(false);
     if (closingCall) {
       setAnnouncement(`Closed quick preview for ${closingCall.tool}.`);
@@ -1390,12 +1410,10 @@ export function AgentFinder(props: AgentFinderProps) {
               closeButtonRef.current?.focus({ preventScroll: true });
             }}
             onCloseAutoFocus={(event) => {
+              // Focus is restored in AgentFinder's passive effect right after
+              // Dialog unmount removes aria-hidden/inert, before Radix FocusScope's
+              // delayed setTimeout(0) runs.
               event.preventDefault();
-              if (!hasFocusOutsideContainer(rootRef.current)) {
-                callButtonRefs.current
-                  .get(selectedCall.id)
-                  ?.focus({ preventScroll: true });
-              }
             }}
             className="gap-0 p-0"
           >
