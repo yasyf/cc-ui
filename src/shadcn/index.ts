@@ -13,3 +13,8 @@ export {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "./ui/collapsible.tsx";
+export {
+  Slider,
+  type SliderProps,
+  type SliderThumbProps,
+} from "./ui/slider.tsx";
