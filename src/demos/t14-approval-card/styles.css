@@ -1,0 +1,6 @@
+@import "../../shadcn/styles.css";
+@source "../../shadcn";
+@source "../../pieces/agent-shared";
+@source "../../pieces/choice-group";
+@source "../../pieces/approval-card";
+@source "./";
