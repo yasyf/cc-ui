@@ -74,12 +74,34 @@ const LONG_NARROW_FIXTURE: AgentFinderProps = {
           startedAtSec: 6 * 3600 + 33 * 60,
           durationSec: 12.4,
           outcome: "failed",
+          summary:
+            "Long narrow-viewport summary verifying inner Quick Preview scrolling when content exceeds 614 px height inside a Shadow DOM portal.",
           cleanedArguments: [
             {
               name: "filter_key_unbroken_000001",
               value: "map_label_320_unbroken_narrow_filter_token_00000001",
             },
+            {
+              name: "viewport_profile_key_000002",
+              value: "narrow_phone_320x640_shadow_root_dialog_scroll_check_000002",
+            },
+            {
+              name: "snapshot_artifact_key_000003",
+              value: "orchard_t14_bounds_verification_trace_payload_000003",
+            },
+            {
+              name: "retry_policy_key_000004",
+              value: "strict_single_pass_without_hidden_truncation_000004",
+            },
           ],
+        },
+        {
+          id: "long-call-2",
+          tool: "check_bounds_followup_narrow_320_000002",
+          startedAtSec: 6 * 3600 + 34 * 60,
+          durationSec: 1.2,
+          outcome: "succeeded",
+          cleanedArguments: [{ name: "viewport", value: "320x640" }],
         },
       ],
     },
@@ -288,13 +310,14 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
 
     narrowFixture = await buildPieceFixture({
       name: "agent-finder-narrow",
-      title: "AgentFinder 320 narrow test",
+      title: "AgentFinder 320 shadow narrow test",
       pieceDir,
       beforeId: "before",
       beforeLabel: "Before narrow",
       hostId: "host",
       afterId: "after",
       afterLabel: "After narrow",
+      spacers: true,
       harnessCode: `
         import * as React from "react";
         import { flushSync } from "react-dom";
@@ -303,16 +326,24 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
 
         const host = document.getElementById("host");
         if (host) {
-          const root = createRoot(host);
-          flushSync(() => {
-            root.render(
-              React.createElement(AgentFinder, ${JSON.stringify({
-                ...LONG_NARROW_FIXTURE,
-                defaultCallId: "long-call",
-              })}),
-            );
+          const shadow = host.attachShadow({ mode: "open" });
+          const link = document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = "/styles.css";
+          const mountEl = document.createElement("div");
+          shadow.append(link, mountEl);
+          link.addEventListener("load", () => {
+            const root = createRoot(mountEl);
+            flushSync(() => {
+              root.render(
+                React.createElement(AgentFinder, ${JSON.stringify({
+                  ...LONG_NARROW_FIXTURE,
+                  defaultCallId: "long-call",
+                })}),
+              );
+            });
+            document.documentElement.dataset.fixtureReady = "yes";
           });
-          document.documentElement.dataset.fixtureReady = "yes";
         }
       `,
     });
@@ -454,21 +485,47 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
         await page.locator('[data-slot="finder-calls-pane"]').isVisible(),
       ).toBe(false);
 
-      // Tap step 3 folder then immediately tap call-08 (<200ms): touch dblclick must NOT open preview.
-      await activateControl(
-        page.locator('[data-finder-step="step-03-verify-phone"]'),
-        true,
+      // Two rapid touch taps at the EXACT SAME screen coordinate (folder 03 -> call 08) must NOT trigger preview.
+      const step3 = page.locator('[data-finder-step="step-03-verify-phone"]');
+      await step3.evaluate((el) =>
+        el.scrollIntoView({ block: "center", inline: "nearest" }),
       );
+      const step3Box = await step3.boundingBox();
+      expect(step3Box).not.toBeNull();
+      const tapX = step3Box!.x + step3Box!.width / 2;
+      const tapY = step3Box!.y + step3Box!.height / 2;
 
+      await page.touchscreen.tap(tapX, tapY);
       expect(
         await page.locator('[data-slot="finder-calls-pane"]').isVisible(),
       ).toBe(true);
       expect(await page.locator("[data-finder-back]").isVisible()).toBe(true);
 
-      await activateControl(
-        page.locator('[data-finder-call="call-08-capture-trace"]'),
-        true,
+      // Position call-08 directly under the exact same (tapX, tapY) and tap immediately (<200ms).
+      await page.evaluate((y) => {
+        const call8 = document.querySelector<HTMLElement>(
+          '[data-finder-call="call-08-capture-trace"]',
+        );
+        if (!call8) return;
+        const rect = call8.getBoundingClientRect();
+        window.scrollBy(0, rect.top + rect.height / 2 - y);
+      }, tapY);
+      const hitCallId = await page.evaluate(
+        ([x, y]) =>
+          document
+            .elementFromPoint(x, y)
+            ?.closest("[data-finder-call]")
+            ?.getAttribute("data-finder-call") ?? null,
+        [tapX, tapY] as const,
       );
+      expect(hitCallId).toBe("call-08-capture-trace");
+
+      await page.touchscreen.tap(tapX, tapY);
+      expect(
+        await page
+          .locator('[data-finder-call="call-08-capture-trace"]')
+          .getAttribute("data-selected"),
+      ).toBe("true");
       expect(
         await page.locator('[data-slot="finder-preview-dialog"]').count(),
       ).toBe(0);
@@ -526,8 +583,14 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
     });
   }, 30_000);
 
-  test("narrow 320 viewport wraps unbroken labels and quick preview cleanly with >= 44px controls and zero horizontal overflow", async () => {
-    await withPiecePage(narrowFixture, NARROW_320_VIEWPORT, async (page: Page) => {
+  test("narrow 320x640 shadow-root viewport wraps unbroken labels, scrolls tall preview content to reach Next, and keeps backdrop scroll locked", async () => {
+    const NARROW_320_640: PieceViewport = {
+      name: "narrow-320x640",
+      width: 320,
+      height: 640,
+      hasTouch: true,
+    };
+    await withPiecePage(narrowFixture, NARROW_320_640, async (page: Page) => {
       const overflowBefore = await page.evaluate(
         () =>
           document.documentElement.scrollWidth -
@@ -553,6 +616,44 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
       expect((dialogBox?.x ?? 0) + (dialogBox?.width ?? 0)).toBeLessThanOrEqual(
         320.5,
       );
+
+      // Verify tall dialog content scrolls internally via wheel inside Shadow DOM so Next call is reachable.
+      const scrollMetricsBefore = await dialog.evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        scrollTop: el.scrollTop,
+      }));
+      expect(scrollMetricsBefore.scrollHeight).toBeGreaterThan(
+        scrollMetricsBefore.clientHeight,
+      );
+
+      const pageScrollBefore = await page.evaluate(() => window.scrollY);
+      await page.mouse.move(
+        dialogBox!.x + dialogBox!.width / 2,
+        dialogBox!.y + dialogBox!.height / 2,
+      );
+      await page.mouse.wheel(0, 300);
+      await page.evaluate(
+        () => new Promise<void>((r) => requestAnimationFrame(() => r())),
+      );
+
+      const scrollTopAfter = await dialog.evaluate((el) => el.scrollTop);
+      expect(scrollTopAfter).toBeGreaterThan(0);
+      expect(await page.evaluate(() => window.scrollY)).toBe(pageScrollBefore);
+
+      // Reach and activate Next call at the bottom of the scrolled dialog.
+      await page.locator("[data-finder-preview-next]").tap();
+      expect(await dialog.getAttribute("data-preview-call-id")).toBe(
+        "long-call-2",
+      );
+
+      // Wheel over backdrop outside dialog keeps background page scroll locked.
+      await page.mouse.move(4, 4);
+      await page.mouse.wheel(0, 240);
+      await page.evaluate(
+        () => new Promise<void>((r) => requestAnimationFrame(() => r())),
+      );
+      expect(await page.evaluate(() => window.scrollY)).toBe(pageScrollBefore);
     });
   }, 30_000);
 });
@@ -686,6 +787,51 @@ describe("standalone built demos/t14-agent-finder bundle at 320, 390, and 1280",
               document.documentElement.clientWidth,
           );
           expect(previewOverflow).toBeLessThanOrEqual(0);
+
+          if (vp.width === 1280) {
+            // 4 Tabs and 4 Shift+Tabs inside Shadow DOM must wrap within dialog (with Next disabled on last call, and with Next enabled on first call).
+            const isActiveInsideDialog = () =>
+              page.evaluate(() => {
+                const host = document.getElementById("t14-agent-finder-host");
+                const root = host?.shadowRoot;
+                const dlg = root?.querySelector('[data-slot="finder-preview-dialog"]');
+                const active = root?.activeElement ?? null;
+                return Boolean(
+                  dlg &&
+                    active &&
+                    dlg.contains(active) &&
+                    !active.hasAttribute("data-radix-focus-guard"),
+                );
+              });
+
+            for (let i = 0; i < 4; i++) {
+              await page.keyboard.press("Tab");
+              expect(await isActiveInsideDialog()).toBe(true);
+            }
+            for (let i = 0; i < 4; i++) {
+              await page.keyboard.press("Shift+Tab");
+              expect(await isActiveInsideDialog()).toBe(true);
+            }
+
+            // Step to Previous call (call-10, Next now enabled) and repeat 4 Tabs + 4 Shift+Tabs.
+            await page.locator("[data-finder-preview-prev]").click();
+            expect(await dialog.getAttribute("data-preview-call-id")).toBe(
+              "call-10-tests-pass",
+            );
+            for (let i = 0; i < 4; i++) {
+              await page.keyboard.press("Tab");
+              expect(await isActiveInsideDialog()).toBe(true);
+            }
+            for (let i = 0; i < 4; i++) {
+              await page.keyboard.press("Shift+Tab");
+              expect(await isActiveInsideDialog()).toBe(true);
+            }
+            expect(
+              await page
+                .locator("[data-t14-agent-finder-app]")
+                .getAttribute("data-reset-count"),
+            ).toBe("0");
+          }
 
           await activateControl(
             page.locator("[data-finder-preview-close]"),
