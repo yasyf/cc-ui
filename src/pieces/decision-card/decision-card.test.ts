@@ -370,10 +370,14 @@ document.documentElement.dataset.fixtureReady = "yes";
       const undo = root.querySelector<HTMLButtonElement>("[data-decision-undo]");
       const active = document.activeElement as HTMLElement | null;
       const activeRect = active?.getBoundingClientRect() ?? null;
-      const minButtonSize = (el: HTMLElement) => {
+      const minButtonSize = (el: Element) => {
         const r = el.getBoundingClientRect();
         return { width: r.width, height: r.height };
       };
+      const optionSketchSizes = options.map((opt) => {
+        const svg = opt.querySelector<SVGSVGElement>("[data-slot='option-visual-svg']");
+        return svg ? minButtonSize(svg) : null;
+      });
       return {
         state: root.dataset.decisionState,
         selectedId: root.dataset.selectedOptionId,
@@ -381,6 +385,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         visualKinds: Array.from(
           root.querySelectorAll<HTMLElement>("[data-slot='option-visual']"),
         ).map((el) => el.dataset.visualKind),
+        optionSketchSizes,
         optionSizes: options.map(minButtonSize),
         undoSize: undo ? minButtonSize(undo) : null,
         hasUndo: Boolean(undo),
@@ -416,6 +421,12 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(size.width).toBeGreaterThanOrEqual(44);
           expect(size.height).toBeGreaterThanOrEqual(44);
         }
+        expect(initial.optionSketchSizes).toHaveLength(3);
+        for (const sketch of initial.optionSketchSizes) {
+          expect(sketch).not.toBeNull();
+          expect(sketch!.width).toBeGreaterThanOrEqual(80);
+          expect(sketch!.height).toBeGreaterThanOrEqual(24);
+        }
 
         await page.locator('[data-option-id="opt-wrap"]').tap();
         const saved = await inspectPiece(page);
@@ -442,6 +453,14 @@ document.documentElement.dataset.fixtureReady = "yes";
   test("desktop 1280 keyboard: number keys, no shortcut while editing, repeat guards, arrows, and irreversible mode", async () => {
     const desktop = DEMO_VIEWPORTS.find((v) => v.name === "desktop-1280")!;
     await withPiecePage(fixture, desktop, async (page) => {
+      const initialDesktop = await inspectPiece(page);
+      expect(initialDesktop.optionSketchSizes).toHaveLength(3);
+      for (const sketch of initialDesktop.optionSketchSizes) {
+        expect(sketch).not.toBeNull();
+        expect(sketch!.width).toBeGreaterThanOrEqual(80);
+        expect(sketch!.height).toBeGreaterThanOrEqual(24);
+      }
+
       // Typing 1-3 in input, textarea, and contenteditable must NOT trigger shortcuts
       await page.locator("#outside-input").click();
       await page.keyboard.type("123");
@@ -591,10 +610,14 @@ describe("Standalone Orchard T-14 DecisionCard demo bundle", () => {
       const noteInput = shadow.querySelector<HTMLInputElement>("[data-demo-note-input]")!;
       const active = shadow.activeElement as HTMLElement | null;
       const activeRect = active?.getBoundingClientRect() ?? null;
-      const rectSize = (el: HTMLElement) => {
+      const rectSize = (el: Element) => {
         const r = el.getBoundingClientRect();
         return { width: r.width, height: r.height };
       };
+      const optionSketchSizes = options.map((opt) => {
+        const svg = opt.querySelector<SVGSVGElement>("[data-slot='option-visual-svg']");
+        return svg ? rectSize(svg) : null;
+      });
       return {
         ready: document.documentElement.dataset.t14DecisionCardReady,
         banner: shadow.querySelector("[data-slot='practice-banner']")?.textContent?.trim(),
@@ -604,6 +627,7 @@ describe("Standalone Orchard T-14 DecisionCard demo bundle", () => {
         visualKinds: Array.from(
           shadow.querySelectorAll<HTMLElement>("[data-slot='option-visual']"),
         ).map((el) => el.dataset.visualKind),
+        optionSketchSizes,
         optionSizes: options.map(rectSize),
         undoSize: undo ? rectSize(undo) : null,
         resetSize: rectSize(reset),
@@ -665,6 +689,12 @@ describe("Standalone Orchard T-14 DecisionCard demo bundle", () => {
         for (const sz of initial.optionSizes) {
           expect(sz.width).toBeGreaterThanOrEqual(44);
           expect(sz.height).toBeGreaterThanOrEqual(44);
+        }
+        expect(initial.optionSketchSizes).toHaveLength(3);
+        for (const sketch of initial.optionSketchSizes) {
+          expect(sketch).not.toBeNull();
+          expect(sketch!.width).toBeGreaterThanOrEqual(80);
+          expect(sketch!.height).toBeGreaterThanOrEqual(24);
         }
 
         if (vp.hasTouch) {

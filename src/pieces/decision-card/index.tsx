@@ -596,7 +596,9 @@ function OptionVisualPreview({
             aria-hidden="true"
             data-slot="option-visual-svg"
             viewBox="0 0 120 32"
-            className={cn("h-7 w-24 shrink-0", toneStrokeClass(visual.tone))}
+            width={96}
+            height={28}
+            className={cn("h-7! w-24! shrink-0", toneStrokeClass(visual.tone))}
           >
             <rect
               x="1"
@@ -706,7 +708,9 @@ function OptionVisualPreview({
             aria-hidden="true"
             data-slot="option-visual-svg"
             viewBox="0 0 120 32"
-            className={cn("h-7 w-24 shrink-0", toneStrokeClass(visual.tone))}
+            width={96}
+            height={28}
+            className={cn("h-7! w-24! shrink-0", toneStrokeClass(visual.tone))}
           >
             <rect
               x="1"
@@ -800,7 +804,9 @@ function OptionVisualPreview({
             aria-hidden="true"
             data-slot="option-visual-svg"
             viewBox="0 0 120 32"
-            className={cn("h-7 w-24 shrink-0", toneStrokeClass(visual.tone))}
+            width={96}
+            height={28}
+            className={cn("h-7! w-24! shrink-0", toneStrokeClass(visual.tone))}
           >
             <rect
               x="1"
