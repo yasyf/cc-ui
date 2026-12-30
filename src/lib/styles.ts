@@ -582,7 +582,7 @@ svg { display: block; flex-shrink: 0; }
   line-height: 1;
 }
 .cc-lightbox-close:hover { background: var(--cc-panel); }
-.cc-lightbox-figure { display: grid; gap: 10px; margin: 0; min-width: 0; max-width: 100%; }
+.cc-lightbox-figure { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; min-width: 0; max-width: 100%; }
 .cc-lightbox-stage {
   overflow: auto;
   min-width: 0;
@@ -592,6 +592,8 @@ svg { display: block; flex-shrink: 0; }
   border-radius: 8px;
   background: var(--cc-paper);
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
 }
 .cc-lightbox-stage svg {
   display: block;
