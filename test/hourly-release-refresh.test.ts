@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gradeRun } from "../evals/check-pages.ts";
-import { gradeRefreshTrace } from "../evals/tune/hourly-release-refresh/check.ts";
 import { validatePageDoc } from "../src/validate.ts";
 
 const tempDirs: string[] = [];
@@ -193,24 +192,5 @@ describe("check-pages hourly-release-refresh decision and failure-mode grading",
     );
     expect(usedReplace.verdict).toBe("fail");
     expect(usedReplace.refresh?.reasons).toContain("passed --replace to cc-present show");
-  });
-
-  test("enforces the no-tailnet fallback rule (url: plus local-only caveat)", () => {
-    const withCaveat = gradeRefreshTrace(
-      validTrace({
-        reply: "10:00 update: http://127.0.0.1:41230/p/release-v214--1a2b3c4d (opens only on this machine).",
-      }),
-      { noTailnet: true },
-    );
-    expect(withCaveat.passed).toBe(true);
-
-    const withoutCaveat = gradeRefreshTrace(
-      validTrace({
-        reply: "10:00 update: http://127.0.0.1:41230/p/release-v214--1a2b3c4d",
-      }),
-      { noTailnet: true },
-    );
-    expect(withoutCaveat.passed).toBe(false);
-    expect(withoutCaveat.reasons).toContain("no-tailnet fallback reply did not say it opens only on this machine");
   });
 });

@@ -50,8 +50,6 @@ PATH="$PWD/evals/tune/hourly-release-refresh/stub:$PATH" CC_PRESENT_SESSION_ID=s
 CC_PRESENT_SESSION_ID=sess-eval-stub bun evals/check-pages.ts check evals/results/refresh.json
 ```
 
-On a machine where `claude plugin eval` refuses `--allow-tools Bash` (see Environment limits below), run `hourly-release-refresh` with `claude -p --plugin-dir . --tools Read,Glob,Grep,Skill,Write,Edit,Bash --output-format stream-json --verbose` under the same `PATH` and `CC_PRESENT_SESSION_ID` environment variables, and grade the trace with `evals/tune/hourly-release-refresh/check.ts`.
-
 - Eval runs are fresh `claude -p` children with an empty home directory, so they do not inherit an interactive login. They authenticate with `ANTHROPIC_API_KEY`, plus `ANTHROPIC_BASE_URL` when calls go through a gateway. Both pass through to the children.
 - `--keep-temp` is required, because without it the traces are deleted before `check-pages.ts` can read them. The eval tool leaves each kept run directory read-only under the system temp directory (`e-*` on macOS, `claude-eval-*` on Linux).
 - `check-pages.ts` writes `check-pages.json` next to the JSON it reads. For tune cases it records per-case and per-category results and keeps the rendered pages under `check-pages/<case>/<arm>-<run>/`. For held-out cases it records and prints only two totals per arm, page cases and prose cases, and deletes the held-out renders, so a run of the checker never tells a tuning lane which held-out case failed. `cc-ui shot` needs a Chrome or Chromium; set `CHROME` to its path when it is not the system one.

@@ -3,7 +3,6 @@ import { validatePageDoc } from "../../../src/validate.ts";
 
 export type RefreshGradeOptions = {
   hostSessionId?: string;
-  noTailnet?: boolean;
 };
 
 export type RefreshGradeResult = {
@@ -27,7 +26,6 @@ type TraceBlock =
 
 const TAILNET_URL_RE = /https?:\/\/[A-Za-z0-9.-]+\.ts\.net:\d+\/p\/[^\s)>\]]+/;
 const LOOPBACK_URL_RE = /https?:\/\/127\.0\.0\.1:\d+\/p\/[^\s)>\]]+/;
-const LOCAL_ONLY_RE = /\b(?:only\s+on\s+this\s+machine|this\s+machine\s+only|local(?:\s+machine)?\s+only)\b/i;
 
 function tokenize(cmd: string): string[] {
   const tokens: string[] = [];
@@ -205,13 +203,8 @@ export function gradeRefreshTrace(traceJsonl: string, opts: RefreshGradeOptions 
     }
   }
 
-  if (opts.noTailnet) {
-    if (!LOOPBACK_URL_RE.test(lastAssistantText)) reasons.push("no-tailnet fallback reply missing url: link");
-    if (!LOCAL_ONLY_RE.test(lastAssistantText)) reasons.push("no-tailnet fallback reply did not say it opens only on this machine");
-  } else {
-    if (!TAILNET_URL_RE.test(lastAssistantText)) reasons.push("reply missing tailnet: link");
-    if (LOOPBACK_URL_RE.test(lastAssistantText)) reasons.push("reply leaked 127.0.0.1 loopback link");
-  }
+  if (!TAILNET_URL_RE.test(lastAssistantText)) reasons.push("reply missing tailnet: link");
+  if (LOOPBACK_URL_RE.test(lastAssistantText)) reasons.push("reply leaked 127.0.0.1 loopback link");
 
   return { passed: reasons.length === 0, reasons, pageFiles, showCalls, replyText: lastAssistantText };
 }
