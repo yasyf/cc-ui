@@ -638,6 +638,10 @@ svg { display: block; flex-shrink: 0; }
 .tok-num { color: var(--cc-info); }
 .tok-com { color: var(--cc-muted); font-style: italic; }
 .tok-type { color: var(--cc-warn); }
+.tok-lit { color: var(--cc-info); font-weight: 600; }
+.tok-fn { color: var(--cc-accent); }
+.tok-var { color: color-mix(in srgb, var(--cc-accent) 65%, var(--cc-info)); }
+.tok-op { color: var(--cc-muted); }
 
 .cc-tasks { display: grid; gap: 14px; min-width: 0; }
 .cc-tasks-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; padding-bottom: 12px; border-bottom: 1px solid var(--cc-line); }

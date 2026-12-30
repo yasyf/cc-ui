@@ -3,6 +3,7 @@ import type {
   ArchDoc,
   CardRenderer,
   CcPageEventDetail,
+  CodeLanguages,
   CompletionChunk,
   CustomBlock,
   PageDoc,
@@ -16,7 +17,7 @@ import { mount as mountArch, type ArchHandle } from "./arch-map.js";
 import { hashKey, patch, safeHref, safeMediaSrc } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
-import { renderFlowVisual } from "./lib/visuals.ts";
+import { normalizeCodeLanguages, renderFlowVisual } from "./lib/visuals.ts";
 import {
   blockKeyOf,
   renderPageHtml,
@@ -96,6 +97,7 @@ export class CcPage extends HTMLElement {
   #now: number | null = null;
   #cardRenderer: CardRenderer | null = null;
   #visualRenderer: VisualRenderer | null = null;
+  #codeLanguages: CodeLanguages | null = null;
   #visualRenderSeq = 0;
   #loadSteps: RunStepsLoader | null = null;
   #storySteps = new Map<string, number>();
@@ -202,6 +204,16 @@ export class CcPage extends HTMLElement {
     if (this.#doc) this.#render();
   }
 
+  get codeLanguages(): CodeLanguages | null {
+    return this.#codeLanguages;
+  }
+
+  set codeLanguages(value: CodeLanguages | null) {
+    const normalized = value ? normalizeCodeLanguages(value) : null;
+    this.#codeLanguages = normalized && Object.keys(normalized).length ? normalized : null;
+    if (this.#doc) this.#render();
+  }
+
   get loadSteps(): RunStepsLoader | null {
     return this.#loadSteps;
   }
@@ -273,6 +285,7 @@ export class CcPage extends HTMLElement {
       hasStepsLoader: this.#loadSteps !== null,
       hostedCards,
       headless: this.hasAttribute("headless"),
+      codeLanguages: this.#codeLanguages,
     };
     const html = renderPageHtml(this.#doc, state);
     patch(this.#mount, html);

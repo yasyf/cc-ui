@@ -257,6 +257,7 @@ On `el.updateRows(...)`, `<cc-page>` hashes the serialized `HostCard` per slot. 
 | `headless` attribute | `boolean` | Omits the page title, for a host that already shows it above the element; the summary and blocks still draw. |
 | `el.cardRenderer` | `CardRenderer \| null` | Optional host hook `(card, el) => void` to render decision and PR cards inside a slotted light-DOM container instead of cc-ui drawing its own. Because `<cc-page>` calls `el.replaceChildren()` before every re-render, caching hosts must repopulate when `el.childNodes.length === 0`. |
 | `el.visualRenderer` | `VisualRenderer \| null` | Host hook `(host, kind, source) => void` that draws every `diagram` block and `change` diagram entry with a `source`, where `kind` is its `format` (`mermaid` or `dot`) and `host` is the `<figure>`. Unset, each source shows as a code block. |
+| `el.codeLanguages` | `CodeLanguages \| null` | Optional declarative language definitions (typically loaded from repo config) for `code`, `compare`, and fenced prose code blocks. Unknown languages fall back to plain escaped text. |
 | `el.loadSteps` | `RunStepsLoader \| null` | Host callback `(runId, after?) => Promise<RunStep[] \| RunStepsPage>` invoked when a `run` block's collapsed tool-call fold opens, loads more calls, or refreshes on host row updates while a live run's fold is open. |
 | `el.completeResponse(id, chunk)` | `(string, CompletionChunk) => void` | Streams completion chunks back into a sandboxed `custom` iframe after a `cc-model` event. |
 
@@ -753,6 +754,8 @@ Grouped bars using the top-level `spec` subset:
   ]
 }
 ```
+
+Repositories can declare extra syntax languages for `code` blocks, `compare` options, and fenced prose code blocks without executable JavaScript. `loadRepoCodeLanguages` (and `cc-ui shot`, or `--config <file>`) discovers declarative `.json`/`.toml` language configs from `.claude/unichat/config.toml` (`[site] grammars = ["grammars/<name>.json"]` or `[site.code_languages.<lang>]`), `.claude/cc-ui.json`, and `.claude/cc-ui.toml`, then passes the resulting map to `el.codeLanguages`. Tokens render with shared `.tok-*` `--cc-*` theme classes, all text stays HTML-escaped, built-in languages keep their built-in highlighter, and unknown languages fall back to plain escaped text.
 
 ### `diff`
 

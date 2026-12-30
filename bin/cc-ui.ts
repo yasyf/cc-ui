@@ -9,7 +9,7 @@ function usage(): never {
   console.error(
     [
       "Usage:",
-      "  cc-ui shot <doc.json|-> [--rows <rows.json>] [--width 1280,390] [--out <file-or-dir>] [--assets-root <dir>] [--scale 2] [--now <ms|iso>] [--no-gate]",
+      "  cc-ui shot <doc.json|-> [--rows <rows.json>] [--config <config.toml|json>] [--width 1280,390] [--out <file-or-dir>] [--assets-root <dir>] [--scale 2] [--now <ms|iso>] [--no-gate]",
       "  cc-ui validate <doc.json|->",
     ].join("\n"),
   );
@@ -55,6 +55,7 @@ if (cmd === "validate") {
 if (cmd === "shot") {
   let docArg = "";
   let rowsArg = "";
+  let configArg = "";
   let outArg = "";
   let assetsRootArg = "";
   let scale = 2;
@@ -65,6 +66,7 @@ if (cmd === "shot") {
   for (let i = 1; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === "--rows") rowsArg = args[++i] ?? "";
+    else if (arg === "--config") configArg = args[++i] ?? "";
     else if (arg === "--out" || arg === "-o") outArg = args[++i] ?? "";
     else if (arg === "--assets-root") assetsRootArg = args[++i] ?? "";
     else if (arg === "--width" || arg === "-w") widthArgs.push(args[++i] ?? "");
@@ -91,6 +93,7 @@ if (cmd === "shot") {
     out: outArg || undefined,
     baseDir: docArg === "-" ? undefined : dirname(resolve(docArg)),
     assetsRoot: assetsRootArg ? resolve(assetsRootArg) : undefined,
+    configPath: configArg ? resolve(configArg) : undefined,
     validate: true,
   });
 

@@ -345,6 +345,32 @@ export interface CodeBlock extends BlockBase {
   caption?: string;
 }
 
+export interface CodeDelimitedRule {
+  open: string;
+  close: string;
+  escape?: boolean;
+  multiline?: boolean;
+}
+
+export interface CodeLanguageConfig {
+  name?: string;
+  aliases?: string[];
+  caseInsensitive?: boolean;
+  keywords?: string[];
+  types?: string[];
+  literals?: string[];
+  builtins?: string[];
+  lineComments?: string[];
+  blockComments?: CodeDelimitedRule[];
+  strings?: Array<string | CodeDelimitedRule>;
+  varPrefixes?: string[];
+  pascalTypes?: boolean;
+  numbers?: boolean;
+  operators?: string[];
+}
+
+export type CodeLanguages = Record<string, CodeLanguageConfig>;
+
 export interface DiffLine {
   kind: "add" | "del" | "ctx";
   old?: number | null;

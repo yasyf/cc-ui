@@ -1,4 +1,4 @@
-import type { Block, Glance, PageDoc, RowsMap, RunStep, ScopeRows } from "../types.ts";
+import type { Block, CodeLanguages, Glance, PageDoc, RowsMap, RunStep, ScopeRows } from "../types.ts";
 import { type ArchMountSlot, type HostedCardSlot, type VisualMountSlot } from "./queue.ts";
 export type { ArchMountSlot, HostedCardSlot, VisualMountSlot };
 export interface LoadedRunSteps {
@@ -19,6 +19,7 @@ export interface RenderState {
     hasStepsLoader: boolean;
     hostedCards: HostedCardSlot[] | null;
     headless: boolean;
+    codeLanguages?: CodeLanguages | null;
 }
 export declare function blockKeyOf(block: Block, index: number): string;
 export declare function resolveRows(rows: RowsMap, scope?: string, blockId?: string): ScopeRows;

@@ -1,6 +1,6 @@
-import type { TableCell, TableRow } from "../types.ts";
+import type { CodeLanguages, TableCell, TableRow } from "../types.ts";
 import { esc, safeHref } from "./dom.ts";
-import { renderCodeHtml } from "./visuals.ts";
+import { hasCodeLanguage, renderCodeHtml } from "./visuals.ts";
 
 export interface VisualMountSlot {
   key: string;
@@ -11,7 +11,8 @@ export interface VisualMountSlot {
 
 export interface ProseVisuals {
   mounts?: VisualMountSlot[];
-  keyPrefix: string;
+  keyPrefix?: string;
+  codeLanguages?: CodeLanguages | null;
 }
 
 const URL_TEXT = /https?:\/\/[^\s<>|]*[^\s<>|.,;:!?)\]'"`]/g;
@@ -102,7 +103,8 @@ export function prose(text: string, visuals?: ProseVisuals): string {
     }
     const fence = line.match(/^\s*```\s*([^\s]*)/);
     if (fence) {
-      const lang = (fence[1] ?? "").trim().toLowerCase();
+      const rawLang = (fence[1] ?? "").trim();
+      const lang = rawLang.toLowerCase();
       const codeLines: string[] = [];
       i++;
       while (i < lines.length && !/^\s*```/.test(lines[i]!)) {
@@ -111,12 +113,14 @@ export function prose(text: string, visuals?: ProseVisuals): string {
       }
       i++;
       const code = codeLines.join("\n");
-      if (visuals?.mounts && (lang === "mermaid" || lang === "dot") && code.trim()) {
+      if (visuals?.mounts && visuals.keyPrefix && (lang === "mermaid" || lang === "dot") && code.trim()) {
         const key = `${visuals.keyPrefix}-v${visualIdx++}`;
         visuals.mounts.push({ key, format: lang, source: code });
         out.push(
-          `<figure class="cc-visual" data-cc-visual="${esc(lang)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(code, lang)}</figure>`,
+          `<figure class="cc-visual" data-cc-visual="${esc(lang)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(code, lang, visuals.codeLanguages)}</figure>`,
         );
+      } else if (lang && hasCodeLanguage(lang, visuals?.codeLanguages)) {
+        out.push(renderCodeHtml(code, rawLang, visuals?.codeLanguages));
       } else {
         out.push(`<pre class="cc-pre"><code>${esc(code)}</code></pre>`);
       }

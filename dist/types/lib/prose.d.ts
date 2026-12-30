@@ -1,4 +1,4 @@
-import type { TableRow } from "../types.ts";
+import type { CodeLanguages, TableRow } from "../types.ts";
 export interface VisualMountSlot {
     key: string;
     format: string;
@@ -7,7 +7,8 @@ export interface VisualMountSlot {
 }
 export interface ProseVisuals {
     mounts?: VisualMountSlot[];
-    keyPrefix: string;
+    keyPrefix?: string;
+    codeLanguages?: CodeLanguages | null;
 }
 export declare function urlLabel(raw: string): string;
 export declare function renderLink(href: string | undefined | null, label: string, cls?: string): string;

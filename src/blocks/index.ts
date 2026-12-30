@@ -1,4 +1,16 @@
-import type { ArchDoc, Block, DecisionCard, DecisionRow, Glance, PageDoc, PrRow, RowsMap, RunStep, ScopeRows } from "../types.ts";
+import type {
+  ArchDoc,
+  Block,
+  CodeLanguages,
+  DecisionCard,
+  DecisionRow,
+  Glance,
+  PageDoc,
+  PrRow,
+  RowsMap,
+  RunStep,
+  ScopeRows,
+} from "../types.ts";
 import { esc, hashKey } from "../lib/dom.ts";
 import { inline } from "../lib/prose.ts";
 import { renderChartSvg, renderCodeHtml } from "../lib/visuals.ts";
@@ -50,6 +62,7 @@ export interface RenderState {
   hasStepsLoader: boolean;
   hostedCards: HostedCardSlot[] | null;
   headless: boolean;
+  codeLanguages?: CodeLanguages | null;
 }
 
 export function blockKeyOf(block: Block, index: number): string {
@@ -111,18 +124,23 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     case "text":
       return renderTextBlock(
         block,
-        state.visualMounts ? { mounts: state.visualMounts, keyPrefix: `${key}:${index}` } : undefined,
+        state.visualMounts || state.codeLanguages
+          ? {
+              ...(state.visualMounts ? { mounts: state.visualMounts, keyPrefix: `${key}:${index}` } : {}),
+              ...(state.codeLanguages ? { codeLanguages: state.codeLanguages } : {}),
+            }
+          : undefined,
       );
     case "story":
-      return renderStoryBlock(block, key, state.storySteps.get(key) ?? 0);
+      return renderStoryBlock(block, key, state.storySteps.get(key) ?? 0, state.codeLanguages);
     case "callout":
-      return renderCalloutBlock(block);
+      return renderCalloutBlock(block, state.codeLanguages);
     case "risk":
-      return renderRiskBlock(block);
+      return renderRiskBlock(block, state.codeLanguages);
     case "compare":
-      return renderCompareBlock(block);
+      return renderCompareBlock(block, state.codeLanguages);
     case "before_after":
-      return renderBeforeAfterBlock(block, key);
+      return renderBeforeAfterBlock(block, key, state.codeLanguages);
     case "table":
       return renderTableBlock(block);
     case "options": {
@@ -170,7 +188,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
         `${key}:${index}`,
         fallbackPr ? [...prs, fallbackPr] : prs,
         state.hostedCards,
-        { archMounts: state.archMounts, visualMounts: state.visualMounts },
+        { archMounts: state.archMounts, visualMounts: state.visualMounts, codeLanguages: state.codeLanguages },
       );
     }
     case "video":
@@ -189,7 +207,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
       }
       const format = block.format ?? "mermaid";
       state.visualMounts?.push({ key, format, source, ...(block.title ? { title: block.title } : {}) });
-      return `<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(source, format)}${cap}</figure>`;
+      return `<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(source, format, state.codeLanguages)}${cap}</figure>`;
     }
     case "chart": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
@@ -197,7 +215,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     }
     case "code": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
-      return `<figure class="cc-visual" data-cc-visual="code">${renderCodeHtml(block.source, block.language ?? "")}${cap}</figure>`;
+      return `<figure class="cc-visual" data-cc-visual="code">${renderCodeHtml(block.source, block.language ?? "", state.codeLanguages)}${cap}</figure>`;
     }
     case "diff":
       return renderDiffBlock(block, scoped.diffs ?? []);
@@ -213,7 +231,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
         scoped.prs ?? [],
         scoped.items ?? [],
         state.hostedCards,
-        { archMounts: state.archMounts, visualMounts: state.visualMounts },
+        { archMounts: state.archMounts, visualMounts: state.visualMounts, codeLanguages: state.codeLanguages },
       );
     case "live":
       return renderLiveBlock(block, scoped.items ?? []);

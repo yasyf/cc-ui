@@ -2,6 +2,7 @@ import type {
   BeforeAfterBlock,
   BeforeAfterImage,
   CalloutBlock,
+  CodeLanguages,
   CompareBlock,
   OptionsBlock,
   RiskBlock,
@@ -20,7 +21,12 @@ export function renderTextBlock(block: TextBlock, visuals?: ProseVisuals): strin
   return `<div class="cc-prose">${prose(block.text, visuals)}</div>`;
 }
 
-export function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep: number): string {
+export function renderStoryBlock(
+  block: StoryBlock,
+  blockKey: string,
+  activeStep: number,
+  codeLanguages?: CodeLanguages | null,
+): string {
   if ("beats" in block) {
     if (!block.beats.length) return "";
     const at = Math.min(Math.max(0, activeStep), block.beats.length - 1);
@@ -36,7 +42,8 @@ export function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep
       at < block.beats.length - 1
         ? `<button type="button" class="cc-btn" data-cc-step="${esc(blockKey)}" data-index="${at + 1}">Next: ${esc(block.beats[at + 1]!.label)} ›</button>`
         : "";
-    return `<div class="cc-story-stepper" data-cc-story-key="${esc(blockKey)}" data-cc-story-len="${block.beats.length}"><nav class="cc-step-nav" aria-label="Story steps">${nav}</nav><div class="cc-step-body"><div class="cc-prose">${prose(beat.text)}</div></div><div class="cc-step-foot">${prev}${next}</div></div>`;
+    const proseOpts = codeLanguages ? { codeLanguages } : undefined;
+    return `<div class="cc-story-stepper" data-cc-story-key="${esc(blockKey)}" data-cc-story-len="${block.beats.length}"><nav class="cc-step-nav" aria-label="Story steps">${nav}</nav><div class="cc-step-body"><div class="cc-prose">${prose(beat.text, proseOpts)}</div></div><div class="cc-step-foot">${prev}${next}</div></div>`;
   }
 
   const rulings = block.rulings?.length
@@ -45,21 +52,21 @@ export function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep
   return `<div class="cc-story-doc"><div class="cc-story-beat"><span class="cc-eyebrow">What happened</span><p>${inline(block.happened)}</p></div><div class="cc-story-beat matters"><span class="cc-eyebrow">Why it matters</span><p>${inline(block.matters)}</p></div>${rulings}</div>`;
 }
 
-export function renderCalloutBlock(block: CalloutBlock): string {
+export function renderCalloutBlock(block: CalloutBlock, codeLanguages?: CodeLanguages | null): string {
   const tone = esc(block.tone ?? "plain");
   const lead = block.title && !block.text.toLowerCase().startsWith(block.title.toLowerCase()) ? `<strong>${esc(block.title)}</strong>` : "";
-  return `<div class="cc-callout tone-${tone}">${lead}<div class="cc-prose">${prose(block.text)}</div></div>`;
+  return `<div class="cc-callout tone-${tone}">${lead}<div class="cc-prose">${prose(block.text, codeLanguages ? { codeLanguages } : undefined)}</div></div>`;
 }
 
-export function renderRiskBlock(block: RiskBlock): string {
+export function renderRiskBlock(block: RiskBlock, codeLanguages?: CodeLanguages | null): string {
   const tone = block.tone === "bad" ? "bad" : "warn";
-  return `<div class="cc-risk tone-${tone}"><span class="cc-risk-mark" aria-hidden="true">!</span><div class="cc-risk-body"><strong>${esc(block.title || "Risk to weigh")}</strong><div class="cc-prose">${prose(block.text)}</div></div></div>`;
+  return `<div class="cc-risk tone-${tone}"><span class="cc-risk-mark" aria-hidden="true">!</span><div class="cc-risk-body"><strong>${esc(block.title || "Risk to weigh")}</strong><div class="cc-prose">${prose(block.text, codeLanguages ? { codeLanguages } : undefined)}</div></div></div>`;
 }
 
-export function renderCompareBlock(block: CompareBlock): string {
+export function renderCompareBlock(block: CompareBlock, codeLanguages?: CodeLanguages | null): string {
   const cards = block.options
     .map((opt) => {
-      const code = opt.code ? renderCodeHtml(opt.code, opt.language ?? "") : "";
+      const code = opt.code ? renderCodeHtml(opt.code, opt.language ?? "", codeLanguages) : "";
       const pts = opt.points?.length
         ? `<ul class="cc-compare-pts">${opt.points
             .map((p) => {
@@ -81,16 +88,21 @@ function renderBeforeAfterSide(
   defaultLabel: string,
   sideKey: string,
   isAfter: boolean,
+  codeLanguages?: CodeLanguages | null,
 ): string {
   const afterCls = isAfter ? " after" : "";
   if (typeof side === "string") {
-    return `<div class="cc-ba-side${afterCls}"><span class="cc-eyebrow">${esc(defaultLabel)}</span><div class="cc-prose">${prose(side)}</div></div>`;
+    return `<div class="cc-ba-side${afterCls}"><span class="cc-eyebrow">${esc(defaultLabel)}</span><div class="cc-prose">${prose(side, codeLanguages ? { codeLanguages } : undefined)}</div></div>`;
   }
   return `<div class="cc-ba-side cc-ba-media${afterCls}"><span class="cc-eyebrow">${esc(side.label ?? defaultLabel)}</span>${renderImageFigure(side, sideKey)}</div>`;
 }
 
-export function renderBeforeAfterBlock(block: BeforeAfterBlock, key = "ba"): string {
-  const pair = `<div class="cc-ba">${renderBeforeAfterSide(block.before, "Before", `${key}-before`, false)}<span class="cc-ba-arrow" aria-hidden="true">→</span>${renderBeforeAfterSide(block.after, "After", `${key}-after`, true)}</div>`;
+export function renderBeforeAfterBlock(
+  block: BeforeAfterBlock,
+  key = "ba",
+  codeLanguages?: CodeLanguages | null,
+): string {
+  const pair = `<div class="cc-ba">${renderBeforeAfterSide(block.before, "Before", `${key}-before`, false, codeLanguages)}<span class="cc-ba-arrow" aria-hidden="true">→</span>${renderBeforeAfterSide(block.after, "After", `${key}-after`, true, codeLanguages)}</div>`;
   if (!block.caption) return pair;
   return `<figure class="cc-visual">${pair}<figcaption>${inline(block.caption)}</figcaption></figure>`;
 }

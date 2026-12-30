@@ -1,4 +1,4 @@
-import type { CardRenderer, CompletionChunk, PageDoc, RowsMap, RunStepsLoader, ScopeRows, VisualRenderer } from "./types.ts";
+import type { CardRenderer, CodeLanguages, CompletionChunk, PageDoc, RowsMap, RunStepsLoader, ScopeRows, VisualRenderer } from "./types.ts";
 export declare class CcPage extends HTMLElement {
     #private;
     constructor();
@@ -16,6 +16,8 @@ export declare class CcPage extends HTMLElement {
     set cardRenderer(fn: CardRenderer | null);
     get visualRenderer(): VisualRenderer | null;
     set visualRenderer(fn: VisualRenderer | null);
+    get codeLanguages(): CodeLanguages | null;
+    set codeLanguages(value: CodeLanguages | null);
     get loadSteps(): RunStepsLoader | null;
     set loadSteps(fn: RunStepsLoader | null);
     updateRows(scopeOrMap: string | RowsMap, patchRows?: ScopeRows): void;

@@ -2,6 +2,7 @@ import type {
   ArchDoc,
   CardsBlock,
   ChangeBlock,
+  CodeLanguages,
   DecisionRow,
   DocOption,
   HostCard,
@@ -41,6 +42,7 @@ export interface ArchMountSlot {
 export interface PrMountTargets {
   archMounts: ArchMountSlot[];
   visualMounts?: VisualMountSlot[];
+  codeLanguages?: CodeLanguages | null;
 }
 
 export function hostCardSlot(hostedCards: HostedCardSlot[], slotKey: string, card: HostCard): string {
@@ -276,7 +278,7 @@ function renderPrDiagrams(pr: PrRow, mounts: PrMountTargets | undefined, keyPref
       }
       const format = d.format ?? "mermaid";
       mounts?.visualMounts?.push({ key: diagKey, format, source, ...(d.title ? { title: d.title } : {}) });
-      return `<div class="cc-pr-diagram">${head}<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(diagKey)}">${renderCodeHtml(source, format)}${cap}</figure></div>`;
+      return `<div class="cc-pr-diagram">${head}<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(diagKey)}">${renderCodeHtml(source, format, mounts?.codeLanguages)}${cap}</figure></div>`;
     })
     .filter(Boolean)
     .join("");
@@ -300,19 +302,24 @@ function renderPrSections(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr"):
   const s = pr.sections;
   if (!s) return "";
   const visualMounts = mounts?.visualMounts;
+  const codeLanguages = mounts?.codeLanguages;
+  const proseOptsFor = (key: string) =>
+    visualMounts || codeLanguages
+      ? { ...(visualMounts ? { mounts: visualMounts, keyPrefix: key } : {}), ...(codeLanguages ? { codeLanguages } : {}) }
+      : undefined;
   const blocks: string[] = [];
   for (const [field, label] of PR_SECTION_ORDER) {
     const val = s[field];
     if (!val || !val.trim()) continue;
     const toneCls = field === "stored_data" ? " highlight-warn" : field === "staging" ? " highlight-good" : "";
-    const proseHtml = prose(val, visualMounts ? { mounts: visualMounts, keyPrefix: `${keyPrefix}-sec-${field}` } : undefined);
+    const proseHtml = prose(val, proseOptsFor(`${keyPrefix}-sec-${field}`));
     blocks.push(
       `<div class="cc-pr-section${toneCls}" data-pr-body="${esc(field)}"><span class="cc-eyebrow">${esc(label)}</span><div class="cc-prose">${proseHtml}</div></div>`,
     );
   }
   const rawBody = s.body?.trim();
   if (rawBody) {
-    const bodyHtml = prose(rawBody, visualMounts ? { mounts: visualMounts, keyPrefix: `${keyPrefix}-sec-body` } : undefined);
+    const bodyHtml = prose(rawBody, proseOptsFor(`${keyPrefix}-sec-body`));
     if (blocks.length) {
       blocks.push(
         `<details class="cc-fold-inline cc-pr-raw-body" data-key="pr-body-${esc(pr.id)}"><summary>Full description</summary><div class="cc-prose">${bodyHtml}</div></details>`,

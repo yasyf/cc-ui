@@ -8,6 +8,7 @@ import {
   COMPOSITE_EXAMPLE,
   DEMO_AFTER_IMG_SRC,
   DEMO_BEFORE_IMG_SRC,
+  DEMO_CODE_LANGUAGES,
   DEMO_IMAGE_SRC,
   DEMO_NOW,
   DEMO_RUN_STEPS,
@@ -15,6 +16,7 @@ import {
   DEMO_VIDEO_SRC,
   SHARED_ROWS,
 } from "../src/examples.ts";
+import { loadRepoCodeLanguages } from "../src/config.ts";
 import { PAGE_SCHEMA } from "../src/schema.ts";
 import { buildGallery } from "../scripts/gallery.ts";
 import { auditRenderedPage, shotDocument, startAssetServer } from "../src/shot.ts";
@@ -24,7 +26,7 @@ import { renderCalloutBlock, renderCompareBlock, renderRiskBlock, renderStoryBlo
 import { renderLiveBlock } from "../src/blocks/queue.ts";
 import { renderTasksBlock } from "../src/blocks/tasks.ts";
 import { clock } from "../src/lib/dom.ts";
-import { buildFlowSvgMarkup, renderChartSvg } from "../src/lib/visuals.ts";
+import { buildFlowSvgMarkup, renderChartSvg, renderCodeHtml } from "../src/lib/visuals.ts";
 import type { ArchDoc, PageDoc, SubjectRow, TaskRow } from "../src/types.ts";
 import { getBrowser } from "./browser.ts";
 import shop from "./fixtures/arch-shop.json";
@@ -55,6 +57,7 @@ describe("render gate at 1280px and 390px", () => {
         const res = await shotDocument({
           doc: example.doc,
           rows: example.rows,
+          codeLanguages: example.codeLanguages,
           widths: [1280, 390],
           now: DEMO_NOW,
           browser,
@@ -1051,6 +1054,81 @@ describe("render gate at 1280px and 390px", () => {
     },
     30_000,
   );
+
+  test(
+    "cc-page applies shared token styles from el.codeLanguages and falls back to plain escaped text for unknown languages",
+    async () => {
+      const server = startAssetServer(resolve(import.meta.dir, "..", "dist", "cc-page.js"));
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate(
+          ({ langs }) => {
+            const el = document.querySelector("cc-page") as HTMLElement & {
+              codeLanguages: unknown;
+              doc: unknown;
+            };
+            el.codeLanguages = langs;
+            el.doc = {
+              title: "Repo Language Colors",
+              blocks: [
+                {
+                  kind: "code",
+                  id: "configured",
+                  language: "qry",
+                  source: "// filter\npipeline @in |> emit {|<a>|} count(@id)",
+                },
+                {
+                  kind: "code",
+                  id: "unknown",
+                  language: "mystery-dsl",
+                  source: "pipeline <script>alert(1)</script> 42",
+                },
+              ],
+            };
+          },
+          { langs: DEMO_CODE_LANGUAGES },
+        );
+        await page.waitForFunction(() => document.querySelector<HTMLElement>("cc-page")?.dataset.ccState === "ready");
+        const inspected = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const configured = root.querySelector('[data-key="configured"] pre.cc-code code')!;
+          const unknown = root.querySelector('[data-key="unknown"] pre.cc-code code')!;
+          const baseColor = getComputedStyle(configured).color;
+          const kwEl = configured.querySelector<HTMLElement>(".tok-kw");
+          const strEl = configured.querySelector<HTMLElement>(".tok-str");
+          const varEl = configured.querySelector<HTMLElement>(".tok-var");
+          const fnEl = configured.querySelector<HTMLElement>(".tok-fn");
+          return {
+            baseColor,
+            kwColor: kwEl ? getComputedStyle(kwEl).color : null,
+            strColor: strEl ? getComputedStyle(strEl).color : null,
+            varColor: varEl ? getComputedStyle(varEl).color : null,
+            fnColor: fnEl ? getComputedStyle(fnEl).color : null,
+            strText: strEl?.textContent ?? "",
+            unknownTokenCount: unknown.querySelectorAll("[class^='tok-']").length,
+            unknownText: unknown.textContent ?? "",
+            scriptCount: root.querySelectorAll("script").length,
+          };
+        });
+        expect(inspected.kwColor).not.toBeNull();
+        expect(inspected.kwColor).not.toBe(inspected.baseColor);
+        expect(inspected.strColor).not.toBe(inspected.baseColor);
+        expect(inspected.varColor).not.toBe(inspected.baseColor);
+        expect(inspected.fnColor).not.toBe(inspected.baseColor);
+        expect(inspected.strText).toBe("{|<a>|}");
+        expect(inspected.unknownTokenCount).toBe(0);
+        expect(inspected.unknownText).toBe("pipeline <script>alert(1)</script> 42");
+        expect(inspected.scriptCount).toBe(0);
+      } finally {
+        await context.close();
+        server.stop();
+      }
+    },
+    20_000,
+  );
 });
 
 test("a headless page omits its title and keeps its summary and blocks", () => {
@@ -1817,6 +1895,99 @@ test("code block renders its language, source, and caption together", () => {
     "const retries = 3;",
   );
   expect(figure).toContain("<figcaption>Retry cap for replica reads.</figcaption>");
+});
+
+test("repo config code languages highlight declaratively, preserve escaping, keep built-ins, and fall back to plain text for unknown languages", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "cc-ui-lang-cfg-"));
+  try {
+    mkdirSync(join(scratch, ".git"), { recursive: true });
+    mkdirSync(join(scratch, ".claude", "unichat", "grammars"), { recursive: true });
+    mkdirSync(join(scratch, "nested", "dir"), { recursive: true });
+    writeFileSync(
+      join(scratch, ".claude", "unichat", "config.toml"),
+      [
+        "[site]",
+        'grammars = ["grammars/quarry.json", "grammars/ignored.js", "../escape.json"]',
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(scratch, ".claude", "unichat", "grammars", "quarry.json"),
+      JSON.stringify(DEMO_CODE_LANGUAGES.quarry),
+    );
+    writeFileSync(join(scratch, ".claude", "unichat", "grammars", "ignored.js"), "throw new Error('must never run');");
+    writeFileSync(join(scratch, ".claude", "escape.json"), JSON.stringify({ keywords: ["escaped"] }));
+    writeFileSync(
+      join(scratch, ".claude", "cc-ui.json"),
+      JSON.stringify({
+        codeLanguages: {
+          signal: {
+            keywords: ["route", "drop"],
+            lineComments: ["--"],
+          },
+        },
+      }),
+    );
+
+    const loaded = loadRepoCodeLanguages({ startDir: join(scratch, "nested", "dir") });
+    expect(Object.keys(loaded.languages).sort()).toEqual(["quarry", "signal"]);
+    expect(loaded.languages.escape).toBeUndefined();
+    expect(loaded.languages.ignored).toBeUndefined();
+
+    const quarryHtml = renderCodeHtml(
+      '// <tag> & note\npipeline @in -> Stream {\n  stage where active == true |> emit {|<b>&</b>|} count(@id) 42\n}',
+      "qry",
+      loaded.languages,
+    );
+    expect(quarryHtml).toContain('<span class="cc-code-lang">qry</span>');
+    expect(quarryHtml).toContain('<span class="tok-com">// &lt;tag&gt; &amp; note</span>');
+    expect(quarryHtml).toContain('<span class="tok-kw">pipeline</span>');
+    expect(quarryHtml).toContain('<span class="tok-var">@in</span>');
+    expect(quarryHtml).toContain('<span class="tok-op">-&gt;</span>');
+    expect(quarryHtml).toContain('<span class="tok-type">Stream</span>');
+    expect(quarryHtml).toContain('<span class="tok-lit">true</span>');
+    expect(quarryHtml).toContain('<span class="tok-str">{|&lt;b&gt;&amp;&lt;/b&gt;|}</span>');
+    expect(quarryHtml).toContain('<span class="tok-fn">count</span>');
+    expect(quarryHtml).toContain('<span class="tok-num">42</span>');
+    expect(quarryHtml).not.toContain("<tag>");
+    expect(quarryHtml).not.toContain("<b>");
+
+    const unknownHtml = renderCodeHtml("pipeline <script>&</script> 42", "unknown-dsl", loaded.languages);
+    expect(unknownHtml).toContain('<span class="cc-code-lang">unknown-dsl</span>');
+    expect(unknownHtml).toContain("<code>pipeline &lt;script&gt;&amp;&lt;/script&gt; 42</code>");
+    expect(unknownHtml).not.toContain("tok-");
+
+    const builtinTs = renderCodeHtml("const n = 7;", "ts", loaded.languages);
+    expect(builtinTs).toContain('<span class="tok-kw">const</span>');
+    expect(builtinTs).toContain('<span class="tok-num">7</span>');
+
+    const pageHtml = renderPageHtml(
+      {
+        title: "Configured Languages",
+        blocks: [
+          { kind: "text", text: "```signal\n-- drop noisy\nroute x\n```\n\n```mystery\nroute <x>\n```" },
+          { kind: "compare", options: [{ title: "Quarry", language: "quarry", code: "emit @out" }] },
+        ],
+      },
+      {
+        rows: {},
+        now: 0,
+        storySteps: new Map(),
+        groupTabs: new Map(),
+        archMounts: [],
+        runSteps: new Map(),
+        hasStepsLoader: false,
+        hostedCards: null,
+        headless: false,
+        codeLanguages: loaded.languages,
+      },
+    );
+    expect(pageHtml).toContain('<span class="tok-com">-- drop noisy</span>');
+    expect(pageHtml).toContain('<span class="tok-kw">route</span>');
+    expect(pageHtml).toContain('<pre class="cc-pre"><code>route &lt;x&gt;</code></pre>');
+    expect(pageHtml).toContain('<span class="tok-kw">emit</span> <span class="tok-var">@out</span>');
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
 
 test("buildFlowSvgMarkup renders Mermaid flowcharts and DOT graphs with invisible edges, forward subgraphs, wrapping, labels, fallbacks, and self-contained dist", () => {

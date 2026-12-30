@@ -1,4 +1,4 @@
-import type { ChartBlock, ChartDatum } from "../types.ts";
+import type { ChartBlock, ChartDatum, CodeDelimitedRule, CodeLanguageConfig, CodeLanguages } from "../types.ts";
 import { esc } from "./dom.ts";
 
 const PALETTE = ["#266b5c", "#2a78d6", "#eb6834", "#d99200", "#6250d6", "#d94645", "#1baf7a", "#c85b8e"];
@@ -14,11 +14,331 @@ const KEYWORDS = new Set([
   "ORDER", "LIMIT", "AND", "OR", "NOT", "AS", "ON",
 ]);
 
-const TOKEN_RE = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|#[^\n]*|--[^\n]*|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*\b)/g;
+const BUILTIN_LANGUAGES = new Set([
+  "ts", "typescript", "tsx", "mts", "cts",
+  "js", "javascript", "jsx", "mjs", "cjs",
+  "rust", "rs",
+  "py", "python",
+  "go", "golang",
+  "sql",
+  "json", "jsonc",
+  "sh", "bash", "shell", "zsh",
+  "c", "h", "cpp", "c++", "cc", "cxx", "hpp",
+  "java", "kt", "kotlin", "swift",
+  "rb", "ruby", "php", "lua", "zig",
+  "yaml", "yml", "toml",
+  "css", "scss", "html", "xml",
+  "mermaid", "dot", "graphviz",
+]);
 
-export function renderCodeHtml(source: string, language = ""): string {
-  const clean = String(source ?? "").replace(/\n+$/, "");
-  const lang = language.toLowerCase();
+const TOKEN_RE = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|#[^\n]*|--[^\n]*|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*\b)/g;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function readWordList(value: unknown): string[] | undefined {
+  const raw =
+    typeof value === "string"
+      ? value.trim().split(/\s+/)
+      : Array.isArray(value)
+        ? value.filter((v): v is string => typeof v === "string")
+        : null;
+  if (!raw) return undefined;
+  const out = Array.from(new Set(raw.map((s) => s.trim()).filter(Boolean)));
+  return out.length ? out : undefined;
+}
+
+function readLiteralList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = Array.from(new Set(value.filter((v): v is string => typeof v === "string" && v.length > 0)));
+  return out.length ? out : undefined;
+}
+
+function readDelimitedRule(value: unknown): CodeDelimitedRule | null {
+  if (!isPlainRecord(value)) return null;
+  const open = typeof value.open === "string" && value.open.length > 0 ? value.open : "";
+  const close = typeof value.close === "string" && value.close.length > 0 ? value.close : "";
+  if (!open || !close) return null;
+  const rule: CodeDelimitedRule = { open, close };
+  if (typeof value.escape === "boolean") rule.escape = value.escape;
+  if (typeof value.multiline === "boolean") rule.multiline = value.multiline;
+  return rule;
+}
+
+function readDelimitedList(value: unknown): CodeDelimitedRule[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value.map(readDelimitedRule).filter((r): r is CodeDelimitedRule => r !== null);
+  return out.length ? out : undefined;
+}
+
+function readStringRules(value: unknown): Array<string | CodeDelimitedRule> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: Array<string | CodeDelimitedRule> = [];
+  for (const item of value) {
+    if (typeof item === "string" && item.length > 0) out.push(item);
+    else {
+      const rule = readDelimitedRule(item);
+      if (rule) out.push(rule);
+    }
+  }
+  return out.length ? out : undefined;
+}
+
+export function normalizeCodeLanguageConfig(raw: unknown): CodeLanguageConfig | null {
+  if (!isPlainRecord(raw)) return null;
+  const cfg: CodeLanguageConfig = {};
+  if (typeof raw.name === "string" && raw.name.trim()) cfg.name = raw.name.trim();
+  const aliases = readWordList(raw.aliases)?.map((a) => a.toLowerCase());
+  if (aliases?.length) cfg.aliases = Array.from(new Set(aliases));
+  const caseInsensitive = raw.caseInsensitive ?? raw.case_insensitive;
+  if (typeof caseInsensitive === "boolean") cfg.caseInsensitive = caseInsensitive;
+  const keywords = readWordList(raw.keywords);
+  if (keywords) cfg.keywords = keywords;
+  const types = readWordList(raw.types);
+  if (types) cfg.types = types;
+  const literals = readWordList(raw.literals);
+  if (literals) cfg.literals = literals;
+  const builtins = readWordList(raw.builtins);
+  if (builtins) cfg.builtins = builtins;
+  const lineComments = readLiteralList(raw.lineComments ?? raw.line_comments);
+  if (lineComments) cfg.lineComments = lineComments;
+  const blockComments = readDelimitedList(raw.blockComments ?? raw.block_comments);
+  if (blockComments) cfg.blockComments = blockComments;
+  const strings = readStringRules(raw.strings);
+  if (strings) cfg.strings = strings;
+  const varPrefixes = readLiteralList(raw.varPrefixes ?? raw.var_prefixes);
+  if (varPrefixes) cfg.varPrefixes = varPrefixes;
+  const pascalTypes = raw.pascalTypes ?? raw.pascal_types;
+  if (typeof pascalTypes === "boolean") cfg.pascalTypes = pascalTypes;
+  if (typeof raw.numbers === "boolean") cfg.numbers = raw.numbers;
+  const operators = readLiteralList(raw.operators);
+  if (operators) cfg.operators = operators;
+  return cfg;
+}
+
+export function normalizeCodeLanguages(raw: unknown): CodeLanguages {
+  if (!isPlainRecord(raw)) return {};
+  const out: CodeLanguages = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const id = key.trim().toLowerCase();
+    if (!id || FORBIDDEN_KEYS.has(id)) continue;
+    const cfg = normalizeCodeLanguageConfig(value);
+    if (cfg) out[id] = cfg;
+  }
+  return out;
+}
+
+function resolveConfiguredLanguage(language: string, codeLanguages?: CodeLanguages | null): CodeLanguageConfig | null {
+  const lang = language.trim().toLowerCase();
+  if (!lang || !codeLanguages) return null;
+  if (Object.prototype.hasOwnProperty.call(codeLanguages, lang)) return codeLanguages[lang] ?? null;
+  for (const [key, cfg] of Object.entries(codeLanguages)) {
+    if (!cfg) continue;
+    if (key.trim().toLowerCase() === lang) return cfg;
+    if (cfg.aliases?.some((a) => a.trim().toLowerCase() === lang)) return cfg;
+  }
+  return null;
+}
+
+export function hasCodeLanguage(language: string, codeLanguages?: CodeLanguages | null): boolean {
+  const lang = language.trim().toLowerCase();
+  if (!lang) return false;
+  return resolveConfiguredLanguage(lang, codeLanguages) !== null || BUILTIN_LANGUAGES.has(lang);
+}
+
+function isDigit(ch: string | undefined): boolean {
+  return ch !== undefined && ch >= "0" && ch <= "9";
+}
+
+function isHexDigit(ch: string | undefined): boolean {
+  return ch !== undefined && ((ch >= "0" && ch <= "9") || (ch >= "a" && ch <= "f") || (ch >= "A" && ch <= "F"));
+}
+
+function isIdentStart(ch: string | undefined): boolean {
+  return ch !== undefined && ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_");
+}
+
+function isIdentChar(ch: string | undefined): boolean {
+  return isIdentStart(ch) || isDigit(ch);
+}
+
+function scanDelimitedEnd(
+  src: string,
+  start: number,
+  openLen: number,
+  close: string,
+  escape: boolean,
+  multiline: boolean,
+): number {
+  const len = src.length;
+  let j = start + openLen;
+  while (j < len) {
+    if (escape && src[j] === "\\" && j + 1 < len) {
+      j += 2;
+      continue;
+    }
+    if (!multiline && src[j] === "\n") break;
+    if (src.startsWith(close, j)) {
+      j += close.length;
+      break;
+    }
+    j++;
+  }
+  return j;
+}
+
+function highlightConfiguredCode(source: string, config: CodeLanguageConfig): string {
+  const ci = Boolean(config.caseInsensitive);
+  const norm = (s: string) => (ci ? s.toLowerCase() : s);
+  const keywords = new Set((config.keywords ?? []).map(norm));
+  const types = new Set((config.types ?? []).map(norm));
+  const literals = new Set((config.literals ?? []).map(norm));
+  const builtins = new Set((config.builtins ?? []).map(norm));
+  const lineComments = [...(config.lineComments ?? [])].filter(Boolean).sort((a, b) => b.length - a.length);
+  const blockComments = [...(config.blockComments ?? [])]
+    .filter((r) => r.open && r.close)
+    .sort((a, b) => b.open.length - a.open.length);
+  const strings = (config.strings ?? [])
+    .map((entry) =>
+      typeof entry === "string"
+        ? { open: entry, close: entry, escape: true, multiline: entry === "`" }
+        : {
+            open: entry.open,
+            close: entry.close,
+            escape: entry.escape ?? false,
+            multiline: entry.multiline ?? true,
+          },
+    )
+    .filter((r) => r.open && r.close)
+    .sort((a, b) => b.open.length - a.open.length);
+  const varPrefixes = [...(config.varPrefixes ?? [])].filter(Boolean).sort((a, b) => b.length - a.length);
+  const operators = [...(config.operators ?? [])].filter(Boolean).sort((a, b) => b.length - a.length);
+  const pascalTypes = Boolean(config.pascalTypes);
+  const numbers = config.numbers !== false;
+
+  const len = source.length;
+  let out = "";
+  let plainStart = 0;
+  let i = 0;
+
+  const flushPlain = (end: number) => {
+    if (end > plainStart) out += esc(source.slice(plainStart, end));
+  };
+  const emit = (cls: string, start: number, end: number) => {
+    flushPlain(start);
+    out += `<span class="${cls}">${esc(source.slice(start, end))}</span>`;
+    plainStart = end;
+    i = end;
+  };
+
+  while (i < len) {
+    let matched = false;
+
+    for (const prefix of lineComments) {
+      if (source.startsWith(prefix, i)) {
+        const nl = source.indexOf("\n", i + prefix.length);
+        emit("tok-com", i, nl === -1 ? len : nl);
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+
+    for (const rule of blockComments) {
+      if (source.startsWith(rule.open, i)) {
+        const end = scanDelimitedEnd(
+          source,
+          i,
+          rule.open.length,
+          rule.close,
+          rule.escape ?? false,
+          rule.multiline ?? true,
+        );
+        emit("tok-com", i, end);
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+
+    for (const rule of strings) {
+      if (source.startsWith(rule.open, i)) {
+        const end = scanDelimitedEnd(source, i, rule.open.length, rule.close, rule.escape, rule.multiline);
+        emit("tok-str", i, end);
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+
+    for (const prefix of varPrefixes) {
+      if (source.startsWith(prefix, i) && isIdentStart(source[i + prefix.length])) {
+        let end = i + prefix.length + 1;
+        while (end < len && isIdentChar(source[end])) end++;
+        emit("tok-var", i, end);
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+
+    const ch = source[i];
+    if (numbers && isDigit(ch) && (i === 0 || !isIdentChar(source[i - 1]))) {
+      let end = i + 1;
+      if (ch === "0" && (source[end] === "x" || source[end] === "X") && isHexDigit(source[end + 1])) {
+        end += 2;
+        while (end < len && (isHexDigit(source[end]) || source[end] === "_")) end++;
+      } else {
+        while (end < len && (isDigit(source[end]) || source[end] === "_")) end++;
+        if (source[end] === "." && isDigit(source[end + 1])) {
+          end += 2;
+          while (end < len && (isDigit(source[end]) || source[end] === "_")) end++;
+        }
+        if (source[end] === "e" || source[end] === "E") {
+          const sign = source[end + 1] === "+" || source[end + 1] === "-" ? 1 : 0;
+          if (isDigit(source[end + 1 + sign])) {
+            end += 2 + sign;
+            while (end < len && (isDigit(source[end]) || source[end] === "_")) end++;
+          }
+        }
+      }
+      emit("tok-num", i, end);
+      continue;
+    }
+
+    if (isIdentStart(ch)) {
+      let end = i + 1;
+      while (end < len && isIdentChar(source[end])) end++;
+      const word = source.slice(i, end);
+      const key = norm(word);
+      if (keywords.has(key)) emit("tok-kw", i, end);
+      else if (types.has(key)) emit("tok-type", i, end);
+      else if (literals.has(key)) emit("tok-lit", i, end);
+      else if (builtins.has(key)) emit("tok-fn", i, end);
+      else if (pascalTypes && /^[A-Z][A-Za-z0-9_]*$/.test(word)) emit("tok-type", i, end);
+      else i = end;
+      continue;
+    }
+
+    for (const op of operators) {
+      if (source.startsWith(op, i)) {
+        emit("tok-op", i, i + op.length);
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+
+    i++;
+  }
+
+  flushPlain(len);
+  return out;
+}
+
+function highlightBuiltinCode(clean: string, lang: string): string {
   const isJson = lang === "json" || lang === "jsonc";
   let highlighted = "";
   let last = 0;
@@ -42,6 +362,18 @@ export function renderCodeHtml(source: string, language = ""): string {
     last = idx + tok.length;
   }
   if (last < clean.length) highlighted += esc(clean.slice(last));
+  return highlighted;
+}
+
+export function renderCodeHtml(source: string, language = "", codeLanguages?: CodeLanguages | null): string {
+  const clean = String(source ?? "").replace(/\n+$/, "");
+  const lang = language.trim().toLowerCase();
+  const configured = resolveConfiguredLanguage(lang, codeLanguages);
+  const highlighted = configured
+    ? highlightConfiguredCode(clean, configured)
+    : BUILTIN_LANGUAGES.has(lang)
+      ? highlightBuiltinCode(clean, lang)
+      : esc(clean);
   const badge = language ? `<div class="cc-code-head"><span class="cc-code-lang">${esc(language)}</span></div>` : "";
   return `<div class="cc-code-wrap">${badge}<pre class="cc-code"><code>${highlighted}</code></pre></div>`;
 }
