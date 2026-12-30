@@ -3,6 +3,7 @@ import type {
   ArchDoc,
   CardRenderer,
   CcPageEventDetail,
+  ChartBlock,
   CompletionChunk,
   CustomBlock,
   PageDoc,
@@ -16,12 +17,13 @@ import { mount as mountArch, type ArchHandle } from "./arch-map.js";
 import { hashKey, patch, safeHref, safeMediaSrc } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
-import { renderFlowVisual } from "./lib/visuals.ts";
+import { renderChartSvg, renderFlowVisual } from "./lib/visuals.ts";
 import {
   blockKeyOf,
   renderPageHtml,
   resolveRows,
   type ArchMountSlot,
+  type ChartMountSlot,
   type HostedCardSlot,
   type LoadedRunSteps,
   type RenderState,
@@ -109,6 +111,7 @@ export class CcPage extends HTMLElement {
   #liveRuns = new Set<string>();
   #frames = new Map<string, CustomFrameEntry>();
   #cardHosts = new Map<string, CardHostEntry>();
+  #chartBlocks = new Map<string, ChartBlock>();
   #pendingModels = new Map<string, string>();
   #scrollObserver: ResizeObserver | null = null;
   #boundTracks = new WeakSet<HTMLElement>();
@@ -253,6 +256,7 @@ export class CcPage extends HTMLElement {
       this.#visualRenderSeq += 1;
       this.#clearArchMounts();
       this.#clearCardHosts();
+      this.#chartBlocks.clear();
       this.#liveRuns.clear();
       this.#mount.replaceChildren();
       this.dataset.ccState = "empty";
@@ -262,6 +266,7 @@ export class CcPage extends HTMLElement {
     const hostedCards: HostedCardSlot[] | null = this.#cardRenderer ? [] : null;
     const archMounts: ArchMountSlot[] = [];
     const visualMounts: VisualMountSlot[] = [];
+    const chartMounts: ChartMountSlot[] = [];
     const state: RenderState = {
       rows: this.#rows,
       now: this.#now ?? Date.now(),
@@ -269,6 +274,7 @@ export class CcPage extends HTMLElement {
       groupTabs: this.#groupTabs,
       archMounts,
       visualMounts,
+      chartMounts,
       runSteps: this.#runSteps,
       hasStepsLoader: this.#loadSteps !== null,
       hostedCards,
@@ -279,9 +285,9 @@ export class CcPage extends HTMLElement {
     this.#syncVideoChapters();
     this.#syncVideoPosters();
     this.#syncScrollBoxes();
-    for (const fig of this.#root.querySelectorAll<HTMLElement>('figure[data-cc-visual="chart"]')) {
-      this.#enhanceVisual(fig);
-    }
+    this.#chartBlocks.clear();
+    for (const slot of chartMounts) this.#chartBlocks.set(slot.key, slot.block);
+    this.#syncCharts();
     this.#syncCardHosts(hostedCards);
     this.#syncArchMounts(archMounts);
     this.#syncCustomFrames();
@@ -504,18 +510,56 @@ export class CcPage extends HTMLElement {
     else delete box.dataset.scrollRight;
   }
 
+  #ensureResizeObserver(): ResizeObserver | null {
+    if (typeof ResizeObserver === "undefined") return null;
+    if (!this.#scrollObserver) {
+      this.#scrollObserver = new ResizeObserver(() => {
+        this.#syncScrollBoxes();
+        this.#syncCharts();
+      });
+    }
+    return this.#scrollObserver;
+  }
+
   #bindScrollBox(box: HTMLElement, track: HTMLElement): void {
     if (!this.#boundTracks.has(track)) {
       this.#boundTracks.add(track);
       track.addEventListener("scroll", () => this.#updateScrollBox(box, track), { passive: true });
-      if (typeof ResizeObserver !== "undefined") {
-        if (!this.#scrollObserver) {
-          this.#scrollObserver = new ResizeObserver(() => this.#syncScrollBoxes());
-        }
-        this.#scrollObserver.observe(track);
-      }
+      this.#ensureResizeObserver()?.observe(track);
     }
     this.#updateScrollBox(box, track);
+  }
+
+  #syncCharts(): void {
+    for (const fig of this.#root.querySelectorAll<HTMLElement>('figure[data-cc-visual="chart"]')) {
+      this.#syncChartSvg(fig);
+    }
+  }
+
+  #syncChartSvg(fig: HTMLElement): void {
+    if (!this.#boundTracks.has(fig)) {
+      this.#boundTracks.add(fig);
+      this.#ensureResizeObserver()?.observe(fig);
+    }
+    let svg = fig.querySelector<SVGSVGElement>("svg.cc-svg-chart");
+    if (!svg) return;
+    const key = fig.dataset.ccVisualKey;
+    const block = key ? this.#chartBlocks.get(key) : undefined;
+    const hostW = fig.clientWidth;
+    if (block && hostW > 0) {
+      const targetW = hostW < 550 ? Math.max(220, Math.round(hostW - 2)) : 560;
+      const curW = Math.round(svg.viewBox?.baseVal?.width ?? 0);
+      if (curW !== targetW) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = renderChartSvg(block, targetW === 560 ? undefined : { width: targetW });
+        const next = tmp.querySelector<SVGSVGElement>("svg.cc-svg-chart");
+        if (next) {
+          svg.replaceWith(next);
+          svg = next;
+        }
+      }
+    }
+    this.#wrapVisualTrigger(fig, svg);
   }
 
   #sizeVisualSvg(svg: SVGSVGElement, track: HTMLElement): void {
@@ -939,11 +983,22 @@ export class CcPage extends HTMLElement {
     closeBtn.textContent = "×";
     closeBtn.addEventListener("click", () => dialog.close());
 
-    const clone = svg.cloneNode(true) as SVGSVGElement;
+    const isChart = hostFig.dataset.ccVisual === "chart";
+    let sourceSvg = svg;
+    if (isChart && hostFig.dataset.ccVisualKey && (svg.viewBox?.baseVal?.width ?? 0) < 550) {
+      const block = this.#chartBlocks.get(hostFig.dataset.ccVisualKey);
+      if (block) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = renderChartSvg(block);
+        const fullSvg = tmp.querySelector<SVGSVGElement>("svg.cc-svg-chart");
+        if (fullSvg) sourceSvg = fullSvg;
+      }
+    }
+    const clone = sourceSvg.cloneNode(true) as SVGSVGElement;
     this.#prefixSvgIds(clone, `cc-lb-${++this.#lightboxSvgSeq}-`);
-    const vb = svg.viewBox?.baseVal;
-    const attrW = Number.parseFloat(svg.getAttribute("width") ?? "");
-    const attrH = Number.parseFloat(svg.getAttribute("height") ?? "");
+    const vb = sourceSvg.viewBox?.baseVal;
+    const attrW = Number.parseFloat(sourceSvg.getAttribute("width") ?? "");
+    const attrH = Number.parseFloat(sourceSvg.getAttribute("height") ?? "");
     const rect = svg.getBoundingClientRect();
     const natW = vb && vb.width > 0 ? vb.width : Number.isFinite(attrW) && attrW > 0 ? attrW : rect.width;
     const natH = vb && vb.height > 0 ? vb.height : Number.isFinite(attrH) && attrH > 0 ? attrH : rect.height;
@@ -952,19 +1007,31 @@ export class CcPage extends HTMLElement {
     }
     const availW = Math.max(240, Math.min(window.innerWidth * 0.94, 1240) - 56);
     const availH = Math.max(200, window.innerHeight * 0.92 - 124);
+    const inlineW = rect.width > 0 ? rect.width : natW;
     clone.style.display = "block";
-    clone.style.height = "auto";
     clone.style.margin = "0 auto";
     if (natW > 0 && natH > 0) {
-      const targetW =
-        natW > availW
-          ? Math.round(natW)
-          : Math.round(natW * Math.max(1, Math.min(2, availW / natW, natH <= availH ? availH / natH : 2)));
+      let targetW: number;
+      if (window.innerWidth <= 640) {
+        targetW = isChart
+          ? Math.round(Math.max(natW, inlineW * 1.5))
+          : Math.round(Math.min(natW * 2, Math.max(natW * 1.5, inlineW * 1.5)));
+      } else {
+        targetW =
+          natW > availW
+            ? Math.round(isChart ? natW : Math.max(natW, inlineW * 1.35))
+            : Math.round(natW * Math.max(1, Math.min(2, availW / natW, natH <= availH ? availH / natH : 2)));
+      }
+      const targetH = Math.max(1, Math.round((targetW * natH) / natW));
       clone.style.width = `${targetW}px`;
+      clone.style.height = `${targetH}px`;
       clone.style.maxWidth = "none";
+      clone.style.maxHeight = "none";
     } else {
       clone.style.width = "100%";
+      clone.style.height = "auto";
       clone.style.maxWidth = "100%";
+      clone.style.maxHeight = "none";
     }
 
     const stage = document.createElement("div");

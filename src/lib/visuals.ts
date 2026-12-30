@@ -82,7 +82,54 @@ function normalizeChart(block: ChartBlock): {
   };
 }
 
-export function renderChartSvg(input: ChartBlock): string {
+function estChartTextW(text: string, fontSize: number): number {
+  let units = 0;
+  for (const ch of text) {
+    if ("ijlI1.,!|:' frt".includes(ch)) units += 0.38;
+    else if ("mwMW@#%&".includes(ch)) units += 0.95;
+    else if (ch === "_" || ch === "-") units += 0.52;
+    else if (ch >= "A" && ch <= "Z") units += 0.72;
+    else units += 0.63;
+  }
+  return Math.ceil(units * fontSize);
+}
+
+function fitChartText(text: string, maxW: number, fontSize: number): string {
+  if (estChartTextW(text, fontSize) <= maxW) return text;
+  let end = text.length - 1;
+  while (end > 1 && estChartTextW(`${text.slice(0, end)}…`, fontSize) > maxW) end -= 1;
+  return `${text.slice(0, Math.max(1, end))}…`;
+}
+
+function buildChartLegend(
+  seriesNames: string[],
+  startX: number,
+  maxX: number,
+  fontSize: number,
+): { svg: string; rows: number } {
+  if (seriesNames.length <= 1) return { svg: "", rows: 0 };
+  const maxItemTextW = Math.max(40, maxX - startX - 14);
+  let lx = startX;
+  let ly = 8;
+  let rows = 1;
+  const parts: string[] = [];
+  for (let i = 0; i < seriesNames.length; i++) {
+    const label = fitChartText(seriesNames[i]!, maxItemTextW, fontSize);
+    const itemW = 14 + estChartTextW(label, fontSize);
+    if (lx > startX && lx + itemW > maxX) {
+      lx = startX;
+      ly += 18;
+      rows += 1;
+    }
+    parts.push(
+      `<rect x="${lx}" y="${ly}" width="10" height="10" rx="2" fill="${PALETTE[i % PALETTE.length]}"/><text class="cc-chart-legend" x="${lx + 14}" y="${ly + 5}" dominant-baseline="middle" font-size="${fontSize}" fill="var(--cc-ink-2)">${esc(label)}</text>`,
+    );
+    lx += itemW + 14;
+  }
+  return { svg: parts.join(""), rows };
+}
+
+export function renderChartSvg(input: ChartBlock, options?: { width?: number }): string {
   const { chartType, data, xLabel, yLabel } = normalizeChart(input);
   if (!data.length) return `<div class="cc-empty">No chart data.</div>`;
 
@@ -92,27 +139,138 @@ export function renderChartSvg(input: ChartBlock): string {
   const step = Math.pow(10, Math.floor(Math.log10(maxVal))) / 2;
   const niceMax = Math.ceil(maxVal / step) * step;
 
-  const w = 560;
-  const h = 240;
-  const padL = 48;
-  const padR = 18;
-  const padT = seriesNames.length > 1 ? 30 : 16;
+  const requestedW = options?.width;
+  const w = requestedW && Number.isFinite(requestedW) && requestedW < 550 ? Math.max(220, Math.round(requestedW)) : 560;
+  const isNarrow = w < 550;
+  const tickFs = isNarrow ? 10.5 : 10;
+  const titleFs = isNarrow ? 11 : 10.5;
+  const legendFs = 10.5;
+
+  const yTicks = Array.from({ length: 5 }, (_, i) => {
+    const val = (niceMax * i) / 4;
+    return { val, label: Number.isInteger(val) ? String(val) : val.toFixed(1) };
+  });
+  const maxYTickW = Math.max(...yTicks.map((t) => estChartTextW(t.label, tickFs)));
+  const vPadL = Math.max(isNarrow ? 46 : 48, (yLabel ? 24 : 8) + maxYTickW + 8);
+  const vPadR = isNarrow ? 14 : 18;
+  const vPlotW = w - vPadL - vPadR;
+  const shortCats = xCats.map((cat) => (cat.length > 12 ? `${cat.slice(0, 11)}…` : cat));
+  const shortCatWs = shortCats.map((cat) => estChartTextW(cat, tickFs));
+
+  let useHorizontalBars = false;
+  if (chartType === "bar") {
+    const slotW = vPlotW / xCats.length;
+    const fitsPairs = shortCatWs.every((cw, i) => i === 0 || shortCatWs[i - 1]! / 2 + cw / 2 + 8 <= slotW);
+    const fitsEdges =
+      vPadL + slotW / 2 - shortCatWs[0]! / 2 >= 4 &&
+      vPadL + (xCats.length - 0.5) * slotW + shortCatWs[xCats.length - 1]! / 2 <= w - 4;
+    useHorizontalBars = !fitsPairs || !fitsEdges;
+  }
+
+  if (useHorizontalBars) {
+    const xTitleSpace = xLabel ? 24 : 8;
+    const padR = 14;
+    const maxCatBudget = Math.max(60, Math.floor(w * 0.46) - xTitleSpace - 8);
+    const hCats = xCats.map((cat) => fitChartText(cat, maxCatBudget, tickFs));
+    const maxCatW = Math.max(...hCats.map((cat) => estChartTextW(cat, tickFs)));
+    const padL = xTitleSpace + maxCatW + 8;
+    const plotW = Math.max(80, w - padL - padR);
+    const legend = buildChartLegend(seriesNames, 12, w - padR, legendFs);
+    const padT = legend.rows > 0 ? 12 + legend.rows * 18 : 14;
+    const padB = yLabel ? 44 : 28;
+    const barH = Math.max(8, Math.min(18, Math.floor(22 / seriesNames.length)));
+    const groupH = seriesNames.length * barH + (seriesNames.length - 1) * 2;
+    const rowH = Math.max(24, groupH + 10);
+    const minPlotH = xLabel ? Math.max(100, estChartTextW(xLabel, titleFs) + 16) : 100;
+    const plotH = Math.max(minPlotH, xCats.length * rowH);
+    const h = padT + plotH + padB;
+    const baseY = padT + plotH;
+    const actualRowH = plotH / xCats.length;
+
+    const tickSets = [yTicks, [yTicks[0]!, yTicks[2]!, yTicks[4]!], [yTicks[0]!, yTicks[4]!]];
+    const chosenTicks =
+      tickSets.find((ticks) => {
+        let prevRight = -Infinity;
+        for (let i = 0; i < ticks.length; i++) {
+          const tick = ticks[i]!;
+          const x = padL + (tick.val / niceMax) * plotW;
+          const tw = estChartTextW(tick.label, tickFs);
+          const left = i === 0 ? x : i === ticks.length - 1 ? x - tw : x - tw / 2;
+          const right = i === 0 ? x + tw : i === ticks.length - 1 ? x : x + tw / 2;
+          if (left < prevRight + 8) return false;
+          prevRight = right;
+        }
+        return true;
+      }) ?? tickSets[tickSets.length - 1]!;
+
+    const grid: string[] = [];
+    for (let i = 0; i < chosenTicks.length; i++) {
+      const tick = chosenTicks[i]!;
+      const x = padL + (tick.val / niceMax) * plotW;
+      const anchor = i === 0 ? "start" : i === chosenTicks.length - 1 ? "end" : "middle";
+      grid.push(
+        `<line x1="${x}" y1="${padT}" x2="${x}" y2="${baseY}" stroke="var(--cc-line)" stroke-opacity="0.55"/><text class="cc-chart-tick" x="${x}" y="${baseY + 15}" text-anchor="${anchor}" dominant-baseline="middle" font-size="${tickFs}" fill="var(--cc-muted)">${tick.label}</text>`,
+      );
+    }
+
+    const shapes: string[] = [];
+    const catLabels: string[] = [];
+    xCats.forEach((cat, ci) => {
+      const cy = padT + ci * actualRowH + actualRowH / 2;
+      catLabels.push(
+        `<text class="cc-chart-tick" x="${padL - 8}" y="${cy}" text-anchor="end" dominant-baseline="middle" font-size="${tickFs}" fill="var(--cc-muted)">${esc(hCats[ci]!)}</text>`,
+      );
+      seriesNames.forEach((ser, si) => {
+        const datum = data.find((d) => String(d.x) === cat && (d.series ?? "value") === ser);
+        if (!datum) return;
+        const bw = (Math.max(0, datum.y) / niceMax) * plotW;
+        const by = cy - groupH / 2 + si * (barH + 2);
+        const color = PALETTE[si % PALETTE.length]!;
+        shapes.push(
+          `<rect x="${padL}" y="${by}" width="${bw}" height="${barH}" rx="3" fill="${color}"><title>${esc(`${cat}: ${datum.y}`)}</title></rect>`,
+        );
+      });
+    });
+
+    const bottomCenter = padL + plotW / 2;
+    const bottomTitle = yLabel ? fitChartText(yLabel, w - 12, titleFs) : "";
+    const bottomX =
+      bottomTitle && estChartTextW(bottomTitle, titleFs) > 2 * Math.min(bottomCenter - 4, w - bottomCenter - 4)
+        ? w / 2
+        : bottomCenter;
+    const axisTitles =
+      (bottomTitle
+        ? `<text class="cc-chart-axis" x="${bottomX}" y="${h - 10}" text-anchor="middle" dominant-baseline="middle" font-size="${titleFs}" fill="var(--cc-muted)">${esc(bottomTitle)}</text>`
+        : "") +
+      (xLabel
+        ? `<text class="cc-chart-axis" x="11" y="${padT + plotH / 2}" text-anchor="middle" dominant-baseline="middle" font-size="${titleFs}" fill="var(--cc-muted)" transform="rotate(-90 11 ${padT + plotH / 2})">${esc(xLabel)}</text>`
+        : "");
+
+    return `<svg class="cc-svg-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Chart">${legend.svg}${grid.join("")}<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="var(--cc-line)"/><line x1="${padL}" y1="${baseY}" x2="${w - padR}" y2="${baseY}" stroke="var(--cc-line)"/>${shapes.join("")}${catLabels.join("")}${axisTitles}</svg>`;
+  }
+
+  const padL = vPadL;
+  const padR = vPadR;
+  const legend = buildChartLegend(seriesNames, padL, w - padR, legendFs);
+  const padT = legend.rows > 0 ? 12 + legend.rows * 18 : 16;
   const padB = xLabel ? 44 : 30;
+  const minPlotH = isNarrow ? Math.max(128, yLabel ? estChartTextW(yLabel, titleFs) + 16 : 0) : 128;
+  const h = !isNarrow && legend.rows <= 1 ? 240 : Math.max(isNarrow ? 210 : 240, padT + minPlotH + padB);
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
+  const baseY = padT + plotH;
+  const xTickY = baseY + 15;
 
   const grid: string[] = [];
-  for (let i = 0; i <= 4; i++) {
-    const val = (niceMax * i) / 4;
-    const y = padT + plotH - (val / niceMax) * plotH;
+  for (const tick of yTicks) {
+    const y = baseY - (tick.val / niceMax) * plotH;
     grid.push(
-      `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--cc-line)" stroke-opacity="0.55"/><text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--cc-muted)">${Number.isInteger(val) ? val : val.toFixed(1)}</text>`,
+      `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--cc-line)" stroke-opacity="0.55"/><text class="cc-chart-tick" x="${padL - 8}" y="${y}" text-anchor="end" dominant-baseline="middle" font-size="${tickFs}" fill="var(--cc-muted)">${tick.label}</text>`,
     );
   }
 
   const shapes: string[] = [];
   const xLabels: string[] = [];
-  const labelStride = Math.max(1, Math.ceil(xCats.length / 8));
 
   if (chartType === "bar") {
     const slotW = plotW / xCats.length;
@@ -120,26 +278,52 @@ export function renderChartSvg(input: ChartBlock): string {
     const barW = Math.max(6, groupW / seriesNames.length - 2);
     xCats.forEach((cat, ci) => {
       const cx = padL + ci * slotW + slotW / 2;
-      if (ci % labelStride === 0) {
-        const shortCat = cat.length > 12 ? `${cat.slice(0, 11)}…` : cat;
-        xLabels.push(`<text x="${cx}" y="${h - (xLabel ? 22 : 10)}" text-anchor="middle" font-size="10" fill="var(--cc-muted)">${esc(shortCat)}</text>`);
-      }
+      xLabels.push(
+        `<text class="cc-chart-tick" x="${cx}" y="${xTickY}" text-anchor="middle" dominant-baseline="middle" font-size="${tickFs}" fill="var(--cc-muted)">${esc(shortCats[ci]!)}</text>`,
+      );
       seriesNames.forEach((ser, si) => {
         const datum = data.find((d) => String(d.x) === cat && (d.series ?? "value") === ser);
         if (!datum) return;
         const bh = (Math.max(0, datum.y) / niceMax) * plotH;
         const bx = cx - groupW / 2 + si * (barW + 2);
-        const by = padT + plotH - bh;
+        const by = baseY - bh;
         const color = PALETTE[si % PALETTE.length]!;
         shapes.push(`<rect x="${bx}" y="${by}" width="${barW}" height="${bh}" rx="3" fill="${color}"><title>${esc(`${cat}: ${datum.y}`)}</title></rect>`);
       });
     });
   } else {
     const xPos = (ci: number) => (xCats.length === 1 ? padL + plotW / 2 : padL + (ci / (xCats.length - 1)) * plotW);
-    xCats.forEach((cat, ci) => {
-      if (ci % labelStride === 0 || ci === xCats.length - 1) {
-        const shortCat = cat.length > 12 ? `${cat.slice(0, 11)}…` : cat;
-        xLabels.push(`<text x="${xPos(ci)}" y="${h - (xLabel ? 22 : 10)}" text-anchor="middle" font-size="10" fill="var(--cc-muted)">${esc(shortCat)}</text>`);
+    const stepW = xCats.length > 1 ? plotW / (xCats.length - 1) : plotW;
+    const maxCatW = Math.max(1, ...shortCatWs);
+    const labelStride = Math.max(1, Math.ceil(xCats.length / 8), xCats.length > 2 ? Math.ceil((maxCatW * 1.35 + 8) / stepW) : 1);
+    const lastIdx = xCats.length - 1;
+    const lastLeft = xCats.length > 1 ? xPos(lastIdx) - shortCatWs[lastIdx]! : Infinity;
+    let prevRight = -Infinity;
+    xCats.forEach((_, ci) => {
+      const isLast = ci === lastIdx;
+      const anchor = xCats.length === 1 ? "middle" : ci === 0 ? "start" : isLast ? "end" : "middle";
+      const x = xPos(ci);
+      const cw = shortCatWs[ci]!;
+      if (ci === 0) {
+        xLabels.push(
+          `<text class="cc-chart-tick" x="${x}" y="${xTickY}" text-anchor="${anchor}" dominant-baseline="middle" font-size="${tickFs}" fill="var(--cc-muted)">${esc(shortCats[ci]!)}</text>`,
+        );
+        prevRight = anchor === "start" ? x + cw : x + cw / 2;
+      } else if (isLast) {
+        if (x - cw >= prevRight + 6) {
+          xLabels.push(
+            `<text class="cc-chart-tick" x="${x}" y="${xTickY}" text-anchor="${anchor}" dominant-baseline="middle" font-size="${tickFs}" fill="var(--cc-muted)">${esc(shortCats[ci]!)}</text>`,
+          );
+        }
+      } else if (ci % labelStride === 0) {
+        const left = x - cw / 2;
+        const right = x + cw / 2;
+        if (left >= prevRight + 8 && right <= lastLeft - 8) {
+          xLabels.push(
+            `<text class="cc-chart-tick" x="${x}" y="${xTickY}" text-anchor="${anchor}" dominant-baseline="middle" font-size="${tickFs}" fill="var(--cc-muted)">${esc(shortCats[ci]!)}</text>`,
+          );
+          prevRight = right;
+        }
       }
     });
     seriesNames.forEach((ser, si) => {
@@ -147,13 +331,12 @@ export function renderChartSvg(input: ChartBlock): string {
       const pts = xCats
         .map((cat, ci) => {
           const d = data.find((row) => String(row.x) === cat && (row.series ?? "value") === ser);
-          return d ? { x: xPos(ci), y: padT + plotH - (Math.max(0, d.y) / niceMax) * plotH, cat, val: d.y } : null;
+          return d ? { x: xPos(ci), y: baseY - (Math.max(0, d.y) / niceMax) * plotH, cat, val: d.y } : null;
         })
         .filter((p): p is { x: number; y: number; cat: string; val: number } => p !== null);
       if (!pts.length) return;
       const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
       if (chartType === "area") {
-        const baseY = padT + plotH;
         const areaPath = `${linePath} L${pts[pts.length - 1]!.x},${baseY} L${pts[0]!.x},${baseY} Z`;
         shapes.push(`<path d="${areaPath}" fill="${color}" fill-opacity="0.14"/>`);
       }
@@ -164,20 +347,15 @@ export function renderChartSvg(input: ChartBlock): string {
     });
   }
 
-  const legend =
-    seriesNames.length > 1
-      ? seriesNames
-          .map(
-            (ser, i) =>
-              `<rect x="${padL + i * 110}" y="8" width="10" height="10" rx="2" fill="${PALETTE[i % PALETTE.length]}"/><text x="${padL + i * 110 + 14}" y="17" font-size="10.5" fill="var(--cc-ink-2)">${esc(ser)}</text>`,
-          )
-          .join("")
-      : "";
   const axisTitles =
-    (xLabel ? `<text x="${padL + plotW / 2}" y="${h - 4}" text-anchor="middle" font-size="10.5" fill="var(--cc-muted)">${esc(xLabel)}</text>` : "") +
-    (yLabel ? `<text x="12" y="${padT + plotH / 2}" text-anchor="middle" font-size="10.5" fill="var(--cc-muted)" transform="rotate(-90 12 ${padT + plotH / 2})">${esc(yLabel)}</text>` : "");
+    (xLabel
+      ? `<text class="cc-chart-axis" x="${padL + plotW / 2}" y="${h - 10}" text-anchor="middle" dominant-baseline="middle" font-size="${titleFs}" fill="var(--cc-muted)">${esc(xLabel)}</text>`
+      : "") +
+    (yLabel
+      ? `<text class="cc-chart-axis" x="11" y="${padT + plotH / 2}" text-anchor="middle" dominant-baseline="middle" font-size="${titleFs}" fill="var(--cc-muted)" transform="rotate(-90 11 ${padT + plotH / 2})">${esc(yLabel)}</text>`
+      : "");
 
-  return `<svg class="cc-svg-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Chart">${legend}${grid.join("")}<line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--cc-line)"/>${shapes.join("")}${xLabels.join("")}${axisTitles}</svg>`;
+  return `<svg class="cc-svg-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Chart">${legend.svg}${grid.join("")}<line x1="${padL}" y1="${baseY}" x2="${w - padR}" y2="${baseY}" stroke="var(--cc-line)"/>${shapes.join("")}${xLabels.join("")}${axisTitles}</svg>`;
 }
 
 type FlowDir = "LR" | "RL" | "TD" | "BT";

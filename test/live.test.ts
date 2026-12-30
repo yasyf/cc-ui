@@ -2004,6 +2004,12 @@ describe("live updates, events, and sandboxed custom block", () => {
             await page.keyboard.press("Escape");
           }
 
+          await page.waitForFunction((key) => {
+            const root = document.querySelector("cc-page")?.shadowRoot;
+            const dialog = root?.querySelector<HTMLDialogElement>("dialog.cc-lightbox");
+            const trigger = root?.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${key}"] button[data-cc-zoom-visual]`);
+            return Boolean(dialog && !dialog.open && trigger && root?.activeElement === trigger);
+          }, spec.key);
           const closed = await page.evaluate(() => !document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!.open);
           expect(closed).toBe(true);
         }
@@ -8783,5 +8789,268 @@ describe("live updates, events, and sandboxed custom block", () => {
       }
     },
     20_000,
+  );
+
+  test(
+    "phone charts render legible non-clipping axes at 320px/390px, keep every bar label including desktop, and phone Mermaid/DOT enlargement grows with pan",
+    async () => {
+      const glazeLabels = ["celadon_blue", "tenmoku", "shino_white", "ash", "copper_red"];
+      const doc: PageDoc = {
+        title: "Phone Chart and Diagram Readability",
+        blocks: [
+          {
+            kind: "chart",
+            id: "phone-bar",
+            title: "Verification time by module",
+            chartType: "bar",
+            xLabel: "Module",
+            yLabel: "Seconds",
+            data: [
+              { x: "wal_core", y: 4.2 },
+              { x: "mvcc_lock", y: 2.8 },
+              { x: "btree_key", y: 5.6 },
+              { x: "txn_log", y: 3.1 },
+            ],
+          },
+          {
+            kind: "chart",
+            id: "phone-bar-5",
+            title: "Kiln tests by glaze",
+            chartType: "bar",
+            xLabel: "Glaze",
+            yLabel: "Kiln tests",
+            data: [
+              { x: "celadon_blue", y: 12 },
+              { x: "tenmoku", y: 18 },
+              { x: "shino_white", y: 9 },
+              { x: "ash", y: 15 },
+              { x: "copper_red", y: 21 },
+            ],
+          },
+          {
+            kind: "chart",
+            id: "phone-line",
+            title: "Weekly error trend",
+            chartType: "line",
+            xLabel: "Week",
+            yLabel: "Errors",
+            data: [
+              { x: "Week 1", y: 18, series: "Before" },
+              { x: "Week 2", y: 14, series: "Before" },
+              { x: "Week 3", y: 12, series: "Before" },
+              { x: "Week 4", y: 16, series: "Before" },
+              { x: "Week 5", y: 11, series: "Before" },
+              { x: "Week 6", y: 9, series: "Before" },
+              { x: "Week 1", y: 8, series: "After" },
+              { x: "Week 2", y: 6, series: "After" },
+              { x: "Week 3", y: 5, series: "After" },
+              { x: "Week 4", y: 4, series: "After" },
+              { x: "Week 5", y: 3, series: "After" },
+              { x: "Week 6", y: 2, series: "After" },
+            ],
+          },
+          {
+            kind: "diagram",
+            id: "phone-flow-lr",
+            title: "Harbour relay",
+            source:
+              "flowchart LR\n  buoy[Harbour buoy] -->|hourly| queue[Report queue] --> almanac[(Tide almanac)]",
+          },
+          {
+            kind: "diagram",
+            id: "phone-flow-td",
+            title: "Vertical intake pipeline",
+            source:
+              "flowchart TD\n  intake[Inspect harbour payload] --> verify[Verify digest checksum] --> stage[Stage archive bundle] --> publish[Publish daily bulletin] --> audit[Record operator audit]",
+          },
+          {
+            kind: "diagram",
+            id: "phone-dot",
+            format: "dot",
+            source: 'digraph G { a [label="Ingest"]; b [label="Archive"]; a -> b [label="flush"]; }',
+            caption: "Two-step archive path.",
+          },
+        ],
+      };
+
+      for (const [width, height] of [
+        [320, 568],
+        [390, 844],
+        [1280, 900],
+      ] as const) {
+        const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          }, doc);
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          });
+
+          const chartMetrics = await page.evaluate(() => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            return ["phone-bar", "phone-bar-5", "phone-line"].map((key) => {
+              const svg = root.querySelector<SVGSVGElement>(`[data-cc-visual-key="${key}"] svg.cc-svg-chart`)!;
+              const svgRect = svg.getBoundingClientRect();
+              const cs = getComputedStyle(svg);
+              const inner = {
+                left: svgRect.left + (parseFloat(cs.borderLeftWidth) || 0),
+                right: svgRect.right - (parseFloat(cs.borderRightWidth) || 0),
+                top: svgRect.top + (parseFloat(cs.borderTopWidth) || 0),
+                bottom: svgRect.bottom - (parseFloat(cs.borderBottomWidth) || 0),
+              };
+              const scale = svgRect.width / svg.viewBox.baseVal.width;
+              const texts = Array.from(svg.querySelectorAll<SVGTextElement>("text")).map((t) => {
+                const r = t.getBoundingClientRect();
+                const rotated = Boolean(t.getAttribute("transform")?.includes("rotate"));
+                return {
+                  text: (t.textContent ?? "").trim(),
+                  cls: t.getAttribute("class") ?? "",
+                  svgFontPx: parseFloat(getComputedStyle(t).fontSize),
+                  renderedFontPx: parseFloat(getComputedStyle(t).fontSize) * scale,
+                  glyphSpan: rotated ? r.width : r.height,
+                  inside:
+                    r.left >= inner.left - 0.5 &&
+                    r.right <= inner.right + 0.5 &&
+                    r.top >= inner.top - 0.5 &&
+                    r.bottom <= inner.bottom + 0.5,
+                  left: r.left,
+                  right: r.right,
+                  top: r.top,
+                  bottom: r.bottom,
+                };
+              });
+              const anyTextOverlap = texts.some((a, i) =>
+                texts.slice(i + 1).some(
+                  (b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5,
+                ),
+              );
+              const bars = Array.from(svg.querySelectorAll<SVGRectElement>("rect"))
+                .filter((rect) => Boolean(rect.querySelector("title")))
+                .map((rect) => {
+                  const r = rect.getBoundingClientRect();
+                  return {
+                    title: (rect.querySelector("title")?.textContent ?? "").trim(),
+                    inside:
+                      r.width > 0 &&
+                      r.height > 0 &&
+                      r.left >= inner.left - 0.5 &&
+                      r.right <= inner.right + 0.5 &&
+                      r.top >= inner.top - 0.5 &&
+                      r.bottom <= inner.bottom + 0.5,
+                  };
+                });
+              return {
+                key,
+                vbW: svg.viewBox.baseVal.width,
+                vbH: svg.viewBox.baseVal.height,
+                docOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+                allInside: texts.every((t) => t.inside),
+                minFontPx: Math.min(...texts.map((t) => t.renderedFontPx)),
+                minSpanPx: Math.min(...texts.map((t) => t.glyphSpan)),
+                anyTextOverlap,
+                labels: texts.map((t) => t.text),
+                tickSvgFontPx: texts.find((t) => t.cls === "cc-chart-tick")?.svgFontPx ?? 0,
+                bars,
+              };
+            });
+          });
+
+          for (const m of chartMetrics) {
+            expect(m.docOverflow).toBe(false);
+            expect(m.allInside).toBe(true);
+            expect(m.minFontPx).toBeGreaterThanOrEqual(9.5);
+            expect(m.minSpanPx).toBeGreaterThanOrEqual(10);
+            expect(m.anyTextOverlap).toBe(false);
+            if (width === 1280) {
+              expect(m.vbW).toBe(560);
+              expect(m.vbH).toBe(240);
+              expect(m.tickSvgFontPx).toBe(10);
+            }
+          }
+
+          const bar4 = chartMetrics.find((m) => m.key === "phone-bar")!;
+          for (const name of ["wal_core", "mvcc_lock", "btree_key", "txn_log"]) {
+            expect(bar4.labels).toContain(name);
+          }
+          expect(bar4.bars.length).toBe(4);
+          expect(bar4.bars.every((b) => b.inside)).toBe(true);
+
+          const bar5 = chartMetrics.find((m) => m.key === "phone-bar-5")!;
+          for (const name of glazeLabels) {
+            expect(bar5.labels).toContain(name);
+          }
+          expect(bar5.bars.length).toBe(5);
+          expect(bar5.bars.every((b) => b.inside)).toBe(true);
+
+          const line = chartMetrics.find((m) => m.key === "phone-line")!;
+          expect(line.labels).toContain("Before");
+          expect(line.labels).toContain("After");
+
+          if (width === 390) {
+            for (const key of ["phone-flow-lr", "phone-flow-td", "phone-dot"]) {
+              const zoom = await page.evaluate((k) => {
+                const root = document.querySelector("cc-page")!.shadowRoot!;
+                const trigger = root.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${k}"] button[data-cc-zoom-visual]`)!;
+                const svg = trigger.querySelector<SVGSVGElement>("svg")!;
+                const svgRect = svg.getBoundingClientRect();
+                const textRect = svg.querySelector<SVGTextElement>("text")!.getBoundingClientRect();
+                trigger.click();
+                const dialog = root.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!;
+                const stage = dialog.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+                const lbSvg = stage.querySelector<SVGSVGElement>("svg")!;
+                const lbRect = lbSvg.getBoundingClientRect();
+                const lbTextRect = lbSvg.querySelector<SVGTextElement>("text")!.getBoundingClientRect();
+                stage.scrollLeft = 80;
+                const pannedX = stage.scrollLeft;
+                stage.scrollTop = 80;
+                const pannedY = stage.scrollTop;
+                return {
+                  open: dialog.open,
+                  widthRatio: lbRect.width / svgRect.width,
+                  heightRatio: lbRect.height / svgRect.height,
+                  textHeightRatio: lbTextRect.height / textRect.height,
+                  textWidthRatio: lbTextRect.width / textRect.width,
+                  canPan: pannedX > 0 || pannedY > 0,
+                  dialogFits: dialog.getBoundingClientRect().right <= window.innerWidth + 1,
+                  pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+                };
+              }, key);
+
+              expect(zoom.open).toBe(true);
+              expect(zoom.widthRatio).toBeGreaterThanOrEqual(1.45);
+              expect(zoom.heightRatio).toBeGreaterThanOrEqual(1.45);
+              expect(zoom.textHeightRatio).toBeGreaterThanOrEqual(1.45);
+              expect(zoom.textWidthRatio).toBeGreaterThanOrEqual(1.45);
+              expect(zoom.canPan).toBe(true);
+              expect(zoom.dialogFits).toBe(true);
+              expect(zoom.pageOverflow).toBe(false);
+
+              await page.keyboard.press("Escape");
+              await page.waitForFunction((k) => {
+                const root = document.querySelector("cc-page")?.shadowRoot;
+                const dialog = root?.querySelector<HTMLDialogElement>("dialog.cc-lightbox");
+                const trigger = root?.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${k}"] button[data-cc-zoom-visual]`);
+                return Boolean(dialog && !dialog.open && trigger && root?.activeElement === trigger);
+              }, key);
+              const closed = await page.evaluate((k) => {
+                const root = document.querySelector("cc-page")!.shadowRoot!;
+                const dialog = root.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!;
+                const trigger = root.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${k}"] button[data-cc-zoom-visual]`)!;
+                return { open: dialog.open, focusReturned: root.activeElement === trigger };
+              }, key);
+              expect(closed).toEqual({ open: false, focusReturned: true });
+            }
+          }
+        } finally {
+          await context.close();
+        }
+      }
+    },
+    30_000,
   );
 });
