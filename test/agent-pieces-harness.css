@@ -30,6 +30,7 @@
 @source "../src/pieces/tool-call-lens";
 @source "../src/pieces/tool-activity";
 @source "../src/pieces/agent-recap";
+@source "../src/pieces/approval-card";
 @source "../src/pieces/agent-issue-stack";
 @source "../src/pieces/approval-gates";
 @source "../src/pieces/trace-waterfall";
