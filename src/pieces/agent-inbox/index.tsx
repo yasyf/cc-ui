@@ -145,6 +145,8 @@ const UNSAFE_TEXT_RE =
   /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/;
 const DAY_SEC = 86_400;
 const DISPLAY_SNAP_EPS = 1e-9;
+const ACTIVE_FORCED_CUE_CLASS =
+  "forced-colors:underline forced-colors:decoration-2 forced-colors:underline-offset-4";
 
 const FILTER_LABELS: Record<AgentInboxFilter, string> = {
   all: "All",
@@ -987,9 +989,17 @@ export function AgentInbox(props: AgentInboxProps) {
                 aria-pressed={active}
                 data-inbox-filter={fc.filter}
                 onClick={() => setFilter(fc.filter)}
-                className="h-auto! min-h-11 min-w-11 max-w-full shrink! scroll-my-3 cursor-pointer px-3! py-2! text-xs whitespace-normal! [overflow-wrap:anywhere]"
+                className={cn(
+                  "h-auto! min-h-11 min-w-11 max-w-full shrink! scroll-my-3 cursor-pointer px-3! py-2! text-xs whitespace-normal! [overflow-wrap:anywhere]",
+                  active && ACTIVE_FORCED_CUE_CLASS,
+                )}
               >
-                <span>{fc.label}</span>
+                <span
+                  data-inbox-filter-label={fc.filter}
+                  className={cn(active && ACTIVE_FORCED_CUE_CLASS)}
+                >
+                  {fc.label}
+                </span>
                 <span
                   data-inbox-filter-count={fc.filter}
                   className={cn(

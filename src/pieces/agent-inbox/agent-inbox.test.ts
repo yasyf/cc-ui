@@ -439,6 +439,56 @@ describe("agent-inbox browser interaction, keyboard, touch, and narrow-layout ch
           ]);
           expect(initial.storageCount).toBe(0);
 
+          // Active filter has a distinct forced-colors underline cue while inactive filters do not
+          const expectForcedColorsActiveFilter = async (
+            expectedActive: string,
+          ) => {
+            await page.emulateMedia({ forcedColors: "active" });
+            try {
+              const forced = await page.evaluate(() => {
+                const buttons = Array.from(
+                  document.querySelectorAll<HTMLButtonElement>(
+                    "button[data-inbox-filter]",
+                  ),
+                );
+                return {
+                  forced: window.matchMedia("(forced-colors: active)").matches,
+                  filters: buttons.map((btn) => {
+                    const key = btn.dataset.inboxFilter ?? "";
+                    const label = btn.querySelector<HTMLElement>(
+                      `[data-inbox-filter-label="${key}"]`,
+                    );
+                    return {
+                      key,
+                      pressed: btn.getAttribute("aria-pressed"),
+                      btnDecoration: getComputedStyle(btn).textDecorationLine,
+                      labelDecoration: label
+                        ? getComputedStyle(label).textDecorationLine
+                        : null,
+                    };
+                  }),
+                };
+              });
+              expect(forced.forced).toBe(true);
+              expect(forced.filters.length).toBe(5);
+              for (const entry of forced.filters) {
+                if (entry.key === expectedActive) {
+                  expect(entry.pressed).toBe("true");
+                  expect(entry.btnDecoration).toContain("underline");
+                  expect(entry.labelDecoration).toContain("underline");
+                } else {
+                  expect(entry.pressed).toBe("false");
+                  expect(entry.btnDecoration).toBe("none");
+                  expect(entry.labelDecoration).toBe("none");
+                }
+              }
+            } finally {
+              await page.emulateMedia({ forcedColors: "none" });
+            }
+          };
+
+          await expectForcedColorsActiveFilter("all");
+
           // Keyboard unfold first row (waiting) -> Approve, Reject, Open only
           const waitTrigger = page.locator(
             'button[data-inbox-row-trigger="wait-merge"]',
@@ -557,6 +607,26 @@ describe("agent-inbox browser interaction, keyboard, touch, and narrow-layout ch
           expect(await page.locator("#action-log").textContent()).toBe(
             "retry:fail-export,approve:wait-merge",
           );
+          expect(
+            await page.locator("li[data-inbox-item]").count(),
+          ).toBe(0);
+          await page.waitForFunction(
+            () =>
+              document.activeElement ===
+              document.querySelector(
+                'button[data-inbox-filter="needs-approval"]',
+              ),
+          );
+          expect(
+            await page.evaluate(
+              () =>
+                document.activeElement ===
+                document.querySelector(
+                  'button[data-inbox-filter="needs-approval"]',
+                ),
+            ),
+          ).toBe(true);
+          await expectForcedColorsActiveFilter("needs-approval");
         });
       },
     );
