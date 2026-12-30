@@ -1817,7 +1817,7 @@ export function ToolActivity(props: ToolActivityProps) {
                                         </dd>
                                       </div>
                                       <div className="min-w-0">
-                                        <dt className="text-muted-foreground">
+                                        <dt className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">
                                           Day ({model.dateBasis})
                                         </dt>
                                         <dd className="m-0 font-medium text-foreground [overflow-wrap:anywhere]">
