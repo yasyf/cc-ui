@@ -1,4 +1,6 @@
 import type { ArchDoc, CardsBlock, ChangeBlock, DecisionRow, HostCard, LiveBlock, PathBlock, PrRow, ProgressBlock, SubjectRow } from "../types.ts";
+import type { VisualMountSlot } from "../lib/prose.ts";
+export type { VisualMountSlot };
 export interface HostedCardSlot {
     slotName: string;
     card: HostCard;
@@ -6,11 +8,6 @@ export interface HostedCardSlot {
 export interface ArchMountSlot {
     key: string;
     doc: ArchDoc;
-}
-export interface VisualMountSlot {
-    key: string;
-    format: string;
-    source: string;
 }
 export interface PrMountTargets {
     archMounts: ArchMountSlot[];

@@ -336,23 +336,29 @@ export function mount(host, doc, opts = {}) {
     }
     ix = index(cur);
     if (focus != null && !ix.node[focus]) focus = null;
-    const level = project(cur, focus);
-    const extra = validateMap(level, { derived: true });
-    if (extra.length) throw new Error(`architecture doc "${cur.name}" projects to an invalid map: ${extra.join("; ")}`);
-    if (map) { map.update(level); return; }
-    root.innerHTML = `<div class="arch-map"></div>${opts.key === false ? "" : key()}`;
+    if (map) {
+      const level = project(cur, focus);
+      const extra = validateMap(level, { derived: true });
+      if (extra.length) throw new Error(`architecture doc "${cur.name}" projects to an invalid map: ${extra.join("; ")}`);
+      map.update(level);
+      return;
+    }
     const view = { story: start.story, block: start.block, part: start.part };
     if (!opts.state && cur.start) {
       if (cur.start.story) view.story = cur.start.story;
       if (cur.start.node) { const p = ix.parent[cur.start.node]; focus = p == null ? null : ix.parent[p]; view.block = p == null ? cur.start.node : p; if (p != null) view.part = cur.start.node; }
     }
-    map = mountMap(root.querySelector(".arch-map"), project(cur, focus), { skin: "clean", nav, derived: true, fill: opts.fill, compact: opts.compact, state: view, onState: emit });
+    const level = project(cur, focus);
+    const extra = validateMap(level, { derived: true });
+    if (extra.length) throw new Error(`architecture doc "${cur.name}" projects to an invalid map: ${extra.join("; ")}`);
+    root.innerHTML = `<div class="arch-map"></div>${opts.key === false ? "" : key()}`;
+    map = mountMap(root.querySelector(".arch-map"), level, { skin: "clean", nav, derived: true, fill: opts.fill, compact: opts.compact, state: view, onState: emit });
   };
   draw();
   return {
     get problems() { return problems; },
     get ready() { return map ? map.ready : Promise.resolve(); },
-    update(next) { cur = next; draw(); },
+    update(next) { if (next === cur) return; cur = next; draw(); },
     show(view) {
       if (!map) return;
       const f = view.focus ?? null;

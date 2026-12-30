@@ -1,5 +1,6 @@
 import type {
   AnswerPick,
+  ArchDoc,
   CardRenderer,
   CcPageEventDetail,
   CompletionChunk,
@@ -15,6 +16,7 @@ import { mount as mountArch, type ArchHandle } from "./arch-map.js";
 import { hashKey, patch, safeHref, safeMediaSrc } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
+import { renderFlowVisual } from "./lib/visuals.ts";
 import {
   blockKeyOf,
   renderPageHtml,
@@ -29,8 +31,21 @@ import {
 interface ArchMountEntry {
   host: HTMLElement;
   handle: ArchHandle;
+  doc: ArchDoc;
   digest: string;
   ready: boolean;
+}
+
+interface PendingArchOp {
+  host: HTMLElement;
+  doc: ArchDoc;
+  digest: string;
+}
+
+function yieldToInput(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 interface CustomFrameEntry {
@@ -74,15 +89,21 @@ export class CcPage extends HTMLElement {
   #root: ShadowRoot;
   #mount: HTMLDivElement;
   #lightbox: HTMLDialogElement | null = null;
+  #lightboxReturnFocus: HTMLElement | null = null;
+  #lightboxSvgSeq = 0;
   #doc: PageDoc | null = null;
   #rows: RowsMap = {};
   #now: number | null = null;
   #cardRenderer: CardRenderer | null = null;
   #visualRenderer: VisualRenderer | null = null;
+  #visualRenderSeq = 0;
   #loadSteps: RunStepsLoader | null = null;
   #storySteps = new Map<string, number>();
   #groupTabs = new Map<string, number>();
   #archMounts = new Map<string, ArchMountEntry>();
+  #pendingArchOps = new Map<string, PendingArchOp>();
+  #archSyncSeq = 0;
+  #archFlushActive = false;
   #runSteps = new Map<string, LoadedRunSteps>();
   #stepLoadTokens = new Map<string, number>();
   #liveRuns = new Set<string>();
@@ -127,6 +148,7 @@ export class CcPage extends HTMLElement {
 
   disconnectedCallback(): void {
     window.removeEventListener("message", this.#onMessage);
+    this.#visualRenderSeq += 1;
     this.#clearArchMounts();
     this.#scrollObserver?.disconnect();
     this.#scrollObserver = null;
@@ -228,6 +250,7 @@ export class CcPage extends HTMLElement {
 
   #render(): void {
     if (!this.#doc) {
+      this.#visualRenderSeq += 1;
       this.#clearArchMounts();
       this.#clearCardHosts();
       this.#liveRuns.clear();
@@ -256,10 +279,13 @@ export class CcPage extends HTMLElement {
     this.#syncVideoChapters();
     this.#syncVideoPosters();
     this.#syncScrollBoxes();
+    for (const fig of this.#root.querySelectorAll<HTMLElement>('figure[data-cc-visual="chart"]')) {
+      this.#enhanceVisual(fig);
+    }
     this.#syncCardHosts(hostedCards);
     this.#syncArchMounts(archMounts);
     this.#syncCustomFrames();
-    if (this.#visualRenderer) this.#applyVisualRenderer(visualMounts);
+    this.#applyVisualRenderer(visualMounts);
     this.dataset.ccState = "ready";
   }
 
@@ -308,12 +334,18 @@ export class CcPage extends HTMLElement {
   }
 
   #clearArchMounts(): void {
+    this.#archSyncSeq += 1;
+    this.#pendingArchOps.clear();
+    this.#archFlushActive = false;
     for (const entry of this.#archMounts.values()) entry.handle.destroy();
     this.#archMounts.clear();
   }
 
   #syncArchMounts(slots: ArchMountSlot[]): void {
     const active = new Set(slots.map((s) => s.key));
+    for (const key of this.#pendingArchOps.keys()) {
+      if (!active.has(key)) this.#pendingArchOps.delete(key);
+    }
     for (const [key, entry] of this.#archMounts) {
       if (!active.has(key)) {
         entry.handle.destroy();
@@ -323,27 +355,106 @@ export class CcPage extends HTMLElement {
     for (const { key, doc } of slots) {
       const host = this.#root.querySelector<HTMLElement>(`[data-cc-arch-key="${CSS.escape(key)}"]`);
       if (!host) continue;
-      const digest = JSON.stringify(doc);
       const existing = this.#archMounts.get(key);
       if (existing && existing.host === host) {
-        host.dataset.archState = existing.ready ? "ready" : "loading";
-        if (existing.digest !== digest) {
-          existing.digest = digest;
-          existing.handle.update(doc);
+        if (existing.doc === doc) {
+          this.#pendingArchOps.delete(key);
+          host.dataset.archState = existing.ready ? "ready" : "loading";
+          continue;
         }
+        const digest = JSON.stringify(doc);
+        if (existing.digest === digest) {
+          existing.doc = doc;
+          this.#pendingArchOps.delete(key);
+          host.dataset.archState = existing.ready ? "ready" : "loading";
+          continue;
+        }
+        existing.ready = false;
+        host.dataset.archState = "loading";
+        this.#pendingArchOps.set(key, { host, doc, digest });
         continue;
       }
-      if (existing) existing.handle.destroy();
+      if (existing) {
+        existing.handle.destroy();
+        this.#archMounts.delete(key);
+      }
+      const pending = this.#pendingArchOps.get(key);
+      if (pending && pending.host === host && pending.doc === doc) {
+        host.dataset.archState = "loading";
+        continue;
+      }
+      const digest = JSON.stringify(doc);
       host.dataset.archState = "loading";
-      const handle = mountArch(host, doc, { compact: false });
-      const entry: ArchMountEntry = { host, handle, digest, ready: false };
-      this.#archMounts.set(key, entry);
-      void handle.ready.then(() => {
-        if (this.#archMounts.get(key)?.handle === handle) {
-          entry.ready = true;
-          host.dataset.archState = "ready";
+      this.#pendingArchOps.set(key, { host, doc, digest });
+    }
+    if (this.#pendingArchOps.size > 0 && this.isConnected) {
+      this.#scheduleArchFlush();
+    }
+  }
+
+  #scheduleArchFlush(): void {
+    if (this.#archFlushActive) return;
+    this.#archFlushActive = true;
+    const seq = this.#archSyncSeq;
+    void this.#flushArchMounts(seq);
+  }
+
+  async #flushArchMounts(seq: number): Promise<void> {
+    try {
+      while (this.#pendingArchOps.size > 0) {
+        await yieldToInput();
+        if (seq !== this.#archSyncSeq || !this.isConnected) return;
+        const next = this.#pendingArchOps.entries().next();
+        if (next.done) break;
+        const [key, op] = next.value;
+        this.#pendingArchOps.delete(key);
+        if (!op.host.isConnected || !this.#root.contains(op.host)) continue;
+        const existing = this.#archMounts.get(key);
+        if (existing && existing.host === op.host) {
+          if (existing.digest === op.digest) {
+            existing.doc = op.doc;
+            op.host.dataset.archState = existing.ready ? "ready" : "loading";
+            continue;
+          }
+          existing.doc = op.doc;
+          existing.digest = op.digest;
+          existing.ready = false;
+          op.host.dataset.archState = "loading";
+          existing.handle.update(op.doc);
+          const handle = existing.handle;
+          void handle.ready.then(() => {
+            if (
+              seq === this.#archSyncSeq &&
+              this.#archMounts.get(key)?.handle === handle &&
+              !this.#pendingArchOps.has(key)
+            ) {
+              existing.ready = true;
+              op.host.dataset.archState = "ready";
+            }
+          });
+          continue;
         }
-      });
+        if (existing) existing.handle.destroy();
+        op.host.dataset.archState = "loading";
+        const handle = mountArch(op.host, op.doc, { compact: false });
+        const entry: ArchMountEntry = { host: op.host, handle, doc: op.doc, digest: op.digest, ready: false };
+        this.#archMounts.set(key, entry);
+        void handle.ready.then(() => {
+          if (
+            seq === this.#archSyncSeq &&
+            this.#archMounts.get(key)?.handle === handle &&
+            !this.#pendingArchOps.has(key)
+          ) {
+            entry.ready = true;
+            op.host.dataset.archState = "ready";
+          }
+        });
+      }
+    } finally {
+      if (seq === this.#archSyncSeq) this.#archFlushActive = false;
+      if (seq === this.#archSyncSeq && this.#pendingArchOps.size > 0 && this.isConnected) {
+        this.#scheduleArchFlush();
+      }
     }
   }
 
@@ -413,6 +524,7 @@ export class CcPage extends HTMLElement {
     const attrWidth = Number.parseFloat(svg.getAttribute("width") ?? "");
     const naturalWidth = vbWidth > 0 ? vbWidth : Number.isFinite(attrWidth) && attrWidth > 0 ? attrWidth : svg.getBoundingClientRect().width;
     const hostWidth = Math.max(240, track.clientWidth - 24);
+    const trigger = svg.closest<HTMLButtonElement>(".cc-visual-trigger");
     svg.style.display = "block";
     svg.style.height = "auto";
     if (naturalWidth > 0) {
@@ -420,11 +532,64 @@ export class CcPage extends HTMLElement {
         const readableWidth = Math.round(Math.min(naturalWidth, Math.max(hostWidth * 1.15, naturalWidth * 0.78)));
         svg.style.width = `${readableWidth}px`;
         svg.style.maxWidth = "none";
+        if (trigger) {
+          trigger.style.width = `${readableWidth}px`;
+          trigger.style.maxWidth = "none";
+        }
       } else {
         svg.style.width = "100%";
         svg.style.maxWidth = `${Math.round(naturalWidth)}px`;
+        if (trigger) {
+          trigger.style.width = "100%";
+          trigger.style.maxWidth = "100%";
+        }
       }
     }
+  }
+
+  #visualCaptionText(fig: HTMLElement): string {
+    return fig.querySelector<HTMLElement>(":scope > figcaption")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  }
+
+  #visualAuthoredName(fig: HTMLElement, svg: SVGSVGElement): string {
+    const aria = svg.getAttribute("aria-label")?.replace(/\s+/g, " ").trim() ?? "";
+    if (aria && !/^(?:chart|(?:mermaid|dot)\s+diagram)$/i.test(aria)) return aria;
+    const cap = this.#visualCaptionText(fig);
+    if (cap) return cap;
+    const heading =
+      fig.closest<HTMLElement>("[data-cc-block]")?.querySelector<HTMLElement>(":scope > .cc-block-title")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    if (heading) return heading;
+    const eyebrow =
+      fig.closest<HTMLElement>(".cc-pr-diagram")?.querySelector<HTMLElement>(":scope > .cc-eyebrow")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    if (eyebrow) return eyebrow;
+    return aria;
+  }
+
+  #visualZoomLabel(fig: HTMLElement, svg: SVGSVGElement): string {
+    const kind = fig.dataset.ccVisual === "chart" ? "chart" : "diagram";
+    const name = this.#visualAuthoredName(fig, svg);
+    if (!name || /^(?:chart|(?:mermaid|dot)\s+diagram)$/i.test(name)) {
+      return `Inspect ${name || kind}`;
+    }
+    return `Inspect ${kind}: ${name}`;
+  }
+
+  #wrapVisualTrigger(fig: HTMLElement, svg: SVGSVGElement): void {
+    const label = this.#visualZoomLabel(fig, svg);
+    const existing = svg.parentElement?.matches("button.cc-image-trigger[data-cc-zoom-visual]")
+      ? (svg.parentElement as HTMLButtonElement)
+      : null;
+    if (existing) {
+      existing.setAttribute("aria-label", label);
+      return;
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cc-image-trigger cc-visual-trigger";
+    btn.dataset.ccZoomVisual = "";
+    btn.setAttribute("aria-label", label);
+    svg.before(btn);
+    btn.appendChild(svg);
   }
 
   #syncScrollBoxes(): void {
@@ -441,7 +606,11 @@ export class CcPage extends HTMLElement {
 
   #enhanceVisual(fig: HTMLElement): void {
     const svg = fig.querySelector<SVGSVGElement>("svg");
-    if (!svg || svg.closest(".cc-arch-host") || svg.classList.contains("cc-svg-chart")) return;
+    if (!svg || svg.closest(".cc-arch-host")) return;
+    if (svg.classList.contains("cc-svg-chart")) {
+      this.#wrapVisualTrigger(fig, svg);
+      return;
+    }
     let box = fig.querySelector<HTMLElement>("[data-cc-scroll-box]");
     let track = box?.querySelector<HTMLElement>("[data-cc-scroll-track]") ?? null;
     if (!box || !track) {
@@ -464,28 +633,49 @@ export class CcPage extends HTMLElement {
       if (caption) fig.insertBefore(box, caption);
       else fig.appendChild(box);
     }
+    this.#wrapVisualTrigger(fig, svg);
     this.#sizeVisualSvg(svg, track);
     this.#bindScrollBox(box, track);
     requestAnimationFrame(() => {
-      if (box && track) this.#updateScrollBox(box, track);
+      if (box && track && svg.isConnected) {
+        this.#sizeVisualSvg(svg, track);
+        this.#updateScrollBox(box, track);
+      }
     });
   }
 
   #applyVisualRenderer(slots: VisualMountSlot[]): void {
-    const renderer = this.#visualRenderer;
-    if (!renderer) return;
-    for (const { key, format, source } of slots) {
+    const seq = ++this.#visualRenderSeq;
+    if (!slots.length) return;
+    const hostRenderer = this.#visualRenderer;
+    for (const { key, format, source, title } of slots) {
       const fig = this.#root.querySelector<HTMLElement>(`[data-cc-visual-key="${CSS.escape(key)}"]`);
       if (!fig) continue;
+      const finish = (handled: boolean) => {
+        if (!fig.isConnected || this.#visualRenderSeq !== seq) return;
+        if (!handled) renderFlowVisual(fig, format, source, title);
+        this.#enhanceVisual(fig);
+        fig.dataset.ccVisualState = "ready";
+      };
+      if (!hostRenderer) {
+        finish(false);
+        continue;
+      }
       fig.dataset.ccVisualState = "loading";
-      Promise.resolve(renderer(fig, format, source))
-        .then(() => {
-          if (fig.isConnected) this.#enhanceVisual(fig);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (fig.isConnected) fig.dataset.ccVisualState = "ready";
-        });
+      let result: Promise<boolean> | boolean;
+      try {
+        result = hostRenderer(fig, format, source);
+      } catch {
+        finish(false);
+        continue;
+      }
+      if (result && typeof (result as Promise<boolean>).then === "function") {
+        void (result as Promise<boolean>)
+          .then((handled) => finish(Boolean(handled)))
+          .catch(() => finish(false));
+      } else {
+        finish(Boolean(result));
+      }
     }
   }
 
@@ -652,13 +842,21 @@ export class CcPage extends HTMLElement {
       if (src) {
         const alt = zoomBtn.dataset.ccZoomAlt ?? "";
         const caption = zoomBtn.dataset.ccZoomCaption || alt;
-        this.#openLightbox(src, alt, caption);
+        this.#openLightbox(src, alt, caption, zoomBtn);
       }
+      return;
+    }
+
+    const zoomVisualBtn = target.closest<HTMLButtonElement>("[data-cc-zoom-visual]");
+    if (zoomVisualBtn) {
+      const fig = zoomVisualBtn.closest<HTMLElement>("figure[data-cc-visual]");
+      const svg = zoomVisualBtn.querySelector<SVGSVGElement>("svg");
+      if (fig && svg) this.#openVisualLightbox(fig, svg, zoomVisualBtn);
       return;
     }
   }
 
-  #openLightbox(src: string, alt: string, caption: string): void {
+  #ensureLightbox(): HTMLDialogElement {
     if (!this.#lightbox) {
       const dialog = document.createElement("dialog");
       dialog.className = "cc-lightbox";
@@ -666,17 +864,54 @@ export class CcPage extends HTMLElement {
         if (e.target === dialog) dialog.close();
       });
       dialog.addEventListener("close", () => {
+        if (dialog.open) return;
         dialog.replaceChildren();
+        const returnTo = this.#lightboxReturnFocus;
+        this.#lightboxReturnFocus = null;
+        if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
       });
       this.#lightbox = dialog;
       this.#root.append(dialog);
     }
+    return this.#lightbox;
+  }
+
+  #prefixSvgIds(svg: SVGSVGElement, prefix: string): void {
+    const idMap = new Map<string, string>();
+    for (const el of svg.querySelectorAll("[id]")) {
+      const oldId = el.getAttribute("id");
+      if (!oldId) continue;
+      const nextId = `${prefix}${oldId}`;
+      idMap.set(oldId, nextId);
+      el.setAttribute("id", nextId);
+    }
+    if (!idMap.size) return;
+    const urlRe = /url\(#([^)]+)\)/g;
+    for (const el of svg.querySelectorAll("*")) {
+      for (const attr of Array.from(el.attributes)) {
+        if (attr.value.includes("url(#")) {
+          const next = attr.value.replace(urlRe, (m, id: string) => {
+            const mapped = idMap.get(id);
+            return mapped ? `url(#${mapped})` : m;
+          });
+          if (next !== attr.value) el.setAttribute(attr.name, next);
+        } else if ((attr.name === "href" || attr.name === "xlink:href") && attr.value.startsWith("#")) {
+          const mapped = idMap.get(attr.value.slice(1));
+          if (mapped) el.setAttribute(attr.name, `#${mapped}`);
+        }
+      }
+    }
+  }
+
+  #openLightbox(src: string, alt: string, caption: string, trigger?: HTMLElement): void {
+    const dialog = this.#ensureLightbox();
+    this.#lightboxReturnFocus = trigger ?? null;
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "cc-lightbox-close";
     closeBtn.setAttribute("aria-label", "Close image");
     closeBtn.textContent = "×";
-    closeBtn.addEventListener("click", () => this.#lightbox?.close());
+    closeBtn.addEventListener("click", () => dialog.close());
     const fig = document.createElement("figure");
     fig.className = "cc-lightbox-figure";
     const img = document.createElement("img");
@@ -690,8 +925,68 @@ export class CcPage extends HTMLElement {
       cap.textContent = caption;
       fig.append(cap);
     }
-    this.#lightbox.replaceChildren(closeBtn, fig);
-    this.#lightbox.showModal();
+    dialog.replaceChildren(closeBtn, fig);
+    if (!dialog.open) dialog.showModal();
+  }
+
+  #openVisualLightbox(hostFig: HTMLElement, svg: SVGSVGElement, trigger?: HTMLElement): void {
+    const dialog = this.#ensureLightbox();
+    this.#lightboxReturnFocus = trigger ?? null;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "cc-lightbox-close";
+    closeBtn.setAttribute("aria-label", "Close enlarged view");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => dialog.close());
+
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    this.#prefixSvgIds(clone, `cc-lb-${++this.#lightboxSvgSeq}-`);
+    const vb = svg.viewBox?.baseVal;
+    const attrW = Number.parseFloat(svg.getAttribute("width") ?? "");
+    const attrH = Number.parseFloat(svg.getAttribute("height") ?? "");
+    const rect = svg.getBoundingClientRect();
+    const natW = vb && vb.width > 0 ? vb.width : Number.isFinite(attrW) && attrW > 0 ? attrW : rect.width;
+    const natH = vb && vb.height > 0 ? vb.height : Number.isFinite(attrH) && attrH > 0 ? attrH : rect.height;
+    if ((!vb || vb.width <= 0 || vb.height <= 0) && natW > 0 && natH > 0) {
+      clone.setAttribute("viewBox", `0 0 ${natW} ${natH}`);
+    }
+    const availW = Math.max(240, Math.min(window.innerWidth * 0.94, 1240) - 56);
+    const availH = Math.max(200, window.innerHeight * 0.92 - 124);
+    clone.style.display = "block";
+    clone.style.height = "auto";
+    clone.style.margin = "0 auto";
+    if (natW > 0 && natH > 0) {
+      const targetW =
+        natW > availW
+          ? Math.round(natW)
+          : Math.round(natW * Math.max(1, Math.min(2, availW / natW, natH <= availH ? availH / natH : 2)));
+      clone.style.width = `${targetW}px`;
+      clone.style.maxWidth = "none";
+    } else {
+      clone.style.width = "100%";
+      clone.style.maxWidth = "100%";
+    }
+
+    const stage = document.createElement("div");
+    stage.className = "cc-lightbox-stage";
+    stage.tabIndex = 0;
+    stage.append(clone);
+
+    const fig = document.createElement("figure");
+    fig.className = "cc-lightbox-figure";
+    fig.append(stage);
+
+    const capText = this.#visualCaptionText(hostFig);
+    const authored = this.#visualAuthoredName(hostFig, svg);
+    const caption = capText || (!/^(?:chart|(?:mermaid|dot)\s+diagram)$/i.test(authored) ? authored : "");
+    if (caption) {
+      const cap = document.createElement("figcaption");
+      cap.className = "cc-lightbox-caption";
+      cap.textContent = caption;
+      fig.append(cap);
+    }
+    dialog.replaceChildren(closeBtn, fig);
+    if (!dialog.open) dialog.showModal();
   }
 
   #handleTimeUpdate(event: Event): void {

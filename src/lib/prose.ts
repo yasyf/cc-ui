@@ -1,5 +1,18 @@
 import type { TableCell, TableRow } from "../types.ts";
 import { esc, safeHref } from "./dom.ts";
+import { renderCodeHtml } from "./visuals.ts";
+
+export interface VisualMountSlot {
+  key: string;
+  format: string;
+  source: string;
+  title?: string;
+}
+
+export interface ProseVisuals {
+  mounts?: VisualMountSlot[];
+  keyPrefix: string;
+}
 
 const URL_TEXT = /https?:\/\/[^\s<>|]*[^\s<>|.,;:!?)\]'"`]/g;
 
@@ -77,17 +90,19 @@ export function renderTable(columns: string[], rows: TableRow[]): string {
   return `<div class="cc-scroll-box" data-cc-scroll-box><div class="cc-table-scroll cc-scroll-track" data-cc-scroll-track tabindex="0" role="region" aria-label="Data table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div><span class="cc-scroll-hint" aria-hidden="true">Scroll →</span></div>`;
 }
 
-export function prose(text: string): string {
+export function prose(text: string, visuals?: ProseVisuals): string {
   const lines = String(text ?? "").replace(/\r/g, "").split("\n");
   const out: string[] = [];
+  let visualIdx = 0;
   for (let i = 0; i < lines.length; ) {
     const line = lines[i]!;
     if (!line.trim()) {
       i++;
       continue;
     }
-    const fence = line.match(/^\s*```([^\s]*)/);
+    const fence = line.match(/^\s*```\s*([^\s]*)/);
     if (fence) {
+      const lang = (fence[1] ?? "").trim().toLowerCase();
       const codeLines: string[] = [];
       i++;
       while (i < lines.length && !/^\s*```/.test(lines[i]!)) {
@@ -95,7 +110,16 @@ export function prose(text: string): string {
         i++;
       }
       i++;
-      out.push(`<pre class="cc-pre"><code>${esc(codeLines.join("\n"))}</code></pre>`);
+      const code = codeLines.join("\n");
+      if (visuals?.mounts && (lang === "mermaid" || lang === "dot") && code.trim()) {
+        const key = `${visuals.keyPrefix}-v${visualIdx++}`;
+        visuals.mounts.push({ key, format: lang, source: code });
+        out.push(
+          `<figure class="cc-visual" data-cc-visual="${esc(lang)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(code, lang)}</figure>`,
+        );
+      } else {
+        out.push(`<pre class="cc-pre"><code>${esc(code)}</code></pre>`);
+      }
       continue;
     }
     const heading = line.match(/^(#{1,4})\s+(.+)/);

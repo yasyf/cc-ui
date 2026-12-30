@@ -1775,9 +1775,9 @@ describe("live updates, events, and sandboxed custom block", () => {
   );
 
   test(
-    "visualRenderer draws every source diagram with its format and source, and leaves arch diagrams to arch-map",
+    "built-in flowchart/DOT rendering draws without visualRenderer, pans wide flows, preserves fallbacks and explicit hooks, and leaves arch to arch-map",
     async () => {
-      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const page = await context.newPage();
       await page.goto(server.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
@@ -1785,38 +1785,236 @@ describe("live updates, events, and sandboxed custom block", () => {
       const doc: PageDoc = {
         title: "Host Diagram Test",
         blocks: [
-          { kind: "diagram", id: "flow", title: "Flow", source: "flowchart LR\n  A --> B" },
+          {
+            kind: "diagram",
+            id: "flow",
+            title: "Flow",
+            caption: "Five stages",
+            source: "flowchart LR\n  a[Ingest] --> b[Validate] --> c[Batch] --> d[Flush] --> e[Archive]",
+          },
           { kind: "diagram", id: "dot", format: "dot", source: "digraph { a -> b }", caption: "Two steps" },
+          { kind: "diagram", id: "seq", format: "mermaid", source: "sequenceDiagram\n  Alice->>Bob: Ping" },
           { kind: "diagram", id: "arch", arch: shop as ArchDoc },
         ],
       };
 
-      const res = await page.evaluate((d) => {
+      const res = await page.evaluate(async (d) => {
         const el = document.querySelector("cc-page") as HTMLElement & {
           doc: unknown;
           visualRenderer: ((host: HTMLElement, kind: string, source: string) => boolean) | null;
         };
         el.doc = d;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const root = el.shadowRoot!;
-        const fallback = Array.from(root.querySelectorAll<HTMLElement>("figure[data-cc-visual-key] .cc-code-lang")).map((n) => n.textContent);
+        const flowFig = root.querySelector<HTMLElement>('[data-cc-visual-key="flow"]')!;
+        const dotFig = root.querySelector<HTMLElement>('[data-cc-visual-key="dot"]')!;
+        const seqFig = root.querySelector<HTMLElement>('[data-cc-visual-key="seq"]')!;
+        const flowTrack = flowFig.querySelector<HTMLElement>("[data-cc-scroll-track]");
+        const flowBox = flowFig.querySelector<HTMLElement>("[data-cc-scroll-box]");
+        const builtIn = {
+          flowSvg: Boolean(flowFig.querySelector("svg.cc-flow-svg")),
+          flowLabel: flowFig.querySelector("svg.cc-flow-svg")?.getAttribute("aria-label") ?? "",
+          dotSvg: Boolean(dotFig.querySelector("svg.cc-flow-svg")),
+          dotLabel: dotFig.querySelector("svg.cc-flow-svg")?.getAttribute("aria-label") ?? "",
+          dotCaption: dotFig.querySelector("figcaption")?.textContent ?? "",
+          seqFallback: seqFig.querySelector(".cc-code-lang")?.textContent ?? "",
+          seqHasSvg: Boolean(seqFig.querySelector("svg")),
+          archHosts: root.querySelectorAll("[data-cc-arch-key]").length,
+          panScrollable: Boolean(flowTrack && flowTrack.scrollWidth > flowTrack.clientWidth),
+          panHint: flowBox?.dataset.scrollRight ?? "",
+          pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        };
+
+        el.visualRenderer = (host, kind) => {
+          if (kind !== "mermaid") return false;
+          host.replaceChildren(Object.assign(document.createElement("div"), { className: "host-partial", textContent: kind }));
+          return true;
+        };
+        const partial = {
+          flowHost: Boolean(root.querySelector('[data-cc-visual-key="flow"] .host-partial')),
+          dotBuiltIn: Boolean(root.querySelector('[data-cc-visual-key="dot"] svg.cc-flow-svg')),
+        };
+
         const calls: Array<{ key: string; kind: string; source: string }> = [];
         el.visualRenderer = (host, kind, source) => {
           calls.push({ key: host.dataset.ccVisualKey ?? "", kind, source });
           host.replaceChildren(Object.assign(document.createElement("div"), { className: "host-drawn", textContent: kind }));
           return true;
         };
-        return { fallback, calls, drawn: root.querySelectorAll(".host-drawn").length };
+        return { builtIn, partial, calls, drawn: root.querySelectorAll(".host-drawn").length };
       }, doc);
 
-      expect(res.fallback).toEqual(["mermaid", "dot"]);
+      expect(res.builtIn).toEqual({
+        flowSvg: true,
+        flowLabel: "Flow",
+        dotSvg: true,
+        dotLabel: "Two steps",
+        dotCaption: "Two steps",
+        seqFallback: "mermaid",
+        seqHasSvg: false,
+        archHosts: 1,
+        panScrollable: true,
+        panHint: "1",
+        pageOverflow: false,
+      });
+      expect(res.partial).toEqual({ flowHost: true, dotBuiltIn: true });
       expect(res.calls).toEqual([
-        { key: "flow", kind: "mermaid", source: "flowchart LR\n  A --> B" },
+        {
+          key: "flow",
+          kind: "mermaid",
+          source: "flowchart LR\n  a[Ingest] --> b[Validate] --> c[Batch] --> d[Flush] --> e[Archive]",
+        },
         { key: "dot", kind: "dot", source: "digraph { a -> b }" },
+        { key: "seq", kind: "mermaid", source: "sequenceDiagram\n  Alice->>Bob: Ping" },
       ]);
-      expect(res.drawn).toBe(2);
+      expect(res.drawn).toBe(3);
       await context.close();
     },
     20_000,
+  );
+
+  test(
+    "Mermaid, DOT, and chart visuals reuse the photo lightbox control, enlarge readably at 390px and 1280px, close on Escape, and keep shortcuts suppressed while open",
+    async () => {
+      const doc: PageDoc = {
+        title: "Enlargeable Visuals Test",
+        blocks: [
+          {
+            kind: "options",
+            id: "pick",
+            card: "dec-visual-zoom",
+            options: [{ label: "Ship" }, { label: "Hold" }],
+          },
+          {
+            kind: "diagram",
+            id: "flow-zoom",
+            title: "Harbour relay",
+            caption: "Hourly retry loop.",
+            source:
+              "flowchart LR\n  buoy[Harbour buoy] -->|hourly| queue[Report queue] --> almanac[(Tide almanac)]\n  queue -.->|retry a missed hour| buoy",
+          },
+          {
+            kind: "diagram",
+            id: "dot-zoom",
+            format: "dot",
+            source: 'digraph G { a [label="Ingest"]; b [label="Archive"]; a -> b [label="flush"]; }',
+            caption: "Two-step archive path.",
+          },
+          {
+            kind: "chart",
+            id: "chart-zoom",
+            title: "Stage timing",
+            chartType: "bar",
+            data: [
+              { x: "Read", y: 12 },
+              { x: "Verify", y: 28 },
+              { x: "Write", y: 19 },
+            ],
+            caption: "Median milliseconds per stage.",
+          },
+          {
+            kind: "diagram",
+            id: "seq-fallback",
+            format: "mermaid",
+            source: "sequenceDiagram\n  Client->>Server: Ping",
+          },
+        ],
+      };
+
+      for (const [width, height] of [
+        [390, 844],
+        [1280, 900],
+      ] as const) {
+        const context = await browser.newContext({ viewport: { width, height } });
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+        await page.evaluate((d) => {
+          const w = window as unknown as { zoomAnswers: unknown[] };
+          w.zoomAnswers = [];
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.addEventListener("cc-answer", (e) => w.zoomAnswers.push((e as CustomEvent).detail));
+          el.doc = d;
+        }, doc);
+        await page.evaluate(
+          () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        );
+
+        const nonZoom = await page.evaluate(() => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          return {
+            seqTrigger: Boolean(root.querySelector('[data-cc-visual-key="seq-fallback"] .cc-image-trigger')),
+          };
+        });
+        expect(nonZoom.seqTrigger).toBe(false);
+
+        for (const spec of [
+          { key: "flow-zoom", expectedLabel: "Inspect diagram: Harbour relay", expectedCaption: "Hourly retry loop.", minNatW: 600 },
+          { key: "dot-zoom", expectedLabel: "Inspect diagram: Two-step archive path.", expectedCaption: "Two-step archive path.", minNatW: 350 },
+          { key: "chart-zoom", expectedLabel: "Inspect chart: Median milliseconds per stage.", expectedCaption: "Median milliseconds per stage.", minNatW: 560 },
+        ]) {
+          const before = await page.evaluate((key) => {
+            const root = document.querySelector("cc-page")!.shadowRoot!;
+            const fig = root.querySelector<HTMLElement>(`[data-cc-visual-key="${key}"]`)!;
+            const trigger = fig.querySelector<HTMLButtonElement>("button.cc-image-trigger[data-cc-zoom-visual]")!;
+            const svg = trigger.querySelector<SVGSVGElement>("svg")!;
+            const inlineW = svg.getBoundingClientRect().width;
+            const ariaLabel = trigger.getAttribute("aria-label") ?? "";
+            trigger.click();
+            const dialog = root.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!;
+            const lbSvg = dialog.querySelector<SVGSVGElement>(".cc-lightbox-stage svg")!;
+            const stage = dialog.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+            const ids = Array.from(root.querySelectorAll("[id]")).map((n) => n.id);
+            return {
+              ariaLabel,
+              inlineW,
+              opened: dialog.open,
+              enlargedW: lbSvg.getBoundingClientRect().width,
+              caption: dialog.querySelector(".cc-lightbox-caption")?.textContent ?? "",
+              duplicateIds: ids.length - new Set(ids).size,
+              dialogFits: dialog.getBoundingClientRect().right <= window.innerWidth + 1,
+              stageScrollable: stage.scrollWidth > stage.clientWidth,
+              pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            };
+          }, spec.key);
+
+          expect(before.ariaLabel).toBe(spec.expectedLabel);
+          expect(before.opened).toBe(true);
+          expect(before.caption).toBe(spec.expectedCaption);
+          expect(before.duplicateIds).toBe(0);
+          expect(before.dialogFits).toBe(true);
+          expect(before.pageOverflow).toBe(false);
+          expect(before.enlargedW).toBeGreaterThanOrEqual(spec.minNatW - 1);
+          if (width === 390) {
+            expect(before.enlargedW).toBeGreaterThan(before.inlineW);
+            expect(before.stageScrollable).toBe(true);
+          } else if (spec.key !== "chart-zoom") {
+            expect(before.enlargedW).toBeGreaterThan(before.inlineW);
+          }
+
+          await page.keyboard.press("1");
+          const duringOpen = await page.evaluate(() => (window as unknown as { zoomAnswers: unknown[] }).zoomAnswers.length);
+          expect(duringOpen).toBe(0);
+
+          if (spec.key === "dot-zoom") {
+            await page.evaluate(() => {
+              document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLButtonElement>(".cc-lightbox-close")!.click();
+            });
+          } else {
+            await page.keyboard.press("Escape");
+          }
+
+          const closed = await page.evaluate(() => !document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!.open);
+          expect(closed).toBe(true);
+        }
+
+        await page.keyboard.press("1");
+        const afterClose = await page.evaluate(() => (window as unknown as { zoomAnswers: unknown[] }).zoomAnswers.length);
+        expect(afterClose).toBe(1);
+        await context.close();
+      }
+    },
+    30_000,
   );
 
   test(
@@ -8440,6 +8638,148 @@ describe("live updates, events, and sandboxed custom block", () => {
         } finally {
           await context.close();
         }
+      }
+    },
+    20_000,
+  );
+
+  test(
+    "two arch diagrams with repeated story step labels keep answer buttons responsive, render all labels, and cancel stale teardown",
+    async () => {
+      const makeHarbor = (name: string, title: string): ArchDoc => ({
+        arch: 1,
+        name,
+        title,
+        nodes: [
+          { id: "dock", kind: "actor", name: "Dock Clerk", role: "Logs morning ferry tickets" },
+          { id: "gate", kind: "service", name: "Pier Gate", role: "Checks boarding pass order" },
+          { id: "ferry", kind: "worker", name: "Bay Ferry", role: "Carries bikes across channel" },
+          { id: "bell", kind: "service", name: "Signal Bell", role: "Rings departure warning chime" },
+          { id: "ledger", kind: "store", medium: "disk", name: "Trip Ledger", role: "Saves sailed crossing counts" },
+          { id: "cove", kind: "actor", name: "Cove Keeper", role: "Opens arrival slip on shore" },
+        ],
+        edges: [
+          { from: "dock", to: "gate", label: "check ticket" },
+          { from: "gate", to: "ferry", label: "board slip" },
+          { from: "gate", to: "bell", label: "ring bell" },
+          { from: "ferry", to: "ledger", label: "save log" },
+          { from: "ferry", to: "cove", label: "dock boat" },
+          { from: "bell", to: "cove", label: "send chime", kind: "async" },
+        ],
+        stories: [
+          {
+            id: "morning-run",
+            label: "Morning crossing",
+            tone: "ok",
+            steps: [
+              { from: "dock", to: "gate", say: "Check boarding pass" },
+              { from: "gate", to: "ferry", say: "Load commuter bikes" },
+              { from: "gate", to: "ferry", say: "Check boarding pass" },
+              { from: "ferry", to: "ledger", say: "Record trip count" },
+              { from: "ferry", to: "cove", say: "Clear arrival slip" },
+              { from: "ferry", to: "ledger", say: "Record trip count" },
+            ],
+          },
+          {
+            id: "fog-hold",
+            label: "Fog hold",
+            tone: "pending",
+            steps: [
+              { from: "dock", to: "gate", say: "Check boarding pass" },
+              { from: "gate", to: "bell", say: "Ring fog chime", mark: "stop" },
+              { from: "bell", to: "cove", say: "Hold arrival slip" },
+            ],
+          },
+        ],
+        start: { story: "morning-run" },
+      });
+
+      const doc: PageDoc = {
+        title: "Harbor Schedule Choice",
+        blocks: [
+          {
+            kind: "options",
+            id: "pick",
+            title: "Choose crossing plan",
+            card: "card-harbor",
+            options: [
+              { label: "Keep twin piers", detail: "Runs both ferries on ten-minute headway" },
+              { label: "Hold one slip", detail: "Saves fuel during low tide" },
+            ],
+            recommended: "Keep twin piers",
+          },
+          { kind: "diagram", id: "arch-west", title: "West pier", arch: makeHarbor("WestPier", "West pier morning ferry path") },
+          { kind: "diagram", id: "arch-east", title: "East pier", arch: makeHarbor("EastPier", "East pier backup ferry path") },
+        ],
+      };
+
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      try {
+        const page = await context.newPage();
+        await page.goto(server.url, { waitUntil: "load" });
+        await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+
+        const tap = await page.evaluate((d) => {
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            doc: unknown;
+            rows: unknown;
+            now: number;
+          };
+          const picked: Array<{ card: string; label: string }> = [];
+          el.addEventListener("cc-answer", (ev) => picked.push((ev as CustomEvent).detail));
+          const t0 = performance.now();
+          el.doc = d;
+          el.rows = { all: { tasks: [] } };
+          el.now = 1_700_000_000_000;
+          const openMs = performance.now() - t0;
+          const btn = el.shadowRoot!.querySelector<HTMLButtonElement>('button[data-cc-answer="card-harbor"]')!;
+          btn.click();
+          return { openMs, picked };
+        }, doc);
+
+        expect(tap.openMs).toBeLessThan(500);
+        expect(tap.picked).toEqual([{ card: "card-harbor", label: "Keep twin piers" }]);
+
+        await page.waitForFunction(() => {
+          const root = document.querySelector("cc-page")?.shadowRoot;
+          if (!root) return false;
+          const hosts = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+          return hosts.length === 2 && hosts.every((h) => h.dataset.archState === "ready");
+        });
+
+        const settled = await page.evaluate(() => {
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            updateRows: (scope: string, patch: unknown) => void;
+          };
+          const root = el.shadowRoot!;
+          const hosts = Array.from(root.querySelectorAll<HTMLElement>("[data-cc-arch-key]"));
+          const archesBefore = hosts.map((h) => h.querySelector(".arch"));
+          el.updateRows("all", { tasks: [{ id: "t-harbor", title: "Log tide", role: "Clerk", state: "working" }] });
+          const preserved = hosts.every((h, i) => h.querySelector(".arch") === archesBefore[i] && h.dataset.archState === "ready");
+          const stepCounts = hosts.map((h) => h.querySelectorAll(".overview .pathlayer > .step text:not(.t-paper)").length);
+          const readoutCounts = hosts.map((h) => h.querySelectorAll(".smap-readout > ol > li").length);
+          const chip = hosts[0]!.querySelector<HTMLButtonElement>('.smap-chip[data-s="fog-hold"]')!;
+          chip.click();
+          const fogSteps = hosts[0]!.querySelectorAll(".smap-readout > ol > li").length;
+          return { preserved, stepCounts, readoutCounts, fogSteps };
+        });
+
+        expect(settled.preserved).toBe(true);
+        expect(settled.stepCounts.every((n) => n >= 4)).toBe(true);
+        expect(settled.readoutCounts).toEqual([6, 6]);
+        expect(settled.fogSteps).toBe(3);
+
+        const afterStaleTeardown = await page.evaluate(async (d) => {
+          const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
+          el.doc = null;
+          el.doc = d;
+          el.doc = null;
+          await new Promise((r) => setTimeout(r, 30));
+          return el.shadowRoot!.querySelectorAll("[data-cc-arch-key], .arch").length;
+        }, doc);
+        expect(afterStaleTeardown).toBe(0);
+      } finally {
+        await context.close();
       }
     },
     20_000,

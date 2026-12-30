@@ -534,6 +534,19 @@ svg { display: block; flex-shrink: 0; }
   cursor: zoom-in;
 }
 .cc-image-trigger:hover { border-color: color-mix(in srgb, var(--cc-muted) 55%, var(--cc-line)); }
+.cc-visual-trigger {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  overflow: visible;
+}
+.cc-visual-trigger:hover .cc-svg-chart { border-color: color-mix(in srgb, var(--cc-muted) 55%, var(--cc-line)); }
+.cc-visual-stage:has(.cc-visual-trigger:hover) { border-color: color-mix(in srgb, var(--cc-muted) 55%, var(--cc-line)); }
+.cc-visual-stage .cc-visual-trigger { border-radius: 4px; }
 .cc-image {
   display: block;
   width: auto;
@@ -556,6 +569,7 @@ svg { display: block; flex-shrink: 0; }
   position: absolute;
   top: 10px;
   right: 10px;
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 32px;
@@ -568,7 +582,23 @@ svg { display: block; flex-shrink: 0; }
   line-height: 1;
 }
 .cc-lightbox-close:hover { background: var(--cc-panel); }
-.cc-lightbox-figure { display: grid; gap: 10px; margin: 0; }
+.cc-lightbox-figure { display: grid; gap: 10px; margin: 0; min-width: 0; max-width: 100%; }
+.cc-lightbox-stage {
+  overflow: auto;
+  min-width: 0;
+  max-width: 100%;
+  max-height: calc(92vh - 104px);
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--cc-paper);
+  -webkit-overflow-scrolling: touch;
+}
+.cc-lightbox-stage svg {
+  display: block;
+  height: auto;
+  margin: 0 auto;
+  border: 0;
+}
 .cc-lightbox-img {
   display: block;
   max-width: 100%;
