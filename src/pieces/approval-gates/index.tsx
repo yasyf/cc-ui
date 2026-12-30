@@ -23,6 +23,8 @@ export const TIME_NOT_RECORDED_TEXT = "Time not recorded";
 export const APPROVE_LABEL = "Approve";
 export const DENY_LABEL = "Deny";
 export const MAX_GATES = 50;
+export const DOUBLE_TAP_GUARD_MS = 450;
+export const DOUBLE_TAP_RADIUS_PX = 48;
 
 export type ApprovalGateRisk = "high" | "medium" | "low";
 
@@ -135,6 +137,13 @@ export interface ApprovalGateResetEvent {
   totalCount: number;
 }
 
+export interface PointerTransitionSnapshot {
+  decidedGateId: string;
+  x: number;
+  y: number;
+  timestampMs: number;
+}
+
 /**
  * Props for `ApprovalGates`.
  *
@@ -233,6 +242,30 @@ export function formatRiskSummary(
 
 export function formatDecisionLabel(decision: ApprovalGateDecision): string {
   return decision === "approved" ? "Approved" : "Denied";
+}
+
+export function isGuardedSameSpotRepeat(
+  previous: PointerTransitionSnapshot | null,
+  currentGateId: string,
+  x: number,
+  y: number,
+  nowMs: number,
+  detail: number,
+  guardMs: number = DOUBLE_TAP_GUARD_MS,
+  radiusPx: number = DOUBLE_TAP_RADIUS_PX,
+): boolean {
+  if (!previous || previous.decidedGateId === currentGateId) return false;
+  if (detail >= 2) return true;
+  const elapsedMs = nowMs - previous.timestampMs;
+  if (elapsedMs < 0 || elapsedMs >= guardMs) return false;
+  return Math.hypot(x - previous.x, y - previous.y) <= radiusPx;
+}
+
+function getMonotonicNowMs(): number {
+  return typeof performance !== "undefined" &&
+    typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
 }
 
 export function validateApprovalGatesProps(
@@ -421,6 +454,16 @@ export function ApprovalGates(props: ApprovalGatesProps) {
   const pendingFocusRef = React.useRef<"active-gate" | "complete" | null>(null);
   const heldDecisionKeysRef = React.useRef<Set<string>>(new Set());
   const suppressRepeatClickRef = React.useRef(false);
+  const lastDecidedGateIdRef = React.useRef<string | null>(null);
+  const lastPointerTransitionRef =
+    React.useRef<PointerTransitionSnapshot | null>(null);
+  const lastButtonPointerDownRef = React.useRef<{
+    gateId: string;
+    x: number;
+    y: number;
+    timestampMs: number;
+    guarded: boolean;
+  } | null>(null);
 
   const gateById = React.useMemo(() => {
     const map = new Map<string, ApprovalGateResolvedItem>();
@@ -472,6 +515,7 @@ export function ApprovalGates(props: ApprovalGatesProps) {
     const handleBlur = () => {
       heldDecisionKeysRef.current.clear();
       suppressRepeatClickRef.current = false;
+      lastButtonPointerDownRef.current = null;
     };
     win.addEventListener("keyup", handleKeyUp, true);
     win.addEventListener("blur", handleBlur);
@@ -493,12 +537,60 @@ export function ApprovalGates(props: ApprovalGatesProps) {
   }, [pendingGates.length, topGate?.id]);
 
   const handleDecision = React.useCallback(
-    (decision: ApprovalGateDecision) => {
+    (
+      decision: ApprovalGateDecision,
+      event: React.MouseEvent<HTMLButtonElement>,
+    ) => {
       if (!topGate) return;
+      if (lastDecidedGateIdRef.current === topGate.id) return;
       if (suppressRepeatClickRef.current) {
         suppressRepeatClickRef.current = false;
         return;
       }
+
+      const nowMs = getMonotonicNowMs();
+      const recentPointerDown = lastButtonPointerDownRef.current;
+      lastButtonPointerDownRef.current = null;
+
+      const matchedPointerDown =
+        recentPointerDown !== null &&
+        recentPointerDown.gateId === topGate.id &&
+        nowMs - recentPointerDown.timestampMs < 1000
+          ? recentPointerDown
+          : null;
+
+      const isPointerClick =
+        event.detail > 0 || matchedPointerDown !== null;
+      const clickX = matchedPointerDown ? matchedPointerDown.x : event.clientX;
+      const clickY = matchedPointerDown ? matchedPointerDown.y : event.clientY;
+
+      if (isPointerClick) {
+        const blockedByGuard =
+          Boolean(matchedPointerDown?.guarded) ||
+          isGuardedSameSpotRepeat(
+            lastPointerTransitionRef.current,
+            topGate.id,
+            clickX,
+            clickY,
+            nowMs,
+            event.detail,
+          );
+        if (blockedByGuard) {
+          event.preventDefault();
+          activeFocusAnchorRef.current?.focus();
+          return;
+        }
+        lastPointerTransitionRef.current = {
+          decidedGateId: topGate.id,
+          x: clickX,
+          y: clickY,
+          timestampMs: nowMs,
+        };
+      } else {
+        lastPointerTransitionRef.current = null;
+      }
+
+      lastDecidedGateIdRef.current = topGate.id;
 
       const nextDecisions: ApprovalGateDecisionRecord[] = [
         ...decisions,
@@ -538,6 +630,10 @@ export function ApprovalGates(props: ApprovalGatesProps) {
     const restoredGate = gateById.get(lastRecord.gateId);
     if (!restoredGate) return;
 
+    lastDecidedGateIdRef.current = null;
+    lastPointerTransitionRef.current = null;
+    lastButtonPointerDownRef.current = null;
+
     const nextDecisions = decisions.slice(0, -1);
     const nextDecidedSet = new Set(nextDecisions.map((d) => d.gateId));
     const nextPending = model.gates.filter((g) => !nextDecidedSet.has(g.id));
@@ -564,6 +660,10 @@ export function ApprovalGates(props: ApprovalGatesProps) {
   const handleResetAll = React.useCallback(() => {
     if (decisions.length === 0) return;
     const firstGate = model.gates[0] ?? null;
+    lastDecidedGateIdRef.current = null;
+    lastPointerTransitionRef.current = null;
+    lastButtonPointerDownRef.current = null;
+
     setDecisions([]);
     setDetailsOpen(false);
     pendingFocusRef.current = firstGate ? "active-gate" : null;
@@ -581,13 +681,49 @@ export function ApprovalGates(props: ApprovalGatesProps) {
     });
   }, [decisions.length, model.gates, model.summary.totalCount, onReset]);
 
-  const handleDecisionButtonPointerDown = React.useCallback(() => {
-    suppressRepeatClickRef.current = false;
+  const handleDetailsOpenChange = React.useCallback((open: boolean) => {
+    lastPointerTransitionRef.current = null;
+    lastButtonPointerDownRef.current = null;
+    setDetailsOpen(open);
+  }, []);
+
+  const handleDecisionButtonPointerDown = React.useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      suppressRepeatClickRef.current = false;
+      if (!topGate) return;
+      const nowMs = getMonotonicNowMs();
+      const guarded =
+        lastDecidedGateIdRef.current === topGate.id ||
+        isGuardedSameSpotRepeat(
+          lastPointerTransitionRef.current,
+          topGate.id,
+          event.clientX,
+          event.clientY,
+          nowMs,
+          1,
+        );
+      lastButtonPointerDownRef.current = {
+        gateId: topGate.id,
+        x: event.clientX,
+        y: event.clientY,
+        timestampMs: nowMs,
+        guarded,
+      };
+      if (guarded) {
+        event.preventDefault();
+      }
+    },
+    [topGate],
+  );
+
+  const handleDecisionButtonPointerCancel = React.useCallback(() => {
+    lastButtonPointerDownRef.current = null;
   }, []);
 
   const handleDecisionButtonKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLButtonElement>) => {
       if (event.key !== "Enter" && event.key !== " ") return;
+      lastButtonPointerDownRef.current = null;
       if (event.repeat || heldDecisionKeysRef.current.has(event.key)) {
         event.preventDefault();
         event.stopPropagation();
@@ -992,7 +1128,7 @@ export function ApprovalGates(props: ApprovalGatesProps) {
                     >
                       <Collapsible
                         open={detailsOpen}
-                        onOpenChange={setDetailsOpen}
+                        onOpenChange={handleDetailsOpenChange}
                       >
                         <CollapsibleTrigger asChild>
                           <Button
@@ -1046,9 +1182,10 @@ export function ApprovalGates(props: ApprovalGatesProps) {
                       data-gate-id={topGate.id}
                       aria-label={`${DENY_LABEL}: ${topGate.title}`}
                       onPointerDown={handleDecisionButtonPointerDown}
+                      onPointerCancel={handleDecisionButtonPointerCancel}
                       onKeyDown={handleDecisionButtonKeyDown}
-                      onClick={() => handleDecision("denied")}
-                      className="h-auto! min-h-11 min-w-11 max-w-full shrink! cursor-pointer px-4! py-2! whitespace-normal! [overflow-wrap:anywhere]"
+                      onClick={(event) => handleDecision("denied", event)}
+                      className="h-auto! min-h-11 min-w-11 max-w-full shrink! touch-manipulation cursor-pointer px-4! py-2! whitespace-normal! [overflow-wrap:anywhere]"
                     >
                       {DENY_LABEL}
                     </Button>
@@ -1059,9 +1196,10 @@ export function ApprovalGates(props: ApprovalGatesProps) {
                       data-gate-id={topGate.id}
                       aria-label={`${APPROVE_LABEL}: ${topGate.title}`}
                       onPointerDown={handleDecisionButtonPointerDown}
+                      onPointerCancel={handleDecisionButtonPointerCancel}
                       onKeyDown={handleDecisionButtonKeyDown}
-                      onClick={() => handleDecision("approved")}
-                      className="h-auto! min-h-11 min-w-11 max-w-full shrink! cursor-pointer px-4! py-2! whitespace-normal! [overflow-wrap:anywhere]"
+                      onClick={(event) => handleDecision("approved", event)}
+                      className="h-auto! min-h-11 min-w-11 max-w-full shrink! touch-manipulation cursor-pointer px-4! py-2! whitespace-normal! [overflow-wrap:anywhere]"
                     >
                       {APPROVE_LABEL}
                     </Button>

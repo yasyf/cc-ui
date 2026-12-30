@@ -25,6 +25,8 @@ import {
   ALL_RESOLVED_HEADING_TEXT,
   ApprovalGates,
   DEFAULT_TITLE_TEXT,
+  DOUBLE_TAP_GUARD_MS,
+  DOUBLE_TAP_RADIUS_PX,
   EMPTY_GATES_TEXT,
   MAX_GATES,
   TIME_NOT_RECORDED_TEXT,
@@ -32,6 +34,7 @@ import {
   formatDecisionLabel,
   formatGateQueueStatus,
   formatRiskSummary,
+  isGuardedSameSpotRepeat,
   validateApprovalGatesProps,
   type ApprovalGatesProps,
 } from "./index.tsx";
@@ -114,6 +117,58 @@ describe("approval-gates model, validation, SSR, and demo asset hygiene", () => 
 
     expect(formatDecisionLabel("approved")).toBe("Approved");
     expect(formatDecisionLabel("denied")).toBe("Denied");
+
+    const prev = {
+      decidedGateId: "gate-1",
+      x: 240,
+      y: 420,
+      timestampMs: 1000,
+    };
+    expect(isGuardedSameSpotRepeat(null, "gate-1", 240, 420, 1000, 1)).toBe(
+      false,
+    );
+    expect(isGuardedSameSpotRepeat(prev, "gate-1", 240, 420, 1010, 1)).toBe(
+      false,
+    );
+    expect(isGuardedSameSpotRepeat(prev, "gate-2", 240, 420, 1000, 1)).toBe(
+      true,
+    );
+    expect(isGuardedSameSpotRepeat(prev, "gate-2", 240, 420, 1080, 1)).toBe(
+      true,
+    );
+    expect(isGuardedSameSpotRepeat(prev, "gate-2", 240, 420, 1250, 1)).toBe(
+      true,
+    );
+    expect(
+      isGuardedSameSpotRepeat(
+        prev,
+        "gate-2",
+        240,
+        420,
+        1000 + DOUBLE_TAP_GUARD_MS + 10,
+        2,
+      ),
+    ).toBe(true);
+    expect(
+      isGuardedSameSpotRepeat(
+        prev,
+        "gate-2",
+        240,
+        420,
+        1000 + DOUBLE_TAP_GUARD_MS,
+        1,
+      ),
+    ).toBe(false);
+    expect(
+      isGuardedSameSpotRepeat(
+        prev,
+        "gate-2",
+        240 - DOUBLE_TAP_RADIUS_PX - 40,
+        420,
+        1080,
+        1,
+      ),
+    ).toBe(false);
   });
 
   test("validates props strictly while ignoring extra unknown keys", () => {
@@ -727,6 +782,185 @@ describe("approval-gates browser piece interactions (320, 390, 1280)", () => {
       });
     },
     30_000,
+  );
+
+  test(
+    "same-coordinate double-tap at 320 and 390 (0, 80, 250 ms) and mouse double-click at 1280 decide only top gate, then deliberate action works",
+    async () => {
+      for (const viewport of [PHONE_320_VIEWPORT, PHONE_390_VIEWPORT]) {
+        await withPiecePage(demoFixture, viewport, async (page) => {
+          const readGateState = () =>
+            page.evaluate(() => {
+              const root = document.querySelector<HTMLElement>(
+                '[data-slot="approval-gates"]',
+              )!;
+              const active = document.activeElement as HTMLElement | null;
+              return {
+                activeGate: root.getAttribute("data-active-gate"),
+                pending: root.getAttribute("data-pending-count"),
+                approved: root.getAttribute("data-approved-count"),
+                denied: root.getAttribute("data-denied-count"),
+                focusedSlot: active?.getAttribute("data-slot") ?? null,
+                focusedGateId: active?.getAttribute("data-gate-id") ?? null,
+              };
+            });
+
+          const getButtonCenter = (decision: "approve" | "deny") =>
+            page.evaluate((kind) => {
+              const btn = document.querySelector<HTMLButtonElement>(
+                `button[data-gate-decision="${kind}"]`,
+              )!;
+              btn.scrollIntoView({ block: "nearest" });
+              const r = btn.getBoundingClientRect();
+              return {
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+              };
+            }, decision);
+
+          const pointHitsDecisionButton = (
+            pt: { x: number; y: number },
+            decision: "approve" | "deny",
+          ) =>
+            page.evaluate(
+              ({ x, y, kind }) =>
+                Boolean(
+                  document
+                    .elementFromPoint(x, y)
+                    ?.closest(`button[data-gate-decision="${kind}"]`),
+                ),
+              { x: pt.x, y: pt.y, kind: decision },
+            );
+
+          for (const delayMs of [0, 80, 250]) {
+            const pt = await getButtonCenter("approve");
+            await page.touchscreen.tap(pt.x, pt.y);
+            if (delayMs > 0) {
+              await page.waitForTimeout(delayMs);
+            }
+            await page.touchscreen.tap(pt.x, pt.y);
+            await page.waitForTimeout(30);
+
+            expect(await pointHitsDecisionButton(pt, "approve")).toBe(true);
+            const afterDoubleTap = await readGateState();
+            expect(afterDoubleTap.activeGate).toBe("gate-prune-legacy-sprites");
+            expect(afterDoubleTap.pending).toBe("3");
+            expect(afterDoubleTap.approved).toBe("1");
+            expect(afterDoubleTap.denied).toBe("0");
+            expect(afterDoubleTap.focusedSlot).toBe("gate-focus-anchor");
+            expect(afterDoubleTap.focusedGateId).toBe(
+              "gate-prune-legacy-sprites",
+            );
+
+            // Deliberate tap after guard window decides the rising gate cleanly.
+            await page.waitForTimeout(DOUBLE_TAP_GUARD_MS + 100);
+            const nextPt = await getButtonCenter("approve");
+            await page.touchscreen.tap(nextPt.x, nextPt.y);
+            const afterDeliberate = await readGateState();
+            expect(afterDeliberate.activeGate).toBe("gate-update-frost-tokens");
+            expect(afterDeliberate.pending).toBe("2");
+            expect(afterDeliberate.approved).toBe("2");
+
+            await page.locator("button[data-gate-reset-all]").tap();
+            expect((await readGateState()).pending).toBe("4");
+          }
+
+          // Same-coordinate double-tap on Deny also decides only the first gate.
+          const denyPt = await getButtonCenter("deny");
+          await page.touchscreen.tap(denyPt.x, denyPt.y);
+          await page.waitForTimeout(80);
+          await page.touchscreen.tap(denyPt.x, denyPt.y);
+          await page.waitForTimeout(30);
+
+          expect(await pointHitsDecisionButton(denyPt, "deny")).toBe(true);
+          const afterDenyDoubleTap = await readGateState();
+          expect(afterDenyDoubleTap.activeGate).toBe(
+            "gate-prune-legacy-sprites",
+          );
+          expect(afterDenyDoubleTap.pending).toBe("3");
+          expect(afterDenyDoubleTap.denied).toBe("1");
+          expect(afterDenyDoubleTap.focusedSlot).toBe("gate-focus-anchor");
+          expect(afterDenyDoubleTap.focusedGateId).toBe(
+            "gate-prune-legacy-sprites",
+          );
+
+          await page.waitForTimeout(DOUBLE_TAP_GUARD_MS + 100);
+          const nextDenyPt = await getButtonCenter("deny");
+          await page.touchscreen.tap(nextDenyPt.x, nextDenyPt.y);
+          const afterDeliberateDeny = await readGateState();
+          expect(afterDeliberateDeny.activeGate).toBe(
+            "gate-update-frost-tokens",
+          );
+          expect(afterDeliberateDeny.pending).toBe("2");
+          expect(afterDeliberateDeny.denied).toBe("2");
+        });
+      }
+
+      await withPiecePage(demoFixture, DESKTOP_1280_VIEWPORT, async (page) => {
+        const readGateState = () =>
+          page.evaluate(() => {
+            const root = document.querySelector<HTMLElement>(
+              '[data-slot="approval-gates"]',
+            )!;
+            const active = document.activeElement as HTMLElement | null;
+            return {
+              activeGate: root.getAttribute("data-active-gate"),
+              pending: root.getAttribute("data-pending-count"),
+              approved: root.getAttribute("data-approved-count"),
+              denied: root.getAttribute("data-denied-count"),
+              focusedSlot: active?.getAttribute("data-slot") ?? null,
+              focusedGateId: active?.getAttribute("data-gate-id") ?? null,
+            };
+          });
+
+        const getButtonCenter = (decision: "approve" | "deny") =>
+          page.evaluate((kind) => {
+            const btn = document.querySelector<HTMLButtonElement>(
+              `button[data-gate-decision="${kind}"]`,
+            )!;
+            const r = btn.getBoundingClientRect();
+            return {
+              x: Math.round(r.left + r.width / 2),
+              y: Math.round(r.top + r.height / 2),
+            };
+          }, decision);
+
+        // Mouse double-click on Approve decides only gate #1; high-risk gate #2 stays pending.
+        const approvePt = await getButtonCenter("approve");
+        await page.mouse.dblclick(approvePt.x, approvePt.y);
+        await page.waitForTimeout(30);
+        const afterApproveDbl = await readGateState();
+        expect(afterApproveDbl.activeGate).toBe("gate-prune-legacy-sprites");
+        expect(afterApproveDbl.pending).toBe("3");
+        expect(afterApproveDbl.approved).toBe("1");
+        expect(afterApproveDbl.denied).toBe("0");
+        expect(afterApproveDbl.focusedSlot).toBe("gate-focus-anchor");
+        expect(afterApproveDbl.focusedGateId).toBe("gate-prune-legacy-sprites");
+
+        // Deliberate mouse double-click on Deny after guard window decides only gate #2.
+        await page.waitForTimeout(DOUBLE_TAP_GUARD_MS + 100);
+        const denyPt = await getButtonCenter("deny");
+        await page.mouse.dblclick(denyPt.x, denyPt.y);
+        await page.waitForTimeout(30);
+        const afterDenyDbl = await readGateState();
+        expect(afterDenyDbl.activeGate).toBe("gate-update-frost-tokens");
+        expect(afterDenyDbl.pending).toBe("2");
+        expect(afterDenyDbl.approved).toBe("1");
+        expect(afterDenyDbl.denied).toBe("1");
+        expect(afterDenyDbl.focusedSlot).toBe("gate-focus-anchor");
+        expect(afterDenyDbl.focusedGateId).toBe("gate-update-frost-tokens");
+
+        // Deliberate single click after guard window decides gate #3.
+        await page.waitForTimeout(DOUBLE_TAP_GUARD_MS + 100);
+        const nextApprovePt = await getButtonCenter("approve");
+        await page.mouse.click(nextApprovePt.x, nextApprovePt.y);
+        const afterDeliberate = await readGateState();
+        expect(afterDeliberate.activeGate).toBe("gate-emit-cache-timings");
+        expect(afterDeliberate.pending).toBe("1");
+        expect(afterDeliberate.approved).toBe("2");
+      });
+    },
+    60_000,
   );
 });
 
