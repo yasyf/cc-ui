@@ -414,9 +414,16 @@ describe("agent-inbox browser interaction, keyboard, touch, and narrow-layout ch
             return {
               overflow:
                 document.documentElement.scrollWidth > window.innerWidth + 1,
-              allButtonSlots: buttons.every(
-                (b) => b.getAttribute("data-slot") === "button",
-              ),
+              allSharedButtons: buttons.every((b) => {
+                const slot = b.getAttribute("data-slot");
+                const isRowTrigger = b.hasAttribute("data-inbox-row-trigger");
+                return (
+                  b.hasAttribute("data-variant") &&
+                  (isRowTrigger
+                    ? slot === "collapsible-trigger"
+                    : slot === "button")
+                );
+              }),
               inputSlot: input?.getAttribute("data-slot") ?? null,
               inputHeight: inputRect?.height ?? 0,
               undersizedCount: undersized.length,
@@ -428,7 +435,7 @@ describe("agent-inbox browser interaction, keyboard, touch, and narrow-layout ch
           });
 
           expect(initial.overflow).toBe(false);
-          expect(initial.allButtonSlots).toBe(true);
+          expect(initial.allSharedButtons).toBe(true);
           expect(initial.inputSlot).toBe("input");
           expect(initial.inputHeight).toBeGreaterThanOrEqual(44);
           expect(initial.undersizedCount).toBe(0);
