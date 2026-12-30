@@ -188,7 +188,7 @@ describe("cc-ui/shadcn reusable React and style entries", () => {
     expect(textareaHtml).toContain('data-slot="textarea"');
     expect(textareaHtml).toContain('id="ask-input"');
     expect(textareaHtml).toContain('rows="2"');
-    expect(textareaHtml).toContain("readonly");
+    expect(textareaHtml).toContain('readOnly=""');
     expect(textareaHtml).toContain('aria-label="Ask coordinator"');
     expect(textareaHtml).toContain("ask-input");
     expect(textareaHtml).toContain("min-h-14");
