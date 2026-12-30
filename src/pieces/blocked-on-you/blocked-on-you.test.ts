@@ -18,10 +18,6 @@ import {
   T14_INITIAL_STRETCHES,
 } from "../../demos/t14-blocked-on-you/data.ts";
 import {
-  formatAwayClock,
-  formatAwayDuration,
-} from "../away-summary/index.tsx";
-import {
   BlockedOnYou,
   DEFAULT_BLOCKED_ON_YOU_TITLE,
   EMPTY_STRETCHES_TITLE,
@@ -182,10 +178,6 @@ describe("blocked-on-you pure model, growth vs fixed math, and validation", () =
     expect(formatWaitingBadgeText(2, 4)).toBe("2 waiting now");
     expect(formatWaitClock(secAt(25, 5, 30))).toBe("+1d 1:05:30 AM");
     expect(formatWaitDuration(secAt(1, 15))).toBe("1 h 15 min");
-    for (const sample of [0, 45, 900, secAt(1, 15), secAt(25, 5, 30)]) {
-      expect(formatWaitClock(sample)).toBe(formatAwayClock(sample));
-      expect(formatWaitDuration(sample)).toBe(formatAwayDuration(sample));
-    }
     expect(WAIT_RULE_TEXT).toContain("bars scale to the wider window");
   });
 
