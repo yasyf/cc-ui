@@ -8991,6 +8991,57 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(line.labels).toContain("Before");
           expect(line.labels).toContain("After");
 
+          if (width <= 390) {
+            const chartZoom = await page.evaluate(() => {
+              const root = document.querySelector("cc-page")!.shadowRoot!;
+              const trigger = root.querySelector<HTMLButtonElement>('[data-cc-visual-key="phone-bar-5"] button[data-cc-zoom-visual]')!;
+              const svg = trigger.querySelector<SVGSVGElement>("svg")!;
+              const svgRect = svg.getBoundingClientRect();
+              const tick = svg.querySelector<SVGTextElement>("text.cc-chart-tick")!;
+              const tickRect = tick.getBoundingClientRect();
+              const inlineFontPx = parseFloat(getComputedStyle(tick).fontSize) * (svgRect.width / svg.viewBox.baseVal.width);
+              trigger.click();
+              const dialog = root.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!;
+              const stage = dialog.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+              const lbSvg = stage.querySelector<SVGSVGElement>("svg")!;
+              const lbRect = lbSvg.getBoundingClientRect();
+              const lbTick = lbSvg.querySelector<SVGTextElement>("text.cc-chart-tick")!;
+              const lbTickRect = lbTick.getBoundingClientRect();
+              const lbFontPx = parseFloat(getComputedStyle(lbTick).fontSize) * (lbRect.width / lbSvg.viewBox.baseVal.width);
+              stage.scrollLeft = 80;
+              return {
+                open: dialog.open,
+                widthRatio: lbRect.width / svgRect.width,
+                inlineFontPx,
+                lbFontPx,
+                fontRatio: lbFontPx / inlineFontPx,
+                textHeightRatio: lbTickRect.height / tickRect.height,
+                textWidthRatio: lbTickRect.width / tickRect.width,
+                canPan: stage.scrollLeft > 0,
+                dialogFits: dialog.getBoundingClientRect().right <= window.innerWidth + 1,
+                pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+              };
+            });
+
+            expect(chartZoom.open).toBe(true);
+            expect(chartZoom.widthRatio).toBeGreaterThanOrEqual(1.5);
+            expect(chartZoom.lbFontPx).toBeGreaterThan(chartZoom.inlineFontPx);
+            expect(chartZoom.fontRatio).toBeGreaterThanOrEqual(1.35);
+            expect(chartZoom.textHeightRatio).toBeGreaterThanOrEqual(1.35);
+            expect(chartZoom.textWidthRatio).toBeGreaterThanOrEqual(1.35);
+            expect(chartZoom.canPan).toBe(true);
+            expect(chartZoom.dialogFits).toBe(true);
+            expect(chartZoom.pageOverflow).toBe(false);
+
+            await page.keyboard.press("Escape");
+            await page.waitForFunction(() => {
+              const root = document.querySelector("cc-page")?.shadowRoot;
+              const dialog = root?.querySelector<HTMLDialogElement>("dialog.cc-lightbox");
+              const trigger = root?.querySelector<HTMLButtonElement>('[data-cc-visual-key="phone-bar-5"] button[data-cc-zoom-visual]');
+              return Boolean(dialog && !dialog.open && trigger && root?.activeElement === trigger);
+            });
+          }
+
           if (width === 390) {
             for (const key of ["phone-flow-lr", "phone-flow-td", "phone-dot"]) {
               const zoom = await page.evaluate((k) => {

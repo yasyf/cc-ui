@@ -1013,9 +1013,7 @@ export class CcPage extends HTMLElement {
     if (natW > 0 && natH > 0) {
       let targetW: number;
       if (window.innerWidth <= 640) {
-        targetW = isChart
-          ? Math.round(Math.max(natW, inlineW * 1.5))
-          : Math.round(Math.min(natW * 2, Math.max(natW * 1.5, inlineW * 1.5)));
+        targetW = Math.round(Math.min(natW * 2, Math.max(natW * 1.5, inlineW * 1.5)));
       } else {
         targetW =
           natW > availW
