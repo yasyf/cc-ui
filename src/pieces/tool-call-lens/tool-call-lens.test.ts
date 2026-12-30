@@ -261,6 +261,9 @@ describe("tool-call-lens pure model, p95 math, windowing, and validation", () =>
   });
 
   test("renders selection rule, percentile method, honest empty/unknown states, and validates props strictly", () => {
+    const pieceSource = readFileSync(resolve(import.meta.dir, "index.tsx"), "utf8");
+    expect(pieceSource).toContain('../../shadcn/ui/slider.tsx"');
+
     const fullHtml = renderToStaticMarkup(
       React.createElement(ToolCallLens, {
         ...DEMO_FIXTURE,
@@ -269,6 +272,8 @@ describe("tool-call-lens pure model, p95 math, windowing, and validation", () =>
     );
     expect(fullHtml).toContain('data-piece="tool-call-lens"');
     expect(fullHtml).toContain('data-slot="card"');
+    expect(fullHtml).toContain('data-slot="slider"');
+    expect(fullHtml).toContain('data-slot="slider-thumb"');
     expect(fullHtml).toContain(SELECTION_RULE_TEXT);
     expect(fullHtml).toContain(PERCENTILE_METHOD_TEXT);
     expect(fullHtml).toContain("12.4 s");
@@ -288,6 +293,10 @@ describe("tool-call-lens pure model, p95 math, windowing, and validation", () =>
     );
     expect(emptyWindowHtml).toContain(EMPTY_WINDOW_TEXT);
     expect(emptyWindowHtml).toContain(NO_CALLS_IN_WINDOW_TEXT);
+    expect(emptyWindowHtml).toContain(`${NO_CALLS_IN_WINDOW_TEXT}.`);
+    expect(emptyWindowHtml).not.toContain(
+      "All calls in window have known durations.",
+    );
 
     const unknownOnlyHtml = renderToStaticMarkup(
       React.createElement(ToolCallLens, {
@@ -587,6 +596,10 @@ document.documentElement.dataset.fixtureReady = "yes";
         const emptyWin = await readLensState(page);
         expect(emptyWin.p95Value).toBe(NO_CALLS_IN_WINDOW_TEXT);
         expect(emptyWin.emptyWindowText).toBe(EMPTY_WINDOW_TEXT);
+        expect(emptyWin.unknownNote).toBe(`${NO_CALLS_IN_WINDOW_TEXT}.`);
+        expect(emptyWin.unknownNote).not.toContain(
+          "All calls in window have known durations",
+        );
         expect(emptyWin.rows).toEqual([]);
 
         // Preset: Unknown durations only -> excludes both unknown durations honestly, never 0 s.
@@ -817,6 +830,225 @@ document.documentElement.dataset.fixtureReady = "yes";
       });
     },
     30_000,
+  );
+
+  test(
+    "brushes new range from initial full selection (mouse & touch), pans smaller windows, and preserves V1 selection on 320/390 taps and vertical page scroll swipes",
+    async () => {
+      const dispatchTouchGesture = async (
+        page: Page,
+        fromX: number,
+        fromY: number,
+        toX: number,
+        toY: number,
+        steps = 8,
+      ) => {
+        const cdp = await page.context().newCDPSession(page);
+        try {
+          await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [{ x: Math.round(fromX), y: Math.round(fromY), id: 1 }],
+          });
+          for (let i = 1; i <= steps; i += 1) {
+            const t = i / steps;
+            await cdp.send("Input.dispatchTouchEvent", {
+              type: "touchMove",
+              touchPoints: [
+                {
+                  x: Math.round(fromX + (toX - fromX) * t),
+                  y: Math.round(fromY + (toY - fromY) * t),
+                  id: 1,
+                },
+              ],
+            });
+          }
+          await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchEnd",
+            touchPoints: [],
+          });
+        } finally {
+          await cdp.detach();
+        }
+      };
+
+      const centerTrack = (page: Page) =>
+        page.evaluate(() => {
+          const track = document.querySelector<HTMLElement>(
+            '[data-slot="lens-track"]',
+          );
+          if (!track) return;
+          const rect = track.getBoundingClientRect();
+          window.scrollBy(0, rect.top - Math.round(window.innerHeight * 0.45));
+        });
+
+      for (const vp of [
+        PHONE_390_VIEWPORT,
+        { name: "phone-320", width: 320, height: 568, hasTouch: true },
+      ]) {
+        await withPiecePage(fixture, vp, async (page) => {
+          // Verify shared shadcn/Radix two-thumb slider structure and pan-y touch policy on plot/track.
+          const sliderMeta = await page.evaluate(() => {
+            const card = document.querySelector<HTMLElement>(
+              '[data-piece="tool-call-lens"]',
+            )!;
+            const track = card.querySelector<HTMLElement>(
+              '[data-slot="lens-track"]',
+            )!;
+            const plot = card.querySelector<HTMLElement>(
+              '[data-slot="lens-plot"]',
+            )!;
+            const slider = card.querySelector<HTMLElement>('[data-slot="slider"]');
+            const thumbs = card.querySelectorAll<HTMLElement>(
+              '[data-slot="slider-thumb"][role="slider"]',
+            );
+            return {
+              hasSlider: slider !== null,
+              thumbCount: thumbs.length,
+              trackTouchAction: getComputedStyle(track).touchAction,
+              plotTouchAction: getComputedStyle(plot).touchAction,
+            };
+          });
+          expect(sliderMeta.hasSlider).toBe(true);
+          expect(sliderMeta.thumbCount).toBe(2);
+          expect(sliderMeta.trackTouchAction).toBe("pan-y");
+          expect(sliderMeta.plotTouchAction).toBe("pan-y");
+
+          // 1. Initial full selection: 30% -> 60% mouse drag brushes a new narrowed range.
+          await centerTrack(page);
+          const plotBox = await page
+            .locator('[data-slot="lens-plot"]')
+            .boundingBox();
+          expect(plotBox).not.toBeNull();
+          const midY = plotBox!.y + plotBox!.height / 2;
+
+          await page.mouse.move(plotBox!.x + plotBox!.width * 0.3, midY);
+          await page.mouse.down();
+          await page.mouse.move(plotBox!.x + plotBox!.width * 0.6, midY, {
+            steps: 8,
+          });
+          await page.mouse.up();
+
+          const afterMouseBrush = await readLensState(page);
+          expect(afterMouseBrush.windowStart).toBeGreaterThan(
+            T14_LENS_TIMELINE_START_SEC + 300,
+          );
+          expect(afterMouseBrush.windowEnd).toBeLessThan(
+            T14_LENS_TIMELINE_END_SEC - 400,
+          );
+          expect(
+            afterMouseBrush.windowEnd - afterMouseBrush.windowStart,
+          ).toBeGreaterThan(300);
+
+          // 2. Smaller-window pan: dragging horizontally inside selection shifts window keeping width.
+          const selBox = await page
+            .locator('[data-slot="lens-window-selection"]')
+            .boundingBox();
+          expect(selBox).not.toBeNull();
+          const panStartX = selBox!.x + selBox!.width / 2;
+          const panStartY = selBox!.y + selBox!.height / 2;
+          const beforePanWidth =
+            afterMouseBrush.windowEnd - afterMouseBrush.windowStart;
+          await page.mouse.move(panStartX, panStartY);
+          await page.mouse.down();
+          await page.mouse.move(panStartX + plotBox!.width * 0.15, panStartY, {
+            steps: 8,
+          });
+          await page.mouse.up();
+
+          const afterPan = await readLensState(page);
+          expect(afterPan.windowStart).toBeGreaterThan(
+            afterMouseBrush.windowStart + 60,
+          );
+          expect(afterPan.windowEnd).toBeGreaterThan(
+            afterMouseBrush.windowEnd + 60,
+          );
+          expect(
+            Math.abs(
+              afterPan.windowEnd - afterPan.windowStart - beforePanWidth,
+            ),
+          ).toBeLessThanOrEqual(2);
+
+          // 3. Reset to full window, then 30% -> 60% touch drag selects a new range.
+          await activateControl(
+            page.locator("button[data-lens-reset-window]"),
+            true,
+          );
+          await centerTrack(page);
+          const touchPlotBox = await page
+            .locator('[data-slot="lens-plot"]')
+            .boundingBox();
+          expect(touchPlotBox).not.toBeNull();
+          const touchMidY = touchPlotBox!.y + touchPlotBox!.height / 2;
+          await dispatchTouchGesture(
+            page,
+            touchPlotBox!.x + touchPlotBox!.width * 0.3,
+            touchMidY,
+            touchPlotBox!.x + touchPlotBox!.width * 0.6,
+            touchMidY,
+          );
+
+          const afterTouchBrush = await readLensState(page);
+          expect(afterTouchBrush.windowStart).toBeGreaterThan(
+            T14_LENS_TIMELINE_START_SEC + 300,
+          );
+          expect(afterTouchBrush.windowEnd).toBeLessThan(
+            T14_LENS_TIMELINE_END_SEC - 400,
+          );
+          expect(
+            afterTouchBrush.windowEnd - afterTouchBrush.windowStart,
+          ).toBeGreaterThan(300);
+
+          // 4. V1 preset: tap outside selection preserves V1 window (never collapses to one instant).
+          await activateControl(
+            page.locator('button[data-lens-preset="v1-review"]'),
+            true,
+          );
+          const v1Start = secAt(6, 32, 0);
+          const v1End = secAt(6, 37, 0);
+          const afterV1 = await readLensState(page);
+          expect(afterV1.windowStart).toBe(v1Start);
+          expect(afterV1.windowEnd).toBe(v1End);
+
+          await centerTrack(page);
+          const v1PlotBox = await page
+            .locator('[data-slot="lens-plot"]')
+            .boundingBox();
+          expect(v1PlotBox).not.toBeNull();
+          const outsideX = v1PlotBox!.x + v1PlotBox!.width * 0.2;
+          const outsideY = v1PlotBox!.y + v1PlotBox!.height * 0.65;
+
+          await page.touchscreen.tap(outsideX, outsideY);
+          const afterTap = await readLensState(page);
+          expect(afterTap.windowStart).toBe(v1Start);
+          expect(afterTap.windowEnd).toBe(v1End);
+
+          // 5. Vertical touch swipe outside selection allows vertical page scroll and preserves V1 window.
+          const scrollBefore = await page.evaluate(() => window.scrollY);
+          await dispatchTouchGesture(
+            page,
+            outsideX,
+            outsideY,
+            outsideX,
+            Math.max(24, outsideY - 160),
+            10,
+          );
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolveFrame) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => resolveFrame()),
+                ),
+              ),
+          );
+          const scrollAfter = await page.evaluate(() => window.scrollY);
+          const afterSwipe = await readLensState(page);
+          expect(afterSwipe.windowStart).toBe(v1Start);
+          expect(afterSwipe.windowEnd).toBe(v1End);
+          expect(scrollAfter).toBeGreaterThan(scrollBefore);
+        });
+      }
+    },
+    45_000,
   );
 });
 

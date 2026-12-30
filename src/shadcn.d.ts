@@ -1,6 +1,9 @@
 import type * as React from "react";
 import type { CxOptions, VariantProps } from "class-variance-authority";
-import type { Collapsible as CollapsiblePrimitive } from "radix-ui";
+import type {
+  Collapsible as CollapsiblePrimitive,
+  Slider as SliderPrimitive,
+} from "radix-ui";
 
 export declare const buttonVariants: (props?: {
   variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link" | null;
@@ -33,3 +36,19 @@ export declare function CollapsibleTrigger(
 export declare function CollapsibleContent(
   props: React.ComponentProps<typeof CollapsiblePrimitive.CollapsibleContent>,
 ): React.JSX.Element;
+
+export type SliderThumbProps = React.ComponentProps<
+  typeof SliderPrimitive.Thumb
+> & {
+  [dataAttr: `data-${string}`]: string | undefined;
+};
+
+export interface SliderProps
+  extends React.ComponentProps<typeof SliderPrimitive.Root> {
+  trackClassName?: string;
+  rangeClassName?: string;
+  thumbClassName?: string;
+  thumbProps?: readonly SliderThumbProps[];
+}
+
+export declare function Slider(props: SliderProps): React.JSX.Element;

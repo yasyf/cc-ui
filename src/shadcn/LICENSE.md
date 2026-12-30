@@ -11,6 +11,7 @@ Files under `src/shadcn/ui/` are copied verbatim from the official `shadcn/ui` r
 | `src/shadcn/ui/card.tsx` | `apps/v4/registry/new-york-v4/ui/card.tsx` | Verbatim copy |
 | `src/shadcn/ui/collapsible.tsx` | `apps/v4/registry/new-york-v4/ui/collapsible.tsx` | Verbatim copy |
 | `src/shadcn/ui/button.tsx` | `apps/v4/registry/new-york-v4/ui/button.tsx` | Verbatim copy |
+| `src/shadcn/ui/slider.tsx` | `apps/v4/registry/new-york-v4/ui/slider.tsx` | Local adaptation (per-thumb `thumbProps`, track/range/thumb slot class overrides, forced-colors focus outline, and track without `overflow-hidden`) |
 | `src/shadcn/styles.css` (theme tokens) | `apps/v4/app/globals.css` | Theme tokens |
 | `src/pieces/agent-shared/badge.tsx` | `apps/v4/registry/new-york-v4/ui/badge.tsx` | Local adaptation (`rounded-md`, added `muted` variant and `default`/`compact` `size` variants with `data-size`, border contrast adjustments, and wrapping for narrow cards without `overflow-hidden` or `whitespace-nowrap`) |
 

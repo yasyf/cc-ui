@@ -6,6 +6,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../shadcn/ui/collapsible.tsx";
+import { Slider } from "../../shadcn/ui/slider.tsx";
 import {
   AgentChevron,
   AgentPieceCard,
@@ -171,8 +172,8 @@ const CONTROL_BUTTON_CLASS =
 const ACTIVE_FORCED_CUE_CLASS =
   "forced-colors:underline forced-colors:decoration-2 forced-colors:underline-offset-4";
 
-const SLIDER_FOCUS_CLASS =
-  "outline-none focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background forced-colors:focus-visible:[outline:2px_solid_Highlight] forced-colors:focus-visible:outline-offset-2";
+const HORIZONTAL_DRAG_THRESHOLD_PX = 8;
+const VERTICAL_CANCEL_THRESHOLD_PX = 6;
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" && typeof window.document !== "undefined"
@@ -608,16 +609,17 @@ export function buildToolCallLensModel(
 
     let durationSec: number | undefined;
     if (call.durationSec !== undefined && call.durationSec !== null) {
+      const knownDuration: unknown = call.durationSec;
       assertNonNegativeFinite(
-        call.durationSec,
+        knownDuration,
         `ToolCallLens call "${id}" durationSec`,
       );
-      durationSec = call.durationSec;
+      durationSec = knownDuration;
       if (
         maxKnownDurationSec === null ||
-        compareExactNumbers(durationSec, maxKnownDurationSec, "durationSec") > 0
+        compareExactNumbers(knownDuration, maxKnownDurationSec, "durationSec") > 0
       ) {
-        maxKnownDurationSec = durationSec;
+        maxKnownDurationSec = knownDuration;
       }
     }
 
@@ -814,22 +816,24 @@ function resolveDefaultFocusId(
   return calls[0]?.id ?? null;
 }
 
-type DragState =
-  | {
-      mode: "start" | "end";
-      pointerId: number;
-    }
+type PlotGestureState =
   | {
       mode: "pan";
       pointerId: number;
+      startX: number;
+      startY: number;
       anchorSec: number;
       initialStartSec: number;
       initialEndSec: number;
+      committed: boolean;
     }
   | {
       mode: "brush";
       pointerId: number;
+      startX: number;
+      startY: number;
       anchorSec: number;
+      committed: boolean;
     };
 
 export function ToolCallLens(props: ToolCallLensProps) {
@@ -908,7 +912,7 @@ export function ToolCallLens(props: ToolCallLensProps) {
   const activeEntryRef = React.useRef<HTMLDivElement | null>(null);
   const pendingRevealIdRef = React.useRef<string | null>(null);
   const plotRef = React.useRef<HTMLDivElement | null>(null);
-  const dragRef = React.useRef<DragState | null>(null);
+  const dragRef = React.useRef<PlotGestureState | null>(null);
   const windowRef = React.useRef<ToolCallLensWindow>(clampedWindow);
   windowRef.current = clampedWindow;
   const instanceId = React.useId();
@@ -1024,73 +1028,83 @@ export function ToolCallLens(props: ToolCallLensProps) {
     );
   };
 
-  const beginDrag = (
+  const beginPlotGesture = (
     event: React.PointerEvent<HTMLElement>,
-    state: DragState,
+    state: PlotGestureState,
   ) => {
-    if (event.button !== 0 || timelineSpan <= 0) return;
-    event.preventDefault();
-    event.stopPropagation();
+    if (timelineSpan <= 0) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     dragRef.current = state;
-    if (state.mode === "start" || state.mode === "end") {
-      setActiveHandle(state.mode);
-    }
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Synthetic pointer events without an active pointer id still work via move/up.
-    }
   };
 
-  const handleTrackPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+  const handlePlotPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (timelineSpan <= 0) return;
     const anchorSec = clientXToSec(event.clientX);
-    beginDrag(event, {
+    beginPlotGesture(event, {
       mode: "brush",
       pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
       anchorSec,
+      committed: false,
     });
-    commitWindow(anchorSec, anchorSec);
   };
 
   const handleSelectionPointerDown = (
     event: React.PointerEvent<HTMLDivElement>,
   ) => {
     if (timelineSpan <= 0) return;
+    event.stopPropagation();
     const anchorSec = clientXToSec(event.clientX);
-    beginDrag(event, {
+    beginPlotGesture(event, {
       mode: "pan",
       pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
       anchorSec,
       initialStartSec: clampedWindow.startSec,
       initialEndSec: clampedWindow.endSec,
+      committed: false,
     });
   };
 
-  const handleHandlePointerDown = (
-    event: React.PointerEvent<HTMLDivElement>,
-    handle: "start" | "end",
-  ) => {
-    event.currentTarget.focus();
-    beginDrag(event, {
-      mode: handle,
-      pointerId: event.pointerId,
-    });
-  };
-
-  const handlePointerMove = (event: React.PointerEvent<HTMLElement>) => {
+  const handlePlotPointerMove = (event: React.PointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (
+      event.pointerType === "mouse" &&
+      event.isTrusted &&
+      (event.buttons & 1) === 0
+    ) {
+      dragRef.current = null;
+      return;
+    }
+
+    if (!drag.committed) {
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      if (absY >= VERTICAL_CANCEL_THRESHOLD_PX && absY > absX) {
+        dragRef.current = null;
+        return;
+      }
+      if (absX < HORIZONTAL_DRAG_THRESHOLD_PX || absX <= absY) {
+        return;
+      }
+      drag.committed = true;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Synthetic pointer events without an active pointer id still work via move/up.
+      }
+    }
+
     event.preventDefault();
     const sec = clientXToSec(event.clientX);
-    const current = windowRef.current;
-    if (drag.mode === "start") {
-      commitWindow(Math.min(sec, current.endSec), current.endSec);
-    } else if (drag.mode === "end") {
-      commitWindow(current.startSec, Math.max(sec, current.startSec));
-    } else if (drag.mode === "brush") {
+    if (drag.mode === "brush") {
       commitWindow(Math.min(drag.anchorSec, sec), Math.max(drag.anchorSec, sec));
-    } else if (drag.mode === "pan") {
+    } else {
       const width = drag.initialEndSec - drag.initialStartSec;
       const delta = sec - drag.anchorSec;
       const maxStart = model.timelineEndSec - width;
@@ -1102,7 +1116,7 @@ export function ToolCallLens(props: ToolCallLensProps) {
     }
   };
 
-  const endDrag = (event: React.PointerEvent<HTMLElement>) => {
+  const endPlotGesture = (event: React.PointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
@@ -1115,8 +1129,15 @@ export function ToolCallLens(props: ToolCallLensProps) {
     }
   };
 
+  const handleSliderValueChange = (nextValues: number[]) => {
+    const nextStart = nextValues[0];
+    const nextEnd = nextValues[1];
+    if (nextStart === undefined || nextEnd === undefined) return;
+    commitWindow(nextStart, nextEnd);
+  };
+
   const handleSliderKeyDown = (
-    event: React.KeyboardEvent<HTMLDivElement>,
+    event: React.KeyboardEvent<HTMLElement>,
     handle: "start" | "end",
   ) => {
     if (timelineSpan <= 0) return;
@@ -1285,6 +1306,24 @@ export function ToolCallLens(props: ToolCallLensProps) {
   const isFullWindow =
     clampedWindow.startSec === model.timelineStartSec &&
     clampedWindow.endSec === model.timelineEndSec;
+  const canPanWindow =
+    timelineSpan > 0 &&
+    !isFullWindow &&
+    clampedWindow.endSec > clampedWindow.startSec;
+  const pointerStepSec =
+    timelineSpan >= 60
+      ? 1
+      : timelineSpan >= 1
+        ? 0.1
+        : timelineSpan > 0
+          ? Math.max(0.001, Number((timelineSpan / 100).toPrecision(2)))
+          : 1;
+  const sliderMax =
+    timelineSpan > 0 ? model.timelineEndSec : model.timelineStartSec + 1;
+  const sliderValues =
+    timelineSpan > 0
+      ? [clampedWindow.startSec, clampedWindow.endSec]
+      : [model.timelineStartSec, model.timelineStartSec + 1];
   const stepLabel = formatDurationSec(model.stepSec);
   const showingText = formatLensShowingCount(
     visibleCalls.length,
@@ -1435,7 +1474,10 @@ export function ToolCallLens(props: ToolCallLensProps) {
                   data-slot="lens-unknown-duration-note"
                   className="min-w-0 [overflow-wrap:anywhere] text-xs text-foreground/75"
                 >
-                  {unknownDurationNote ?? "All calls in window have known durations."}
+                  {windowStats.totalCalls === 0
+                    ? `${NO_CALLS_IN_WINDOW_TEXT}.`
+                    : (unknownDurationNote ??
+                      "All calls in window have known durations.")}
                 </span>
               </div>
             </div>
@@ -1499,20 +1541,23 @@ export function ToolCallLens(props: ToolCallLensProps) {
 
               <div
                 data-slot="lens-track"
-                onPointerMove={handlePointerMove}
-                onPointerUp={endDrag}
-                onPointerCancel={endDrag}
-                className="relative h-28 w-full min-w-0 select-none touch-none rounded-md border bg-muted/20"
+                onPointerMove={handlePlotPointerMove}
+                onPointerUp={endPlotGesture}
+                onPointerCancel={endPlotGesture}
+                onLostPointerCapture={endPlotGesture}
+                className="relative h-28 w-full min-w-0 select-none touch-pan-y rounded-md border bg-muted/20"
               >
                 <div
                   ref={plotRef}
                   data-slot="lens-plot"
-                  onPointerDown={handleTrackPointerDown}
-                  className="absolute inset-y-2 left-[22px] right-[22px] cursor-crosshair border-b border-border"
+                  onPointerDown={handlePlotPointerDown}
+                  className="absolute inset-y-2 left-[22px] right-[22px] cursor-crosshair touch-pan-y border-b border-border"
                 >
                   <div
                     data-slot="lens-window-selection"
-                    onPointerDown={handleSelectionPointerDown}
+                    onPointerDown={
+                      canPanWindow ? handleSelectionPointerDown : undefined
+                    }
                     style={{
                       left: `${startRatio * 100}%`,
                       width: `${Math.max((endRatio - startRatio) * 100, 0)}%`,
@@ -1521,7 +1566,12 @@ export function ToolCallLens(props: ToolCallLensProps) {
                           ? "inset 2px 0 0 var(--primary), inset -2px 0 0 var(--primary)"
                           : undefined,
                     }}
-                    className="absolute inset-y-0 z-10 cursor-grab bg-primary/10 active:cursor-grabbing"
+                    className={cn(
+                      "absolute inset-y-0 z-10 touch-pan-y bg-primary/10",
+                      canPanWindow
+                        ? "cursor-grab active:cursor-grabbing"
+                        : "pointer-events-none",
+                    )}
                   >
                     {p95LineBottomPct !== null ? (
                       <div
@@ -1614,71 +1664,67 @@ export function ToolCallLens(props: ToolCallLensProps) {
                   })}
                 </div>
 
-                <div
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Window start time"
-                  aria-valuemin={model.timelineStartSec}
-                  aria-valuemax={clampedWindow.endSec}
-                  aria-valuenow={clampedWindow.startSec}
-                  aria-valuetext={formatClockTime(clampedWindow.startSec)}
-                  data-slot="lens-handle"
-                  data-lens-handle="start"
-                  onFocus={() => setActiveHandle("start")}
-                  onPointerDown={(e) => handleHandlePointerDown(e, "start")}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={endDrag}
-                  onPointerCancel={endDrag}
-                  onKeyDown={(e) => handleSliderKeyDown(e, "start")}
-                  style={{
-                    left: `calc((100% - 44px) * ${startRatio})`,
-                  }}
-                  className={cn(
-                    "absolute inset-y-0 flex w-11 cursor-ew-resize items-center justify-center rounded-md",
-                    activeHandle === "start" ? "z-20" : "z-10",
-                    SLIDER_FOCUS_CLASS,
-                  )}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="flex h-8 w-3.5 items-center justify-center rounded-sm border-2 border-primary bg-background shadow-xs"
-                  >
-                    <span className="h-3.5 w-0.5 rounded-full bg-primary" />
-                  </span>
-                </div>
-
-                <div
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Window end time"
-                  aria-valuemin={clampedWindow.startSec}
-                  aria-valuemax={model.timelineEndSec}
-                  aria-valuenow={clampedWindow.endSec}
-                  aria-valuetext={formatClockTime(clampedWindow.endSec)}
-                  data-slot="lens-handle"
-                  data-lens-handle="end"
-                  onFocus={() => setActiveHandle("end")}
-                  onPointerDown={(e) => handleHandlePointerDown(e, "end")}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={endDrag}
-                  onPointerCancel={endDrag}
-                  onKeyDown={(e) => handleSliderKeyDown(e, "end")}
-                  style={{
-                    left: `calc((100% - 44px) * ${endRatio})`,
-                  }}
-                  className={cn(
-                    "absolute inset-y-0 flex w-11 cursor-ew-resize items-center justify-center rounded-md",
-                    activeHandle === "end" ? "z-20" : "z-10",
-                    SLIDER_FOCUS_CLASS,
-                  )}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="flex h-8 w-3.5 items-center justify-center rounded-sm border-2 border-primary bg-background shadow-xs"
-                  >
-                    <span className="h-3.5 w-0.5 rounded-full bg-primary" />
-                  </span>
-                </div>
+                <Slider
+                  aria-label="Time window range"
+                  min={model.timelineStartSec}
+                  max={sliderMax}
+                  step={pointerStepSec}
+                  value={sliderValues}
+                  disabled={timelineSpan <= 0}
+                  preserveThumbOrder
+                  thumbAlignment="edge"
+                  onValueChange={handleSliderValueChange}
+                  style={{ touchAction: "pan-y" }}
+                  className="pointer-events-none absolute inset-0 z-20 h-full w-full [&>span:has([data-active='true'])]:z-20 [&>span:has(:focus-visible)]:z-30"
+                  trackClassName="pointer-events-none h-full w-full rounded-none bg-transparent"
+                  rangeClassName="pointer-events-none rounded-none bg-transparent"
+                  thumbProps={[
+                    {
+                      "aria-label": "Window start time",
+                      "aria-valuemin": model.timelineStartSec,
+                      "aria-valuemax": clampedWindow.endSec,
+                      "aria-valuenow": clampedWindow.startSec,
+                      "aria-valuetext": formatClockTime(clampedWindow.startSec),
+                      "data-lens-handle": "start",
+                      "data-active": activeHandle === "start" ? "true" : "false",
+                      onFocus: () => setActiveHandle("start"),
+                      onPointerDown: () => setActiveHandle("start"),
+                      onKeyDown: (e) => handleSliderKeyDown(e, "start"),
+                      className:
+                        "pointer-events-auto flex h-24 w-11 cursor-ew-resize touch-none items-center justify-center rounded-md border-0 bg-transparent shadow-none hover:ring-0",
+                      children: (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none flex h-8 w-3.5 items-center justify-center rounded-sm border-2 border-primary bg-background shadow-xs"
+                        >
+                          <span className="h-3.5 w-0.5 rounded-full bg-primary" />
+                        </span>
+                      ),
+                    },
+                    {
+                      "aria-label": "Window end time",
+                      "aria-valuemin": clampedWindow.startSec,
+                      "aria-valuemax": model.timelineEndSec,
+                      "aria-valuenow": clampedWindow.endSec,
+                      "aria-valuetext": formatClockTime(clampedWindow.endSec),
+                      "data-lens-handle": "end",
+                      "data-active": activeHandle === "end" ? "true" : "false",
+                      onFocus: () => setActiveHandle("end"),
+                      onPointerDown: () => setActiveHandle("end"),
+                      onKeyDown: (e) => handleSliderKeyDown(e, "end"),
+                      className:
+                        "pointer-events-auto flex h-24 w-11 cursor-ew-resize touch-none items-center justify-center rounded-md border-0 bg-transparent shadow-none hover:ring-0",
+                      children: (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none flex h-8 w-3.5 items-center justify-center rounded-sm border-2 border-primary bg-background shadow-xs"
+                        >
+                          <span className="h-3.5 w-0.5 rounded-full bg-primary" />
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
               </div>
 
               <div
