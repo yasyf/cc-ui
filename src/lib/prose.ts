@@ -1,5 +1,5 @@
 import type { TableCell, TableRow } from "../types.ts";
-import { esc, safeHref } from "./dom.ts";
+import { esc, hashKey, safeHref } from "./dom.ts";
 import { renderCodeHtml } from "./visuals.ts";
 
 export interface VisualMountSlot {
@@ -71,23 +71,42 @@ function parseCells(line: string): string[] {
     .map((c) => c.trim());
 }
 
+function tableLabel(html: string): string {
+  return html.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+}
+
 export function renderTable(columns: string[], rows: TableRow[]): string {
-  const head = columns.map((c) => `<th scope="col">${inline(c)}</th>`).join("");
+  const stackable = columns.length >= 3 && rows.length > 0;
+  const colHtml = columns.map((c) => inline(c));
+  const labels = stackable ? colHtml.map(tableLabel) : [];
+  const tid = stackable
+    ? `cc-${hashKey(`${columns.join("\0")}\n${rows.map((r) => (Array.isArray(r) ? r : r.cells).map((c) => (typeof c === "string" ? c : c.text)).join("\0")).join("\n")}`)}`
+    : "";
+  const head = colHtml
+    .map((html, i) => (stackable ? `<th scope="col" role="columnheader" id="${tid}-c${i}">${html}</th>` : `<th scope="col">${html}</th>`))
+    .join("");
   const body = rows
     .map((row) => {
       const cells: TableCell[] = Array.isArray(row) ? row : row.cells;
       const rowTone = !Array.isArray(row) && row.tone ? ` class="cc-row-tone tone-${esc(row.tone)}"` : "";
       const tds = cells
-        .map((cell) => {
-          if (typeof cell === "string") return `<td>${inline(cell)}</td>`;
-          const cls = cell.tone ? ` class="cc-cell-tone tone-${esc(cell.tone)}"` : "";
-          return `<td${cls}>${inline(cell.text)}</td>`;
+        .map((cell, i) => {
+          const text = typeof cell === "string" ? cell : cell.text;
+          const cls = typeof cell !== "string" && cell.tone ? ` class="cc-cell-tone tone-${esc(cell.tone)}"` : "";
+          if (!stackable) return `<td${cls}>${inline(text)}</td>`;
+          const role = i === 0 ? ' role="rowheader"' : ' role="cell"';
+          const headers = i < columns.length ? ` headers="${tid}-c${i}"` : "";
+          const label = i > 0 && labels[i] ? ` data-cc-label="${labels[i]}"` : "";
+          return `<td${cls}${role}${headers}${label}>${inline(text)}</td>`;
         })
         .join("");
-      return `<tr${rowTone}>${tds}</tr>`;
+      return `<tr${rowTone}${stackable ? ' role="row"' : ""}>${tds}</tr>`;
     })
     .join("");
-  return `<div class="cc-scroll-box" data-cc-scroll-box data-cc-table-box><div class="cc-table-scroll cc-scroll-track" data-cc-scroll-track tabindex="0" role="region" aria-label="Data table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div><span class="cc-scroll-hint" aria-hidden="true">Scroll →</span></div>`;
+  const boxAttr = stackable ? ' data-cc-table-stack="1"' : "";
+  const groupRole = stackable ? ' role="rowgroup"' : "";
+  const headRowRole = stackable ? ' role="row"' : "";
+  return `<div class="cc-scroll-box" data-cc-scroll-box${boxAttr}><div class="cc-table-scroll cc-scroll-track" data-cc-scroll-track tabindex="0" role="region" aria-label="Data table"><table><thead${groupRole}><tr${headRowRole}>${head}</tr></thead><tbody${groupRole}>${body}</tbody></table></div><span class="cc-scroll-hint" aria-hidden="true">Scroll →</span></div>`;
 }
 
 export function prose(text: string, visuals?: ProseVisuals): string {

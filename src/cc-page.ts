@@ -64,16 +64,6 @@ interface CardHostEntry {
   renderer: CardRenderer;
 }
 
-interface TableStackState {
-  stacked: boolean;
-  boxWidth: number;
-  viewportWidth: number;
-  overflowWidth: number;
-  phone: boolean;
-  content: string;
-  justStacked: boolean;
-}
-
 function mergeRunSteps(prior: RunStep[], incoming: RunStep[]): RunStep[] {
   if (!prior.length) return [...incoming];
   if (!incoming.length) return prior;
@@ -125,12 +115,7 @@ export class CcPage extends HTMLElement {
   #chartBlocks = new Map<string, ChartBlock>();
   #pendingModels = new Map<string, string>();
   #scrollObserver: ResizeObserver | null = null;
-  #observedResizeEls = new WeakSet<HTMLElement>();
   #boundTracks = new WeakSet<HTMLElement>();
-  #tableStates = new WeakMap<HTMLElement, TableStackState>();
-  #tableSyncRaf = 0;
-  #phoneMq: MediaQueryList | null = null;
-  #onPhoneChange: (() => void) | null = null;
   #boundAutoPosters = new WeakSet<HTMLVideoElement>();
   #onMessage: (event: MessageEvent) => void;
 
@@ -162,36 +147,16 @@ export class CcPage extends HTMLElement {
 
   connectedCallback(): void {
     window.addEventListener("message", this.#onMessage);
-    if (typeof window.matchMedia === "function") {
-      this.#phoneMq = window.matchMedia("(max-width: 640px)");
-      this.#onPhoneChange = () => this.#syncTableBoxes(false);
-      this.#phoneMq.addEventListener("change", this.#onPhoneChange);
-    }
-    if (document.fonts?.ready) {
-      void document.fonts.ready.then(() => {
-        if (this.isConnected) this.#syncTableBoxes(true);
-      });
-    }
     if (this.#doc) this.#render();
   }
 
   disconnectedCallback(): void {
     window.removeEventListener("message", this.#onMessage);
-    if (this.#phoneMq && this.#onPhoneChange) {
-      this.#phoneMq.removeEventListener("change", this.#onPhoneChange);
-    }
-    this.#phoneMq = null;
-    this.#onPhoneChange = null;
-    if (this.#tableSyncRaf) {
-      cancelAnimationFrame(this.#tableSyncRaf);
-      this.#tableSyncRaf = 0;
-    }
     this.#visualRenderSeq += 1;
     this.#clearArchMounts();
     this.#clearLightboxCleanup();
     this.#scrollObserver?.disconnect();
     this.#scrollObserver = null;
-    this.#observedResizeEls = new WeakSet<HTMLElement>();
   }
 
   get doc(): PageDoc | null {
@@ -574,240 +539,19 @@ export class CcPage extends HTMLElement {
     if (typeof ResizeObserver === "undefined") return null;
     if (!this.#scrollObserver) {
       this.#scrollObserver = new ResizeObserver(() => {
-        this.#syncScrollBoxes(false);
-        this.#scheduleTableSync();
+        this.#syncScrollBoxes();
         this.#syncCharts();
       });
     }
     return this.#scrollObserver;
   }
 
-  #observeResize(el: HTMLElement): void {
-    if (this.#observedResizeEls.has(el)) return;
-    const observer = this.#ensureResizeObserver();
-    if (!observer) return;
-    this.#observedResizeEls.add(el);
-    observer.observe(el);
-  }
-
-  #isPhoneViewport(): boolean {
-    if (this.#phoneMq) return this.#phoneMq.matches;
-    return typeof window !== "undefined" && window.innerWidth <= 640;
-  }
-
-  #scheduleTableSync(): void {
-    if (this.#tableSyncRaf || !this.isConnected) return;
-    this.#tableSyncRaf = requestAnimationFrame(() => {
-      this.#tableSyncRaf = 0;
-      if (!this.isConnected) return;
-      this.#syncTableBoxes(false);
-    });
-  }
-
-  #applyTableSemantics(table: HTMLTableElement, tableIdx: number, stacked: boolean): void {
-    const thead = table.querySelector<HTMLTableSectionElement>(":scope > thead");
-    const tbody = table.querySelector<HTMLTableSectionElement>(":scope > tbody");
-    const headRow = thead?.querySelector<HTMLTableRowElement>(":scope > tr");
-    const ths = headRow ? Array.from(headRow.querySelectorAll<HTMLTableCellElement>(":scope > th")) : [];
-    const bodyRows = tbody ? Array.from(tbody.querySelectorAll<HTMLTableRowElement>(":scope > tr")) : [];
-
-    if (!stacked) {
-      table.removeAttribute("role");
-      thead?.removeAttribute("role");
-      tbody?.removeAttribute("role");
-      headRow?.removeAttribute("role");
-      for (const th of ths) {
-        th.removeAttribute("role");
-        if (th.dataset.ccAutoId === "1") {
-          th.removeAttribute("id");
-          delete th.dataset.ccAutoId;
-        }
-      }
-      for (const tr of bodyRows) {
-        tr.removeAttribute("role");
-        for (const child of Array.from(tr.children)) {
-          if (child.tagName !== "TD" && child.tagName !== "TH") continue;
-          const cell = child as HTMLElement;
-          cell.removeAttribute("role");
-          cell.removeAttribute("headers");
-          delete cell.dataset.ccLabel;
-        }
-      }
-      return;
-    }
-
-    table.setAttribute("role", "table");
-    thead?.setAttribute("role", "rowgroup");
-    tbody?.setAttribute("role", "rowgroup");
-    headRow?.setAttribute("role", "row");
-
-    const colIds: string[] = [];
-    const labels: string[] = [];
-    for (let c = 0; c < ths.length; c++) {
-      const th = ths[c]!;
-      th.setAttribute("role", "columnheader");
-      let id = th.id;
-      if (!id) {
-        id = `cc-tbl-${tableIdx}-c${c}`;
-        th.id = id;
-        th.dataset.ccAutoId = "1";
-      }
-      colIds.push(id);
-      labels.push((th.textContent ?? "").replace(/\s+/g, " ").trim());
-    }
-
-    for (const tr of bodyRows) {
-      tr.setAttribute("role", "row");
-      const cells = Array.from(tr.children).filter(
-        (el): el is HTMLTableCellElement => el.tagName === "TD" || el.tagName === "TH",
-      );
-      for (let c = 0; c < cells.length; c++) {
-        const cell = cells[c]!;
-        cell.setAttribute("role", c === 0 ? "rowheader" : "cell");
-        const colId = colIds[c];
-        if (colId) cell.setAttribute("headers", colId);
-        else cell.removeAttribute("headers");
-        if (c > 0 && labels[c]) cell.dataset.ccLabel = labels[c]!;
-        else delete cell.dataset.ccLabel;
-      }
-    }
-  }
-
-  #syncTableBox(box: HTMLElement, track: HTMLElement, tableIdx: number, force: boolean): void {
-    const table = track.querySelector<HTMLTableElement>(":scope > table");
-    if (!table) return;
-    this.#observeResize(box);
-    this.#observeResize(table);
-
-    const phone = this.#isPhoneViewport();
-    const boxWidth = box.clientWidth;
-    const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 0;
-    const content = table.textContent ?? "";
-    const prev = this.#tableStates.get(box);
-    const currentlyStacked = box.dataset.tableStacked === "1";
-
-    if (!phone) {
-      if (currentlyStacked || prev?.stacked || force) {
-        delete box.dataset.tableStacked;
-        this.#applyTableSemantics(table, tableIdx, false);
-      }
-      this.#tableStates.set(box, {
-        stacked: false,
-        boxWidth,
-        viewportWidth,
-        overflowWidth: 0,
-        phone: false,
-        content,
-        justStacked: false,
-      });
-      return;
-    }
-
-    if (boxWidth <= 0) {
-      if (currentlyStacked) {
-        delete box.dataset.tableStacked;
-        this.#applyTableSemantics(table, tableIdx, false);
-      }
-      this.#tableStates.set(box, {
-        stacked: false,
-        boxWidth: 0,
-        viewportWidth,
-        overflowWidth: 0,
-        phone: true,
-        content,
-        justStacked: false,
-      });
-      return;
-    }
-
-    const headCells = table.querySelectorAll(":scope > thead > tr > th").length;
-    const bodyRows = table.querySelectorAll(":scope > tbody > tr").length;
-    if (headCells < 2 || bodyRows === 0) {
-      if (currentlyStacked || prev?.stacked || force) {
-        delete box.dataset.tableStacked;
-        this.#applyTableSemantics(table, tableIdx, false);
-      }
-      this.#tableStates.set(box, {
-        stacked: false,
-        boxWidth,
-        viewportWidth,
-        overflowWidth: 0,
-        phone: true,
-        content,
-        justStacked: false,
-      });
-      return;
-    }
-
-    if (
-      !force &&
-      prev &&
-      prev.phone === true &&
-      prev.stacked === currentlyStacked &&
-      prev.boxWidth === boxWidth &&
-      prev.content === content
-    ) {
-      if (prev.justStacked) prev.justStacked = false;
-      return;
-    }
-
-    if (!force && prev && prev.stacked && currentlyStacked && prev.content === content) {
-      const stillNarrow = prev.overflowWidth > 0 && boxWidth < prev.overflowWidth - 1;
-      const scrollbarNudge =
-        prev.justStacked &&
-        prev.viewportWidth === viewportWidth &&
-        boxWidth > prev.boxWidth &&
-        boxWidth - prev.boxWidth <= 20;
-      if (stillNarrow || scrollbarNudge) {
-        this.#tableStates.set(box, {
-          ...prev,
-          boxWidth,
-          viewportWidth,
-          justStacked: false,
-        });
-        return;
-      }
-    }
-
-    if (currentlyStacked) delete box.dataset.tableStacked;
-    const availWidth = track.clientWidth;
-    const neededWidth = track.scrollWidth;
-    const shouldStack = availWidth > 0 && neededWidth > availWidth + 1;
-
-    if (shouldStack) {
-      box.dataset.tableStacked = "1";
-      track.scrollLeft = 0;
-    } else {
-      delete box.dataset.tableStacked;
-    }
-    this.#applyTableSemantics(table, tableIdx, shouldStack);
-    this.#tableStates.set(box, {
-      stacked: shouldStack,
-      boxWidth: box.clientWidth,
-      viewportWidth,
-      overflowWidth: shouldStack ? neededWidth : 0,
-      phone: true,
-      content,
-      justStacked: shouldStack && !prev?.stacked,
-    });
-  }
-
-  #syncTableBoxes(force = false): void {
-    let tableIdx = 0;
-    for (const box of this.#root.querySelectorAll<HTMLElement>("[data-cc-table-box]")) {
-      const track = box.querySelector<HTMLElement>("[data-cc-scroll-track]");
-      if (!track) continue;
-      this.#syncTableBox(box, track, tableIdx++, force);
-      this.#updateScrollBox(box, track);
-    }
-  }
-
   #bindScrollBox(box: HTMLElement, track: HTMLElement): void {
     if (!this.#boundTracks.has(track)) {
       this.#boundTracks.add(track);
       track.addEventListener("scroll", () => this.#updateScrollBox(box, track), { passive: true });
+      this.#ensureResizeObserver()?.observe(track);
     }
-    this.#observeResize(track);
     this.#updateScrollBox(box, track);
   }
 
@@ -818,7 +562,10 @@ export class CcPage extends HTMLElement {
   }
 
   #syncChartSvg(fig: HTMLElement): void {
-    this.#observeResize(fig);
+    if (!this.#boundTracks.has(fig)) {
+      this.#boundTracks.add(fig);
+      this.#ensureResizeObserver()?.observe(fig);
+    }
     let svg = fig.querySelector<SVGSVGElement>("svg.cc-svg-chart");
     if (!svg) return;
     const key = fig.dataset.ccVisualKey;
@@ -914,17 +661,13 @@ export class CcPage extends HTMLElement {
     btn.appendChild(svg);
   }
 
-  #syncScrollBoxes(syncTables = true): void {
-    let tableIdx = 0;
+  #syncScrollBoxes(): void {
     for (const box of this.#root.querySelectorAll<HTMLElement>("[data-cc-scroll-box]")) {
       const track = box.querySelector<HTMLElement>("[data-cc-scroll-track]");
       if (!track) continue;
       if (track.classList.contains("cc-visual-stage")) {
         const svg = track.querySelector<SVGSVGElement>("svg");
         if (svg) this.#sizeVisualSvg(svg, track);
-      } else if (box.hasAttribute("data-cc-table-box")) {
-        if (syncTables) this.#syncTableBox(box, track, tableIdx, true);
-        tableIdx += 1;
       }
       this.#bindScrollBox(box, track);
     }

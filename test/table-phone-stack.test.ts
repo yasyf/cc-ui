@@ -10,6 +10,16 @@ const CIRCUS_DOC: PageDoc = {
   blocks: [
     {
       kind: "table",
+      id: "two-col",
+      title: "Gate hours",
+      columns: ["Gate", "Opens"],
+      rows: [
+        ["East", "1:00 PM"],
+        ["West", "1:30 PM"],
+      ],
+    },
+    {
+      kind: "table",
       id: "fit-table",
       title: "Tents open today",
       columns: ["Tent", "Seats", "Open"],
@@ -50,42 +60,27 @@ const CIRCUS_DOC: PageDoc = {
   ],
 };
 
-const SHRUNK_DOC: PageDoc = {
-  title: "Tent schedule",
-  blocks: [
-    CIRCUS_DOC.blocks[0]!,
-    {
-      kind: "table",
-      id: "wide-table",
-      title: "Afternoon lineup",
-      columns: ["Act", "Cost"],
-      rows: [["Juggling otters", "Two buckets"]],
-    },
-  ],
-};
-
-async function waitFrames(page: Page, count = 4): Promise<void> {
-  await page.evaluate(async (n) => {
-    for (let i = 0; i < n; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
-    }
-  }, count);
+function labelOf(content: string): string {
+  return content.replace(/\s*\/\s*""$/, "");
 }
 
 async function inspectTable(page: Page, blockKey: string) {
   return page.evaluate((key) => {
     const root = document.querySelector("cc-page")?.shadowRoot;
     const section = root?.querySelector<HTMLElement>(`[data-key="${key}"]`);
-    const box = section?.querySelector<HTMLElement>("[data-cc-table-box]");
+    const box = section?.querySelector<HTMLElement>("[data-cc-scroll-box]");
     const track = box?.querySelector<HTMLElement>("[data-cc-scroll-track]");
+    const hint = box?.querySelector<HTMLElement>(".cc-scroll-hint");
     const table = track?.querySelector<HTMLTableElement>("table");
     const thead = table?.querySelector<HTMLElement>("thead");
     const tbody = table?.querySelector<HTMLElement>("tbody");
+    const headRow = thead?.querySelector<HTMLTableRowElement>("tr");
     const ths = Array.from(table?.querySelectorAll<HTMLTableCellElement>("thead th") ?? []);
     const rows = Array.from(table?.querySelectorAll<HTMLTableRowElement>("tbody tr") ?? []);
     if (!box || !track || !table || !thead || !tbody) return null;
 
     const boxRect = box.getBoundingClientRect();
+    const theadRect = thead.getBoundingClientRect();
     const firstRowCells = Array.from(rows[0]?.querySelectorAll<HTMLTableCellElement>("td, th") ?? []);
     const cells = firstRowCells.map((cell) => {
       const rect = cell.getBoundingClientRect();
@@ -94,15 +89,11 @@ async function inspectTable(page: Page, blockKey: string) {
         text: (cell.textContent ?? "").trim(),
         role: cell.getAttribute("role"),
         headers: cell.getAttribute("headers"),
-        labelAttr: cell.dataset.ccLabel ?? "",
         beforeContent: before.content,
         beforeDisplay: before.display,
         left: rect.left,
-        right: rect.right,
         top: rect.top,
         bottom: rect.bottom,
-        width: rect.width,
-        height: rect.height,
         inBox: rect.width > 0 && rect.height > 0 && rect.left >= boxRect.left - 1 && rect.right <= boxRect.right + 1,
         inViewport: rect.width > 0 && rect.left >= 0 && rect.right <= window.innerWidth + 1,
       };
@@ -113,15 +104,15 @@ async function inspectTable(page: Page, blockKey: string) {
     const plainCell = rows[0]?.querySelectorAll<HTMLTableCellElement>("td")[1] ?? null;
 
     return {
-      stacked: box.dataset.tableStacked ?? "",
-      tableDisplay: getComputedStyle(table).display,
-      tableRole: table.getAttribute("role"),
+      stackAttr: box.dataset.ccTableStack ?? "",
+      hintDisplay: hint ? getComputedStyle(hint).display : "",
       theadDisplay: getComputedStyle(thead).display,
+      theadHeight: theadRect.height,
       theadRole: thead.getAttribute("role"),
+      headRowRole: headRow?.getAttribute("role") ?? null,
       tbodyRole: tbody.getAttribute("role"),
       firstRowRole: rows[0]?.getAttribute("role") ?? null,
       headers: ths.map((th) => ({
-        text: (th.textContent ?? "").trim(),
         id: th.id,
         role: th.getAttribute("role"),
         scope: th.getAttribute("scope"),
@@ -139,7 +130,7 @@ async function inspectTable(page: Page, blockKey: string) {
   }, blockKey);
 }
 
-describe("cc-page responsive phone table stacking", () => {
+describe("cc-page CSS-only phone table stacking", () => {
   let browser: Browser;
   let server: { url: string; stop: () => void };
 
@@ -153,8 +144,8 @@ describe("cc-page responsive phone table stacking", () => {
     server.stop();
   });
 
-  test("stacks only overflowing phone tables, preserves fitting tables and semantics, and adapts to resize and content changes", async () => {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  async function withDoc(width: number, height: number, run: (page: Page) => Promise<void>): Promise<void> {
+    const context = await browser.newContext({ viewport: { width, height } });
     const errors: string[] = [];
     try {
       const page = await context.newPage();
@@ -162,7 +153,6 @@ describe("cc-page responsive phone table stacking", () => {
       page.on("console", (msg) => {
         if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
       });
-
       await page.goto(server.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
       await page.evaluate(async (doc) => {
@@ -175,141 +165,110 @@ describe("cc-page responsive phone table stacking", () => {
         el.doc = doc;
         await document.fonts.ready;
       }, CIRCUS_DOC);
-      await waitFrames(page, 4);
-
-      // Fitting 3-column table stays a regular table on phone.
-      const fitPhone = await inspectTable(page, "fit-table");
-      expect(fitPhone).not.toBeNull();
-      expect(fitPhone!.stacked).toBe("");
-      expect(fitPhone!.tableDisplay).toBe("table");
-      expect(fitPhone!.trackScrollWidth).toBeLessThanOrEqual(fitPhone!.trackClientWidth + 1);
-      expect(fitPhone!.cells[0]!.left).toBeLessThan(fitPhone!.cells[1]!.left);
-      expect(fitPhone!.cells[1]!.left).toBeLessThan(fitPhone!.cells[2]!.left);
-
-      // Overflowing 4-column table stacks so Cost is fully visible without a horizontal swipe.
-      const widePhone = await inspectTable(page, "wide-table");
-      expect(widePhone).not.toBeNull();
-      expect(widePhone!.stacked).toBe("1");
-      expect(widePhone!.docOverflow).toBe(false);
-      expect(widePhone!.trackScrollWidth).toBeLessThanOrEqual(widePhone!.trackClientWidth + 1);
-
-      // First cell heads the row; remaining cells carry explicit column labels and full visibility.
-      expect(widePhone!.cells).toHaveLength(4);
-      const [actCell, crowdCell, ladderCell, costCell] = widePhone!.cells;
-      expect(actCell!.text).toBe("Juggling otters");
-      expect(actCell!.labelAttr).toBe("");
-      expect(actCell!.beforeContent).toBe("none");
-      expect(actCell!.bottom).toBeLessThanOrEqual(crowdCell!.top + 1);
-
-      expect(crowdCell!.labelAttr).toBe("Crowd reaction");
-      expect(crowdCell!.beforeContent.replace(/\s*\/\s*""$/, "")).toBe('"Crowd reaction"');
-      expect(crowdCell!.beforeDisplay).toBe("block");
-
-      expect(ladderCell!.labelAttr).toBe("Who carries the spare ladder");
-      expect(ladderCell!.beforeContent.replace(/\s*\/\s*""$/, "")).toBe('"Who carries the spare ladder"');
-      expect(ladderCell!.beforeDisplay).toBe("block");
-
-      expect(costCell!.text).toBe("Two buckets of herring and a fresh umbrella");
-      expect(costCell!.labelAttr).toBe("Cost");
-      expect(costCell!.beforeContent.replace(/\s*\/\s*""$/, "")).toBe('"Cost"');
-      expect(costCell!.beforeDisplay).toBe("block");
-      for (const cell of widePhone!.cells) {
-        expect(cell.inBox).toBe(true);
-        expect(cell.inViewport).toBe(true);
-      }
-
-      // Screen reader table and column associations stay intact when stacked.
-      expect(widePhone!.tableRole).toBe("table");
-      expect(widePhone!.theadRole).toBe("rowgroup");
-      expect(widePhone!.theadDisplay).not.toBe("none");
-      expect(widePhone!.tbodyRole).toBe("rowgroup");
-      expect(widePhone!.firstRowRole).toBe("row");
-      expect(widePhone!.headers.map((h) => h.text)).toEqual([
-        "Act",
-        "Crowd reaction",
-        "Who carries the spare ladder",
-        "Cost",
-      ]);
-      for (const h of widePhone!.headers) {
-        expect(h.scope).toBe("col");
-        expect(h.role).toBe("columnheader");
-        expect(h.id.length).toBeGreaterThan(0);
-      }
-      expect(actCell!.role).toBe("rowheader");
-      expect(actCell!.headers).toBe(widePhone!.headers[0]!.id);
-      expect(crowdCell!.role).toBe("cell");
-      expect(crowdCell!.headers).toBe(widePhone!.headers[1]!.id);
-      expect(ladderCell!.role).toBe("cell");
-      expect(ladderCell!.headers).toBe(widePhone!.headers[2]!.id);
-      expect(costCell!.role).toBe("cell");
-      expect(costCell!.headers).toBe(widePhone!.headers[3]!.id);
-
-      // Row and cell tone colors stay intact when stacked.
-      expect(widePhone!.warnRowBg).not.toBe(widePhone!.plainCellBg);
-      expect(widePhone!.goodCellBg).not.toBe(widePhone!.plainCellBg);
-      expect(widePhone!.goodCellColor).not.toBe(widePhone!.plainCellColor);
-
-      // button.cc-link remains interactive while stacked.
-      const opened = await page.evaluate(() => {
-        const root = document.querySelector("cc-page")?.shadowRoot;
-        const btn = root?.querySelector<HTMLButtonElement>('[data-key="wide-table"] button.cc-link');
-        btn?.click();
-        return (window as unknown as { __openedRoutes: string[] }).__openedRoutes;
-      });
-      expect(opened).toEqual(["#/item/ticket-tent"]);
-
-      // Stability check: no oscillation across animation frames.
-      const flips = await page.evaluate(async () => {
-        const box = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLElement>(
-          '[data-key="wide-table"] [data-cc-table-box]',
-        );
-        if (!box) return -1;
-        let last = box.dataset.tableStacked ?? "";
-        let count = 0;
-        for (let i = 0; i < 10; i++) {
-          await new Promise((r) => requestAnimationFrame(r));
-          const cur = box.dataset.tableStacked ?? "";
-          if (cur !== last) {
-            count += 1;
-            last = cur;
-          }
-        }
-        return count;
-      });
-      expect(flips).toBe(0);
-
-      // Resize back to desktop (1280px): overflowing table unstacks and restores side-by-side layout.
-      await page.setViewportSize({ width: 1280, height: 900 });
-      await waitFrames(page, 4);
-      const wideDesktop = await inspectTable(page, "wide-table");
-      expect(wideDesktop!.stacked).toBe("");
-      expect(wideDesktop!.tableDisplay).toBe("table");
-      expect(wideDesktop!.tableRole).toBeNull();
-      expect(wideDesktop!.cells[3]!.labelAttr).toBe("");
-      expect(wideDesktop!.cells[0]!.left).toBeLessThan(wideDesktop!.cells[1]!.left);
-      expect(wideDesktop!.cells[1]!.left).toBeLessThan(wideDesktop!.cells[2]!.left);
-      expect(wideDesktop!.cells[2]!.left).toBeLessThan(wideDesktop!.cells[3]!.left);
-
-      // Resize back down to phone (390px): re-stacks overflowing table while fitting table stays a table.
-      await page.setViewportSize({ width: 390, height: 844 });
-      await waitFrames(page, 4);
-      expect((await inspectTable(page, "wide-table"))!.stacked).toBe("1");
-      expect((await inspectTable(page, "fit-table"))!.stacked).toBe("");
-
-      // Content change at phone width: shrinking to a fitting 2-column table unstacks cleanly.
-      await page.evaluate((doc) => {
-        const el = document.querySelector("cc-page") as HTMLElement & { doc: unknown };
-        el.doc = doc;
-      }, SHRUNK_DOC);
-      await waitFrames(page, 4);
-      const shrunkPhone = await inspectTable(page, "wide-table");
-      expect(shrunkPhone!.stacked).toBe("");
-      expect(shrunkPhone!.tableDisplay).toBe("table");
-      expect(shrunkPhone!.cells[0]!.left).toBeLessThan(shrunkPhone!.cells[1]!.left);
-
+      await run(page);
       expect(errors).toEqual([]);
     } finally {
       await context.close();
     }
+  }
+
+  test("stacks every 3+ column table (wide and fitting) at <=640px with first cell heading row and Cost labeled", async () => {
+    await withDoc(390, 844, async (page) => {
+      const fit = await inspectTable(page, "fit-table");
+      expect(fit).not.toBeNull();
+      expect(fit!.stackAttr).toBe("1");
+      expect(fit!.hintDisplay).toBe("none");
+      expect(fit!.cells).toHaveLength(3);
+      expect(fit!.cells[0]!.beforeContent).toBe("none");
+      expect(fit!.cells[0]!.bottom).toBeLessThanOrEqual(fit!.cells[1]!.top + 1);
+      expect(labelOf(fit!.cells[1]!.beforeContent)).toBe('"Seats"');
+      expect(labelOf(fit!.cells[2]!.beforeContent)).toBe('"Open"');
+
+      const wide = await inspectTable(page, "wide-table");
+      expect(wide).not.toBeNull();
+      expect(wide!.docOverflow).toBe(false);
+      expect(wide!.trackScrollWidth).toBeLessThanOrEqual(wide!.trackClientWidth + 1);
+      expect(wide!.cells).toHaveLength(4);
+      const [act, crowd, ladder, cost] = wide!.cells;
+      expect(act!.beforeContent).toBe("none");
+      expect(act!.bottom).toBeLessThanOrEqual(crowd!.top + 1);
+      expect(labelOf(crowd!.beforeContent)).toBe('"Crowd reaction"');
+      expect(labelOf(ladder!.beforeContent)).toBe('"Who carries the spare ladder"');
+      expect(cost!.text).toBe("Two buckets of herring and a fresh umbrella");
+      expect(labelOf(cost!.beforeContent)).toBe('"Cost"');
+      expect(cost!.beforeDisplay).toBe("block");
+      for (const cell of wide!.cells) {
+        expect(cell.inBox).toBe(true);
+        expect(cell.inViewport).toBe(true);
+      }
+    });
+  }, 45_000);
+
+  test("keeps 2-column tables tabular at <=640px", async () => {
+    await withDoc(390, 844, async (page) => {
+      const twoCol = await inspectTable(page, "two-col");
+      expect(twoCol).not.toBeNull();
+      expect(twoCol!.stackAttr).toBe("");
+      expect(twoCol!.theadHeight).toBeGreaterThan(15);
+      expect(twoCol!.cells).toHaveLength(2);
+      expect(twoCol!.cells[0]!.left).toBeLessThan(twoCol!.cells[1]!.left);
+      expect(twoCol!.cells[0]!.beforeContent).toBe("none");
+      expect(twoCol!.cells[1]!.beforeContent).toBe("none");
+    });
+  }, 45_000);
+
+  test("leaves 3+ column tables tabular above 640px", async () => {
+    await withDoc(1280, 900, async (page) => {
+      const wide = await inspectTable(page, "wide-table");
+      expect(wide).not.toBeNull();
+      expect(wide!.theadHeight).toBeGreaterThan(15);
+      expect(wide!.cells).toHaveLength(4);
+      expect(wide!.cells[0]!.left).toBeLessThan(wide!.cells[1]!.left);
+      expect(wide!.cells[1]!.left).toBeLessThan(wide!.cells[2]!.left);
+      expect(wide!.cells[2]!.left).toBeLessThan(wide!.cells[3]!.left);
+      for (const cell of wide!.cells) {
+        expect(cell.beforeContent).toBe("none");
+      }
+    });
+  }, 45_000);
+
+  test("preserves tone colors, interactive links, and accessible column associations when stacked", async () => {
+    await withDoc(390, 844, async (page) => {
+      const fit = await inspectTable(page, "fit-table");
+      const wide = await inspectTable(page, "wide-table");
+      expect(fit).not.toBeNull();
+      expect(wide).not.toBeNull();
+
+      expect(wide!.theadDisplay).not.toBe("none");
+      expect(wide!.theadRole).toBe("rowgroup");
+      expect(wide!.headRowRole).toBe("row");
+      expect(wide!.tbodyRole).toBe("rowgroup");
+      expect(wide!.firstRowRole).toBe("row");
+      expect(wide!.headers[0]!.id).not.toBe(fit!.headers[0]!.id);
+      for (const h of wide!.headers) {
+        expect(h.scope).toBe("col");
+        expect(h.role).toBe("columnheader");
+        expect(h.id.length).toBeGreaterThan(0);
+      }
+      expect(wide!.cells[0]!.role).toBe("rowheader");
+      expect(wide!.cells[0]!.headers).toBe(wide!.headers[0]!.id);
+      for (let i = 1; i < wide!.cells.length; i++) {
+        expect(wide!.cells[i]!.role).toBe("cell");
+        expect(wide!.cells[i]!.headers).toBe(wide!.headers[i]!.id);
+      }
+
+      expect(wide!.warnRowBg).not.toBe(wide!.plainCellBg);
+      expect(wide!.goodCellBg).not.toBe(wide!.plainCellBg);
+      expect(wide!.goodCellColor).not.toBe(wide!.plainCellColor);
+
+      const opened = await page.evaluate(() => {
+        const btn = document
+          .querySelector("cc-page")
+          ?.shadowRoot?.querySelector<HTMLButtonElement>('[data-key="wide-table"] button.cc-link');
+        btn?.click();
+        return (window as unknown as { __openedRoutes: string[] }).__openedRoutes;
+      });
+      expect(opened).toEqual(["#/item/ticket-tent"]);
+    });
   }, 45_000);
 });
