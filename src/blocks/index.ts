@@ -1,4 +1,4 @@
-import type { ArchDoc, Block, DecisionCard, DecisionRow, Glance, PageDoc, PrRow, RowsMap, RunStep, ScopeRows } from "../types.ts";
+import type { ArchDoc, Block, ChartBlock, DecisionCard, DecisionRow, Glance, PageDoc, PrRow, RowsMap, RunStep, ScopeRows } from "../types.ts";
 import { esc, hashKey } from "../lib/dom.ts";
 import { inline } from "../lib/prose.ts";
 import { renderChartSvg, renderCodeHtml } from "../lib/visuals.ts";
@@ -39,6 +39,11 @@ export interface LoadedRunSteps {
   refreshing?: boolean;
 }
 
+export interface ChartMountSlot {
+  key: string;
+  block: ChartBlock;
+}
+
 export interface RenderState {
   rows: RowsMap;
   now: number;
@@ -46,6 +51,7 @@ export interface RenderState {
   groupTabs: Map<string, number>;
   archMounts: ArchMountSlot[];
   visualMounts?: VisualMountSlot[];
+  chartMounts?: ChartMountSlot[];
   runSteps: Map<string, LoadedRunSteps>;
   hasStepsLoader: boolean;
   hostedCards: HostedCardSlot[] | null;
@@ -193,6 +199,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     }
     case "chart": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
+      state.chartMounts?.push({ key, block });
       return `<figure class="cc-visual" data-cc-visual="chart" data-cc-visual-key="${esc(key)}">${renderChartSvg(block)}${cap}</figure>`;
     }
     case "code": {
