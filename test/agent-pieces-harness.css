@@ -24,6 +24,7 @@
 @source "../src/pieces/agent-monitor";
 @source "../src/pieces/agent-island";
 @source "../src/pieces/running-now";
+@source "../src/pieces/permission-request";
 @source "../src/pieces/tool-calls-network";
 @source "../src/pieces/tool-call-lens";
 @source "../src/pieces/tool-activity";
