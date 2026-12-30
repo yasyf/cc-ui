@@ -92,6 +92,7 @@ export class CcPage extends HTMLElement {
   #mount: HTMLDivElement;
   #lightbox: HTMLDialogElement | null = null;
   #lightboxReturnFocus: HTMLElement | null = null;
+  #lightboxCleanup: (() => void) | null = null;
   #lightboxSvgSeq = 0;
   #doc: PageDoc | null = null;
   #rows: RowsMap = {};
@@ -153,6 +154,7 @@ export class CcPage extends HTMLElement {
     window.removeEventListener("message", this.#onMessage);
     this.#visualRenderSeq += 1;
     this.#clearArchMounts();
+    this.#clearLightboxCleanup();
     this.#scrollObserver?.disconnect();
     this.#scrollObserver = null;
   }
@@ -498,16 +500,39 @@ export class CcPage extends HTMLElement {
   }
 
   #updateScrollBox(box: HTMLElement, track: HTMLElement): void {
-    const maxScroll = track.scrollWidth - track.clientWidth;
-    if (maxScroll <= 3) {
-      delete box.dataset.scrollLeft;
-      delete box.dataset.scrollRight;
+    const maxScrollX = track.scrollWidth - track.clientWidth;
+    const canLeft = maxScrollX > 3 && track.scrollLeft > 3;
+    const canRight = maxScrollX > 3 && track.scrollLeft < maxScrollX - 3;
+    if (canLeft) box.dataset.scrollLeft = "1";
+    else delete box.dataset.scrollLeft;
+    if (canRight) box.dataset.scrollRight = "1";
+    else delete box.dataset.scrollRight;
+
+    const twoAxis = box.dataset.ccScrollAxes === "both";
+    if (!twoAxis) {
+      delete box.dataset.scrollUp;
+      delete box.dataset.scrollDown;
+      delete box.dataset.scrollOverflow;
       return;
     }
-    if (track.scrollLeft > 3) box.dataset.scrollLeft = "1";
-    else delete box.dataset.scrollLeft;
-    if (track.scrollLeft < maxScroll - 3) box.dataset.scrollRight = "1";
-    else delete box.dataset.scrollRight;
+
+    const maxScrollY = track.scrollHeight - track.clientHeight;
+    const canUp = maxScrollY > 3 && track.scrollTop > 3;
+    const canDown = maxScrollY > 3 && track.scrollTop < maxScrollY - 3;
+    if (canUp) box.dataset.scrollUp = "1";
+    else delete box.dataset.scrollUp;
+    if (canDown) box.dataset.scrollDown = "1";
+    else delete box.dataset.scrollDown;
+
+    const dirs: string[] = [];
+    if (canLeft) dirs.push("←");
+    if (canRight) dirs.push("→");
+    if (canUp) dirs.push("↑");
+    if (canDown) dirs.push("↓");
+    if (dirs.length) box.dataset.scrollOverflow = "1";
+    else delete box.dataset.scrollOverflow;
+    const hint = box.querySelector<HTMLElement>(":scope > .cc-scroll-hint");
+    if (hint) hint.textContent = dirs.length ? `Scroll ${dirs.join(" ")}` : "";
   }
 
   #ensureResizeObserver(): ResizeObserver | null {
@@ -900,6 +925,11 @@ export class CcPage extends HTMLElement {
     }
   }
 
+  #clearLightboxCleanup(): void {
+    this.#lightboxCleanup?.();
+    this.#lightboxCleanup = null;
+  }
+
   #ensureLightbox(): HTMLDialogElement {
     if (!this.#lightbox) {
       const dialog = document.createElement("dialog");
@@ -909,6 +939,7 @@ export class CcPage extends HTMLElement {
       });
       dialog.addEventListener("close", () => {
         if (dialog.open) return;
+        this.#clearLightboxCleanup();
         dialog.replaceChildren();
         const returnTo = this.#lightboxReturnFocus;
         this.#lightboxReturnFocus = null;
@@ -949,6 +980,7 @@ export class CcPage extends HTMLElement {
 
   #openLightbox(src: string, alt: string, caption: string, trigger?: HTMLElement): void {
     const dialog = this.#ensureLightbox();
+    this.#clearLightboxCleanup();
     this.#lightboxReturnFocus = trigger ?? null;
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -975,6 +1007,7 @@ export class CcPage extends HTMLElement {
 
   #openVisualLightbox(hostFig: HTMLElement, svg: SVGSVGElement, trigger?: HTMLElement): void {
     const dialog = this.#ensureLightbox();
+    this.#clearLightboxCleanup();
     this.#lightboxReturnFocus = trigger ?? null;
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -1022,14 +1055,26 @@ export class CcPage extends HTMLElement {
       clone.style.maxHeight = "none";
     }
 
+    const box = document.createElement("div");
+    box.className = "cc-scroll-box cc-lightbox-scroll";
+    box.dataset.ccScrollBox = "";
+    box.dataset.ccScrollAxes = "both";
+
     const stage = document.createElement("div");
-    stage.className = "cc-lightbox-stage";
+    stage.className = "cc-lightbox-stage cc-scroll-track";
+    stage.dataset.ccScrollTrack = "";
     stage.tabIndex = 0;
     stage.append(clone);
 
+    const hint = document.createElement("span");
+    hint.className = "cc-scroll-hint";
+    hint.dataset.ccLightboxScrollCue = "";
+    hint.setAttribute("aria-hidden", "true");
+    box.append(stage, hint);
+
     const fig = document.createElement("figure");
     fig.className = "cc-lightbox-figure";
-    fig.append(stage);
+    fig.append(box);
 
     const capText = this.#visualCaptionText(hostFig);
     const authored = this.#visualAuthoredName(hostFig, svg);
@@ -1042,6 +1087,17 @@ export class CcPage extends HTMLElement {
     }
     dialog.replaceChildren(closeBtn, fig);
     if (!dialog.open) dialog.showModal();
+    this.#bindScrollBox(box, stage);
+    const onResize = () => this.#updateScrollBox(box, stage);
+    window.addEventListener("resize", onResize, { passive: true });
+    const rafId = requestAnimationFrame(() => {
+      if (stage.isConnected) this.#updateScrollBox(box, stage);
+    });
+    this.#lightboxCleanup = () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", onResize);
+      this.#scrollObserver?.unobserve(stage);
+    };
   }
 
   #handleTimeUpdate(event: Event): void {
