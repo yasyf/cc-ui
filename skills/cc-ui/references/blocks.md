@@ -23,11 +23,11 @@ Use `text` only for short connective prose between other blocks. A page made of 
 
 ## Fields
 
-A page is `{ "title", "summary"?, "glance"?, "blocks": [...] }`. Every block takes `kind`, plus optional `id`, `title`, `text`, `fold` (collapsed), `group` (blocks sharing a group become tabs) and `tab` (short tab label inside a group). Only the fields below are allowed; an extra field or an unlisted enum value fails validation.
+A page is `{ "title", "summary"?, "glance"?, "blocks": [...] }`. Every block takes `kind`, plus optional `id`, `title`, `text`, `fold` (collapsed), `group` (blocks sharing a group become tabs) and `tab` (short tab label inside a group); for `ccu` dashboard authoring, omit `fold`, `group`, and intro `text` on `custom` blocks (standalone `<cc-page>` and other block kinds still support them). Only the fields below are allowed; an extra field or an unlisted enum value fails validation.
 
 | Kind | Fields (`?` optional) |
 | --- | --- |
-| page `glance` | `tone`: plain, info, good, warn or bad; `status`; `next`; `changed?`; `why?` |
+| page `glance` | `tone`: plain, info, good, warn or bad; `status`; `next`; `changed?`; `why?` (standalone `<cc-page>` only; omit `glance.why` when authoring for the `ccu` dashboard) |
 | `text` | `text` (markdown) |
 | `callout` | `text`; `tone?`: plain, info, good, warn or bad |
 | `risk` | `text`; `tone?`: warn or bad |
