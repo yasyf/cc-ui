@@ -626,6 +626,10 @@ export function AgentFinder(props: AgentFinderProps) {
   const [announcement, setAnnouncement] = React.useState<string>("");
 
   const lastCallByStepRef = React.useRef<Map<string, string>>(new Map());
+  const lastCallClickRef = React.useRef<{ id: string; count: number }>({
+    id: "",
+    count: 0,
+  });
   if (
     initial.activeStepId &&
     initial.selectedCallId &&
@@ -751,6 +755,7 @@ export function AgentFinder(props: AgentFinderProps) {
       announce?: boolean;
     },
   ) => {
+    lastCallClickRef.current = { id: "", count: 0 };
     const nextCall = resolveCallForStep(step);
     const stepChanged = activeStep?.id !== step.id;
     const callChanged = selectedCall?.id !== (nextCall?.id ?? null);
@@ -815,6 +820,7 @@ export function AgentFinder(props: AgentFinderProps) {
 
   const openPreviewForCall = (call: AgentFinderResolvedCall) => {
     if (!activeStep) return;
+    lastCallClickRef.current = { id: "", count: 0 };
     const callChanged = selectedCall?.id !== call.id;
     setSelectedCallId(call.id);
     rememberCallForStep(activeStep.id, call.id);
@@ -830,8 +836,9 @@ export function AgentFinder(props: AgentFinderProps) {
     }
   };
 
-  const closePreview = () => {
+  const closePreview = React.useCallback(() => {
     if (!effectivePreviewOpen) return;
+    lastCallClickRef.current = { id: "", count: 0 };
     const closingCall = selectedCall;
     const outsideFocused = hasFocusOutsideContainer(rootRef.current);
     setPreviewOpen(false);
@@ -846,7 +853,27 @@ export function AgentFinder(props: AgentFinderProps) {
       setAnnouncement(`Closed quick preview for ${closingCall.tool}.`);
     }
     props.onPreviewChange?.(false, closingCall);
-  };
+  }, [effectivePreviewOpen, selectedCall, props.onPreviewChange]);
+
+  React.useEffect(() => {
+    if (!effectivePreviewOpen) return;
+    const doc = rootRef.current?.ownerDocument;
+    if (!doc) return;
+    const onDocKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (event.repeat) {
+        event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      closePreview();
+    };
+    doc.addEventListener("keydown", onDocKeyDown);
+    return () => {
+      doc.removeEventListener("keydown", onDocKeyDown);
+    };
+  }, [effectivePreviewOpen, closePreview]);
 
   const stepPreviewBy = (delta: -1 | 1) => {
     if (!activeStep || selectedCallIndex < 0) return;
@@ -855,6 +882,12 @@ export function AgentFinder(props: AgentFinderProps) {
     const nextCall = activeCalls[nextIndex]!;
     setSelectedCallId(nextCall.id);
     rememberCallForStep(activeStep.id, nextCall.id);
+    if (
+      (delta === -1 && nextIndex === 0) ||
+      (delta === 1 && nextIndex === activeCalls.length - 1)
+    ) {
+      pendingFocusRef.current = { kind: "preview-close" };
+    }
     setAnnouncement(
       `Quick preview: ${nextCall.tool}, call ${nextIndex + 1} of ${activeCalls.length}.`,
     );
@@ -863,6 +896,7 @@ export function AgentFinder(props: AgentFinderProps) {
   };
 
   const returnToStepsPane = () => {
+    lastCallClickRef.current = { id: "", count: 0 };
     setMobilePane("steps");
     if (activeStep) {
       pendingFocusRef.current = { kind: "step", id: activeStep.id };
@@ -1290,8 +1324,24 @@ export function AgentFinder(props: AgentFinderProps) {
                           aria-pressed={isSelected}
                           data-finder-call={call.id}
                           data-selected={isSelected ? "true" : "false"}
-                          onClick={() => selectCall(call)}
-                          onDoubleClick={() => openPreviewForCall(call)}
+                          onClick={() => {
+                            lastCallClickRef.current = {
+                              id: call.id,
+                              count:
+                                lastCallClickRef.current.id === call.id
+                                  ? lastCallClickRef.current.count + 1
+                                  : 1,
+                            };
+                            selectCall(call);
+                          }}
+                          onDoubleClick={() => {
+                            if (
+                              lastCallClickRef.current.id === call.id &&
+                              lastCallClickRef.current.count >= 2
+                            ) {
+                              openPreviewForCall(call);
+                            }
+                          }}
                           onKeyDown={(event) =>
                             handleCallKeyDown(event, index, call)
                           }
@@ -1353,7 +1403,7 @@ export function AgentFinder(props: AgentFinderProps) {
 
               <p
                 data-slot="finder-selection-hint"
-                className="m-0 pt-1 text-xs text-muted-foreground"
+                className="m-0 min-w-0 pt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
               >
                 {selectedCall
                   ? `Selected: ${selectedCall.tool}. Choose Quick preview or press Space to inspect without losing position.`
