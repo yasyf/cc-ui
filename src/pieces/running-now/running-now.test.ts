@@ -328,6 +328,8 @@ document.documentElement.dataset.fixtureReady = "yes";
         triggerHeight: triggerRect.height,
         triggerExpanded: trigger.getAttribute("aria-expanded"),
         triggerSlot: trigger.getAttribute("data-slot"),
+        triggerVariant: trigger.getAttribute("data-variant"),
+        triggerSize: trigger.getAttribute("data-size"),
         panelOpen: panel !== null,
         taskCount: root.querySelectorAll('[data-slot="running-now-task"]')
           .length,
@@ -356,7 +358,9 @@ document.documentElement.dataset.fixtureReady = "yes";
         await withPiecePage(fixture, vp, async (page) => {
           const initial = await readPieceState(page);
           expect(initial.overflow).toBe(false);
-          expect(initial.triggerSlot).toBe("button");
+          expect(initial.triggerSlot).toBe("collapsible-trigger");
+          expect(initial.triggerVariant).toBe("outline");
+          expect(initial.triggerSize).toBe("default");
           expect(initial.triggerExpanded).toBe("false");
           expect(initial.triggerWidth).toBeGreaterThanOrEqual(44);
           expect(initial.triggerHeight).toBeGreaterThanOrEqual(44);
