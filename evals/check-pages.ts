@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { extractBashFileWrites, gradeRefreshTrace } from "./tune/hourly-release-refresh/check.ts";
 
 const SKILL_NAME = "cc-ui";
 const EVALS_DIR = import.meta.dir;
@@ -12,14 +13,17 @@ type Check = { ok: boolean; output: string };
 type Page = { source: string; file: string; validate: Check; shot: Check };
 type PageDoc = { doc: Record<string, unknown>; rows?: unknown };
 type CaseInfo = { kind: "page" | "prose"; split: "tune" | "holdout"; category: string };
-type RunResult = { verdict: "pass" | "fail" | "error"; skillFired?: boolean; pages?: Page[]; error?: string };
+type RefreshCheck = { passed: boolean; reasons: string[] };
+type RunResult = { verdict: "pass" | "fail" | "error"; skillFired?: boolean; pages?: Page[]; refresh?: RefreshCheck; error?: string };
 
-const [command, aggregatePath] = process.argv.slice(2);
-if (command === "sync-skill") syncSkillGraders();
-else if (command === "check" && aggregatePath) checkPages(resolve(aggregatePath));
-else {
-  console.error("usage: bun evals/check-pages.ts check <aggregate-result.json> | sync-skill");
-  process.exit(2);
+if (import.meta.main) {
+  const [command, aggregatePath] = process.argv.slice(2);
+  if (command === "sync-skill") syncSkillGraders();
+  else if (command === "check" && aggregatePath) checkPages(resolve(aggregatePath));
+  else {
+    console.error("usage: bun evals/check-pages.ts check <aggregate-result.json> | sync-skill");
+    process.exit(2);
+  }
 }
 
 function syncSkillGraders() {
@@ -50,6 +54,7 @@ function checkPages(aggregateFile: string) {
         arm,
         runs.map((run, i) =>
           gradeRun(
+            c.name,
             info,
             run,
             info.split === "holdout" ? join(holdoutScratch, String(holdoutRun++)) : join(resultsDir, "check-pages", c.name, `${arm}-${i}`),
@@ -95,16 +100,32 @@ function checkPages(aggregateFile: string) {
   deleteKeptRunDirs(aggregate.cases);
 }
 
-function gradeRun(info: CaseInfo, run: Run, pagesDir: string): RunResult {
+export function gradeRun(
+  caseName: string,
+  info: CaseInfo,
+  run: Run,
+  pagesDir: string,
+  render: (doc: PageDoc, dir: string) => Page = renderPage,
+): RunResult {
   if (run.error) return { verdict: "error", error: run.error.slice(0, 200) };
   if (!run.tracePath || !existsSync(run.tracePath))
     throw new Error(`trace ${run.tracePath} is gone; rerun the suite with --keep-temp`);
-  const uses = toolUses(run.tracePath);
+  const rawTrace = readFileSync(run.tracePath, "utf8");
+  const uses = toolUses(rawTrace);
   const skillFired = uses.some((u) => u.name === "Skill" && String(u.input.skill ?? "").split(":").pop() === SKILL_NAME);
-  const pages = pageDocs(uses).map((doc, n) => renderPage(doc, join(pagesDir, `page-${n}`)));
+  const pages = pageDocs(uses).map((doc, n) => render(doc, join(pagesDir, `page-${n}`)));
+  const refresh =
+    caseName === "hourly-release-refresh"
+      ? gradeRefreshTrace(rawTrace, { hostSessionId: process.env.CC_PRESENT_SESSION_ID })
+      : undefined;
   const pagesPass = pages.length > 0 && pages.every((p) => p.validate.ok && p.shot.ok);
-  const passed = info.kind === "page" ? pagesPass : pages.length === 0;
-  return { verdict: passed ? "pass" : "fail", skillFired, pages };
+  const passed = info.kind === "page" ? pagesPass && (refresh ? refresh.passed : true) : pages.length === 0;
+  return {
+    verdict: passed ? "pass" : "fail",
+    skillFired,
+    pages,
+    ...(refresh ? { refresh: { passed: refresh.passed, reasons: refresh.reasons } } : {}),
+  };
 }
 
 function tally<T extends { arms: Record<string, RunResult[]> }>(cases: T[], key: (c: T) => string) {
@@ -149,8 +170,8 @@ function unlockTree(dir: string) {
   }
 }
 
-function toolUses(tracePath: string): ToolUse[] {
-  return readFileSync(tracePath, "utf8")
+function toolUses(rawTrace: string): ToolUse[] {
+  return rawTrace
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line))
@@ -169,6 +190,8 @@ function pageDocs(uses: ToolUse[]): PageDoc[] {
       const oldString = String(use.input.old_string);
       const newString = String(use.input.new_string);
       files.set(filePath, use.input.replace_all ? before.replaceAll(oldString, newString) : before.replace(oldString, newString));
+    } else if (use.name === "Bash") {
+      for (const w of extractBashFileWrites(String(use.input.command ?? ""))) files.set(w.path, w.content);
     } else inline.push(...findPages(use.input));
   }
   const fromFiles = [...files.values()].flatMap((content) => {

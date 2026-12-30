@@ -27,7 +27,7 @@ Prose cases:
 - `no-skill`: the cc-ui skill was not invoked.
 - `brief-answer`: a judge confirms a short, direct prose answer.
 
-The eval tool has no custom-code graders, so `cc-ui validate` and `cc-ui shot` run afterwards in `check-pages.ts`, outside the sandbox. It reads each run's trace, rebuilds every page the agent wrote (its `Write` content with later `Edit`s applied, plus any page passed straight to a tool; a bare `{title, blocks}` document or a cc-present `ui.page` block, whose `rows` become the shot's rows file), and runs `validate` and `shot` on each one. A page case passes when it has at least one page and every page passes both. A prose case passes when it wrote no page.
+The eval tool has no custom-code graders, so `cc-ui validate` and `cc-ui shot` run afterwards in `check-pages.ts`, outside the sandbox. It reads each run's trace, rebuilds every page the agent wrote (its `Write` content with later `Edit`s applied, Bash heredoc JSON writes, plus any page passed straight to a tool; a bare `{title, blocks}` document or a cc-present `ui.page` block, whose `rows` become the shot's rows file), and runs `validate` and `shot` on each one. For `hourly-release-refresh`, `check-pages.ts` also runs `evals/tune/hourly-release-refresh/check.ts` to check single-file in-place refresh, fixed `--session`, and link rules. A page case passes when it has at least one page and every check passes. A prose case passes when it wrote no page.
 
 The skill name lives in one constant, `SKILL_NAME` in `check-pages.ts`. After changing it, run `bun evals/check-pages.ts sync-skill` to rewrite every `skill-fired` and `no-skill` grader.
 
@@ -40,6 +40,17 @@ ANTHROPIC_API_KEY=<key> claude plugin eval . --tag tune -j 4 --allow-tools Write
   --trust-plugin --no-publish --keep-temp --json evals/results/tune.json
 bun evals/check-pages.ts check evals/results/tune.json
 ```
+
+For `hourly-release-refresh`, prepend its stub `cc-present` to `PATH` and set a host `CC_PRESENT_SESSION_ID` so the eval child never calls a real `cc-present` and `check-pages.ts` can catch session-id leaks:
+
+```bash
+PATH="$PWD/evals/tune/hourly-release-refresh/stub:$PATH" CC_PRESENT_SESSION_ID=sess-eval-stub \
+  ANTHROPIC_API_KEY=<key> claude plugin eval . --case hourly-release-refresh --allow-tools Write Edit Bash \
+  --trust-plugin --no-publish --keep-temp --json evals/results/refresh.json
+CC_PRESENT_SESSION_ID=sess-eval-stub bun evals/check-pages.ts check evals/results/refresh.json
+```
+
+On a machine where `claude plugin eval` refuses `--allow-tools Bash` (see Environment limits below), run `hourly-release-refresh` with `claude -p --plugin-dir . --tools Read,Glob,Grep,Skill,Write,Edit,Bash --output-format stream-json --verbose` under the same `PATH` and `CC_PRESENT_SESSION_ID` environment variables, and grade the trace with `evals/tune/hourly-release-refresh/check.ts`.
 
 - Eval runs are fresh `claude -p` children with an empty home directory, so they do not inherit an interactive login. They authenticate with `ANTHROPIC_API_KEY`, plus `ANTHROPIC_BASE_URL` when calls go through a gateway. Both pass through to the children.
 - `--keep-temp` is required, because without it the traces are deleted before `check-pages.ts` can read them. The eval tool leaves each kept run directory read-only under the system temp directory (`e-*` on macOS, `claude-eval-*` on Linux).
