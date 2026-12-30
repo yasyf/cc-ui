@@ -232,7 +232,7 @@ describe("collaboration-stream model, honest missing states, and validation", ()
           extraMsg: "ignored",
         },
       ],
-    } as CollaborationStreamProps;
+    } as unknown as CollaborationStreamProps;
 
     const sparseModel = buildCollaborationStreamModel(withExtras);
     expect(sparseModel.title).toBe(DEFAULT_TITLE_TEXT);
