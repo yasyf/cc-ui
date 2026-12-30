@@ -23,8 +23,10 @@ import {
   T14_REVIEW_ITEMS,
 } from "../../demos/t14-review-center/data.ts";
 import {
+  ALL_REVIEWED_BODY_TEXT,
   ALL_REVIEWED_HEADING_TEXT,
   DEFAULT_TITLE_TEXT,
+  DOUBLE_TAP_GUARD_MS,
   EMPTY_QUEUE_TEXT,
   MAX_REVIEW_ITEMS,
   REVIEW_ACTION_META,
@@ -32,9 +34,11 @@ import {
   SHORTCUT_LEGEND_TEXT,
   TIME_NOT_RECORDED_TEXT,
   buildReviewCenterModel,
+  formatCompletionBody,
   formatDecisionSummary,
   formatQueuePosition,
   formatRiskSummary,
+  isGuardedDuplicatePointerAction,
   resolveNextPendingItemId,
   resolveReviewShortcutAction,
   sortReviewItemsByRisk,
@@ -95,6 +99,13 @@ const PHONE_320_VIEWPORT: PieceViewport = {
   hasTouch: true,
 };
 
+const PHONE_320_640_VIEWPORT: PieceViewport = {
+  name: "phone-320x640",
+  width: 320,
+  height: 640,
+  hasTouch: true,
+};
+
 const PHONE_390_VIEWPORT: PieceViewport = {
   name: "phone-390",
   width: 390,
@@ -148,8 +159,58 @@ describe("review-center model, risk sorting, validation, and asset hygiene", () 
       "1 critical · 2 high · 1 medium · 1 low",
     );
     expect(formatQueuePosition(0, 5, 5)).toBe("1 of 5 pending");
-    expect(formatQueuePosition(0, 0, 5)).toBe("All 5 reviewed");
+    expect(formatQueuePosition(0, 0, 5)).toBe("All 5 decided");
+    expect(formatQueuePosition(0, 0, 5, 1)).toBe("4 decided · 1 skipped");
+    expect(formatQueuePosition(0, 0, 5, 5)).toBe("0 decided · 5 skipped");
     expect(formatQueuePosition(0, 0, 0)).toBe("0 items");
+    expect(formatCompletionBody(5, 0)).toBe(ALL_REVIEWED_BODY_TEXT);
+    expect(formatCompletionBody(4, 1)).toContain(
+      "4 items have a local review decision and 1 item was skipped without a decision",
+    );
+    expect(formatCompletionBody(4, 1)).toContain("do not return automatically");
+    expect(formatCompletionBody(0, 2)).toContain(
+      "skipped with no review decisions recorded",
+    );
+    expect(REVIEW_ACTION_META.skip.description).not.toMatch(/for now/i);
+    expect(REVIEW_ACTION_META.skip.description).toContain("without a decision");
+
+    // Duplicate pointer guard pure helper checks.
+    const prev = {
+      decidedItemId: "item-1",
+      action: "approve" as const,
+      x: 100,
+      y: 420,
+      timestampMs: 1000,
+    };
+    expect(
+      isGuardedDuplicatePointerAction(null, "item-1", "approve", 100, 420, 1000, 1),
+    ).toBe(false);
+    expect(
+      isGuardedDuplicatePointerAction(prev, "item-2", "approve", 100, 300, 1080, 1),
+    ).toBe(true);
+    expect(
+      isGuardedDuplicatePointerAction(prev, "item-2", "approve", 100, 300, 1250, 1),
+    ).toBe(true);
+    expect(
+      isGuardedDuplicatePointerAction(prev, "item-2", "reject", 110, 430, 1080, 1),
+    ).toBe(true);
+    expect(
+      isGuardedDuplicatePointerAction(prev, "item-2", "approve", 100, 420, 2000, 2),
+    ).toBe(true);
+    expect(
+      isGuardedDuplicatePointerAction(
+        prev,
+        "item-2",
+        "approve",
+        100,
+        420,
+        1000 + DOUBLE_TAP_GUARD_MS,
+        1,
+      ),
+    ).toBe(false);
+    expect(
+      isGuardedDuplicatePointerAction(prev, "item-2", "skip", 240, 520, 1080, 1),
+    ).toBe(false);
     expect(
       formatDecisionSummary({ approve: 2, edit: 1, reject: 1, skip: 1 }),
     ).toBe("2 approved · 1 edit requested · 1 rejected · 1 skipped");
@@ -494,6 +555,23 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(afterTyping.activeItem).toBe("rev-frost-gate-override");
         expect(afterTyping.pending).toBe("5");
 
+        // Unrelated row focus guard: pressing A/E/R/S while focused on inactive row 3 must NOT act on row 1.
+        await page
+          .locator('button[data-queue-item="rev-parcel-chip-wrap"]')
+          .focus();
+        await page.keyboard.press("a");
+        await page.keyboard.press("e");
+        await page.keyboard.press("r");
+        await page.keyboard.press("s");
+        const afterUnrelatedRow = await readState();
+        expect(afterUnrelatedRow.activeItem).toBe("rev-frost-gate-override");
+        expect(afterUnrelatedRow.pending).toBe("5");
+
+        // Outside button focus guard: pressing A on #before-btn must NOT act on row 1.
+        await page.locator("#before-btn").focus();
+        await page.keyboard.press("a");
+        expect((await readState()).activeItem).toBe("rev-frost-gate-override");
+
         // Blur note input back to Approve button so shortcuts are active.
         await page.locator('button[data-review-action="approve"]').focus();
 
@@ -599,6 +677,14 @@ document.documentElement.dataset.fixtureReady = "yes";
             document
               .querySelector('[data-slot="review-complete-heading"]')
               ?.textContent?.trim() ?? "",
+          body:
+            document
+              .querySelector('[data-slot="review-complete-body"]')
+              ?.textContent?.trim() ?? "",
+          position:
+            document
+              .querySelector('[data-slot="review-position-badge"]')
+              ?.textContent?.trim() ?? "",
           approve:
             document
               .querySelector('[data-complete-action-count="approve"]')
@@ -623,10 +709,15 @@ document.documentElement.dataset.fixtureReady = "yes";
             .__decisionLog,
         }));
         expect(completionSummary.heading).toBe(ALL_REVIEWED_HEADING_TEXT);
+        expect(completionSummary.position).toBe("4 decided · 1 skipped");
+        expect(completionSummary.body).toContain(
+          "4 items have a local review decision and 1 item was skipped without a decision",
+        );
+        expect(completionSummary.body).toContain("do not return automatically");
         expect(completionSummary.approve).toBe("Approved: 2");
         expect(completionSummary.edit).toBe("Edit requested: 1");
         expect(completionSummary.reject).toBe("Rejected: 1");
-        expect(completionSummary.skip).toBe("Skipped: 1");
+        expect(completionSummary.skip).toBe("Skipped (no decision): 1");
         expect(completionSummary.noteText).toBe("Note: aers keep frost gate");
         expect(completionSummary.decisions).toHaveLength(5);
 
@@ -639,6 +730,24 @@ document.documentElement.dataset.fixtureReady = "yes";
         expect(afterReset.decided).toBe("0");
         expect(afterReset.focusInside).toBe(true);
         expect(afterReset.focusAction).toBe("approve");
+
+        // 1280 mouse double-click regression: dblclick on Approve, Reject, and Skip decides only ONE item each,
+        // while deliberate clicks after DOUBLE_TAP_GUARD_MS work immediately.
+        await page.locator('button[data-review-action="approve"]').dblclick();
+        expect((await readState()).activeItem).toBe(
+          "rev-legend-contrast-tokens",
+        );
+        expect((await readState()).pending).toBe("4");
+
+        await page.waitForTimeout(DOUBLE_TAP_GUARD_MS + 60);
+        await page.locator('button[data-review-action="reject"]').dblclick();
+        expect((await readState()).activeItem).toBe("rev-parcel-chip-wrap");
+        expect((await readState()).pending).toBe("3");
+
+        await page.waitForTimeout(DOUBLE_TAP_GUARD_MS + 60);
+        await page.locator('button[data-review-action="skip"]').dblclick();
+        expect((await readState()).activeItem).toBe("rev-route-badge-offset");
+        expect((await readState()).pending).toBe("2");
 
         // Empty queue renders honest empty message.
         await page.evaluate(() => {
@@ -745,6 +854,103 @@ document.documentElement.dataset.fixtureReady = "yes";
       }
     },
     30_000,
+  );
+
+  test(
+    "320x640 and 390x844 touch regressions: double taps at 80/250ms decide only one item and pointer advance reveals new risk, title, and reason",
+    async () => {
+      for (const vp of [PHONE_320_640_VIEWPORT, PHONE_390_VIEWPORT]) {
+        await withPiecePage(fixture, vp, async (page) => {
+          const readVisibility = () =>
+            page.evaluate(() => {
+              const root = document.querySelector<HTMLElement>(
+                '[data-slot="review-center"]',
+              )!;
+              const riskRect = root
+                .querySelector<HTMLElement>(
+                  '[data-slot="review-active-risk-badge"]',
+                )!
+                .getBoundingClientRect();
+              const titleRect = root
+                .querySelector<HTMLElement>('[data-slot="review-active-title"]')!
+                .getBoundingClientRect();
+              const reasonRect = root
+                .querySelector<HTMLElement>(
+                  '[data-slot="review-active-risk-reason"]',
+                )!
+                .getBoundingClientRect();
+              return {
+                activeItem: root.getAttribute("data-active-item"),
+                pending: root.getAttribute("data-pending-count"),
+                innerHeight: window.innerHeight,
+                riskTop: riskRect.top,
+                riskBottom: riskRect.bottom,
+                titleTop: titleRect.top,
+                titleBottom: titleRect.bottom,
+                reasonTop: reasonRect.top,
+                reasonBottom: reasonRect.bottom,
+              };
+            });
+
+          // Scroll down to action buttons so the card top is offscreen before tapping Approve twice (80ms apart).
+          const approveBtn = page.locator(
+            'button[data-review-action="approve"]',
+          );
+          await approveBtn.scrollIntoViewIfNeeded();
+          await approveBtn.tap();
+
+          // Immediately after first pointer advance, new item's risk badge, title, and reason are fully visible.
+          const afterFirst = await readVisibility();
+          expect(afterFirst.activeItem).toBe("rev-legend-contrast-tokens");
+          expect(afterFirst.pending).toBe("4");
+          expect(afterFirst.riskTop).toBeGreaterThanOrEqual(0);
+          expect(afterFirst.titleTop).toBeGreaterThanOrEqual(0);
+          expect(afterFirst.reasonBottom).toBeLessThanOrEqual(
+            afterFirst.innerHeight + 1,
+          );
+
+          // Second tap 80ms later on Approve must be guarded (does NOT decide item 2).
+          await page.waitForTimeout(80);
+          await approveBtn.tap();
+          const after80ms = await readVisibility();
+          expect(after80ms.activeItem).toBe("rev-legend-contrast-tokens");
+          expect(after80ms.pending).toBe("4");
+
+          // Wait past guard window, then double-tap Reject 250ms apart -> decides ONLY item 2, reveals item 3 top.
+          await page.waitForTimeout(DOUBLE_TAP_GUARD_MS + 60);
+          const rejectBtn = page.locator('button[data-review-action="reject"]');
+          await rejectBtn.scrollIntoViewIfNeeded();
+          await rejectBtn.tap();
+          await page.waitForTimeout(250);
+          await rejectBtn.tap();
+          const after250ms = await readVisibility();
+          expect(after250ms.activeItem).toBe("rev-parcel-chip-wrap");
+          expect(after250ms.pending).toBe("3");
+          expect(after250ms.riskTop).toBeGreaterThanOrEqual(0);
+          expect(after250ms.titleTop).toBeGreaterThanOrEqual(0);
+          expect(after250ms.reasonBottom).toBeLessThanOrEqual(
+            after250ms.innerHeight + 1,
+          );
+
+          // Wait past guard window, then double-tap Skip 80ms apart -> decides ONLY item 3, reveals item 4 top.
+          await page.waitForTimeout(DOUBLE_TAP_GUARD_MS + 60);
+          const skipBtn = page.locator('button[data-review-action="skip"]');
+          await skipBtn.scrollIntoViewIfNeeded();
+          await skipBtn.tap();
+          await page.waitForTimeout(80);
+          await skipBtn.tap();
+          const afterSkip80ms = await readVisibility();
+          expect(afterSkip80ms.activeItem).toBe("rev-route-badge-offset");
+          expect(afterSkip80ms.pending).toBe("2");
+          expect(afterSkip80ms.riskTop).toBeGreaterThanOrEqual(0);
+          expect(afterSkip80ms.titleTop).toBeGreaterThanOrEqual(0);
+          expect(afterSkip80ms.reasonBottom).toBeLessThanOrEqual(
+            afterSkip80ms.innerHeight + 1,
+          );
+        });
+      }
+    },
+    45_000,
   );
 });
 

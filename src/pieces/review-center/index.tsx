@@ -111,7 +111,8 @@ export const REVIEW_ACTION_META: Record<ReviewAction, ReviewActionMeta> = {
     shortcut: "s",
     label: "Skip",
     pastLabel: "Skipped",
-    description: "Skip this item for now and advance to the next item",
+    description:
+      "Skip this item without a decision and advance to the next item",
     buttonVariant: "outline",
     badgeVariant: "muted",
   },
@@ -123,13 +124,15 @@ export const DEFAULT_RISK_SOURCE_NOTE_TEXT =
 export const EMPTY_QUEUE_TEXT = "No items in the review queue.";
 export const ALL_REVIEWED_HEADING_TEXT = "Review queue complete";
 export const ALL_REVIEWED_BODY_TEXT =
-  "Every queued item has a local review decision. Reset the queue to practice again.";
+  "All queued items have a local review decision (Approve, Edit, or Reject). Reset the queue to practice again.";
 export const TIME_NOT_RECORDED_TEXT = "Time not recorded";
 export const SHORTCUT_LEGEND_TEXT =
   "Shortcuts: A Approve · E Edit · R Reject · S Skip (paused while typing)";
 export const SHORTCUTS_DISABLED_TEXT =
   "Keyboard shortcuts disabled; use the action buttons below.";
 export const MAX_REVIEW_ITEMS = 50;
+export const DOUBLE_TAP_GUARD_MS = 450;
+export const DOUBLE_TAP_RADIUS_PX = 48;
 
 const SINGLE_LINE_UNSAFE_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/;
@@ -235,6 +238,14 @@ export interface ReviewCenterActiveChangeEvent {
 export interface ReviewCenterResetEvent {
   restoredCount: number;
   activeItem: ReviewCenterResolvedItem | null;
+}
+
+export interface ReviewPointerTransitionSnapshot {
+  decidedItemId: string;
+  action: ReviewAction;
+  x: number;
+  y: number;
+  timestampMs: number;
 }
 
 export interface ReviewCenterProps {
@@ -379,11 +390,60 @@ export function formatQueuePosition(
   activeIndex: number,
   pendingCount: number,
   totalCount: number,
+  skippedCount = 0,
 ): string {
   if (totalCount === 0) return "0 items";
-  if (pendingCount === 0) return `All ${totalCount} reviewed`;
+  if (pendingCount === 0) {
+    if (skippedCount > 0) {
+      const decidedCount = Math.max(0, totalCount - skippedCount);
+      return `${decidedCount} decided · ${skippedCount} skipped`;
+    }
+    return `All ${totalCount} decided`;
+  }
   const clamped = Math.max(0, Math.min(activeIndex, pendingCount - 1));
   return `${clamped + 1} of ${pendingCount} pending`;
+}
+
+export function formatCompletionBody(
+  decidedCount: number,
+  skippedCount: number,
+): string {
+  if (skippedCount <= 0) {
+    return ALL_REVIEWED_BODY_TEXT;
+  }
+  if (decidedCount <= 0) {
+    const noun = skippedCount === 1 ? "item was" : "items were";
+    return `All ${skippedCount} queued ${noun} skipped with no review decisions recorded. Skipped items do not return automatically; reset the queue to practice again.`;
+  }
+  const decidedNoun = decidedCount === 1 ? "item has" : "items have";
+  const skippedNoun = skippedCount === 1 ? "item was" : "items were";
+  return `${decidedCount} ${decidedNoun} a local review decision and ${skippedCount} ${skippedNoun} skipped without a decision. Skipped items do not return automatically; reset the queue to practice again.`;
+}
+
+export function isGuardedDuplicatePointerAction(
+  previous: ReviewPointerTransitionSnapshot | null,
+  currentItemId: string,
+  action: ReviewAction,
+  x: number,
+  y: number,
+  nowMs: number,
+  detail: number,
+  guardMs: number = DOUBLE_TAP_GUARD_MS,
+  radiusPx: number = DOUBLE_TAP_RADIUS_PX,
+): boolean {
+  if (!previous || previous.decidedItemId === currentItemId) return false;
+  if (detail >= 2) return true;
+  const elapsedMs = nowMs - previous.timestampMs;
+  if (elapsedMs < 0 || elapsedMs >= guardMs) return false;
+  if (previous.action === action) return true;
+  return Math.hypot(x - previous.x, y - previous.y) <= radiusPx;
+}
+
+function getMonotonicNowMs(): number {
+  return typeof performance !== "undefined" &&
+    typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
 }
 
 export function formatDecisionSummary(
@@ -652,6 +712,62 @@ function eventTargetsRoot(
   return Boolean(active && rootEl.contains(active));
 }
 
+function getFocusedElementForShortcut(
+  event: KeyboardEvent,
+  doc: Document,
+): Element | null {
+  const active = getDeepActiveElement(doc);
+  if (active && active !== doc.body && active !== doc.documentElement) {
+    return active;
+  }
+  const path =
+    typeof event.composedPath === "function" ? event.composedPath() : [];
+  for (const node of path) {
+    if (
+      node instanceof Element &&
+      node !== doc.body &&
+      node !== doc.documentElement
+    ) {
+      return node;
+    }
+  }
+  return null;
+}
+
+function isShortcutAllowedForFocus(
+  event: KeyboardEvent,
+  rootEl: HTMLElement,
+  activeItemId: string,
+  doc: Document,
+): boolean {
+  const focused = getFocusedElementForShortcut(event, doc);
+  if (!focused) return true;
+
+  const queueItemEl = focused.closest("[data-queue-item]");
+  if (queueItemEl) {
+    return queueItemEl.getAttribute("data-queue-item") === activeItemId;
+  }
+
+  if (focused.closest("[data-review-reset]")) {
+    return false;
+  }
+
+  const activeCardEl = focused.closest('[data-slot="review-active-card"]');
+  if (activeCardEl && rootEl.contains(activeCardEl)) {
+    return true;
+  }
+
+  if (
+    focused.closest(
+      'button, a[href], summary, [tabindex]:not([tabindex="-1"])',
+    )
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
 function ensureInViewport(el: HTMLElement | null): void {
   if (!el) return;
   const win = el.ownerDocument?.defaultView;
@@ -659,6 +775,20 @@ function ensureInViewport(el: HTMLElement | null): void {
   const rect = el.getBoundingClientRect();
   if (rect.top < 0 || rect.bottom > win.innerHeight) {
     el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+
+function revealActiveReviewTop(
+  cardEl: HTMLElement | null,
+  reasonEl: HTMLElement | null,
+): void {
+  if (!cardEl) return;
+  const win = cardEl.ownerDocument?.defaultView;
+  if (!win) return;
+  const cardRect = cardEl.getBoundingClientRect();
+  const reasonRect = reasonEl ? reasonEl.getBoundingClientRect() : cardRect;
+  if (cardRect.top < 0 || reasonRect.bottom > win.innerHeight) {
+    cardEl.scrollIntoView({ block: "start", inline: "nearest" });
   }
 }
 
@@ -730,6 +860,9 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
   const [liveMessage, setLiveMessage] = React.useState("");
 
   const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const activeCardRef = React.useRef<HTMLDivElement | null>(null);
+  const activeRiskReasonRef = React.useRef<HTMLParagraphElement | null>(null);
+  const completeCardRef = React.useRef<HTMLDivElement | null>(null);
   const actionButtonRefs = React.useRef<Map<ReviewAction, HTMLButtonElement>>(
     new Map(),
   );
@@ -738,6 +871,19 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
   const detailsTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const pendingFocusRef = React.useRef<PendingFocusTarget | null>(null);
   const nextClickSourceRef = React.useRef<ReviewActionSource>("pointer");
+  const heldDecisionKeysRef = React.useRef<Set<string>>(new Set());
+  const suppressRepeatClickRef = React.useRef(false);
+  const lastDecidedItemIdRef = React.useRef<string | null>(null);
+  const lastPointerTransitionRef =
+    React.useRef<ReviewPointerTransitionSnapshot | null>(null);
+  const lastButtonPointerDownRef = React.useRef<{
+    itemId: string;
+    action: ReviewAction;
+    x: number;
+    y: number;
+    timestampMs: number;
+    guarded: boolean;
+  } | null>(null);
 
   const noteInputId = React.useId();
 
@@ -776,9 +922,42 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
     return counts;
   }, [decisions]);
 
+  const substantiveDecisionCount =
+    countsByAction.approve + countsByAction.edit + countsByAction.reject;
+
+  React.useEffect(() => {
+    const win = rootRef.current?.ownerDocument?.defaultView;
+    if (!win) return;
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " ") {
+        heldDecisionKeysRef.current.delete(event.key);
+        suppressRepeatClickRef.current = false;
+      }
+      const shortcut = resolveReviewShortcutAction(event.key);
+      if (shortcut) {
+        heldDecisionKeysRef.current.delete(`shortcut:${shortcut}`);
+      }
+    };
+    const handleBlur = () => {
+      heldDecisionKeysRef.current.clear();
+      suppressRepeatClickRef.current = false;
+      lastButtonPointerDownRef.current = null;
+    };
+    win.addEventListener("keyup", handleKeyUp, true);
+    win.addEventListener("blur", handleBlur);
+    return () => {
+      win.removeEventListener("keyup", handleKeyUp, true);
+      win.removeEventListener("blur", handleBlur);
+    };
+  }, []);
+
   const commitAction = React.useCallback(
     (action: ReviewAction, source: ReviewActionSource) => {
       if (!activeItem) return;
+      if (lastDecidedItemIdRef.current === activeItem.id) return;
+      lastDecidedItemIdRef.current = activeItem.id;
+      suppressRepeatClickRef.current = false;
+
       const meta = REVIEW_ACTION_META[action];
       const rawNote = draftNotesById[activeItem.id] ?? "";
       const trimmedNote = rawNote.trim();
@@ -797,6 +976,11 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
       const nextPendingIndex = nextItem
         ? nextRemaining.findIndex((item) => item.id === nextItem.id)
         : -1;
+
+      const nextSkippedCount =
+        countsByAction.skip + (action === "skip" ? 1 : 0);
+      const nextSubstantiveCount =
+        substantiveDecisionCount + (action === "skip" ? 0 : 1);
 
       const decision: ReviewCenterDecision = {
         item: activeItem,
@@ -819,10 +1003,15 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
       pendingFocusRef.current =
         nextItem !== null ? { kind: "action", action } : { kind: "reset" };
 
+      const completionAnnouncement =
+        nextSkippedCount > 0
+          ? `${ALL_REVIEWED_HEADING_TEXT}: ${nextSubstantiveCount} decided, ${nextSkippedCount} skipped without a decision.`
+          : `${ALL_REVIEWED_HEADING_TEXT}: all ${model.summary.totalCount} items decided.`;
+
       setLiveMessage(
         nextItem
-          ? `${meta.pastLabel}: ${activeItem.title}. Next up (${REVIEW_RISK_LABELS[nextItem.riskLevel]}, ${formatQueuePosition(nextPendingIndex, nextRemaining.length, model.summary.totalCount)}): ${nextItem.title}.`
-          : `${meta.pastLabel}: ${activeItem.title}. ${ALL_REVIEWED_HEADING_TEXT}.`,
+          ? `${meta.pastLabel}: ${activeItem.title}. Next up (${REVIEW_RISK_LABELS[nextItem.riskLevel]}, ${formatQueuePosition(nextPendingIndex, nextRemaining.length, model.summary.totalCount, nextSkippedCount)}): ${nextItem.title}.`
+          : `${meta.pastLabel}: ${activeItem.title}. ${completionAnnouncement}`,
       );
 
       onDecision?.({
@@ -842,6 +1031,8 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
     },
     [
       activeItem,
+      countsByAction.skip,
+      substantiveDecisionCount,
       draftNotesById,
       pendingItems,
       decisions.length,
@@ -851,13 +1042,135 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
     ],
   );
 
+  const handleActionButtonPointerDown = React.useCallback(
+    (
+      action: ReviewAction,
+      event: React.PointerEvent<HTMLButtonElement>,
+    ) => {
+      suppressRepeatClickRef.current = false;
+      if (!activeItem) return;
+      const nowMs = getMonotonicNowMs();
+      const guarded =
+        lastDecidedItemIdRef.current === activeItem.id ||
+        isGuardedDuplicatePointerAction(
+          lastPointerTransitionRef.current,
+          activeItem.id,
+          action,
+          event.clientX,
+          event.clientY,
+          nowMs,
+          1,
+        );
+      lastButtonPointerDownRef.current = {
+        itemId: activeItem.id,
+        action,
+        x: event.clientX,
+        y: event.clientY,
+        timestampMs: nowMs,
+        guarded,
+      };
+      if (guarded) {
+        event.preventDefault();
+      }
+    },
+    [activeItem],
+  );
+
+  const handleActionButtonPointerCancel = React.useCallback(() => {
+    lastButtonPointerDownRef.current = null;
+  }, []);
+
+  const handleActionButtonKeyDown = React.useCallback(
+    (event: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      lastButtonPointerDownRef.current = null;
+      if (event.repeat || heldDecisionKeysRef.current.has(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Enter") {
+          suppressRepeatClickRef.current = true;
+        }
+        return;
+      }
+      heldDecisionKeysRef.current.add(event.key);
+      suppressRepeatClickRef.current = false;
+      nextClickSourceRef.current = "keyboard-button";
+    },
+    [],
+  );
+
+  const handleActionButtonClick = React.useCallback(
+    (action: ReviewAction, event: React.MouseEvent<HTMLButtonElement>) => {
+      if (!activeItem) return;
+      if (lastDecidedItemIdRef.current === activeItem.id) return;
+      if (suppressRepeatClickRef.current) {
+        suppressRepeatClickRef.current = false;
+        return;
+      }
+
+      const nowMs = getMonotonicNowMs();
+      const recentPointerDown = lastButtonPointerDownRef.current;
+      lastButtonPointerDownRef.current = null;
+
+      const matchedPointerDown =
+        recentPointerDown !== null &&
+        recentPointerDown.itemId === activeItem.id &&
+        recentPointerDown.action === action &&
+        nowMs - recentPointerDown.timestampMs < 1000
+          ? recentPointerDown
+          : null;
+
+      const isPointerClick = event.detail > 0 || matchedPointerDown !== null;
+      const clickX = matchedPointerDown ? matchedPointerDown.x : event.clientX;
+      const clickY = matchedPointerDown ? matchedPointerDown.y : event.clientY;
+
+      if (isPointerClick) {
+        const blockedByGuard =
+          Boolean(matchedPointerDown?.guarded) ||
+          isGuardedDuplicatePointerAction(
+            lastPointerTransitionRef.current,
+            activeItem.id,
+            action,
+            clickX,
+            clickY,
+            nowMs,
+            event.detail,
+          );
+        if (blockedByGuard) {
+          event.preventDefault();
+          revealActiveReviewTop(
+            activeCardRef.current,
+            activeRiskReasonRef.current,
+          );
+          return;
+        }
+        lastPointerTransitionRef.current = {
+          decidedItemId: activeItem.id,
+          action,
+          x: clickX,
+          y: clickY,
+          timestampMs: nowMs,
+        };
+      } else {
+        lastPointerTransitionRef.current = null;
+      }
+
+      const source = isPointerClick ? "pointer" : nextClickSourceRef.current;
+      nextClickSourceRef.current = "pointer";
+      commitAction(action, source);
+    },
+    [activeItem, commitAction],
+  );
+
   const handleSelectPendingItem = React.useCallback(
     (item: ReviewCenterResolvedItem, index: number) => {
       if (activeItem?.id === item.id) return;
+      lastPointerTransitionRef.current = null;
+      lastButtonPointerDownRef.current = null;
       setActiveItemId(item.id);
       setDetailsOpen(false);
       setLiveMessage(
-        `Selected ${REVIEW_RISK_LABELS[item.riskLevel]} item (${formatQueuePosition(index, pendingItems.length, model.summary.totalCount)}): ${item.title}.`,
+        `Selected ${REVIEW_RISK_LABELS[item.riskLevel]} item (${formatQueuePosition(index, pendingItems.length, model.summary.totalCount, countsByAction.skip)}): ${item.title}.`,
       );
       onActiveItemChange?.({
         item,
@@ -869,6 +1182,7 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
     },
     [
       activeItem?.id,
+      countsByAction.skip,
       pendingItems.length,
       model.summary.totalCount,
       onActiveItemChange,
@@ -879,6 +1193,9 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
     if (!model.allowReset) return;
     const firstItem = model.items[0] ?? null;
     const restoredCount = decisions.length;
+    lastDecidedItemIdRef.current = null;
+    lastPointerTransitionRef.current = null;
+    lastButtonPointerDownRef.current = null;
     setDecisions([]);
     setDraftNotesById({});
     setActiveItemId(firstItem?.id ?? null);
@@ -923,8 +1240,11 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
         null;
       if (target) {
         target.focus({ preventScroll: true });
-        ensureInViewport(target);
       }
+      revealActiveReviewTop(
+        activeCardRef.current,
+        activeRiskReasonRef.current,
+      );
       return;
     }
 
@@ -933,8 +1253,11 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
       const target = actionButtonRefs.current.get("approve") ?? null;
       if (target) {
         target.focus({ preventScroll: true });
-        ensureInViewport(target);
       }
+      revealActiveReviewTop(
+        activeCardRef.current,
+        activeRiskReasonRef.current,
+      );
       return;
     }
 
@@ -945,6 +1268,15 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
         : completeHeadingRef.current;
       if (target) {
         target.focus({ preventScroll: true });
+      }
+      const cardEl = completeCardRef.current;
+      if (cardEl) {
+        const win = cardEl.ownerDocument?.defaultView;
+        const rect = cardEl.getBoundingClientRect();
+        if (win && (rect.top < 0 || rect.top > win.innerHeight - 80)) {
+          cardEl.scrollIntoView({ block: "start", inline: "nearest" });
+        }
+      } else {
         ensureInViewport(target);
       }
     }
@@ -995,11 +1327,24 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
         }
       }
 
-      if (keyEvent.repeat) {
-        keyEvent.preventDefault();
+      if (!isShortcutAllowedForFocus(keyEvent, rootEl, activeItem.id, doc)) {
         return;
       }
 
+      const heldKey = `shortcut:${shortcutAction}`;
+      if (
+        keyEvent.repeat ||
+        (keyEvent.isTrusted && heldDecisionKeysRef.current.has(heldKey))
+      ) {
+        keyEvent.preventDefault();
+        return;
+      }
+      if (keyEvent.isTrusted) {
+        heldDecisionKeysRef.current.add(heldKey);
+      }
+
+      lastPointerTransitionRef.current = null;
+      lastButtonPointerDownRef.current = null;
       keyEvent.preventDefault();
       commitAction(shortcutAction, "keyboard-shortcut");
     };
@@ -1032,6 +1377,11 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
     activeIndex,
     pendingItems.length,
     model.summary.totalCount,
+    countsByAction.skip,
+  );
+  const completionBodyText = formatCompletionBody(
+    substantiveDecisionCount,
+    countsByAction.skip,
   );
   const riskSummaryText = formatRiskSummary(model.summary.countsByRisk);
   const hasActiveDetails = Boolean(
@@ -1055,6 +1405,8 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
         data-active-risk={activeItem?.riskLevel ?? ""}
         data-pending-count={String(pendingItems.length)}
         data-decided-count={String(decisions.length)}
+        data-substantive-count={String(substantiveDecisionCount)}
+        data-skipped-count={String(countsByAction.skip)}
         data-total-count={String(model.summary.totalCount)}
         data-queue-state={
           model.summary.totalCount === 0
@@ -1129,8 +1481,9 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
         ) : activeItem === null ? (
           /* Completion state */
           <Card
+            ref={completeCardRef}
             data-slot="review-complete"
-            className="min-w-0 gap-3 border bg-card p-4 shadow-xs"
+            className="min-w-0 scroll-mt-3 gap-3 border bg-card p-4 shadow-xs"
           >
             <div className="flex min-w-0 flex-col gap-1">
               <h3
@@ -1141,8 +1494,11 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
               >
                 {ALL_REVIEWED_HEADING_TEXT}
               </h3>
-              <p className="m-0 min-w-0 [overflow-wrap:anywhere] text-sm text-muted-foreground">
-                {ALL_REVIEWED_BODY_TEXT}
+              <p
+                data-slot="review-complete-body"
+                className="m-0 min-w-0 [overflow-wrap:anywhere] text-sm text-muted-foreground"
+              >
+                {completionBodyText}
               </p>
             </div>
 
@@ -1152,13 +1508,17 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
             >
               {REVIEW_ACTIONS.map((action) => {
                 const meta = REVIEW_ACTION_META[action];
+                const countLabel =
+                  action === "skip"
+                    ? "Skipped (no decision)"
+                    : meta.pastLabel;
                 return (
                   <Badge
                     key={action}
                     variant={meta.badgeVariant}
                     data-complete-action-count={action}
                   >
-                    {meta.pastLabel}: {countsByAction[action]}
+                    {countLabel}: {countsByAction[action]}
                   </Badge>
                 );
               })}
@@ -1191,7 +1551,9 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
                           {REVIEW_RISK_LABELS[entry.item.riskLevel]}
                         </Badge>
                         <Badge size="compact" variant={meta.badgeVariant}>
-                          {meta.pastLabel}
+                          {entry.action === "skip"
+                            ? "Skipped (no decision)"
+                            : meta.pastLabel}
                         </Badge>
                       </div>
                     </div>
@@ -1229,11 +1591,12 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
           <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(240px,290px)]">
             {/* Active item card */}
             <Card
+              ref={activeCardRef}
               data-slot="review-active-card"
               data-item-id={activeItem.id}
               data-risk-level={activeItem.riskLevel}
               className={cn(
-                "min-w-0 gap-3.5 border bg-card p-4 shadow-xs",
+                "min-w-0 scroll-mt-3 gap-3.5 border bg-card p-4 shadow-xs",
                 riskAccentBorderClass(activeItem.riskLevel),
               )}
             >
@@ -1266,6 +1629,7 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
                 </h3>
 
                 <p
+                  ref={activeRiskReasonRef}
                   data-slot="review-active-risk-reason"
                   className="m-0 min-w-0 [overflow-wrap:anywhere] rounded-md border border-border/80 bg-muted/40 px-2.5 py-1.5 text-xs text-foreground"
                 >
@@ -1300,7 +1664,14 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
 
               {/* Collapsible proposed change & structured details */}
               {hasActiveDetails ? (
-                <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen}>
+                <Collapsible
+                  open={detailsOpen}
+                  onOpenChange={(open) => {
+                    lastPointerTransitionRef.current = null;
+                    lastButtonPointerDownRef.current = null;
+                    setDetailsOpen(open);
+                  }}
+                >
                   <CollapsibleTrigger asChild>
                     <Button
                       ref={detailsTriggerRef}
@@ -1365,6 +1736,8 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
                   rows={2}
                   value={activeDraftNote}
                   onChange={(event) => {
+                    lastPointerTransitionRef.current = null;
+                    lastButtonPointerDownRef.current = null;
                     const value = event.target.value;
                     setDraftNotesById((prev) => ({
                       ...prev,
@@ -1404,20 +1777,14 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
                           model.enableShortcuts ? meta.shortcut : undefined
                         }
                         aria-label={`${meta.label} (${meta.key}): ${activeItem.title}`}
-                        onKeyDown={(event) => {
-                          guardButtonRepeat(event);
-                          if (
-                            !event.repeat &&
-                            (event.key === "Enter" || event.key === " ")
-                          ) {
-                            nextClickSourceRef.current = "keyboard-button";
-                          }
-                        }}
-                        onClick={() => {
-                          const source = nextClickSourceRef.current;
-                          nextClickSourceRef.current = "pointer";
-                          commitAction(action, source);
-                        }}
+                        onPointerDown={(event) =>
+                          handleActionButtonPointerDown(action, event)
+                        }
+                        onPointerCancel={handleActionButtonPointerCancel}
+                        onKeyDown={handleActionButtonKeyDown}
+                        onClick={(event) =>
+                          handleActionButtonClick(action, event)
+                        }
                         className="h-auto! min-h-11 min-w-11 max-w-full shrink! cursor-pointer justify-between gap-2 px-3! py-2! whitespace-normal! [overflow-wrap:anywhere]"
                       >
                         <span className="min-w-0 [overflow-wrap:anywhere] text-left">
@@ -1510,7 +1877,7 @@ export function ReviewCenter(props: ReviewCenterProps): React.ReactElement {
                   className="mt-1 flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-muted/25 p-2.5 text-xs"
                 >
                   <span className="font-medium text-foreground">
-                    Reviewed this session ({decisions.length})
+                    Handled this session ({decisions.length})
                   </span>
                   <span className="min-w-0 [overflow-wrap:anywhere] text-muted-foreground">
                     {formatDecisionSummary(countsByAction)}
