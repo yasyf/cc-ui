@@ -8795,6 +8795,14 @@ describe("live updates, events, and sandboxed custom block", () => {
     "phone charts render legible non-clipping axes at 320px/390px, keep every bar label including desktop, and phone Mermaid/DOT enlargement grows with pan",
     async () => {
       const glazeLabels = ["celadon_blue", "tenmoku", "shino_white", "ash", "copper_red"];
+      const orchardLabels = [
+        "honeycrisp_north",
+        "fuji_lowfield",
+        "bramley_hedge",
+        "pink_lady_east",
+        "braeburn_ridge",
+        "russet_south",
+      ];
       const doc: PageDoc = {
         title: "Phone Chart and Diagram Readability",
         blocks: [
@@ -8825,6 +8833,22 @@ describe("live updates, events, and sandboxed custom block", () => {
               { x: "shino_white", y: 9 },
               { x: "ash", y: 15 },
               { x: "copper_red", y: 21 },
+            ],
+          },
+          {
+            kind: "chart",
+            id: "phone-bar-6",
+            title: "Harvest crates by orchard block",
+            chartType: "bar",
+            xLabel: "Orchard block",
+            yLabel: "Crates",
+            data: [
+              { x: "honeycrisp_north", y: 24 },
+              { x: "fuji_lowfield", y: 19 },
+              { x: "bramley_hedge", y: 31 },
+              { x: "pink_lady_east", y: 27 },
+              { x: "braeburn_ridge", y: 15 },
+              { x: "russet_south", y: 22 },
             ],
           },
           {
@@ -8893,7 +8917,7 @@ describe("live updates, events, and sandboxed custom block", () => {
 
           const chartMetrics = await page.evaluate(() => {
             const root = document.querySelector("cc-page")!.shadowRoot!;
-            return ["phone-bar", "phone-bar-5", "phone-line"].map((key) => {
+            return ["phone-bar", "phone-bar-5", "phone-bar-6", "phone-line"].map((key) => {
               const svg = root.querySelector<SVGSVGElement>(`[data-cc-visual-key="${key}"] svg.cc-svg-chart`)!;
               const svgRect = svg.getBoundingClientRect();
               const cs = getComputedStyle(svg);
@@ -8987,59 +9011,89 @@ describe("live updates, events, and sandboxed custom block", () => {
           expect(bar5.bars.length).toBe(5);
           expect(bar5.bars.every((b) => b.inside)).toBe(true);
 
+          const bar6 = chartMetrics.find((m) => m.key === "phone-bar-6")!;
+          expect(bar6.bars.length).toBe(6);
+          expect(bar6.bars.every((b) => b.inside)).toBe(true);
+          if (width === 390) {
+            for (const name of orchardLabels) {
+              expect(bar6.labels).toContain(name);
+            }
+          }
+
           const line = chartMetrics.find((m) => m.key === "phone-line")!;
           expect(line.labels).toContain("Before");
           expect(line.labels).toContain("After");
 
           if (width <= 390) {
-            const chartZoom = await page.evaluate(() => {
-              const root = document.querySelector("cc-page")!.shadowRoot!;
-              const trigger = root.querySelector<HTMLButtonElement>('[data-cc-visual-key="phone-bar-5"] button[data-cc-zoom-visual]')!;
-              const svg = trigger.querySelector<SVGSVGElement>("svg")!;
-              const svgRect = svg.getBoundingClientRect();
-              const tick = svg.querySelector<SVGTextElement>("text.cc-chart-tick")!;
-              const tickRect = tick.getBoundingClientRect();
-              const inlineFontPx = parseFloat(getComputedStyle(tick).fontSize) * (svgRect.width / svg.viewBox.baseVal.width);
-              trigger.click();
-              const dialog = root.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!;
-              const stage = dialog.querySelector<HTMLElement>(".cc-lightbox-stage")!;
-              const lbSvg = stage.querySelector<SVGSVGElement>("svg")!;
-              const lbRect = lbSvg.getBoundingClientRect();
-              const lbTick = lbSvg.querySelector<SVGTextElement>("text.cc-chart-tick")!;
-              const lbTickRect = lbTick.getBoundingClientRect();
-              const lbFontPx = parseFloat(getComputedStyle(lbTick).fontSize) * (lbRect.width / lbSvg.viewBox.baseVal.width);
-              stage.scrollLeft = 80;
-              return {
-                open: dialog.open,
-                widthRatio: lbRect.width / svgRect.width,
-                inlineFontPx,
-                lbFontPx,
-                fontRatio: lbFontPx / inlineFontPx,
-                textHeightRatio: lbTickRect.height / tickRect.height,
-                textWidthRatio: lbTickRect.width / tickRect.width,
-                canPan: stage.scrollLeft > 0,
-                dialogFits: dialog.getBoundingClientRect().right <= window.innerWidth + 1,
-                pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-              };
-            });
+            for (const chartKey of ["phone-bar-5", "phone-bar-6"] as const) {
+              const chartZoom = await page.evaluate((k) => {
+                const root = document.querySelector("cc-page")!.shadowRoot!;
+                const trigger = root.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${k}"] button[data-cc-zoom-visual]`)!;
+                const svg = trigger.querySelector<SVGSVGElement>("svg")!;
+                const svgRect = svg.getBoundingClientRect();
+                const tick = svg.querySelector<SVGTextElement>("text.cc-chart-tick")!;
+                const tickRect = tick.getBoundingClientRect();
+                const inlineFontPx = parseFloat(getComputedStyle(tick).fontSize) * (svgRect.width / svg.viewBox.baseVal.width);
+                const inlineCategories = Array.from(svg.querySelectorAll<SVGTextElement>("text.cc-chart-tick"))
+                  .map((t) => (t.textContent ?? "").trim())
+                  .filter((text) => Number.isNaN(Number(text)));
+                const inlineAspect = svg.viewBox.baseVal.width / svg.viewBox.baseVal.height;
+                trigger.click();
+                const dialog = root.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!;
+                const stage = dialog.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+                const lbSvg = stage.querySelector<SVGSVGElement>("svg")!;
+                const lbRect = lbSvg.getBoundingClientRect();
+                const lbTick = lbSvg.querySelector<SVGTextElement>("text.cc-chart-tick")!;
+                const lbTickRect = lbTick.getBoundingClientRect();
+                const lbFontPx = parseFloat(getComputedStyle(lbTick).fontSize) * (lbRect.width / lbSvg.viewBox.baseVal.width);
+                const lbCategories = Array.from(lbSvg.querySelectorAll<SVGTextElement>("text.cc-chart-tick"))
+                  .map((t) => (t.textContent ?? "").trim())
+                  .filter((text) => Number.isNaN(Number(text)));
+                const lbAspect = lbSvg.viewBox.baseVal.width / lbSvg.viewBox.baseVal.height;
+                stage.scrollLeft = 80;
+                return {
+                  open: dialog.open,
+                  widthRatio: lbRect.width / svgRect.width,
+                  heightRatio: lbRect.height / svgRect.height,
+                  inlineFontPx,
+                  lbFontPx,
+                  fontRatio: lbFontPx / inlineFontPx,
+                  textHeightRatio: lbTickRect.height / tickRect.height,
+                  textWidthRatio: lbTickRect.width / tickRect.width,
+                  inlineCategories,
+                  lbCategories,
+                  aspectDiff: Math.abs(lbAspect - inlineAspect),
+                  canPan: stage.scrollLeft > 0,
+                  dialogFits: dialog.getBoundingClientRect().right <= window.innerWidth + 1,
+                  pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+                };
+              }, chartKey);
 
-            expect(chartZoom.open).toBe(true);
-            expect(chartZoom.widthRatio).toBeGreaterThanOrEqual(1.5);
-            expect(chartZoom.lbFontPx).toBeGreaterThan(chartZoom.inlineFontPx);
-            expect(chartZoom.fontRatio).toBeGreaterThanOrEqual(1.35);
-            expect(chartZoom.textHeightRatio).toBeGreaterThanOrEqual(1.35);
-            expect(chartZoom.textWidthRatio).toBeGreaterThanOrEqual(1.35);
-            expect(chartZoom.canPan).toBe(true);
-            expect(chartZoom.dialogFits).toBe(true);
-            expect(chartZoom.pageOverflow).toBe(false);
+              expect(chartZoom.open).toBe(true);
+              expect(chartZoom.widthRatio).toBeGreaterThanOrEqual(1.5);
+              expect(chartZoom.heightRatio).toBeGreaterThanOrEqual(1.5);
+              expect(chartZoom.lbFontPx).toBeGreaterThan(chartZoom.inlineFontPx);
+              expect(chartZoom.fontRatio).toBeGreaterThanOrEqual(1.45);
+              expect(chartZoom.textHeightRatio).toBeGreaterThanOrEqual(1.45);
+              expect(chartZoom.textWidthRatio).toBeGreaterThanOrEqual(1.45);
+              expect(chartZoom.aspectDiff).toBeLessThan(0.01);
+              expect(chartZoom.lbCategories).toEqual(chartZoom.inlineCategories);
+              expect(chartZoom.lbCategories.length).toBe(chartKey === "phone-bar-5" ? 5 : 6);
+              if (chartKey === "phone-bar-6" && width === 390) {
+                expect(chartZoom.lbCategories).toEqual(orchardLabels);
+              }
+              expect(chartZoom.canPan).toBe(true);
+              expect(chartZoom.dialogFits).toBe(true);
+              expect(chartZoom.pageOverflow).toBe(false);
 
-            await page.keyboard.press("Escape");
-            await page.waitForFunction(() => {
-              const root = document.querySelector("cc-page")?.shadowRoot;
-              const dialog = root?.querySelector<HTMLDialogElement>("dialog.cc-lightbox");
-              const trigger = root?.querySelector<HTMLButtonElement>('[data-cc-visual-key="phone-bar-5"] button[data-cc-zoom-visual]');
-              return Boolean(dialog && !dialog.open && trigger && root?.activeElement === trigger);
-            });
+              await page.keyboard.press("Escape");
+              await page.waitForFunction((k) => {
+                const root = document.querySelector("cc-page")?.shadowRoot;
+                const dialog = root?.querySelector<HTMLDialogElement>("dialog.cc-lightbox");
+                const trigger = root?.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${k}"] button[data-cc-zoom-visual]`);
+                return Boolean(dialog && !dialog.open && trigger && root?.activeElement === trigger);
+              }, chartKey);
+            }
           }
 
           if (width === 390) {

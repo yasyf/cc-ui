@@ -983,22 +983,11 @@ export class CcPage extends HTMLElement {
     closeBtn.textContent = "×";
     closeBtn.addEventListener("click", () => dialog.close());
 
-    const isChart = hostFig.dataset.ccVisual === "chart";
-    let sourceSvg = svg;
-    if (isChart && hostFig.dataset.ccVisualKey && (svg.viewBox?.baseVal?.width ?? 0) < 550) {
-      const block = this.#chartBlocks.get(hostFig.dataset.ccVisualKey);
-      if (block) {
-        const tmp = document.createElement("div");
-        tmp.innerHTML = renderChartSvg(block);
-        const fullSvg = tmp.querySelector<SVGSVGElement>("svg.cc-svg-chart");
-        if (fullSvg) sourceSvg = fullSvg;
-      }
-    }
-    const clone = sourceSvg.cloneNode(true) as SVGSVGElement;
+    const clone = svg.cloneNode(true) as SVGSVGElement;
     this.#prefixSvgIds(clone, `cc-lb-${++this.#lightboxSvgSeq}-`);
-    const vb = sourceSvg.viewBox?.baseVal;
-    const attrW = Number.parseFloat(sourceSvg.getAttribute("width") ?? "");
-    const attrH = Number.parseFloat(sourceSvg.getAttribute("height") ?? "");
+    const vb = svg.viewBox?.baseVal;
+    const attrW = Number.parseFloat(svg.getAttribute("width") ?? "");
+    const attrH = Number.parseFloat(svg.getAttribute("height") ?? "");
     const rect = svg.getBoundingClientRect();
     const natW = vb && vb.width > 0 ? vb.width : Number.isFinite(attrW) && attrW > 0 ? attrW : rect.width;
     const natH = vb && vb.height > 0 ? vb.height : Number.isFinite(attrH) && attrH > 0 ? attrH : rect.height;
@@ -1007,13 +996,14 @@ export class CcPage extends HTMLElement {
     }
     const availW = Math.max(240, Math.min(window.innerWidth * 0.94, 1240) - 56);
     const availH = Math.max(200, window.innerHeight * 0.92 - 124);
+    const isChart = hostFig.dataset.ccVisual === "chart";
     const inlineW = rect.width > 0 ? rect.width : natW;
     clone.style.display = "block";
     clone.style.margin = "0 auto";
     if (natW > 0 && natH > 0) {
       let targetW: number;
       if (window.innerWidth <= 640) {
-        targetW = Math.round(Math.min(natW * 2, Math.max(natW * 1.5, inlineW * 1.5)));
+        targetW = Math.round(Math.min(natW * 2, Math.max(isChart ? 560 : 0, natW * 1.5, inlineW * 1.5)));
       } else {
         targetW =
           natW > availW
