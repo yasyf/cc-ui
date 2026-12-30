@@ -5,6 +5,23 @@ import type {
   Slider as SliderPrimitive,
 } from "radix-ui";
 
+export type BadgeVariant = "default" | "secondary" | "destructive" | "outline" | "muted";
+export type BadgeSize = "default" | "compact";
+
+export declare const badgeVariants: (props?: {
+  variant?: BadgeVariant | null;
+  size?: BadgeSize | null;
+  class?: CxOptions[number];
+  className?: CxOptions[number];
+}) => string;
+
+export declare function Badge(
+  props: React.ComponentProps<"span"> &
+    VariantProps<typeof badgeVariants> & {
+      asChild?: boolean;
+    },
+): React.JSX.Element;
+
 export declare const buttonVariants: (props?: {
   variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link" | null;
   size?: "default" | "xs" | "sm" | "lg" | "icon" | "icon-xs" | "icon-sm" | "icon-lg" | null;
@@ -37,6 +54,8 @@ export declare function CollapsibleContent(
   props: React.ComponentProps<typeof CollapsiblePrimitive.CollapsibleContent>,
 ): React.JSX.Element;
 
+export declare function Input(props: React.ComponentProps<"input">): React.JSX.Element;
+
 export type SliderThumbProps = React.ComponentProps<
   typeof SliderPrimitive.Thumb
 > & {
@@ -52,3 +71,5 @@ export interface SliderProps
 }
 
 export declare function Slider(props: SliderProps): React.JSX.Element;
+
+export declare function Textarea(props: React.ComponentProps<"textarea">): React.JSX.Element;

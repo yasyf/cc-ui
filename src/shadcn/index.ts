@@ -1,3 +1,9 @@
+export {
+  Badge,
+  badgeVariants,
+  type BadgeSize,
+  type BadgeVariant,
+} from "./ui/badge.tsx";
 export { Button, buttonVariants } from "./ui/button.tsx";
 export {
   Card,
@@ -13,8 +19,10 @@ export {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "./ui/collapsible.tsx";
+export { Input } from "./ui/input.tsx";
 export {
   Slider,
   type SliderProps,
   type SliderThumbProps,
 } from "./ui/slider.tsx";
+export { Textarea } from "./ui/textarea.tsx";

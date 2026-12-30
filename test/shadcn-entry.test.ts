@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  Badge,
+  badgeVariants,
   Button,
   buttonVariants,
   Card,
@@ -17,7 +19,13 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  Input,
+  Textarea,
+  type BadgeSize,
+  type BadgeVariant,
 } from "cc-ui/shadcn";
+import { Badge as AgentSharedBadge, badgeVariants as agentSharedBadgeVariants } from "../src/pieces/agent-shared/badge.tsx";
+import { Badge as ShadcnSourceBadge, badgeVariants as shadcnSourceBadgeVariants } from "../src/shadcn/ui/badge.tsx";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const h = React.createElement;
@@ -96,8 +104,111 @@ describe("cc-ui/shadcn reusable React and style entries", () => {
       expect(css).toContain(":host");
       expect(css).toContain(".bg-primary");
       expect(css).toContain(".bg-card");
+      expect(css).toContain(".border-input");
+      expect(css).toContain(".field-sizing-content");
+      expect(css).toContain(".bg-muted");
+      expect(css).not.toContain("focus-visible\\:ring-destructive");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("renders shared Badge, Input, and Textarea with variants, refs, native attrs, and overrides", () => {
+    expect(AgentSharedBadge).toBe(ShadcnSourceBadge);
+    expect(agentSharedBadgeVariants).toBe(shadcnSourceBadgeVariants);
+
+    const badgeVariantsList: BadgeVariant[] = ["default", "secondary", "destructive", "outline", "muted"];
+    const badgeSizes: BadgeSize[] = ["default", "compact"];
+    for (const variant of badgeVariantsList) {
+      for (const size of badgeSizes) {
+        const html = renderToStaticMarkup(h(Badge, { variant, size }, variant));
+        expect(html).toContain('data-slot="badge"');
+        expect(html).toContain(`data-variant="${variant}"`);
+        expect(html).toContain(`data-size="${size}"`);
+      }
+    }
+
+    const badgeRef = React.createRef<HTMLSpanElement>();
+    const badgeEl = Badge({ ref: badgeRef, id: "drive-state", variant: "secondary", hidden: true, className: "rounded-full px-2.5", children: "Active" });
+    expect((badgeEl.props as { ref?: unknown }).ref).toBe(badgeRef);
+    const badgeHtml = renderToStaticMarkup(badgeEl);
+    expect(badgeHtml).toContain('id="drive-state"');
+    expect(badgeHtml).toContain("hidden");
+    expect(badgeHtml).toContain("rounded-full");
+    expect(badgeHtml).toContain("px-2.5");
+
+    const badgeLinkHtml = renderToStaticMarkup(
+      h(Badge, { asChild: true, variant: "outline" }, h("a", { href: "#approval" }, "Open approval")),
+    );
+    expect(badgeLinkHtml).toMatch(/^<a\b[^>]*>Open approval<\/a>$/);
+    expect(badgeLinkHtml).toContain('data-slot="badge"');
+    expect(badgeLinkHtml).toContain('href="#approval"');
+    expect(badgeVariants({ variant: "outline" })).toContain("border-border");
+
+    const inputRef = React.createRef<HTMLInputElement>();
+    const inputEl = Input({
+      ref: inputRef,
+      type: "text",
+      value: "Paused by owner",
+      disabled: true,
+      "aria-label": "Reason to stop",
+      "aria-invalid": true,
+      placeholder: "Reason (optional)",
+      className: "stop-reason-input h-auto bg-background px-2.5 py-1.5 text-xs md:text-xs",
+      onChange: () => {},
+    });
+    expect((inputEl.props as { ref?: unknown }).ref).toBe(inputRef);
+    const inputHtml = renderToStaticMarkup(inputEl);
+    expect(inputHtml).toMatch(/^<input\b[^>]*\/>$/);
+    expect(inputHtml).toContain('data-slot="input"');
+    expect(inputHtml).toContain('type="text"');
+    expect(inputHtml).toContain('value="Paused by owner"');
+    expect(inputHtml).toContain("disabled");
+    expect(inputHtml).toContain('aria-label="Reason to stop"');
+    expect(inputHtml).toContain('aria-invalid="true"');
+    expect(inputHtml).toContain("stop-reason-input");
+    expect(inputHtml).toContain("h-auto");
+    expect(inputHtml).toContain("bg-background");
+
+    const textareaRef = React.createRef<HTMLTextAreaElement>();
+    const textareaEl = Textarea({
+      ref: textareaRef,
+      id: "ask-input",
+      rows: 2,
+      value: "Check status",
+      readOnly: true,
+      "aria-label": "Ask coordinator",
+      placeholder: "Message coordinator",
+      className: "ask-input min-h-14 resize-y bg-background px-2.5 py-1.5 field-sizing-fixed",
+      onChange: () => {},
+    });
+    expect((textareaEl.props as { ref?: unknown }).ref).toBe(textareaRef);
+    const textareaHtml = renderToStaticMarkup(textareaEl);
+    expect(textareaHtml).toMatch(/^<textarea\b[^>]*>Check status<\/textarea>$/);
+    expect(textareaHtml).toContain('data-slot="textarea"');
+    expect(textareaHtml).toContain('id="ask-input"');
+    expect(textareaHtml).toContain('rows="2"');
+    expect(textareaHtml).toContain('readOnly=""');
+    expect(textareaHtml).toContain('aria-label="Ask coordinator"');
+    expect(textareaHtml).toContain("ask-input");
+    expect(textareaHtml).toContain("min-h-14");
+    expect(textareaHtml).toContain("field-sizing-fixed");
+  });
+
+  test("keeps shared solid focus ring and invalid border without pale destructive ring overrides on destructive Badge and aria-invalid fields", () => {
+    const cases = [
+      renderToStaticMarkup(h(Badge, { variant: "destructive", asChild: true }, h("a", { href: "#failed" }, "Failed"))),
+      renderToStaticMarkup(h(Input, { type: "text", "aria-invalid": true, "aria-label": "Invalid input" })),
+      renderToStaticMarkup(h(Textarea, { "aria-invalid": true, "aria-label": "Invalid textarea" })),
+    ];
+    for (const markup of cases) {
+      expect(markup).toContain("focus-visible:ring-2");
+      expect(markup).toContain("focus-visible:ring-ring");
+      expect(markup).toContain("focus-visible:ring-offset-2");
+      expect(markup).toContain("focus-visible:ring-offset-background");
+      expect(markup).toContain("forced-colors:focus-visible:[outline:2px_solid_Highlight]");
+      expect(markup).toContain("aria-invalid:border-destructive");
+      expect(markup).not.toContain("ring-destructive/");
     }
   });
 });
