@@ -1738,6 +1738,83 @@ test("chart block renders empty state, bar/line/area SVG geometry, multi-series 
   expect(pageHtml).toContain("<figcaption>Replay latency by stage.</figcaption>");
 });
 
+test("chart y-axis uses round steps and labels match gridline values for small, large, and all-zero data", () => {
+  const isRoundStep = (step: number) => {
+    const m = step / 10 ** Math.floor(Math.log10(step));
+    return [1, 2, 2.5, 5, 10].some((n) => Math.abs(m - n) < 1e-9);
+  };
+  const parseGridTicks = (svg: string, horizontal = false) =>
+    Array.from(
+      svg.matchAll(
+        /<line x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)" stroke="var\(--cc-line\)" stroke-opacity="0\.55"\/><text class="cc-chart-tick"[^>]*>([^<]+)<\/text>/g,
+      ),
+      (m) => ({ pos: Number(horizontal ? m[1] : m[2]), label: m[5]!, num: Number(m[5]) }),
+    );
+
+  const cases = [
+    { data: [{ x: "A", y: 0.02 }, { x: "B", y: 0.08 }], expectMaxBelow: 1 },
+    { data: [{ x: "A", y: 0.03 }, { x: "B", y: 0.11 }], expectMaxBelow: 1 },
+    { data: [{ x: "A", y: 0.4 }, { x: "B", y: 1.1 }] },
+    { data: [{ x: "A", y: 54 }, { x: "B", y: 75 }] },
+    { data: [{ x: "A", y: 42000 }, { x: "B", y: 123456 }] },
+    { data: [{ x: "A", y: 0 }, { x: "B", y: 0 }], allZero: true },
+  ];
+
+  for (const c of cases) {
+    const svg = renderChartSvg({ kind: "chart", chartType: "bar", data: c.data });
+    expect(svg).not.toContain("NaN");
+    expect(svg).not.toContain("Infinity");
+
+    const ticks = parseGridTicks(svg);
+    expect(ticks.length).toBeGreaterThanOrEqual(2);
+    expect(ticks[0]!.label).toBe("0");
+
+    const y0 = ticks[0]!.pos;
+    const yTop = ticks[ticks.length - 1]!.pos;
+    expect(y0).toBeGreaterThan(yTop);
+
+    const bars = Array.from(svg.matchAll(/<rect [^>]*height="([^"]+)"[^>]*><title>[^:]+: ([^<]+)<\/title><\/rect>/g));
+    const nonZeroBar = bars.find((b) => Number(b[2]) > 0);
+    const axisMax = nonZeroBar ? (Number(nonZeroBar[2]) * (y0 - yTop)) / Number(nonZeroBar[1]) : ticks[ticks.length - 1]!.num;
+    expect(axisMax).toBeGreaterThan(0);
+    if (c.expectMaxBelow !== undefined) expect(axisMax).toBeLessThan(c.expectMaxBelow);
+    if (c.allZero) expect(bars.every((b) => Number(b[1]) === 0)).toBe(true);
+
+    for (let i = 0; i < ticks.length; i++) {
+      const gridVal = ((y0 - ticks[i]!.pos) / (y0 - yTop)) * axisMax;
+      expect(Math.abs(ticks[i]!.num - gridVal)).toBeLessThan(axisMax * 1e-9);
+      if (i > 0) expect(isRoundStep(ticks[i]!.num - ticks[i - 1]!.num)).toBe(true);
+    }
+  }
+
+  const horizSvg = renderChartSvg(
+    {
+      kind: "chart",
+      chartType: "bar",
+      data: [
+        { x: "alpha_service", y: 0.04 },
+        { x: "beta_service", y: 0.11 },
+        { x: "gamma_service", y: 0.07 },
+        { x: "delta_service", y: 0.09 },
+        { x: "omega_service", y: 0.05 },
+      ],
+    },
+    { width: 320 },
+  );
+  const hTicks = parseGridTicks(horizSvg, true);
+  expect(hTicks.length).toBeGreaterThanOrEqual(2);
+  expect(hTicks[0]!.label).toBe("0");
+  const x0 = hTicks[0]!.pos;
+  const xTop = hTicks[hTicks.length - 1]!.pos;
+  expect(xTop).toBeGreaterThan(x0);
+  const hBar = /<rect [^>]*width="([^"]+)"[^>]*><title>[^:]+: ([^<]+)<\/title><\/rect>/.exec(horizSvg)!;
+  const hMax = (Number(hBar[2]) * (xTop - x0)) / Number(hBar[1]);
+  for (const t of hTicks) {
+    const gridVal = ((t.pos - x0) / (xTop - x0)) * hMax;
+    expect(Math.abs(t.num - gridVal)).toBeLessThan(hMax * 1e-9);
+  }
+});
+
 test("compare block renders recommended badge, consequence copy, highlighted code, and signed points", () => {
   const html = renderCompareBlock({
     kind: "compare",

@@ -8459,7 +8459,7 @@ describe("live updates, events, and sandboxed custom block", () => {
         expect(res.svgInViewport).toBe(true);
 
         const labelTexts = res.labels.map((l) => l.text);
-        for (const expected of ["0", "1.5", "3", "4.5", "6", "wal_core", "mvcc_lock", "btree_key", "txn_log", "Module", "Seconds"]) {
+        for (const expected of ["0", "2", "4", "6", "wal_core", "mvcc_lock", "btree_key", "txn_log", "Module", "Seconds"]) {
           expect(labelTexts).toContain(expected);
         }
         for (const label of res.labels) {
