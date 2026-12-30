@@ -97,6 +97,7 @@ const SUMMARY_STATUS_ORDER: readonly AgentStatus[] = [
 const UNSAFE_TEXT_RE =
   /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 const DAY_SEC = 86_400;
+const HOUR_SEC = 3_600;
 const DISPLAY_SNAP_EPS = 1e-9;
 
 interface ExactDecimal {
@@ -228,6 +229,29 @@ export function formatAwayClock(sec: number): string {
       : `:${String(Math.floor(seconds)).padStart(2, "0")}`;
   const prefix = day > 0 ? `+${day}d ` : "";
   return `${prefix}${hours12}:${minStr}${secStr} ${period}`;
+}
+
+/**
+ * Formats an away window duration in seconds, using hours for windows of at
+ * least one hour (`2 h`, `5 h`, `1 h 15 min`) while preserving shorter
+ * durations via `formatDurationSec`.
+ */
+export function formatAwayDuration(sec: number): string {
+  requireNonNegativeSec(sec, "AwaySummary duration");
+  const snapped =
+    Math.abs(sec - Math.round(sec)) < DISPLAY_SNAP_EPS ? Math.round(sec) : sec;
+  if (snapped < HOUR_SEC) {
+    return formatDurationSec(snapped);
+  }
+  const hours = Math.floor(snapped / HOUR_SEC);
+  const remSec = snapped - hours * HOUR_SEC;
+  if (remSec < DISPLAY_SNAP_EPS) {
+    return `${hours} h`;
+  }
+  if (HOUR_SEC - remSec < DISPLAY_SNAP_EPS) {
+    return `${hours + 1} h`;
+  }
+  return `${hours} h ${formatDurationSec(remSec)}`;
 }
 
 export function formatAwayChangeCount(count: number): string {
@@ -441,7 +465,7 @@ export function buildAwaySummaryModel(
     snapshotAtSec: props.snapshotAtSec,
     snapshotAtText: formatAwayClock(props.snapshotAtSec),
     awayDurationSec,
-    awayDurationText: formatDurationSec(awayDurationSec),
+    awayDurationText: formatAwayDuration(awayDurationSec),
     sortOrder,
     totalItemCount: props.items.length,
     changedItems,

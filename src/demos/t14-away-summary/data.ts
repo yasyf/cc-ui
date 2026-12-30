@@ -1,8 +1,4 @@
-import {
-  buildAwaySummaryModel,
-  type AwaySummaryItem,
-  type AwaySummaryModel,
-} from "../../pieces/away-summary/index.tsx";
+import type { AwaySummaryItem } from "../../pieces/away-summary/index.tsx";
 
 function secAt(hours: number, minutes: number, seconds = 0): number {
   return hours * 3600 + minutes * 60 + seconds;
@@ -14,7 +10,6 @@ export interface T14AwayCheckpoint {
   id: T14AwayCheckpointId;
   label: string;
   lastLookAtSec: number;
-  note: string;
 }
 
 export interface T14AwayInventedDetail {
@@ -43,25 +38,21 @@ export const T14_AWAY_CHECKPOINTS: readonly T14AwayCheckpoint[] = [
     id: "300",
     label: "3:00 AM",
     lastLookAtSec: secAt(3, 0),
-    note: "Full overnight window (7 changes)",
   },
   {
     id: "600",
     label: "6:00 AM",
     lastLookAtSec: secAt(6, 0),
-    note: "Morning check-in (5 changes)",
   },
   {
     id: "645",
     label: "6:45 AM",
     lastLookAtSec: secAt(6, 45),
-    note: "After rework started (2 changes)",
   },
   {
     id: "730",
     label: "7:30 AM",
     lastLookAtSec: secAt(7, 30),
-    note: "Already caught up (empty state)",
   },
 ];
 
@@ -236,12 +227,3 @@ export function getT14AwayCheckpoint(
     T14_AWAY_CHECKPOINTS.find((cp) => cp.id === id) ?? T14_AWAY_CHECKPOINTS[1]!
   );
 }
-
-export const T14_AWAY_DEFAULT_MODEL: AwaySummaryModel = buildAwaySummaryModel({
-  title: T14_AWAY_CARD_TITLE,
-  description: T14_AWAY_DESCRIPTION,
-  lastLookAtSec: getT14AwayCheckpoint(DEFAULT_T14_AWAY_CHECKPOINT_ID)
-    .lastLookAtSec,
-  snapshotAtSec: T14_AWAY_SNAPSHOT_AT_SEC,
-  items: T14_AWAY_ITEMS,
-});

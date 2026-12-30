@@ -25,6 +25,7 @@ import {
   buildAwaySummaryModel,
   formatAwayChangeCount,
   formatAwayClock,
+  formatAwayDuration,
   formatEarlierItemsNote,
   validateAwaySummaryProps,
   type AwaySummaryItem,
@@ -94,6 +95,7 @@ describe("away-summary pure model, boundary math, and validation", () => {
     expect(model.lastLookAtText).toBe("6:00 AM");
     expect(model.snapshotAtText).toBe("8:00 AM");
     expect(model.awayDurationSec).toBe(7200);
+    expect(model.awayDurationText).toBe("2 h");
     expect(model.isEmpty).toBe(false);
     expect(model.earlierCount).toBe(1);
     expect(model.changedItems.map((i) => i.id)).toEqual([
@@ -171,6 +173,14 @@ describe("away-summary pure model, boundary math, and validation", () => {
     expect(formatAwayChangeCount(1)).toBe("1 change");
     expect(formatAwayClock(0)).toBe("12:00 AM");
     expect(formatAwayClock(secAt(24 + 6, 5, 9))).toBe("+1d 6:05:09 AM");
+    expect(formatAwayDuration(0)).toBe("0 s");
+    expect(formatAwayDuration(45)).toBe("45 s");
+    expect(formatAwayDuration(1800)).toBe("30 min");
+    expect(formatAwayDuration(3600)).toBe("1 h");
+    expect(formatAwayDuration(3645)).toBe("1 h 45 s");
+    expect(formatAwayDuration(4500)).toBe("1 h 15 min");
+    expect(formatAwayDuration(7200)).toBe("2 h");
+    expect(formatAwayDuration(18000)).toBe("5 h");
   });
 
   test("throws TypeError on invalid bounds, duplicate IDs, invalid status, or unsafe text", () => {
@@ -568,6 +578,12 @@ describe("standalone t14-away-summary demo assets and browser tests", () => {
                 .map((el) => el.getBoundingClientRect())
                 .filter((r) => r.width < 44 || r.height < 44);
               const activeEl = shadow.activeElement as HTMLElement | null;
+              const activeRect = activeEl ? activeEl.getBoundingClientRect() : null;
+              const activeInViewport = activeRect
+                ? activeRect.top >= 0 &&
+                  activeRect.bottom <= window.innerHeight &&
+                  activeRect.height > 0
+                : false;
               return {
                 overflow:
                   document.documentElement.scrollWidth > window.innerWidth + 1,
@@ -576,6 +592,10 @@ describe("standalone t14-away-summary demo assets and browser tests", () => {
                 banner:
                   shadow
                     .querySelector('[data-slot="practice-banner"]')
+                    ?.textContent?.trim() ?? null,
+                awayDuration:
+                  shadow
+                    .querySelector('[data-slot="away-duration"]')
                     ?.textContent?.trim() ?? null,
                 changeCount:
                   shadow
@@ -611,6 +631,8 @@ describe("standalone t14-away-summary demo assets and browser tests", () => {
                 activeIsClose:
                   activeEl?.hasAttribute("data-opened-item-close") ?? false,
                 activeOpenId: activeEl?.dataset.awayOpen ?? null,
+                activeCheckpointId: activeEl?.dataset.checkpoint ?? null,
+                activeInViewport,
               };
             });
 
@@ -619,6 +641,7 @@ describe("standalone t14-away-summary demo assets and browser tests", () => {
           expect(first.storageCount).toBe(0);
           expect(first.undersizedCount).toBe(0);
           expect(first.banner).toBe(PRACTICE_BANNER_TEXT);
+          expect(first.awayDuration).toBe("2 h away");
           expect(first.changeCount).toBe("5 changes");
           expect(first.rowIds).toEqual([
             "t14-v2",
@@ -629,7 +652,7 @@ describe("standalone t14-away-summary demo assets and browser tests", () => {
           ]);
           expect(first.openedItemId).toBeNull();
 
-          // Open V2 from row action -> opened panel appears & focuses Close
+          // Open V2 from row action -> opened panel appears, focuses Close, and keeps Close in view
           await page.evaluate(() => {
             const shadow = document.getElementById(
               "t14-away-summary-host",
@@ -645,15 +668,76 @@ describe("standalone t14-away-summary demo assets and browser tests", () => {
           expect(openedV2.openedTitle).toBe("V2 review passed T-14 map labels");
           expect(openedV2.openedNotes).toContain("390 px phone and 1280 px desktop");
           expect(openedV2.activeIsClose).toBe(true);
+          expect(openedV2.activeInViewport).toBe(true);
           expect(openedV2.overflow).toBe(false);
 
-          // Press Escape -> closes panel and restores focus to Open V2
+          // Click Close button -> closes panel, restores focus to Open V2, and scrolls Open V2 into viewport
+          await page.evaluate(() => {
+            const shadow = document.getElementById(
+              "t14-away-summary-host",
+            )!.shadowRoot!;
+            shadow
+              .querySelector<HTMLButtonElement>(
+                "button[data-opened-item-close]",
+              )!
+              .click();
+          });
+          const afterClose = await readDemo();
+          expect(afterClose.openedItemId).toBeNull();
+          expect(afterClose.activeOpenId).toBe("t14-v2");
+          expect(afterClose.activeInViewport).toBe(true);
+
+          // Re-open V2 and close via Escape -> also restores focus and keeps Open V2 visible in viewport
+          await page.evaluate(() => {
+            const shadow = document.getElementById(
+              "t14-away-summary-host",
+            )!.shadowRoot!;
+            shadow
+              .querySelector<HTMLButtonElement>(
+                'button[data-away-open="t14-v2"]',
+              )!
+              .click();
+          });
           await page.keyboard.press("Escape");
           const afterEscape = await readDemo();
           expect(afterEscape.openedItemId).toBeNull();
           expect(afterEscape.activeOpenId).toBe("t14-v2");
+          expect(afterEscape.activeInViewport).toBe(true);
 
-          // Switch to 3:00 AM -> shows all 7 changes; open S6 failed item
+          // Switch to 3:00 AM -> shows 5 h away + all 7 changes and preserves checkpoint button focus
+          await page.evaluate(() => {
+            const shadow = document.getElementById(
+              "t14-away-summary-host",
+            )!.shadowRoot!;
+            const btn = shadow.querySelector<HTMLButtonElement>(
+              'button[data-checkpoint="300"]',
+            )!;
+            btn.focus();
+            btn.click();
+          });
+          const at300 = await readDemo();
+          expect(at300.awayDuration).toBe("5 h away");
+          expect(at300.changeCount).toBe("7 changes");
+          expect(at300.rowIds).toContain("t15-s6");
+          expect(at300.activeCheckpointId).toBe("300");
+
+          // Switch to 6:45 AM -> preserves remaining minutes ("1 h 15 min away") and checkpoint focus
+          await page.evaluate(() => {
+            const shadow = document.getElementById(
+              "t14-away-summary-host",
+            )!.shadowRoot!;
+            const btn = shadow.querySelector<HTMLButtonElement>(
+              'button[data-checkpoint="645"]',
+            )!;
+            btn.focus();
+            btn.click();
+          });
+          const at645 = await readDemo();
+          expect(at645.awayDuration).toBe("1 h 15 min away");
+          expect(at645.changeCount).toBe("2 changes");
+          expect(at645.activeCheckpointId).toBe("645");
+
+          // Switch back to 3:00 AM and open S6 failed item
           await page.evaluate(() => {
             const shadow = document.getElementById(
               "t14-away-summary-host",
@@ -662,10 +746,6 @@ describe("standalone t14-away-summary demo assets and browser tests", () => {
               .querySelector<HTMLButtonElement>('button[data-checkpoint="300"]')!
               .click();
           });
-          const at300 = await readDemo();
-          expect(at300.changeCount).toBe("7 changes");
-          expect(at300.rowIds).toContain("t15-s6");
-
           await page.evaluate(() => {
             const shadow = document.getElementById(
               "t14-away-summary-host",
@@ -680,20 +760,24 @@ describe("standalone t14-away-summary demo assets and browser tests", () => {
           expect(openedS6.openedItemId).toBe("t15-s6");
           expect(openedS6.openedTitle).toBe("Bay C export failed");
 
-          // Switch to 7:30 AM -> honest empty state and stale panel closed
+          // Switch to 7:30 AM -> honest empty state, shorter duration ("30 min away"), stale panel closed, checkpoint focus preserved
           await page.evaluate(() => {
             const shadow = document.getElementById(
               "t14-away-summary-host",
             )!.shadowRoot!;
-            shadow
-              .querySelector<HTMLButtonElement>('button[data-checkpoint="730"]')!
-              .click();
+            const btn = shadow.querySelector<HTMLButtonElement>(
+              'button[data-checkpoint="730"]',
+            )!;
+            btn.focus();
+            btn.click();
           });
           const at730 = await readDemo();
+          expect(at730.awayDuration).toBe("30 min away");
           expect(at730.changeCount).toBe("No changes");
           expect(at730.emptyTitle).toBe("No changes since 7:30 AM");
           expect(at730.emptyMessage).toBe("7 earlier items at or before 7:30 AM.");
           expect(at730.openedItemId).toBeNull();
+          expect(at730.activeCheckpointId).toBe("730");
           expect(at730.overflow).toBe(false);
 
           // Reset practice -> back to default 6:00 AM (5 changes)

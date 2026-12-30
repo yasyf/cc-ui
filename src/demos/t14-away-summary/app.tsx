@@ -36,6 +36,19 @@ export interface T14AwaySummaryAppProps {
   initialOpenedItemId?: string | null;
 }
 
+function ensureControlInView(el: HTMLElement): void {
+  el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const win = el.ownerDocument?.defaultView;
+  if (!win) return;
+  const rect = el.getBoundingClientRect();
+  const margin = 12;
+  if (rect.top < margin) {
+    win.scrollBy(0, rect.top - margin);
+  } else if (rect.bottom > win.innerHeight - margin) {
+    win.scrollBy(0, rect.bottom - (win.innerHeight - margin));
+  }
+}
+
 export function T14AwaySummaryApp({
   initialCheckpointId = DEFAULT_T14_AWAY_CHECKPOINT_ID,
   initialOpenedItemId = null,
@@ -73,7 +86,8 @@ export function T14AwaySummaryApp({
     if (focusClosePendingRef.current && openedItem && closeButtonRef.current) {
       focusClosePendingRef.current = false;
       closeButtonRef.current.focus({ preventScroll: true });
-      panelRef.current?.scrollIntoView({ block: "nearest" });
+      panelRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      ensureControlInView(closeButtonRef.current);
     }
   }, [openedItem, openSeq]);
 
@@ -88,12 +102,16 @@ export function T14AwaySummaryApp({
       ).find((btn) => btn.dataset.awayOpen === restoreId);
       if (trigger) {
         trigger.focus({ preventScroll: true });
+        ensureControlInView(trigger);
         return;
       }
       const activeCheckpointBtn = Array.from(
         root.querySelectorAll<HTMLButtonElement>("button[data-checkpoint]"),
       ).find((btn) => btn.dataset.checkpoint === checkpointId);
-      activeCheckpointBtn?.focus({ preventScroll: true });
+      if (activeCheckpointBtn) {
+        activeCheckpointBtn.focus({ preventScroll: true });
+        ensureControlInView(activeCheckpointBtn);
+      }
     }
   }, [openedItem, checkpointId]);
 
