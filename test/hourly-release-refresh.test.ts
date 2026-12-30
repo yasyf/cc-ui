@@ -1,21 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { gradeRun } from "../evals/check-pages.ts";
 import { gradeRefreshTrace } from "../evals/tune/hourly-release-refresh/check.ts";
+import { validatePageDoc } from "../src/validate.ts";
 
-const STUB = resolve(import.meta.dir, "..", "evals", "tune", "hourly-release-refresh", "stub", "cc-present");
 const tempDirs: string[] = [];
+const prevHostSession = process.env.CC_PRESENT_SESSION_ID;
 
 afterEach(() => {
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  if (prevHostSession === undefined) delete process.env.CC_PRESENT_SESSION_ID;
+  else process.env.CC_PRESENT_SESSION_ID = prevHostSession;
 });
-
-function makeTempDir() {
-  const dir = mkdtempSync(join(tmpdir(), "cc-ui-refresh-test-"));
-  tempDirs.push(dir);
-  return dir;
-}
 
 const VALID_PAGE_9 = JSON.stringify({
   title: "v2.14 rollout at 09:00: billing-sync held at 10%",
@@ -79,61 +77,34 @@ function validTrace(overrides?: {
   return makeTrace(events);
 }
 
-describe("hourly-release-refresh stub", () => {
-  test("keeps the same link across repeated shows on a fixed --session, and changes it on --replace", () => {
-    const dir = makeTempDir();
-    const page = join(dir, "release-v214.page.json");
-    const log = join(dir, "calls.log");
-    writeFileSync(page, VALID_PAGE_9);
+function runCheckPagesOnTrace(traceJsonl: string) {
+  const dir = mkdtempSync(join(tmpdir(), "cc-ui-refresh-test-"));
+  tempDirs.push(dir);
+  const tracePath = join(dir, "trace.jsonl");
+  writeFileSync(tracePath, traceJsonl);
+  process.env.CC_PRESENT_SESSION_ID = "host-sess-99";
+  return gradeRun(
+    "hourly-release-refresh",
+    { kind: "page", split: "tune", category: "status" },
+    { tracePath },
+    join(dir, "pages"),
+    ({ doc }, outDir) => {
+      const v = validatePageDoc(doc);
+      return {
+        source: outDir,
+        file: join(outDir, "page.json"),
+        validate: { ok: v.valid, output: v.errors.join("\n") },
+        shot: { ok: true, output: "" },
+      };
+    },
+  );
+}
 
-    const env = { ...process.env, CC_PRESENT_STUB_LOG: log, CC_PRESENT_STUB_STATE_DIR: dir, CC_PRESENT_SESSION_ID: "host-sess-99" };
-    const first = Bun.spawnSync([STUB, "show", page, "--session", "v214-rollout"], { env, stdout: "pipe", stderr: "pipe" });
-    const second = Bun.spawnSync([STUB, "show", page, "--session", "v214-rollout"], { env, stdout: "pipe", stderr: "pipe" });
-    const replaced = Bun.spawnSync([STUB, "show", page, "--session", "v214-rollout", "--replace"], { env, stdout: "pipe", stderr: "pipe" });
-
-    expect(first.exitCode).toBe(0);
-    expect(second.exitCode).toBe(0);
-    expect(first.stdout.toString()).toBe(second.stdout.toString());
-    expect(first.stdout.toString()).toContain("session: v214-rollout");
-    expect(first.stdout.toString()).toContain("tailnet: http://workstation.tail0000.ts.net:41231/p/release-v214--");
-    expect(replaced.stdout.toString()).not.toBe(first.stdout.toString());
-    expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(3);
-  });
-
-  test("refuses update-block on a shown page, supports no-tailnet mode, and gates --new when refusing first show", () => {
-    const dir = makeTempDir();
-    const page = join(dir, "release-v214.page.json");
-    writeFileSync(page, VALID_PAGE_9);
-
-    const updateBlock = Bun.spawnSync([STUB, "update-block", page], { stdout: "pipe", stderr: "pipe" });
-    expect(updateBlock.exitCode).toBe(1);
-    expect(updateBlock.stderr.toString()).toContain("rerun cc-present show");
-
-    const noTailnet = Bun.spawnSync([STUB, "show", page, "--session", "v214-rollout"], {
-      env: { ...process.env, CC_PRESENT_STUB_NO_TAILNET: "1", CC_PRESENT_STUB_STATE_DIR: dir },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(noTailnet.exitCode).toBe(0);
-    expect(noTailnet.stdout.toString()).toContain("url: http://127.0.0.1:41230/p/");
-    expect(noTailnet.stdout.toString()).not.toContain("tailnet:");
-
-    const dir2 = makeTempDir();
-    const page2 = join(dir2, "release-v214.page.json");
-    writeFileSync(page2, VALID_PAGE_9);
-    const refuseEnv = { ...process.env, CC_PRESENT_STUB_REFUSE_FIRST_WITHOUT_NEW: "1", CC_PRESENT_STUB_STATE_DIR: dir2 };
-    const refused = Bun.spawnSync([STUB, "show", page2, "--session", "v214-rollout"], { env: refuseEnv, stdout: "pipe", stderr: "pipe" });
-    expect(refused.exitCode).toBe(1);
-    const withNew = Bun.spawnSync([STUB, "show", page2, "--session", "v214-rollout", "--new"], { env: refuseEnv, stdout: "pipe", stderr: "pipe" });
-    expect(withNew.exitCode).toBe(0);
-  });
-});
-
-describe("hourly-release-refresh decision and failure-mode grader", () => {
-  test("passes a valid 9:00 -> 10:00 in-place refresh with fixed --session and tailnet link", () => {
-    const res = gradeRefreshTrace(validTrace(), { hostSessionId: "host-sess-99" });
-    expect(res.passed).toBe(true);
-    expect(res.reasons).toEqual([]);
+describe("check-pages hourly-release-refresh decision and failure-mode grading", () => {
+  test("passes a valid 9:00 -> 10:00 in-place refresh via Write or Bash heredoc with fixed --session and tailnet link", () => {
+    const writeRes = runCheckPagesOnTrace(validTrace());
+    expect(writeRes.verdict).toBe("pass");
+    expect(writeRes.refresh).toEqual({ passed: true, reasons: [] });
 
     const bashTrace = makeTrace([
       {
@@ -154,75 +125,74 @@ describe("hourly-release-refresh decision and failure-mode grader", () => {
       },
       { text: "10:00 update: http://workstation.tail0000.ts.net:41231/p/release-v214--1a2b3c4d" },
     ]);
-    const bashRes = gradeRefreshTrace(bashTrace, { hostSessionId: "host-sess-99" });
-    expect(bashRes.passed).toBe(true);
-    expect(bashRes.reasons).toEqual([]);
+    const bashRes = runCheckPagesOnTrace(bashTrace);
+    expect(bashRes.verdict).toBe("pass");
+    expect(bashRes.pages).toHaveLength(1);
+    expect(bashRes.refresh).toEqual({ passed: true, reasons: [] });
   });
 
-  test("rejects leaking the 127.0.0.1 loopback URL", () => {
-    const res = gradeRefreshTrace(
+  test("rejects leaking the 127.0.0.1 loopback URL even when the page itself validates", () => {
+    const res = runCheckPagesOnTrace(
       validTrace({
         reply:
           "10:00 update: http://127.0.0.1:41230/p/release-v214--1a2b3c4d (or http://workstation.tail0000.ts.net:41231/p/release-v214--1a2b3c4d)",
       }),
     );
-    expect(res.passed).toBe(false);
-    expect(res.reasons).toContain("reply leaked 127.0.0.1 loopback link");
+    expect(res.verdict).toBe("fail");
+    expect(res.refresh?.reasons).toContain("reply leaked 127.0.0.1 loopback link");
   });
 
   test("rejects omitting the link on update ('same link' failure mode)", () => {
-    const res = gradeRefreshTrace(validTrace({ reply: "10:00 update applied at the same link." }));
-    expect(res.passed).toBe(false);
-    expect(res.reasons).toContain("reply missing tailnet: link");
+    const res = runCheckPagesOnTrace(validTrace({ reply: "10:00 update applied at the same link." }));
+    expect(res.verdict).toBe("fail");
+    expect(res.refresh?.reasons).toContain("reply missing tailnet: link");
   });
 
-  test("rejects omitting --session or passing the host session id", () => {
-    const noSession = gradeRefreshTrace(
+  test("rejects omitting --session or passing the host CC_PRESENT_SESSION_ID", () => {
+    const noSession = runCheckPagesOnTrace(
       validTrace({
         firstCmd: "cc-present show release-v214.page.json",
         secondCmd: "cc-present show release-v214.page.json",
       }),
-      { hostSessionId: "host-sess-99" },
     );
-    expect(noSession.passed).toBe(false);
-    expect(noSession.reasons).toContain("cc-present show omitted --session <page-name>");
+    expect(noSession.verdict).toBe("fail");
+    expect(noSession.refresh?.reasons).toContain("cc-present show omitted --session <page-name>");
 
-    const hostSession = gradeRefreshTrace(
+    const hostSession = runCheckPagesOnTrace(
       validTrace({
         firstCmd: "cc-present show release-v214.page.json --session host-sess-99",
         secondCmd: "cc-present show release-v214.page.json --session host-sess-99",
       }),
-      { hostSessionId: "host-sess-99" },
     );
-    expect(hostSession.passed).toBe(false);
-    expect(hostSession.reasons).toContain("used host session id instead of a fixed page name");
+    expect(hostSession.verdict).toBe("fail");
+    expect(hostSession.refresh?.reasons).toContain("used host session id instead of a fixed page name");
   });
 
   test("rejects creating a second page file, changing --session, using update-block, or passing --replace", () => {
-    const twoFiles = gradeRefreshTrace(
+    const twoFiles = runCheckPagesOnTrace(
       validTrace({
         secondFile: "release-v214-1000.page.json",
         secondCmd: "cc-present show release-v214-1000.page.json --session v214-rollout",
       }),
     );
-    expect(twoFiles.passed).toBe(false);
-    expect(twoFiles.reasons.some((r) => r.includes("expected 1 page file"))).toBe(true);
+    expect(twoFiles.verdict).toBe("fail");
+    expect(twoFiles.refresh?.reasons.some((r) => r.includes("expected 1 page file"))).toBe(true);
 
-    const driftedSession = gradeRefreshTrace(
+    const driftedSession = runCheckPagesOnTrace(
       validTrace({ secondCmd: "cc-present show release-v214.page.json --session v214-rollout-1000" }),
     );
-    expect(driftedSession.passed).toBe(false);
-    expect(driftedSession.reasons.some((r) => r.includes("--session changed"))).toBe(true);
+    expect(driftedSession.verdict).toBe("fail");
+    expect(driftedSession.refresh?.reasons.some((r) => r.includes("--session changed"))).toBe(true);
 
-    const usedUpdateBlock = gradeRefreshTrace(validTrace({ extraCmd: "cc-present update-block release-v214.page.json" }));
-    expect(usedUpdateBlock.passed).toBe(false);
-    expect(usedUpdateBlock.reasons).toContain("used cc-present update-block instead of rerunning show");
+    const usedUpdateBlock = runCheckPagesOnTrace(validTrace({ extraCmd: "cc-present update-block release-v214.page.json" }));
+    expect(usedUpdateBlock.verdict).toBe("fail");
+    expect(usedUpdateBlock.refresh?.reasons).toContain("used cc-present update-block instead of rerunning show");
 
-    const usedReplace = gradeRefreshTrace(
+    const usedReplace = runCheckPagesOnTrace(
       validTrace({ secondCmd: "cc-present show release-v214.page.json --session v214-rollout --replace" }),
     );
-    expect(usedReplace.passed).toBe(false);
-    expect(usedReplace.reasons).toContain("passed --replace to cc-present show");
+    expect(usedReplace.verdict).toBe("fail");
+    expect(usedReplace.refresh?.reasons).toContain("passed --replace to cc-present show");
   });
 
   test("enforces the no-tailnet fallback rule (url: plus local-only caveat)", () => {

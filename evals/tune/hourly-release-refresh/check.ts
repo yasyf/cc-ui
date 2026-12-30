@@ -85,7 +85,7 @@ function parseCcPresentCommands(command: string): { shows: ShowCall[]; usedUpdat
   return { shows, usedUpdateBlock };
 }
 
-function extractBashFileWrites(command: string): Array<{ path: string; content: string }> {
+export function extractBashFileWrites(command: string): Array<{ path: string; content: string }> {
   const out: Array<{ path: string; content: string }> = [];
   const patterns = [
     /cat\s*>\s*['"]?([^\s'"<>]+\.json)['"]?\s*<<-?\s*['"]?([A-Za-z0-9_]+)['"]?\n([\s\S]*?)\n\2(?:\n|$)/g,
