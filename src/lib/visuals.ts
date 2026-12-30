@@ -129,15 +129,41 @@ function buildChartLegend(
   return { svg: parts.join(""), rows };
 }
 
+const CHART_STEPS = [1, 2, 2.5, 5, 10] as const;
+
+function buildChartYAxis(rawMax: number): { niceMax: number; yTicks: Array<{ val: number; label: string }> } {
+  const maxVal = rawMax > 0 && Number.isFinite(rawMax) ? rawMax : 1;
+  const rough = maxVal / 5;
+  let exp = Math.floor(Math.log10(rough));
+  const norm = rough / 10 ** exp;
+  let mantissa = CHART_STEPS.find((m) => norm <= m * (1 + 1e-12)) ?? 10;
+  if (mantissa === 10) {
+    mantissa = 1;
+    exp += 1;
+  }
+  const step = Number(`${mantissa}e${exp}`);
+  const count = Math.max(1, Math.ceil(maxVal / step - 1e-11));
+  const decimals = Math.max(0, (mantissa === 2.5 ? 1 : 0) - exp);
+  const yTicks = Array.from({ length: count + 1 }, (_, i) => {
+    const raw = i * step;
+    const label =
+      i === 0
+        ? "0"
+        : decimals > 0 && decimals <= 20 && raw < 1e21
+          ? raw.toFixed(decimals).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1")
+          : String(Number(raw.toPrecision(12)));
+    return { val: Number(label), label };
+  });
+  return { niceMax: yTicks[yTicks.length - 1]!.val, yTicks };
+}
+
 export function renderChartSvg(input: ChartBlock, options?: { width?: number }): string {
   const { chartType, data, xLabel, yLabel } = normalizeChart(input);
   if (!data.length) return `<div class="cc-empty">No chart data.</div>`;
 
   const seriesNames = Array.from(new Set(data.map((d) => d.series ?? "value")));
   const xCats = Array.from(new Set(data.map((d) => String(d.x))));
-  const maxVal = Math.max(1, ...data.map((d) => d.y));
-  const step = Math.pow(10, Math.floor(Math.log10(maxVal))) / 2;
-  const niceMax = Math.ceil(maxVal / step) * step;
+  const { niceMax, yTicks } = buildChartYAxis(Math.max(0, ...data.map((d) => (Number.isFinite(d.y) ? d.y : 0))));
 
   const requestedW = options?.width;
   const w = requestedW && Number.isFinite(requestedW) && requestedW < 550 ? Math.max(220, Math.round(requestedW)) : 560;
@@ -146,10 +172,6 @@ export function renderChartSvg(input: ChartBlock, options?: { width?: number }):
   const titleFs = isNarrow ? 11 : 10.5;
   const legendFs = 10.5;
 
-  const yTicks = Array.from({ length: 5 }, (_, i) => {
-    const val = (niceMax * i) / 4;
-    return { val, label: Number.isInteger(val) ? String(val) : val.toFixed(1) };
-  });
   const maxYTickW = Math.max(...yTicks.map((t) => estChartTextW(t.label, tickFs)));
   const vPadL = Math.max(isNarrow ? 46 : 48, (yLabel ? 24 : 8) + maxYTickW + 8);
   const vPadR = isNarrow ? 14 : 18;
@@ -187,7 +209,12 @@ export function renderChartSvg(input: ChartBlock, options?: { width?: number }):
     const baseY = padT + plotH;
     const actualRowH = plotH / xCats.length;
 
-    const tickSets = [yTicks, [yTicks[0]!, yTicks[2]!, yTicks[4]!], [yTicks[0]!, yTicks[4]!]];
+    const lastTick = yTicks[yTicks.length - 1]!;
+    const tickSets = [
+      yTicks,
+      ...((yTicks.length - 1) % 2 === 0 && yTicks.length > 3 ? [yTicks.filter((_, i) => i % 2 === 0)] : []),
+      [yTicks[0]!, lastTick],
+    ];
     const chosenTicks =
       tickSets.find((ticks) => {
         let prevRight = -Infinity;
