@@ -75,7 +75,7 @@ function Slider({
             data-slot="slider-thumb"
             key={index}
             className={cn(
-              "border-primary bg-background block size-4 shrink-0 rounded-full border shadow-sm outline-none transition-[color,box-shadow] hover:ring-4 hover:ring-ring/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:transition-none forced-colors:focus-visible:[outline:2px_solid_Highlight] forced-colors:focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-50",
+              "border-primary bg-background block size-4 shrink-0 rounded-full border shadow-sm outline-none transition-[color,box-shadow] hover:ring-2 hover:ring-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:transition-none forced-colors:focus-visible:[outline:2px_solid_Highlight] forced-colors:focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-50",
               thumbClassName,
               extraThumbClassName
             )}

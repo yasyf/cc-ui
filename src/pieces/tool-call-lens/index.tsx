@@ -1093,10 +1093,12 @@ export function ToolCallLens(props: ToolCallLensProps) {
         return;
       }
       drag.committed = true;
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Synthetic pointer events without an active pointer id still work via move/up.
+      if (event.pointerType !== "touch") {
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // Synthetic pointer events without an active pointer id still work via move/up.
+        }
       }
     }
 
@@ -1544,7 +1546,11 @@ export function ToolCallLens(props: ToolCallLensProps) {
                 onPointerMove={handlePlotPointerMove}
                 onPointerUp={endPlotGesture}
                 onPointerCancel={endPlotGesture}
-                onLostPointerCapture={endPlotGesture}
+                onLostPointerCapture={(event) => {
+                  if (event.target === event.currentTarget) {
+                    endPlotGesture(event);
+                  }
+                }}
                 className="relative h-28 w-full min-w-0 select-none touch-pan-y rounded-md border bg-muted/20"
               >
                 <div
