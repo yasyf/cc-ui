@@ -107,6 +107,7 @@ describe("cc-ui/shadcn reusable React and style entries", () => {
       expect(css).toContain(".border-input");
       expect(css).toContain(".field-sizing-content");
       expect(css).toContain(".bg-muted");
+      expect(css).not.toContain("focus-visible\\:ring-destructive");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -192,5 +193,22 @@ describe("cc-ui/shadcn reusable React and style entries", () => {
     expect(textareaHtml).toContain("ask-input");
     expect(textareaHtml).toContain("min-h-14");
     expect(textareaHtml).toContain("field-sizing-fixed");
+  });
+
+  test("keeps shared solid focus ring and invalid border without pale destructive ring overrides on destructive Badge and aria-invalid fields", () => {
+    const cases = [
+      renderToStaticMarkup(h(Badge, { variant: "destructive", asChild: true }, h("a", { href: "#failed" }, "Failed"))),
+      renderToStaticMarkup(h(Input, { type: "text", "aria-invalid": true, "aria-label": "Invalid input" })),
+      renderToStaticMarkup(h(Textarea, { "aria-invalid": true, "aria-label": "Invalid textarea" })),
+    ];
+    for (const markup of cases) {
+      expect(markup).toContain("focus-visible:ring-2");
+      expect(markup).toContain("focus-visible:ring-ring");
+      expect(markup).toContain("focus-visible:ring-offset-2");
+      expect(markup).toContain("focus-visible:ring-offset-background");
+      expect(markup).toContain("forced-colors:focus-visible:[outline:2px_solid_Highlight]");
+      expect(markup).toContain("aria-invalid:border-destructive");
+      expect(markup).not.toContain("ring-destructive/");
+    }
   });
 });
