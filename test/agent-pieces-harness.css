@@ -19,6 +19,7 @@
 @source "../src/pieces/agent-timing";
 @source "../src/pieces/agent-graph";
 @source "../src/pieces/agent-trail";
+@source "../src/pieces/agent-activity-log";
 @source "../src/pieces/agent-monitor";
 @source "../src/pieces/agent-island";
 @source "../src/pieces/running-now";
