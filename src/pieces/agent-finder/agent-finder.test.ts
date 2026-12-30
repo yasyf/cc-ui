@@ -628,6 +628,8 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
       );
 
       const pageScrollBefore = await page.evaluate(() => window.scrollY);
+      expect(pageScrollBefore).toBeGreaterThan(0);
+
       await page.mouse.move(
         dialogBox!.x + dialogBox!.width / 2,
         dialogBox!.y + dialogBox!.height / 2,
@@ -637,8 +639,56 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
         () => new Promise<void>((r) => requestAnimationFrame(() => r())),
       );
 
-      const scrollTopAfter = await dialog.evaluate((el) => el.scrollTop);
-      expect(scrollTopAfter).toBeGreaterThan(0);
+      const scrollTopAfterWheel = await dialog.evaluate((el) => el.scrollTop);
+      expect(scrollTopAfterWheel).toBeGreaterThan(0);
+      expect(await page.evaluate(() => window.scrollY)).toBe(pageScrollBefore);
+
+      // Reset dialog scroll and verify independent raw touch drag (CDP Input.dispatchTouchEvent) scrolls dialog while keeping pre-scrolled page locked.
+      await dialog.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      expect(await dialog.evaluate((el) => el.scrollTop)).toBe(0);
+
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        const touchX = Math.round(dialogBox!.x + dialogBox!.width / 2);
+        const startY = Math.round(dialogBox!.y + dialogBox!.height * 0.72);
+        const endY = Math.round(dialogBox!.y + dialogBox!.height * 0.2);
+        const steps = 12;
+        const stepSeconds = 0.012;
+        const endTimestamp = Date.now() / 1000;
+        const startTimestamp = endTimestamp - (steps + 1) * stepSeconds;
+
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [{ x: touchX, y: startY, id: 1 }],
+          timestamp: startTimestamp,
+        });
+        for (let i = 1; i <= steps; i += 1) {
+          const y = Math.round(startY + ((endY - startY) * i) / steps);
+          await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchMove",
+            touchPoints: [{ x: touchX, y, id: 1 }],
+            timestamp: startTimestamp + i * stepSeconds,
+          });
+        }
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [],
+          timestamp: endTimestamp,
+        });
+      } finally {
+        await cdp.detach();
+      }
+
+      await page.evaluate(
+        () =>
+          new Promise<void>((r) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => r())),
+          ),
+      );
+      const scrollTopAfterTouch = await dialog.evaluate((el) => el.scrollTop);
+      expect(scrollTopAfterTouch).toBeGreaterThan(0);
       expect(await page.evaluate(() => window.scrollY)).toBe(pageScrollBefore);
 
       // Reach and activate Next call at the bottom of the scrolled dialog.
