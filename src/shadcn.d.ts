@@ -2,6 +2,7 @@ import type * as React from "react";
 import type { CxOptions, VariantProps } from "class-variance-authority";
 import type {
   Collapsible as CollapsiblePrimitive,
+  Dialog as DialogPrimitive,
   Slider as SliderPrimitive,
 } from "radix-ui";
 
@@ -52,6 +53,47 @@ export declare function CollapsibleTrigger(
 ): React.JSX.Element;
 export declare function CollapsibleContent(
   props: React.ComponentProps<typeof CollapsiblePrimitive.CollapsibleContent>,
+): React.JSX.Element;
+
+export interface DialogContentProps
+  extends React.ComponentProps<typeof DialogPrimitive.Content> {
+  portalContainer?: Element | DocumentFragment | null;
+  overlayClassName?: string;
+  overlayProps?: Omit<
+    React.ComponentProps<typeof DialogPrimitive.Overlay>,
+    "className"
+  >;
+}
+
+export declare function Dialog(
+  props: React.ComponentProps<typeof DialogPrimitive.Root>,
+): React.JSX.Element;
+export declare function DialogTrigger(
+  props: React.ComponentProps<typeof DialogPrimitive.Trigger>,
+): React.JSX.Element;
+export declare function DialogPortal(
+  props: React.ComponentProps<typeof DialogPrimitive.Portal>,
+): React.JSX.Element;
+export declare function DialogClose(
+  props: React.ComponentProps<typeof DialogPrimitive.Close>,
+): React.JSX.Element;
+export declare function DialogOverlay(
+  props: React.ComponentProps<typeof DialogPrimitive.Overlay>,
+): React.JSX.Element;
+export declare function DialogContent(
+  props: DialogContentProps,
+): React.JSX.Element;
+export declare function DialogHeader(
+  props: React.ComponentProps<"div">,
+): React.JSX.Element;
+export declare function DialogFooter(
+  props: React.ComponentProps<"div">,
+): React.JSX.Element;
+export declare function DialogTitle(
+  props: React.ComponentProps<typeof DialogPrimitive.Title>,
+): React.JSX.Element;
+export declare function DialogDescription(
+  props: React.ComponentProps<typeof DialogPrimitive.Description>,
 ): React.JSX.Element;
 
 export declare function Input(props: React.ComponentProps<"input">): React.JSX.Element;

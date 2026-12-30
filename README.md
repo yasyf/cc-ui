@@ -122,6 +122,7 @@ Composable worker-view React TSX pieces live under `src/pieces/` and build on th
 | `src/pieces/agent-tree/index.tsx` | `AgentTree`, `collectBranchIds`, `flattenVisibleNodes`, `formatNodeMetrics` |
 | `src/pieces/agent-fleet/index.tsx` | `AgentFleet` |
 | `src/pieces/agent-crew/index.tsx` | `AgentCrew`, `formatMemberStatusLine` |
+| `src/pieces/agent-finder/index.tsx` | `AgentFinder`, `DEFAULT_TITLE_TEXT`, `EMPTY_STEPS_TEXT`, `EMPTY_FOLDER_TEXT`, `NO_DURATION_RECORDED_TEXT`, `TIME_NOT_RECORDED_TEXT`, `NO_OUTCOME_RECORDED_TEXT`, `UNKNOWN_OUTCOME_TEXT`, `NO_ARGUMENTS_TEXT`, `OUTPUT_NOT_KEPT_TEXT`, `NO_SELECTION_TEXT`, `buildAgentFinderModel`, `findCallStepId`, `resolveInitialFinderState`, `validateAgentFinderProps` |
 | `src/pieces/multi-agent-run/index.tsx` | `MultiAgentRun`, `clampVisibleCount`, `formatRunProgress`, `resolveLeadStatus`, `resolveLeadStatuses` |
 | `src/pieces/agent-group/index.tsx` | `AgentGroup`, `formatGroupHeading`, `formatWorkerHeadline`, `summarizeGroupStatuses` |
 | `src/pieces/handoff-swimlanes/index.tsx` | `HandoffSwimlanes`, `formatDecisionLabel`, `resolveChronologicalHandoffs`, `summarizeHandoffs`, `formatHandoffsSummary`, `validateHandoffSwimlanesProps` |
@@ -154,6 +155,7 @@ Composable worker-view React TSX pieces live under `src/pieces/` and build on th
 @source "../src/pieces/agent-tree";
 @source "../src/pieces/agent-fleet";
 @source "../src/pieces/agent-crew";
+@source "../src/pieces/agent-finder";
 @source "../src/pieces/multi-agent-run";
 @source "../src/pieces/agent-group";
 @source "../src/pieces/handoff-swimlanes";
@@ -175,6 +177,9 @@ Composable worker-view React TSX pieces live under `src/pieces/` and build on th
 ```
 
   Without `src/pieces/agent-shared` and the rendered piece directories in `@source` (including `src/pieces/agent-handoff` when rendering `HandoffRelay`, and `src/pieces/agent-monitor` when rendering `AgentIsland`), Tailwind CSS v4 omits shared `Badge` and piece utility classes. When mounting inside a Shadow DOM root, transform compiled CSS into shadow-local rules (unwrapping `@supports` inside `@layer properties` and stripping `@property` rules, as in `scripts/build.ts` and `test/parallel-piece-fixture.ts`) rather than injecting styles into `document.head`.
+
+- **AgentFinder contract (`src/pieces/agent-finder/index.tsx`):**
+  - *Folder-and-document run browser & in-place quick preview:* Wraps shared `AgentPieceCard`, `Button`, `Dialog` (Radix `Dialog` with `portalContainer` mounted inside the shadow/component root), `Badge`, `AgentStatusBadge`, and `AgentChevron` to browse run steps as folders and their calls as documents (two columns on desktop `md:`, single-pane drill-down with a `Steps` back button on phones). Selecting a call highlights it without leaving the list; activating `Quick preview` (or pressing `Space`/`Enter` or mouse double-clicking a call; touch double-clicks are ignored) opens an in-place modal `Dialog` preview overlay that locks background scroll without shifting scroll position, with `Previous call`/`Next call` stepping inside the active folder. Closing via `Close`, `Escape`, or backdrop restores focus to the selected call without losing folder, selection, or scroll position. Missing durations, timestamps, outcomes, arguments, and empty folders render explicit honest labels with `>= 44 px` controls, roving `tabIndex` keyboard navigation (`ArrowUp`/`ArrowDown`/`Home`/`End`/`ArrowRight`/`ArrowLeft`), and strict `TypeError` prop validation while ignoring unknown keys.
 
 - **AgentTiming contract (`src/pieces/agent-timing/index.tsx`):**
   - *Time coordinate, exact arithmetic & display precision:* `runStartSec`, `runEndSec`, and each step's `startSec` are non-negative finite elapsed seconds since Day 0 midnight (`0` = `12:00:00 AM`, `43200` = `12:00:00 PM`, `86400` = `+1d 12:00:00 AM`); `durationSec` (`>= 0`) and `gapThresholdSec` (`> 0`, default `60`) are finite seconds. Bounds, step ends, gap detection, and threshold checks parse exact recorded decimals (including exponent notation) onto a common integer tick scale with no pre-rounding and no blanket epsilon, so `0.1 + 0.2` fits `0.3`, genuine overflow throws `TypeError`, and adjacent decimals like `0.7 + 0.1` followed by `0.8` never emit phantom gaps. For display, `formatClockMinute`, `formatClockWindow`, and `formatGapLabel` are rounded-minute summaries (nearest minute); `formatClockTime` shows `AM`/`PM`, `+Nd` day prefixes, and up to six decimal places of display precision (each gap row and its detail panel show the bounds as clock readouts to up to six decimal places); `formatDurationSec` expands up to six decimal places below `60` s so sub-60 s durations never display as `1 min`; and `formatGapThresholdNote` formats fractional thresholds `>= 1e-6` up to six decimal places.
