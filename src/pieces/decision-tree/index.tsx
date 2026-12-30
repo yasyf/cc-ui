@@ -722,6 +722,26 @@ function getActiveElementInRoot(el: HTMLElement | null): Element | null {
   return document.activeElement;
 }
 
+function revealPreviewInView(panelEl: HTMLElement): void {
+  const win = panelEl.ownerDocument?.defaultView;
+  if (!win) return;
+  const vh = win.innerHeight;
+  if (vh <= 0) return;
+
+  const panelRect = panelEl.getBoundingClientRect();
+  const bodyEl =
+    panelEl.querySelector<HTMLElement>('[data-slot="preview-consequences"]') ??
+    panelEl.querySelector<HTMLElement>('[data-slot="custom-not-modeled-hint"]') ??
+    panelEl;
+  const bodyRect = bodyEl.getBoundingClientRect();
+
+  const alreadyVisible =
+    panelRect.top >= 0 && bodyRect.top >= 0 && bodyRect.bottom <= vh;
+  if (alreadyVisible) return;
+
+  panelEl.scrollIntoView({ block: "start", inline: "nearest" });
+}
+
 interface BranchMapEntryProps {
   node: DecisionTreeResolvedNode;
   ancestorOptionIds: readonly string[];
@@ -854,8 +874,10 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
   );
   const [mapOpen, setMapOpen] = React.useState(false);
   const [liveStatus, setLiveStatus] = React.useState("");
+  const [, setPreviewRevealSeq] = React.useState(0);
 
   const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const previewPanelRef = React.useRef<HTMLDivElement | null>(null);
   const optionButtonRefs = React.useRef<Map<string, HTMLButtonElement>>(
     new Map(),
   );
@@ -865,6 +887,8 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
   const chosenHeadingRef = React.useRef<HTMLHeadingElement | null>(null);
   const mapTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const pendingFocusRef = React.useRef<PendingFocusTarget | null>(null);
+  const pendingPreviewScrollRef = React.useRef(false);
+  const heldButtonKeyRef = React.useRef<string | null>(null);
 
   const customTextareaId = React.useId();
   const customErrorId = React.useId();
@@ -902,29 +926,97 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
     customDraft.length === 0;
   const canReset = isChosen ? model.allowResetAfterChoice : !isAtInitialState;
 
+  React.useEffect(() => {
+    const win = rootRef.current?.ownerDocument?.defaultView;
+    if (!win) return;
+    const clearHeldKey = () => {
+      heldButtonKeyRef.current = null;
+    };
+    const handleWindowKeyUp = (event: KeyboardEvent) => {
+      const normalizedKey = event.key === "Spacebar" ? " " : event.key;
+      if (heldButtonKeyRef.current === normalizedKey) {
+        heldButtonKeyRef.current = null;
+      }
+    };
+    win.addEventListener("keyup", handleWindowKeyUp);
+    win.addEventListener("blur", clearHeldKey);
+    return () => {
+      win.removeEventListener("keyup", handleWindowKeyUp);
+      win.removeEventListener("blur", clearHeldKey);
+    };
+  }, []);
+
   React.useLayoutEffect(() => {
     const target = pendingFocusRef.current;
-    if (!target) return;
+    const shouldRevealPreview = pendingPreviewScrollRef.current;
     pendingFocusRef.current = null;
+    pendingPreviewScrollRef.current = false;
 
-    if (target.kind === "option") {
-      optionButtonRefs.current.get(target.optionId)?.focus();
-    } else if (target.kind === "custom-option") {
-      customOptionButtonRef.current?.focus();
-    } else if (target.kind === "custom-textarea") {
-      customTextareaRef.current?.focus();
-    } else if (target.kind === "chosen-back") {
-      if (chosenBackButtonRef.current) {
-        chosenBackButtonRef.current.focus();
-      } else {
+    if (target) {
+      if (target.kind === "option") {
+        optionButtonRefs.current.get(target.optionId)?.focus();
+      } else if (target.kind === "custom-option") {
+        customOptionButtonRef.current?.focus();
+      } else if (target.kind === "custom-textarea") {
+        customTextareaRef.current?.focus(
+          shouldRevealPreview ? { preventScroll: true } : undefined,
+        );
+      } else if (target.kind === "chosen-back") {
+        if (chosenBackButtonRef.current) {
+          chosenBackButtonRef.current.focus();
+        } else {
+          chosenHeadingRef.current?.focus();
+        }
+      } else if (target.kind === "chosen-heading") {
         chosenHeadingRef.current?.focus();
+      } else if (target.kind === "map-trigger") {
+        mapTriggerRef.current?.focus();
       }
-    } else if (target.kind === "chosen-heading") {
-      chosenHeadingRef.current?.focus();
-    } else if (target.kind === "map-trigger") {
-      mapTriggerRef.current?.focus();
+    }
+
+    if (shouldRevealPreview && previewPanelRef.current) {
+      revealPreviewInView(previewPanelRef.current);
     }
   });
+
+  const handleRootKeyDownCapture = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    const normalizedKey = event.key === "Spacebar" ? " " : event.key;
+    const target = event.target instanceof Element ? event.target : null;
+    const isButtonTarget = Boolean(target?.closest("button"));
+
+    if (normalizedKey === "Escape" && event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (normalizedKey === "Enter" || normalizedKey === " ") {
+      if (event.repeat) {
+        if (isButtonTarget || heldButtonKeyRef.current === normalizedKey) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+
+      if (isButtonTarget) {
+        heldButtonKeyRef.current = normalizedKey;
+      } else if (heldButtonKeyRef.current === normalizedKey) {
+        heldButtonKeyRef.current = null;
+      }
+    }
+  };
+
+  const handleRootKeyUpCapture = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    const normalizedKey = event.key === "Spacebar" ? " " : event.key;
+    if (heldButtonKeyRef.current === normalizedKey) {
+      heldButtonKeyRef.current = null;
+    }
+  };
 
   const emitExplore = (
     nextTrail: readonly string[],
@@ -944,6 +1036,7 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
   const selectPreviewOption = (
     option: DecisionTreeResolvedOption,
     focusOption = false,
+    revealPreview = false,
   ) => {
     const nextTarget: PreviewTarget = { kind: "option", optionId: option.id };
     setPreviewTarget(nextTarget);
@@ -954,10 +1047,17 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
     if (focusOption) {
       pendingFocusRef.current = { kind: "option", optionId: option.id };
     }
+    if (revealPreview) {
+      pendingPreviewScrollRef.current = true;
+      setPreviewRevealSeq((seq) => seq + 1);
+    }
     emitExplore(trailOptionIds, nextTarget);
   };
 
-  const selectCustomPreview = (focusTarget: "option" | "textarea" = "option") => {
+  const selectCustomPreview = (
+    focusTarget: "option" | "textarea" = "option",
+    revealPreview = false,
+  ) => {
     if (!model.allowCustomChoice) return;
     const nextTarget: PreviewTarget = { kind: "custom" };
     setPreviewTarget(nextTarget);
@@ -969,6 +1069,10 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
       focusTarget === "textarea"
         ? { kind: "custom-textarea" }
         : { kind: "custom-option" };
+    if (revealPreview) {
+      pendingPreviewScrollRef.current = true;
+      setPreviewRevealSeq((seq) => seq + 1);
+    }
     emitExplore(trailOptionIds, nextTarget);
   };
 
@@ -1244,6 +1348,8 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
         data-chosen-option-id={
           chosen && chosen.kind === "authored" ? chosen.optionId : ""
         }
+        onKeyDownCapture={handleRootKeyDownCapture}
+        onKeyUpCapture={handleRootKeyUpCapture}
         className="flex min-w-0 flex-col gap-4"
       >
         <div
@@ -1561,7 +1667,7 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
                         tabIndex={isPreviewing ? 0 : -1}
                         data-option-id={option.id}
                         data-previewed={isPreviewing ? "true" : "false"}
-                        onClick={() => selectPreviewOption(option)}
+                        onClick={() => selectPreviewOption(option, false, true)}
                         onKeyDown={(event) => handleOptionKeyDown(event, optIdx)}
                         className={cn(
                           "h-auto min-h-11 w-full min-w-0 flex-col items-stretch justify-start gap-1.5 rounded-lg border border-l-4 px-3.5 py-2.5 text-left whitespace-normal [overflow-wrap:anywhere] cursor-pointer",
@@ -1628,7 +1734,7 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
                       data-previewed={
                         activePreviewTarget.kind === "custom" ? "true" : "false"
                       }
-                      onClick={() => selectCustomPreview("textarea")}
+                      onClick={() => selectCustomPreview("textarea", true)}
                       onKeyDown={(event) =>
                         handleOptionKeyDown(event, currentNode.options.length)
                       }
@@ -1658,9 +1764,10 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
               {/* Right / bottom panel: Authored Consequence Preview OR Custom Choice Composer */}
               {activePreviewTarget.kind === "option" && previewedOption ? (
                 <Card
+                  ref={previewPanelRef}
                   data-slot="consequence-preview"
                   data-preview-option={previewedOption.id}
-                  className="min-w-0 gap-3 border-border bg-muted/20 py-4 shadow-none"
+                  className="min-w-0 scroll-mt-3 gap-3 border-border bg-muted/20 py-4 shadow-none"
                 >
                   <CardContent className="flex min-w-0 flex-col gap-3 px-4">
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
@@ -1790,8 +1897,9 @@ export function DecisionTree(props: DecisionTreeProps): React.ReactElement {
                 </Card>
               ) : (
                 <Card
+                  ref={previewPanelRef}
                   data-slot="custom-choice-panel"
-                  className="min-w-0 gap-3 border-border bg-muted/20 py-4 shadow-none"
+                  className="min-w-0 scroll-mt-3 gap-3 border-border bg-muted/20 py-4 shadow-none"
                 >
                   <CardContent className="flex min-w-0 flex-col gap-3 px-4">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">

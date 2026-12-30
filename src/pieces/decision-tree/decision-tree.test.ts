@@ -567,14 +567,21 @@ document.documentElement.dataset.fixtureReady = "yes";
           ),
         ).toBe("opt-wrap-allow-third");
 
-        // Tab to Choose this path -> one-step practice choice, no second confirmation modal.
+        // Tab to Choose this path -> hold Enter (initial press + 4 repeats):
+        // must commit one-step practice choice once without activating Go back (no null).
         await page.keyboard.press("Tab");
         expect(
           await page.evaluate(
             () => document.activeElement?.getAttribute("data-action") ?? null,
           ),
         ).toBe("choose-path");
-        await page.keyboard.press("Enter");
+        await page.evaluate(() => {
+          (window as unknown as { __choiceLog: unknown[] }).__choiceLog = [];
+        });
+        for (let i = 0; i < 5; i++) {
+          await page.keyboard.down("Enter");
+        }
+        await page.keyboard.up("Enter");
 
         const chosenLeaf = await measureLayoutAndControls(page);
         expect(chosenLeaf.mode).toBe("chosen");
@@ -590,24 +597,43 @@ document.documentElement.dataset.fixtureReady = "yes";
             consequenceCount: document.querySelectorAll(
               '[data-slot="chosen-consequences"] li',
             ).length,
+            choiceLog: (window as unknown as { __choiceLog: unknown[] })
+              .__choiceLog,
           })),
         ).toEqual({
           activeAction: "chosen-back",
           dialogCount: 0,
           consequenceCount: 5,
+          choiceLog: [
+            {
+              kind: "authored",
+              nodeId: "t14-wrap-overflow",
+              optionId: "opt-wrap-allow-third",
+              customText: null,
+              consequenceCount: 5,
+            },
+          ],
         });
 
-        // Go back returns to Step 2 preview with focus on previously chosen option; Back again returns to Step 1.
+        // Fresh Enter on Go back returns to Step 2 preview with focus on previously chosen option and emits null.
         await page.keyboard.press("Enter");
         const backToStep2 = await measureLayoutAndControls(page);
         expect(backToStep2.mode).toBe("preview");
         expect(backToStep2.nodeId).toBe("t14-wrap-overflow");
         expect(
-          await page.evaluate(
-            () =>
+          await page.evaluate(() => ({
+            activeOption:
               document.activeElement?.getAttribute("data-option-id") ?? null,
-          ),
-        ).toBe("opt-wrap-allow-third");
+            choiceLogLen: (window as unknown as { __choiceLog: unknown[] })
+              .__choiceLog.length,
+            lastChoice: (window as unknown as { __choiceLog: unknown[] })
+              .__choiceLog.at(-1),
+          })),
+        ).toEqual({
+          activeOption: "opt-wrap-allow-third",
+          choiceLogLen: 2,
+          lastChoice: null,
+        });
 
         await page.click('button[data-action="back"]');
         const backToStep1 = await measureLayoutAndControls(page);
@@ -654,17 +680,58 @@ document.documentElement.dataset.fixtureReady = "yes";
           "[data-custom-input]",
           "Keep full bay names on two lines and test on 360 px devices",
         );
-        await page.click('button[data-action="choose-custom"]');
+        await page.evaluate(() => {
+          (window as unknown as { __choiceLog: unknown[] }).__choiceLog = [];
+        });
+        await page.focus('button[data-action="choose-custom"]');
+        for (let i = 0; i < 5; i++) {
+          await page.keyboard.down("Enter");
+        }
+        await page.keyboard.up("Enter");
 
         const customChosen = await measureLayoutAndControls(page);
         expect(customChosen.mode).toBe("chosen");
         expect(customChosen.choiceKind).toBe("custom");
+        expect(
+          await page.evaluate(() => ({
+            activeAction:
+              document.activeElement?.getAttribute("data-action") ?? null,
+            choiceLog: (window as unknown as { __choiceLog: unknown[] })
+              .__choiceLog,
+          })),
+        ).toEqual({
+          activeAction: "chosen-back",
+          choiceLog: [
+            {
+              kind: "custom",
+              nodeId: "t14-root",
+              optionId: null,
+              customText:
+                "Keep full bay names on two lines and test on 360 px devices",
+              consequenceCount: 0,
+            },
+          ],
+        });
         expect(
           await page.textContent('[data-slot="custom-no-outcome-note"]'),
         ).toContain(CUSTOM_OUTCOME_NOT_MODELED_TEXT);
         expect(
           await page.locator('[data-slot="chosen-consequences"] li').count(),
         ).toBe(0);
+
+        // Fresh Enter on Go back works after custom held-Enter suppression, then re-commit and reset.
+        await page.keyboard.press("Enter");
+        const backFromCustom = await measureLayoutAndControls(page);
+        expect(backFromCustom.mode).toBe("preview");
+        expect(backFromCustom.previewKind).toBe("custom");
+        expect(
+          await page.evaluate(() =>
+            (window as unknown as { __choiceLog: unknown[] }).__choiceLog.at(
+              -1,
+            ),
+          ),
+        ).toBeNull();
+        await page.click('button[data-action="choose-custom"]');
 
         // Reset restores root Step 1 preview and moves focus to first option (never body).
         await page.click('button[data-action="chosen-reset"]');
@@ -685,21 +752,63 @@ document.documentElement.dataset.fixtureReady = "yes";
 
   for (const vp of [PHONE_320_VIEWPORT, PHONE_390_VIEWPORT]) {
     test(
-      `supports touch exploration, 44px controls, and zero overflow at ${vp.width}px (including long unbroken text)`,
+      `supports touch exploration, preview visibility after option taps, 44px controls, and zero overflow at ${vp.width}px (including long unbroken text)`,
       async () => {
         await withPiecePage(fixture, vp, async (page) => {
           const initial = await measureLayoutAndControls(page);
           expect(initial.overflow).toBe(false);
           expect(initial.minControl.width).toBeGreaterThanOrEqual(44);
           expect(initial.minControl.height).toBeGreaterThanOrEqual(44);
+          expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
-          // Tap leaf option to preview, then choose in one step without second confirmation.
-          await page.tap('button[data-option-id="opt-scroll-rail"]');
-          const previewLeaf = await measureLayoutAndControls(page);
-          expect(previewLeaf.mode).toBe("preview");
-          expect(previewLeaf.previewOptionId).toBe("opt-scroll-rail");
-          expect(previewLeaf.overflow).toBe(false);
+          const readPreviewVisibility = () =>
+            page.evaluate(() => {
+              const panel = document.querySelector<HTMLElement>(
+                '[data-slot="consequence-preview"]',
+              )!;
+              const list = panel.querySelector<HTMLElement>(
+                '[data-slot="preview-consequences"]',
+              )!;
+              const firstItem = list.querySelector<HTMLElement>("li")!;
+              const panelRect = panel.getBoundingClientRect();
+              const listRect = list.getBoundingClientRect();
+              const itemRect = firstItem.getBoundingClientRect();
+              return {
+                vh: window.innerHeight,
+                panelTop: panelRect.top,
+                listTop: listRect.top,
+                itemTop: itemRect.top,
+                itemBottom: itemRect.bottom,
+                choiceLogLen: (
+                  window as unknown as { __choiceLog: unknown[] }
+                ).__choiceLog.length,
+              };
+            });
 
+          // Deliberate tap on every option (including the default first option) brings
+          // the actual consequence preview into view without committing a choice.
+          for (const optionId of [
+            "opt-wrap-labels",
+            "opt-short-codes",
+            "opt-scroll-rail",
+          ]) {
+            await page.tap(`button[data-option-id="${optionId}"]`);
+            const state = await measureLayoutAndControls(page);
+            expect(state.mode).toBe("preview");
+            expect(state.previewOptionId).toBe(optionId);
+            expect(state.overflow).toBe(false);
+
+            const vis = await readPreviewVisibility();
+            expect(vis.choiceLogLen).toBe(0);
+            expect(vis.panelTop).toBeGreaterThanOrEqual(0);
+            expect(vis.panelTop).toBeLessThan(vis.vh);
+            expect(vis.listTop).toBeGreaterThanOrEqual(0);
+            expect(vis.listTop).toBeLessThan(vis.vh);
+            expect(vis.itemTop).toBeGreaterThanOrEqual(0);
+            expect(vis.itemBottom).toBeLessThanOrEqual(vis.vh);
+          }
+
+          // Choose currently previewed leaf option in one step without second confirmation.
           await page.tap('button[data-action="choose-path"]');
           const chosen = await measureLayoutAndControls(page);
           expect(chosen.mode).toBe("chosen");
@@ -850,8 +959,45 @@ describe("standalone demos/t14-decision-tree bundle tests (320, 390, 1280)", () 
             expect(first.banner).toBe(PRACTICE_BANNER_TEXT);
             expect(first.mode).toBe("preview");
             expect(first.previewOptionId).toBe("opt-wrap-labels");
+            expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
-            // Explore follow-up branch, then choose leaf in one step.
+            // On touch viewports (320 / 390), tapping the first option reveals its consequences onscreen without committing.
+            if (vp.hasTouch) {
+              await page
+                .locator(
+                  '#t14-decision-tree-host button[data-option-id="opt-wrap-labels"]',
+                )
+                .tap();
+              const shadowVis = await page.evaluate(() => {
+                const shadow = document.getElementById(
+                  "t14-decision-tree-host",
+                )!.shadowRoot!;
+                const panel = shadow.querySelector<HTMLElement>(
+                  '[data-slot="consequence-preview"]',
+                )!;
+                const firstItem = panel.querySelector<HTMLElement>(
+                  '[data-slot="preview-consequences"] li',
+                )!;
+                const panelRect = panel.getBoundingClientRect();
+                const itemRect = firstItem.getBoundingClientRect();
+                return {
+                  vh: window.innerHeight,
+                  mode: shadow
+                    .querySelector('[data-slot="decision-tree"]')!
+                    .getAttribute("data-mode"),
+                  panelTop: panelRect.top,
+                  itemTop: itemRect.top,
+                  itemBottom: itemRect.bottom,
+                };
+              });
+              expect(shadowVis.mode).toBe("preview");
+              expect(shadowVis.panelTop).toBeGreaterThanOrEqual(0);
+              expect(shadowVis.panelTop).toBeLessThan(shadowVis.vh);
+              expect(shadowVis.itemTop).toBeGreaterThanOrEqual(0);
+              expect(shadowVis.itemBottom).toBeLessThanOrEqual(shadowVis.vh);
+            }
+
+            // Explore follow-up branch, then choose leaf in one step (via held Enter on desktop to verify repeat suppression in Shadow DOM).
             await page.evaluate(() => {
               const shadow = document.getElementById(
                 "t14-decision-tree-host",
@@ -867,16 +1013,33 @@ describe("standalone demos/t14-decision-tree bundle tests (320, 390, 1280)", () 
             expect(step2.nodeId).toBe("t14-wrap-overflow");
             expect(step2.overflow).toBe(false);
 
-            await page.evaluate(() => {
-              const shadow = document.getElementById(
-                "t14-decision-tree-host",
-              )!.shadowRoot!;
-              shadow
-                .querySelector<HTMLButtonElement>(
-                  'button[data-action="choose-path"]',
-                )!
-                .click();
-            });
+            if (vp.hasTouch) {
+              await page.evaluate(() => {
+                const shadow = document.getElementById(
+                  "t14-decision-tree-host",
+                )!.shadowRoot!;
+                shadow
+                  .querySelector<HTMLButtonElement>(
+                    'button[data-action="choose-path"]',
+                  )!
+                  .click();
+              });
+            } else {
+              await page.evaluate(() => {
+                const shadow = document.getElementById(
+                  "t14-decision-tree-host",
+                )!.shadowRoot!;
+                shadow
+                  .querySelector<HTMLButtonElement>(
+                    'button[data-action="choose-path"]',
+                  )!
+                  .focus();
+              });
+              for (let i = 0; i < 5; i++) {
+                await page.keyboard.down("Enter");
+              }
+              await page.keyboard.up("Enter");
+            }
             const chosen = await readDemo();
             expect(chosen.mode).toBe("chosen");
             expect(chosen.choiceKind).toBe("authored");
