@@ -23,7 +23,7 @@ export const T14_ACTIVITY_LOG_LANES: readonly AgentActivityLane[] = [
     isPrimary: true,
     status: "working",
     summary:
-      "Coordinates pre-dawn orchard readiness checks and holds final dispatch until sub-agent questions are resolved.",
+      "Coordinates pre-dawn orchard readiness checks across frost valves, crate manifests, and ridge wind sensors.",
   },
   {
     id: "sub-irrigation",
@@ -32,7 +32,7 @@ export const T14_ACTIVITY_LOG_LANES: readonly AgentActivityLane[] = [
     parentLaneId: "lead-coordinator",
     status: "waiting",
     summary:
-      "Inspecting North Row 4 frost valves and pump pressure; waiting on backup loop decision.",
+      "Inspects North Row 4 frost valves and pump pressure; posted a backup frost-loop routing question.",
   },
   {
     id: "sub-manifest",
@@ -50,7 +50,7 @@ export const T14_ACTIVITY_LOG_LANES: readonly AgentActivityLane[] = [
     parentLaneId: "lead-coordinator",
     status: "waiting",
     summary:
-      "Sampled ridge anemometers and paused misting dispatch after gusts exceeded 18 km/h.",
+      "Sampled ridge anemometers after gusts exceeded 18 km/h; posted a morning misting schedule question.",
   },
 ];
 
@@ -133,7 +133,7 @@ export const T14_ACTIVITY_LOG_ENTRIES: readonly AgentActivityEntry[] = [
     laneId: "sub-irrigation",
     kind: "question",
     at: "04:21 UTC",
-    title: "Waiting on frost-loop routing decision for North Row 4",
+    title: "Frost-loop routing decision for North Row 4",
     summary:
       "Switching to the backup frost loop restores full pressure within 90 seconds but bypasses the north cistern meter.",
     status: "waiting",
@@ -211,7 +211,7 @@ export const T14_ACTIVITY_LOG_ENTRIES: readonly AgentActivityEntry[] = [
     laneId: "sub-weather",
     kind: "question",
     at: "04:38 UTC",
-    title: "Ridge gusts hit 19 km/h; misting schedule needs confirmation",
+    title: "Morning misting schedule decision after 19 km/h ridge gusts",
     summary:
       "Sustained gusts above 18 km/h risk drift across the east hedgerow.",
     status: "waiting",
@@ -242,9 +242,9 @@ export const T14_ACTIVITY_LOG_ENTRIES: readonly AgentActivityEntry[] = [
     laneId: "lead-coordinator",
     kind: "update",
     at: "04:42 UTC",
-    title: "Holding final dawn dispatch until sub-agent questions are answered",
+    title: "Holding final dawn dispatch at 04:42 UTC",
     summary:
-      "Manifest Auditor M2 has merged cleanly; awaiting answers for Irrigation Probe P1 and Weather Sampler W3.",
+      "Manifest Auditor M2 merged cleanly; dock gate check remains held in this static snapshot.",
     status: "waiting",
     taskId: "task-orchard-t14-sweep",
     eventId: "ev-412-11",

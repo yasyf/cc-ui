@@ -26,6 +26,7 @@ import {
 import {
   AGENT_ACTIVITY_ENTRY_KINDS,
   ALL_LANES_LABEL,
+  ANSWER_RECORDED_STATUS_TEXT,
   AgentActivityLog,
   DEFAULT_TITLE_TEXT,
   EMPTY_LANE_TEXT,
@@ -37,6 +38,7 @@ import {
   filterActivityEntriesByLane,
   formatLaneSelectionSummary,
   formatQuestionCountSummary,
+  resolveEffectiveLaneStatus,
   validateAgentActivityLogProps,
   type AgentActivityLogProps,
 } from "./index.tsx";
@@ -180,9 +182,35 @@ describe("agent-activity-log model, honest missing states, validation, and bundl
     expect(formatLaneSelectionSummary(irrigationLane, 3, 1)).toBe(
       "Irrigation Probe P1 · 3 updates · 1 question waiting",
     );
+    expect(formatLaneSelectionSummary(irrigationLane, 3, 0, 1)).toBe(
+      "Irrigation Probe P1 · 3 updates · 1 question answered",
+    );
     expect(formatLaneSelectionSummary(null, 11, 0)).toBe(
       `${ALL_LANES_LABEL} · 11 updates`,
     );
+
+    // Answer-aware lane status clears waiting to neutral "Answer recorded" without claiming work resumed,
+    // while preserving waiting on lanes with remaining questions or unrelated non-question waits.
+    expect(resolveEffectiveLaneStatus(irrigationLane, 1)).toEqual({
+      status: "waiting",
+      label: undefined,
+      effectiveState: "waiting",
+    });
+    expect(resolveEffectiveLaneStatus(irrigationLane, 0)).toEqual({
+      status: undefined,
+      label: ANSWER_RECORDED_STATUS_TEXT,
+      effectiveState: "answered",
+    });
+    expect(
+      resolveEffectiveLaneStatus(
+        { ...irrigationLane, questionCount: 0 },
+        0,
+      ),
+    ).toEqual({
+      status: "waiting",
+      label: undefined,
+      effectiveState: "waiting",
+    });
   });
 
   test("SSR renders narrative story, missing timestamp, read-only question, and empty states honestly", () => {
@@ -190,7 +218,7 @@ describe("agent-activity-log model, honest missing states, validation, and bundl
       React.createElement(AgentActivityLog, DEMO_FIXTURE),
     );
     expect(html).toContain('data-piece="agent-activity-log"');
-    expect(html).toContain(T14_ACTIVITY_LOG_RUN_LABEL);
+    expect(html).toContain(T14_ACTIVITY_LOG_RUN_LABEL.replaceAll("&", "&amp;"));
     expect(html).toContain(`Time basis: ${T14_ACTIVITY_LOG_TIME_BASIS}`);
     expect(html).toContain("Branched from Coordinator C1 onto Irrigation Probe P1");
     expect(html).toContain("Merged from Manifest Auditor M2 back into Coordinator C1");
@@ -508,7 +536,7 @@ document.documentElement.dataset.fixtureReady = "yes";
           ),
         ).toBe("evt-irrigation-reading");
 
-        // Answer inline question with Enter -> updates counts, focuses Undo, logs event.
+        // Answer inline question with Enter -> updates counts, clears Waiting badges/banner to neutral "Answer recorded", focuses Undo.
         const optionBtn = page.locator(
           'button[data-question-entry-id="evt-irrigation-question"][data-question-option-id="switch-backup"]',
         );
@@ -519,10 +547,34 @@ document.documentElement.dataset.fixtureReady = "yes";
           const r = document.querySelector<HTMLElement>(
             '[data-slot="agent-activity-log"]',
           )!;
+          const qEntry = r.querySelector<HTMLElement>(
+            '[data-entry-id="evt-irrigation-question"]',
+          )!;
+          const readingEntry = r.querySelector<HTMLElement>(
+            '[data-entry-id="evt-irrigation-reading"]',
+          )!;
+          const banner = r.querySelector<HTMLElement>(
+            '[data-slot="activity-log-lane-banner"]',
+          )!;
           return {
             openQuestions: r.getAttribute("data-open-questions"),
             questionBadge: r
               .querySelector('[data-slot="activity-log-question-count"]')
+              ?.textContent?.trim(),
+            entryKind: qEntry
+              .querySelector('[data-slot="activity-entry-kind"]')
+              ?.textContent?.trim(),
+            entryStatusBadgeCount: qEntry.querySelectorAll(
+              '[data-slot="activity-entry-status"]',
+            ).length,
+            readingStatus: readingEntry
+              .querySelector('[data-slot="activity-entry-status"]')
+              ?.textContent?.trim(),
+            bannerStatus: banner
+              .querySelector('[data-slot="activity-lane-banner-status"]')
+              ?.textContent?.trim(),
+            bannerCounts: banner
+              .querySelector('[data-slot="activity-lane-banner-counts"]')
               ?.textContent?.trim(),
             focusedUndo:
               document.activeElement?.getAttribute("data-question-undo") ?? null,
@@ -536,11 +588,17 @@ document.documentElement.dataset.fixtureReady = "yes";
         });
         expect(afterAnswer.openQuestions).toBe("1");
         expect(afterAnswer.questionBadge).toBe("1 question waiting (2 total)");
+        expect(afterAnswer.entryKind).toBe("Question answered");
+        expect(afterAnswer.entryStatusBadgeCount).toBe(0);
+        // Unrelated blocked status on another entry stays preserved.
+        expect(afterAnswer.readingStatus).toBe("Blocked");
+        expect(afterAnswer.bannerStatus).toBe(ANSWER_RECORDED_STATUS_TEXT);
+        expect(afterAnswer.bannerCounts).toContain("1 question answered");
         expect(afterAnswer.focusedUndo).toBe("evt-irrigation-question");
         expect(afterAnswer.liveText).toContain("Selected backup frost loop");
         expect(afterAnswer.answerLogLength).toBe(1);
 
-        // Undo via Space -> restores waiting count and returns focus to the chosen option button.
+        // Undo via Space -> restores waiting badge/banner and returns focus to the chosen option button.
         await page.keyboard.press("Space");
         const afterUndo = await page.evaluate(() => {
           const r = document.querySelector<HTMLElement>(
@@ -548,15 +606,19 @@ document.documentElement.dataset.fixtureReady = "yes";
           )!;
           return {
             openQuestions: r.getAttribute("data-open-questions"),
+            bannerStatus: r
+              .querySelector('[data-slot="activity-lane-banner-status"]')
+              ?.textContent?.trim(),
             focusedOption:
               document.activeElement?.getAttribute("data-question-option-id") ??
               null,
           };
         });
         expect(afterUndo.openQuestions).toBe("2");
+        expect(afterUndo.bannerStatus).toBe("Waiting");
         expect(afterUndo.focusedOption).toBe("switch-backup");
 
-        // Show all lanes -> returns to full 11-event story and focuses All lanes button.
+        // Show all lanes (after toolbar selection) -> returns to full 11-event story and focuses All lanes button.
         await page.locator('button[data-slot="activity-log-show-all"]').click();
         expect(await root.getAttribute("data-selected-lane")).toBe("all");
         expect(await root.getAttribute("data-visible-entries")).toBe("11");
@@ -567,20 +629,101 @@ document.documentElement.dataset.fixtureReady = "yes";
           ),
         ).toBe("all");
 
-        // Inline Follow Weather Sampler W3 button filters directly and focuses Show all lanes.
+        // Left-rail-only lane border & non-amber W3 normal card check.
+        const railCheck = await page.evaluate(() => {
+          const w3BranchCard = document.querySelector<HTMLElement>(
+            '[data-entry-id="evt-branch-weather"] [data-slot="activity-entry-card"]',
+          )!;
+          const w3QuestionCard = document.querySelector<HTMLElement>(
+            '[data-entry-id="evt-weather-question"] [data-slot="activity-entry-card"]',
+          )!;
+          const branchCs = getComputedStyle(w3BranchCard);
+          const questionCs = getComputedStyle(w3QuestionCard);
+          return {
+            branchTopStyle: branchCs.borderTopStyle,
+            branchRightStyle: branchCs.borderRightStyle,
+            branchBottomStyle: branchCs.borderBottomStyle,
+            branchLeftStyle: branchCs.borderLeftStyle,
+            branchHasAmberClass: w3BranchCard.className.includes("amber"),
+            branchBgEqualsQuestionBg:
+              branchCs.backgroundColor === questionCs.backgroundColor,
+            branchTopEqualsRight:
+              branchCs.borderTopColor === branchCs.borderRightColor &&
+              branchCs.borderRightColor === branchCs.borderBottomColor,
+            branchLeftDiffersFromTop:
+              branchCs.borderLeftColor !== branchCs.borderTopColor,
+          };
+        });
+        expect(railCheck.branchTopStyle).toBe("solid");
+        expect(railCheck.branchRightStyle).toBe("solid");
+        expect(railCheck.branchBottomStyle).toBe("solid");
+        expect(railCheck.branchLeftStyle).toBe("double");
+        expect(railCheck.branchHasAmberClass).toBe(false);
+        expect(railCheck.branchBgEqualsQuestionBg).toBe(false);
+        expect(railCheck.branchTopEqualsRight).toBe(true);
+        expect(railCheck.branchLeftDiffersFromTop).toBe(true);
+
+        // Regression: Follow Irrigation Probe P1 from evt-irrigation-question, answer, then Show all lanes ->
+        // restores focus and viewport to originating evt-irrigation-question entry rather than jumping to top.
         await page
-          .locator('button[data-follow-lane="sub-weather"]')
-          .first()
+          .locator(
+            'button[data-follow-lane="sub-irrigation"][data-follow-entry-id="evt-irrigation-question"]',
+          )
           .click();
         expect(await root.getAttribute("data-selected-lane")).toBe(
-          "sub-weather",
+          "sub-irrigation",
         );
-        expect(await root.getAttribute("data-visible-entries")).toBe("2");
         expect(
           await page.evaluate(
             () => document.activeElement?.getAttribute("data-slot") ?? null,
           ),
         ).toBe("activity-log-show-all");
+
+        await page
+          .locator(
+            'button[data-question-entry-id="evt-irrigation-question"][data-question-option-id="switch-backup"]',
+          )
+          .click();
+        await page.locator('button[data-slot="activity-log-show-all"]').click();
+
+        const afterOriginReturn = await page.evaluate(() => {
+          const entry = document.querySelector<HTMLElement>(
+            '[data-entry-id="evt-irrigation-question"]',
+          )!;
+          const card = entry.querySelector<HTMLElement>(
+            '[data-slot="activity-entry-card"]',
+          )!;
+          const leadHoldStatus = document
+            .querySelector(
+              '[data-entry-id="evt-lead-hold"] [data-slot="activity-entry-status"]',
+            )
+            ?.textContent?.trim();
+          const rect = entry.getBoundingClientRect();
+          return {
+            selectedLane: document
+              .querySelector('[data-slot="agent-activity-log"]')
+              ?.getAttribute("data-selected-lane"),
+            activeFollowEntryId:
+              document.activeElement?.getAttribute("data-follow-entry-id") ??
+              null,
+            entryTop: rect.top,
+            entryBottom: rect.bottom,
+            viewportHeight: window.innerHeight,
+            answeredCardHasAmber: card.className.includes("amber"),
+            leadHoldStatus,
+          };
+        });
+        expect(afterOriginReturn.selectedLane).toBe("all");
+        expect(afterOriginReturn.activeFollowEntryId).toBe(
+          "evt-irrigation-question",
+        );
+        expect(afterOriginReturn.entryTop).toBeGreaterThanOrEqual(-4);
+        expect(afterOriginReturn.entryTop).toBeLessThan(
+          afterOriginReturn.viewportHeight,
+        );
+        expect(afterOriginReturn.answeredCardHasAmber).toBe(false);
+        // Unrelated snapshot wait on Coordinator C1 remains preserved.
+        expect(afterOriginReturn.leadHoldStatus).toBe("Waiting");
       });
     },
     30_000,
@@ -808,7 +951,7 @@ describe("t14-agent-activity-log standalone demo browser checks (320, 390, 1280)
             expect(afterEsc.expanded).toBe("false");
             expect(afterEsc.activeDetails).toBe("evt-irrigation-reading");
 
-            // Answer Irrigation Probe P1's inline question inside Shadow DOM.
+            // Answer Irrigation Probe P1's inline question inside Shadow DOM and verify neutral lane status.
             await page.evaluate(() => {
               const shadow = document.getElementById(
                 "t14-agent-activity-log-host",
@@ -819,8 +962,24 @@ describe("t14-agent-activity-log standalone demo browser checks (320, 390, 1280)
                 )!
                 .click();
             });
-            const afterAnswer = await readDemo();
+            const afterAnswer = await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "t14-agent-activity-log-host",
+              )!.shadowRoot!;
+              const root = shadow.querySelector(
+                '[data-slot="agent-activity-log"]',
+              )!;
+              return {
+                openQuestions: root.getAttribute("data-open-questions"),
+                bannerStatus: shadow
+                  .querySelector('[data-slot="activity-lane-banner-status"]')
+                  ?.textContent?.trim(),
+                overflow:
+                  document.documentElement.scrollWidth > window.innerWidth + 1,
+              };
+            });
             expect(afterAnswer.openQuestions).toBe("1");
+            expect(afterAnswer.bannerStatus).toBe(ANSWER_RECORDED_STATUS_TEXT);
             expect(afterAnswer.overflow).toBe(false);
 
             // Reset practice restores initial state cleanly.
@@ -836,6 +995,77 @@ describe("t14-agent-activity-log standalone demo browser checks (320, 390, 1280)
             expect(afterReset.selectedLane).toBe("all");
             expect(afterReset.openQuestions).toBe("2");
             expect(afterReset.visibleEntries).toBe("11");
+
+            // Regression inside Shadow DOM: Follow Irrigation Probe P1 from evt-irrigation-question,
+            // answer, then Show all lanes restores focus & viewport to evt-irrigation-question.
+            await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "t14-agent-activity-log-host",
+              )!.shadowRoot!;
+              shadow
+                .querySelector<HTMLButtonElement>(
+                  'button[data-follow-lane="sub-irrigation"][data-follow-entry-id="evt-irrigation-question"]',
+                )!
+                .click();
+            });
+            await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "t14-agent-activity-log-host",
+              )!.shadowRoot!;
+              shadow
+                .querySelector<HTMLButtonElement>(
+                  'button[data-question-entry-id="evt-irrigation-question"][data-question-option-id="switch-backup"]',
+                )!
+                .click();
+              shadow
+                .querySelector<HTMLButtonElement>(
+                  'button[data-slot="activity-log-show-all"]',
+                )!
+                .click();
+            });
+            const shadowOriginReturn = await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "t14-agent-activity-log-host",
+              )!.shadowRoot!;
+              const entry = shadow.querySelector<HTMLElement>(
+                '[data-entry-id="evt-irrigation-question"]',
+              )!;
+              const active = shadow.activeElement as HTMLElement | null;
+              const rect = entry.getBoundingClientRect();
+              const activeRect = active?.getBoundingClientRect() ?? null;
+              return {
+                activeFollowEntryId:
+                  active?.getAttribute("data-follow-entry-id") ?? null,
+                entryTop: rect.top,
+                entryBottom: rect.bottom,
+                entryHeight: rect.height,
+                activeTop: activeRect?.top ?? -1,
+                activeBottom: activeRect?.bottom ?? -1,
+                scrollY: window.scrollY,
+                viewportHeight: window.innerHeight,
+                overflow:
+                  document.documentElement.scrollWidth > window.innerWidth + 1,
+              };
+            });
+            expect(shadowOriginReturn.activeFollowEntryId).toBe(
+              "evt-irrigation-question",
+            );
+            expect(shadowOriginReturn.scrollY).toBeGreaterThan(0);
+            expect(shadowOriginReturn.activeTop).toBeGreaterThanOrEqual(0);
+            expect(shadowOriginReturn.activeBottom).toBeLessThanOrEqual(
+              shadowOriginReturn.viewportHeight + 1,
+            );
+            expect(shadowOriginReturn.entryBottom).toBeGreaterThan(0);
+            expect(shadowOriginReturn.entryTop).toBeLessThan(
+              shadowOriginReturn.viewportHeight,
+            );
+            if (
+              shadowOriginReturn.entryHeight <=
+              shadowOriginReturn.viewportHeight - 24
+            ) {
+              expect(shadowOriginReturn.entryTop).toBeGreaterThanOrEqual(-4);
+            }
+            expect(shadowOriginReturn.overflow).toBe(false);
             expect(errors).toEqual([]);
           } finally {
             await context.close();

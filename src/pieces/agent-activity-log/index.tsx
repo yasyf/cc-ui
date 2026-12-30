@@ -22,6 +22,7 @@ export const EMPTY_LOG_TEXT = "No activity events recorded for this run.";
 export const EMPTY_LANE_TEXT = "No updates recorded on this lane yet.";
 export const TIME_NOT_RECORDED_TEXT = "Time not recorded";
 export const NO_STATUS_RECORDED_TEXT = "No status recorded";
+export const ANSWER_RECORDED_STATUS_TEXT = "Answer recorded";
 export const READ_ONLY_QUESTION_TEXT =
   "Waiting for answer (no inline actions available).";
 export const MAX_ACTIVITY_LANES = 24;
@@ -64,6 +65,7 @@ export interface AgentActivityQuestionOption {
 export interface AgentActivityQuestion {
   prompt: string;
   context?: string;
+  answeredTitle?: string;
   options?: readonly AgentActivityQuestionOption[];
   defaultOptionId?: string;
   readOnlyAnswer?: string;
@@ -111,6 +113,7 @@ export interface AgentActivityLogResolvedOption {
 export interface AgentActivityLogResolvedQuestion {
   prompt: string;
   context?: string;
+  answeredTitle?: string;
   options: readonly AgentActivityLogResolvedOption[];
   defaultOptionId?: string;
   readOnlyAnswer?: string;
@@ -214,10 +217,10 @@ const ANSWERED_BADGE_CLASS =
   "border-emerald-700/35 bg-emerald-50 text-emerald-950 dark:border-emerald-400/40 dark:bg-emerald-950/50 dark:text-emerald-100";
 
 const LANE_RAIL_CLASSES = [
-  "border-l-2 border-solid border-foreground/45",
-  "border-l-2 border-dashed border-sky-600/70 dark:border-sky-400/70",
-  "border-l-2 border-dotted border-violet-600/75 dark:border-violet-400/75",
-  "border-l-4 border-double border-amber-600/75 dark:border-amber-400/75",
+  "border-l-4 [border-left-style:solid] border-l-foreground/45",
+  "border-l-4 [border-left-style:dashed] border-l-sky-600/80 dark:border-l-sky-400/80",
+  "border-l-4 [border-left-style:dotted] border-l-violet-600/80 dark:border-l-violet-400/80",
+  "border-l-4 [border-left-style:double] border-l-teal-600/80 dark:border-l-teal-400/80",
 ] as const;
 
 const ENTRY_KIND_LABELS: Record<AgentActivityEntryKind, string> = {
@@ -310,6 +313,7 @@ export function formatLaneSelectionSummary(
   lane: AgentActivityLogResolvedLane | null,
   entryCount: number,
   openQuestionCount: number,
+  answeredQuestionCount = 0,
 ): string {
   const updateNoun = entryCount === 1 ? "update" : "updates";
   const scope = lane ? lane.label : ALL_LANES_LABEL;
@@ -317,7 +321,33 @@ export function formatLaneSelectionSummary(
     const qNoun = openQuestionCount === 1 ? "question" : "questions";
     return `${scope} · ${entryCount} ${updateNoun} · ${openQuestionCount} ${qNoun} waiting`;
   }
+  if (answeredQuestionCount > 0) {
+    const qNoun = answeredQuestionCount === 1 ? "question" : "questions";
+    return `${scope} · ${entryCount} ${updateNoun} · ${answeredQuestionCount} ${qNoun} answered`;
+  }
   return `${scope} · ${entryCount} ${updateNoun}`;
+}
+
+export function resolveEffectiveLaneStatus(
+  lane: AgentActivityLogResolvedLane,
+  openQuestionCount: number,
+): { status?: AgentStatus; label?: string; effectiveState: string } {
+  if (
+    lane.status === "waiting" &&
+    lane.questionCount > 0 &&
+    openQuestionCount === 0
+  ) {
+    return {
+      status: undefined,
+      label: ANSWER_RECORDED_STATUS_TEXT,
+      effectiveState: "answered",
+    };
+  }
+  return {
+    status: lane.status,
+    label: lane.statusLabel,
+    effectiveState: lane.status ?? "none",
+  };
 }
 
 export function filterActivityEntriesByLane(
@@ -586,6 +616,10 @@ function validateAndBuild(props: AgentActivityLogProps): AgentActivityLogModel {
         raw.question.context,
         `entries[${i}].question.context`,
       );
+      const answeredTitle = normalizeOptionalText(
+        raw.question.answeredTitle,
+        `entries[${i}].question.answeredTitle`,
+      );
       const readOnlyAnswer = normalizeOptionalText(
         raw.question.readOnlyAnswer,
         `entries[${i}].question.readOnlyAnswer`,
@@ -653,6 +687,7 @@ function validateAndBuild(props: AgentActivityLogProps): AgentActivityLogModel {
       resolvedQuestion = {
         prompt,
         context,
+        answeredTitle,
         options,
         defaultOptionId,
         readOnlyAnswer,
@@ -846,6 +881,9 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
   const laneButtonRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const showAllButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const entryRefs = React.useRef<Map<string, HTMLLIElement>>(new Map());
+  const followButtonRefs = React.useRef<Map<string, HTMLButtonElement>>(
+    new Map(),
+  );
   const detailTriggerRefs = React.useRef<Map<string, HTMLButtonElement>>(
     new Map(),
   );
@@ -855,17 +893,28 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
   const optionButtonRefs = React.useRef<Map<string, HTMLButtonElement>>(
     new Map(),
   );
+  const returnOriginEntryIdRef = React.useRef<string | null>(null);
   const pendingFocusRef = React.useRef<
     | { type: "undo"; entryId: string }
     | { type: "option"; entryId: string; optionId: string }
     | { type: "show-all" }
     | { type: "all-lanes" }
+    | { type: "origin-entry"; entryId: string }
     | null
   >(null);
 
   React.useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
     if (!pending) return;
+    if (
+      (pending.type === "all-lanes" || pending.type === "origin-entry") &&
+      activeLaneId !== null
+    ) {
+      return;
+    }
+    if (pending.type === "show-all" && activeLaneId === null) {
+      return;
+    }
     pendingFocusRef.current = null;
     if (pending.type === "undo") {
       undoButtonRefs.current.get(pending.entryId)?.focus();
@@ -875,6 +924,27 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
         ?.focus();
     } else if (pending.type === "show-all") {
       showAllButtonRef.current?.focus();
+    } else if (pending.type === "origin-entry") {
+      const entryEl = entryRefs.current.get(pending.entryId) ?? null;
+      const followBtn = followButtonRefs.current.get(pending.entryId) ?? null;
+      if (entryEl) {
+        const viewH = entryEl.ownerDocument.defaultView?.innerHeight ?? 0;
+        const entryHeight = entryEl.getBoundingClientRect().height;
+        entryEl.scrollIntoView({
+          block: viewH > 0 && entryHeight > viewH - 24 ? "end" : "center",
+          inline: "nearest",
+        });
+      }
+      if (followBtn) {
+        const rect = followBtn.getBoundingClientRect();
+        const viewH = followBtn.ownerDocument.defaultView?.innerHeight ?? 0;
+        const inView = viewH > 0 && rect.top >= 0 && rect.bottom <= viewH;
+        followBtn.focus({ preventScroll: inView });
+      } else if (entryEl) {
+        entryEl.focus({ preventScroll: true });
+      } else {
+        laneButtonRefs.current.get("__all__")?.focus();
+      }
     } else if (pending.type === "all-lanes") {
       laneButtonRefs.current.get("__all__")?.focus();
     }
@@ -913,14 +983,29 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
       entry.kind === "question" && !isQuestionAnswered(entry) ? acc + 1 : acc,
     0,
   );
+  const visibleAnsweredQuestions = visibleEntries.reduce(
+    (acc, entry) =>
+      entry.kind === "question" && isQuestionAnswered(entry) ? acc + 1 : acc,
+    0,
+  );
 
   const selectLane = (
     nextLaneId: string | null,
-    options?: { focusShowAll?: boolean; focusAllLanes?: boolean },
+    options?: {
+      originEntryId?: string | null;
+      focusShowAll?: boolean;
+      returnToOriginOrAll?: boolean;
+    },
   ) => {
     const resolvedNext =
       nextLaneId && laneById.has(nextLaneId) ? nextLaneId : null;
     const nextLane = resolvedNext ? (laneById.get(resolvedNext) ?? null) : null;
+
+    if (options?.originEntryId) {
+      returnOriginEntryIdRef.current = options.originEntryId;
+    } else if (!options?.returnToOriginOrAll) {
+      returnOriginEntryIdRef.current = null;
+    }
 
     if (!isControlled) {
       setUncontrolledLaneId(resolvedNext);
@@ -935,17 +1020,36 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
             : acc,
         0,
       );
+      const nextAnsweredQ = nextEntries.reduce(
+        (acc, entry) =>
+          entry.kind === "question" && isQuestionAnswered(entry)
+            ? acc + 1
+            : acc,
+        0,
+      );
       setLiveMessage(
         resolvedNext && nextLane
-          ? `Following ${formatLaneSelectionSummary(nextLane, nextEntries.length, nextOpenQ)}.`
-          : `Showing ${formatLaneSelectionSummary(null, nextEntries.length, nextOpenQ)}.`,
+          ? `Following ${formatLaneSelectionSummary(nextLane, nextEntries.length, nextOpenQ, nextAnsweredQ)}.`
+          : `Showing ${formatLaneSelectionSummary(null, nextEntries.length, nextOpenQ, nextAnsweredQ)}.`,
       );
     }
 
     if (options?.focusShowAll && resolvedNext) {
       pendingFocusRef.current = { type: "show-all" };
-    } else if (options?.focusAllLanes && !resolvedNext) {
-      pendingFocusRef.current = { type: "all-lanes" };
+    } else if (options?.returnToOriginOrAll && !resolvedNext) {
+      const originEntryId = returnOriginEntryIdRef.current;
+      returnOriginEntryIdRef.current = null;
+      if (
+        originEntryId &&
+        model.entries.some((entry) => entry.id === originEntryId)
+      ) {
+        pendingFocusRef.current = {
+          type: "origin-entry",
+          entryId: originEntryId,
+        };
+      } else {
+        pendingFocusRef.current = { type: "all-lanes" };
+      }
     }
 
     if (resolvedNext !== activeLaneId) {
@@ -1073,7 +1177,7 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
       title={model.title}
       description={model.description}
       ariaLabel={model.ariaLabel ?? `${model.title} · ${model.runLabel}`}
-      className={className}
+      className={cn("max-w-full", className)}
       contentClassName="flex min-w-0 flex-col gap-4 px-4 sm:px-6"
     >
       <div
@@ -1205,6 +1309,7 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
               {model.lanes.map((lane, laneIndex) => {
                 const isSelected = activeLaneId === lane.id;
                 const openQ = openQuestionsByLane.get(lane.id) ?? 0;
+                const answeredQ = Math.max(0, lane.questionCount - openQ);
                 return (
                   <Button
                     key={lane.id}
@@ -1249,6 +1354,20 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
                         >
                           {openQ === 1 ? "1 question" : `${openQ} questions`}
                         </Badge>
+                      ) : answeredQ > 0 ? (
+                        <Badge
+                          variant="outline"
+                          size="compact"
+                          data-slot="activity-lane-answered-pill"
+                          className={cn(
+                            "whitespace-normal",
+                            isSelected
+                              ? "border-background/50 bg-background/15 text-current"
+                              : ANSWERED_BADGE_CLASS,
+                          )}
+                        >
+                          Answered
+                        </Badge>
                       ) : null}
                     </span>
                   </Button>
@@ -1259,89 +1378,104 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
         ) : null}
 
         {/* Active single-lane context banner */}
-        {activeLane ? (
-          <div
-            data-slot="activity-log-lane-banner"
-            data-active-lane-id={activeLane.id}
-            className={cn(
-              "flex min-w-0 flex-col gap-2 rounded-lg border bg-card px-3.5 py-3 shadow-xs",
-              LANE_RAIL_CLASSES[activeLane.railPatternIndex],
-            )}
-          >
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Badge variant="secondary" size="compact">
-                  {activeLane.laneTag}
-                </Badge>
-                <span className="min-w-0 [overflow-wrap:anywhere] text-sm font-semibold text-foreground">
-                  Following {activeLane.label}
-                </span>
-                {activeLane.status || activeLane.statusLabel ? (
-                  <AgentStatusBadge
-                    status={activeLane.status}
-                    label={activeLane.statusLabel}
-                    slot="activity-lane-banner-status"
-                  />
-                ) : (
-                  <Badge variant="muted" size="compact">
-                    {NO_STATUS_RECORDED_TEXT}
-                  </Badge>
-                )}
-              </div>
+        {activeLane
+          ? (() => {
+              const laneStatus = resolveEffectiveLaneStatus(
+                activeLane,
+                visibleOpenQuestions,
+              );
+              return (
+                <div
+                  data-slot="activity-log-lane-banner"
+                  data-active-lane-id={activeLane.id}
+                  data-lane-effective-status={laneStatus.effectiveState}
+                  className={cn(
+                    "flex min-w-0 flex-col gap-2 rounded-lg border bg-card px-3.5 py-3 shadow-xs",
+                    LANE_RAIL_CLASSES[activeLane.railPatternIndex],
+                  )}
+                >
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Badge variant="secondary" size="compact">
+                        {activeLane.laneTag}
+                      </Badge>
+                      <span className="min-w-0 [overflow-wrap:anywhere] text-sm font-semibold text-foreground">
+                        Following {activeLane.label}
+                      </span>
+                      {laneStatus.status || laneStatus.label ? (
+                        <AgentStatusBadge
+                          status={laneStatus.status}
+                          label={laneStatus.label}
+                          slot="activity-lane-banner-status"
+                        />
+                      ) : (
+                        <Badge variant="muted" size="compact">
+                          {NO_STATUS_RECORDED_TEXT}
+                        </Badge>
+                      )}
+                    </div>
 
-              <Button
-                ref={showAllButtonRef}
-                type="button"
-                variant="outline"
-                data-slot="activity-log-show-all"
-                onClick={() => selectLane(null, { focusAllLanes: true })}
-                onKeyDown={handleButtonKeyRepeatGuard}
-                className={CONTROL_BUTTON_CLASS}
-              >
-                Show all lanes
-              </Button>
-            </div>
+                    <Button
+                      ref={showAllButtonRef}
+                      type="button"
+                      variant="outline"
+                      data-slot="activity-log-show-all"
+                      onClick={() =>
+                        selectLane(null, { returnToOriginOrAll: true })
+                      }
+                      onKeyDown={handleButtonKeyRepeatGuard}
+                      className={CONTROL_BUTTON_CLASS}
+                    >
+                      Show all lanes
+                    </Button>
+                  </div>
 
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              {activeLane.role ? (
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  Role: {activeLane.role}
-                </span>
-              ) : null}
-              {activeLane.parentLaneLabel ? (
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  Branched from {activeLane.parentLaneLabel}
-                </span>
-              ) : null}
-              <span data-slot="activity-lane-banner-counts">
-                {formatLaneSelectionSummary(
-                  activeLane,
-                  visibleEntries.length,
-                  visibleOpenQuestions,
-                )}
-              </span>
-            </div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    {activeLane.role ? (
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        Role: {activeLane.role}
+                      </span>
+                    ) : null}
+                    {activeLane.parentLaneLabel ? (
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        Branched from {activeLane.parentLaneLabel}
+                      </span>
+                    ) : null}
+                    <span
+                      data-slot="activity-lane-banner-counts"
+                      className="min-w-0 [overflow-wrap:anywhere]"
+                    >
+                      {formatLaneSelectionSummary(
+                        activeLane,
+                        visibleEntries.length,
+                        visibleOpenQuestions,
+                        visibleAnsweredQuestions,
+                      )}
+                    </span>
+                  </div>
 
-            {activeLane.summary ? (
-              <p className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs leading-relaxed text-muted-foreground">
-                {activeLane.summary}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
+                  {activeLane.summary ? (
+                    <p className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs leading-relaxed text-muted-foreground">
+                      {activeLane.summary}
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })()
+          : null}
 
         {/* Chronological narrative timeline */}
         {model.entries.length === 0 ? (
           <p
             data-slot="activity-log-empty"
-            className="m-0 rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground"
+            className="m-0 min-w-0 [overflow-wrap:anywhere] rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground"
           >
             {EMPTY_LOG_TEXT}
           </p>
         ) : visibleEntries.length === 0 ? (
           <p
             data-slot="activity-log-empty-lane"
-            className="m-0 rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground"
+            className="m-0 min-w-0 [overflow-wrap:anywhere] rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground"
           >
             {EMPTY_LANE_TEXT}
           </p>
@@ -1380,6 +1514,21 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
                     : "Question waiting"
                   : ENTRY_KIND_LABELS[entry.kind];
 
+              const showEntryStatusBadge =
+                entry.kind === "question"
+                  ? Boolean(
+                      (entry.status && entry.status !== "waiting") ||
+                        (!isAnswered && entry.statusLabel),
+                    )
+                  : Boolean(entry.status || entry.statusLabel);
+
+              const displayedTitle =
+                entry.kind === "question" &&
+                isAnswered &&
+                question?.answeredTitle
+                  ? question.answeredTitle
+                  : entry.title;
+
               return (
                 <li
                   key={entry.id}
@@ -1387,6 +1536,7 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
                     if (node) entryRefs.current.set(entry.id, node);
                     else entryRefs.current.delete(entry.id);
                   }}
+                  tabIndex={-1}
                   data-slot="activity-log-entry"
                   data-entry-id={entry.id}
                   data-entry-lane={entry.laneId}
@@ -1400,17 +1550,18 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
                   }
                   onKeyDown={(event) => handleEntryKeyDown(event, entry.id)}
                   className={cn(
-                    "min-w-0",
+                    "min-w-0 outline-none",
                     isSubIndented && "pl-2 sm:pl-6",
                   )}
                 >
                   <Card
+                    data-slot="activity-entry-card"
                     className={cn(
                       "min-w-0 gap-0 py-0 shadow-xs",
-                      railClass,
                       entry.kind === "question" &&
                         !isAnswered &&
                         "border-amber-600/45 bg-amber-50/40 dark:border-amber-400/45 dark:bg-amber-950/20",
+                      railClass,
                     )}
                   >
                     <CardContent className="flex min-w-0 flex-col gap-2.5 px-3.5 py-3">
@@ -1443,9 +1594,14 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
                           >
                             {kindLabel}
                           </Badge>
-                          {entry.status || entry.statusLabel ? (
+                          {showEntryStatusBadge ? (
                             <AgentStatusBadge
-                              status={entry.status}
+                              status={
+                                entry.kind === "question" &&
+                                entry.status === "waiting"
+                                  ? undefined
+                                  : entry.status
+                              }
                               label={entry.statusLabel}
                               slot="activity-entry-status"
                             />
@@ -1485,7 +1641,7 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
                           data-slot="activity-entry-title"
                           className="m-0 min-w-0 [overflow-wrap:anywhere] text-sm font-medium leading-snug text-foreground"
                         >
-                          {entry.title}
+                          {displayedTitle}
                         </p>
                         {entry.summary ? (
                           <p
@@ -1529,7 +1685,12 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
                         <div
                           data-slot="activity-inline-question"
                           data-question-entry={entry.id}
-                          className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-amber-600/35 bg-background/90 p-3 dark:border-amber-400/35"
+                          className={cn(
+                            "flex min-w-0 flex-col gap-2.5 rounded-lg border bg-background/90 p-3",
+                            isAnswered
+                              ? "border-border"
+                              : "border-amber-600/35 dark:border-amber-400/35",
+                          )}
                         >
                           <div className="flex min-w-0 flex-col gap-1">
                             <p
@@ -1653,12 +1814,23 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
                           <div className="flex min-w-0 flex-wrap items-center gap-2">
                             {!entry.isPrimaryLane && activeLaneId === null ? (
                               <Button
+                                ref={(node) => {
+                                  if (node)
+                                    followButtonRefs.current.set(
+                                      entry.id,
+                                      node,
+                                    );
+                                  else
+                                    followButtonRefs.current.delete(entry.id);
+                                }}
                                 type="button"
                                 variant="outline"
                                 data-slot="activity-follow-lane"
                                 data-follow-lane={entry.laneId}
+                                data-follow-entry-id={entry.id}
                                 onClick={() =>
                                   selectLane(entry.laneId, {
+                                    originEntryId: entry.id,
                                     focusShowAll: true,
                                   })
                                 }
@@ -1748,12 +1920,19 @@ export function AgentActivityLog(props: AgentActivityLogProps) {
                       ) : !entry.isPrimaryLane && activeLaneId === null ? (
                         <div className="flex min-w-0 flex-wrap items-center gap-2 pt-0.5">
                           <Button
+                            ref={(node) => {
+                              if (node)
+                                followButtonRefs.current.set(entry.id, node);
+                              else followButtonRefs.current.delete(entry.id);
+                            }}
                             type="button"
                             variant="outline"
                             data-slot="activity-follow-lane"
                             data-follow-lane={entry.laneId}
+                            data-follow-entry-id={entry.id}
                             onClick={() =>
                               selectLane(entry.laneId, {
+                                originEntryId: entry.id,
                                 focusShowAll: true,
                               })
                             }
