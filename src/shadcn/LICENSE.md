@@ -12,6 +12,7 @@ Files under `src/shadcn/ui/` are copied verbatim or locally adapted from the off
 | `src/shadcn/ui/card.tsx` | `apps/v4/registry/new-york-v4/ui/card.tsx` | Verbatim copy |
 | `src/shadcn/ui/collapsible.tsx` | `apps/v4/registry/new-york-v4/ui/collapsible.tsx` | Verbatim copy |
 | `src/shadcn/ui/button.tsx` | `apps/v4/registry/new-york-v4/ui/button.tsx` | Local adaptation (shared high-contrast focus ring without destructive ring overrides, forced-colors focus outline, and forced-colors borders on `default` and `destructive` variants) |
+| `src/shadcn/ui/dialog.tsx` | `apps/v4/registry/new-york-v4/ui/dialog.tsx` | Local adaptation (`portalContainer` for Shadow DOM portals, `overlayClassName`/`overlayProps`, forced-colors focus outline, no built-in unstyled close icon so callers pass shared `Button` via `DialogClose`) |
 | `src/shadcn/ui/input.tsx` | `apps/v4/registry/new-york-v4/ui/input.tsx` | Local adaptation (shared high-contrast focus ring and forced-colors focus outline matching `button.tsx`) |
 | `src/shadcn/ui/slider.tsx` | `apps/v4/registry/new-york-v4/ui/slider.tsx` | Local adaptation (per-thumb `thumbProps`, track/range/thumb slot class overrides, forced-colors focus outline, and track without `overflow-hidden`) |
 | `src/shadcn/ui/textarea.tsx` | `apps/v4/registry/new-york-v4/ui/textarea.tsx` | Local adaptation (shared high-contrast focus ring and forced-colors focus outline matching `button.tsx`) |

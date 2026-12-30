@@ -378,11 +378,28 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
       ).toBe(true);
       expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
 
-      // Step to next call inside preview, then close with Escape -> focus returns to call-09.
+      // Backdrop wheel must keep page scroll locked while Quick Preview is open.
+      const overlay = page.locator('[data-slot="dialog-overlay"]');
+      const overlayBox = await overlay.boundingBox();
+      expect(overlayBox).not.toBeNull();
+      await page.mouse.move(10, 10);
+      await page.mouse.wheel(0, 240);
+      await page.evaluate(
+        () => new Promise<void>((resolveFrame) => requestAnimationFrame(() => resolveFrame())),
+      );
+      expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+
+      // Clicking non-interactive facts inside preview must still allow Escape to close & restore focus.
+      await page.locator('[data-slot="finder-preview-facts"]').click();
+
+      // Step to next call inside preview (disabling Next at last call), then close with Escape -> focus returns to call-09.
       await page.locator("[data-finder-preview-next]").click();
       expect(await dialog.getAttribute("data-preview-call-id")).toBe(
         "call-09-grep-width",
       );
+      expect(
+        await page.locator("[data-finder-preview-next]").isDisabled(),
+      ).toBe(true);
 
       await page.keyboard.press("Escape");
       expect(await dialog.count()).toBe(0);
@@ -392,6 +409,21 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
           document.activeElement?.getAttribute("data-finder-call"),
         ),
       ).toBe("call-09-grep-width");
+
+      // Mouse double-click on a call opens Quick Preview cleanly, and Escape closes back to it.
+      await page.locator('[data-finder-call="call-07-tests-fail"]').dblclick();
+      expect(await dialog.isVisible()).toBe(true);
+      expect(await dialog.getAttribute("data-preview-call-id")).toBe(
+        "call-07-tests-fail",
+      );
+      await page.locator('[data-slot="finder-preview-facts"]').click();
+      await page.keyboard.press("Escape");
+      expect(await dialog.count()).toBe(0);
+      expect(
+        await page.evaluate(() =>
+          document.activeElement?.getAttribute("data-finder-call"),
+        ),
+      ).toBe("call-07-tests-fail");
 
       // ArrowLeft returns to step 3 folder; ArrowDown enters empty step 4 folder.
       await page.keyboard.press("ArrowLeft");
@@ -422,7 +454,7 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
         await page.locator('[data-slot="finder-calls-pane"]').isVisible(),
       ).toBe(false);
 
-      // Tap step 3 folder.
+      // Tap step 3 folder then immediately tap call-08 (<200ms): touch dblclick must NOT open preview.
       await activateControl(
         page.locator('[data-finder-step="step-03-verify-phone"]'),
         true,
@@ -433,11 +465,22 @@ describe("agent-finder browser interaction at 320, 390, and 1280", () => {
       ).toBe(true);
       expect(await page.locator("[data-finder-back]").isVisible()).toBe(true);
 
+      await activateControl(
+        page.locator('[data-finder-call="call-08-capture-trace"]'),
+        true,
+      );
+      expect(
+        await page.locator('[data-slot="finder-preview-dialog"]').count(),
+      ).toBe(0);
+
       // Select call-09, measure scroll, open Quick Preview via shared button, verify touch targets >= 44px.
       await activateControl(
         page.locator('[data-finder-call="call-09-grep-width"]'),
         true,
       );
+      expect(
+        await page.locator('[data-slot="finder-preview-dialog"]').count(),
+      ).toBe(0);
 
       const previewTrigger = page.locator("[data-finder-preview-trigger]");
       await previewTrigger.evaluate((el) =>
@@ -617,6 +660,20 @@ describe("standalone built demos/t14-agent-finder bundle at 320, 390, and 1280",
 
           const dialog = page.locator('[data-slot="finder-preview-dialog"]');
           expect(await dialog.isVisible()).toBe(true);
+          // Radix Dialog portal must mount inside the Shadow DOM root, never leaking into document.body.
+          expect(
+            await page.evaluate(() => {
+              const host = document.getElementById("t14-agent-finder-host");
+              return Boolean(
+                host?.shadowRoot?.querySelector(
+                  '[data-slot="finder-preview-dialog"]',
+                ) &&
+                  !document.body.querySelector(
+                    '[data-slot="finder-preview-dialog"]',
+                  ),
+              );
+            }),
+          ).toBe(true);
           const dialogText = (await dialog.textContent()) ?? "";
           expect(dialogText).toContain(NO_DURATION_RECORDED_TEXT);
           expect(dialogText).toContain(NO_OUTCOME_RECORDED_TEXT);

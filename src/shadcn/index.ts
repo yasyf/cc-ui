@@ -21,6 +21,19 @@ export {
 } from "./ui/collapsible.tsx";
 export { Input } from "./ui/input.tsx";
 export {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogOverlay,
+  DialogPortal,
+  DialogTitle,
+  DialogTrigger,
+  type DialogContentProps,
+} from "./ui/dialog.tsx";
+export {
   Slider,
   type SliderProps,
   type SliderThumbProps,

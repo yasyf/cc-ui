@@ -2,13 +2,14 @@ import * as React from "react";
 import { cn } from "cn";
 import { Button } from "../../shadcn/ui/button.tsx";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "../../shadcn/ui/card.tsx";
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../shadcn/ui/dialog.tsx";
 import {
   AGENT_STATUS,
   AgentChevron,
@@ -624,12 +625,15 @@ export function AgentFinder(props: AgentFinderProps) {
     initial.mobilePane,
   );
   const [announcement, setAnnouncement] = React.useState<string>("");
+  const [portalContainer, setPortalContainer] =
+    React.useState<HTMLDivElement | null>(null);
 
   const lastCallByStepRef = React.useRef<Map<string, string>>(new Map());
   const lastCallClickRef = React.useRef<{ id: string; count: number }>({
     id: "",
     count: 0,
   });
+  const lastPointerTypeRef = React.useRef<string>("mouse");
   if (
     initial.activeStepId &&
     initial.selectedCallId &&
@@ -646,7 +650,6 @@ export function AgentFinder(props: AgentFinderProps) {
     new Map(),
   );
   const emptyFolderRef = React.useRef<HTMLParagraphElement | null>(null);
-  const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeButtonRef = React.useRef<HTMLButtonElement | null>(null);
 
   const pendingFocusRef = React.useRef<
@@ -658,8 +661,6 @@ export function AgentFinder(props: AgentFinderProps) {
     | null
   >(null);
 
-  const previewHeadingId = React.useId();
-  const previewDescId = React.useId();
   const stepsHeadingId = React.useId();
   const callsHeadingId = React.useId();
 
@@ -826,7 +827,6 @@ export function AgentFinder(props: AgentFinderProps) {
     rememberCallForStep(activeStep.id, call.id);
     setMobilePane("calls");
     setPreviewOpen(true);
-    pendingFocusRef.current = { kind: "preview-close" };
     setAnnouncement(`Opened quick preview for ${call.tool}.`);
     if (callChanged) {
       props.onSelectCall?.(call, activeStep);
@@ -840,40 +840,12 @@ export function AgentFinder(props: AgentFinderProps) {
     if (!effectivePreviewOpen) return;
     lastCallClickRef.current = { id: "", count: 0 };
     const closingCall = selectedCall;
-    const outsideFocused = hasFocusOutsideContainer(rootRef.current);
     setPreviewOpen(false);
-    if (!outsideFocused && closingCall) {
-      pendingFocusRef.current = {
-        kind: "call",
-        id: closingCall.id,
-        preventScroll: true,
-      };
-    }
     if (closingCall) {
       setAnnouncement(`Closed quick preview for ${closingCall.tool}.`);
     }
     props.onPreviewChange?.(false, closingCall);
   }, [effectivePreviewOpen, selectedCall, props.onPreviewChange]);
-
-  React.useEffect(() => {
-    if (!effectivePreviewOpen) return;
-    const doc = rootRef.current?.ownerDocument;
-    if (!doc) return;
-    const onDocKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (event.repeat) {
-        event.preventDefault();
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      closePreview();
-    };
-    doc.addEventListener("keydown", onDocKeyDown);
-    return () => {
-      doc.removeEventListener("keydown", onDocKeyDown);
-    };
-  }, [effectivePreviewOpen, closePreview]);
 
   const stepPreviewBy = (delta: -1 | 1) => {
     if (!activeStep || selectedCallIndex < 0) return;
@@ -992,41 +964,6 @@ export function AgentFinder(props: AgentFinderProps) {
       const targetCall = activeCalls[nextIndex];
       if (targetCall) {
         selectCall(targetCall, { focus: true });
-      }
-    }
-  };
-
-  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      if (event.repeat) {
-        event.preventDefault();
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      closePreview();
-      return;
-    }
-
-    if (event.key === "Tab" && dialogRef.current) {
-      const focusable = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      if (focusable.length === 0) return;
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      const active = getRootActiveElement(dialogRef.current);
-
-      if (event.shiftKey) {
-        if (active === first || !dialogRef.current.contains(active)) {
-          event.preventDefault();
-          last.focus({ preventScroll: true });
-        }
-      } else if (active === last || !dialogRef.current.contains(active)) {
-        event.preventDefault();
-        first.focus({ preventScroll: true });
       }
     }
   };
@@ -1324,6 +1261,10 @@ export function AgentFinder(props: AgentFinderProps) {
                           aria-pressed={isSelected}
                           data-finder-call={call.id}
                           data-selected={isSelected ? "true" : "false"}
+                          onPointerDown={(event) => {
+                            lastPointerTypeRef.current =
+                              event.pointerType || "mouse";
+                          }}
                           onClick={() => {
                             lastCallClickRef.current = {
                               id: call.id,
@@ -1336,6 +1277,7 @@ export function AgentFinder(props: AgentFinderProps) {
                           }}
                           onDoubleClick={() => {
                             if (
+                              lastPointerTypeRef.current !== "touch" &&
                               lastCallClickRef.current.id === call.id &&
                               lastCallClickRef.current.count >= 2
                             ) {
@@ -1423,28 +1365,41 @@ export function AgentFinder(props: AgentFinderProps) {
         </div>
       </AgentPieceCard>
 
-      {effectivePreviewOpen && selectedCall && activeStep ? (
-        <div
-          data-slot="finder-preview-backdrop"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-foreground/30 p-3 sm:items-center sm:p-6"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) {
-              closePreview();
-            }
-          }}
-        >
-          <Card
-            ref={dialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={previewHeadingId}
-            aria-describedby={previewDescId}
+      <div ref={setPortalContainer} data-slot="finder-portal-root" />
+
+      <Dialog
+        open={effectivePreviewOpen && portalContainer !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            closePreview();
+          }
+        }}
+      >
+        {selectedCall && activeStep ? (
+          <DialogContent
+            portalContainer={portalContainer}
             data-slot="finder-preview-dialog"
             data-preview-call-id={selectedCall.id}
-            onKeyDown={handleDialogKeyDown}
-            className="max-h-[calc(100dvh-1.5rem)] w-full max-w-lg min-w-0 gap-0 overflow-y-auto py-0 shadow-lg"
+            onEscapeKeyDown={(event) => {
+              if (event.repeat) {
+                event.preventDefault();
+              }
+            }}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              closeButtonRef.current?.focus({ preventScroll: true });
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              if (!hasFocusOutsideContainer(rootRef.current)) {
+                callButtonRefs.current
+                  .get(selectedCall.id)
+                  ?.focus({ preventScroll: true });
+              }
+            }}
+            className="gap-0 p-0"
           >
-            <CardHeader className="min-w-0 grid-cols-1 gap-2 border-b px-4 py-3.5 [.border-b]:pb-3.5 sm:px-5">
+            <DialogHeader className="min-w-0 border-b px-4 py-3.5 sm:px-5">
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                 <p
                   data-slot="finder-preview-eyebrow"
@@ -1452,41 +1407,36 @@ export function AgentFinder(props: AgentFinderProps) {
                 >
                   {`${activeStep.label} · Call ${selectedCallIndex + 1} of ${activeCalls.length}`}
                 </p>
-                <Button
-                  ref={closeButtonRef}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-finder-preview-close=""
-                  onClick={closePreview}
-                  className={CONTROL_BUTTON_CLASS}
-                >
-                  Close
-                </Button>
+                <DialogClose asChild>
+                  <Button
+                    ref={closeButtonRef}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-finder-preview-close=""
+                    className={CONTROL_BUTTON_CLASS}
+                  >
+                    Close
+                  </Button>
+                </DialogClose>
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <CardTitle
-                  id={previewHeadingId}
-                  className="min-w-0 font-mono text-base leading-snug [overflow-wrap:anywhere]"
-                >
+                <DialogTitle className="min-w-0 font-mono text-base leading-snug [overflow-wrap:anywhere]">
                   {selectedCall.tool}
-                </CardTitle>
+                </DialogTitle>
                 <AgentStatusBadge
                   status={selectedCall.outcomeStatus}
                   label={selectedCall.outcomeLabel}
                   slot="finder-preview-outcome"
                 />
               </div>
-              <CardDescription
-                id={previewDescId}
-                className="min-w-0 [overflow-wrap:anywhere]"
-              >
+              <DialogDescription className="min-w-0 [overflow-wrap:anywhere]">
                 {selectedCall.summary ??
                   "Quick preview in place. Closing returns directly to this selection."}
-              </CardDescription>
-            </CardHeader>
+              </DialogDescription>
+            </DialogHeader>
 
-            <CardContent className="flex min-w-0 flex-col gap-3 px-4 py-4 sm:px-5">
+            <div className="flex min-w-0 flex-col gap-3 px-4 py-4 sm:px-5">
               <dl
                 data-slot="finder-preview-facts"
                 className="m-0 grid min-w-0 grid-cols-1 gap-2 rounded-lg border bg-muted/30 p-3 text-sm sm:grid-cols-2"
@@ -1561,9 +1511,9 @@ export function AgentFinder(props: AgentFinderProps) {
               >
                 {OUTPUT_NOT_KEPT_TEXT}
               </p>
-            </CardContent>
+            </div>
 
-            <CardFooter className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-3 [.border-t]:pt-3 sm:px-5">
+            <DialogFooter className="min-w-0 border-t px-4 py-3 sm:px-5">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Button
                   type="button"
@@ -1594,10 +1544,10 @@ export function AgentFinder(props: AgentFinderProps) {
               <span className="hidden text-xs text-muted-foreground sm:inline">
                 Esc to close
               </span>
-            </CardFooter>
-          </Card>
-        </div>
-      ) : null}
+            </DialogFooter>
+          </DialogContent>
+        ) : null}
+      </Dialog>
     </div>
   );
 }
