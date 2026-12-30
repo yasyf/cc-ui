@@ -226,11 +226,18 @@ describe("DecisionCard model and validation", () => {
   });
 
   test("SSR renders constraint, recommendation, consequences, distinct visuals, and irreversible mode", () => {
+    const escapeHtmlText = (text: string) =>
+      text
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+
     const openHtml = renderToStaticMarkup(
       React.createElement(DecisionCard, BASE_PROPS),
     );
     expect(openHtml).toContain("Key constraint");
-    expect(openHtml).toContain(BASE_PROPS.constraint);
+    expect(openHtml).toContain(escapeHtmlText(BASE_PROPS.constraint));
+    expect(openHtml).not.toContain(BASE_PROPS.constraint);
     expect(openHtml).toContain('data-visual-kind="wrap-preview"');
     expect(openHtml).toContain('data-visual-kind="chip-preview"');
     expect(openHtml).toContain('data-visual-kind="overflow-preview"');
