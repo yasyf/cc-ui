@@ -27,6 +27,9 @@ import {
   DEFAULT_TITLE_TEXT,
   DEFAULT_UNDO_LABEL,
   MAX_APPROVAL_FACTS,
+  NOTE_CONTROLS_REMOVED_TEXT,
+  NOTE_TABS_NORMALIZED_TEXT,
+  POINTER_TRANSITION_GUARD_MS,
   RESOLVED_LOCAL_NOTE_TEXT,
   TIME_NOT_RECORDED_TEXT,
   buildApprovalCardModel,
@@ -34,6 +37,8 @@ import {
   formatShortcutHint,
   isEditableKeyboardTarget,
   resolveApprovalShortcut,
+  sanitizeDecisionNote,
+  shouldSuppressPointerTransition,
   validateApprovalCardProps,
   type ApprovalCardProps,
   type KeyboardTargetLike,
@@ -181,6 +186,25 @@ describe("approval-card model, shortcuts, edit protection, validation, and SSR",
         decision: "maybe" as unknown as "pending",
       }),
     ).toThrow(TypeError);
+    // Prop validation remains strict for raw tabs and bidi/control characters
+    expect(() =>
+      validateApprovalCardProps({
+        proposal: DEMO_PROPOSAL,
+        resolvedNote: "col1\tcol2",
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      validateApprovalCardProps({
+        proposal: DEMO_PROPOSAL,
+        resolvedNote: "approved \u200f per lead",
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      validateApprovalCardProps({
+        proposal: DEMO_PROPOSAL,
+        defaultNote: "col1\tcol2",
+      }),
+    ).toThrow(TypeError);
     expect(() =>
       validateApprovalCardProps({
         proposal: {
@@ -192,6 +216,66 @@ describe("approval-card model, shortcuts, edit protection, validation, and SSR",
         },
       }),
     ).toThrow(TypeError);
+  });
+
+  test("normalizes pasted tabs/controls while preserving multilingual text and guards duplicate pointer transitions", () => {
+    expect(sanitizeDecisionNote("col1\tcol2")).toEqual({
+      value: "col1 col2",
+      normalizedTabs: true,
+      removedControls: false,
+      changed: true,
+    });
+    expect(sanitizeDecisionNote("approved \u200f per lead")).toEqual({
+      value: "approved per lead",
+      normalizedTabs: false,
+      removedControls: true,
+      changed: true,
+    });
+    expect(
+      sanitizeDecisionNote("col1\tcol2\r\napproved \u200f per lead\u0007"),
+    ).toEqual({
+      value: "col1 col2\napproved per lead",
+      normalizedTabs: true,
+      removedControls: true,
+      changed: true,
+    });
+
+    const multilingual = "تمت الموافقة · 承認済み · Approuvé — café\nLine 2";
+    expect(sanitizeDecisionNote(multilingual)).toEqual({
+      value: multilingual,
+      normalizedTabs: false,
+      removedControls: false,
+      changed: false,
+    });
+
+    expect(
+      shouldSuppressPointerTransition({
+        lastTransitionAtMs: null,
+        nowMs: 1000,
+        isPointerClick: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSuppressPointerTransition({
+        lastTransitionAtMs: 1000,
+        nowMs: 1000 + POINTER_TRANSITION_GUARD_MS - 1,
+        isPointerClick: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldSuppressPointerTransition({
+        lastTransitionAtMs: 1000,
+        nowMs: 1000 + POINTER_TRANSITION_GUARD_MS,
+        isPointerClick: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSuppressPointerTransition({
+        lastTransitionAtMs: 1000,
+        nowMs: 1010,
+        isPointerClick: false,
+      }),
+    ).toBe(false);
   });
 
   test("protects focused shortcuts against editable targets, modifiers, IME, and held-key repeats", () => {
@@ -586,6 +670,7 @@ document.documentElement.dataset.fixtureReady = "yes";
         __decisionLog: Array<Record<string, unknown>>;
         __resetLog: Array<Record<string, unknown>>;
       };
+      const lastDecision = win.__decisionLog[win.__decisionLog.length - 1];
       return {
         overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
         minControl,
@@ -620,6 +705,12 @@ document.documentElement.dataset.fixtureReady = "yes";
           stage
             .querySelector('[data-slot="approval-resolution-note"]')
             ?.textContent?.trim() ?? null,
+        noteNotice:
+          stage
+            .querySelector('[data-slot="approval-note-notice"]')
+            ?.textContent?.trim() ?? null,
+        lastSubmittedNote:
+          typeof lastDecision?.note === "string" ? lastDecision.note : null,
         riskAboveActions:
           riskRect && actionsRect
             ? riskRect.bottom <= actionsRect.top + 1
@@ -640,14 +731,23 @@ document.documentElement.dataset.fixtureReady = "yes";
       };
     });
 
+  const getTapCenter = (page: Page, selector: string) =>
+    page.evaluate(async (sel) => {
+      const el = document.querySelector<HTMLElement>(sel)!;
+      el.scrollIntoView({ block: "center" });
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, selector);
+
   for (const vp of [PHONE_320_VIEWPORT, PHONE_390_VIEWPORT]) {
     test(
-      `supports touch inspection, approve, undo, and deny with >=44px targets and zero overflow (${vp.name})`,
+      `supports touch inspection, same-coordinate double-tap guard, deliberate later tap, assistive click, and zero overflow (${vp.name})`,
       async () => {
         await withPiecePage(fixture, vp, async (page) => {
           const spec =
             vp.width === 320 ? LONG_NARROW_FIXTURE : DEMO_FIXTURE;
-          await renderApprovalSpec(page, spec);
+          await renderApprovalSpec(page, spec, true);
 
           const initial = await inspectPiece(page);
           expect(initial.overflow).toBe(false);
@@ -663,30 +763,54 @@ document.documentElement.dataset.fixtureReady = "yes";
           expect(withDetails.detailsExpanded).toBe("true");
           expect(withDetails.overflow).toBe(false);
 
-          // Enter optional note and tap Approve
+          // Enter optional note and same-coordinate double tap on Approve:
+          // first tap approves immediately; immediate second tap at same coordinates must NOT undo.
           await page
             .locator("textarea[data-approval-note]")
             .fill("Checked V2 phone audit");
-          await page.locator("button[data-approval-approve]").tap();
+          const approveCenter = await getTapCenter(
+            page,
+            "button[data-approval-approve]",
+          );
+          await page.touchscreen.tap(approveCenter.x, approveCenter.y);
+          await page.touchscreen.tap(approveCenter.x, approveCenter.y);
 
           const approved = await inspectPiece(page);
           expect(approved.decision).toBe("approved");
           expect(approved.statusBadge).toBe("Approved");
           expect(approved.resolutionHeading).toBe("Action approved");
-          expect(approved.resolutionNote).toContain("Checked V2 phone audit");
+          expect(approved.resolutionNote).toBe("Note: Checked V2 phone audit");
+          expect(approved.lastSubmittedNote).toBe("Checked V2 phone audit");
           expect(approved.hasApproveButton).toBe(false);
           expect(approved.hasDenyButton).toBe(false);
           expect(approved.hasUndoButton).toBe(true);
           expect(approved.decisionCount).toBe(1);
+          expect(approved.resetCount).toBe(0);
           expect(approved.overflow).toBe(false);
           expect(approved.minControl.width).toBeGreaterThanOrEqual(44);
           expect(approved.minControl.height).toBeGreaterThanOrEqual(44);
 
-          // Tap Undo and then tap Deny
-          await page.locator("button[data-approval-undo]").tap();
-          expect((await inspectPiece(page)).decision).toBe("pending");
+          // Deliberate later same-coordinate double tap on Undo:
+          // first tap undoes immediately; immediate second tap at same coordinates must NOT re-approve.
+          await page.waitForTimeout(POINTER_TRANSITION_GUARD_MS + 60);
+          const undoCenter = await getTapCenter(
+            page,
+            "button[data-approval-undo]",
+          );
+          await page.touchscreen.tap(undoCenter.x, undoCenter.y);
+          await page.touchscreen.tap(undoCenter.x, undoCenter.y);
 
-          await page.locator("button[data-approval-deny]").tap();
+          const afterDoubleUndo = await inspectPiece(page);
+          expect(afterDoubleUndo.decision).toBe("pending");
+          expect(afterDoubleUndo.decisionCount).toBe(1);
+          expect(afterDoubleUndo.resetCount).toBe(1);
+
+          // Assistive / programmatic click (detail === 0) works immediately without waiting for pointer cooldown
+          await page.evaluate(() => {
+            document
+              .querySelector<HTMLButtonElement>("button[data-approval-deny]")!
+              .click();
+          });
           const denied = await inspectPiece(page);
           expect(denied.decision).toBe("denied");
           expect(denied.statusBadge).toBe("Denied");
@@ -699,6 +823,69 @@ document.documentElement.dataset.fixtureReady = "yes";
       30_000,
     );
   }
+
+  test(
+    "normalizes pasted tabs and bidi controls before callbacks in controlled mode while preserving multilingual text at 1280",
+    async () => {
+      await withPiecePage(fixture, DESKTOP_1280_VIEWPORT, async (page) => {
+        await renderApprovalSpec(page, DEMO_FIXTURE, true);
+
+        // Paste tab-separated text -> normalized to spaces before Approve; no throw/blank page
+        const noteBox = page.locator("textarea[data-approval-note]");
+        await noteBox.click();
+        await page.keyboard.insertText("col1\tcol2");
+        expect(await noteBox.inputValue()).toBe("col1 col2");
+        expect((await inspectPiece(page)).noteNotice).toBe(
+          NOTE_TABS_NORMALIZED_TEXT,
+        );
+
+        await page.locator("button[data-approval-approve]").click();
+        const afterTabApprove = await inspectPiece(page);
+        expect(afterTabApprove.decision).toBe("approved");
+        expect(afterTabApprove.lastSubmittedNote).toBe("col1 col2");
+        expect(afterTabApprove.resolutionNote).toBe("Note: col1 col2");
+        expect(afterTabApprove.decisionCount).toBe(1);
+
+        // Immediate keyboard U undoes cleanly without pointer cooldown blocking keyboard
+        await page.keyboard.press("u");
+        expect((await inspectPiece(page)).decision).toBe("pending");
+
+        // Paste RTL mark U+200F -> stripped safely before Approve; submitted & displayed agree
+        await noteBox.fill("");
+        await noteBox.click();
+        await page.keyboard.insertText("approved \u200f per lead");
+        expect(await noteBox.inputValue()).toBe("approved per lead");
+        expect((await inspectPiece(page)).noteNotice).toBe(
+          NOTE_CONTROLS_REMOVED_TEXT,
+        );
+
+        await page.locator('[data-slot="approval-card-stage"]').focus();
+        await page.keyboard.press("a");
+        const afterBidiApprove = await inspectPiece(page);
+        expect(afterBidiApprove.decision).toBe("approved");
+        expect(afterBidiApprove.lastSubmittedNote).toBe("approved per lead");
+        expect(afterBidiApprove.resolutionNote).toBe("Note: approved per lead");
+        expect(afterBidiApprove.decisionCount).toBe(2);
+
+        // Undo and verify ordinary multilingual text is preserved verbatim
+        await page.keyboard.press("u");
+        const multilingual = "تمت الموافقة · 承認済み · Approuvé";
+        await noteBox.fill("");
+        await noteBox.click();
+        await page.keyboard.insertText(multilingual);
+        expect(await noteBox.inputValue()).toBe(multilingual);
+        expect((await inspectPiece(page)).noteNotice).toBeNull();
+
+        await page.locator('[data-slot="approval-card-stage"]').focus();
+        await page.keyboard.press("d");
+        const afterMultilingual = await inspectPiece(page);
+        expect(afterMultilingual.decision).toBe("denied");
+        expect(afterMultilingual.lastSubmittedNote).toBe(multilingual);
+        expect(afterMultilingual.resolutionNote).toBe(`Note: ${multilingual}`);
+      });
+    },
+    30_000,
+  );
 
   test(
     "supports focused shortcuts, status announcements, focus movement, held-key repeat guard, edit protection, and controlled mode at 1280",
@@ -972,6 +1159,10 @@ describe("t14-approval-card built standalone demo", () => {
                     shadow
                       .querySelector("button[data-approval-details-trigger]")
                       ?.getAttribute("aria-expanded") ?? null,
+                  resolutionNote:
+                    shadow
+                      .querySelector('[data-slot="approval-resolution-note"]')
+                      ?.textContent?.trim() ?? null,
                   activeAttr: active?.hasAttribute("data-approval-approve")
                     ? "approve"
                     : active?.hasAttribute("data-approval-deny")
@@ -983,6 +1174,18 @@ describe("t14-approval-card built standalone demo", () => {
                           : null,
                 };
               });
+
+            const getShadowTapCenter = (selector: string) =>
+              page.evaluate(async (sel) => {
+                const shadow = document.getElementById(
+                  "t14-approval-card-host",
+                )!.shadowRoot!;
+                const el = shadow.querySelector<HTMLElement>(sel)!;
+                el.scrollIntoView({ block: "center" });
+                await new Promise<void>((r) => requestAnimationFrame(() => r()));
+                const r = el.getBoundingClientRect();
+                return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+              }, selector);
 
             const initial = await readDemo();
             expect(errors).toEqual([]);
@@ -1015,30 +1218,58 @@ describe("t14-approval-card built standalone demo", () => {
 
             const host = page.locator("#t14-approval-card-host");
             if (vp.hasTouch) {
-              await host.locator("button[data-approval-approve]").tap();
-              expect((await readDemo()).decision).toBe("approved");
-              expect((await readDemo()).overflow).toBe(false);
+              // Paste col1<TAB>col2 and same-coordinate double tap Approve:
+              // stays approved with sanitized note, no crash/blank, no accidental undo.
+              const note = host.locator("textarea[data-approval-note]");
+              await note.tap();
+              await page.keyboard.insertText("col1\tcol2");
+              const approveCenter = await getShadowTapCenter(
+                "button[data-approval-approve]",
+              );
+              await page.touchscreen.tap(approveCenter.x, approveCenter.y);
+              await page.touchscreen.tap(approveCenter.x, approveCenter.y);
+              const afterApproveDouble = await readDemo();
+              expect(afterApproveDouble.decision).toBe("approved");
+              expect(afterApproveDouble.resolutionNote).toBe("Note: col1 col2");
+              expect(afterApproveDouble.overflow).toBe(false);
 
-              await host.locator("button[data-approval-undo]").tap();
+              // Deliberate later same-coordinate double tap on Undo:
+              // undoes once and does NOT re-approve.
+              await page.waitForTimeout(POINTER_TRANSITION_GUARD_MS + 60);
+              const undoCenter = await getShadowTapCenter(
+                "button[data-approval-undo]",
+              );
+              await page.touchscreen.tap(undoCenter.x, undoCenter.y);
+              await page.touchscreen.tap(undoCenter.x, undoCenter.y);
               expect((await readDemo()).decision).toBe("pending");
 
-              // Switch scenario via reused ChoiceGroup and Deny
+              // Scenario isolation via reused ChoiceGroup: second scenario starts pending and can Deny immediately
               await host
                 .locator('button[data-val="t14-prune-v1-cache"]')
                 .tap();
               expect((await readDemo()).scenarioId).toBe("t14-prune-v1-cache");
+              expect((await readDemo()).decision).toBe("pending");
               await host.locator("button[data-approval-deny]").tap();
               expect((await readDemo()).decision).toBe("denied");
               expect((await readDemo()).overflow).toBe(false);
 
+              // Switching back to scenario 1 preserves its separate pending state
+              await host
+                .locator(`button[data-val="${DEFAULT_T14_SCENARIO_ID}"]`)
+                .tap();
+              expect((await readDemo()).decision).toBe("pending");
+
               // Reset practice restores clean initial scenario and pending state
               await host.locator("button[data-demo-reset]").tap();
             } else {
-              // Desktop keyboard: note typing protected, then A -> U -> D
+              // Desktop keyboard: note typing protected, paste with U+200F safely sanitized before A -> U -> D
               const note = host.locator("textarea[data-approval-note]");
               await note.click();
               await page.keyboard.type("adui");
               expect((await readDemo()).decision).toBe("pending");
+              await note.fill("");
+              await note.click();
+              await page.keyboard.insertText("approved \u200f per lead");
 
               await page.evaluate(() => {
                 const shadow = document.getElementById(
@@ -1053,6 +1284,9 @@ describe("t14-approval-card built standalone demo", () => {
               await page.keyboard.press("a");
               const desktopApproved = await readDemo();
               expect(desktopApproved.decision).toBe("approved");
+              expect(desktopApproved.resolutionNote).toBe(
+                "Note: approved per lead",
+              );
               expect(desktopApproved.activeAttr).toBe("undo");
 
               await page.keyboard.press("u");
@@ -1062,6 +1296,13 @@ describe("t14-approval-card built standalone demo", () => {
 
               await page.keyboard.press("d");
               expect((await readDemo()).decision).toBe("denied");
+
+              // Scenario isolation on desktop
+              await host
+                .locator('button[data-val="t14-prune-v1-cache"]')
+                .click();
+              expect((await readDemo()).scenarioId).toBe("t14-prune-v1-cache");
+              expect((await readDemo()).decision).toBe("pending");
 
               await host.locator("button[data-demo-reset]").click();
             }

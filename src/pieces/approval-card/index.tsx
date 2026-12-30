@@ -23,6 +23,13 @@ export const DEFAULT_DENY_LABEL = "Deny";
 export const DEFAULT_UNDO_LABEL = "Undo decision";
 export const TIME_NOT_RECORDED_TEXT = "Time not recorded";
 export const RESOLVED_LOCAL_NOTE_TEXT = "Recorded locally";
+export const NOTE_TABS_NORMALIZED_TEXT =
+  "Tabs in the note were converted to spaces.";
+export const NOTE_CONTROLS_REMOVED_TEXT =
+  "Unsupported control characters were removed from the note.";
+export const NOTE_NORMALIZED_BOTH_TEXT =
+  "Tabs were converted to spaces and unsupported control characters were removed from the note.";
+export const POINTER_TRANSITION_GUARD_MS = 450;
 export const MAX_APPROVAL_FACTS = 24;
 
 export const APPROVAL_RISK_LEVELS = [
@@ -118,6 +125,13 @@ const UNSAFE_TEXT_RE =
 
 const UNSAFE_MULTILINE_RE =
   /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/;
+
+const NOTE_LINE_SEPARATOR_RE = /\r\n?|\u2028|\u2029/g;
+const NOTE_TAB_RE = /\t/g;
+const NOTE_SPACED_CONTROLS_RE =
+  / (?:[\u0000-\u0008\u000b-\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+ )+/g;
+const NOTE_STRIP_CONTROLS_RE =
+  /[\u0000-\u0008\u000b-\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 const EDITABLE_ROLES = new Set([
   "textbox",
@@ -260,6 +274,20 @@ export type ApprovalShortcutAction =
   | "close-details"
   | "suppress-repeat"
   | null;
+
+export interface SanitizedDecisionNoteResult {
+  value: string;
+  normalizedTabs: boolean;
+  removedControls: boolean;
+  changed: boolean;
+}
+
+export interface PointerTransitionGuardInput {
+  lastTransitionAtMs: number | null;
+  nowMs: number;
+  isPointerClick: boolean;
+  guardMs?: number;
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -501,6 +529,38 @@ export function validateApprovalCardProps(props: ApprovalCardProps): void {
   buildApprovalCardModel(props);
 }
 
+export function sanitizeDecisionNote(raw: string): SanitizedDecisionNoteResult {
+  if (typeof raw !== "string") {
+    throw new TypeError("note must be a string");
+  }
+  const normalizedLines = raw.replace(NOTE_LINE_SEPARATOR_RE, "\n");
+  const normalizedTabs = NOTE_TAB_RE.test(normalizedLines);
+  NOTE_TAB_RE.lastIndex = 0;
+  const withoutTabs = normalizedLines.replace(NOTE_TAB_RE, " ");
+  const removedControls = NOTE_STRIP_CONTROLS_RE.test(withoutTabs);
+  NOTE_STRIP_CONTROLS_RE.lastIndex = 0;
+  const collapsedSpaced = withoutTabs.replace(NOTE_SPACED_CONTROLS_RE, " ");
+  const value = collapsedSpaced.replace(NOTE_STRIP_CONTROLS_RE, "");
+  return {
+    value,
+    normalizedTabs,
+    removedControls,
+    changed: value !== raw,
+  };
+}
+
+export function shouldSuppressPointerTransition({
+  lastTransitionAtMs,
+  nowMs,
+  isPointerClick,
+  guardMs = POINTER_TRANSITION_GUARD_MS,
+}: PointerTransitionGuardInput): boolean {
+  if (!isPointerClick) return false;
+  if (lastTransitionAtMs === null) return false;
+  const elapsed = nowMs - lastTransitionAtMs;
+  return elapsed >= 0 && elapsed < guardMs;
+}
+
 function isEditableElementLike(el: KeyboardTargetLike): boolean {
   if (typeof el.tagName === "string") {
     const tag = el.tagName.toUpperCase();
@@ -631,6 +691,13 @@ export function formatShortcutHint(options: {
   return parts.length > 0 ? `Focused shortcuts: ${parts.join(" · ")}` : "";
 }
 
+function getMonotonicNowMs(): number {
+  return typeof performance !== "undefined" &&
+    typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
 function getActiveElementInRoot(node: HTMLElement | null): Element | null {
   if (!node) return null;
   const root = node.getRootNode();
@@ -747,6 +814,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
   const [recordedNote, setRecordedNote] = React.useState<string>(
     model.defaultNote,
   );
+  const [noteNotice, setNoteNotice] = React.useState<string>("");
   const [detailsOpen, setDetailsOpen] = React.useState<boolean>(
     model.defaultDetailsOpen,
   );
@@ -760,9 +828,15 @@ export function ApprovalCard(props: ApprovalCardProps) {
   const undoButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const resolutionRef = React.useRef<HTMLDivElement | null>(null);
   const detailsTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const lastPointerTransitionRef = React.useRef<{
+    atMs: number;
+    proposalId: string;
+  } | null>(null);
+  const recentPointerDownAtMsRef = React.useRef<number | null>(null);
 
   const baseId = React.useId();
   const noteInputId = `${baseId}-note`;
+  const noteNoticeId = `${baseId}-note-notice`;
   const detailsTriggerId = `${baseId}-details-trigger`;
   const detailsPanelId = `${baseId}-details-panel`;
 
@@ -770,11 +844,14 @@ export function ApprovalCard(props: ApprovalCardProps) {
   React.useEffect(() => {
     if (prevProposalIdRef.current !== proposal.id) {
       prevProposalIdRef.current = proposal.id;
+      lastPointerTransitionRef.current = null;
+      recentPointerDownAtMsRef.current = null;
       if (!isControlled) {
         setUncontrolledDecision(model.defaultDecision);
       }
       setNote(model.defaultNote);
       setRecordedNote(model.defaultNote);
+      setNoteNotice("");
       setDetailsOpen(model.defaultDetailsOpen);
       setLiveStatus("");
     }
@@ -814,22 +891,85 @@ export function ApprovalCard(props: ApprovalCardProps) {
     }
   }, [pendingFocus, status, detailsOpen]);
 
+  const handleNoteChange = React.useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const sanitized = sanitizeDecisionNote(event.target.value);
+      setNote(sanitized.value);
+      if (sanitized.normalizedTabs && sanitized.removedControls) {
+        setNoteNotice(NOTE_NORMALIZED_BOTH_TEXT);
+      } else if (sanitized.normalizedTabs) {
+        setNoteNotice(NOTE_TABS_NORMALIZED_TEXT);
+      } else if (sanitized.removedControls) {
+        setNoteNotice(NOTE_CONTROLS_REMOVED_TEXT);
+      } else if (sanitized.value.length === 0) {
+        setNoteNotice("");
+      }
+    },
+    [],
+  );
+
+  const handleDecisionPointerDown = React.useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (
+        event.pointerType === "touch" ||
+        event.pointerType === "mouse" ||
+        event.pointerType === "pen"
+      ) {
+        recentPointerDownAtMsRef.current = getMonotonicNowMs();
+      }
+    },
+    [],
+  );
+
+  const shouldAllowDecisionClick = React.useCallback(
+    (
+      event: React.MouseEvent<HTMLButtonElement>,
+    ): { allowed: boolean; isPointerClick: boolean; nowMs: number } => {
+      const nowMs = getMonotonicNowMs();
+      const pointerDownAt = recentPointerDownAtMsRef.current;
+      recentPointerDownAtMsRef.current = null;
+      const isPointerClick =
+        event.detail > 0 ||
+        (pointerDownAt !== null &&
+          nowMs - pointerDownAt >= 0 &&
+          nowMs - pointerDownAt <= 150);
+      const last = lastPointerTransitionRef.current;
+      const lastAtMs =
+        last && last.proposalId === proposal.id ? last.atMs : null;
+      if (
+        shouldSuppressPointerTransition({
+          lastTransitionAtMs: lastAtMs,
+          nowMs,
+          isPointerClick,
+        })
+      ) {
+        return { allowed: false, isPointerClick, nowMs };
+      }
+      return { allowed: true, isPointerClick, nowMs };
+    },
+    [proposal.id],
+  );
+
   const commitDecision = React.useCallback(
     (
       nextDecision: ApprovalResolvedDecision,
       source: ApprovalDecisionSource,
-    ) => {
-      if (status !== "pending") return;
-      const trimmedNote = note.trim();
+    ): boolean => {
+      if (status !== "pending") return false;
+      const sanitized = sanitizeDecisionNote(note);
+      const validatedNote =
+        validateOptionalNoteText(sanitized.value.trim(), "note") ?? "";
       if (!isControlled) {
         setUncontrolledDecision(nextDecision);
       }
-      setRecordedNote(trimmedNote);
+      setNote(validatedNote);
+      setRecordedNote(validatedNote);
+      setNoteNotice("");
       setLiveStatus(
         formatApprovalStatusAnnouncement(
           nextDecision,
           proposal.actionTitle,
-          trimmedNote,
+          validatedNote,
         ),
       );
       setPendingFocus(model.allowUndo ? "undo" : "resolution");
@@ -837,7 +977,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
       const event: ApprovalDecisionEvent = {
         proposalId: proposal.id,
         decision: nextDecision,
-        note: trimmedNote,
+        note: validatedNote,
         source,
       };
       if (nextDecision === "approved") {
@@ -846,6 +986,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
         onDeny?.(event);
       }
       onDecisionChange?.(event);
+      return true;
     },
     [
       isControlled,
@@ -861,8 +1002,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
   );
 
   const handleReset = React.useCallback(
-    (source: ApprovalDecisionSource) => {
-      if (status === "pending" || !model.allowUndo) return;
+    (source: ApprovalDecisionSource): boolean => {
+      if (status === "pending" || !model.allowUndo) return false;
       const previousDecision: ApprovalResolvedDecision = status;
       if (!isControlled) {
         setUncontrolledDecision("pending");
@@ -876,6 +1017,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
         previousDecision,
         source,
       });
+      return true;
     },
     [
       isControlled,
@@ -885,6 +1027,48 @@ export function ApprovalCard(props: ApprovalCardProps) {
       proposal.id,
       status,
     ],
+  );
+
+  const handleApproveButtonClick = React.useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const check = shouldAllowDecisionClick(event);
+      if (!check.allowed) return;
+      if (commitDecision("approved", "button") && check.isPointerClick) {
+        lastPointerTransitionRef.current = {
+          atMs: check.nowMs,
+          proposalId: proposal.id,
+        };
+      }
+    },
+    [commitDecision, proposal.id, shouldAllowDecisionClick],
+  );
+
+  const handleDenyButtonClick = React.useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const check = shouldAllowDecisionClick(event);
+      if (!check.allowed) return;
+      if (commitDecision("denied", "button") && check.isPointerClick) {
+        lastPointerTransitionRef.current = {
+          atMs: check.nowMs,
+          proposalId: proposal.id,
+        };
+      }
+    },
+    [commitDecision, proposal.id, shouldAllowDecisionClick],
+  );
+
+  const handleUndoButtonClick = React.useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      const check = shouldAllowDecisionClick(event);
+      if (!check.allowed) return;
+      if (handleReset("button") && check.isPointerClick) {
+        lastPointerTransitionRef.current = {
+          atMs: check.nowMs,
+          proposalId: proposal.id,
+        };
+      }
+    },
+    [handleReset, proposal.id, shouldAllowDecisionClick],
   );
 
   const handleDetailsOpenChange = React.useCallback(
@@ -901,6 +1085,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
 
   const handleStageKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
+      recentPointerDownAtMsRef.current = null;
       const action = resolveApprovalShortcut(
         {
           key: event.key,
@@ -1243,10 +1428,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
                       data-approval-note=""
                       rows={2}
                       value={note}
-                      onChange={(e) => setNote(e.target.value)}
+                      aria-describedby={noteNotice ? noteNoticeId : undefined}
+                      onChange={handleNoteChange}
                       placeholder="Add context before approving or denying…"
                       className="min-h-11 min-w-0 max-w-full bg-background text-sm [overflow-wrap:anywhere]"
                     />
+                    {noteNotice ? (
+                      <p
+                        id={noteNoticeId}
+                        data-slot="approval-note-notice"
+                        className="m-0 min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                      >
+                        {noteNotice}
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -1259,7 +1454,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
                     type="button"
                     variant="default"
                     data-approval-approve=""
-                    onClick={() => commitDecision("approved", "button")}
+                    onPointerDown={handleDecisionPointerDown}
+                    onClick={handleApproveButtonClick}
                     className="h-auto! min-h-11 min-w-11 max-w-full shrink! scroll-my-3 cursor-pointer px-4! py-2! whitespace-normal! [overflow-wrap:anywhere]"
                   >
                     <span>{model.approveLabel}</span>
@@ -1272,7 +1468,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
                     type="button"
                     variant="outline"
                     data-approval-deny=""
-                    onClick={() => commitDecision("denied", "button")}
+                    onPointerDown={handleDecisionPointerDown}
+                    onClick={handleDenyButtonClick}
                     className="h-auto! min-h-11 min-w-11 max-w-full shrink! scroll-my-3 cursor-pointer px-4! py-2! whitespace-normal! [overflow-wrap:anywhere]"
                   >
                     <span>{model.denyLabel}</span>
@@ -1329,7 +1526,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
                 {displayedResolvedNote ? (
                   <p
                     data-slot="approval-resolution-note"
-                    className="m-0 min-w-0 rounded-md border bg-background/80 px-2.5 py-1.5 text-xs text-foreground [overflow-wrap:anywhere]"
+                    className="m-0 min-w-0 whitespace-pre-wrap rounded-md border bg-background/80 px-2.5 py-1.5 text-xs text-foreground [overflow-wrap:anywhere]"
                   >
                     <span className="font-medium text-muted-foreground">
                       Note:{" "}
@@ -1345,7 +1542,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
                       type="button"
                       variant="outline"
                       data-approval-undo=""
-                      onClick={() => handleReset("button")}
+                      onPointerDown={handleDecisionPointerDown}
+                      onClick={handleUndoButtonClick}
                       className="h-auto! min-h-11 min-w-11 max-w-full shrink! scroll-my-3 cursor-pointer px-3.5! py-2! whitespace-normal! [overflow-wrap:anywhere]"
                     >
                       <span>{model.undoLabel}</span>
