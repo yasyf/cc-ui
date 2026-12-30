@@ -14,6 +14,7 @@
 @source "../src/pieces/handoff-swimlanes";
 @source "../src/pieces/agent-handoff";
 @source "../src/pieces/handoff-relay";
+@source "../src/pieces/handoff-request";
 @source "../src/pieces/agent-metro-map";
 @source "../src/pieces/agent-sequence";
 @source "../src/pieces/agent-timing";
