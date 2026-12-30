@@ -20,6 +20,11 @@ import {
   T14_APPROVAL_DEMO_TITLE,
   T14_APPROVAL_SCENARIOS,
 } from "../../demos/t14-approval-card/data.ts";
+import { Badge as ShadcnBadge } from "../../shadcn/ui/badge.tsx";
+import {
+  AgentStatusBadge,
+  Badge as SharedBadge,
+} from "../agent-shared/index.tsx";
 import {
   ApprovalCard,
   DEFAULT_APPROVE_LABEL,
@@ -446,6 +451,42 @@ describe("approval-card model, shortcuts, edit protection, validation, and SSR",
   });
 
   test("SSR renders shared shadcn slots, risk/action above buttons, honest missing time, and resolved states", () => {
+    expect(SharedBadge).toBe(ShadcnBadge);
+
+    const renderSharedBadge = (
+      badgeProps: React.ComponentProps<typeof ShadcnBadge> & {
+        "data-slot"?: string;
+        "data-risk-level"?: string;
+      },
+      children?: React.ReactNode,
+    ) =>
+      renderToStaticMarkup(
+        React.createElement(ShadcnBadge, badgeProps, children),
+      );
+
+    const expectedRiskBadgeOpenTag = renderSharedBadge({
+      variant: "destructive",
+      size: "default",
+      "data-slot": "approval-risk-badge",
+      "data-risk-level": "high",
+    }).replace(/<\/span>$/, "");
+    const expectedStatusBadgeHtml = renderToStaticMarkup(
+      React.createElement(AgentStatusBadge, {
+        status: "waiting",
+        label: "Pending approval",
+        slot: "approval-status-badge",
+        size: "default",
+      }),
+    );
+    const expectedReversibilityBadgeHtml = renderSharedBadge(
+      {
+        variant: "outline",
+        size: "compact",
+        "data-slot": "approval-reversibility-badge",
+      },
+      "Partially reversible",
+    );
+
     const pendingHtml = renderToStaticMarkup(
       React.createElement(ApprovalCard, {
         ...DEMO_FIXTURE,
@@ -455,11 +496,23 @@ describe("approval-card model, shortcuts, edit protection, validation, and SSR",
     expect(pendingHtml).toContain('data-piece="approval-card"');
     expect(pendingHtml).toContain('data-slot="card"');
     expect(pendingHtml).toContain('data-slot="button"');
-    expect(pendingHtml).toContain('data-slot="badge"');
+    expect(pendingHtml).toContain(expectedRiskBadgeOpenTag);
+    expect(pendingHtml).toMatch(
+      /data-slot="approval-risk-badge"[^>]*>(?:<svg[\s\S]*?<\/svg>)?High risk<\/span>/,
+    );
+    expect(pendingHtml).toContain(expectedStatusBadgeHtml);
+    expect(pendingHtml).toContain(expectedReversibilityBadgeHtml);
     expect(pendingHtml).toContain('data-slot="textarea"');
     expect(pendingHtml).toContain(TIME_NOT_RECORDED_TEXT);
     expect(pendingHtml).toContain("Pending approval");
-    expect(pendingHtml.indexOf('data-slot="approval-risk-section"')).toBeLessThan(
+    expect(pendingHtml).toContain(DEMO_PROPOSAL.riskSummary);
+    expect(
+      pendingHtml.indexOf('data-slot="approval-risk-badge"'),
+    ).toBeLessThan(pendingHtml.indexOf('data-slot="approval-risk-section"'));
+    expect(
+      pendingHtml.indexOf('data-slot="approval-risk-section"'),
+    ).toBeLessThan(pendingHtml.indexOf('data-slot="approval-actions"'));
+    expect(pendingHtml.indexOf(DEMO_PROPOSAL.riskSummary)).toBeLessThan(
       pendingHtml.indexOf('data-slot="approval-actions"'),
     );
 
