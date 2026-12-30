@@ -1,7 +1,7 @@
 import type {
   ArchDoc,
   Block,
-  CodeLanguages,
+  CodeHighlighter,
   DecisionCard,
   DecisionRow,
   Glance,
@@ -62,7 +62,7 @@ export interface RenderState {
   hasStepsLoader: boolean;
   hostedCards: HostedCardSlot[] | null;
   headless: boolean;
-  codeLanguages?: CodeLanguages | null;
+  codeHighlighter?: CodeHighlighter | null;
 }
 
 export function blockKeyOf(block: Block, index: number): string {
@@ -124,23 +124,23 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     case "text":
       return renderTextBlock(
         block,
-        state.visualMounts || state.codeLanguages
+        state.visualMounts || state.codeHighlighter
           ? {
               ...(state.visualMounts ? { mounts: state.visualMounts, keyPrefix: `${key}:${index}` } : {}),
-              ...(state.codeLanguages ? { codeLanguages: state.codeLanguages } : {}),
+              ...(state.codeHighlighter ? { codeHighlighter: state.codeHighlighter } : {}),
             }
           : undefined,
       );
     case "story":
-      return renderStoryBlock(block, key, state.storySteps.get(key) ?? 0, state.codeLanguages);
+      return renderStoryBlock(block, key, state.storySteps.get(key) ?? 0, state.codeHighlighter);
     case "callout":
-      return renderCalloutBlock(block, state.codeLanguages);
+      return renderCalloutBlock(block, state.codeHighlighter);
     case "risk":
-      return renderRiskBlock(block, state.codeLanguages);
+      return renderRiskBlock(block, state.codeHighlighter);
     case "compare":
-      return renderCompareBlock(block, state.codeLanguages);
+      return renderCompareBlock(block, state.codeHighlighter);
     case "before_after":
-      return renderBeforeAfterBlock(block, key, state.codeLanguages);
+      return renderBeforeAfterBlock(block, key, state.codeHighlighter);
     case "table":
       return renderTableBlock(block);
     case "options": {
@@ -188,7 +188,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
         `${key}:${index}`,
         fallbackPr ? [...prs, fallbackPr] : prs,
         state.hostedCards,
-        { archMounts: state.archMounts, visualMounts: state.visualMounts, codeLanguages: state.codeLanguages },
+        { archMounts: state.archMounts, visualMounts: state.visualMounts, codeHighlighter: state.codeHighlighter },
       );
     }
     case "video":
@@ -207,7 +207,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
       }
       const format = block.format ?? "mermaid";
       state.visualMounts?.push({ key, format, source, ...(block.title ? { title: block.title } : {}) });
-      return `<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(source, format, state.codeLanguages)}${cap}</figure>`;
+      return `<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(source, format, state.codeHighlighter)}${cap}</figure>`;
     }
     case "chart": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
@@ -215,7 +215,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     }
     case "code": {
       const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : "";
-      return `<figure class="cc-visual" data-cc-visual="code">${renderCodeHtml(block.source, block.language ?? "", state.codeLanguages)}${cap}</figure>`;
+      return `<figure class="cc-visual" data-cc-visual="code">${renderCodeHtml(block.source, block.language ?? "", state.codeHighlighter)}${cap}</figure>`;
     }
     case "diff":
       return renderDiffBlock(block, scoped.diffs ?? []);
@@ -231,7 +231,7 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
         scoped.prs ?? [],
         scoped.items ?? [],
         state.hostedCards,
-        { archMounts: state.archMounts, visualMounts: state.visualMounts, codeLanguages: state.codeLanguages },
+        { archMounts: state.archMounts, visualMounts: state.visualMounts, codeHighlighter: state.codeHighlighter },
       );
     case "live":
       return renderLiveBlock(block, scoped.items ?? []);
@@ -242,7 +242,14 @@ function renderInner(block: Block, key: string, index: number, state: RenderStat
     case "timeline":
       return renderTimelineBlock(block, scoped.moments ?? []);
     case "run":
-      return renderRunBlock(block, scoped.runs ?? [], state.now, state.runSteps, state.hasStepsLoader);
+      return renderRunBlock(
+        block,
+        scoped.runs ?? [],
+        state.now,
+        state.runSteps,
+        state.hasStepsLoader,
+        state.codeHighlighter,
+      );
     case "custom": {
       const h = Number(block.height) || 260;
       return `<div class="cc-custom-host" data-key="custom-host-${esc(key)}" data-preserve data-cc-custom-key="${esc(key)}"><iframe class="cc-custom-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="${esc(block.title || "Custom interactive view")}" style="height:${h}px" data-cc-frame="${esc(key)}"></iframe></div>`;

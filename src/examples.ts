@@ -1,4 +1,4 @@
-import type { CodeLanguages, PageDoc, RowsMap } from "./types.ts";
+import type { PageDoc, RowsMap } from "./types.ts";
 
 export interface BlockExample {
   id: string;
@@ -6,25 +6,7 @@ export interface BlockExample {
   description: string;
   doc: PageDoc;
   rows?: RowsMap;
-  codeLanguages?: CodeLanguages;
 }
-
-export const DEMO_CODE_LANGUAGES: CodeLanguages = {
-  quarry: {
-    name: "Quarry",
-    aliases: ["qry"],
-    keywords: ["pipeline", "stage", "where", "emit", "window", "return"],
-    types: ["Event", "Stream", "Metric"],
-    literals: ["true", "false", "none"],
-    builtins: ["count", "sum", "p95"],
-    lineComments: ["//"],
-    blockComments: [{ open: "/*", close: "*/" }],
-    strings: ['"', { open: "{|", close: "|}" }],
-    varPrefixes: ["@"],
-    operators: ["|>", "->"],
-    pascalTypes: true,
-  },
-};
 
 const BASE_MS = Date.parse("2026-12-07T18:00:00Z");
 const M = 60_000;
@@ -880,31 +862,6 @@ export const BLOCK_EXAMPLES: BlockExample[] = [
           language: "rust",
           source: 'pub fn next_lsn(prev: u64) -> Option<u64> {\n    prev.checked_add(1)\n}',
           caption: "Pure transition proven overflow-free.",
-        },
-      ],
-    },
-  },
-  {
-    id: "code-repo-config",
-    kind: "code",
-    description: "Code block coloured with a declarative language definition loaded from repo config.",
-    codeLanguages: DEMO_CODE_LANGUAGES,
-    doc: {
-      title: "Repo-Configured Quarry Pipeline",
-      blocks: [
-        {
-          kind: "code",
-          title: "alert_rollups.qry",
-          language: "quarry",
-          source: [
-            "// Roll up noisy alerts per service",
-            "pipeline @alerts -> Stream<Metric> {",
-            "  stage filter where active == true && retries <= 3",
-            "  |> window 60s",
-            '  |> emit {|service={{@name}}|} count(@id)',
-            "}",
-          ].join("\n"),
-          caption: "Highlighted from declarative repo config using shared cc-ui token colours.",
         },
       ],
     },

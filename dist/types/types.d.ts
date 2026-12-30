@@ -279,29 +279,20 @@ export interface CodeBlock extends BlockBase {
     language?: string;
     caption?: string;
 }
-export interface CodeDelimitedRule {
-    open: string;
-    close: string;
-    escape?: boolean;
-    multiline?: boolean;
+export type CodeTokenKind = "kw" | "str" | "num" | "com" | "type" | "lit" | "fn" | "var" | "op" | "plain";
+export interface CodeTokenSpan {
+    text: string;
+    kind?: CodeTokenKind | string | null;
 }
-export interface CodeLanguageConfig {
-    name?: string;
-    aliases?: string[];
-    caseInsensitive?: boolean;
-    keywords?: string[];
-    types?: string[];
-    literals?: string[];
-    builtins?: string[];
-    lineComments?: string[];
-    blockComments?: CodeDelimitedRule[];
-    strings?: Array<string | CodeDelimitedRule>;
-    varPrefixes?: string[];
-    pascalTypes?: boolean;
-    numbers?: boolean;
-    operators?: string[];
-}
-export type CodeLanguages = Record<string, CodeLanguageConfig>;
+/**
+ * Optional host hook that tokenizes code for languages the host already knows
+ * (for example highlight.js grammars registered from a repo's `[site] grammars`).
+ *
+ * Return `null` or `undefined` to keep cc-ui's default highlighting/plain fallback.
+ * Every span's `text` is HTML-escaped and concatenated text must match `source`
+ * exactly; malformed or mismatched results fall back to cc-ui defaults.
+ */
+export type CodeHighlighter = (source: string, language: string) => readonly CodeTokenSpan[] | null | undefined;
 export interface DiffLine {
     kind: "add" | "del" | "ctx";
     old?: number | null;

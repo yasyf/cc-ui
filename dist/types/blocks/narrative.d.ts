@@ -1,11 +1,11 @@
-import type { BeforeAfterBlock, CalloutBlock, CodeLanguages, CompareBlock, OptionsBlock, RiskBlock, StatusBlock, StoryBlock, TableBlock, TextBlock } from "../types.ts";
+import type { BeforeAfterBlock, CalloutBlock, CodeHighlighter, CompareBlock, OptionsBlock, RiskBlock, StatusBlock, StoryBlock, TableBlock, TextBlock } from "../types.ts";
 import type { ProseVisuals } from "../lib/prose.ts";
 export declare function renderTextBlock(block: TextBlock, visuals?: ProseVisuals): string;
-export declare function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep: number, codeLanguages?: CodeLanguages | null): string;
-export declare function renderCalloutBlock(block: CalloutBlock, codeLanguages?: CodeLanguages | null): string;
-export declare function renderRiskBlock(block: RiskBlock, codeLanguages?: CodeLanguages | null): string;
-export declare function renderCompareBlock(block: CompareBlock, codeLanguages?: CodeLanguages | null): string;
-export declare function renderBeforeAfterBlock(block: BeforeAfterBlock, key?: string, codeLanguages?: CodeLanguages | null): string;
+export declare function renderStoryBlock(block: StoryBlock, blockKey: string, activeStep: number, codeHighlighter?: CodeHighlighter | null): string;
+export declare function renderCalloutBlock(block: CalloutBlock, codeHighlighter?: CodeHighlighter | null): string;
+export declare function renderRiskBlock(block: RiskBlock, codeHighlighter?: CodeHighlighter | null): string;
+export declare function renderCompareBlock(block: CompareBlock, codeHighlighter?: CodeHighlighter | null): string;
+export declare function renderBeforeAfterBlock(block: BeforeAfterBlock, key?: string, codeHighlighter?: CodeHighlighter | null): string;
 export declare function renderTableBlock(block: TableBlock): string;
 export declare function renderOptionsBlock(block: OptionsBlock): string;
 export declare function renderStatusBlock(block: StatusBlock): string;

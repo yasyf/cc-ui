@@ -3,7 +3,7 @@ import type {
   ArchDoc,
   CardRenderer,
   CcPageEventDetail,
-  CodeLanguages,
+  CodeHighlighter,
   CompletionChunk,
   CustomBlock,
   PageDoc,
@@ -17,7 +17,7 @@ import { mount as mountArch, type ArchHandle } from "./arch-map.js";
 import { hashKey, patch, safeHref, safeMediaSrc } from "./lib/dom.ts";
 import { buildCustomSrcdoc } from "./lib/custom.ts";
 import { STYLES } from "./lib/styles.ts";
-import { normalizeCodeLanguages, renderFlowVisual } from "./lib/visuals.ts";
+import { renderFlowVisual } from "./lib/visuals.ts";
 import {
   blockKeyOf,
   renderPageHtml,
@@ -97,7 +97,7 @@ export class CcPage extends HTMLElement {
   #now: number | null = null;
   #cardRenderer: CardRenderer | null = null;
   #visualRenderer: VisualRenderer | null = null;
-  #codeLanguages: CodeLanguages | null = null;
+  #codeHighlighter: CodeHighlighter | null = null;
   #visualRenderSeq = 0;
   #loadSteps: RunStepsLoader | null = null;
   #storySteps = new Map<string, number>();
@@ -204,13 +204,12 @@ export class CcPage extends HTMLElement {
     if (this.#doc) this.#render();
   }
 
-  get codeLanguages(): CodeLanguages | null {
-    return this.#codeLanguages;
+  get codeHighlighter(): CodeHighlighter | null {
+    return this.#codeHighlighter;
   }
 
-  set codeLanguages(value: CodeLanguages | null) {
-    const normalized = value ? normalizeCodeLanguages(value) : null;
-    this.#codeLanguages = normalized && Object.keys(normalized).length ? normalized : null;
+  set codeHighlighter(fn: CodeHighlighter | null) {
+    this.#codeHighlighter = typeof fn === "function" ? fn : null;
     if (this.#doc) this.#render();
   }
 
@@ -285,7 +284,7 @@ export class CcPage extends HTMLElement {
       hasStepsLoader: this.#loadSteps !== null,
       hostedCards,
       headless: this.hasAttribute("headless"),
-      codeLanguages: this.#codeLanguages,
+      codeHighlighter: this.#codeHighlighter,
     };
     const html = renderPageHtml(this.#doc, state);
     patch(this.#mount, html);

@@ -8,7 +8,6 @@ import {
   COMPOSITE_EXAMPLE,
   DEMO_AFTER_IMG_SRC,
   DEMO_BEFORE_IMG_SRC,
-  DEMO_CODE_LANGUAGES,
   DEMO_IMAGE_SRC,
   DEMO_NOW,
   DEMO_RUN_STEPS,
@@ -16,7 +15,6 @@ import {
   DEMO_VIDEO_SRC,
   SHARED_ROWS,
 } from "../src/examples.ts";
-import { loadRepoCodeLanguages } from "../src/config.ts";
 import { PAGE_SCHEMA } from "../src/schema.ts";
 import { buildGallery } from "../scripts/gallery.ts";
 import { auditRenderedPage, shotDocument, startAssetServer } from "../src/shot.ts";
@@ -27,7 +25,7 @@ import { renderLiveBlock } from "../src/blocks/queue.ts";
 import { renderTasksBlock } from "../src/blocks/tasks.ts";
 import { clock } from "../src/lib/dom.ts";
 import { buildFlowSvgMarkup, renderChartSvg, renderCodeHtml } from "../src/lib/visuals.ts";
-import type { ArchDoc, PageDoc, SubjectRow, TaskRow } from "../src/types.ts";
+import type { ArchDoc, CodeHighlighter, PageDoc, SubjectRow, TaskRow } from "../src/types.ts";
 import { getBrowser } from "./browser.ts";
 import shop from "./fixtures/arch-shop.json";
 
@@ -57,7 +55,6 @@ describe("render gate at 1280px and 390px", () => {
         const res = await shotDocument({
           doc: example.doc,
           rows: example.rows,
-          codeLanguages: example.codeLanguages,
           widths: [1280, 390],
           now: DEMO_NOW,
           browser,
@@ -1056,7 +1053,7 @@ describe("render gate at 1280px and 390px", () => {
   );
 
   test(
-    "cc-page applies shared token styles from el.codeLanguages and falls back to plain escaped text for unknown languages",
+    "cc-page applies el.codeHighlighter spans with shared styles and preserves main defaults for unmatched code and fences",
     async () => {
       const server = startAssetServer(resolve(import.meta.dir, "..", "dist", "cc-page.js"));
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -1064,43 +1061,67 @@ describe("render gate at 1280px and 390px", () => {
         const page = await context.newPage();
         await page.goto(server.url, { waitUntil: "load" });
         await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
-        await page.evaluate(
-          ({ langs }) => {
-            const el = document.querySelector("cc-page") as HTMLElement & {
-              codeLanguages: unknown;
-              doc: unknown;
-            };
-            el.codeLanguages = langs;
-            el.doc = {
-              title: "Repo Language Colors",
-              blocks: [
-                {
-                  kind: "code",
-                  id: "configured",
-                  language: "qry",
-                  source: "// filter\npipeline @in |> emit {|<a>|} count(@id)",
-                },
-                {
-                  kind: "code",
-                  id: "unknown",
-                  language: "mystery-dsl",
-                  source: "pipeline <script>alert(1)</script> 42",
-                },
-              ],
-            };
-          },
-          { langs: DEMO_CODE_LANGUAGES },
-        );
+        await page.evaluate(() => {
+          const el = document.querySelector("cc-page") as HTMLElement & {
+            codeHighlighter: ((source: string, language: string) => Array<{ text: string; kind?: string }> | null) | null;
+            doc: unknown;
+          };
+          el.codeHighlighter = (source, language) => {
+            if (language.toLowerCase() !== "quarry") return null;
+            if (source === "pipeline @in |> emit {|<a>|} count(@id)") {
+              return [
+                { text: "pipeline", kind: "keyword" },
+                { text: " " },
+                { text: "@in", kind: "variable" },
+                { text: " " },
+                { text: "|>", kind: "operator" },
+                { text: " " },
+                { text: "emit", kind: "keyword" },
+                { text: " " },
+                { text: "{|<a>|}", kind: "string" },
+                { text: " " },
+                { text: "count", kind: "built_in" },
+                { text: "(" },
+                { text: "@id", kind: "variable" },
+                { text: ")" },
+              ];
+            }
+            return null;
+          };
+          el.doc = {
+            title: "Host Code Highlighter",
+            blocks: [
+              {
+                kind: "code",
+                id: "registered",
+                language: "quarry",
+                source: "pipeline @in |> emit {|<a>|} count(@id)",
+              },
+              {
+                kind: "code",
+                id: "unmatched",
+                language: "unknown-dsl",
+                source: 'const x = "<script>alert(1)</script>";',
+              },
+              {
+                kind: "text",
+                id: "fence",
+                text: "```sh\necho ok\n```",
+              },
+            ],
+          };
+        });
         await page.waitForFunction(() => document.querySelector<HTMLElement>("cc-page")?.dataset.ccState === "ready");
         const inspected = await page.evaluate(() => {
           const root = document.querySelector("cc-page")!.shadowRoot!;
-          const configured = root.querySelector('[data-key="configured"] pre.cc-code code')!;
-          const unknown = root.querySelector('[data-key="unknown"] pre.cc-code code')!;
-          const baseColor = getComputedStyle(configured).color;
-          const kwEl = configured.querySelector<HTMLElement>(".tok-kw");
-          const strEl = configured.querySelector<HTMLElement>(".tok-str");
-          const varEl = configured.querySelector<HTMLElement>(".tok-var");
-          const fnEl = configured.querySelector<HTMLElement>(".tok-fn");
+          const registered = root.querySelector('[data-key="registered"] pre.cc-code code')!;
+          const unmatched = root.querySelector('[data-key="unmatched"] pre.cc-code code')!;
+          const fence = root.querySelector('[data-key="fence"]')!;
+          const baseColor = getComputedStyle(registered).color;
+          const kwEl = registered.querySelector<HTMLElement>(".tok-kw");
+          const strEl = registered.querySelector<HTMLElement>(".tok-str");
+          const varEl = registered.querySelector<HTMLElement>(".tok-var");
+          const fnEl = registered.querySelector<HTMLElement>(".tok-fn");
           return {
             baseColor,
             kwColor: kwEl ? getComputedStyle(kwEl).color : null,
@@ -1108,8 +1129,10 @@ describe("render gate at 1280px and 390px", () => {
             varColor: varEl ? getComputedStyle(varEl).color : null,
             fnColor: fnEl ? getComputedStyle(fnEl).color : null,
             strText: strEl?.textContent ?? "",
-            unknownTokenCount: unknown.querySelectorAll("[class^='tok-']").length,
-            unknownText: unknown.textContent ?? "",
+            unmatchedHasKw: Boolean(unmatched.querySelector(".tok-kw")),
+            unmatchedText: unmatched.textContent ?? "",
+            fenceHasPre: Boolean(fence.querySelector("pre.cc-pre code")),
+            fenceHasBadge: Boolean(fence.querySelector(".cc-code-lang")),
             scriptCount: root.querySelectorAll("script").length,
           };
         });
@@ -1119,8 +1142,10 @@ describe("render gate at 1280px and 390px", () => {
         expect(inspected.varColor).not.toBe(inspected.baseColor);
         expect(inspected.fnColor).not.toBe(inspected.baseColor);
         expect(inspected.strText).toBe("{|<a>|}");
-        expect(inspected.unknownTokenCount).toBe(0);
-        expect(inspected.unknownText).toBe("pipeline <script>alert(1)</script> 42");
+        expect(inspected.unmatchedHasKw).toBe(true);
+        expect(inspected.unmatchedText).toBe('const x = "<script>alert(1)</script>";');
+        expect(inspected.fenceHasPre).toBe(true);
+        expect(inspected.fenceHasBadge).toBe(false);
         expect(inspected.scriptCount).toBe(0);
       } finally {
         await context.close();
@@ -1897,97 +1922,106 @@ test("code block renders its language, source, and caption together", () => {
   expect(figure).toContain("<figcaption>Retry cap for replica reads.</figcaption>");
 });
 
-test("repo config code languages highlight declaratively, preserve escaping, keep built-ins, and fall back to plain text for unknown languages", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "cc-ui-lang-cfg-"));
-  try {
-    mkdirSync(join(scratch, ".git"), { recursive: true });
-    mkdirSync(join(scratch, ".claude", "unichat", "grammars"), { recursive: true });
-    mkdirSync(join(scratch, "nested", "dir"), { recursive: true });
-    writeFileSync(
-      join(scratch, ".claude", "unichat", "config.toml"),
-      [
-        "[site]",
-        'grammars = ["grammars/quarry.json", "grammars/ignored.js", "../escape.json"]',
-      ].join("\n"),
-    );
-    writeFileSync(
-      join(scratch, ".claude", "unichat", "grammars", "quarry.json"),
-      JSON.stringify(DEMO_CODE_LANGUAGES.quarry),
-    );
-    writeFileSync(join(scratch, ".claude", "unichat", "grammars", "ignored.js"), "throw new Error('must never run');");
-    writeFileSync(join(scratch, ".claude", "escape.json"), JSON.stringify({ keywords: ["escaped"] }));
-    writeFileSync(
-      join(scratch, ".claude", "cc-ui.json"),
-      JSON.stringify({
-        codeLanguages: {
-          signal: {
-            keywords: ["route", "drop"],
-            lineComments: ["--"],
-          },
-        },
-      }),
-    );
+test("codeHighlighter hook renders safe escaped host spans and falls back to main defaults on unmatched, throwing, or mismatched output", () => {
+  const quarrySource =
+    "// <tag> & note\npipeline @in -> Stream {\n  emit {|<b>&</b>|} count(@id) true 42\n}";
+  const hostHighlighter: CodeHighlighter = (source, language) => {
+    const lang = language.toLowerCase();
+    if (lang === "quarry" && source === quarrySource) {
+      return [
+        { text: "// <tag> & note", kind: "hljs-comment" },
+        { text: "\n" },
+        { text: "pipeline", kind: "keyword" },
+        { text: " " },
+        { text: "@in", kind: "variable.language" },
+        { text: " " },
+        { text: "->", kind: "operator" },
+        { text: " " },
+        { text: "Stream", kind: "title.class" },
+        { text: " {\n  " },
+        { text: "emit", kind: "kw" },
+        { text: " " },
+        { text: "{|<b>&</b>|}", kind: "string" },
+        { text: " " },
+        { text: "count", kind: "title.function.invoke" },
+        { text: "(" },
+        { text: "@id", kind: 'kw" onclick="alert(1)' },
+        { text: ") " },
+        { text: "true", kind: "literal" },
+        { text: " " },
+        { text: "42", kind: "number" },
+        { text: "\n}", kind: "toString" },
+      ];
+    }
+    if (lang === "quarry" && source === "emit @out") {
+      return [
+        { text: "emit", kind: "keyword" },
+        { text: " " },
+        { text: "@out", kind: "variable" },
+      ];
+    }
+    if (lang === "bad-mismatch") return [{ text: "altered source", kind: "keyword" }];
+    if (lang === "bad-throw") throw new Error("boom");
+    return null;
+  };
 
-    const loaded = loadRepoCodeLanguages({ startDir: join(scratch, "nested", "dir") });
-    expect(Object.keys(loaded.languages).sort()).toEqual(["quarry", "signal"]);
-    expect(loaded.languages.escape).toBeUndefined();
-    expect(loaded.languages.ignored).toBeUndefined();
+  const quarryHtml = renderCodeHtml(quarrySource, "quarry", hostHighlighter);
+  expect(quarryHtml).toContain('<span class="cc-code-lang">quarry</span>');
+  expect(quarryHtml).toContain('<span class="tok-com">// &lt;tag&gt; &amp; note</span>');
+  expect(quarryHtml).toContain('<span class="tok-kw">pipeline</span>');
+  expect(quarryHtml).toContain('<span class="tok-var">@in</span>');
+  expect(quarryHtml).toContain('<span class="tok-op">-&gt;</span>');
+  expect(quarryHtml).toContain('<span class="tok-type">Stream</span>');
+  expect(quarryHtml).toContain('<span class="tok-kw">emit</span>');
+  expect(quarryHtml).toContain('<span class="tok-str">{|&lt;b&gt;&amp;&lt;/b&gt;|}</span>');
+  expect(quarryHtml).toContain('<span class="tok-fn">count</span>');
+  expect(quarryHtml).toContain("(@id)");
+  expect(quarryHtml).toContain('<span class="tok-lit">true</span>');
+  expect(quarryHtml).toContain('<span class="tok-num">42</span>');
+  expect(quarryHtml).not.toContain("onclick");
+  expect(quarryHtml).not.toContain("<tag>");
+  expect(quarryHtml).not.toContain("<b>");
 
-    const quarryHtml = renderCodeHtml(
-      '// <tag> & note\npipeline @in -> Stream {\n  stage where active == true |> emit {|<b>&</b>|} count(@id) 42\n}',
-      "qry",
-      loaded.languages,
-    );
-    expect(quarryHtml).toContain('<span class="cc-code-lang">qry</span>');
-    expect(quarryHtml).toContain('<span class="tok-com">// &lt;tag&gt; &amp; note</span>');
-    expect(quarryHtml).toContain('<span class="tok-kw">pipeline</span>');
-    expect(quarryHtml).toContain('<span class="tok-var">@in</span>');
-    expect(quarryHtml).toContain('<span class="tok-op">-&gt;</span>');
-    expect(quarryHtml).toContain('<span class="tok-type">Stream</span>');
-    expect(quarryHtml).toContain('<span class="tok-lit">true</span>');
-    expect(quarryHtml).toContain('<span class="tok-str">{|&lt;b&gt;&amp;&lt;/b&gt;|}</span>');
-    expect(quarryHtml).toContain('<span class="tok-fn">count</span>');
-    expect(quarryHtml).toContain('<span class="tok-num">42</span>');
-    expect(quarryHtml).not.toContain("<tag>");
-    expect(quarryHtml).not.toContain("<b>");
+  // Unmatched / unknown / mismatched / throwing languages preserve exact main default output
+  expect(renderCodeHtml("const n = 7;", "unknown-dsl", hostHighlighter)).toBe(
+    renderCodeHtml("const n = 7;", "unknown-dsl"),
+  );
+  expect(renderCodeHtml("const n = 7;", "unknown-dsl")).toContain('<span class="tok-kw">const</span>');
+  expect(renderCodeHtml("const n = 7;", "bad-mismatch", hostHighlighter)).toBe(
+    renderCodeHtml("const n = 7;", "bad-mismatch"),
+  );
+  expect(renderCodeHtml("const n = 7;", "bad-throw", hostHighlighter)).toBe(
+    renderCodeHtml("const n = 7;", "bad-throw"),
+  );
 
-    const unknownHtml = renderCodeHtml("pipeline <script>&</script> 42", "unknown-dsl", loaded.languages);
-    expect(unknownHtml).toContain('<span class="cc-code-lang">unknown-dsl</span>');
-    expect(unknownHtml).toContain("<code>pipeline &lt;script&gt;&amp;&lt;/script&gt; 42</code>");
-    expect(unknownHtml).not.toContain("tok-");
-
-    const builtinTs = renderCodeHtml("const n = 7;", "ts", loaded.languages);
-    expect(builtinTs).toContain('<span class="tok-kw">const</span>');
-    expect(builtinTs).toContain('<span class="tok-num">7</span>');
-
-    const pageHtml = renderPageHtml(
-      {
-        title: "Configured Languages",
-        blocks: [
-          { kind: "text", text: "```signal\n-- drop noisy\nroute x\n```\n\n```mystery\nroute <x>\n```" },
-          { kind: "compare", options: [{ title: "Quarry", language: "quarry", code: "emit @out" }] },
-        ],
-      },
-      {
-        rows: {},
-        now: 0,
-        storySteps: new Map(),
-        groupTabs: new Map(),
-        archMounts: [],
-        runSteps: new Map(),
-        hasStepsLoader: false,
-        hostedCards: null,
-        headless: false,
-        codeLanguages: loaded.languages,
-      },
-    );
-    expect(pageHtml).toContain('<span class="tok-com">-- drop noisy</span>');
-    expect(pageHtml).toContain('<span class="tok-kw">route</span>');
-    expect(pageHtml).toContain('<pre class="cc-pre"><code>route &lt;x&gt;</code></pre>');
-    expect(pageHtml).toContain('<span class="tok-kw">emit</span> <span class="tok-var">@out</span>');
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
+  // Prose fences keep <pre class="cc-pre"><code> (no badges) for both matched and unmatched fences
+  const pageHtml = renderPageHtml(
+    {
+      title: "Host Highlighting",
+      blocks: [
+        { kind: "text", text: "```quarry\nemit @out\n```\n\n```sh\necho <ok>\n```\n\n```unknown-dsl\nconst x = 1;\n```" },
+        { kind: "compare", options: [{ title: "Quarry", language: "quarry", code: "emit @out" }] },
+      ],
+    },
+    {
+      rows: {},
+      now: 0,
+      storySteps: new Map(),
+      groupTabs: new Map(),
+      archMounts: [],
+      runSteps: new Map(),
+      hasStepsLoader: false,
+      hostedCards: null,
+      headless: false,
+      codeHighlighter: hostHighlighter,
+    },
+  );
+  expect(pageHtml).toContain('<pre class="cc-pre"><code><span class="tok-kw">emit</span> <span class="tok-var">@out</span></code></pre>');
+  expect(pageHtml).toContain('<pre class="cc-pre"><code>echo &lt;ok&gt;</code></pre>');
+  expect(pageHtml).toContain('<pre class="cc-pre"><code>const x = 1;</code></pre>');
+  expect(pageHtml).not.toContain('<span class="cc-code-lang">sh</span>');
+  expect(pageHtml).not.toContain('<span class="cc-code-lang">unknown-dsl</span>');
+  expect(pageHtml).toContain('<article class="cc-compare-card"><header><strong>Quarry</strong></header><div class="cc-code-wrap"><div class="cc-code-head"><span class="cc-code-lang">quarry</span></div><pre class="cc-code"><code><span class="tok-kw">emit</span> <span class="tok-var">@out</span></code></pre></div></article>');
 });
 
 test("buildFlowSvgMarkup renders Mermaid flowcharts and DOT graphs with invisible edges, forward subgraphs, wrapping, labels, fallbacks, and self-contained dist", () => {

@@ -1,4 +1,4 @@
-import type { ArchDoc, CardsBlock, ChangeBlock, CodeLanguages, DecisionRow, HostCard, LiveBlock, PathBlock, PrRow, ProgressBlock, SubjectRow } from "../types.ts";
+import type { ArchDoc, CardsBlock, ChangeBlock, CodeHighlighter, DecisionRow, HostCard, LiveBlock, PathBlock, PrRow, ProgressBlock, SubjectRow } from "../types.ts";
 import type { VisualMountSlot } from "../lib/prose.ts";
 export type { VisualMountSlot };
 export interface HostedCardSlot {
@@ -12,7 +12,7 @@ export interface ArchMountSlot {
 export interface PrMountTargets {
     archMounts: ArchMountSlot[];
     visualMounts?: VisualMountSlot[];
-    codeLanguages?: CodeLanguages | null;
+    codeHighlighter?: CodeHighlighter | null;
 }
 export declare function hostCardSlot(hostedCards: HostedCardSlot[], slotKey: string, card: HostCard): string;
 export declare function renderDecisionCard(d: DecisionRow): string;

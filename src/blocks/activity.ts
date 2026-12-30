@@ -1,4 +1,5 @@
 import type {
+  CodeHighlighter,
   DiffBlock,
   DiffComment,
   DiffFile,
@@ -392,10 +393,12 @@ export function renderRunBlock(
   now: number,
   runSteps: Map<string, LoadedRunSteps>,
   hasStepsLoader: boolean,
+  codeHighlighter?: CodeHighlighter | null,
 ): string {
   const run = resolveRun(block, runs);
   if (!run) return `<p class="cc-empty">Run details are not in the live rows.</p>`;
 
+  const proseOpts = codeHighlighter ? { codeHighlighter } : undefined;
   const tone = statusTone(run.status);
   const startMs = toMs(run.started);
   const endMs = toMs(run.finished);
@@ -412,7 +415,7 @@ export function renderRunBlock(
       verdict && verdict.toLowerCase() !== run.status.toLowerCase() ? `<span>${esc(verdict)}</span>` : "";
     answerHtml = `<section class="cc-run-section" data-run-section="answer"><span class="cc-eyebrow">Result</span><p class="cc-status-line tone-${tone}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><strong>${esc(run.status)}</strong>${verdictSpan}</p><details class="cc-fold-inline cc-run-output" data-key="output-${esc(run.id)}"><summary>Output <span class="cc-pill">${counted(lineCount, "line")}</span></summary><pre class="cc-pre"><code>${esc(run.result)}</code></pre></details></section>`;
   } else if (run.result) {
-    answerHtml = `<section class="cc-run-section" data-run-section="answer"><details class="cc-run-answer" data-key="answer-${esc(run.id)}" open><summary class="cc-eyebrow">Answer</summary><div class="cc-prose">${prose(run.result)}</div></details></section>`;
+    answerHtml = `<section class="cc-run-section" data-run-section="answer"><details class="cc-run-answer" data-key="answer-${esc(run.id)}" open><summary class="cc-eyebrow">Answer</summary><div class="cc-prose">${prose(run.result, proseOpts)}</div></details></section>`;
   } else {
     answerHtml = `<section class="cc-run-section" data-run-section="answer"><span class="cc-eyebrow">Status</span><p class="cc-status-line tone-${tone}"><span class="cc-dot tone-${tone}" aria-hidden="true"></span><strong>${esc(run.status)}</strong>${run.progress || run.reason ? `<span>${esc(run.progress ?? run.reason)}</span>` : ""}</p></section>`;
   }
@@ -430,7 +433,7 @@ export function renderRunBlock(
               ? renderLink(externalHref, externalLabel, "cc-subtle-link")
               : "";
           const body = rec.body
-            ? `<details class="cc-fold-inline" data-key="prod-${esc(run.id)}-${i}"><summary>Read record</summary><div class="cc-prose">${prose(rec.body)}</div></details>`
+            ? `<details class="cc-fold-inline" data-key="prod-${esc(run.id)}-${i}"><summary>Read record</summary><div class="cc-prose">${prose(rec.body, proseOpts)}</div></details>`
             : "";
           return `<div class="cc-produced-row" data-key="pr-item-${esc(run.id)}-${i}"><div class="cc-produced-head">${rec.kind ? `<span class="cc-pill">${esc(rec.kind)}</span>` : ""}${title}${prLink}${rec.path ? `<code class="cc-path-code">${esc(rec.path)}</code>` : ""}</div>${body}</div>`;
         })

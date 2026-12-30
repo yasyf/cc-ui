@@ -311,7 +311,6 @@ function mountExampleCard(item, demoNow, demoRunSteps) {
   el.now = demoNow;
   el.loadSteps = async () => demoRunSteps;
   if (window.__ccVisualRenderer) el.visualRenderer = window.__ccVisualRenderer;
-  if (item.codeLanguages) el.codeLanguages = item.codeLanguages;
   el.rows = item.rows || {};
   el.doc = item.doc;
   stage.append(el);

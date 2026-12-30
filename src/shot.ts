@@ -3,8 +3,7 @@ import { homedir } from "node:os";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { buildMermaidRendererScript, resolveMermaidBundlePath } from "./mermaid.ts";
-import { loadRepoCodeLanguages } from "./config.ts";
-import type { CodeLanguages, PageDoc, RowsMap } from "./types.ts";
+import type { PageDoc, RowsMap } from "./types.ts";
 import { validatePageDoc } from "./validate.ts";
 
 const MEDIA_MIME: Record<string, string> = {
@@ -83,8 +82,6 @@ export interface ShotOptions {
   bundlePath?: string;
   baseDir?: string;
   assetsRoot?: string;
-  configPath?: string;
-  codeLanguages?: CodeLanguages;
   browser?: Browser;
   validate?: boolean;
 }
@@ -412,19 +409,6 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
     }
   }
 
-  const resolvedConfig =
-    options.configPath || options.baseDir || options.assetsRoot
-      ? loadRepoCodeLanguages({
-          configPath: options.configPath,
-          startDir: options.baseDir ?? options.assetsRoot,
-        })
-      : { languages: {}, sources: [] };
-  const mergedCodeLanguages: CodeLanguages = {
-    ...resolvedConfig.languages,
-    ...(options.codeLanguages ?? {}),
-  };
-  const codeLanguages = Object.keys(mergedCodeLanguages).length ? mergedCodeLanguages : null;
-
   const assetServer = startAssetServer(bundlePath, options.baseDir, options.assetsRoot);
   const ownedBrowser = !options.browser;
   const browser = options.browser ?? (await launchChromium({ scale }));
@@ -447,7 +431,7 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
       await page.goto(assetServer.url, { waitUntil: "load" });
       await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
       await page.evaluate(
-        ({ doc, rows, now, codeLanguages: langs }) => {
+        ({ doc, rows, now }) => {
           const w = window as unknown as {
             __ccVisualRenderer?: (host: HTMLElement, kind: string, source: string) => Promise<boolean> | boolean;
           };
@@ -456,15 +440,13 @@ export async function shotDocument(options: ShotOptions): Promise<ShotResult> {
             rows: unknown;
             now: number | null;
             visualRenderer: unknown;
-            codeLanguages: unknown;
           };
           if (w.__ccVisualRenderer) el.visualRenderer = w.__ccVisualRenderer;
-          if (langs) el.codeLanguages = langs;
           if (now != null) el.now = now;
           el.rows = rows;
           el.doc = doc;
         },
-        { doc: options.doc, rows: options.rows ?? {}, now: options.now ?? null, codeLanguages },
+        { doc: options.doc, rows: options.rows ?? {}, now: options.now ?? null },
       );
 
       await waitForPageSettled(page);

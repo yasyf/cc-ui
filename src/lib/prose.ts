@@ -1,6 +1,6 @@
-import type { CodeLanguages, TableCell, TableRow } from "../types.ts";
+import type { CodeHighlighter, TableCell, TableRow } from "../types.ts";
 import { esc, safeHref } from "./dom.ts";
-import { hasCodeLanguage, renderCodeHtml } from "./visuals.ts";
+import { renderCodeHtml, renderHostCodeTokens } from "./visuals.ts";
 
 export interface VisualMountSlot {
   key: string;
@@ -12,7 +12,7 @@ export interface VisualMountSlot {
 export interface ProseVisuals {
   mounts?: VisualMountSlot[];
   keyPrefix?: string;
-  codeLanguages?: CodeLanguages | null;
+  codeHighlighter?: CodeHighlighter | null;
 }
 
 const URL_TEXT = /https?:\/\/[^\s<>|]*[^\s<>|.,;:!?)\]'"`]/g;
@@ -117,12 +117,11 @@ export function prose(text: string, visuals?: ProseVisuals): string {
         const key = `${visuals.keyPrefix}-v${visualIdx++}`;
         visuals.mounts.push({ key, format: lang, source: code });
         out.push(
-          `<figure class="cc-visual" data-cc-visual="${esc(lang)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(code, lang, visuals.codeLanguages)}</figure>`,
+          `<figure class="cc-visual" data-cc-visual="${esc(lang)}" data-cc-visual-key="${esc(key)}">${renderCodeHtml(code, lang, visuals.codeHighlighter)}</figure>`,
         );
-      } else if (lang && hasCodeLanguage(lang, visuals?.codeLanguages)) {
-        out.push(renderCodeHtml(code, rawLang, visuals?.codeLanguages));
       } else {
-        out.push(`<pre class="cc-pre"><code>${esc(code)}</code></pre>`);
+        const hostHighlighted = renderHostCodeTokens(code, rawLang, visuals?.codeHighlighter);
+        out.push(`<pre class="cc-pre"><code>${hostHighlighted ?? esc(code)}</code></pre>`);
       }
       continue;
     }

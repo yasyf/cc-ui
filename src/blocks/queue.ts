@@ -2,7 +2,7 @@ import type {
   ArchDoc,
   CardsBlock,
   ChangeBlock,
-  CodeLanguages,
+  CodeHighlighter,
   DecisionRow,
   DocOption,
   HostCard,
@@ -42,7 +42,7 @@ export interface ArchMountSlot {
 export interface PrMountTargets {
   archMounts: ArchMountSlot[];
   visualMounts?: VisualMountSlot[];
-  codeLanguages?: CodeLanguages | null;
+  codeHighlighter?: CodeHighlighter | null;
 }
 
 export function hostCardSlot(hostedCards: HostedCardSlot[], slotKey: string, card: HostCard): string {
@@ -278,7 +278,7 @@ function renderPrDiagrams(pr: PrRow, mounts: PrMountTargets | undefined, keyPref
       }
       const format = d.format ?? "mermaid";
       mounts?.visualMounts?.push({ key: diagKey, format, source, ...(d.title ? { title: d.title } : {}) });
-      return `<div class="cc-pr-diagram">${head}<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(diagKey)}">${renderCodeHtml(source, format, mounts?.codeLanguages)}${cap}</figure></div>`;
+      return `<div class="cc-pr-diagram">${head}<figure class="cc-visual" data-cc-visual="${esc(format)}" data-cc-visual-key="${esc(diagKey)}">${renderCodeHtml(source, format, mounts?.codeHighlighter)}${cap}</figure></div>`;
     })
     .filter(Boolean)
     .join("");
@@ -302,10 +302,10 @@ function renderPrSections(pr: PrRow, mounts?: PrMountTargets, keyPrefix = "pr"):
   const s = pr.sections;
   if (!s) return "";
   const visualMounts = mounts?.visualMounts;
-  const codeLanguages = mounts?.codeLanguages;
+  const codeHighlighter = mounts?.codeHighlighter;
   const proseOptsFor = (key: string) =>
-    visualMounts || codeLanguages
-      ? { ...(visualMounts ? { mounts: visualMounts, keyPrefix: key } : {}), ...(codeLanguages ? { codeLanguages } : {}) }
+    visualMounts || codeHighlighter
+      ? { ...(visualMounts ? { mounts: visualMounts, keyPrefix: key } : {}), ...(codeHighlighter ? { codeHighlighter } : {}) }
       : undefined;
   const blocks: string[] = [];
   for (const [field, label] of PR_SECTION_ORDER) {
