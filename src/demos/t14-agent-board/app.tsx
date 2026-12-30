@@ -59,7 +59,7 @@ export function T14AgentBoardApp({
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[min(100%,12rem)] max-w-full flex-1">
             <h1 className="m-0 min-w-0 [overflow-wrap:anywhere] text-base font-semibold leading-snug text-foreground">
               {T14_AGENT_BOARD_TITLE}
             </h1>

@@ -590,10 +590,25 @@ export function AgentBoard(props: AgentBoardProps) {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
+        if (event.repeat) return;
         handleClosePanel();
       }
     },
     [handleClosePanel],
+  );
+
+  const suppressActivationRepeat = React.useCallback(
+    (event: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (
+        event.repeat &&
+        (event.key === "Enter" ||
+          event.key === " " ||
+          event.key === "Spacebar")
+      ) {
+        event.preventDefault();
+      }
+    },
+    [],
   );
 
   const visibleProjects = React.useMemo(() => {
@@ -665,6 +680,7 @@ export function AgentBoard(props: AgentBoardProps) {
               variant={filter === "all" ? "default" : "outline"}
               data-board-filter="all"
               aria-pressed={filter === "all"}
+              onKeyDown={suppressActivationRepeat}
               onClick={() => setFilter("all")}
               className="h-auto min-h-11 min-w-11 whitespace-normal px-3.5 py-2 text-left"
             >
@@ -675,6 +691,7 @@ export function AgentBoard(props: AgentBoardProps) {
               variant={filter === "sign-offs" ? "destructive" : "outline"}
               data-board-filter="sign-offs"
               aria-pressed={filter === "sign-offs"}
+              onKeyDown={suppressActivationRepeat}
               onClick={() => setFilter("sign-offs")}
               className="h-auto min-h-11 min-w-11 whitespace-normal px-3.5 py-2 text-left"
             >
@@ -747,6 +764,7 @@ export function AgentBoard(props: AgentBoardProps) {
                   type="button"
                   variant="outline"
                   data-signoff-close=""
+                  onKeyDown={suppressActivationRepeat}
                   onClick={handleClosePanel}
                   className="h-auto min-h-11 min-w-11 shrink-0 whitespace-normal px-3.5 py-2"
                 >
@@ -920,8 +938,8 @@ export function AgentBoard(props: AgentBoardProps) {
                           : "border-border",
                       )}
                     >
-                      <div className="flex min-w-0 flex-wrap items-start justify-between gap-1.5">
-                        <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-1.5">
+                        <div className="min-w-[min(100%,10rem)] max-w-full flex-1">
                           <p
                             data-slot="agent-board-agent-name"
                             className="m-0 min-w-0 [overflow-wrap:anywhere] text-sm font-semibold leading-snug text-foreground"
@@ -929,7 +947,10 @@ export function AgentBoard(props: AgentBoardProps) {
                             {agent.name}
                           </p>
                           {agent.role || agent.taskCode ? (
-                            <p className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground">
+                            <p
+                              data-slot="agent-board-agent-role"
+                              className="m-0 min-w-0 [overflow-wrap:anywhere] text-xs text-muted-foreground"
+                            >
                               {[agent.role, agent.taskCode]
                                 .filter(Boolean)
                                 .join(" · ")}
@@ -937,7 +958,10 @@ export function AgentBoard(props: AgentBoardProps) {
                           ) : null}
                         </div>
 
-                        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
+                        <div
+                          data-slot="agent-board-agent-badges"
+                          className="flex min-w-0 max-w-full flex-wrap items-center gap-1"
+                        >
                           <AgentStatusBadge
                             status={agent.status}
                             label={agent.statusLabel}
@@ -1007,14 +1031,7 @@ export function AgentBoard(props: AgentBoardProps) {
                                   isOpen ? panelRegionId : undefined
                                 }
                                 aria-label={accessibleLabel}
-                                onKeyDown={(e) => {
-                                  if (
-                                    (e.key === "Enter" || e.key === " ") &&
-                                    e.repeat
-                                  ) {
-                                    e.preventDefault();
-                                  }
-                                }}
+                                onKeyDown={suppressActivationRepeat}
                                 onClick={() => handleActivateSignOff(signOff)}
                                 className={cn(
                                   "h-auto min-h-11 w-full flex-col items-start justify-start gap-1 px-3 py-2.5 text-left whitespace-normal [overflow-wrap:anywhere]",

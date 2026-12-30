@@ -47,7 +47,7 @@ export const T14_MORNING_PROJECTS: readonly AgentBoardProject[] = [
               "Shorten Row 4 labels to keep full gutter",
             ],
             detail:
-              "Invented Orchard decision preview. No live approval is sent from this demo.",
+              "Screenshots verified at 390 px and 1280 px; Row 4 is the only label group affected.",
           },
         ],
       },
@@ -98,7 +98,7 @@ export const T14_MORNING_PROJECTS: readonly AgentBoardProject[] = [
               "Hold T-15 join until Bay C sensor log is rerun",
             ],
             detail:
-              "Invented Orchard decision preview. Bay C export remains paused until answered.",
+              "Bays A and B finished cleanly at 5:45 AM; Bay C export remains paused until answered.",
           },
         ],
       },
@@ -140,7 +140,7 @@ export const T14_MORNING_PROJECTS: readonly AgentBoardProject[] = [
               "Keep original order and stage berries in Bay A",
             ],
             detail:
-              "Invented Orchard decision preview. No live schedule or notification is changed.",
+              "North Dock 8:30 AM slot stays shaded through 9:15 AM; Apple Crate #9 moves to 8:50 AM.",
           },
         ],
       },

@@ -265,6 +265,16 @@ describe("agent-board pure model, formatting, validation, and SSR", () => {
     expect(demoHtml).toContain(PRACTICE_BANNER_TEXT);
     expect(demoHtml).toContain("Orchard Map · T-14");
     expect(demoHtml).toContain("3 sign-offs needed");
+
+    for (const project of T14_MORNING_PROJECTS) {
+      for (const agent of project.agents) {
+        for (const signOff of agent.signOffs ?? []) {
+          expect(signOff.detail ?? "").not.toMatch(
+            /nothing is sent|no live approval|no live schedule|decision preview/i,
+          );
+        }
+      }
+    }
   });
 });
 
@@ -419,12 +429,87 @@ describe("agent-board browser interaction, focus return, and narrow layout check
           expect(initial.allDestructive).toBe(true);
           expect(initial.storageCount).toBe(0);
 
-          // Keyboard activate first sign-off with focus + Enter
+          if (vp.width === 320) {
+            const narrowCheck = await page.evaluate(() => {
+              const splitWords: string[] = [];
+              const checkNoMidWordBreak = (el: Element | null) => {
+                if (!el) return;
+                const walker = document.createTreeWalker(
+                  el,
+                  NodeFilter.SHOW_TEXT,
+                );
+                let node = walker.nextNode();
+                while (node) {
+                  const text = node.textContent ?? "";
+                  for (const match of text.matchAll(/\S+/g)) {
+                    const word = match[0];
+                    if (word.startsWith("Unbroken_")) continue;
+                    const start = match.index ?? 0;
+                    const range = document.createRange();
+                    range.setStart(node, start);
+                    range.setEnd(node, start + word.length);
+                    const lines = new Set(
+                      Array.from(range.getClientRects())
+                        .filter((r) => r.width > 0 && r.height > 0)
+                        .map((r) => Math.round(r.top)),
+                    );
+                    if (lines.size > 1) {
+                      splitWords.push(word);
+                    }
+                  }
+                  node = walker.nextNode();
+                }
+              };
+
+              const bayCCard = document.querySelector<HTMLElement>(
+                'li[data-agent-id="agent-3"]',
+              )!;
+              const nameEl = bayCCard.querySelector<HTMLElement>(
+                '[data-slot="agent-board-agent-name"]',
+              )!;
+              const roleEl = bayCCard.querySelector<HTMLElement>(
+                '[data-slot="agent-board-agent-role"]',
+              )!;
+              const badgesEl = bayCCard.querySelector<HTMLElement>(
+                '[data-slot="agent-board-agent-badges"]',
+              )!;
+              checkNoMidWordBreak(nameEl);
+              checkNoMidWordBreak(roleEl);
+              checkNoMidWordBreak(
+                document.querySelector(
+                  'li[data-agent-id="agent-2"] [data-slot="agent-board-agent-name"]',
+                ),
+              );
+              checkNoMidWordBreak(
+                document.querySelector(
+                  'section[data-project-id="proj-charts"] h2',
+                ),
+              );
+
+              return {
+                splitWords,
+                nameWidth: Math.round(nameEl.getBoundingClientRect().width),
+                badgesWrappedBelow:
+                  badgesEl.getBoundingClientRect().top >=
+                  roleEl.getBoundingClientRect().bottom - 1,
+              };
+            });
+
+            expect(narrowCheck.splitWords).toEqual([]);
+            expect(narrowCheck.nameWidth).toBeGreaterThanOrEqual(140);
+            expect(narrowCheck.badgesWrappedBelow).toBe(true);
+          }
+
+          // Real held Enter on so-1 opens once and stays open while repeats reach focused Close;
+          // a fresh Enter on Close dismisses and returns focus to so-1.
           const firstTrigger = page.locator(
             'button[data-signoff-trigger="so-1"]',
           );
           await firstTrigger.focus();
-          await page.keyboard.press("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
 
           const openedFirst = await page.evaluate(() => ({
             panelSignOffId:
@@ -440,15 +525,39 @@ describe("agent-board browser interaction, focus return, and narrow layout check
               document
                 .querySelector('[data-slot="agent-board-live-status"]')
                 ?.textContent?.trim() ?? null,
+            eventLog: document.getElementById("event-log")?.textContent ?? "",
             overflow:
               document.documentElement.scrollWidth > window.innerWidth + 1,
           }));
           expect(openedFirst.panelSignOffId).toBe("so-1");
           expect(openedFirst.activeIsClose).toBe(true);
           expect(openedFirst.liveStatus).toContain("Opened sign-off:");
+          expect(openedFirst.eventLog).toBe("open:so-1");
           expect(openedFirst.overflow).toBe(false);
 
-          // Escape inside panel closes and returns focus to exact so-1 trigger
+          // Fresh Enter on Close dismisses and returns focus to exact so-1 trigger
+          await page.keyboard.press("Enter");
+          const afterFreshEnterClose = await page.evaluate(() => ({
+            panelPresent:
+              document.querySelector(
+                '[data-slot="agent-board-signoff-panel"]',
+              ) !== null,
+            activeTrigger:
+              (document.activeElement as HTMLElement | null)?.dataset
+                .signoffTrigger ?? null,
+            eventLog: document.getElementById("event-log")?.textContent ?? "",
+          }));
+          expect(afterFreshEnterClose.panelPresent).toBe(false);
+          expect(afterFreshEnterClose.activeTrigger).toBe("so-1");
+          expect(afterFreshEnterClose.eventLog).toBe("open:so-1,close:so-1");
+
+          // Re-open so-1 with Enter, then Escape inside panel closes and returns focus to exact so-1 trigger
+          await page.keyboard.press("Enter");
+          expect(
+            await page
+              .locator('[data-slot="agent-board-signoff-panel"]')
+              .getAttribute("data-signoff-id"),
+          ).toBe("so-1");
           await page.keyboard.press("Escape");
           const afterEsc = await page.evaluate(() => ({
             panelPresent:
@@ -501,7 +610,7 @@ describe("agent-board browser interaction, focus return, and narrow layout check
           expect(afterClose.panelPresent).toBe(false);
           expect(afterClose.activeTrigger).toBe("so-2");
           expect(afterClose.eventLog).toBe(
-            "open:so-1,close:so-1,open:so-2,close:so-2",
+            "open:so-1,close:so-1,open:so-1,close:so-1,open:so-2,close:so-2",
           );
 
           // Filter to Needs sign-off -> hides agent-2 without overflow
@@ -690,7 +799,111 @@ describe("standalone t14-agent-board demo assets and browser checks", () => {
           expect(first.distinctColumns).toBe(vp.width >= 1024 ? 3 : 1);
           expect(first.panelSignOffId).toBeNull();
 
-          // Open SO-14 -> exact sign-off opens with Close focused in viewport
+          if (vp.width === 320) {
+            const demoNarrow = await page.evaluate(() => {
+              const shadow = document.getElementById(
+                "t14-agent-board-host",
+              )!.shadowRoot!;
+              const splitWords: string[] = [];
+              const targets = shadow.querySelectorAll(
+                '[data-slot="agent-board-project"] h2, [data-slot="agent-board-agent-name"], [data-slot="agent-board-agent-role"]',
+              );
+              for (const el of targets) {
+                const walker = document.createTreeWalker(
+                  el,
+                  NodeFilter.SHOW_TEXT,
+                );
+                let node = walker.nextNode();
+                while (node) {
+                  const text = node.textContent ?? "";
+                  for (const match of text.matchAll(/\S+/g)) {
+                    const word = match[0];
+                    const start = match.index ?? 0;
+                    const range = document.createRange();
+                    range.setStart(node, start);
+                    range.setEnd(node, start + word.length);
+                    const lines = new Set(
+                      Array.from(range.getClientRects())
+                        .filter((r) => r.width > 0 && r.height > 0)
+                        .map((r) => Math.round(r.top)),
+                    );
+                    if (lines.size > 1) {
+                      splitWords.push(word);
+                    }
+                  }
+                  node = walker.nextNode();
+                }
+              }
+
+              const blockedAgents = Array.from(
+                shadow.querySelectorAll<HTMLElement>(
+                  'li[data-slot="agent-board-agent"][data-has-signoff="true"]',
+                ),
+              );
+              const blockedLayout = blockedAgents.map((card) => {
+                const nameEl = card.querySelector<HTMLElement>(
+                  '[data-slot="agent-board-agent-name"]',
+                )!;
+                const roleEl = card.querySelector<HTMLElement>(
+                  '[data-slot="agent-board-agent-role"]',
+                )!;
+                const badgesEl = card.querySelector<HTMLElement>(
+                  '[data-slot="agent-board-agent-badges"]',
+                )!;
+                return {
+                  id: card.dataset.agentId,
+                  nameWidth: Math.round(nameEl.getBoundingClientRect().width),
+                  badgesWrappedBelow:
+                    badgesEl.getBoundingClientRect().top >=
+                    roleEl.getBoundingClientRect().bottom - 1,
+                };
+              });
+
+              return { splitWords, blockedLayout };
+            });
+
+            expect(demoNarrow.splitWords).toEqual([]);
+            expect(demoNarrow.blockedLayout.length).toBe(3);
+            for (const entry of demoNarrow.blockedLayout) {
+              expect(entry.nameWidth).toBeGreaterThanOrEqual(140);
+              expect(entry.badgesWrappedBelow).toBe(true);
+            }
+          }
+
+          // Real held Enter on SO-14 opens it and stays open while repeats reach focused Close;
+          // fresh Enter on Close dismisses and returns focus to SO-14 trigger in viewport.
+          await page.evaluate(() => {
+            const shadow = document.getElementById(
+              "t14-agent-board-host",
+            )!.shadowRoot!;
+            shadow
+              .querySelector<HTMLButtonElement>(
+                'button[data-signoff-trigger="so-t14-label-wrap"]',
+              )!
+              .focus();
+          });
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
+
+          const opened14Held = await readDemo();
+          expect(opened14Held.panelSignOffId).toBe("so-t14-label-wrap");
+          expect(opened14Held.panelTitle).toBe(
+            "Lock 390 px map label cutoff before V2 ships",
+          );
+          expect(opened14Held.panelWaiting).toBe("Waiting 27 min");
+          expect(opened14Held.activeIsClose).toBe(true);
+          expect(opened14Held.activeInViewport).toBe(true);
+          expect(opened14Held.overflow).toBe(false);
+
+          await page.keyboard.press("Enter");
+          const afterFreshEnter = await readDemo();
+          expect(afterFreshEnter.panelSignOffId).toBeNull();
+          expect(afterFreshEnter.activeTriggerId).toBe("so-t14-label-wrap");
+          expect(afterFreshEnter.activeInViewport).toBe(true);
+
+          // Open SO-14 via click -> Escape closes and returns focus to SO-14 trigger in viewport
           await page.evaluate(() => {
             const shadow = document.getElementById(
               "t14-agent-board-host",
@@ -703,15 +916,10 @@ describe("standalone t14-agent-board demo assets and browser checks", () => {
           });
           const opened14 = await readDemo();
           expect(opened14.panelSignOffId).toBe("so-t14-label-wrap");
-          expect(opened14.panelTitle).toBe(
-            "Lock 390 px map label cutoff before V2 ships",
-          );
-          expect(opened14.panelWaiting).toBe("Waiting 27 min");
           expect(opened14.activeIsClose).toBe(true);
           expect(opened14.activeInViewport).toBe(true);
           expect(opened14.overflow).toBe(false);
 
-          // Escape closes and returns focus to SO-14 trigger in viewport
           await page.keyboard.press("Escape");
           const afterEsc = await readDemo();
           expect(afterEsc.panelSignOffId).toBeNull();
