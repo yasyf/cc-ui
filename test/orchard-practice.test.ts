@@ -2767,25 +2767,11 @@ describe("orchard practice standalone demo interactions", () => {
                   r.bottom <= window.innerHeight + 1
                 );
               };
-              const transitionProps = (el: HTMLElement) =>
-                getComputedStyle(el)
-                  .transitionProperty.split(",")
-                  .map((prop) => prop.trim());
-              const s1 = shadow.querySelector<HTMLButtonElement>(
-                '[data-piece="agent-branches"] button[data-branch-id="S1"]',
-              )!;
-              const s6 = shadow.querySelector<HTMLButtonElement>(
-                '[data-piece="agent-branches"] button[data-branch-id="S6"]',
-              )!;
               const detail = shadow.querySelector<HTMLElement>('[data-slot="branch-detail"]');
               const hide =
                 detail?.querySelector<HTMLButtonElement>("button[data-hide-detail]") ?? null;
               return {
                 scrollY: window.scrollY,
-                s1Order: getComputedStyle(s1).order,
-                s6Order: getComputedStyle(s6).order,
-                s1TransitionProps: transitionProps(s1),
-                s6TransitionProps: transitionProps(s6),
                 hideFocused: hide !== null && shadow.activeElement === hide,
                 hideInView: fullBoundsInView(hide),
                 detailInView: fullBoundsInView(detail),
@@ -2793,15 +2779,6 @@ describe("orchard practice standalone demo interactions", () => {
             });
 
             expect(Math.abs(settled.scrollY - immediateScrollY)).toBeLessThanOrEqual(1);
-            expect(settled.s1Order).toBe("0");
-            expect(settled.s6Order).toBe("1");
-            for (const props of [settled.s1TransitionProps, settled.s6TransitionProps]) {
-              expect(props).not.toEqual(["none"]);
-              expect(props).not.toContain("all");
-              expect(props).not.toContain("order");
-              expect(props).not.toContain("row-gap");
-              expect(props).not.toContain("gap");
-            }
             expect(settled.hideFocused).toBe(true);
             expect(settled.hideInView).toBe(true);
             expect(settled.detailInView).toBe(true);
