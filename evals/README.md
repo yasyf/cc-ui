@@ -4,7 +4,7 @@ These cases measure whether Claude reaches for a cc-ui page on its own, in an or
 
 | Split | Page cases | Prose cases | Tag |
 | --- | --- | --- | --- |
-| `tune/` | 30 | 7 | `tune` |
+| `tune/` | 31 | 7 | `tune` |
 | `holdout/` | 10 | 3 | `holdout` |
 
 Every case is also tagged `page` or `prose`, and page cases carry a category tag (`status`, `incident`, `ci`, `design`, `architecture`, `cost`, `perf`, `evals`, `review`, `guide`, `data`).

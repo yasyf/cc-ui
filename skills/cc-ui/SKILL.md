@@ -27,19 +27,20 @@ The title names the outcome ("Search v2 rollout: 2 services held at 10%"), not t
 
 ## Delivering the page
 
-Write the bare document (`title`, `glance`, `blocks`) with the Write tool to `<slug>.page.json`, in the session's scratch directory when it has one and the working directory otherwise.
+Write the bare document (`title`, `glance`, `blocks`) with Write to `<slug>.page.json` in the session's scratch directory, or working directory.
 
 ```json
 { "title": "...", "glance": { "tone": "warn", "status": "...", "next": "..." }, "blocks": [ ... ] }
 ```
 
-A page the reader has to open from a file path has not been delivered. Put it on their screen:
+A bare file path is not delivered. Put it on their screen:
 
-- When you have a shell, check the file first from this plugin's root: `bun bin/cc-ui.ts validate <file>` and `bun bin/cc-ui.ts shot <file> --out <dir>`. Fix what they report.
-- When `cc-present` is on the PATH, run `cc-present show <file>`. That one command is the whole delivery: it opens the page, or adds it to a board this session already has open, and prints a `url:` line to give the reader, with a `tailnet:` line for a reader on another device. Running it again on the same file updates the page in place.
-- A host with its own page surface takes the same document. As a `ui.page` block, the document's fields sit flat on the block beside `"type": "ui.page"`.
-- With no way to open it, the file is the delivery.
+- With a shell, check from this plugin's root: `bun bin/cc-ui.ts validate <file>` and `bun bin/cc-ui.ts shot <file> --out <dir>`. Fix what they report.
+- When `cc-present` is on PATH, run `cc-present show <file>` — it opens the page or adds it to this session's board. Give the `tailnet:` link; give `url:` only when no `tailnet:` line prints, and say it opens only on this machine.
+- For a living or recurring page, run `cc-present show <file>.page.json --session <page-name>` with a fixed name per page, never the session's own id (add `--new` only if it refuses). Refresh by rewriting the same file and rerunning the same `show` (`update-block` is only for boards whose block ids you wrote). Every update carries the link; when nothing changed, send none.
+- A host with its own page surface takes the same document (as a `ui.page` block, fields sit flat beside `"type": "ui.page"`).
+- Otherwise, the file is the delivery.
 
-Then reply in chat in two or three lines: the answer itself (the verdict, the pick, the main number), and the link `show` printed, or the file's path when nothing could open it. The page carries the detail, so the chat reply does not repeat it.
+Reply in 2–3 lines: the answer (verdict, pick, main number) and the link `show` printed, or the file path if nothing opened it. Don't repeat the page's detail.
 
-Reference: the live gallery of every kind at https://yasyf.github.io/cc-ui/ and the README.
+Gallery: https://yasyf.github.io/cc-ui/ (and README).
