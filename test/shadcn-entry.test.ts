@@ -195,9 +195,10 @@ describe("cc-ui/shadcn reusable React and style entries", () => {
     expect(textareaHtml).toContain("field-sizing-fixed");
   });
 
-  test("keeps shared solid focus ring and invalid border without pale destructive ring overrides on destructive Badge and aria-invalid fields", () => {
+  test("keeps shared solid focus ring and invalid border without pale destructive ring overrides on destructive Badge and aria-invalid Button and fields", () => {
     const cases = [
       renderToStaticMarkup(h(Badge, { variant: "destructive", asChild: true }, h("a", { href: "#failed" }, "Failed"))),
+      renderToStaticMarkup(h(Button, { type: "button", "aria-invalid": true }, "Retry")),
       renderToStaticMarkup(h(Input, { type: "text", "aria-invalid": true, "aria-label": "Invalid input" })),
       renderToStaticMarkup(h(Textarea, { "aria-invalid": true, "aria-label": "Invalid textarea" })),
     ];
