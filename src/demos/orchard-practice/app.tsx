@@ -126,6 +126,8 @@ const REVEAL_PADDING_PX = 12;
 const FOCUS_RING_MARGIN_PX = 4;
 const SHORT_VIEWPORT_HEIGHT_PX = 800;
 const SELECTION_TITLE_CLASS = "m-0 font-semibold text-foreground";
+const SELECTION_CARD_CLASS =
+  "flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 px-3.5 py-3 text-sm";
 
 type RevealRequest =
   | { kind: "fan-out-detail"; workerId: string; focusHide: boolean }
@@ -747,7 +749,7 @@ export function OrchardPracticeApp({
       return (
         <div
           data-slot="demo-selection-result"
-          className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 px-3.5 py-3 text-sm"
+          className={SELECTION_CARD_CLASS}
         >
           <div className="min-w-0 space-y-0.5">
             <p className={SELECTION_TITLE_CLASS}>
@@ -775,7 +777,7 @@ export function OrchardPracticeApp({
       return (
         <div
           data-slot="demo-selection-result"
-          className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 px-3.5 py-3 text-sm"
+          className={SELECTION_CARD_CLASS}
         >
           <div className="min-w-0 space-y-0.5">
             <p className={SELECTION_TITLE_CLASS}>
@@ -803,7 +805,7 @@ export function OrchardPracticeApp({
     return (
       <div
         data-slot="demo-selection-result"
-        className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 px-3.5 py-3 text-sm"
+        className={SELECTION_CARD_CLASS}
       >
         <div className="min-w-0 space-y-0.5">
           <p className={SELECTION_TITLE_CLASS}>

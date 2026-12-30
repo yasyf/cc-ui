@@ -2619,4 +2619,178 @@ describe("orchard practice standalone demo interactions", () => {
     },
     45_000,
   );
+
+  test(
+    "320x568 normal motion keeps S6 detail and Hide fully in view after settled S1 then S6 by tap and keyboard",
+    async () => {
+      const server = startDemoServer();
+      const origin = `http://127.0.0.1:${server.port}`;
+
+      const waitForMotionSettle = (page: Page) =>
+        page.evaluate(async () => {
+          const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+          const raf = () =>
+            new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          await raf();
+          await raf();
+          const running = shadow
+            .getAnimations()
+            .filter((anim) => anim.playState !== "finished" && anim.playState !== "idle");
+          if (running.length > 0) {
+            await Promise.allSettled(running.map((anim) => anim.finished));
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, 250));
+          await raf();
+          await raf();
+        });
+
+      const waitForBranchOpen = (
+        page: Page,
+        id: string,
+        status: string | null = null,
+      ) =>
+        page.waitForFunction(
+          (args: { id: string; status: string | null }) => {
+            const shadow = document.getElementById("orchard-practice-host")?.shadowRoot;
+            if (!shadow) return false;
+            const selected = shadow.querySelector(
+              `[data-piece="agent-branches"] button[data-branch-id="${args.id}"][data-selected="true"]`,
+            );
+            const detail = shadow.querySelector('[data-slot="branch-detail"]');
+            const hideFocused = shadow.activeElement?.matches(
+              '[data-piece="agent-branches"] button[data-hide-detail]',
+            );
+            const statusOk =
+              args.status === null ||
+              Boolean(
+                shadow
+                  .querySelector('[data-slot="branch-detail-status"]')
+                  ?.textContent?.includes(args.status),
+              );
+            return Boolean(selected && detail && hideFocused && statusOk);
+          },
+          { id, status },
+        );
+
+      try {
+        for (const mode of ["tap", "keyboard"] as const) {
+          const context = await browser.newContext({
+            viewport: { width: 320, height: 568 },
+            hasTouch: mode === "tap",
+            isMobile: mode === "tap",
+          });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (err) => errors.push(err.message));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+
+          const host = page.locator("#orchard-practice-host");
+          const tapShadow = async (selector: string) => {
+            const loc = host.locator(selector);
+            await loc.evaluate((el) =>
+              el.scrollIntoView({ block: "center", inline: "nearest" }),
+            );
+            await loc.tap();
+          };
+          const enterShadow = async (selector: string) => {
+            await page.evaluate((sel: string) => {
+              const btn = document
+                .getElementById("orchard-practice-host")!
+                .shadowRoot!.querySelector<HTMLButtonElement>(sel)!;
+              btn.scrollIntoView({ block: "center", inline: "nearest" });
+              btn.focus();
+            }, selector);
+            await page.keyboard.press("Enter");
+          };
+
+          try {
+            await page.emulateMedia({ reducedMotion: "no-preference" });
+            await page.goto(`${origin}/index.html`, { waitUntil: "load" });
+            await page.waitForFunction(
+              () => document.documentElement.dataset.orchardPracticeReady === "yes",
+            );
+
+            if (mode === "tap") {
+              await tapShadow('button[data-demo-step="t15-grid-branches"]');
+            } else {
+              await enterShadow('button[data-demo-step="t15-grid-branches"]');
+            }
+            await page.waitForFunction(
+              () =>
+                document
+                  .getElementById("orchard-practice-host")
+                  ?.shadowRoot?.querySelector('[data-slot="demo-stage"]')
+                  ?.getAttribute("data-active-step") === "t15-grid-branches",
+            );
+
+            if (mode === "tap") {
+              await tapShadow('[data-piece="agent-branches"] button[data-branch-id="S1"]');
+            } else {
+              await enterShadow('[data-piece="agent-branches"] button[data-branch-id="S1"]');
+            }
+            await waitForBranchOpen(page, "S1");
+            await waitForMotionSettle(page);
+
+            if (mode === "tap") {
+              await tapShadow('[data-piece="agent-branches"] button[data-branch-id="S6"]');
+            } else {
+              await page.keyboard.press("Shift+Tab");
+              await page.keyboard.press("ArrowUp");
+              expect(
+                await page.evaluate(
+                  () =>
+                    document
+                      .getElementById("orchard-practice-host")!
+                      .shadowRoot!.activeElement?.getAttribute("data-branch-id") ?? null,
+                ),
+              ).toBe("S6");
+              await page.keyboard.press("Enter");
+            }
+
+            await waitForBranchOpen(page, "S6", "Failed · 3:40 AM");
+            const immediateScrollY = await page.evaluate(() => window.scrollY);
+            await waitForMotionSettle(page);
+
+            const settled = await page.evaluate(() => {
+              const shadow = document.getElementById("orchard-practice-host")!.shadowRoot!;
+              const fullBoundsInView = (el: HTMLElement | null) => {
+                if (!el) return false;
+                const r = el.getBoundingClientRect();
+                return (
+                  r.width > 0 &&
+                  r.height > 0 &&
+                  r.left >= -1 &&
+                  r.right <= window.innerWidth + 1 &&
+                  r.top >= -1 &&
+                  r.bottom <= window.innerHeight + 1
+                );
+              };
+              const detail = shadow.querySelector<HTMLElement>('[data-slot="branch-detail"]');
+              const hide =
+                detail?.querySelector<HTMLButtonElement>("button[data-hide-detail]") ?? null;
+              return {
+                scrollY: window.scrollY,
+                hideFocused: hide !== null && shadow.activeElement === hide,
+                hideInView: fullBoundsInView(hide),
+                detailInView: fullBoundsInView(detail),
+              };
+            });
+
+            expect(Math.abs(settled.scrollY - immediateScrollY)).toBeLessThanOrEqual(1);
+            expect(settled.hideFocused).toBe(true);
+            expect(settled.hideInView).toBe(true);
+            expect(settled.detailInView).toBe(true);
+            expect(errors).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        }
+      } finally {
+        server.stop(true);
+      }
+    },
+    45_000,
+  );
 });

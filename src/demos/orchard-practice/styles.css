@@ -44,6 +44,10 @@
   padding-top: 0.5rem;
 }
 
+[data-parallel-panel="branches"] button[data-branch-id]:not(:focus-visible) {
+  transition-property: color, background-color, border-color, box-shadow, opacity;
+}
+
 @media (max-width: 639.98px) {
   :is([data-slot="fan-out-detail"], [data-slot="branch-detail"]) {
     padding: 0.625rem 0.75rem;
