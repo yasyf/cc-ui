@@ -11,7 +11,7 @@ export const T14_ISSUE_STACK_CARD_TITLE = "Detected check issues";
 export const T14_ISSUE_STACK_SCOPE_LABEL = "Orchard · T-14 map labels (build B2)";
 export const T14_ISSUE_STACK_TIME_BASIS = "UTC check timestamps · May 9 snapshot";
 export const T14_ISSUE_STACK_DESCRIPTION =
-  "Review one detected failing check at a time by swiping the card, using Previous / Next, or pressing arrow keys. Marking an issue reviewed updates only local practice state.";
+  "Failing checks captured from the Orchard T-14 build B2 run. Marking an issue reviewed updates only local practice state.";
 
 export const T14_ISSUES: readonly AgentIssueItem[] = [
   {

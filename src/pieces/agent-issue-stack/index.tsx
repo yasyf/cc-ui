@@ -1004,6 +1004,22 @@ export function AgentIssueStack(props: AgentIssueStackProps) {
                   className="pointer-events-none absolute inset-x-2 bottom-1.5 top-1.5 rounded-xl border bg-muted/35"
                 />
               ) : null}
+              {swipeDirection !== "idle" ? (
+                <div
+                  data-slot="issue-swipe-cue"
+                  className="pointer-events-none absolute inset-x-3 top-2.5 z-20 flex min-w-0 justify-center"
+                >
+                  <Badge
+                    variant="outline"
+                    size="compact"
+                    className="bg-background/95 shadow-sm"
+                  >
+                    {swipeDirection === "left"
+                      ? "Release for next issue →"
+                      : "← Release for previous issue"}
+                  </Badge>
+                </div>
+              ) : null}
 
               <div
                 data-slot="issue-swipe-surface"
@@ -1037,54 +1053,33 @@ export function AgentIssueStack(props: AgentIssueStackProps) {
                   )}
                 >
                   <CardContent className="flex min-w-0 flex-col gap-3 px-4 sm:px-5">
-                    {swipeDirection !== "idle" ? (
-                      <div
-                        data-slot="issue-swipe-cue"
-                        className="flex min-w-0 items-center justify-between gap-2 text-xs font-medium text-muted-foreground"
-                      >
-                        <Badge variant="outline" size="compact">
-                          {swipeDirection === "left"
-                            ? "Release for next issue →"
-                            : "← Release for previous issue"}
-                        </Badge>
-                      </div>
-                    ) : null}
-
                     <div
                       data-slot="issue-card-header"
-                      className="flex min-w-0 flex-wrap items-center justify-between gap-2"
+                      className="flex min-w-0 flex-wrap items-center gap-1.5"
                     >
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <Badge
-                          variant={SEVERITY_BADGE_VARIANT[activeIssue.severity]}
-                          size="default"
-                          data-slot="issue-card-severity"
-                        >
-                          {activeIssue.severityLabel}
-                        </Badge>
-                        <Badge
-                          variant="outline"
-                          size="compact"
-                          data-slot="issue-card-check"
-                        >
-                          {activeIssue.checkName}
-                        </Badge>
-                        {activeIssue.agentLabel ? (
-                          <Badge
-                            variant="secondary"
-                            size="compact"
-                            data-slot="issue-card-agent"
-                          >
-                            {activeIssue.agentLabel}
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <span
-                        data-slot="issue-card-counter"
-                        className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground"
+                      <Badge
+                        variant={SEVERITY_BADGE_VARIANT[activeIssue.severity]}
+                        size="default"
+                        data-slot="issue-card-severity"
                       >
-                        {activeIndex + 1} / {remainingIssues.length}
-                      </span>
+                        {activeIssue.severityLabel}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        size="compact"
+                        data-slot="issue-card-check"
+                      >
+                        {activeIssue.checkName}
+                      </Badge>
+                      {activeIssue.agentLabel ? (
+                        <Badge
+                          variant="secondary"
+                          size="compact"
+                          data-slot="issue-card-agent"
+                        >
+                          {activeIssue.agentLabel}
+                        </Badge>
+                      ) : null}
                     </div>
 
                     <div className="flex min-w-0 flex-col gap-1.5">

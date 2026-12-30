@@ -103,20 +103,47 @@ const DESKTOP_1280_VIEWPORT: PieceViewport = {
   hasTouch: false,
 };
 
-async function dispatchTouchDrag(
+async function waitAnimationFrame(page: Page, minMs = 16): Promise<void> {
+  await page.evaluate(
+    (ms) =>
+      new Promise<void>((resolve) => {
+        const start = performance.now();
+        const tick = () => {
+          if (performance.now() - start >= ms) {
+            resolve();
+          } else {
+            requestAnimationFrame(tick);
+          }
+        };
+        requestAnimationFrame(tick);
+      }),
+    minMs,
+  );
+}
+
+interface TouchDragOptions<T = void> {
+  steps?: number;
+  frameDelayMs?: number;
+  onBeforeRelease?: () => Promise<T>;
+}
+
+async function dispatchTouchDrag<T = void>(
   page: Page,
   startX: number,
   startY: number,
   endX: number,
   endY: number,
-  steps = 6,
-): Promise<void> {
+  options: TouchDragOptions<T> = {},
+): Promise<T | undefined> {
+  const steps = options.steps ?? 10;
+  const frameDelayMs = options.frameDelayMs ?? 16;
   const cdp = await page.context().newCDPSession(page);
   try {
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchStart",
       touchPoints: [{ x: Math.round(startX), y: Math.round(startY), id: 1 }],
     });
+    await waitAnimationFrame(page, frameDelayMs);
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
       await cdp.send("Input.dispatchTouchEvent", {
@@ -129,11 +156,18 @@ async function dispatchTouchDrag(
           },
         ],
       });
+      await waitAnimationFrame(page, frameDelayMs);
+    }
+    let beforeReleaseResult: T | undefined;
+    if (options.onBeforeRelease) {
+      beforeReleaseResult = await options.onBeforeRelease();
     }
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchEnd",
       touchPoints: [],
     });
+    await waitAnimationFrame(page, 32);
+    return beforeReleaseResult;
   } finally {
     await cdp.detach();
   }
@@ -184,6 +218,8 @@ describe("agent-issue-stack model, swipe math, validation, and asset hygiene", (
       }),
     );
     expect(html).toContain('data-piece="agent-issue-stack"');
+    expect(html).toContain('data-slot="issue-stack-position"');
+    expect(html).not.toContain('data-slot="issue-card-counter"');
     expect(html).toContain(`Time basis: ${T14_ISSUE_STACK_TIME_BASIS}`);
     expect(html).toContain(TIME_NOT_RECORDED_TEXT);
 
@@ -288,6 +324,10 @@ describe("agent-issue-stack model, swipe math, validation, and asset hygiene", (
     expect(html).toContain('data-piece="agent-issue-stack"');
     expect(html).toContain(PRACTICE_BANNER_TEXT);
     expect(html).toContain(T14_ISSUE_STACK_TITLE);
+    expect(html).not.toContain('data-slot="issue-card-counter"');
+    expect(T14_ISSUE_STACK_DESCRIPTION).not.toMatch(
+      /swipe|Previous \/ Next|arrow keys/i,
+    );
 
     const demoOutDir = resolve(
       import.meta.dir,
@@ -518,66 +558,164 @@ document.documentElement.dataset.fixtureReady = "yes";
   );
 
   test(
-    "supports horizontal touch swipe to next/previous issue while preserving vertical touch scroll at 390",
+    "supports horizontal touch swipe with unclipped cue, short swipe snapback, button exclusion, and paced vertical touch scroll at 320 and 390",
     async () => {
-      await withPiecePage(fixture, PHONE_390_VIEWPORT, async (page) => {
-        const cardTitle = page.locator('[data-slot="issue-card-title"]');
-        await cardTitle.scrollIntoViewIfNeeded();
-        const box = (await cardTitle.boundingBox())!;
-        const startX = box.x + box.width * 0.75;
-        const midY = box.y + box.height * 0.5;
+      for (const vp of [PHONE_320_VIEWPORT, PHONE_390_VIEWPORT]) {
+        await withPiecePage(fixture, vp, async (page) => {
+          const cardTitle = page.locator('[data-slot="issue-card-title"]');
+          await cardTitle.scrollIntoViewIfNeeded();
+          const box = (await cardTitle.boundingBox())!;
+          const leftStartX = box.x + box.width * 0.85;
+          const midY = box.y + box.height * 0.5;
 
-        // Horizontal touch swipe left advances from issue 1 -> issue 2.
-        await dispatchTouchDrag(page, startX, midY, startX - 110, midY);
-        const afterLeft = await page.evaluate(() => ({
-          activeId: document
-            .querySelector('[data-slot="agent-issue-stack"]')
-            ?.getAttribute("data-active-issue"),
-          navLog: (window as unknown as { __navLog: { source: string }[] })
-            .__navLog,
-        }));
-        expect(afterLeft.activeId).toBe("chk-contrast-frost-tag");
-        expect(afterLeft.navLog.at(-1)?.source).toBe("swipe-left");
+          // Short horizontal swipe (< threshold) snaps back without changing issue.
+          await dispatchTouchDrag(page, leftStartX, midY, leftStartX - 28, midY, {
+            steps: 5,
+          });
+          expect(
+            await page.evaluate(() =>
+              document
+                .querySelector('[data-slot="agent-issue-stack"]')
+                ?.getAttribute("data-active-issue"),
+            ),
+          ).toBe("chk-label-overlap");
 
-        // Vertical touch drag does NOT change the active issue.
-        await cardTitle.scrollIntoViewIfNeeded();
-        const box2 = (await cardTitle.boundingBox())!;
-        await dispatchTouchDrag(
-          page,
-          box2.x + box2.width * 0.5,
-          box2.y + 40,
-          box2.x + box2.width * 0.5 - 12,
-          box2.y - 90,
-        );
-        const afterVertical = await page.evaluate(() =>
-          document
-            .querySelector('[data-slot="agent-issue-stack"]')
-            ?.getAttribute("data-active-issue"),
-        );
-        expect(afterVertical).toBe("chk-contrast-frost-tag");
+          // Touch drag starting on a card button is excluded from swiping.
+          const reviewBtn = page.locator('button[data-issue-review="chk-label-overlap"]');
+          await reviewBtn.scrollIntoViewIfNeeded();
+          const btnBox = (await reviewBtn.boundingBox())!;
+          await dispatchTouchDrag(
+            page,
+            btnBox.x + btnBox.width * 0.5,
+            btnBox.y + btnBox.height * 0.5,
+            btnBox.x + btnBox.width * 0.5 + 110,
+            btnBox.y + btnBox.height * 0.5,
+          );
+          const afterBtnDrag = await page.evaluate(() => {
+            const root = document.querySelector('[data-slot="agent-issue-stack"]')!;
+            return {
+              activeId: root.getAttribute("data-active-issue"),
+              reviewed: root.getAttribute("data-reviewed-count"),
+            };
+          });
+          expect(afterBtnDrag.activeId).toBe("chk-label-overlap");
+          expect(afterBtnDrag.reviewed).toBe("0");
 
-        // Horizontal touch swipe right returns from issue 2 -> issue 1.
-        await cardTitle.scrollIntoViewIfNeeded();
-        const box3 = (await cardTitle.boundingBox())!;
-        await dispatchTouchDrag(
-          page,
-          box3.x + box3.width * 0.2,
-          box3.y + box3.height * 0.5,
-          box3.x + box3.width * 0.2 + 115,
-          box3.y + box3.height * 0.5,
-        );
-        const afterRight = await page.evaluate(() => ({
-          activeId: document
-            .querySelector('[data-slot="agent-issue-stack"]')
-            ?.getAttribute("data-active-issue"),
-          navLog: (window as unknown as { __navLog: { source: string }[] })
-            .__navLog,
-        }));
-        expect(afterRight.activeId).toBe("chk-label-overlap");
-        expect(afterRight.navLog.at(-1)?.source).toBe("swipe-right");
-      });
+          // Horizontal touch swipe left keeps "Release for next issue →" unclipped inside viewport and advances issue 1 -> 2.
+          await cardTitle.scrollIntoViewIfNeeded();
+          const boxForLeft = (await cardTitle.boundingBox())!;
+          const midLeftCue = await dispatchTouchDrag(
+            page,
+            boxForLeft.x + boxForLeft.width * 0.85,
+            boxForLeft.y + boxForLeft.height * 0.5,
+            boxForLeft.x + boxForLeft.width * 0.85 - 110,
+            boxForLeft.y + boxForLeft.height * 0.5,
+            {
+              onBeforeRelease: () =>
+                page.evaluate(() => {
+                  const badge = document.querySelector<HTMLElement>(
+                    '[data-slot="issue-swipe-cue"] [data-slot="badge"]',
+                  );
+                  if (!badge) return null;
+                  const r = badge.getBoundingClientRect();
+                  return {
+                    text: badge.textContent?.trim() ?? "",
+                    left: r.left,
+                    right: r.right,
+                    width: r.width,
+                    height: r.height,
+                    viewportWidth: window.innerWidth,
+                  };
+                }),
+            },
+          );
+          expect(midLeftCue).not.toBeNull();
+          if (!midLeftCue) throw new Error("Expected swipe cue before release");
+          expect(midLeftCue.text).toContain("Release for next issue");
+          expect(midLeftCue.left).toBeGreaterThanOrEqual(0);
+          expect(midLeftCue.right).toBeLessThanOrEqual(
+            midLeftCue.viewportWidth,
+          );
+          expect(midLeftCue.width).toBeGreaterThan(0);
+          expect(midLeftCue.height).toBeGreaterThan(0);
+
+          const afterLeft = await page.evaluate(() => ({
+            activeId: document
+              .querySelector('[data-slot="agent-issue-stack"]')
+              ?.getAttribute("data-active-issue"),
+            navLog: (window as unknown as { __navLog: { source: string }[] })
+              .__navLog,
+          }));
+          expect(afterLeft.activeId).toBe("chk-contrast-frost-tag");
+          expect(afterLeft.navLog.at(-1)?.source).toBe("swipe-left");
+
+          // Paced vertical touch swipe on the active card body starts with scroll room,
+          // actually scrolls window.scrollY downward, and keeps the same active issue.
+          const beforeVertical = await page.evaluate((targetViewportY) => {
+            const summary = document.querySelector<HTMLElement>(
+              '[data-slot="issue-card-summary"]',
+            )!;
+            const rect = summary.getBoundingClientRect();
+            const docCenterY = rect.top + rect.height / 2 + window.scrollY;
+            window.scrollTo(
+              0,
+              Math.max(0, Math.round(docCenterY - targetViewportY)),
+            );
+            const settled = summary.getBoundingClientRect();
+            return {
+              scrollY: window.scrollY,
+              maxScrollY:
+                document.documentElement.scrollHeight - window.innerHeight,
+              cx: settled.left + settled.width / 2,
+              cy: settled.top + settled.height / 2,
+            };
+          }, Math.round(vp.height * 0.55));
+          expect(
+            beforeVertical.maxScrollY - beforeVertical.scrollY,
+          ).toBeGreaterThanOrEqual(150);
+
+          await dispatchTouchDrag(
+            page,
+            beforeVertical.cx,
+            beforeVertical.cy,
+            beforeVertical.cx - 8,
+            beforeVertical.cy - 180,
+            { steps: 10, frameDelayMs: 16 },
+          );
+          const afterVertical = await page.evaluate(() => ({
+            scrollY: window.scrollY,
+            activeId: document
+              .querySelector('[data-slot="agent-issue-stack"]')
+              ?.getAttribute("data-active-issue"),
+          }));
+          expect(afterVertical.scrollY).toBeGreaterThan(
+            beforeVertical.scrollY + 30,
+          );
+          expect(afterVertical.activeId).toBe("chk-contrast-frost-tag");
+
+          // Horizontal touch swipe right returns from issue 2 -> issue 1.
+          await cardTitle.scrollIntoViewIfNeeded();
+          const box3 = (await cardTitle.boundingBox())!;
+          await dispatchTouchDrag(
+            page,
+            box3.x + box3.width * 0.15,
+            box3.y + box3.height * 0.5,
+            box3.x + box3.width * 0.15 + 115,
+            box3.y + box3.height * 0.5,
+          );
+          const afterRight = await page.evaluate(() => ({
+            activeId: document
+              .querySelector('[data-slot="agent-issue-stack"]')
+              ?.getAttribute("data-active-issue"),
+            navLog: (window as unknown as { __navLog: { source: string }[] })
+              .__navLog,
+          }));
+          expect(afterRight.activeId).toBe("chk-label-overlap");
+          expect(afterRight.navLog.at(-1)?.source).toBe("swipe-right");
+        });
+      }
     },
-    30_000,
+    45_000,
   );
 
   test(
@@ -728,6 +866,12 @@ describe("t14-agent-issue-stack standalone Shadow DOM demo checks (320, 390, 128
                   activeId: root.getAttribute("data-active-issue"),
                   remaining: root.getAttribute("data-remaining-count"),
                   reviewed: root.getAttribute("data-reviewed-count"),
+                  duplicateCounters: shadow.querySelectorAll(
+                    '[data-slot="issue-card-counter"]',
+                  ).length,
+                  hintCount: shadow.querySelectorAll(
+                    '[data-slot="issue-stack-hint"]',
+                  ).length,
                   timeBasis:
                     shadow
                       .querySelector('[data-slot="issue-stack-time-basis"]')
@@ -745,11 +889,14 @@ describe("t14-agent-issue-stack standalone Shadow DOM demo checks (320, 390, 128
             expect(first.minControl.height).toBeGreaterThanOrEqual(44);
             expect(first.activeId).toBe("chk-label-overlap");
             expect(first.remaining).toBe("5");
+            expect(first.duplicateCounters).toBe(0);
+            expect(first.hintCount).toBe(1);
             expect(first.timeBasis).toBe(
               `Time basis: ${T14_ISSUE_STACK_TIME_BASIS}`,
             );
 
-            // On touch viewports, swipe left moves to next issue; on desktop, keyboard ArrowRight moves to next issue.
+            // On touch viewports, swipe left keeps "Release for next issue" visible inside viewport and moves to next issue;
+            // on desktop, keyboard ArrowRight moves to next issue.
             if (vp.hasTouch) {
               const titleRect = await page.evaluate(() => {
                 const shadow = document.getElementById(
@@ -762,12 +909,39 @@ describe("t14-agent-issue-stack standalone Shadow DOM demo checks (320, 390, 128
                 const r = el.getBoundingClientRect();
                 return { x: r.x, y: r.y, width: r.width, height: r.height };
               });
-              await dispatchTouchDrag(
+              const shadowCue = await dispatchTouchDrag(
                 page,
-                titleRect.x + titleRect.width * 0.8,
+                titleRect.x + titleRect.width * 0.85,
                 titleRect.y + titleRect.height * 0.5,
-                titleRect.x + titleRect.width * 0.8 - 105,
+                titleRect.x + titleRect.width * 0.85 - 105,
                 titleRect.y + titleRect.height * 0.5,
+                {
+                  onBeforeRelease: () =>
+                    page.evaluate(() => {
+                      const shadow = document.getElementById(
+                        "t14-agent-issue-stack-host",
+                      )!.shadowRoot!;
+                      const badge = shadow.querySelector<HTMLElement>(
+                        '[data-slot="issue-swipe-cue"] [data-slot="badge"]',
+                      );
+                      if (!badge) return null;
+                      const r = badge.getBoundingClientRect();
+                      return {
+                        text: badge.textContent?.trim() ?? "",
+                        left: r.left,
+                        right: r.right,
+                        viewportWidth: window.innerWidth,
+                      };
+                    }),
+                },
+              );
+              expect(shadowCue).not.toBeNull();
+              if (!shadowCue)
+                throw new Error("Expected shadow swipe cue before release");
+              expect(shadowCue.text).toContain("Release for next issue");
+              expect(shadowCue.left).toBeGreaterThanOrEqual(0);
+              expect(shadowCue.right).toBeLessThanOrEqual(
+                shadowCue.viewportWidth,
               );
             } else {
               await page.evaluate(() => {
