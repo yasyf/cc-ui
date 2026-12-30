@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { BLOCK_EXAMPLES, DEMO_NOW, DEMO_RUN_STEPS, DEMO_VIDEO_SRC, SHARED_ROWS } from "../src/examples.ts";
 import { buildCustomSrcdoc } from "../src/lib/custom.ts";
 import { startAssetServer } from "../src/shot.ts";
@@ -9150,6 +9150,315 @@ describe("live updates, events, and sandboxed custom block", () => {
               }, key);
               expect(closed).toEqual({ open: false, focusReturned: true });
             }
+          }
+        } finally {
+          await context.close();
+        }
+      }
+    },
+    30_000,
+  );
+
+  test(
+    "visual lightbox shows an external directional overflow cue for enlarged Mermaid, DOT, and charts on phone, updates on pan and resize, and stays hidden when desktop views fit",
+    async () => {
+      const doc: PageDoc = {
+        title: "Lightbox Overflow Cue Checks",
+        blocks: [
+          {
+            kind: "diagram",
+            id: "dock-flow",
+            title: "Berry dock path",
+            source:
+              "flowchart LR\n  dock[Dock gate] --> weigh[Weigh crates] --> chill[Cold room] --> ferry[Morning ferry]",
+          },
+          {
+            kind: "diagram",
+            id: "roast-dot",
+            format: "dot",
+            source:
+              'digraph G { rankdir=LR; a [label="Green beans"]; b [label="Drum roast"]; c [label="Seal bags"]; a -> b -> c; }',
+            caption: "Three-step roastery line.",
+          },
+          {
+            kind: "chart",
+            id: "greenhouse-p99",
+            title: "Greenhouse p99 watering delay",
+            chartType: "bar",
+            xLabel: "House",
+            yLabel: "ms",
+            data: [
+              { x: "Glasshouse", y: 42 },
+              { x: "Shadehouse", y: 118 },
+            ],
+          },
+          {
+            kind: "diagram",
+            id: "kiln-td",
+            title: "Kiln unloading checklist",
+            source:
+              "flowchart TD\n  s1[Open kiln] --> s2[Check cones] --> s3[Unstack shelf] --> s4[Sand foot] --> s5[Log glaze] --> s6[Wrap bowl] --> s7[Pack crate]",
+          },
+        ],
+      };
+
+      const readCue = async (page: Page, labelToCheck?: string) =>
+        page.evaluate((lbl) => {
+          const root = document.querySelector("cc-page")!.shadowRoot!;
+          const dialog = root.querySelector<HTMLDialogElement>("dialog.cc-lightbox")!;
+          const box = dialog.querySelector<HTMLElement>(".cc-lightbox-scroll")!;
+          const stage = dialog.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+          const cue = dialog.querySelector<HTMLElement>("[data-cc-lightbox-scroll-cue]")!;
+          const closeBtn = dialog.querySelector<HTMLElement>(".cc-lightbox-close")!;
+          const dialogRect = dialog.getBoundingClientRect();
+          const stageRect = stage.getBoundingClientRect();
+          const cueRect = cue.getBoundingClientRect();
+          const closeRect = closeBtn.getBoundingClientRect();
+          const cs = getComputedStyle(cue);
+          let labelInView = false;
+          if (lbl) {
+            const match = Array.from(stage.querySelectorAll<SVGTextElement>("svg text")).find(
+              (t) => (t.textContent ?? "").trim() === lbl,
+            );
+            if (match) {
+              const r = match.getBoundingClientRect();
+              labelInView =
+                r.left >= stageRect.left - 1 &&
+                r.right <= stageRect.right + 1 &&
+                r.top >= stageRect.top - 1 &&
+                r.bottom <= stageRect.bottom + 1;
+            }
+          }
+          return {
+            open: dialog.open,
+            visible: cs.display !== "none" && cueRect.width > 0 && cueRect.height > 0,
+            text: (cue.textContent ?? "").trim(),
+            outsideStage: !stage.contains(cue) && cueRect.top >= stageRect.bottom - 1,
+            insideDialog:
+              cueRect.left >= dialogRect.left - 1 &&
+              cueRect.right <= dialogRect.right + 1 &&
+              cueRect.bottom <= dialogRect.bottom + 1,
+            noCloseOverlap:
+              cueRect.top >= closeRect.bottom - 1 ||
+              cueRect.right <= closeRect.left + 1 ||
+              cueRect.left >= closeRect.right - 1,
+            left: box.dataset.scrollLeft ?? "",
+            right: box.dataset.scrollRight ?? "",
+            up: box.dataset.scrollUp ?? "",
+            down: box.dataset.scrollDown ?? "",
+            overflow: box.dataset.scrollOverflow ?? "",
+            maxScrollX: stage.scrollWidth - stage.clientWidth,
+            maxScrollY: stage.scrollHeight - stage.clientHeight,
+            labelInView,
+          };
+        }, labelToCheck);
+
+      const waitFrame = async (page: Page) =>
+        page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+
+      // Phone viewport: enlarged horizontal & vertical cues, panning to both ends, and resize to desktop
+      {
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          }, doc);
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+          });
+          await waitFrame(page);
+
+          for (const spec of [
+            { key: "dock-flow", startLabel: "Dock gate", endLabel: "Morning ferry" },
+            { key: "roast-dot", startLabel: "Green beans", endLabel: "Seal bags" },
+            { key: "greenhouse-p99", startLabel: "Glasshouse", endLabel: "Shadehouse" },
+          ]) {
+            await page.evaluate((k) => {
+              document
+                .querySelector("cc-page")!
+                .shadowRoot!.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${k}"] button[data-cc-zoom-visual]`)!
+                .click();
+            }, spec.key);
+
+            const start = await readCue(page, spec.startLabel);
+            expect(start.open).toBe(true);
+            expect(start.visible).toBe(true);
+            expect(start.outsideStage).toBe(true);
+            expect(start.insideDialog).toBe(true);
+            expect(start.noCloseOverlap).toBe(true);
+            expect(start.overflow).toBe("1");
+            expect(start.left).toBe("");
+            expect(start.right).toBe("1");
+            expect(start.text).toBe("Scroll →");
+            expect(start.labelInView).toBe(true);
+
+            await page.evaluate(() => {
+              const stage = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+              stage.scrollLeft = Math.round((stage.scrollWidth - stage.clientWidth) / 2);
+            });
+            await waitFrame(page);
+            const mid = await readCue(page);
+            expect(mid.visible).toBe(true);
+            expect(mid.left).toBe("1");
+            expect(mid.right).toBe("1");
+            expect(mid.text).toBe("Scroll ← →");
+
+            await page.evaluate(() => {
+              const stage = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+              stage.scrollLeft = stage.scrollWidth;
+            });
+            await waitFrame(page);
+            const end = await readCue(page, spec.endLabel);
+            expect(end.visible).toBe(true);
+            expect(end.left).toBe("1");
+            expect(end.right).toBe("");
+            expect(end.text).toBe("Scroll ←");
+            expect(end.labelInView).toBe(true);
+
+            await page.evaluate(() => {
+              const stage = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+              stage.scrollLeft = 0;
+            });
+            await waitFrame(page);
+            const back = await readCue(page, spec.startLabel);
+            expect(back.text).toBe("Scroll →");
+            expect(back.labelInView).toBe(true);
+
+            await page.keyboard.press("Escape");
+            await page.waitForFunction((k) => {
+              const root = document.querySelector("cc-page")?.shadowRoot;
+              const dialog = root?.querySelector<HTMLDialogElement>("dialog.cc-lightbox");
+              const trigger = root?.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${k}"] button[data-cc-zoom-visual]`);
+              return Boolean(dialog && !dialog.open && trigger && root?.activeElement === trigger);
+            }, spec.key);
+          }
+
+          // Vertical-overflow Mermaid TD cues ↓ -> ↑ ↓ -> ↑
+          await page.evaluate(() => {
+            document
+              .querySelector("cc-page")!
+              .shadowRoot!.querySelector<HTMLButtonElement>('[data-cc-visual-key="kiln-td"] button[data-cc-zoom-visual]')!
+              .click();
+          });
+          const tdTop = await readCue(page, "Open kiln");
+          expect(tdTop.visible).toBe(true);
+          expect(tdTop.outsideStage).toBe(true);
+          expect(tdTop.down).toBe("1");
+          expect(tdTop.up).toBe("");
+          expect(tdTop.text).toContain("↓");
+          expect(tdTop.text).not.toContain("↑");
+
+          await page.evaluate(() => {
+            const stage = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+            stage.scrollTop = Math.round((stage.scrollHeight - stage.clientHeight) / 2);
+          });
+          await waitFrame(page);
+          const tdMid = await readCue(page);
+          expect(tdMid.up).toBe("1");
+          expect(tdMid.down).toBe("1");
+          expect(tdMid.text).toContain("↑");
+          expect(tdMid.text).toContain("↓");
+
+          await page.evaluate(() => {
+            const stage = document.querySelector("cc-page")!.shadowRoot!.querySelector<HTMLElement>(".cc-lightbox-stage")!;
+            stage.scrollTop = stage.scrollHeight;
+          });
+          await waitFrame(page);
+          const tdEnd = await readCue(page, "Pack crate");
+          expect(tdEnd.up).toBe("1");
+          expect(tdEnd.down).toBe("");
+          expect(tdEnd.text).toContain("↑");
+          expect(tdEnd.text).not.toContain("↓");
+          expect(tdEnd.labelInView).toBe(true);
+
+          await page.keyboard.press("Escape");
+          await page.waitForFunction(() => {
+            const dialog = document.querySelector("cc-page")?.shadowRoot?.querySelector<HTMLDialogElement>("dialog.cc-lightbox");
+            return Boolean(dialog && !dialog.open);
+          });
+
+          // Resize while lightbox is open: phone -> desktop hides cue, back to phone shows cue
+          await page.evaluate(() => {
+            document
+              .querySelector("cc-page")!
+              .shadowRoot!.querySelector<HTMLButtonElement>('[data-cc-visual-key="greenhouse-p99"] button[data-cc-zoom-visual]')!
+              .click();
+          });
+          expect((await readCue(page)).text).toBe("Scroll →");
+          await page.setViewportSize({ width: 1280, height: 900 });
+          await waitFrame(page);
+          const resizedWide = await readCue(page);
+          expect(resizedWide.visible).toBe(false);
+          expect(resizedWide.overflow).toBe("");
+          expect(resizedWide.text).toBe("");
+
+          await page.setViewportSize({ width: 390, height: 844 });
+          await waitFrame(page);
+          const resizedPhone = await readCue(page);
+          expect(resizedPhone.visible).toBe(true);
+          expect(resizedPhone.text).toBe("Scroll →");
+
+          await page.keyboard.press("Escape");
+        } finally {
+          await context.close();
+        }
+      }
+
+      // Desktop viewport: fitting Mermaid, DOT, and chart hide the cue; resizing to phone reveals it
+      {
+        const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+        try {
+          const page = await context.newPage();
+          await page.goto(server.url, { waitUntil: "load" });
+          await page.waitForFunction(() => Boolean(customElements.get("cc-page")));
+          await page.evaluate((d) => {
+            (document.querySelector("cc-page") as HTMLElement & { doc: unknown }).doc = d;
+          }, doc);
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+          });
+          await waitFrame(page);
+
+          for (const key of ["dock-flow", "roast-dot", "greenhouse-p99"]) {
+            await page.evaluate((k) => {
+              document
+                .querySelector("cc-page")!
+                .shadowRoot!.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${k}"] button[data-cc-zoom-visual]`)!
+                .click();
+            }, key);
+            const fit = await readCue(page);
+            expect(fit.open).toBe(true);
+            expect(fit.maxScrollX).toBeLessThanOrEqual(3);
+            expect(fit.maxScrollY).toBeLessThanOrEqual(3);
+            expect(fit.visible).toBe(false);
+            expect(fit.overflow).toBe("");
+            expect(fit.text).toBe("");
+
+            if (key === "roast-dot") {
+              await page.setViewportSize({ width: 390, height: 844 });
+              await waitFrame(page);
+              const narrowed = await readCue(page);
+              expect(narrowed.visible).toBe(true);
+              expect(narrowed.outsideStage).toBe(true);
+              expect(narrowed.text).toBe("Scroll →");
+
+              await page.setViewportSize({ width: 1280, height: 900 });
+              await waitFrame(page);
+              const restored = await readCue(page);
+              expect(restored.visible).toBe(false);
+              expect(restored.text).toBe("");
+            }
+
+            await page.keyboard.press("Escape");
+            await page.waitForFunction((k) => {
+              const root = document.querySelector("cc-page")?.shadowRoot;
+              const dialog = root?.querySelector<HTMLDialogElement>("dialog.cc-lightbox");
+              const trigger = root?.querySelector<HTMLButtonElement>(`[data-cc-visual-key="${k}"] button[data-cc-zoom-visual]`);
+              return Boolean(dialog && !dialog.open && trigger && root?.activeElement === trigger);
+            }, key);
           }
         } finally {
           await context.close();

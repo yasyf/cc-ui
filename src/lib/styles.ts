@@ -569,7 +569,7 @@ svg { display: block; flex-shrink: 0; }
   position: absolute;
   top: 10px;
   right: 10px;
-  z-index: 2;
+  z-index: 3;
   display: grid;
   place-items: center;
   width: 32px;
@@ -601,6 +601,10 @@ svg { display: block; flex-shrink: 0; }
   margin: 0 auto;
   border: 0;
 }
+.cc-lightbox-scroll[data-scroll-overflow="1"]::before,
+.cc-lightbox-scroll[data-scroll-overflow="1"]::after { bottom: 26px; }
+.cc-lightbox-scroll[data-scroll-overflow="1"] > .cc-lightbox-stage { box-shadow: inset 0 0 0 1px var(--cc-line); }
+.cc-lightbox-scroll[data-scroll-overflow="1"] > .cc-scroll-hint { display: inline-flex; color: var(--cc-ink-2); }
 .cc-lightbox-img {
   display: block;
   max-width: 100%;
