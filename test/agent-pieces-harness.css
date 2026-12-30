@@ -31,6 +31,7 @@
 @source "../src/pieces/agent-recap";
 @source "../src/pieces/agent-issue-stack";
 @source "../src/pieces/approval-gates";
+@source "../src/pieces/review-center";
 @source "../src/pieces/trace-waterfall";
 @source "../src/pieces/away-summary";
 @source "../src/pieces/agent-board";
